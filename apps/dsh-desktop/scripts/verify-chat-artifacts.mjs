@@ -20,6 +20,8 @@ const temporary = await mkdtemp(join(tmpdir(), 'dsh-chat-artifacts-e2e-'))
 const home = join(temporary, 'dsh-home')
 const userData = join(temporary, 'user-data')
 const fastOpsWorkspace = join(temporary, 'fast-ops-workspace')
+const documentsDir = join(temporary, 'documents')
+const artifactWorkspace = join(temporary, 'artifact-workspace')
 const timeout = 45_000
 let app, page
 let firstUserCalls = 0
@@ -302,7 +304,7 @@ async function verifyExpandedStaticArtifact(artifact, timeout) {
 }
 
 try {
-  await Promise.all([mkdir(home), mkdir(userData), mkdir(fastOpsWorkspace)])
+  await Promise.all([mkdir(home), mkdir(userData), mkdir(fastOpsWorkspace), mkdir(documentsDir, { recursive: true }), mkdir(artifactWorkspace)])
   await writeFile(join(fastOpsWorkspace, 'sample.ts'), fastOpsSource)
   await writeFile(join(fastOpsWorkspace, 'terminal-output.cjs'), 'process.stdout.write(' + JSON.stringify(rawTerminalOutput) + ')\n')
   await new Promise((resolve, reject) => {
@@ -311,6 +313,8 @@ try {
   })
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
   await seedPrimaryRuntimePermissionForTest({ userData })
+  await writeFile(join(home, 'cordis.patch.yml'),
+    `- id: workspace-controller\n  config:\n    documentsDirectory: ${JSON.stringify(documentsDir)}\n    documentsLookupTimeoutMs: 10000\n`)
   await writeFile(join(home, 'settings.yaml'), JSON.stringify({
     'llm-pi-ai': { providers: {
       'artifact-test': { baseURL: 'http://127.0.0.1:' + server.address().port + '/v1',
@@ -320,8 +324,10 @@ try {
   }))
 
   await launch()
-  const conversation = page.locator('[data-conversation-content][data-conversation-session]')
-  const sessionId = await conversation.getAttribute('data-conversation-session')
+  const artifactWorkspaceId = await createFixtureWorkspace(page, artifactWorkspace)
+  const sessionId = await createSessionInWorkspace(page, artifactWorkspaceId)
+  const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
+  await conversation.waitFor({ state: 'visible', timeout })
   const composer = conversation.locator('[data-composer-card]')
   const editor = composer.getByRole('textbox')
   await composer.locator('button[data-dsh-relay-model-entry]').click({ timeout })

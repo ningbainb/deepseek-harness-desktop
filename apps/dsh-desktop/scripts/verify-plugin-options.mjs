@@ -10,6 +10,7 @@ import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permissio
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { preparePluginOptionsArchive } from './plugin-options-archive.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
 
 const archiveArgument = process.argv.slice(2).find(argument => argument.startsWith('--archive='))
 assert.ok(process.argv.slice(2).length === 0 || (process.argv.slice(2).length === 1 && archiveArgument), 'Only --archive=PATH is accepted')
@@ -49,6 +50,7 @@ try {
   app = await electron.launch(launchOptions)
   const main = await app.firstWindow()
   await main.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120000 })
+  await dismissFirstRunModelChooserWhenShown(main)
   await main.locator('[data-dsh-extension-dock-entry] button').click()
   for (let attempt = 0; attempt < 120; attempt += 1) {
     dock = app.windows().find(candidate => candidate.url().includes('extensions.html'))
@@ -99,6 +101,7 @@ try {
   app = await electron.launch(launchOptions)
   const restartedMain = await app.firstWindow()
   await restartedMain.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120000 })
+  await dismissFirstRunModelChooserWhenShown(restartedMain)
   await restartedMain.locator('[data-dsh-extension-dock-entry] button').click()
   for (let attempt = 0; attempt < 120; attempt += 1) {
     dock = app.windows().find(candidate => candidate.url().includes('extensions.html'))
