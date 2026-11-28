@@ -4,7 +4,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { zstdCompressSync, zstdDecompressSync } from 'node:zlib'
+import { constants as zlibConstants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
@@ -249,6 +249,44 @@ async function verifyFastOps() {
   assert.ok(stats.counters.denoiseTokensSaved > 0)
 }
 
+function scanZstdFrames(buffer) {
+  const frames = []
+  for (let offset = 0; offset < buffer.length;) {
+    const start = offset
+    assert.ok(buffer.length - offset >= 5, 'truncated Zstd frame header in fixture')
+    assert.equal(buffer.readUInt32LE(offset), 0xfd2fb528, 'invalid Zstd frame magic at byte ' + offset)
+    offset += 4
+    const descriptor = buffer.readUInt8(offset++)
+    assert.equal(descriptor & 0x18, 0, 'reserved Zstd frame-header bit at byte ' + (offset - 1))
+    const contentSizeFlag = descriptor >>> 6
+    const singleSegment = (descriptor & 0x20) !== 0
+    const checksum = (descriptor & 0x04) !== 0
+    const dictionaryFlag = descriptor & 0x03
+    const dictionaryBytes = dictionaryFlag === 3 ? 4 : dictionaryFlag
+    const contentSizeBytes = contentSizeFlag === 0 ? (singleSegment ? 1 : 0) : (1 << contentSizeFlag)
+    offset += (singleSegment ? 0 : 1) + dictionaryBytes + contentSizeBytes
+    assert.ok(offset <= buffer.length, 'truncated Zstd frame descriptor in fixture')
+    for (;;) {
+      assert.ok(buffer.length - offset >= 3, 'truncated Zstd block header in fixture')
+      const blockHeader = buffer.readUIntLE(offset, 3)
+      offset += 3
+      const lastBlock = (blockHeader & 1) !== 0
+      const blockType = (blockHeader >>> 1) & 3
+      const blockSize = blockHeader >>> 3
+      assert.notEqual(blockType, 3, 'reserved Zstd block type at byte ' + (offset - 3))
+      offset += blockType === 1 ? 1 : blockSize
+      assert.ok(offset <= buffer.length, 'truncated Zstd block payload in fixture')
+      if (lastBlock) break
+    }
+    if (checksum) {
+      offset += 4
+      assert.ok(offset <= buffer.length, 'truncated Zstd frame checksum in fixture')
+    }
+    frames.push({ start, end: offset })
+  }
+  return frames
+}
+
 async function seedLegacyPresentationMeta(sessionId) {
   const path = await waitForSessionLog(join(home, 'sessions'), sessionId)
   const source = await readFile(path)
@@ -265,15 +303,18 @@ async function seedLegacyPresentationMeta(sessionId) {
     }).join('\n')
   const frames = []
   if (path.endsWith('.zstd')) {
-    for (let offset = 0; offset < source.length;) {
-      const { buffer, engine } = zstdDecompressSync(source.subarray(offset), { info: true })
-      const end = offset + engine.bytesWritten
-      assert.ok(end > offset && end <= source.length, 'invalid compressed fixture frame')
-      const text = buffer.toString('utf8')
+    for (const { start, end } of scanZstdFrames(source)) {
+      const slice = source.subarray(start, end)
+      const text = zstdDecompressSync(slice).toString('utf8')
       const legacy = convertRows(text)
-      frames.push(legacy === text ? source.subarray(offset, end) : zstdCompressSync(Buffer.from(legacy)))
-      offset = end
+      frames.push(legacy === text
+        ? slice
+        : zstdCompressSync(Buffer.from(legacy), { params: { [zlibConstants.ZSTD_c_checksumFlag]: 1 } }))
     }
+    assert.ok(frames.length >= 2, 'session log must retain separate header and event Zstd frames')
+    const headerFrame = zstdDecompressSync(frames[0])
+    assert.ok(headerFrame.length > 0 && headerFrame.indexOf(10) === headerFrame.length - 1,
+      'first Zstd frame must remain a single newline-terminated header line')
   } else {
     frames.push(Buffer.from(convertRows(source.toString('utf8'))))
   }
