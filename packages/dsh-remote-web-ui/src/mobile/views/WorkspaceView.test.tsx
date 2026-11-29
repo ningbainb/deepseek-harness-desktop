@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** Mobile workspace landing: roster rendering and QR deep-link selection. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import type { WorkspaceView as WorkspaceRow } from '../../mobile-contract.ts'
 import { mobileWorkspaceTarget } from './App.tsx'
 import { WorkspaceView } from './WorkspaceView.tsx'
@@ -62,5 +62,15 @@ describe('mobile workspace deep link', () => {
     expect(await screen.findByText('First')).toBeTruthy()
     expect(await screen.findByText('Second')).toBeTruthy()
     expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it.each([{ state: 'empty', rows: [] }, { state: 'populated', rows: workspaces }])('keeps task activity in the $state workspace header', async ({ rows }) => {
+    listWorkspacesMock.mockResolvedValue(rows)
+    const openActivity = vi.fn()
+    render(<WorkspaceView onPick={vi.fn()} openActivity={openActivity} />)
+
+    const header = within(screen.getByRole('banner'))
+    fireEvent.click(await header.findByRole('button', { name: 'Task activity' }))
+    expect(openActivity).toHaveBeenCalledTimes(1)
   })
 })

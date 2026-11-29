@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ActivityView } from '../src/mobile/views/ActivityView.tsx'
 import type { WorkbenchSnapshot } from '../src/workbench/types.ts'
@@ -42,6 +42,18 @@ const button = (name: string) => screen.findByRole('button', { name })
 const review = async () => fireEvent.click(await button('Review request'))
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+it('keeps the full arguments and both explicit choices together in the reviewed tool region', async () => {
+  const args = JSON.stringify({ path: 'reports/' + 'x'.repeat(160) }, null, 2)
+  const decide = vi.fn<Route>()
+  show({ review: () => ok({ ...detail('r1'), arguments: args }), decide })
+  await review()
+  const region = await screen.findByRole('region', { name: 'Read' })
+  expect(region.querySelector('pre')?.textContent).toBe(args)
+  expect(within(region).getByRole('button', { name: 'Allow once' })).toBeTruthy()
+  expect(within(region).getByRole('button', { name: 'Reject' })).toBeTruthy()
+  expect(decide).not.toHaveBeenCalled()
+})
 
 it('allows another detail read after a temporary transport failure', async () => {
   const load = vi.fn<Route>().mockRejectedValueOnce(Error('offline')).mockResolvedValue(ok(detail('r2')))

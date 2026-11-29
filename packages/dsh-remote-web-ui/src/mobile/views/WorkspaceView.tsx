@@ -85,29 +85,16 @@ export function WorkspaceView({ initialWorkspaceId, onPick, openActivity }: Work
     )
   }
 
-  if (items.length === 0) {
-    return (
-      <div className="mobile">
-        <header className="mobile-header">
-          <h1 className="mobile-title">{t.workspaces}</h1>
-          <ThemeToggle />
-        </header>
-        <div className="mobile-empty">
-          <p className="mobile-muted">{t.noWorkspaces}</p>
-          <button className="mobile-button" type="button" onClick={openActivity}>{activityCopy().title}</button>
-        </div>
-      </div>
-    )
-  }
-
   return (
     <div className="mobile">
       <header className="mobile-header">
-        <h1 className="mobile-title">{t.workspaces}</h1>
+        <h1 className="mobile-title mobile-titleInline">{t.workspaces}</h1>
+        <button className="mobile-button mobile-activityLink" type="button" onClick={openActivity} disabled={!openActivity}>{activityCopy().title}</button>
         <ThemeToggle />
       </header>
-      <button className="mobile-button" type="button" onClick={openActivity}>{activityCopy().title}</button>
-      <ul className="mobile-list">
+      {items.length === 0 ? (
+        <div className="mobile-empty"><p className="mobile-muted">{t.noWorkspaces}</p></div>
+      ) : <ul className="mobile-list">
         {items.map(workspace => (
           <li key={workspace.workspaceId}>
             <button type="button" className="mobile-row" onClick={() => { onPick(workspace) }}>
@@ -117,7 +104,7 @@ export function WorkspaceView({ initialWorkspaceId, onPick, openActivity }: Work
             </button>
           </li>
         ))}
-      </ul>
+      </ul>}
     </div>
   )
 }
