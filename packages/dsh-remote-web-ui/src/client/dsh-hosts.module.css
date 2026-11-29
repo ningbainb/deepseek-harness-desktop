@@ -1,0 +1,137 @@
+button.iconButton,
+button.labeledTrigger {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+  -webkit-app-region: no-drag;
+}
+
+button.iconButton {
+  inline-size: 28px;
+  padding: 0;
+}
+
+.dialog[role='dialog'] {
+  width: min(420px, 100%);
+  max-height: 100%;
+}
+
+.content {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--dsw-alias-label-primary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 9px;
+}
+
+.row + .row,
+.details {
+  border-top: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+}
+
+.identity {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.identity strong {
+  display: block;
+  font-weight: 500;
+  font-size: 14px;
+}
+
+.identity span,
+.status,
+.note {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+button.confirm,
+.error {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.details {
+  margin-top: 6px;
+  padding-top: 6px;
+}
+
+.details summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 4px;
+  border-radius: var(--dsw-radius-sm);
+  cursor: pointer;
+  list-style: none;
+}
+
+.details summary::-webkit-details-marker {
+  display: none;
+}
+
+@media (hover: hover) {
+  .details summary:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+
+.details summary:focus-visible,
+.iconButton:focus-visible,
+.labeledTrigger:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.chevron {
+  margin-inline-start: auto;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.details[open] .chevron {
+  transform: rotate(180deg);
+}
+
+.form,
+.form label {
+  display: grid;
+}
+
+.form {
+  gap: 12px;
+  padding: 6px 0 2px;
+}
+
+.form label {
+  gap: 4px;
+}
+
+.form > button {
+  justify-self: end;
+}
+
+.note,
+.error {
+  margin: 0;
+}

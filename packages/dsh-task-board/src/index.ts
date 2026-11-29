@@ -10,6 +10,7 @@
  * surface (`announceToAgent`); the section then disappears live.
  */
 
+import { boardActivity } from './host/workbench.ts'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -53,6 +54,7 @@ export const TASK_BOARD_SETTINGS_NAMESPACE = 'task-board'
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
+    'workbench/task-changed'(sessionId: string): void
     'loader/volatile-update'(paths: readonly (readonly string[])[]): void
   }
   interface Context {
@@ -121,6 +123,11 @@ export function apply(ctx: Context, config?: LiveConfig): void {
   const v3Store = new HostTaskStoreV3({
     path: resolveTaskBoardV3StatePath(dshHome, profileName),
     v2Path: resolveTaskBoardStatePath(dshHome, profileName),
+  })
+  ctx.effect(() => {
+    const board = boardActivity(v3Store, sessionId => ctx.emit('workbench/task-changed', sessionId))
+    const dispose = ctx.provide('workbenchBoard', board.source)
+    return () => { dispose(); board.dispose() }
   })
   let hostScheduler: HostDurableScheduler | undefined
   const schedulerStatus = {

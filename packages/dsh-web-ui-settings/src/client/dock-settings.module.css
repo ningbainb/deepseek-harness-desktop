@@ -204,3 +204,6 @@
   .collaborationCardHeader { align-items: flex-start; }
   .collaborationControl { flex-direction: column-reverse; align-items: flex-end; }
 }
+.schemaField {
+  display: block;
+}

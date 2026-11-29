@@ -38,3 +38,7 @@ Session ignoring affects subsequent retrieval and lasts only for this process; r
 ## Attribution
 
 See [NOTICE.md](NOTICE.md) for the structured-observation reference.
+
+## Agent workbench
+
+The whale assistant can open the existing search palette. Prompt retrieval scans backward to the current turn before selecting direct user text. Project grants, review and deletion apply as usual.

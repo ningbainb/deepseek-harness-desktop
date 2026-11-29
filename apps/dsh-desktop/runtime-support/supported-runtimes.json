@@ -12,7 +12,7 @@
       "status": "supported",
       "upstreamVersion": "0.2.3-alpha.2",
       "providerId": "dsh-cli-provider-v1",
-      "desktopRange": "=5.6.0",
+      "desktopRange": "=5.7.0",
       "capabilities": [
         {
           "id": "host-service.register",
@@ -55,11 +55,12 @@
           "status": "unsupported"
         }
       ],
-      "verifiedAt": "2026-11-26",
+      "verifiedAt": "2026-11-29",
       "matrixArtifact": "docs/launch/release-notes.md",
       "knownIssues": [
-        "Exact public DSH 0.2.3-alpha.2 SDK cohort for Desktop 5.6.0. Package, session and native acceptance each require executed evidence.",
+        "Desktop 5.7.0 uses the public DSH 0.2.3-alpha.2 SDK cohort. Package, session and native acceptance each require executed evidence.",
         "Optional M2/P2 combination, legacy team history and actual installed upgrade/rollback remain subject to executed acceptance.",
+        "The 5.7 privacy shield targets the 0.2.3-alpha.2 service and composer contracts. The optional subprocess HTTP proxy covers clients that honor proxy settings.",
         "Windows results do not certify macOS/Linux; preview acceptance requires matching native workflow SHA and uploaded artifacts."
       ],
       "evidence": {
@@ -75,14 +76,16 @@
         "peers": {},
         "lockfile": {
           "path": "pnpm-lock.yaml",
-          "sha256": "74f1b8470d0b279c1b242693b7cf12448adb57fc18931e29563cc2b748acff01"
+          "sha256": "5d8cc74f176bbc0732208ddf91ce657b15ed78db652fda25a20d9f0f19ffaa94"
         },
         "slots": [
+          "conversation.chat.assistant-actions",
           "conversation.chat.markdown.fence",
           "conversation.chat.node",
           "conversation.chat.turnTail",
           "conversation.composer.dock",
           "conversation.hero.frame",
+          "conversation.hero.options",
           "conversation.input.dock",
           "conversation.input.left",
           "conversation.input.model",

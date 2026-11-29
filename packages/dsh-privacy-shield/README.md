@@ -1,0 +1,22 @@
+# Privacy Shield
+
+English | [中文](README.zh.md)
+
+Privacy Shield adds a status badge to the composer and a Privacy & Security section to Desktop settings. Open the badge to inspect runtime checks, recently filtered activity and outbound hosts. Run the local self-check to verify the active policy.
+
+## Controls
+
+- Choose which official telemetry and request attachments to block. The Session Log preference is shared with General settings. The community build's anonymous analytics have a separate switch.
+- Review the names of hidden environment variables and allow specific keys for process launches. Choose a persistent or per-launch anonymous ID.
+- Select the checks and confirmation behavior for outgoing text. Enable sensitive file approvals and optional home path shortening for remote model context.
+- Configure blocked domains, strict offline exceptions and the optional allowlist for tools that honor the subprocess proxy.
+
+## Security model
+
+The active desktop profile's local policy is stored under `<DSH_HOME>/privacy-shield.json`. Audit entries stay in a bounded in-memory buffer. The local owner can read or change policy through authenticated desktop pipe routes at `/api/dsh-privacy-shield`. Environment values and request bodies are excluded from the audit view.
+
+Side and BTW questions use the Host policy immediately before inference. It checks the question, visible session context and prior side messages. A flagged request in confirmation mode stays local. Edit the question or exclude earlier context, then retry. Reversible redaction uses short-lived placeholders. The existing configured loopback exemption also applies.
+
+## Design references
+
+The local scanner uses independent TypeScript rules and Shannon entropy. Its rule categories follow [Gitleaks](https://github.com/gitleaks/gitleaks) and [Secretlint](https://github.com/secretlint/secretlint) (MIT). Domain allowlisting follows the proxy approach documented by [Anthropic sandbox-runtime](https://github.com/anthropics/sandbox-runtime) (Apache-2.0). Programs must honor the configured proxy for its allowlist to apply.

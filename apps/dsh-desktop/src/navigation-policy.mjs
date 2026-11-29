@@ -82,6 +82,17 @@ function installOAuthPopupPolicy({ browserWindow, openExternal, onError }) {
 
 export function installNavigationPolicy({ webContents, getRuntimeOrigin, openExternal, onError = () => {} }) {
   installTrustedExternalOpenPolicy({ webContents, getRuntimeOrigin, openExternal })
+  webContents.on('did-navigate', (_event, target) => {
+    const runtime = desktopRuntimeOrigin(getRuntimeOrigin())
+    if (!runtime || desktopRuntimeOrigin(target) !== runtime) return
+    const history = webContents.navigationHistory
+    const index = history.getActiveIndex()
+    // Crossing from the shell (including recovery) starts a new Runtime
+    // history. Chromium can traverse a startup document without will-navigate.
+    if (index > 0 && desktopRuntimeOrigin(history.getEntryAtIndex(index - 1)?.url) !== runtime) {
+      history.clear()
+    }
+  })
   const isSrcdoc = (url) => typeof url === 'string' && /^about:srcdoc(?:[?#]|$)/u.test(url)
   const blockSrcdocNavigation = (event) => {
     // An opaque sandbox isolates the host document but does not prevent the

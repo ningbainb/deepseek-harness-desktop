@@ -24,12 +24,13 @@ const mainEntry = resolve(appDir, 'src', 'main.mjs')
 // Cold packaged starts on a mechanical disk include dependency discovery and
 // profile compilation. Keep readiness assertions, with the suite's 10m budget.
 const startupTimeout = 600_000
-const configuredExecutable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
+const sourceMode = process.argv.includes('--source')
+const configuredExecutable = sourceMode ? undefined : process.env.DSH_DESKTOP_E2E_EXECUTABLE
 const packagedExecutable = configuredExecutable === undefined ? undefined : resolve(configuredExecutable)
 if (packagedExecutable !== undefined && !existsSync(packagedExecutable)) {
   throw new Error(`DSH_DESKTOP_E2E_EXECUTABLE does not exist: ${packagedExecutable}`)
 }
-const configuredReopenExecutable = process.env.DSH_DESKTOP_REOPEN_EXECUTABLE
+const configuredReopenExecutable = sourceMode ? undefined : process.env.DSH_DESKTOP_REOPEN_EXECUTABLE
 const reopenExecutable = configuredReopenExecutable === undefined
   ? packagedExecutable
   : resolve(configuredReopenExecutable)
@@ -338,7 +339,40 @@ try {
     '[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])',
   ).first()
   await composer.waitFor({ state: 'visible', timeout: 30_000 })
+  const aside = page.locator('dialog[data-dsh-session-aside][open]')
+  const mainPromptsDuringSlash = []
+  const watchMainPrompt = req => {
+    if (new URL(req.url()).pathname === '/api/session/prompt') mainPromptsDuringSlash.push(req)
+  }
+  page.on('request', watchMainPrompt)
+  try {
+    for (const [line, question] of [['/side', ''], ['/btw Check the current plan', 'Check the current plan']]) {
+      await composer.fill(line)
+      await page.getByRole('button', { name: '发送消息', exact: true }).click()
+      await aside.waitFor({ timeout: 15_000 })
+      assert.equal(await aside.getByRole('textbox').inputValue(), question)
+      await aside.getByRole('button', { name: /^(关闭|Close)$/ }).click()
+    }
+    assert.equal(mainPromptsDuringSlash.length, 0, 'slash questions must not reach the main session')
+  } finally { page.off('request', watchMainPrompt) }
   await composer.fill(`Create ${markerPath} and report completion.`)
+  const deliveryMenu = page.locator('[data-dsh-delivery-menu]').first()
+  await deliveryMenu.click()
+  const deliveryPopup = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: '快速只读提问', exact: true }) })
+  await deliveryPopup.waitFor()
+  if (process.env.DSH_DESKTOP_EVIDENCE_DIR) {
+    await mkdir(process.env.DSH_DESKTOP_EVIDENCE_DIR, { recursive: true })
+    await deliveryPopup.screenshot({ path: join(process.env.DSH_DESKTOP_EVIDENCE_DIR, 'delivery-zh.png'), animations: 'disabled' })
+  }
+  await page.getByRole('menuitem', { name: /^(Quick read-only question|快速只读提问)$/ }).click()
+  await aside.getByRole('textbox').fill('Is the workspace ready?')
+  await aside.getByRole('button', { name: /^(提问|Ask)$/ }).click()
+  await aside.getByText('Agent workspace verification', { exact: true }).waitFor({ timeout: 60_000 })
+  assert.ok(requests.some(body => !body.tools?.length && JSON.stringify(body.messages).includes('Is the workspace ready?')),
+    'the independent question must reach the session model without tool access')
+  await aside.getByRole('button', { name: /^(关闭|Close)$/ }).click()
+  assert.equal(await composer.evaluate(element => element.value ?? element.innerText), `Create ${markerPath} and report completion.`,
+    'the read-only question must preserve the main composer draft')
   await verifyPetComposerClearance({ app, page, sessionId })
   const requestCountBeforePrompt = requests.length
   // Attach both rejection handlers immediately so a failed click still reaches

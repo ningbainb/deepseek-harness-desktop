@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as git from '../src/core/git.ts'
 import { ShadowGit } from '../src/core/shadow-git.ts'
 
 const gitPath = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'], { encoding: 'utf8' })
@@ -43,6 +44,24 @@ afterEach(async () => {
 })
 
 describe('isolated workspace checkpoints', () => {
+  it('handles a deadline reached after hashing the tree and before committing the checkpoint', async () => {
+    const { workspace, engine } = await fixture()
+    await writeFile(join(workspace, 'file.txt'), 'snapshot')
+    const controller = new AbortController()
+    const deadline = new DOMException('Checkpoint timed out', 'TimeoutError')
+    const writeTree = git.writeGitTree
+    const hook = vi.spyOn(git, 'writeGitTree').mockImplementationOnce(async (...args) => {
+      const hash = await writeTree(...args)
+      controller.abort(deadline)
+      return hash
+    })
+    try {
+      await expect(engine.capture(workspace, { sessionId, source: 'pre-turn' }, controller.signal)).rejects.toBe(deadline)
+      expect(await engine.list(workspace, sessionId)).toEqual([])
+      expect(await engine.capture(workspace, { sessionId, source: 'pre-turn' })).toBeDefined()
+    } finally { hook.mockRestore() }
+  })
+
   it('runs thirty real snapshot/restore cycles and leaves user Git, ignored files and nested repositories intact', async () => {
     const { workspace, root, homePath, engine } = await fixture()
     cleanGit(workspace, ['init', '--initial-branch=main'])

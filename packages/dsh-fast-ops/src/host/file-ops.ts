@@ -34,15 +34,22 @@ export async function readFilesBatch(
   } = {},
 ): Promise<{ items: ReadBatchItemResult[]; ref?: StorageReference; spilled: boolean }> {
   const capped = files.slice(0, 32)
+  const snapshots = new Map<string, Promise<{ lines: string[]; revision: string } | undefined>>()
   const results: ReadBatchItemResult[] = await Promise.all(
     capped.map(async (item) => {
       const resolved = resolveSafeWorkspacePath(rootDir, item.path)
       if (!resolved.ok) return { path: item.path, error: resolved.error }
       try {
-        const buf = await readFile(resolved.absolutePath)
-        if (isLikelyBinary(buf)) return { path: resolved.relativePath, error: 'binary-file' }
-        const text = buf.toString('utf8')
-        const lines = text.split(/\r?\n/u)
+        let snapshot = snapshots.get(resolved.absolutePath)
+        if (!snapshot) {
+          snapshot = readFile(resolved.absolutePath).then(bytes => isLikelyBinary(bytes) ? undefined : {
+            lines: bytes.toString('utf8').split(/\r?\n/u), revision: sha256Hex(bytes),
+          })
+          snapshots.set(resolved.absolutePath, snapshot)
+        }
+        const file = await snapshot
+        if (!file) return { path: resolved.relativePath, error: 'binary-file' }
+        const { lines, revision } = file
         const offset = Math.max(1, Math.floor(item.offset ?? 1))
         const limit = Math.max(1, Math.min(2000, Math.floor(item.limit ?? 200)))
         const startIdx = Math.min(lines.length, offset - 1)
@@ -50,7 +57,7 @@ export async function readFilesBatch(
         const slice = lines.slice(startIdx, endIdx).join('\n')
         return {
           path: resolved.relativePath,
-          revision: sha256Hex(buf),
+          revision,
           totalLines: lines.length,
           startLine: lines.length === 0 ? 0 : startIdx + 1,
           endLine: endIdx,

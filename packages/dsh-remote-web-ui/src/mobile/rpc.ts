@@ -52,8 +52,8 @@ export async function callUnary<T>(
   method: string,
   payload: unknown,
   signal?: AbortSignal,
+  rpcId = mintRpcId(),
 ): Promise<T> {
-  const rpcId = mintRpcId()
   let response: Response
   try {
     response = await fetch(`/m/api/${method}`, {

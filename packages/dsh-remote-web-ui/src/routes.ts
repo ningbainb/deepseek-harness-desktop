@@ -156,7 +156,7 @@ function parsePairPayload<T>(schema: ZodType<T>, body: Record<string, unknown> |
 }
 
 /** Read a request body up to MAX_BODY_BYTES and parse it as JSON. */
-async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {
+export async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {

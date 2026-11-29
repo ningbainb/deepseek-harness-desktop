@@ -63,6 +63,8 @@ export interface ApprovalRequestLike {
     agent: AgentLike;
     toolName: string;
     callId?: string;
+    reason?: string;
+    displayReason?: Readonly<Record<string, string>>;
     signal?: AbortSignal;
 }
 export type ApprovalOutcome = 'allowed-once' | 'rejected' | 'cancelled' | 'unavailable';

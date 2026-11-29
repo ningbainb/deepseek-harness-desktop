@@ -122,7 +122,10 @@ export interface TestResult {
   ok: boolean
   latencyMs?: number
   error?: string
+  hostKey?: { reason: 'unknown' | 'changed' | 'revoked' | 'certificate'; endpoint: string; fingerprint: string }
 }
+
+export type ConfirmedHostKey = Pick<NonNullable<TestResult['hostKey']>, 'endpoint' | 'fingerprint'>
 
 /** Host edit payload (create/update); 'alias' comes from the URL for updates. */
 export interface HostPayload {

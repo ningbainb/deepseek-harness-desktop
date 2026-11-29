@@ -420,7 +420,21 @@ try {
   })
   try {
     await clickMcpControl(window, iframe, 'save', 'Save fixture note')
-    await card.locator('[data-mcp-app-approval] [data-mcp-app-continue]').click({ timeout })
+    const continueButton = card.locator('[data-mcp-app-approval] [data-mcp-app-continue]')
+    await continueButton.scrollIntoViewIfNeeded({ timeout })
+    // CDP can click a background window. The production signer accepts input only from the focused desktop window.
+    await page.bringToFront()
+    const foreground = await window.evaluate(async main => {
+      if (main.isMinimized()) main.restore()
+      main.show()
+      main.focus()
+      main.webContents.focus()
+      const deadline = Date.now() + 5_000
+      while (!main.isFocused() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25))
+      return main.isFocused()
+    })
+    assert.ok(foreground, 'the native approval button is in the foreground desktop window')
+    await continueButton.click({ timeout })
     const prompts = await app.evaluate(async () => {
       const approval = globalThis.mcpFixtureApproval
       const deadline = Date.now() + 10_000
@@ -455,7 +469,7 @@ try {
   console.log('Electron dialog response was simulated at the native dialog boundary')
 } catch (error) {
   await page?.screenshot({ path: join(temporary, 'failure.png'), timeout: 5_000 }).catch(() => {})
-  if (page) {
+  if (page && !page.isClosed()) {
     const frames = await Promise.all(page.frames().map(async frame => ({
       url: frame.url(), parent: frame.parentFrame()?.url(),
       details: await frame.locator('body').evaluate(body => ({
@@ -467,7 +481,7 @@ try {
         messages: body.ownerDocument.defaultView?.mcpFixtureMessages,
       }), undefined, { timeout: 2_000 }).catch(() => undefined),
     })))
-    const nativeFrames = await (await app.browserWindow(page)).evaluate(async window => {
+    const nativeFrames = await app.browserWindow(page).then(handle => handle.evaluate(async window => {
       return Promise.all(window.webContents.mainFrame.framesInSubtree.map(async frame => ({
         url: frame.url,
         details: await Promise.race([
@@ -482,7 +496,7 @@ try {
           new Promise(resolve => setTimeout(() => resolve({ error: 'Frame execution timed out' }), 2000)),
         ]),
       })))
-    }).catch(error => ({ error: error.message }))
+    })).catch(error => ({ error: error.message }))
     console.error('MCP App frame diagnostics', JSON.stringify({ frames, nativeFrames, errors: frameErrors }, null, 2))
   }
   if (modelErrors.length) console.error('Synthetic model errors', modelErrors)

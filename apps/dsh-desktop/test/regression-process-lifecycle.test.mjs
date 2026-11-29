@@ -26,6 +26,19 @@ test('CORE regression retains the real background-residency lifecycle verifier',
   assert.match(verifier, /closeIsolatedElectron\(application, \{ child: applicationChild \}\)/u)
 })
 
+test('Windows source core runs the SSH, Composer/companion and LAN gateway fixtures once using source mode', async () => {
+  const runner = await readFile(new URL('../scripts/run-regression-e2e.mjs', import.meta.url), 'utf8')
+  const start = runner.indexOf('const CORE_SUITES = [')
+  const end = runner.indexOf('const PACKAGED_SUITES = [', start)
+  const suites = new Function('SOURCE_ONLY', 'process', `${runner.slice(start, end)}; return CORE_SUITES`)
+  const environment = { platform: 'win32', env: {} }
+  for (const suffix of ['ssh', 'agent-work', 'local-lan-gateway']) {
+    const script = `scripts/verify-packaged-${suffix}.mjs`
+    assert.deepEqual(suites(true, environment).filter(suite => suite.script === script).map(suite => suite.args), [['--source']])
+    assert.ok(suites(false, environment).every(suite => suite.script !== script))
+  }
+})
+
 for (const completedAt of [89_999, 90_000, 90_001]) {
   test(`background quit inventory completing at ${completedAt}ms obeys the unchanged 90s deadline`, async () => {
     const source = await readFile(new URL('../scripts/verify-background-residency.mjs', import.meta.url), 'utf8')

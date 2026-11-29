@@ -15,6 +15,11 @@ export interface FastOpsStateResponse {
         totalRefs: number;
         totalBytes: number;
         totalItems: number;
+        hits?: number;
+        misses?: number;
+        hitRate?: number | null;
+        ttlEvictions?: number;
+        capacityEvictions?: number;
     };
 }
 export declare function fetchFastOpsState(): Promise<FastOpsStateResponse>;

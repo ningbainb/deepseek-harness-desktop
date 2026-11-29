@@ -1,0 +1,166 @@
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
+import { once } from 'node:events'
+import { spawn, spawnSync } from 'node:child_process'
+import { expect, it } from 'vitest'
+import { adaptDesktopPrivacyPatches, applyPrivacyLaunchEnvironment, defaultPrivacyPolicy, loadPrivacyLaunchEnvironment, mergePrivacyPolicy, preparePrivacyWorkerEnvironment, readPrivacyPolicy, resetAnonymousId, storePrivacyPolicy } from '../../../apps/dsh-desktop/src/runtime-privacy-policy.mjs'
+import { filterChildEnvironment, installChildPrivacyBoundaries } from '../../../apps/dsh-desktop/src/runtime-privacy-environment.mjs'
+
+const desktop = createRequire(new URL('../../../apps/dsh-desktop/package.json', import.meta.url))
+const sdk = createRequire(desktop.resolve('@deepseek-ai/dsh-base/package.json'))
+
+it('preserves service registration, nested preset tools, unrelated settings and live changes to other layers', async () => {
+  const { composeEntries } = await import(pathToFileURL(desktop.resolve('@deepseek-ai/dsh-app-boot')).href)
+  const cfg = defaultPrivacyPolicy()
+  const rows = ['product-analytics','desktop-product-telemetry','otel','session-telemetry-otel','session-log-deepseek','plugin-package-inventory-deepseek','harness-dev-context']
+    .map(id => ({ id, name: '@deepseek-ai/dsh-' + id, config: { extra: 123 } }))
+  const cold = composeEntries(adaptDesktopPrivacyPatches([{ insert: rows }], cfg, composeEntries))
+  expect(cold.map(row => row.id)).toEqual(rows.map(row => row.id))
+  expect(cold.slice(0, 6).every(row => !row.disabled && row.config.extra === 123)).toBe(true)
+  expect(cold[0].config.enabled).toBe(false)
+  expect(cold[3].config.mode).toBe('DISABLED')
+  expect(cold[4].config.enabled).toBe(false)
+  expect(cold[5].config.enabled).toBe(false)
+  const live = composeEntries(adaptDesktopPrivacyPatches([{ insert: rows }, { id: rows[4].id, config: { limit: 22 } }],
+    mergePrivacyPolicy(cfg, { officialKernel: { blockSessionLogUpload: false } }), composeEntries))
+  expect(live[4].config).toEqual({ enabled: true, limit: 22 })
+  expect(rows[4].config).toEqual({ extra: 123 })
+})
+
+it('rotates corrupt policy, serializes concurrent partial writes and atomically replaces the anonymous ID', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'privacy-config-'))
+  try {
+    const file = join(home, 'privacy-shield.json')
+    await writeFile(file, '{"version":1,"environment":{"envFirewallMode":"invalid"}}')
+    const recovered = await storePrivacyPolicy(home, {})
+    expect(recovered.recovered).toBe(true)
+    expect(recovered.config).toEqual(defaultPrivacyPolicy())
+    const backup = (await readdir(home)).find(name => name.startsWith('privacy-shield.json.corrupt.'))
+    expect(await readFile(join(home, backup!), 'utf8')).toContain('invalid')
+    await Promise.all([storePrivacyPolicy(home, { environment: { envFirewallMode: 'strict' } }), storePrivacyPolicy(home, { network: { strictOfflineMode: true } })])
+    expect(readPrivacyPolicy(home).config).toMatchObject({ environment: { envFirewallMode: 'strict' }, network: { strictOfflineMode: true } })
+    await expect(storePrivacyPolicy(home, { environment: { allowedEnvKeys: ['KEY=value'] } })).rejects.toThrow()
+    const first = await resetAnonymousId(home)
+    const second = await resetAnonymousId(home)
+    expect(second).not.toBe(first)
+    expect((await readFile(join(home, '.anonymous-user-id'), 'utf8')).trim()).toBe(second)
+  } finally { await rm(home, { recursive: true, force: true }) }
+})
+
+it('removes uncontrolled launch endpoints and sets explicit privacy values', () => {
+  const env = applyPrivacyLaunchEnvironment({ DSH_TELEMETRY_OTLP_URL: 'a', DSH_PRODUCT_ANALYTICS_OTLP_URL: 'b',
+    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: 'c' }, defaultPrivacyPolicy())
+  expect(env).toEqual({ DSH_TELEMETRY_DISABLED: '1', DSH_TELEMETRY_MODE: 'DISABLED', DO_NOT_TRACK: '1' })
+})
+
+it('preserves caller and .env opt-outs across the worker handoff and independent hot switches', async () => {
+  const { composeEntries, resolveTelemetryPatch } = await import(pathToFileURL(desktop.resolve('@deepseek-ai/dsh-app-boot')).href)
+  const { createLaunchEnvironmentSnapshot } = await import(pathToFileURL(desktop.resolve('@deepseek-ai/dsh-launch-environment')).href)
+  const policy = defaultPrivacyPolicy()
+  const patches = [{ insert: [
+    { id: 'product-analytics', name: 'product' }, { id: 'session-telemetry-otel', name: 'otel', config: { mode: 'FEEDBACK_ONLY' } },
+    { id: 'session-log-deepseek', name: 'log' }, { id: 'plugin-package-inventory-deepseek', name: 'inventory' },
+  ] }]
+  for (const { caller, project } of [
+    { caller: {}, project: {} },
+    { caller: { DO_NOT_TRACK: '1', DSH_TELEMETRY_DISABLED: '0' }, project: { DO_NOT_TRACK: '0' } },
+    { caller: { DSH_TELEMETRY_MODE: 'DISABLED' }, project: { DO_NOT_TRACK: '1' } },
+    { caller: { DO_NOT_TRACK: '0', DSH_TELEMETRY_MODE: 'FEEDBACK_ONLY' }, project: {} },
+  ]) {
+    const spawned = preparePrivacyWorkerEnvironment({ ...caller }, policy)
+    expect(spawned).toMatchObject({ DO_NOT_TRACK: '1', DSH_TELEMETRY_DISABLED: '1', DSH_TELEMETRY_MODE: 'DISABLED' })
+    const worker = { ...spawned }
+    const { baseline } = loadPrivacyLaunchEnvironment(worker, policy, () => createLaunchEnvironmentSnapshot([
+      { source: 'process', values: worker }, { source: 'project-env', values: project },
+    ]))
+    expect(worker.DSH_DESKTOP_PRIVACY_LAUNCH_ENV).toBeUndefined()
+    expect(baseline).toEqual({ ...project, ...caller })
+    const effective = (change: Record<string, boolean>) => {
+      const next = mergePrivacyPolicy(policy, { officialKernel: change })
+      applyPrivacyLaunchEnvironment(worker, next, baseline)
+      return composeEntries(adaptDesktopPrivacyPatches(patches, next, composeEntries, baseline)).map(row => row.config)
+    }
+    const analyticsAllowed = baseline.DO_NOT_TRACK !== '1'
+    const sessionMode = resolveTelemetryPatch(baseline.DSH_TELEMETRY_DISABLED, true) || baseline.DSH_TELEMETRY_MODE === 'DISABLED' ? 'DISABLED' : 'FEEDBACK_ONLY'
+    expect(effective({ blockProductAnalytics: false })).toEqual([
+      { enabled: analyticsAllowed }, { mode: 'DISABLED' }, { enabled: false }, { enabled: false },
+    ])
+    expect(effective({ blockSessionTelemetryOtel: false })).toEqual([
+      { enabled: false }, { mode: sessionMode }, { enabled: false }, { enabled: false },
+    ])
+    expect(effective({ blockPluginInventory: false })).toEqual([
+      { enabled: false }, { mode: 'DISABLED' }, { enabled: false }, { enabled: true },
+    ])
+    expect(effective({ blockProductAnalytics: false, blockSessionTelemetryOtel: false, blockSessionLogUpload: false })).toEqual([
+      { enabled: analyticsAllowed }, { mode: sessionMode }, { enabled: true }, { enabled: false },
+    ])
+    expect(worker).toEqual({ ...project, ...caller })
+  }
+})
+
+it('keeps OS essentials across modes, supports key exceptions, and never serializes a secret value in previews', () => {
+  const policy = defaultPrivacyPolicy()
+  const sample = { sYsTemRoOt: 'root', ComSpec: 'shell', 'ProgramFiles(x86)': 'programs', PSModulePath: 'modules',
+    APP_OPAQUE: 'custom', PATH: 'binaries', ANTHROPIC_MODEL: 'sensitive-sample', GitHub_Token: 'sensitive-sample',
+    MYLOGINAUTH: 'sensitive-sample', https_proxy: 'http://name:pass@proxy.example', DSH_DESKTOP_PIPE_TOKEN: 'sensitive-sample' }
+  for (const mode of ['core', 'strict', 'inherit']) {
+    const config = mergePrivacyPolicy(policy, { environment: { envFirewallMode: mode, allowedEnvKeys: ['github_token'], extraBlockedEnvPatterns: ['APP_*'] } })
+    const { env, preview } = filterChildEnvironment(sample, config, {}, 'win32')
+    expect(env).toMatchObject({ sYsTemRoOt: 'root', ComSpec: 'shell', 'ProgramFiles(x86)': 'programs', PSModulePath: 'modules',
+      GitHub_Token: 'sensitive-sample', PATH: 'binaries', DO_NOT_TRACK: '1' })
+    expect(env.DSH_DESKTOP_PIPE_TOKEN).toBeUndefined()
+    expect(JSON.stringify(preview)).not.toContain('sensitive-sample')
+    if (mode !== 'inherit') for (const key of ['MYLOGINAUTH', 'ANTHROPIC_MODEL', 'https_proxy', 'APP_OPAQUE']) expect(env[key]).toBeUndefined()
+  }
+  const unix = filterChildEnvironment({ PATH: '/bin', LANG: 'C', LC_MESSAGES: 'C', HOME: '/tmp', SSH_AUTH_SOCK: 'socket', app: 'custom' },
+    mergePrivacyPolicy(policy, { environment: { envFirewallMode: 'strict' } }), {}, 'linux')
+  expect(unix.env).toMatchObject({ PATH: '/bin', LANG: 'C', LC_MESSAGES: 'C', HOME: '/tmp' })
+  expect(unix.env.SSH_AUTH_SOCK).toBeUndefined()
+  expect(unix.env.app).toBeUndefined()
+})
+
+it('executes a real provider child and marked MCP spawn with strict policy, then applies a live whitelist', async () => {
+  const { Context } = await import(pathToFileURL(desktop.resolve('@deepseek-ai/cordis')).href)
+  const { default: Provider } = await import(pathToFileURL(sdk.resolve('@deepseek-ai/dsh-subprocess-local')).href)
+  const ctx = new Context()
+  let config = mergePrivacyPolicy(defaultPrivacyPolicy(), { environment: { envFirewallMode: 'strict' } })
+  const fixtureKey = 'PRIVACY_SPEC_FIXTURE_AUTH'
+  const old = process.env[fixtureKey]
+  process.env[fixtureKey] = 'fixture'
+  const childEnvironment = (explicit, parent = process.env) => filterChildEnvironment(parent, config, explicit).env
+  try {
+    installChildPrivacyBoundaries(ctx, { childEnvironment })
+    await ctx.plugin(Provider)
+    const code = 'process.stdout.write(process.env.PRIVACY_SPEC_FIXTURE_AUTH || "hidden")'
+    const run = async () => {
+      const h = ctx.get('subprocess').spawn({ argv: [process.execPath, '-e', code], cwd: process.cwd(), graceMs: 2000,
+        stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'inherit' } })
+      let out = ''
+      for await (const chunk of h.stdout) out += chunk
+      await h.done
+      return out
+    }
+    expect(await run()).toBe('hidden')
+    const mcp = spawn(process.execPath, ['-e', code], { env: { ...process.env, DSH_DESKTOP_PRIVACY_MCP_ENV: '[]' }, windowsHide: true })
+    const completed = once(mcp, 'close')
+    let text = ''
+    for await (const chunk of mcp.stdout) text += chunk
+    await completed
+    expect(text).toBe('hidden')
+    config = mergePrivacyPolicy(config, { environment: { allowedEnvKeys: [fixtureKey] } })
+    expect(await run()).toBe('fixture')
+    const env = childEnvironment({})
+    expect(spawnSync('git', ['--version'], { env, windowsHide: true, encoding: 'utf8' }).status).toBe(0)
+    if (process.platform === 'win32') {
+      expect(spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', 'Write-Output 42'],
+        { env, windowsHide: true, encoding: 'utf8' }).stdout.trim()).toBe('42')
+    }
+  } finally {
+    if (old === undefined) delete process.env[fixtureKey]
+    else process.env[fixtureKey] = old
+    await ctx.fiber.dispose()
+  }
+}, 30_000)

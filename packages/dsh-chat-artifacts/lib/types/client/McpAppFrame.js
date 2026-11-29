@@ -1,5 +1,7 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { APP_ADAPTER_SLOT } from "./app-adapter.js";
+import { selectPluginPresentation } from "./plugin-presentation.js";
 import { asObject, McpAppError, MCP_APP_API, MCP_APP_MIME, MCP_APP_TIMEOUT, MCP_APP_USER_REJECTED, readMcpAppPayload, } from "../core/mcp-apps.js";
 import { canRunArtifactScripts } from "./frame-document.js";
 import { buildMcpAppDocument, readMcpAppFrameMessage, sendMcpAppFrameMessage } from "./mcp-app-document.js";
@@ -44,7 +46,7 @@ async function appRequest(path, init, signal) {
 const useDesktopSandbox = () => typeof window !== 'undefined' && window.self === window.top
     && window.location.protocol === 'dsh-runtime:'
     && canRunArtifactScripts(window.location, window.__dshArtifactSandboxGuarded === true);
-export function McpAppCard({ app, t, inputActions }) {
+export function McpAppCard({ app, t, inputActions, adapters, renderSlot }) {
     const dialog = useRef(null);
     const teardown = useRef();
     const [fullscreen, setFullscreen] = useState(false);
@@ -55,6 +57,14 @@ export function McpAppCard({ app, t, inputActions }) {
     const [resource, setResource] = useState();
     const [loadError, setLoadError] = useState(false);
     const canMount = useDesktopSandbox();
+    const declaration = useSyncExternalStore(adapters.subscribe, () => adapters.forServer(app.server));
+    const variants = declaration.split(',');
+    const native = variants.includes('native-full') ? 'full' : variants.includes('native-partial') ? 'partial' : undefined;
+    // Web fallback can run only in an installed adapter in the guarded Desktop container.
+    const plan = selectPluginPresentation({ native, schema: variants.includes('schema'), island: canMount && !loadError, web: canMount && variants.includes('web') });
+    const body = plan.secondary ?? plan.primary;
+    const { title, server, resourceUri, resultPreview } = app;
+    const adapt = (variant) => renderSlot(APP_ADAPTER_SLOT, { title, server, resourceUri, resultPreview }, { entryKey: server + '#' + variant, fallback: _jsx("p", { role: "status", children: t('mcp.unavailable') }) });
     const afterTeardown = useCallback((reason, change) => {
         const current = teardown.current;
         if (current)
@@ -63,11 +73,12 @@ export function McpAppCard({ app, t, inputActions }) {
             change();
     }, []);
     const reload = useCallback(() => {
+        setLoadError(false);
         setResource(undefined);
         setRevision(value => value + 1);
     }, []);
     useEffect(() => {
-        if (!canMount || !visible || collapsed)
+        if (body !== 'island' || !visible || collapsed)
             return;
         const abort = new AbortController();
         setLoadError(false);
@@ -84,7 +95,7 @@ export function McpAppCard({ app, t, inputActions }) {
         }).catch(() => { if (!abort.signal.aborted)
             setLoadError(true); });
         return () => abort.abort();
-    }, [app.handle, app.sessionId, canMount, collapsed, revision, visible]);
+    }, [app.handle, app.sessionId, body, collapsed, revision, visible]);
     useEffect(() => {
         if (!dialog.current || typeof IntersectionObserver !== 'function')
             return;
@@ -131,9 +142,9 @@ export function McpAppCard({ app, t, inputActions }) {
                                     if (!collapsed)
                                         setResource(undefined);
                                     setCollapsed(!collapsed);
-                                }), children: t(collapsed ? 'card.expand' : 'card.collapse') })] })] }), !collapsed && _jsxs(_Fragment, { children: [domains.length > 0 && _jsxs("div", { className: css.mcpAppStatus, children: [_jsx("span", { children: t(network ? 'mcp.networkAllowed' : 'mcp.networkBlocked') }), _jsx("span", { className: css.mcpAppDomains, children: domains.join(', ') }), _jsx("button", { type: "button", className: css.actionButton, onClick: () => afterTeardown('network-policy', () => setNetwork(!network)), children: t(network ? 'mcp.revokeNetwork' : 'mcp.allowNetwork') })] }), visible && resource && !unavailable
+                                }), children: t(collapsed ? 'card.expand' : 'card.collapse') })] })] }), !collapsed && _jsxs(_Fragment, { children: [native && adapt('native-' + native), (body === 'schema' || body === 'web') && adapt(body), body === 'island' && domains.length > 0 && _jsxs("div", { className: css.mcpAppStatus, children: [_jsx("span", { children: t(network ? 'mcp.networkAllowed' : 'mcp.networkBlocked') }), _jsx("span", { className: css.mcpAppDomains, children: domains.join(', ') }), _jsx("button", { type: "button", className: css.actionButton, onClick: () => afterTeardown('network-policy', () => setNetwork(!network)), children: t(network ? 'mcp.revokeNetwork' : 'mcp.allowNetwork') })] }), body === 'unavailable' && _jsx("p", { role: "status", children: t('mcp.unavailable') }), body === 'island' && (visible && resource && !unavailable
                         ? _jsx(McpAppView, { app: app, resource: resource, inputActions: inputActions, network: network, fullscreen: fullscreen, setFullscreen: setFullscreen, setCollapsed: setCollapsed, teardown: teardown, t: t }, app.handle + ':' + revision + ':' + network)
-                        : _jsx("p", { className: css.mcpAppStatus, role: "status", children: unavailable ? t('mcp.unavailable') : !visible ? t('card.frameUnloaded') : t('mcp.loading') }), _jsxs("details", { className: css.mcpAppRaw, children: [_jsx("summary", { children: t('mcp.rawResult') }), _jsx("pre", { children: _jsx("code", { children: app.resultPreview }) })] })] })] });
+                        : _jsx("p", { className: css.mcpAppStatus, role: "status", children: unavailable ? t('mcp.unavailable') : !visible ? t('card.frameUnloaded') : t('mcp.loading') })), _jsxs("details", { className: css.mcpAppRaw, children: [_jsx("summary", { children: t('mcp.rawResult') }), _jsx("pre", { children: _jsx("code", { children: app.resultPreview }) })] })] })] });
 }
 function McpAppView({ app, resource, network, fullscreen, setFullscreen, setCollapsed, teardown, t, inputActions }) {
     const frame = useRef(null);

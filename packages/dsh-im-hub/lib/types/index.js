@@ -177,7 +177,7 @@ export function apply(ctx, options = {}) {
                     sendJson(response, 400, { error: 'invalid decision' });
                     return;
                 }
-                const accepted = hub.approvalBridge.resolveById(body.id, body.decision);
+                const accepted = await hub.approvalBridge.resolveByIdConfirmed(body.id, body.decision);
                 sendJson(response, accepted ? 200 : 409, { accepted });
                 return;
             }

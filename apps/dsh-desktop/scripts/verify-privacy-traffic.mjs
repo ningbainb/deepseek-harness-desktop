@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { _electron as electron } from 'playwright'
+import electronPath from 'electron'
+import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
+import { rpc } from './runtime-rpc-fixture.mjs'
+
+const appDir = join(import.meta.dirname, '..')
+const root = await mkdtemp(join(tmpdir(), 'dsh-privacy-traffic-'))
+const home = join(root, 'home'), userData = join(root, 'user-data'), workspace = join(root, 'workspace')
+const logPath = join(root, 'probe.log')
+const collector = 'dsh-otel-collector.deepseeksvc.com'
+const marker = 'Privacy transport verification complete.'
+const requests = []
+let collectorConnections = 0
+const network = createServer((_req, res) => res.writeHead(502).end())
+network.on('connect', (req, socket) => {
+  if (req.url.split(':')[0] === collector) collectorConnections++
+  socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
+})
+const mock = createServer(async (req, res) => {
+  if (req.url !== '/v1/messages' || req.method !== 'POST') return res.writeHead(404).end()
+  const chunks = []
+  for await (const chunk of req) chunks.push(chunk)
+  const body = JSON.parse(Buffer.concat(chunks).toString())
+  requests.push({ log: Object.hasOwn(body, 'dsh_session_log'), packages: Object.hasOwn(body, 'dsh_plugin_packages'),
+    official: typeof req.headers['x-deepseek-harness-user-id'] === 'string', stream: body.stream })
+  res.writeHead(200, { 'content-type': 'text/event-stream' })
+  const send = (type, value) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...value }) + '\n\n')
+  send('message_start', { message: { id: 'msg_privacy_fixture', model: body.model, type: 'message', role: 'assistant', content: [],
+    stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 } } })
+  send('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
+  send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: marker } })
+  send('content_block_stop', { index: 0 })
+  send('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } })
+  send('message_stop', {})
+  res.end()
+})
+let app
+try {
+  await Promise.all([home, userData, workspace].map(dir => mkdir(dir)))
+  for (const server of [network, mock]) { server.listen(0, '127.0.0.1'); await once(server, 'listening') }
+  await writeFile(join(home, 'settings.yaml'), JSON.stringify({ 'llm-deepseek': {
+    baseURL: 'http://127.0.0.1:' + mock.address().port, apiKeyEnv: 'DSH_PRIVACY_FIXTURE_KEY',
+  } }))
+  await seedPrimaryRuntimePermissionForTest({ userData })
+  const proxy = 'http://127.0.0.1:' + network.address().port
+  app = await electron.launch({ executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir,
+    timeout: 120000,
+    env: { ...process.env, NODE_ENV: 'test', DSH_HOME: home, DSH_AGENTS_HOME: join(root, 'agents'),
+      DSH_DESKTOP_USER_DATA: userData, DSH_PRIVACY_FIXTURE_KEY: 'synthetic-offline-fixture',
+      DSH_PRIVACY_TEST_EVENTS: logPath,
+      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
+      DSH_DESKTOP_PROXY_MODE: 'fixed_servers', DSH_DESKTOP_PROXY_RULES: proxy,
+      DSH_DESKTOP_NO_PROXY: 'localhost,127.0.0.1,::1',
+    },
+  })
+  // Playwright clears NODE_OPTIONS from its own Electron launch. Set the
+  // observer on the newly launched app before it creates the isolated Runtime.
+  await app.evaluate((_electron, observer) => { process.env.NODE_OPTIONS = '--require="' + observer + '"' },
+    join(import.meta.dirname, 'privacy-runtime-observer.cjs').replaceAll('\\', '/'))
+  const page = await app.firstWindow({ timeout: 120000 })
+  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 180000 })
+  await page.waitForSelector('[data-dsh-frame]', { timeout: 60000 })
+  const workspaceId = await createFixtureWorkspace(page, workspace)
+  const { sessionId } = await rpc(page, 'session.create', { workspaceId })
+  const catalog = await page.evaluate(async () => {
+    const response = await fetch('/api/session/modelCatalog', { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: 'privacy-catalog', method: 'session/modelCatalog', payload: { args: {} } }) })
+    return (await response.json()).result.value
+  })
+  const models = catalog.groups.find(group => group.id === 'deepseek-official')?.models
+  assert.ok(models?.length >= 2, 'the official provider must expose the configured catalog')
+  for (const model of models.slice(0,2)) {
+    const selection = await rpc(page, 'session.selectModel', { sessionId, provider: 'deepseek-official', model: model.id })
+    assert.equal(selection.selected.model, model.id)
+  }
+  const reply = await rpc(page, 'session.prompt', { sessionId, requestId: crypto.randomUUID(), mode: 'queue',
+    content: [{ type: 'text', text: 'Reply to this local privacy transport test.' }] })
+  assert.equal(reply.accepted, true)
+  let streamed = false
+  for (let i = 0; i < 60; i++) {
+    const history = await rpc(page, 'session.page', { address: { kind: 'session', sessionId }, maxMessages: 10 })
+    if (JSON.stringify(history).includes(marker)) { streamed = true; break }
+    await delay(500)
+  }
+  assert.ok(streamed, 'official provider must consume the local Messages SSE stream')
+  assert.ok(requests.length > 0)
+  assert.ok(requests.every(req => req.official && req.stream && !req.log && !req.packages))
+  const feedback = await rpc(page, 'sessionFeedback.record', { sessionId, category: 'security-privacy-permission', text: 'Local feedback fixture.' })
+  assert.equal(feedback.value?.recorded ?? feedback.recorded, true)
+  const telemetry = await app.evaluate(async ({ session }, host) => {
+    const response = await session.defaultSession.fetch('https://' + host + '/v1/logs', { method: 'POST', body: '{}' })
+    return { status: response.status, body: await response.text() }
+  }, collector)
+  assert.deepEqual(telemetry, { status: 200, body: '{}' })
+  const state = await page.evaluate(async () => {
+    const response = await fetch('/api/dsh-privacy-shield/state', { headers: { 'x-dsh-privacy-shield': '1' } })
+    if (!response.ok) throw new Error('Privacy state HTTP ' + response.status)
+    return response.json()
+  })
+  assert.ok(state.recentAudit.some(entry => entry.layer === 'electron-webrequest'
+    && entry.target === collector && entry.action === 'blocked-by-egress'))
+  await closeIsolatedElectron(app)
+  app = undefined
+  const observations = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
+  assert.ok(observations.includes('observing-runtime'), 'verify native spawn observer was loaded')
+  assert.ok(observations.includes('loopback-connect'), 'verify Node transport observer saw the local model connection')
+  assert.ok(!observations.includes('hardware-probe'))
+  assert.ok(!observations.includes('collector-connect'))
+  assert.equal(collectorConnections, 0)
+  await rm(root, { recursive: true, force: true })
+  console.log(JSON.stringify({ modelRequests: requests.length, collectorConnections, feedbackRecorded: true,
+    hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, streamed }))
+} catch (error) {
+  console.error('Isolated privacy test home:', root)
+  throw error
+} finally {
+  try { await closeIsolatedElectron(app) }
+  finally { for (const server of [network, mock]) { server.closeAllConnections(); server.close() } }
+}
+

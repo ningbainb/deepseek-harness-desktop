@@ -4,6 +4,7 @@ import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 import { parseDocument, stringify } from 'yaml'
+import { isVolatile } from '@deepseek-ai/cosmokit'
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 import SettingsForms from '@deepseek-ai/dsh-settings'
 
@@ -23,11 +24,14 @@ const SECTION_ENTRIES = {
 
 export default class DesktopLegacySettings extends SettingsForms {
   get(namespace) {
-    const target = this.ownerContext.configEditor.configuration().find(({ entry }) =>
+    // Host plugins poll individual namespaces. The full editor description also
+    // reloads every bundle from disk to compute base values for settings forms.
+    const target = this.ownerContext.configEditor.entries().find(entry =>
       entry.options.id === namespace && entry.fiber?.state === 2)
     if (!target) return {}
-    const live = this.describe().find(descriptor => descriptor.ns === namespace)?.value ?? {}
-    return merge(target.entry.options.config ?? {}, live)
+    const shape = liveFormShape(target.fiber.runtime?.Config)
+    const live = shape && readFormValue(shape, target.fiber.effectiveConfig)
+    return merge(target.options.config ?? {}, live ?? {})
   }
 
   get documentPath() {
@@ -43,6 +47,33 @@ export function legacySettingsDigest(bytes) {
 
 function record(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function plainValue(value) {
+  if (isVolatile(value)) return plainValue(value.get())
+  if (Array.isArray(value)) return value.map(plainValue)
+  if (record(value)) return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, plainValue(child)]))
+  return value
+}
+
+// Mirror the values shown by the SDK's volatile forms for this entry. Ordinary
+// configuration (including a provider's apiKeyEnv) comes from the raw options.
+function liveFormShape(schema) {
+  if (schema?.meta?.volatile) return schema
+  if (schema?.type !== 'object') return undefined
+  const fields = Object.entries(schema.dict ?? {}).flatMap(([key, child]) => {
+    const shape = liveFormShape(child)
+    return shape ? [[key, shape]] : []
+  })
+  return fields.length ? { type: 'object', dict: Object.fromEntries(fields) } : undefined
+}
+
+function readFormValue(shape, value) {
+  if (isVolatile(value)) return readFormValue(shape, value.get())
+  if (shape.type !== 'object' || value === null || typeof value !== 'object'
+    || (Object.keys(value).length === 1 && typeof value.__jsExpr === 'string')) return plainValue(value)
+  return Object.fromEntries(Object.entries(shape.dict ?? {}).flatMap(([key, child]) =>
+    value[key] === undefined ? [] : [[key, readFormValue(child, value[key])]]))
 }
 
 function merge(under, over) {

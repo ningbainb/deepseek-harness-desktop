@@ -46,12 +46,20 @@ async function openInstalledMaintenance(window) {
   await window.locator('#refresh').click()
 }
 
+async function openSettingsDock(main) {
+  // The optional first-run chooser can mount just after the shell is ready.
+  await main.addLocatorHandler(main.locator('[data-dsh-first-run-root] [role="region"]'), async () => {
+    await main.keyboard.press('Escape')
+  })
+  await main.locator('[data-dsh-extension-dock-entry] button').click()
+}
+
 try {
   app = await electron.launch(launchOptions)
   const main = await app.firstWindow()
   await main.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120000 })
   await dismissFirstRunModelChooserWhenShown(main)
-  await main.locator('[data-dsh-extension-dock-entry] button').click()
+  await openSettingsDock(main)
   for (let attempt = 0; attempt < 120; attempt += 1) {
     dock = app.windows().find(candidate => candidate.url().includes('extensions.html'))
     if (dock) break
@@ -102,7 +110,7 @@ try {
   const restartedMain = await app.firstWindow()
   await restartedMain.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120000 })
   await dismissFirstRunModelChooserWhenShown(restartedMain)
-  await restartedMain.locator('[data-dsh-extension-dock-entry] button').click()
+  await openSettingsDock(restartedMain)
   for (let attempt = 0; attempt < 120; attempt += 1) {
     dock = app.windows().find(candidate => candidate.url().includes('extensions.html'))
     if (dock) break

@@ -11,6 +11,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { _electron as electron } from 'playwright'
+import electronPath from 'electron'
 
 import {
   TEST_PASSWORD,
@@ -20,7 +21,8 @@ import {
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const appPath = resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
+const source = process.argv.includes('--source') || process.env.DSH_DESKTOP_E2E_SOURCE === '1'
+const appPath = source ? electronPath : resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
   ?? join(appDir, 'dist', 'win-unpacked', 'DeepSeek Harness Desktop.exe'))
 const runtimeReadyTimeoutMs = process.env.CI ? 240_000 : 180_000
 const alias = 'g01-local'
@@ -40,7 +42,8 @@ async function launchDesktop() {
   const rendererErrors = []
   const application = await electron.launch({
     executablePath: appPath,
-    cwd: dirname(appPath),
+    args: source ? [join(appDir, 'src', 'main.mjs')] : [],
+    cwd: source ? appDir : dirname(appPath),
     env: {
       ...process.env,
       HOME: osHome,
@@ -56,8 +59,8 @@ async function launchDesktop() {
   page.on('pageerror', error => rendererErrors.push(error.message))
   try {
     await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: runtimeReadyTimeoutMs })
-    await dismissFirstRunModelChooserWhenShown(page)
     await dismissStartupContinuationDialogs(page)
+    await dismissFirstRunModelChooserWhenShown(page)
     await expandSidebarTools(page)
     await page.getByRole('button', { name: /打开拓展坞|Open Extension Dock/u }).waitFor({ state: 'visible', timeout: runtimeReadyTimeoutMs })
     assert.equal(await page.locator('[data-dsh-ssh-entry]').count(), 0, 'Desktop SSH has one Dock entry')
@@ -144,6 +147,8 @@ async function createHostThroughUi(page, port) {
   const row = panel.locator('tbody tr').filter({ hasText: alias })
   await row.waitFor({ state: 'visible', timeout: 10_000 })
   await row.getByRole('button', { name: /^(?:测试|Test)$/u }).click()
+  await row.getByText(/SHA256:[A-Za-z0-9+/]{43}/u).waitFor({ state: 'visible' })
+  await row.getByRole('button', { name: /指纹已核对，信任并连接|Fingerprint verified, trust and connect/u }).click()
   await row.getByText(/(?:连接成功|Connected)/u).waitFor({ state: 'visible', timeout: 20_000 })
   return row
 }
@@ -225,7 +230,7 @@ try {
     `expected a fresh SSH transport after application relaunch, observed ${sshServer.connectCount} after ${firstLaunchConnectCount}`,
   )
 
-  console.log('verified packaged SSH panel mount, GUI host creation, password-auth connection test, PTY input/output, persisted host reuse after full application relaunch, and no popup BrowserWindow')
+  console.log(`Verified ${source ? 'source' : 'packaged'} SSH panel, GUI host creation and fingerprint confirmation, password authentication, PTY I/O, trust after relaunch, and no popup BrowserWindow.`)
 } catch (error) {
   verificationError = error
   throw error

@@ -136,7 +136,8 @@ function seedPooledSftp(engine: SshEngine, alias: string, client: Client): void 
 
 beforeAll(async () => {
   server = await TestSshServer.start()
-  store = new HostStore(join(dir, 'hosts.json'))
+  store = new HostStore(join(dir, 'hosts.json'), join(dir, 'config'))
+  writeFileSync(store.knownHostsPath, server.knownHostLine)
   engine = new SshEngine(store, { idleTimeoutMs: 60_000, connectTimeoutMs: 5_000, defaultExecTimeoutMs: 5_000 })
 })
 
@@ -147,6 +148,23 @@ afterAll(async () => {
 })
 
 describe('exec', () => {
+  it('rejects unknown keys before use, reconfirms the exact key, and persists first trust across engines', async () => {
+    const isolated = join(dir, 'isolated')
+    const fresh = new HostStore(join(isolated, 'hosts.json'), join(isolated, 'config'))
+    fresh.create({ alias: 'confirmed', host: '127.0.0.1', port: server.port, user: TEST_USER, auth: { kind: 'password', password: TEST_PASSWORD } })
+    const original = new SshEngine(fresh)
+    const reopened = new SshEngine(fresh)
+    try {
+      await expect(original.exec('confirmed', 'true')).rejects.toMatchObject({ reason: 'unknown' })
+      const probe = await original.test('confirmed')
+      expect(probe.hostKey).toMatchObject({ reason: 'unknown', endpoint: `[127.0.0.1]:${server.port}` })
+      const identity = probe.hostKey!
+      expect((await original.test('confirmed', { ...identity, fingerprint: 'SHA256:wrong' })).ok).toBe(false)
+      expect((await original.test('confirmed', identity)).ok).toBe(true)
+      expect((await reopened.test('confirmed')).ok).toBe(true)
+    } finally { original.dispose(); reopened.dispose() }
+  })
+
   it('runs a command and captures stdout', async () => {
     addHost('exec-ok')
     const result = await engine.exec('exec-ok', 'echo hello')
@@ -190,6 +208,12 @@ describe('exec', () => {
 })
 
 describe('connection pool', () => {
+  it('rejects a removed alias even if its authenticated connection is still pooled', async () => {
+    addHost('removed-connection')
+    expect((await engine.test('removed-connection')).ok).toBe(true)
+    store.delete('removed-connection')
+    await expect(engine.exec('removed-connection', 'true')).rejects.toThrow(/not found/u)
+  })
   it('reuses one connection across execs', async () => {
     addHost('pool-reuse')
     const before = server.connectCount
@@ -305,6 +329,7 @@ describe.skipIf(!existsSync('/usr/sbin/sshd'))('sftp (real sshd)', () => {
   it('uploads, lists, and downloads files', async () => {
     const sshd = await TestSshd.start()
     try {
+      writeFileSync(store.knownHostsPath, sshd.knownHostLine, { flag: 'a' })
       store.create({
         alias: 'sftp-real',
         host: '127.0.0.1',

@@ -27,6 +27,9 @@ export function registerDesktopRuntimeScheme(protocol) {
       corsEnabled: false,
       allowServiceWorkers: false,
     },
+  }, {
+    scheme: 'dsh-privacy',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, allowServiceWorkers: false },
   }])
 }
 
@@ -39,7 +42,7 @@ function runtimeRequest(request) {
   return new Request(target, request)
 }
 
-export async function installDesktopRuntimeProtocol({ protocol, getProvider, beforeFetch, afterFetch }) {
+export async function installDesktopRuntimeProtocol({ protocol, getProvider, beforeFetch, afterFetch, transformResponse }) {
   if (typeof protocol?.handle !== 'function' || typeof getProvider !== 'function') {
     throw new TypeError('runtime protocol and provider getter are required')
   }
@@ -80,7 +83,7 @@ export async function installDesktopRuntimeProtocol({ protocol, getProvider, bef
       if (afterFetch) {
         try { await afterFetch(forwarded, response) } catch { /* observer must not break Runtime transport */ }
       }
-      return closeOnQuiesce(response)
+      return closeOnQuiesce(transformResponse ? await transformResponse(forwarded, response) : response)
     } catch (error) {
       if (quiescing) return new Response(null, { status: 204 })
       throw error

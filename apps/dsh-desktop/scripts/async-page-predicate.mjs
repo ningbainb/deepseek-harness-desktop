@@ -1,5 +1,9 @@
 import { setTimeout as delay } from 'node:timers/promises'
 
+export function isPageDocumentReplaced(error) {
+  return /Execution context was destroyed|Cannot find context with specified id/u.test(error?.message ?? '')
+}
+
 export async function waitForAsyncPageFunction(page, predicate, argument, { timeout = 30_000, polling = 100 } = {}) {
   if (!Number.isFinite(timeout) || timeout <= 0 || !Number.isFinite(polling) || polling <= 0) {
     throw new TypeError('Async page predicate timeout and polling must be positive finite numbers')
@@ -19,7 +23,7 @@ export async function waitForAsyncPageFunction(page, predicate, argument, { time
       try {
         value = await page.evaluate(predicate, argument)
       } catch (error) {
-        if (!/Execution context was destroyed|Cannot find context with specified id/u.test(error.message)) throw error
+        if (!isPageDocumentReplaced(error)) throw error
       }
       if (settled) return undefined
       if (value) return value

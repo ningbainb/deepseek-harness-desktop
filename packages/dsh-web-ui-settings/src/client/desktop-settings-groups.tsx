@@ -11,6 +11,7 @@ const definitions = [
   { id: PERSONAL_SECTION, zh: '个人偏好', en: 'Personal preferences', pages: [PERSONAL_SECTION] },
   { id: 'agent-presets', zh: '会话与 Agent', en: 'Sessions and agents', pages: ['agent-presets', 'prompt-pilot', 'agent-inbox', 'archived-sessions'] },
   { id: 'skin-center', zh: '外观', en: 'Appearance', pages: ['skin-center', 'better-sidebar'] },
+  { id: 'privacy-shield', zh: '隐私与安全', en: 'Privacy & Security', pages: ['privacy-shield'] },
   { id: 'plugins', zh: '工具与权限', en: 'Tools and permissions', pages: ['plugins', 'dsh-builtin-browser', 'im-hub', 'win-control', 'fast-ops', 'release-plugin-adapter'] },
 ] as const
 

@@ -23,6 +23,26 @@ export const REPO_ROOT = resolve(SCRIPT_DIR, '..')
  */
 const MANIFEST = [
   {
+    file: 'aside-messages.ts', source: 'shared/workbench/aside-messages.ts',
+    targets: ['dsh-web-ui-settings', 'dsh-remote-web-ui'].map(pkg => `packages/${pkg}/src/client/aside-messages.ts`),
+  },
+  {
+    file: 'SessionAside.tsx', source: 'shared/workbench/SessionAside.tsx',
+    targets: ['dsh-web-ui-settings', 'dsh-remote-web-ui'].map(pkg => `packages/${pkg}/src/client/SessionAside.tsx`),
+  },
+  {
+    file: 'local-host.ts', source: 'shared/workbench/local-host.ts',
+    targets: ['dsh-agent-inbox', 'dsh-remote-web-ui'].map(pkg => `packages/${pkg}/src/workbench/local-host.ts`),
+  },
+  {
+    file: 'types.ts', source: 'shared/workbench/types.ts',
+    targets: ['dsh-agent-inbox', 'dsh-task-board', 'dsh-remote-web-ui', 'dsh-pet'].map(pkg => `packages/${pkg}/src/workbench/types.ts`),
+  },
+  {
+    file: 'use-activity.ts', source: 'shared/workbench/use-activity.ts',
+    targets: ['dsh-agent-inbox', 'dsh-remote-web-ui', 'dsh-pet'].map(pkg => `packages/${pkg}/src/workbench/use-activity.ts`),
+  },
+  {
     file: 'loopback-request.ts',
     source: 'shared/host/loopback-request.ts',
     targets: [
@@ -56,6 +76,15 @@ const MANIFEST = [
     file: 'feature-telemetry.ts',
     source: 'shared/client/feature-telemetry.ts',
     targets: ['dsh-web-ui-settings', 'dsh-aionui-panel'].map(pkg => `packages/${pkg}/src/client/feature-telemetry.ts`),
+  },
+  {
+    file: 'plugin-presentation.ts',
+    source: 'shared/client/plugin-presentation.ts',
+    targets: [
+      'packages/dsh-web-ui-settings/src/client/plugin-presentation.ts',
+      'packages/dsh-chat-artifacts/src/client/plugin-presentation.ts',
+      'packages/dsh-remote-web-ui/src/mobile/plugin-presentation.ts',
+    ],
   },
   {
     file: 'settings-form.ts',

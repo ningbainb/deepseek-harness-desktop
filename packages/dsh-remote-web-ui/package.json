@@ -86,6 +86,7 @@
     "@deepseek-ai/dsh-api-session-controller": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-api-workspace-controller": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-client-connection": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-conversation": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-client-store": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-client-ui-primitives": "0.2.3-alpha.2",

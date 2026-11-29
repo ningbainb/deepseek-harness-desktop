@@ -145,3 +145,7 @@ The rows registered in the profile manifest:
 - Scheduled tasks: cron config/preset/validation, next-run time, auto real execution at the due time, status write-back, scheduled card marker, and one explicit authority: opted-in executable Desktop Host scheduling or browser fallback (which requires the tab to stay open)
 - One-click mount/unmount; after unmount the GUI restores and other managed segments are unaffected
 - README + automated tests covering storage read/write, state transitions, execution trigger, cron parsing, and the scheduler
+
+## Agent workbench
+
+Task activity reads summaries of session-linked runs from the existing Host ledger. Board changes notify open workbench views. Execution, scheduling and review continue to use this board.

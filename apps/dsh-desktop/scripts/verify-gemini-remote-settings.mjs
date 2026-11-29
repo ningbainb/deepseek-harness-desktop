@@ -79,8 +79,22 @@ try {
   })
   await useChineseFixtureLocale(app)
   page = await app.firstWindow({ timeout: 600_000 })
+  const mainWindow = await app.browserWindow(page)
+  const focusMainForInput = async () => {
+    await page.bringToFront()
+    const focused = await mainWindow.evaluate(async main => {
+      if (main.isMinimized()) main.restore()
+      main.show()
+      main.focus()
+      const deadline = Date.now() + 5_000
+      while (!main.isFocused() && Date.now() < deadline) await new Promise(done => setTimeout(done, 25))
+      return main.isFocused()
+    })
+    assert.ok(focused, 'the native ACP input must target the focused main window')
+  }
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
-  await page.locator('[data-conversation-session][data-conversation-region="chat"] [data-composer-card] button[data-dsh-relay-model-entry]').waitFor({ timeout })
+  const modelTriggerSelector = 'button[data-dsh-relay-model-entry="true"][aria-haspopup="menu"]'
+  await page.locator('[data-conversation-session][data-conversation-region="chat"] [data-composer-card]').locator(modelTriggerSelector).waitFor({ timeout })
 
   const workspace = await rpc(page, 'workspace.create', { path: workspacePath })
   const project = workspace.workspace ?? workspace
@@ -137,7 +151,7 @@ try {
 
   const nativeComposer = conversation.locator('[data-composer-card]')
   const nativeEditor = nativeComposer.getByRole('textbox')
-  const modelTrigger = nativeComposer.locator('button[data-dsh-relay-model-entry="true"]')
+  const modelTrigger = nativeComposer.locator(modelTriggerSelector)
   const transcript = conversation.locator('[data-antigravity-acp-chat]')
   const openModels = async () => {
     await modelTrigger.click({ timeout })
@@ -145,12 +159,19 @@ try {
   }
   const selectGemini = async id => {
     await openModels()
+    await focusMainForInput()
     await page.locator('[data-dsh-antigravity-model="' + id + '"]').click({ timeout })
   }
   const selectNative = async () => {
     await openModels()
-    await page.locator('[role="menuitemradio"][data-dsh-relay-provider="gemini-fixture"]').first().click({ timeout })
-    await modelTrigger.locator('xpath=self::*[@data-dsh-relay-provider="gemini-fixture"]').waitFor({ timeout })
+    const menu = nativeComposer.getByRole('menu')
+    const model = menu.getByRole('menuitemradio', { name: 'DeepSeek V4.1 Flash', exact: true })
+      .and(menu.locator('[data-dsh-relay-provider="gemini-fixture"]'))
+    await model.click({ timeout })
+    await menu.waitFor({ state: 'hidden', timeout })
+    assert.equal(await modelTrigger.count(), 1, 'the selected session has one model menu trigger')
+    assert.equal(await modelTrigger.getAttribute('data-dsh-relay-provider'), 'gemini-fixture')
+    await nativeComposer.locator(modelTriggerSelector + '[data-dsh-relay-provider="gemini-fixture"][aria-expanded="false"]').waitFor({ timeout })
   }
 
   const commands = nativeComposer.getByRole('button', { name: /^(?:指令|命令|添加文件或调用指令|添加文件或运行命令)$/u })
@@ -246,6 +267,7 @@ try {
   assert.deepEqual(switches, [{ sessionId: request.dshSessionId, modelId: 'gemini-fixture-b' }])
 
   await nativeEditor.fill('Reply with the current fixture model')
+  await focusMainForInput()
   await nativeComposer.locator('button[aria-busy]').click({ timeout })
   await page.waitForFunction(() => typeof window.geminiFixture.finishPrompt === 'function', undefined, { timeout })
   await nativeComposer.locator('[data-dsh-acp-stop]').waitFor({ timeout })
@@ -260,6 +282,7 @@ try {
   assert.equal(await page.evaluate(() => window.geminiFixture.starts.length), 1, 'reopening preserves the running session')
 
   await nativeEditor.fill('Reply again')
+  await focusMainForInput()
   await nativeEditor.press('Enter')
   await page.waitForFunction(() => window.geminiFixture.prompts.length === 2, undefined, { timeout })
   await page.evaluate(() => window.geminiFixture.finishPrompt())
@@ -291,8 +314,11 @@ try {
   await page.locator('[data-dsh-acp-workbench]').waitFor({ state: 'hidden', timeout })
   assert.ok(await nativeEditor.evaluate(element => element.ownerDocument.activeElement === element), 'closing ACP returns focus to the native editor')
   await openEngines('slash')
+  await focusMainForInput()
   await page.locator('[data-dsh-acp-agent="codex"]').click({ timeout })
   await page.waitForFunction(() => window.geminiFixture.starts.some(start => start.agentId === 'codex'), undefined, { timeout })
+  assert.equal(await page.evaluate(() => window.geminiFixture.proofs.at(-1)), true,
+    'the second native engine starts from a fresh main-process interaction')
   assert.equal(await nativeEditor.evaluate(element => element === window.originalGeminiComposer), true)
   await openEngines()
   await page.getByRole('button', { name: /使用 DeepSeek 对话|Use DeepSeek chat/u }).click({ timeout })

@@ -12,7 +12,9 @@ import type {
   SessionSummary,
   WorkspaceView,
 } from '../mobile-contract.ts'
-import { callUnary } from './rpc.ts'
+import { callUnary, mintRpcId } from './rpc.ts'
+import { hasPromptReceipt } from './prompt-receipt.ts'
+import type { MobileImage } from '../mobile-images.ts'
 
 /** One session.list page. */
 export interface SessionPage {
@@ -83,13 +85,38 @@ export async function history(
   }, signal)
 }
 
-/** Send one text prompt (queued: the agent picks it up in order). */
-export async function prompt(sessionId: string, text: string): Promise<void> {
-  await callUnary<{ accepted: true }>('session.prompt', {
-    sessionId,
-    mode: 'queue',
-    content: [{ type: 'text', text }],
-  })
+// Text never leaves this tab except through the authorized Host. An uncertain
+// attempt keeps its identity until a Host receipt or durable event settles it.
+const uncertain = new Map<string, { id: string; mode: 'queue' | 'steer' }>()
+const active = new Map<string, Promise<void>>()
+
+export function prompt(sessionId: string, text: string, mode: 'queue' | 'steer' = 'queue', images: readonly MobileImage[] = []): Promise<void> {
+  const key = JSON.stringify([sessionId, text, images])
+  const running = active.get(key)
+  if (running) return running
+  const previous = uncertain.get(key)
+  const requestId = previous?.id ?? mintRpcId()
+  const submit = async () => {
+    if (previous !== undefined) {
+      const tail = await history(sessionId, undefined, 12, AbortSignal.timeout(15_000))
+      if (hasPromptReceipt(tail.events, requestId)) {
+        uncertain.delete(key)
+        return
+      }
+      if (previous.mode !== mode) throw new Error('Retry using the original send mode / 请以最初选择的方式重试')
+    } else if (uncertain.size >= 64 || [...uncertain.keys()].reduce((sum, value) => sum + value.length, key.length) > 12 * 1024 * 1024) {
+      throw new Error('Too many unconfirmed messages / 待确认的消息过多')
+    }
+    uncertain.set(key, { id: requestId, mode })
+    const value = await callUnary<{ accepted: true }>('session.prompt', {
+      sessionId, mode, content: [...(text ? [{ type: 'text', text }] : []), ...images],
+    }, AbortSignal.timeout(30_000), requestId)
+    if (value?.accepted !== true) throw new Error('Missing Host receipt / 缺少主机回执')
+    uncertain.delete(key)
+  }
+  const promise = submit().finally(() => { active.delete(key) })
+  active.set(key, promise)
+  return promise
 }
 
 /** Send one slash command line (e.g. `/permission workspace-write`). */

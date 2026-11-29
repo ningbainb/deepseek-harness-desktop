@@ -1,3 +1,4 @@
+import { ActivityPane } from './ActivityPane.tsx'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
@@ -12,6 +13,9 @@ import css from './agent-inbox.module.css'
 import type { ApprovalItem, ChangesPage, DiffPreview, WorkspaceChanges } from '../core/types.ts'
 
 const zh = {
+  ledgerUnavailable: '暂时无法读取任务看板的执行记录', approvalList: '审批列表', reviewInSession: '在会话中查看', activity: '任务动态', activityEmpty: '暂无最近任务', activityOffline: '连接中断，正在重新连接', activityLimit: '显示最近 200 条，待处理请求优先',
+  'state.running': '执行中', 'state.approval': '等待审批', 'state.question': '等待回答', 'state.completed': '已完成',
+  'state.failed': '失败', 'state.interrupted': '已中断', 'state.blocked': '等待继续',
   open: '打开审批收件箱', description: '跨会话处理工具审批，集中查看工作区的 Git 变更。', reminderHint: '有工具调用等待审批时发送桌面通知。', saveFailed: '无法保存提醒设置。',
   title: '审批收件箱',
   approvals: '待审批', changes: '变更总览', approve: '批准一次', reject: '拒绝',
@@ -23,6 +27,9 @@ const zh = {
   argsSuffix: '项参数', filesUnit: '个变更文件',
 }
 const en: typeof zh = {
+  ledgerUnavailable: 'Task board execution records are unavailable', approvalList: 'Approval list', reviewInSession: 'View in session', activity: 'Task activity', activityEmpty: 'No recent tasks', activityOffline: 'Connection lost. Reconnecting…', activityLimit: 'Showing up to 200 items, with pending requests first.',
+  'state.running': 'Running', 'state.approval': 'Needs approval', 'state.question': 'Needs an answer', 'state.completed': 'Completed',
+  'state.failed': 'Failed', 'state.interrupted': 'Interrupted', 'state.blocked': 'Waiting to continue',
   open: 'Open approval inbox', description: 'Review tool approvals across sessions and inspect workspace Git changes.', reminderHint: 'Show a desktop notification when a tool call needs approval.', saveFailed: 'Could not save notification preferences.',
   title: 'Approval inbox',
   approvals: 'Pending approvals', changes: 'Workspace changes', approve: 'Allow once', reject: 'Reject',
@@ -54,10 +61,10 @@ function subscribeReminders(listener: () => void) {
   }
 }
 
-async function request<T>(path: string, decision?: { id: string; value: string }): Promise<T> {
+async function request<T>(path: string, decision?: { id: string; value: string }, signal?: AbortSignal): Promise<T> {
   const response = await fetch('/api/dsh-agent-inbox/' + path, {
     method: decision ? 'POST' : 'GET',
-    cache: 'no-store',
+    cache: 'no-store', signal,
     headers: { 'x-dsh-agent-inbox': '1', ...(decision && {
       'x-dsh-approval-id': decision.id,
       'x-dsh-approval-decision': decision.value,
@@ -194,7 +201,7 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   const [items, setItems] = useState<ApprovalItem[]>([])
   const [workspaces, setWorkspaces] = useState<WorkspaceChanges[]>()
   const [nextOffset, setNextOffset] = useState<number>()
-  const [tab, setTab] = useState<'approvals' | 'changes'>('approvals')
+  const [tab, setTab] = useState<'approvals' | 'changes' | 'activity'>('approvals')
   const [failed, setFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [desktopAvailable, setDesktopAvailable] = useState(false)
@@ -204,6 +211,14 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   const approvalRevision = useRef(0)
   const [changesRevision, setChangesRevision] = useState(0)
 
+  const applyPending = (rows: ApprovalItem[]) => {
+    setItems(rows)
+    const next = new Set(rows.map(item => item.id))
+    if (remindersEnabled()) for (const item of rows) {
+      if (!notified.current.has(item.id)) void desktop.showNotification({ category: 'approval', id: 'approval:' + item.id, title: t('title'), body: t('reminderBody') }).catch(() => {})
+    }
+    notified.current = next
+  }
   const refresh = async () => {
     if (activePoll.current) return
     activePoll.current = true
@@ -211,27 +226,38 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
     try {
       const rows = await request<ApprovalItem[]>('pending')
       if (approvalRevision.current !== revision) return
-      setItems(rows)
-      const next = new Set(rows.map(item => item.id))
-      if (remindersEnabled()) for (const item of rows) {
-        if (notified.current.has(item.id)) continue
-        void desktop.showNotification({ category: 'approval', id: 'approval:' + item.id, title: t('title'), body: t('reminderBody') }).catch(() => {})
-      }
-      notified.current = next
+      applyPending(rows)
     } catch {
       if (dialog.current?.open) setFailed(true)
     } finally { activePoll.current = false }
   }
   useEffect(() => {
-    let timer: ReturnType<typeof setInterval> | undefined
-    let disposed = false
+    let timer: ReturnType<typeof setTimeout>
+    const controller = new AbortController()
+    let cursor: string | undefined
+    const follow = async () => {
+      const revision = approvalRevision.current
+      let delay = 100
+      try {
+        const query = cursor ? '?' + new URLSearchParams({ cursor }) : ''
+        const next = await request<{ cursor: string; items: ApprovalItem[] } | null>('pending-changes' + query, undefined, controller.signal)
+        if (!controller.signal.aborted && next && approvalRevision.current === revision) {
+          cursor = next.cursor
+          applyPending(next.items)
+        }
+      } catch {
+        cursor = undefined
+        delay = 5000
+        if (!controller.signal.aborted && dialog.current?.open) setFailed(true)
+      }
+      if (!controller.signal.aborted) timer = setTimeout(() => void follow(), delay)
+    }
     void desktop.hasCapability('notifications.show').then(available => {
-      if (disposed || !available) return
+      if (controller.signal.aborted || !available) return
       setDesktopAvailable(true)
-      void refresh()
-      timer = setInterval(() => void refresh(), 1500)
+      void follow()
     }).catch(() => {})
-    return () => { disposed = true; clearInterval(timer) }
+    return () => { controller.abort(); clearTimeout(timer) }
   }, [])
 
   useEffect(() => {
@@ -262,8 +288,10 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
 
   useEffect(() => {
     if (!desktopAvailable) return
+    const openActivity = (event: Event) => { event.preventDefault(); setTab('activity'); openModal() }
     window.addEventListener(openEvent, openModal)
-    return () => window.removeEventListener(openEvent, openModal)
+    window.addEventListener('dsh:workbench:open', openActivity)
+    return () => { window.removeEventListener(openEvent, openModal); window.removeEventListener('dsh:workbench:open', openActivity) }
   }, [desktopAvailable])
 
   const navEntryRef = useRef<HTMLButtonElement | null>(null)
@@ -346,31 +374,28 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
   }}>
     <div className={css.modal}>
       <header className={css.header}>
-        <div className={css.modalTitle}>
-          <div className={css.markSmall} aria-hidden="true"><InboxIcon size={17} /></div>
-          <h2>{t('title')}</h2>
-        </div>
-        <div className={css.headerRight}>
-          <nav aria-label={t('title')} className={css.tabs}>
-            <button type="button" aria-pressed={tab === 'approvals'} onClick={() => { setTab('approvals'); setFailed(false) }}>
-              <span>{t('approvals')}</span>
-              <span className={css.count}>{items.length}</span>
-            </button>
-            <button type="button" aria-pressed={tab === 'changes'} disabled={busy} onClick={() => {
-              setTab('changes')
-              if (!workspaces) void loadChanges()
-            }}>
-              <span>{t('changes')}</span>
-            </button>
-          </nav>
-          <button type="button" className={css.iconBtn} aria-label={t('close')} title={t('close')} onClick={() => dialog.current?.close()}>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        <h2>{t('title')}</h2>
+        <button type="button" className={css.iconBtn} aria-label={t('close')} title={t('close')} onClick={() => dialog.current?.close()}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg>
+        </button>
+        <nav aria-label={t('title')} className={css.tabs}>
+          <button type="button" aria-pressed={tab === 'activity'} onClick={() => setTab('activity')}>{t('activity')}</button>
+          <button type="button" aria-pressed={tab === 'approvals'} onClick={() => { setTab('approvals'); setFailed(false) }}>
+            <span>{t('approvals')}</span>
+            <span className={css.count}>{items.length}</span>
           </button>
-        </div>
+          <button type="button" aria-pressed={tab === 'changes'} disabled={busy} onClick={() => {
+            setTab('changes')
+            if (!workspaces) void loadChanges()
+          }}>
+            <span>{t('changes')}</span>
+          </button>
+        </nav>
       </header>
       <div className={css.content}>
         {failed && <p role="alert" className={css.error}>{t('error')}</p>}
-        {tab === 'approvals' ? <>
+        {open && tab === 'activity' && <ActivityPane t={t} sessionTitle={sessionTitle} open={id => { dialog.current?.close(); openSession(id) }} approvals={() => { setTab('approvals'); void refresh() }} />}
+        {tab === 'activity' ? null : tab === 'approvals' ? <>
           {items.length === 0 ? <div className={css.emptyState}>
             <div className={css.emptyIcon} aria-hidden="true"><InboxIcon size={22} /></div>
             <strong>{t('empty')}</strong>
@@ -439,6 +464,12 @@ function Inbox({ t, openSession, sessionTitle }: EntryProps) {
 export const inject = ['slots', 'locale', 'uiWorkspace', 'sessions']
 export function apply(ctx: Context) {
   ctx.effect(() => ctx.locale.register('agent-inbox', { zh, en }))
+  if (typeof window !== 'undefined' && window.location.protocol === 'dsh-runtime:' && window.location.hostname === 'app') {
+    ctx.slots.inject('conversation.session.header.actions', () => ctx.slots.register({
+      name: 'conversation.session.header.actions', id: 'agent-workbench-activity', locale: 'agent-inbox',
+    }, ({ t }: Locale) => <button type="button" className={css.activityEntry} data-workbench-activity
+      title={t('activity')} aria-label={t('activity')} onClick={() => window.dispatchEvent(new Event('dsh:workbench:open'))}><InboxIcon size={16} /></button>))
+  }
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'agent-inbox', locale: 'agent-inbox',
     inject: () => ({

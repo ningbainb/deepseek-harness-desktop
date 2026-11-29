@@ -11,6 +11,48 @@ export const RELEASE_GUIDE_VERSION = DESKTOP_MANIFEST_VERSION
 export const RELEASE_GUIDE_SURFACE_ID = 'dsh-desktop-release-guide'
 
 export const RELEASE_GUIDES = Object.freeze({
+  '5.7.0': Object.freeze({
+    zh: Object.freeze({
+      badge: '版本新功能',
+      title: 'DeepSeek Harness Desktop 5.7.0',
+      subtitle: '在「隐私与安全」中查看网络访问，管理模型请求和本地工具可读的信息。',
+      hint: '可在帮助菜单中再次打开「本版本新功能」',
+      done: '开始使用',
+      closeLabel: '关闭版本新功能引导',
+      items: Object.freeze([
+        Object.freeze({ id: 'prompt-privacy', icon: 'inbox', title: '发送前检查敏感内容',
+          description: '草稿命中密钥等规则时，可返回编辑、用占位符替换或原样发送。使用本机模型时可选择免打扰。',
+          actionLabel: '查看模型设置', actionKind: 'models' }),
+        Object.freeze({ id: 'privacy-audit', icon: 'layout', title: '查看出站域名',
+          description: '从拓展坞的隐私胶囊查看出站域名、最近拦截和自检结果，进入设置可单独调整遥测与匿名统计。',
+          actionLabel: '打开拓展坞', actionKind: 'dock' }),
+        Object.freeze({ id: 'sensitive-files', icon: 'inbox', title: '审批敏感文件读取',
+          description: '工具读取 SSH 密钥或环境配置等敏感文件时，可拒绝本次请求或单次放行。' }),
+        Object.freeze({ id: 'subprocess-privacy', icon: 'terminal', title: '管理子进程环境和联网',
+          description: '查看隐藏的环境变量名并添加豁免。可为遵循代理设置的 Shell 或 MCP 子进程开启域名白名单。' }),
+      ]),
+    }),
+    en: Object.freeze({
+      badge: "What's New",
+      title: 'DeepSeek Harness Desktop 5.7.0',
+      subtitle: 'Use Privacy & Security to review connections and control what model requests and local tools can read.',
+      hint: "Reopen What's New from the Help menu",
+      done: 'Get started',
+      closeLabel: "Close What's New guide",
+      items: Object.freeze([
+        Object.freeze({ id: 'prompt-privacy', icon: 'inbox', title: 'Review sensitive text before sending',
+          description: 'When a draft contains a possible secret, edit it, replace the match, or send it as written. You can skip these prompts for local models.',
+          actionLabel: 'Open Model Settings', actionKind: 'models' }),
+        Object.freeze({ id: 'privacy-audit', icon: 'layout', title: 'Inspect outbound connections',
+          description: 'Open the privacy badge in the dock to see domains, recent blocks, and self-check results. Adjust telemetry and anonymous statistics separately in settings.',
+          actionLabel: 'Open Dock', actionKind: 'dock' }),
+        Object.freeze({ id: 'sensitive-files', icon: 'inbox', title: 'Approve sensitive file reads',
+          description: 'Deny a request or grant access once when a tool asks to read an SSH key, an environment file, or another protected path.' }),
+        Object.freeze({ id: 'subprocess-privacy', icon: 'terminal', title: 'Control subprocess access',
+          description: 'Review hidden environment variable names and add exceptions. Enable a domain allowlist for shell and MCP subprocesses that honor proxy settings.' }),
+      ]),
+    }),
+  }),
   '5.7.0-test.1': Object.freeze({
     zh: Object.freeze({
       badge: '版本新功能',

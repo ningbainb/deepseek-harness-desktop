@@ -126,6 +126,24 @@ describe('mobile api envelope', () => {
     }
   })
 
+  it('returns only the workbench provider result and requires a reviewed device decision', async () => {
+    const decisions: string[] = []
+    const host = { id: 'local-a', kind: 'local' as const, name: 'local', platform: 'win32', capabilities: [] }
+    const server = await serve(makeMobileApiRoutes({ service, apiProxy, userScope, mobileEnterToSend, workbench: () => ({
+      snapshot: async () => ({ rows: [], cursor: 'v1', more: false, host }), wait: async () => null,
+      detail: () => undefined, decide: (_id, _value, proof) => { decisions.push(proof); return proof === 'reviewed' },
+    }) }))
+    try {
+      const read = JSON.parse((await call(server.port, 'workbench.read')).body)
+      expect(read.result.value.host.id).toBe(host.id)
+      const act = { requestId: 'occurrence', decision: 'allowed-once' }
+      expect(JSON.parse((await call(server.port, 'workbench.decide', act)).body).result.ok).toBe(false)
+      expect(JSON.parse((await call(server.port, 'workbench.decide', { ...act, deviceId: 'other', reviewId: 'reviewed' })).body).result.ok).toBe(false)
+      expect(decisions).toEqual([])
+      expect(JSON.parse((await call(server.port, 'workbench.decide', { ...act, reviewId: 'reviewed' })).body).result.ok).toBe(true)
+    } finally { await server.close() }
+  })
+
   it('does not expose unscoped session.search', async () => {
     const server = await serve(makeMobileApiRoutes({ service, apiProxy, userScope, mobileEnterToSend }))
     try {

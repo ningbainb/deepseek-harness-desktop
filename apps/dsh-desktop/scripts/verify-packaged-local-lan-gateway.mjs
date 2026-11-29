@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
+import { isPageDocumentReplaced, waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { createServer } from 'node:http'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { networkInterfaces, tmpdir } from 'node:os'
@@ -88,12 +88,10 @@ try {
   app = await electron.launch({ executablePath: appPath, args: sourceMode ? [join(appDir, 'src/main.mjs')] : [], cwd: appDir, env: environment })
   const page = await app.firstWindow()
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
-  await waitForAsyncPageFunction(page, async () => {
+  const status = await waitForAsyncPageFunction(page, async () => {
     const status = await window.dshDesktop?.getLanGatewayStatus?.()
-    return status?.state === 'running'
+    return status?.state === 'running' && status
   }, undefined, { timeout: 120_000 })
-
-  const status = await page.evaluate(() => window.dshDesktop.getLanGatewayStatus())
   assert.equal(status.address, address)
   assert.equal(status.port, port)
   assert.equal(status.url, origin)
@@ -157,12 +155,34 @@ try {
   })
   assert.equal(preferences.status, 200, preferences.text)
   assert.equal(preferences.data?.result?.ok, true)
+  const activity = await request(`${origin}/m/api/workbench.read`, {
+    method: 'POST', origin, cookie: `dsh_pair=${cookie[1]}`,
+    body: { type: 'client-request', rpcId: 'activity-test', method: 'workbench.read', payload: {} },
+  })
+  assert.equal(activity.status, 200)
+  assert.equal(activity.data?.result?.value?.host?.kind, 'local', activity.text)
+  assert.ok(Array.isArray(activity.data.result.value.rows))
+  const unpaired = await request(`${origin}/m/api/workbench.read`, {
+    method: 'POST', origin, body: { type: 'client-request', rpcId: 'activity-guest', method: 'workbench.read', payload: {} },
+  })
+  assert.equal(unpaired.status, 403)
 
   assert.equal((await request(`${origin}/api/session/list`, { method: 'POST' })).status, 404)
   assert.equal((await request(`${origin}/api/pair/status`)).status, 404)
   assert.equal((await request(`${origin}/m`, { origin: 'http://evil.invalid' })).status, 403)
 
-  const stopped = await page.evaluate(portValue => window.dshDesktop.configureLanGateway({ enabled: false, port: portValue }), port)
+  // A changed gateway configuration intentionally recovers the runtime. The old
+  // renderer can vanish after the main process commits and before its IPC reply.
+  try {
+    await page.evaluate(portValue => window.dshDesktop.configureLanGateway({ enabled: false, port: portValue }), port)
+  } catch (error) {
+    if (!isPageDocumentReplaced(error)) throw error
+  }
+  const stopped = await waitForAsyncPageFunction(page, async () => {
+    if (location.protocol !== 'dsh-runtime:') return false
+    const value = await window.dshDesktop?.getLanGatewayStatus?.()
+    return value?.state === 'stopped' && value.enabled === false && value
+  }, undefined, { timeout: 120_000 })
   assert.equal(stopped.state, 'stopped')
   assert.equal(stopped.enabled, false)
   await assert.rejects(fetch(`${origin}/m`, { signal: AbortSignal.timeout(3_000) }))
@@ -170,7 +190,7 @@ try {
   console.log(JSON.stringify({
     runtimeTransport: 'authenticated-pipe',
     bind: { exactPrivateAddress: address, port, allInterfaces: false },
-    mobileSurface: { page: true, bundle: true, pairAccept: true, pairedApi: true },
+    mobileSurface: { page: true, bundle: true, pairAccept: true, pairedApi: true, scopedTaskActivity: true },
     denied: { fullApi: true, localAdminApi: true, foreignOrigin: true },
     lifecycle: { persistedOptIn: true, stoppedCleanly: true },
   }, null, 2))

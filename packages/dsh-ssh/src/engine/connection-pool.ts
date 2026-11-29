@@ -5,8 +5,9 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { Client, type ConnectConfig } from 'ssh2'
-import type { ExecResult, SshHostEntry } from '../protocol.ts'
+import type { ConfirmedHostKey, ExecResult, SshHostEntry } from '../protocol.ts'
 import { expandHome, type HostStore } from '../store.ts'
+import { verifyKnownHost } from './known-hosts.ts'
 
 /** Default engine knobs. */
 export interface EngineOptions {
@@ -48,6 +49,7 @@ export interface PoolRecord {
   broken: boolean
   /** Operations currently running on this connection (sweep guard). */
   inFlight: number
+  isCurrent?: () => boolean
 }
 
 /**
@@ -105,10 +107,20 @@ export function installKeyboardInteractiveFallback(client: Client, password: str
 }
 
 /** Connect one ssh2 client and retain an error sink after the handshake. */
-function connectClient(config: ConnectConfig): Promise<Client> {
+function connectClient(config: ConnectConfig, entry: SshHostEntry, store: HostStore, confirmation?: ConfirmedHostKey): Promise<Client> {
   return new Promise((resolve, reject) => {
     const client = new Client()
     let settled = false
+    let verificationError: Error | undefined
+    config.hostVerifier = (key: Buffer) => {
+      try {
+        verifyKnownHost(store.knownHostsPath, store.pinDirectory, entry.host, entry.port, key, confirmation)
+        return true
+      } catch (cause) {
+        verificationError = cause instanceof Error ? cause : new Error(String(cause))
+        return false
+      }
+    }
     installKeyboardInteractiveFallback(client, config.password)
     client.once('ready', () => {
       if (settled) return
@@ -118,7 +130,7 @@ function connectClient(config: ConnectConfig): Promise<Client> {
     client.on('error', (error) => {
       if (settled) return
       settled = true
-      reject(error instanceof Error ? error : new Error(String(error)))
+      reject(verificationError ?? (error instanceof Error ? error : new Error(String(error))))
     })
     client.once('close', () => {
       if (settled) return
@@ -155,36 +167,34 @@ export function appendOutput(target: { text: string; truncated: boolean }, chunk
  * order, each forwarding a stream to the next destination, ending with the
  * target client. Shared by the pool and standalone shell sessions.
  */
-export async function connectChain(engine: PoolEngine, entry: SshHostEntry): Promise<{ client: Client; hops: Client[] }> {
+export async function connectChain(engine: PoolEngine, entry: SshHostEntry, confirmation?: ConfirmedHostKey): Promise<{ client: Client; hops: Client[]; isCurrent: () => boolean }> {
   const hops: Client[] = []
   let sock: ConnectConfig['sock']
   const chain = entry.proxyJump
-  for (let index = 0; index < chain.length; index += 1) {
-    const hopAlias = chain[index]
-    const hop = engine.store.find(hopAlias)
-    if (hop === undefined) {
-      for (const client of hops) client.end()
-      throw new Error('proxyJump alias \'' + hopAlias + '\' not found — create it first')
-    }
-    const hopClient = await connectClient(buildConnectConfig(hop, sock))
-    hops.push(hopClient)
-    const next = index + 1 < chain.length ? engine.store.find(chain[index + 1]) : undefined
-    const nextHost = next !== undefined ? next.host : entry.host
-    const nextPort = next !== undefined ? next.port : entry.port
-    sock = await new Promise<ConnectConfig['sock']>((resolve, reject) => {
-      hopClient.forwardOut('127.0.0.1', 0, nextHost, nextPort, (error, stream) => {
-        if (error !== undefined) {
-          for (const client of hops) client.end()
-          reject(error)
-        } else {
-          resolve(stream)
-        }
-      })
-    })
-  }
+  const revisions = [entry.alias, ...chain].map(alias => ({ alias, revision: engine.store.hostRevision(alias) }))
+  const isCurrent = () => revisions.every(({ alias, revision }) => engine.store.hostRevision(alias) === revision)
   try {
-    const client = await connectClient(buildConnectConfig(entry, sock))
-    return { client, hops }
+    for (let index = 0; index < chain.length; index += 1) {
+      const hopAlias = chain[index]
+      const hop = engine.store.find(hopAlias)
+      if (hop === undefined) throw new Error('proxyJump alias \'' + hopAlias + '\' not found — create it first')
+      const hopClient = await connectClient(buildConnectConfig(hop, sock), hop, engine.store, confirmation)
+      hops.push(hopClient)
+      const next = index + 1 < chain.length ? engine.store.find(chain[index + 1]) : entry
+      if (!next) throw new Error('proxyJump alias not found')
+      sock = await new Promise<ConnectConfig['sock']>((resolve, reject) => {
+        hopClient.forwardOut('127.0.0.1', 0, next.host, next.port, (error, stream) => {
+          if (error !== undefined) reject(error)
+          else resolve(stream)
+        })
+      })
+    }
+    const client = await connectClient(buildConnectConfig(entry, sock), entry, engine.store, confirmation)
+    if (!isCurrent()) {
+      client.end()
+      throw new Error('SSH configuration changed during connection')
+    }
+    return { client, hops, isCurrent }
   } catch (error) {
     for (const client of hops) client.end()
     throw error
@@ -209,11 +219,14 @@ async function doAcquire(engine: PoolEngine, alias: string): Promise<PoolRecord>
   // connection (and its keepalive) outside the pool map where no sweep or
   // dispose can ever reach it again.
   const existing = engine.pool.get(alias)
-  if (existing !== undefined && !existing.broken) return existing
+  if (existing !== undefined) {
+    if (!existing.broken && existing.isCurrent?.() !== false) return existing
+    disposeRecord(engine, alias, existing)
+  }
   const entry = engine.store.find(alias)
   if (entry === undefined) throw new Error('alias \'' + alias + '\' not found — add it first')
-  const { client, hops } = await connectChain(engine, entry)
-  const record: PoolRecord = { client, hops, idleAt: Date.now(), pinned: false, broken: false, inFlight: 0 }
+  const { client, hops, isCurrent } = await connectChain(engine, entry)
+  const record: PoolRecord = { client, hops, isCurrent, idleAt: Date.now(), pinned: false, broken: false, inFlight: 0 }
   const markBroken = (): void => { record.broken = true }
   for (const connection of [client, ...hops]) {
     connection.on('error', markBroken)
@@ -256,11 +269,7 @@ export function sweepPool(engine: PoolEngine): void {
 export async function withClient<T>(engine: PoolEngine, alias: string, fn: (client: Client) => Promise<T>, attempts = 3): Promise<T> {
   let lastError: unknown
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
-    let record = engine.pool.get(alias)
-    if (record === undefined || record.broken) {
-      if (record !== undefined) disposeRecord(engine, alias, record)
-      record = await acquire(engine, alias)
-    }
+    const record = await acquire(engine, alias)
     record.idleAt = Date.now()
     record.inFlight += 1
     try {

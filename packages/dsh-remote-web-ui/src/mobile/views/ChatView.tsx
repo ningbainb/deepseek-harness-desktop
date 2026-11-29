@@ -18,6 +18,11 @@ import { fetchMobilePreferences, loadHistory, prompt, models, selectModel, sendC
 import { foldEvents, type RenderMessage, type ToolCallInfo, type WireEvent } from '../messages.ts'
 import { MuxClient } from '../mux.ts'
 import { ThemeToggle } from '../theme-toggle.tsx'
+import { selectPluginPresentation } from '../plugin-presentation.ts'
+import { DeliveryControls, type DeliveryMode } from './DeliveryControls.tsx'
+import { openSessionAside, parseAsideCommand } from '../../client/SessionAside.tsx'
+import { ImagePicker } from './ImagePicker.tsx'
+import type { MobileImage } from '../../mobile-images.ts'
 
 /** Props for the chat view. */
 export interface ChatViewProps {
@@ -117,6 +122,9 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
   const [error, setError] = useState<string | undefined>(undefined)
   const [input, setInput] = useState('')
   const [sending, setSending] = useState(false)
+  const [deliveryMode, setDeliveryMode] = useState<DeliveryMode>('queue')
+  const [images, setImages] = useState<MobileImage[]>([])
+  const [readingImages, setReadingImages] = useState(false)
   const draftRevision = useRef(0)
   const sendGeneration = useRef(0)
   const sendInFlight = useRef(false)
@@ -154,6 +162,10 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
     sendInFlight.current = false
     composing.current = false
     setSending(false)
+    setDeliveryMode('queue')
+    setImages([])
+    setReadingImages(false)
+    setInput('')
     return () => { sendGeneration.current++ }
   }, [session.sessionId])
 
@@ -363,19 +375,35 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
 
   /** Send the drafted prompt (the echoed user/message arrives over mux). */
   const send = useCallback(() => {
-    const text = input.trim()
-    if (text === '' || sendInFlight.current || composing.current) return
+    const text = input
+    if ((!text.trim() && !images.length) || readingImages || sendInFlight.current || composing.current) return
+    const aside = parseAsideCommand(text)
+    if (aside) {
+      const english = navigator.language.startsWith('en')
+      if ((images.length && aside.question) || aside.question.length > 2400) {
+        setError(english ? 'Side questions accept up to 2,400 characters of text. Remove attachments to continue.' : '旁问限 2400 个文字字符，请先移除附件。')
+      } else if (openSessionAside(session.sessionId, aside)) {
+        setInput('')
+        setError(undefined)
+      } else {
+        setError(english ? 'Open a session to ask a side question.' : '请先打开会话，再发起旁问。')
+      }
+      return
+    }
     const revision = draftRevision.current
     const generation = ++sendGeneration.current
     sendInFlight.current = true
     setSending(true)
     setError(undefined)
-    void prompt(session.sessionId, text).then(
+    const delivery = images.length ? prompt(session.sessionId, text, deliveryMode, images)
+      : deliveryMode === 'queue' ? prompt(session.sessionId, text) : prompt(session.sessionId, text, deliveryMode)
+    void delivery.then(
       () => {
         if (generation !== sendGeneration.current) return
         sendInFlight.current = false
         setSending(false)
         if (revision === draftRevision.current) setInput('')
+        setImages(current => current.filter(item => !images.includes(item)))
       },
       (reason: unknown) => {
         if (generation !== sendGeneration.current) return
@@ -384,7 +412,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
         setError(errorText(reason))
       },
     )
-  }, [input, session.sessionId])
+  }, [input, session.sessionId, deliveryMode, images, readingImages])
 
   const modelLabel = currentModel?.model ?? '模型'
   const permissionLabel = permissions === undefined
@@ -411,6 +439,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
         {!loading && messages.length === 0 && <p className="chat-typing">还没有消息，发一句话开始吧</p>}
       </div>
       <div className="chat-tools">
+        <DeliveryControls key={session.sessionId} sessionId={session.sessionId} mux={mux} mode={deliveryMode} onChange={setDeliveryMode} />
         <button type="button" className="chat-chip" onClick={() => { setSheet('model') }} aria-haspopup="dialog">
           <span className="chat-chip-label">模型</span>
           <span className="chat-chip-value">{modelLabel}</span>
@@ -425,6 +454,8 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
         )}
       </div>
       <div className="chat-inputbar">
+        <ImagePicker key={session.sessionId} images={images} disabled={sending || readingImages} loading={setReadingImages}
+          change={value => { draftRevision.current++; setImages(value) }} />
         <textarea
           className="chat-input"
           rows={1}
@@ -442,7 +473,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
             }
           }}
         />
-        <button type="button" className="chat-send" disabled={sending || input.trim() === ''} onClick={() => { void send() }}>
+        <button type="button" className="chat-send" disabled={sending || readingImages || (!input.trim() && !images.length)} onClick={() => { void send() }}>
           {sending ? '发送中…' : '发送'}
         </button>
       </div>
@@ -481,6 +512,9 @@ function MessageRow({ message }: { message: RenderMessage }) {
         <ToolDisclosure tools={message.tools} />
       )}
       <CollapsibleText text={message.text} />
+      {message.attachments?.map((part, index) => <small className="chat-msg-file" key={index}>
+        {part.name || (navigator.language.startsWith('en') ? 'Attachment' : '附件')}
+      </small>)}
       {message.failed === true && <span className="chat-msg-failtag">本次回复失败</span>}
       <span className="chat-msg-time">{formatTime(message.time)}</span>
     </div>
@@ -512,6 +546,9 @@ function ReasoningDisclosure({ text, pending }: { text: string; pending: boolean
 function ToolDisclosure({ tools }: { tools: ToolCallInfo[] }) {
   const [open, setOpen] = useState(false)
   const names = [...new Set(tools.map(tool => tool.name))].join(' / ')
+  const hasArtifact = tools.some(tool => tool.name === 'render_artifact' || tool.name === 'patch_artifact')
+  // Paired history carries tool summaries. The desktop sandbox and owner routes are unavailable here.
+  const presentation = selectPluginPresentation({ native: hasArtifact ? 'partial' : 'full' })
   return (
     <div className={`chat-disclosure chat-tools${open ? ' chat-disclosure-open' : ''}`}>
       <button
@@ -527,6 +564,9 @@ function ToolDisclosure({ tools }: { tools: ToolCallInfo[] }) {
       </button>
       {open && (
         <div className="chat-disclosure-body chat-tools-body">
+          {presentation.secondary === 'unavailable' && <small>{navigator.language.toLowerCase().startsWith('zh')
+            ? '此设备显示工具记录。交互预览需要桌面工作台。'
+            : 'This device shows the tool record. Interactive previews require the desktop workbench.'}</small>}
           {tools.map((tool, index) => (
             <div className="chat-tool-item" key={`${tool.callId}-${index}`}>
               <span className="chat-tool-name">{tool.name}</span>

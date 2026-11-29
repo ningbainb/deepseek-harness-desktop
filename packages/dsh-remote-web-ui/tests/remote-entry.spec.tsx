@@ -255,7 +255,7 @@ describe('apply registration', () => {
       },
     }
     apply(ctx as never)
-    expect(injected).toEqual(['sidebar.remote', 'sidebar.footer.action', 'web-ui.plugin.item'])
+    expect(injected).toEqual(['conversation.session.header.actions', 'sidebar.remote', 'sidebar.footer.action', 'web-ui.plugin.item'])
   })
 
   it('waits for the settings snapshot before mounting the sidebar entry and runtime', async () => {
@@ -303,6 +303,6 @@ describe('apply registration', () => {
 
     snapshot = { ...snapshot, status: 'ready', writable: true, value: { enabled: true }, user: { enabled: true }, revision: 2 }
     notify()
-    expect(registered).toEqual(['web-ui.plugin.item', 'sidebar.remote', 'sidebar.footer.action'])
+    expect(registered).toEqual(['web-ui.plugin.item', 'conversation.session.header.actions', 'sidebar.remote', 'sidebar.footer.action'])
   })
 })

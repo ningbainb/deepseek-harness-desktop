@@ -2,8 +2,11 @@
 
 - **作者 / 维护者**：`ningbainb`
 - **适用仓库**：`ningbainb/deepseek-harness-desktop`（基于官方 DSH Runtime `0.2.3-alpha.2`、Node `>=24.9.0`、Electron `44.7.0`）
+- **前置隐私底座规范**：[DeepSeek Harness Desktop 社区版 5.7.0 隐私主权与环境隔离专项工程规范（Pillar 0）](./2026-11-29-dsh-5.7-privacy-and-environment-shield-plan.md)
 - **命名空间约定**：所有新建第一方插件目录统一以 `dsh-` 开头，NPM 包名统一署名 `@ningbainb/dsh-*`（既有包原地演进）
 - **文档定位**：面向顶级编码模型的**可执行主架构规范（Master Engineering Specification）**。实施模型须在每个阶段编码前完成指定开源项目的源码级调研与算法比选，严格遵守零改官方源码、零 Emoji、原生 UI Token、事务可回滚与量化性能门禁。
+
+> **Pillar 0 说明**：5.7.0 在落地下列 6 大核心能力之前，须先行按 [2026-11-29-dsh-5.7-privacy-and-environment-shield-plan.md](./2026-11-29-dsh-5.7-privacy-and-environment-shield-plan.md) 建好横跨底层与前端的 **Pillar 0（`@ningbainb/dsh-privacy-shield` + 桌面宿主隐私纵深防护）**：无损关闭官方遥测/硬件探测/全量会话日志夹带/插件清单上报，为 Shell/MCP/ACP 子进程加装环境变量防火墙，并在前端拓展坞状态胶囊与设置中心「隐私与安全」提供明确可见、可核验、可开关的控制界面，同时保证全部现有与新增功能 100% 正常运行。
 
 ---
 
@@ -411,19 +414,23 @@ stateDiagram-v2
 
 ## 7. 分阶段实施编排（依赖 DAG 与并行开发策略）
 
-为了确保高复杂度改造全程可控、每个阶段都可独立构建与回归验收，按以下 **3 波次（Wave 1 -> Wave 2 -> Wave 3）**推进：
+为了确保高复杂度改造全程可控、每个阶段都可独立构建与回归验收，按以下 **4 波次（Wave 0 -> Wave 1 -> Wave 2 -> Wave 3）**推进：
 
 ```mermaid
 flowchart LR
-    W1A["Wave 1A: P2 全能 ACP 多引擎工作台"] --> W2A["Wave 2A: P3 本地混合检索引擎 (dsh-local-search + memory)"]
-    W1B["Wave 1B: P4 Fast-Ops v2 (AST + 降噪)"] --> W2B["Wave 2B: P1 MCP Apps SEP-1865 宿主"]
-    W1C["Wave 1C: P5 纯 Node 文档与网页解析"] --> W2A
+    W0["Wave 0: P0 隐私主权与环境隔离底座 (dsh-privacy-shield)"] --> W1A["Wave 1A: P2 全能 ACP 多引擎工作台"]
+    W0 --> W1B["Wave 1B: P4 Fast-Ops v2 (AST + 降噪)"]
+    W0 --> W1C["Wave 1C: P5 纯 Node 文档与网页解析"]
+    W1A --> W2A["Wave 2A: P3 本地混合检索引擎 (dsh-local-search + memory)"]
+    W1B --> W2B["Wave 2B: P1 MCP Apps SEP-1865 宿主"]
+    W1C --> W2A
     W1B --> W3["Wave 3: P6 Shadow Git Checkpoint + 全链路联调 + E2E + 打包"]
     W2A & W2B --> W3
 ```
 
 | 波次 | 包含任务 | 为什么这样排 | 阶段交付物与局部验证命令 |
 | --- | --- | --- | --- |
+| **Wave 0（隐私与环境隔离前置底座）** | **P0**（[2026-11-29-dsh-5.7-privacy-and-environment-shield-plan.md](./2026-11-29-dsh-5.7-privacy-and-environment-shield-plan.md)） | 先行完成官方内核遥测/会话日志/插件清单无损软关闭、子进程环境变量防火墙与前端「隐私与安全」可见界面，为 Wave 1-3 的外部 ACP 引擎、文档解析与检索提供干净安全的运行时与环境边界 | `@ningbainb/dsh-privacy-shield` 单测、零外联 E2E、Windows PowerShell/Git 零功能破坏回归 |
 | **Wave 1（高复用快赢 + 基础输入层）** | **P2**（多引擎 ACP 预设）<br>**P4**（Fast-Ops v2 AST + 降噪）<br>**P5**（纯 Node 文档/网页解析） | 三者彼此解耦，可并行开发；P4 的 `ResultCache` 和 P5 的文档解析能力直接为 Wave 2 供血 | 各包独立 `vitest`、`tsc -b`、`tsdown`；增量启动 `electron src/main.mjs` 验证 UI 卡片与工具调用 |
 | **Wave 2（核心认知与开放生态层）** | **P3**（`dsh-local-search` + `dsh-memory` 升级 + 本地 KB）<br>**P1**（`dsh-chat-artifacts` 升级 SEP-1865 MCP Apps） | P3 可直接复用 P5 的 Markdown 解析输出入库；P1 复用既有沙箱与审批体系升级开放生态 | 检索召回率基准测试、跨主体隔离测试、Mock MCP App 双向 RPC 端到端测试 |
 | **Wave 3（安全兜底 + 视觉打磨 + 终验打包）** | **P6**（Shadow Git Checkpoint + `@pierre/diffs`）<br>全模块 UI Token/双语统一审查<br>全量门禁与本地测试版打包 | P6 挂载在全量文件修改链路上，放在最后串联 P1/P2/P4/P5 做整机联动回归最稳妥 | 全量仓库门禁 + Playwright E2E + 一次性 `pack:dir` + `stage-desktop-test-build.mjs` |

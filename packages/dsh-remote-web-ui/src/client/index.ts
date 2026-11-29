@@ -15,6 +15,8 @@ type SettingsScopeSpec<T> = { namespace: string; decode?: (section: unknown) => 
 // Type-only: pulls the locale plugin's Context merge (ctx.locale) and the
 // ui-sidebar SlotMap merge (the 'sidebar.remote' hole).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
+import type {} from './slot-contracts.ts'
+import { DshHostSelector } from './DshHostSelector.tsx'
 // Type-only: pulls the settings-surface SlotMap merge (the 'settings.section'
 // entry) and the ctx.settingsScope Context merge.
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
@@ -115,6 +117,22 @@ export function apply(ctx: ClientContext): void {
       ? snapshot.value?.enabled ?? true
       : snapshot.status === 'unavailable'
   }
+
+  ctx.slots.inject('conversation.session.header.actions', () => {
+    const connection = ctx.get('connection') as ConnectionHandle | undefined
+    const desktop = typeof window !== 'undefined' && window.location.protocol === 'dsh-runtime:' && window.location.hostname === 'app'
+    if (!desktop && connection?.isLoopback !== true) return () => {}
+    let remove: (() => void) | undefined
+    const sync = () => {
+      if (enabled() && !remove) remove = ctx.slots.register({
+        name: 'conversation.session.header.actions', id: 'dsh-host-selector', locale: NS, order: -50,
+      }, DshHostSelector)
+      if (!enabled() && remove) { remove(); remove = undefined }
+    }
+    const unsubscribe = settingsScope.subscribe(sync)
+    sync()
+    return () => { unsubscribe(); remove?.() }
+  })
 
   // Sidebar foot entry: the shell declares 'sidebar.remote' in unconstrained
   // order, so registration is declaration-aware — slots.inject waits on the

@@ -35,6 +35,11 @@ export interface PageResult {
 export class ResultCache {
   private readonly entries = new Map<string, CacheEntry>()
   private totalBytes = 0
+  private earliestExpiry = Infinity
+  private hits = 0
+  private misses = 0
+  private ttlEvictions = 0
+  private capacityEvictions = 0
   private readonly getMaxRefs: () => number
   private readonly now: () => number
 
@@ -56,8 +61,15 @@ export class ResultCache {
   }
 
   private prune(now: number): void {
-    for (const [id, entry] of this.entries) {
-      if (this.isExpired(entry, now)) this.deleteEntry(id)
+    if (now > this.earliestExpiry) {
+      this.earliestExpiry = Infinity
+      for (const [id, entry] of this.entries) {
+        if (this.isExpired(entry, now)) {
+          this.deleteEntry(id)
+          this.ttlEvictions++
+        }
+        else if (entry.ref.ttlMs > 0) this.earliestExpiry = Math.min(this.earliestExpiry, entry.ref.createdAt + entry.ref.ttlMs)
+      }
     }
     const maxRefs = Math.max(1, this.getMaxRefs())
     if (this.entries.size <= maxRefs && this.totalBytes <= MAX_TOTAL_BYTES) return
@@ -65,6 +77,7 @@ export class ResultCache {
     for (const [id] of byAccess) {
       if (this.entries.size <= maxRefs && this.totalBytes <= MAX_TOTAL_BYTES) break
       this.deleteEntry(id)
+      this.capacityEvictions++
     }
   }
 
@@ -96,6 +109,7 @@ export class ResultCache {
       items: params.items,
       lastAccessedAt: now,
     })
+    if (ref.ttlMs > 0) this.earliestExpiry = Math.min(this.earliestExpiry, ref.createdAt + ref.ttlMs)
     this.totalBytes += totalBytes
     this.prune(now)
     return ref
@@ -151,8 +165,10 @@ export class ResultCache {
     this.prune(now)
     const entry = this.entries.get(params.refId)
     if (!entry || entry.sessionId !== params.sessionId || entry.principalId !== params.principalId) {
+      this.misses++
       return { ok: false, refId: params.refId, error: 'reference-not-found' }
     }
+    this.hits++
     entry.lastAccessedAt = now
 
     let filtered = entry.items
@@ -224,11 +240,16 @@ export class ResultCache {
     return count
   }
 
-  stats(): { totalRefs: number; totalBytes: number; totalItems: number } {
+  stats() {
     this.prune(this.now())
     let totalItems = 0
     for (const entry of this.entries.values()) totalItems += entry.items.length
-    return { totalRefs: this.entries.size, totalBytes: this.totalBytes, totalItems }
+    const lookups = this.hits + this.misses
+    return {
+      totalRefs: this.entries.size, totalBytes: this.totalBytes, totalItems,
+      hits: this.hits, misses: this.misses, hitRate: lookups ? this.hits / lookups : null,
+      ttlEvictions: this.ttlEvictions, capacityEvictions: this.capacityEvictions,
+    }
   }
 }
 

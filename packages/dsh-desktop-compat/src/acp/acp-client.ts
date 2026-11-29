@@ -54,6 +54,7 @@ export interface AcpClientLaunchOptions {
   args: string[]
   cwd: string
   env?: Record<string, string>
+  prepareEnvironment?: (explicit?: Record<string, string>) => NodeJS.ProcessEnv
   timeoutMs?: number
   handlers?: AcpClientHandlers
   launch?: typeof spawn
@@ -124,7 +125,9 @@ export class AcpClient {
     const launch = this.options.launch ?? spawn
     const child = launch(this.options.command, this.options.args, {
       cwd: this.options.cwd,
-      env: this.options.env ? { ...process.env, ...this.options.env } : process.env,
+      env: this.options.prepareEnvironment
+        ? this.options.prepareEnvironment(this.options.env)
+        : { ...process.env, ...this.options.env },
       shell: false,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe'],

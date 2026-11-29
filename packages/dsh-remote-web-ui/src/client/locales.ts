@@ -2,6 +2,16 @@
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  'host.runtimeVersion': '运行时 {version}',
+  'host.entry': 'DSH 主机', 'host.title': '管理 DSH 主机', 'host.loading': '正在读取主机',
+  'host.current': '当前主机', 'host.offline': '未连接', 'host.add': '登记远程主机',
+  'host.name': '名称', 'host.address': 'HTTPS 主机地址', 'host.save': '登记',
+  'host.close': '关闭', 'host.confirmRemoveName': '确认移除 {name}',
+  'host.remove': '移除', 'host.removeName': '移除 {name}', 'host.confirmRemove': '确认移除',
+  'host.limits': '当前版本支持登记地址。远程传输可用前，任务继续在本机运行。',
+  'host.error.invalid': '请填写名称和 HTTPS 源地址。地址不能包含凭据、路径或参数。',
+  'host.error.unavailable': '读取或保存主机失败。', 'host.error.capacity': '最多可登记 64 台远程主机。',
+  'host.error.forbidden': '只能在本机管理 DSH 主机。',
   'entry.label': '移动端远程控制',
   'title': '移动端远程控制',
   'subtitle': '扫码或在手机上打开链接，即可远程控制当前工作区',
@@ -125,6 +135,16 @@ export type SettingsCardKey = RemoteKey
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  'host.runtimeVersion': 'Runtime {version}',
+  'host.entry': 'DSH hosts', 'host.title': 'Manage DSH hosts', 'host.loading': 'Loading hosts',
+  'host.current': 'Current host', 'host.offline': 'Disconnected', 'host.add': 'Register a remote host',
+  'host.name': 'Name', 'host.address': 'HTTPS origin', 'host.save': 'Register',
+  'host.close': 'Close', 'host.confirmRemoveName': 'Confirm removal of {name}',
+  'host.remove': 'Remove', 'host.removeName': 'Remove {name}', 'host.confirmRemove': 'Confirm removal',
+  'host.limits': 'Save a host address here. Tasks run locally until a remote transport is available.',
+  'host.error.invalid': 'Enter a name and HTTPS origin without credentials, a path or parameters.',
+  'host.error.unavailable': 'Could not read or save hosts.', 'host.error.capacity': 'You can register up to 64 remote hosts.',
+  'host.error.forbidden': 'Manage DSH hosts on the local machine.',
   'entry.label': 'Mobile remote control',
   'title': 'Mobile remote control',
   'subtitle': 'Scan the QR code or open the link on your phone to control this workspace remotely',

@@ -31,11 +31,39 @@ export function dockSettingFromUrl(): DockSetting | undefined {
   return isDockSetting(value) ? canonicalDockSetting(value) : undefined
 }
 
+interface DockSelection {
+  selected: DockSetting
+  plugin: string
+  theme: 'dark' | 'light'
+}
+
+const selectionStorageKey = 'dsh.desktop.dock.selection'
+
+function readDockSelection(): DockSelection {
+  const opening = dockSettingFromUrl()
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(selectionStorageKey) ?? 'null')
+    const navigation = window.performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined
+    if (opening && saved?.href === window.location.href
+      && (saved.timeOrigin === window.performance.timeOrigin || navigation?.type === 'reload')
+      && isDockSetting(saved.selected) && typeof saved.plugin === 'string' && (saved.theme === 'light' || saved.theme === 'dark')) {
+      return { selected: canonicalDockSetting(saved.selected), plugin: saved.plugin, theme: saved.theme }
+    }
+  } catch {
+    // A storage policy or a malformed value should still allow the opening link to work.
+  }
+  const params = new URLSearchParams(window.location.search)
+  return {
+    selected: opening ?? 'value-mode',
+    plugin: params.get('desktop-dock-plugin') ?? '',
+    theme: params.get('desktop-dock-theme') === 'dark' ? 'dark' : 'light',
+  }
+}
+
 /** Dedicated runtime document in the Dock; all forms keep their official slot bindings. */
 export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSlots<'web-ui.plugin.item' | 'settings.section' | 'plugins.row.config'> & PropsLocale<'web-ui-plugins'> & { pluginOptions?: PluginOptionsDirectory }) {
-  const [selected, setSelected] = useState<DockSetting>(() => dockSettingFromUrl() ?? 'value-mode')
-  const [plugin, setPlugin] = useState(() => new URLSearchParams(window.location.search).get('desktop-dock-plugin') ?? '')
-  const [theme, setTheme] = useState(() => new URLSearchParams(window.location.search).get('desktop-dock-theme') === 'dark' ? 'dark' : 'light')
+  const [selection, setSelection] = useState(readDockSelection)
+  const { selected, plugin, theme } = selection
   const [visited, setVisited] = useState<DockSetting[]>([selected])
   const [palette, setPalette] = useState<DesktopPalette | null>(null)
   useLayoutEffect(() => {
@@ -63,9 +91,21 @@ export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSl
       root.style.colorScheme = previousScheme
     }
   }, [theme])
+  // Preserve the active form across a Host reload. A History API mutation
+  // would emit a frame navigation even when it keeps the same URL.
+  useLayoutEffect(() => {
+    if (!dockSettingFromUrl()) return
+    try {
+      window.sessionStorage.setItem(selectionStorageKey, JSON.stringify({
+        href: window.location.href, timeOrigin: window.performance.timeOrigin, ...selection,
+      }))
+    } catch {
+      // The mounted React state still owns tab selection when storage is unavailable.
+    }
+  }, [selection])
   const navigateTo = (next: DockSetting) => {
     const canonical = canonicalDockSetting(next)
-    setSelected(canonical)
+    setSelection(current => current.selected === canonical ? current : { ...current, selected: canonical })
     setVisited(previous => previous.includes(canonical) ? previous : [...previous, canonical])
   }
   useEffect(() => {
@@ -77,11 +117,12 @@ export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSl
     window.addEventListener('dsh:dock-setting', navigate)
     const syncPlugin = (event: Event) => {
       const value = (event as CustomEvent).detail
-      if (typeof value === 'string') setPlugin(value)
+      if (typeof value === 'string') setSelection(current => current.plugin === value ? current : { ...current, plugin: value })
     }
     window.addEventListener('dsh:dock-plugin', syncPlugin)
     const syncTheme = (event: Event) => {
-      setTheme((event as CustomEvent).detail === 'dark' ? 'dark' : 'light')
+      const theme = (event as CustomEvent).detail === 'dark' ? 'dark' : 'light'
+      setSelection(current => current.theme === theme ? current : { ...current, theme })
       setPalette(null)
     }
     window.addEventListener('dsh:dock-theme', syncTheme)

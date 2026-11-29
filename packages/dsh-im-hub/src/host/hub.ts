@@ -15,6 +15,7 @@ import { GenericWebhookAdapter } from './channels/webhook.ts'
 import { WeComAdapter } from './channels/wecom.ts'
 import { evaluateAccess } from './core/access-policy.ts'
 import { ApprovalBridge } from './core/approval-bridge.ts'
+import { approvalDestination } from './core/approval-destination.ts'
 import { formatHelpMessage, parseControlCommand } from './core/commands.ts'
 import { ConversationQueue } from './core/conversation-queue.ts'
 import { HarnessBridge, buildConversationKey, type TurnRunner } from './core/harness-bridge.ts'
@@ -79,11 +80,15 @@ export class ImHubManager {
         const conversationId = rest.join(':')
         const adapter = this.adapters[channel as ChannelId]
         if (!adapter) return undefined
+        const replyContext = binding.lastReplyContext
+        const { notify, reviewerId } = approvalDestination(this.settings, channel as ChannelId, conversationId, binding)
+        if (!notify) return undefined
         return {
           conversationKey: binding.conversationKey,
+          reviewerId,
           sendPrompt: (text: string) => adapter.send(conversationId, {
             text,
-            replyContext: this.lastContextByConversation.get(binding.conversationKey) ?? binding.lastReplyContext,
+            replyContext,
           }),
         }
       },
@@ -252,26 +257,27 @@ export class ImHubManager {
           await sendReply(`已切换工作区为 \`${updated}\` 并重置会话上下文。`)
           return
         }
-        case 'approve': {
-          const result = this.approvalBridge.resolveFromIm(
-            key,
-            cmd.approvalId,
-            'allowed-once',
-            message.senderId,
-            policy,
-          )
-          await sendReply(result.message)
-          return
-        }
+        case 'approve':
         case 'reject': {
+          const destination = approvalDestination(this.settings, message.channel, message.conversationId, {
+            audience: message, lastReplyContext: message.replyContext ?? this.lastContextByConversation.get(key),
+          })
+          if (cmd.kind === 'approve' && destination.reviewerId !== message.senderId) {
+            if (destination.notify) await sendReply('请在原会话查看完整审批。Open the original session to review this request.')
+            return
+          }
           const result = this.approvalBridge.resolveFromIm(
             key,
             cmd.approvalId,
-            'rejected',
+            cmd.kind === 'approve' ? 'allowed-once' : 'rejected',
             message.senderId,
             policy,
           )
-          await sendReply(result.message)
+          if (destination.notify) {
+            const text = result.confirmation && !await result.confirmation
+              ? '请在原会话查看最终结果。Check the original session for the final decision.' : result.message
+            await sendReply(text)
+          }
           return
         }
       }

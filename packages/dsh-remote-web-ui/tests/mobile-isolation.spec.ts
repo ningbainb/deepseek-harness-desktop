@@ -212,7 +212,8 @@ describe('mobile owner isolation', () => {
       expect(calls.slice(beforeCwdDenied)).toEqual([])
 
       const beforeDenied = calls.length
-      for (const method of ['session.history', 'session.prompt', 'session.models', 'session.selectModel', 'session.rename']) {
+      for (const method of ['session.history', 'session.prompt', 'session.models', 'session.selectModel', 'session.rename',
+        'session.aside', 'session.queue', 'session.updateQueue']) {
         const result = await call(server.port, 'device-a', method, { sessionId: 's-b', content: 'cross-owner' })
         expect(result.body.result).toMatchObject({ ok: false, error: { code: 'not-found' } })
       }

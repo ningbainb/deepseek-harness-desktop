@@ -24,6 +24,7 @@ import { isTrustedApiRequest, makeRoutes } from './routes.ts'
 import { makeMobileRoutes } from './mobile-routes.ts'
 import { makeMobileApiRoutes } from './mobile-api.ts'
 import { createMobileGatewayProxy } from './mobile-gateway.ts'
+import { asideDesktopRoute, asidePrivacy, createAsideAnswer, isDirectAsideProvider } from './session-aside.ts'
 import { desktopLanGatewayBase, lanIPv4Addresses } from './lan.ts'
 import { TunnelManager, type TunnelInfo } from './tunnel.ts'
 import {
@@ -36,8 +37,11 @@ import {
 } from './update.ts'
 import { makeUpdateRoutes } from './update-routes.ts'
 import { registerRoutesAtomically } from './register-routes.ts'
+import { DshHostRegistry, localHostAdapter } from './hosts/registry.ts'
+import { hostCatalogRoute } from './hosts/route.ts'
 
 declare module '@deepseek-ai/cordis' {
+  interface Context { dshHostRegistry: DshHostRegistry }
   interface Events {
     'loader/volatile-update'(paths: readonly (readonly string[])[]): void
     /**
@@ -309,6 +313,11 @@ export function apply(ctx: Context, config?: LiveConfig): void {
   // over the official Typert Gateway service.
   const mobilePeer = ctx.connection.createPeer({ principal: { kind: 'owner' }, interactions: 'none' })
   const apiProxy = createMobileGatewayProxy(ctx.typertGateway, mobilePeer)
+  const aside = createAsideAnswer(apiProxy, provider => {
+    const llm = ctx.get('llm')
+    if (!llm || !isDirectAsideProvider(provider, llm.listConfigurableProviders())) return undefined
+    return options => llm.stream(options)
+  }, asidePrivacy(name => ctx.get(name), () => Boolean(process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION)))
   const sessionQuery = ctx.get('sessionQuery') as SessionSearchEngine | undefined
   const sessionSearch = sessionQuery === undefined ? undefined : async (
     query: string,
@@ -371,11 +380,15 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       return runUpdate({ profileDir: target.profileDir, packages: target.packages })
     },
   })
+  const hostRegistry = new DshHostRegistry(localHostAdapter(() => ctx.get('agentWorkbench'), () => disposeRoutes !== undefined))
+  ctx.provide('dshHostRegistry', hostRegistry)
   const routes = [
+    asideDesktopRoute(aside),
+    hostCatalogRoute(hostRegistry),
     ...makeRoutes({ service, lanAddresses, control: pairControl }),
     ...makeMobileRoutes(),
     ...(userScope !== undefined
-      ? makeMobileApiRoutes({ service, apiProxy, userScope, sessionSearch, mobileEnterToSend: () => resolve().mobileEnterToSend })
+      ? makeMobileApiRoutes({ service, apiProxy, userScope, sessionSearch, aside, workbench: () => ctx.get('agentWorkbench'), mobileEnterToSend: () => resolve().mobileEnterToSend })
       : []),
     ...(resolved.embeddedUpdateRoutes ? updateRoutes : []),
   ]

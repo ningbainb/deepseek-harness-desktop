@@ -114,7 +114,9 @@ try {
   await page.keyboard.press('Escape')
   const settings = await dialog.isVisible() ? dialog : await openSettings()
   assert.deepEqual(await settings.locator(':scope > nav').getByRole('button').allTextContents(),
-    ['通用', '模型与登录', '个人偏好', '会话与 Agent', '外观', '工具与权限'])
+    ['通用', '模型与登录', '个人偏好', '会话与 Agent', '外观', '隐私与安全', '工具与权限'])
+  await settings.getByRole('button', { name: '隐私与安全', exact: true }).click()
+  await settings.locator('[data-dsh-privacy-settings]').getByRole('heading', { name: '官方内核埋点与上传', exact: true }).waitFor()
   if (sidebarDiagnostic) await captureSidebarLedgerDiagnostic(page, join(screenshots, 'sidebar-ledger-before-wait.json'), consoleEvents)
   await settings.getByRole('button', { name: '外观', exact: true }).click()
   await settings.getByRole('tab', { name: '侧边卡片', exact: true }).click()

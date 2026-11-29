@@ -121,6 +121,11 @@
     - id: windows-mcp-bridge
       name: '@deepseek-ai/dsh-mcp-client'
 
+# from ../dsh-privacy-shield
+- insert:
+    - id: privacy-shield
+      name: '@ningbainb/dsh-privacy-shield'
+
 # from ../dsh-fast-ops
 - insert:
     - id: fast-ops

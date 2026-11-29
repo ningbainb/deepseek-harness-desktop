@@ -466,7 +466,10 @@ test('Windows packaged controller preserves the private graceful shutdown channe
       await mkdir(scopeRoot, { recursive: true })
       const compatRoot = dirname(desktopRequire.resolve('@linxin666/dsh-desktop-compat/package.json'))
       await symlink(compatRoot, join(scopeRoot, 'dsh-desktop-compat'), 'junction')
-      for (const name of ['runtime-controller.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs']) {
+      const sdkScope = join(appRoot, 'node_modules', '@deepseek-ai')
+      await mkdir(sdkScope, { recursive: true })
+      await symlink(dirname(desktopRequire.resolve('@deepseek-ai/dsh-atomic-write/package.json')), join(sdkScope, 'dsh-atomic-write'), 'junction')
+      for (const name of ['runtime-controller.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs']) {
         await copyFile(new URL(`../src/${name}`, import.meta.url), join(sourceRoot, name))
       }
       const packaged = await import(pathToFileURL(join(sourceRoot, 'runtime-controller.mjs')).href)

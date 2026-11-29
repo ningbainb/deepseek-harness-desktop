@@ -33,6 +33,18 @@ describe('dsh-fast-ops file-ops', () => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
   })
 
+  it('reads multiple ranges from one version and starts a fresh snapshot for the next batch', async () => {
+    const root = makeWorkspace()
+    const requests = [{ path: 'src/a.ts', limit: 1 }, { path: 'src/./a.ts', offset: 2, limit: 1 }]
+    const { items } = await readFilesBatch(root, requests)
+    expect(items[0].revision).toBe(items[1].revision)
+    expect(items.map(row => row.content)).toEqual(['const alpha = 1', 'const beta = 2'])
+    writeFileSync(join(root, 'src/a.ts'), 'revised')
+    const after = await readFilesBatch(root, requests)
+    expect(after.items[0].content).toBe('revised')
+    expect(after.items[0].revision).not.toBe(items[0].revision)
+  })
+
   it('blocks workspace path traversal and performs partial-safe batch reads with cache spill', async () => {
     const ws = makeWorkspace()
     expect(resolveSafeWorkspacePath(ws, '../escape.txt')).toEqual({ ok: false, error: 'path-outside-workspace' })

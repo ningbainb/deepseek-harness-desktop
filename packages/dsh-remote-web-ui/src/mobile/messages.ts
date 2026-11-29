@@ -48,6 +48,7 @@ export interface RenderMessage {
   readonly kind: 'user' | 'assistant'
   /** The fully folded text (assistant chunks aggregate into their message). */
   readonly text: string
+  readonly attachments?: readonly { type: 'image' | 'file'; name: string }[]
   /**
    * Folded reasoning text, kept separate from `text` so the surface can
    * hide it behind a collapsed Think disclosure (web-UI parity).
@@ -304,13 +305,21 @@ function applyUserMessage(state: FoldState, event: WireEvent): void {
   const data = isRecord(event.data) ? event.data : {}
   const id = pickString(data['id']) ?? syntheticId('user', event.seq)
   const text = textFromContent(data['content'])
+  const attachments: { type: 'image' | 'file'; name: string }[] = []
+  if (Array.isArray(data.content)) {
+    for (const part of data.content) {
+      if (!isRecord(part) || (part.type !== 'image' && part.type !== 'file') || !isRecord(part.attachment)) continue
+      const name = typeof part.attachment.name === 'string' ? part.attachment.name.split(/[\\/]/).at(-1) ?? '' : ''
+      attachments.push({ type: part.type, name })
+    }
+  }
   const existing = state.byId.get(id)
   if (existing !== undefined) {
     // Idempotent replace (replayed events update in place, never duplicate).
-    replaceMessage(state, existing, { ...existing, text, seq: event.seq, time: event.time })
+    replaceMessage(state, existing, { ...existing, text, ...(attachments.length ? { attachments } : {}), seq: event.seq, time: event.time })
     return
   }
-  const message: RenderMessage = { id, kind: 'user', text, seq: event.seq, time: event.time }
+  const message: RenderMessage = { id, kind: 'user', text, ...(attachments.length ? { attachments } : {}), seq: event.seq, time: event.time }
   state.messages.push(message)
   state.byId.set(id, message)
 }

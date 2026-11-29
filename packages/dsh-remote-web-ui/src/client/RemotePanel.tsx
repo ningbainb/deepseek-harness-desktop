@@ -14,6 +14,7 @@ import type { DesktopAvailability, LocalLanGatewayStatus } from '@linxin666/dsh-
 import type { PairingPhase } from '../pairing.ts'
 import { formatClock, type TunnelStatusFrame } from './pair-api.ts'
 import css from './remote.module.css'
+import { DshHostSelector } from './DshHostSelector.tsx'
 
 /** The panel's view state, owned by the entry component. */
 export type PanelState =
@@ -105,6 +106,7 @@ export function RemotePanel({
           <h2 className={css.title}>{t('title')}</h2>
           <p className={css.subtitle}>{t('subtitle')}</p>
         </div>
+        {state.kind !== 'loopback-required' && <DshHostSelector t={t} showLabel />}
         <button type="button" className={css.close} aria-label={t('close.label')} onClick={onClose}>
           <IconCloseOutlineMedium size={14} />
         </button>

@@ -10,6 +10,7 @@ export interface ConversationBinding {
     workspacePath: string;
     lastActivity: number;
     lastReplyContext?: Record<string, unknown>;
+    audience?: Pick<InboundMessage, 'chatType' | 'senderId'>;
 }
 export type TurnRunner = (message: InboundMessage, bindingKey: string, workspacePath: string) => Promise<string>;
 export interface HarnessBridgeOptions {

@@ -137,6 +137,7 @@ export class HarnessBridge {
             const binding = await this.getOrCreateBinding(key, workspacePath);
             binding.lastActivity = Date.now();
             binding.lastReplyContext = message.replyContext;
+            binding.audience = { chatType: message.chatType, senderId: message.senderId };
             replyText = await this.executeAgentTurn(binding, message);
         }
         const chunks = splitMessageChunks(replyText, this.getMaxReplyChars());

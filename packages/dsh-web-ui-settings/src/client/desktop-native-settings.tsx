@@ -21,6 +21,7 @@ type BuiltinSlot = typeof builtinSlots[BuiltinCard]
 type BuiltinSlotEntry = { kind: 'list'; scope: 'root'; owner: {} }
 
 const sections = {
+  'privacy-shield': 'privacy-shield',
   'data-location': 'data-location',
   'agent-inbox': 'agent-inbox',
   'llm-antigravity': 'llm-antigravity',

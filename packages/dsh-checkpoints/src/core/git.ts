@@ -38,7 +38,7 @@ interface GitCommand {
   init?: boolean
 }
 
-export function runGit(executable: string, repository: string, workspace: string, args: string[], {
+export async function runGit(executable: string, repository: string, workspace: string, args: string[], {
   input, signal, maxOutput = DEFAULT_MAX_OUTPUT, truncate = false, init = false,
 }: GitCommand = {}): Promise<Buffer> {
   if (!isAbsolute(executable)) throw new Error('Checkpoint Git requires an absolute executable path')

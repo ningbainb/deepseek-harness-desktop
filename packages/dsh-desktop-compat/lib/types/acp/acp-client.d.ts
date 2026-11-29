@@ -14,6 +14,7 @@ export interface AcpClientLaunchOptions {
     args: string[];
     cwd: string;
     env?: Record<string, string>;
+    prepareEnvironment?: (explicit?: Record<string, string>) => NodeJS.ProcessEnv;
     timeoutMs?: number;
     handlers?: AcpClientHandlers;
     launch?: typeof spawn;

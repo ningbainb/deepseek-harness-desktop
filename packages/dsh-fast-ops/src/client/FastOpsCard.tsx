@@ -100,7 +100,7 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
   const denoiseSaved = counters.denoiseTokensSaved ?? 0
   const spillSaved = counters.spillTokensSaved ?? 0
   const totalSaved = denoiseSaved + spillSaved
-  const cache = state?.cache ?? { totalRefs: 0, totalBytes: 0, sessionCount: 0 }
+  const cache = state?.cache ?? { totalRefs: 0, totalBytes: 0, totalItems: 0 }
   const isDirty = state !== null && JSON.stringify(draft) !== JSON.stringify(state.settings)
 
   return (
@@ -150,6 +150,11 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
           <div className={css.metricValue}>{`${cache.totalRefs} (${formatBytes(cache.totalBytes)})`}</div>
           <div className={css.metricLabel}>{t('statsCacheRefs')}</div>
           <div className={css.metricSub}>{`${counters.cacheSpills} ${t('statsSpillSuffix')}`}</div>
+          {cache.hits !== undefined && cache.misses !== undefined && <details className={css.metricSub}>
+            <summary>{t('cacheHitRate')} {typeof cache.hitRate === 'number' ? `${Math.round(cache.hitRate * 100)}%` : '–'}</summary>
+            <div>{t('cacheHits')} {cache.hits} · {t('cacheMisses')} {cache.misses}</div>
+            <div>{t('cacheExpired')} {cache.ttlEvictions} · {t('cacheEvicted')} {cache.capacityEvictions}</div>
+          </details>}
         </div>
         <div className={css.metricCard}>
           <div className={css.metricValue}>{counters.astCalls}</div>

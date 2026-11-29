@@ -30,6 +30,7 @@ export declare class AcpAgentManager {
     constructor(ctx: Context, deps?: AcpAgentManagerDeps);
     private ensureLoaded;
     private load;
+    private childPrivacyPolicy;
     private principalId;
     sessionKey(sessionId: string): string;
     private saveCustomAgents;

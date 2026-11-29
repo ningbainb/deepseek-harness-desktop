@@ -20,6 +20,11 @@ export interface PageResult {
 export declare class ResultCache {
     private readonly entries;
     private totalBytes;
+    private earliestExpiry;
+    private hits;
+    private misses;
+    private ttlEvictions;
+    private capacityEvictions;
     private readonly getMaxRefs;
     private readonly now;
     constructor(options?: {
@@ -63,6 +68,11 @@ export declare class ResultCache {
         totalRefs: number;
         totalBytes: number;
         totalItems: number;
+        hits: number;
+        misses: number;
+        hitRate: number | null;
+        ttlEvictions: number;
+        capacityEvictions: number;
     };
 }
 //# sourceMappingURL=result-cache.d.ts.map

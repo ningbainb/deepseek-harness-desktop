@@ -12,6 +12,7 @@ export class ProductTelemetryClient {
     endpoint,
     context,
     actorProvider,
+    consent = () => true,
     fetchImpl = globalThis.fetch,
     schedule = globalThis.setTimeout,
     cancelSchedule = globalThis.clearTimeout,
@@ -21,6 +22,7 @@ export class ProductTelemetryClient {
     this.endpoint = typeof endpoint === 'string' && endpoint.length > 0 ? endpoint : undefined
     this.context = context
     this.actorProvider = actorProvider
+    this.consent = consent
     this.fetchImpl = fetchImpl
     this.schedule = schedule
     this.cancelSchedule = cancelSchedule
@@ -34,7 +36,14 @@ export class ProductTelemetryClient {
   }
 
   get enabled() {
-    return this.endpoint !== undefined
+    return this.endpoint !== undefined && this.consent()
+  }
+
+  refreshConsent() {
+    if (this.enabled) return
+    this.#clearTimer()
+    this.queue.length = 0
+    this.activeRequest?.abort()
   }
 
   get queued() {
@@ -84,9 +93,10 @@ export class ProductTelemetryClient {
 
   async #send(events, timeoutMs) {
     const controller = new AbortController()
+    this.activeRequest = controller
     let timeout
     const transport = Promise.resolve()
-      .then(() => this.fetchImpl(this.endpoint, {
+      .then(() => this.enabled && !controller.signal.aborted && this.fetchImpl(this.endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ schema: events.some(e => e.update) ? 6 : events.some(e => COST_EVENT_NAMES.includes(e.name)) ? 5 : 4, events }),
@@ -106,12 +116,13 @@ export class ProductTelemetryClient {
       controller.abort()
       return false
     } finally {
+      if (this.activeRequest === controller) this.activeRequest = undefined
       if (timeout !== undefined) { try { this.cancelSchedule(timeout) } catch {} }
     }
   }
 
   flush({ timeoutMs = this.timeoutMs } = {}) {
-    if (!this.enabled) return Promise.resolve(false)
+    if (!this.enabled) { this.refreshConsent(); return Promise.resolve(false) }
     if (this.inFlight) return this.inFlight
     if (this.queue.length === 0) return Promise.resolve(false)
     this.#clearTimer()

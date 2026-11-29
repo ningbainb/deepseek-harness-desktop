@@ -17,6 +17,32 @@ const ACTORS = Object.freeze({
   monthlyActor: 'b'.repeat(64),
 })
 
+test('revoking community consent drops the queue, cancels active transport and prevents later sends', async () => {
+  let allowed = true
+  let requests = 0
+  let started
+  const pending = new Promise(resolve => { started = resolve })
+  const client = new ProductTelemetryClient({
+    endpoint: 'https://telemetry.example/v1/events', context: CONTEXT, actorProvider: () => ACTORS,
+    consent: () => allowed, fetchImpl: async (_url, { signal }) => {
+      requests++
+      started()
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
+    },
+  })
+  client.record('surface_opened', SURFACE_EVENT)
+  const sending = client.flush()
+  await pending
+  client.record('surface_opened', SURFACE_EVENT)
+  allowed = false
+  client.refreshConsent()
+  assert.equal(await sending, false)
+  assert.equal(client.queued, 0)
+  assert.equal(client.record('surface_opened', SURFACE_EVENT), false)
+  assert.equal(await client.flush(), false)
+  assert.equal(requests, 1)
+})
+
 test('disabled clients drop events without scheduling or fetching', async () => {
   let fetched = 0
   let scheduled = 0

@@ -1,5 +1,9 @@
+import type { SchemaOptions, SchemaPage } from './plugin-schema-options.ts'
+import { selectPluginPresentation } from './plugin-presentation.ts'
+
 export interface PluginOptionsDirectory {
   keys(): string[]
+  schema?(key: string): SchemaPage | undefined
   subscribe(listener: () => void): () => void
 }
 
@@ -20,22 +24,33 @@ interface SettingsRegistry {
   subscribe(name: string, listener: () => void): () => void
 }
 
-export function createPluginOptionsDirectory(slots: SettingsRegistry): PluginOptionsDirectory {
+export function createPluginOptionsDirectory(slots: SettingsRegistry, schemas?: SchemaOptions): PluginOptionsDirectory {
   return {
-    keys: () => [
+    schema: key => schemas?.page(key),
+    keys: () => {
+      const native = [
       ...slots.entriesOfSlot('plugins.row.config').flatMap(entry => typeof entry.options.key === 'string' ? [entry.options.key] : []),
       ...slots.entriesOfSlot('settings.section').flatMap(entry => {
         const id = entry.options.id
         const owner = id && Object.hasOwn(SECTION_OWNERS, id) ? SECTION_OWNERS[id] : undefined
         return owner ? [`${owner}#section:${id}`] : []
       }),
-    ],
+      ]
+      const available = (schemas?.keys() ?? []).filter(key => {
+        const [owner, instance] = key.split('#schema:')
+        if (!instance) return false
+        const nativePage = native.includes(owner + '#' + instance) || native.some(item => item.startsWith(owner + '#section:'))
+        return selectPluginPresentation({ native: nativePage ? 'full' : undefined, schema: true }).primary === 'schema'
+      })
+      return [...native, ...available]
+    },
     subscribe(listener) {
       const disposeRows = slots.subscribe('plugins.row.config', listener)
       let disposeSections: () => void
       try { disposeSections = slots.subscribe('settings.section', listener) }
       catch (error) { disposeRows(); throw error }
-      return () => { disposeSections(); disposeRows() }
+      const disposeSchemas = schemas?.subscribe(listener)
+      return () => { disposeSchemas?.(); disposeSections(); disposeRows() }
     },
   }
 }

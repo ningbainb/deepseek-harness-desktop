@@ -7,6 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { parse, stringify } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
+import { createVolatile } from '@deepseek-ai/cosmokit'
 import { boot, composeEntries, createRuntimeResolution, loadProfileDirectory, PluginPackages } from '@deepseek-ai/dsh-app-boot'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import DesktopLegacySettings, {
@@ -29,11 +30,14 @@ const source = Buffer.from('\uFEFF# private original\r\nagent-default-model:\r\n
 
 test('legacy Host reads retain ordinary credential references and prefer live SDK values without mutating config', () => {
   const config = { providers: { relay: { apiKeyEnv: 'FIXTURE_KEY', baseURL: 'https://before.example' } } }
-  const entry = { options: { id: 'llm-pi-ai', config }, fiber: { state: 2 } }
   const descriptor = { ns: 'llm-pi-ai', value: { providers: { relay: { baseURL: 'https://live.example' } } } }
+  const entry = { options: { id: 'llm-pi-ai', config }, fiber: {
+    state: 2, runtime: { Config: { type: 'object', dict: { providers: { type: 'dict', meta: { volatile: true } } } } },
+    effectiveConfig: descriptor.value,
+  } }
   const receiver = {
-    ownerContext: { configEditor: { configuration: () => [{ entry }] } },
-    describe: () => [descriptor],
+    ownerContext: { configEditor: { entries: () => [entry] } },
+    describe: () => assert.fail('a Host read must not rebuild every settings form'),
   }
   const value = DesktopLegacySettings.prototype.get.call(receiver, 'llm-pi-ai')
   assert.deepEqual(value, { providers: { relay: { apiKeyEnv: 'FIXTURE_KEY', baseURL: 'https://live.example' } } })
@@ -41,9 +45,38 @@ test('legacy Host reads retain ordinary credential references and prefer live SD
   assert.equal(config.providers.relay.apiKeyEnv, 'FIXTURE_KEY')
   assert.equal(config.providers.relay.baseURL, 'https://before.example')
   assert.equal(descriptor.value.providers.relay.baseURL, 'https://live.example')
+  descriptor.value.providers.relay.baseURL = 'https://updated.example'
+  assert.equal(DesktopLegacySettings.prototype.get.call(receiver, 'llm-pi-ai').providers.relay.baseURL, 'https://updated.example')
   assert.deepEqual(DesktopLegacySettings.prototype.get.call(receiver, 'missing'), {})
   entry.fiber.state = 3
   assert.deepEqual(DesktopLegacySettings.prototype.get.call(receiver, 'llm-pi-ai'), {})
+})
+
+test('a single namespace read matches the official form projection for a live provider', async testContext => {
+  const schema = createRequire(import.meta.resolve('@deepseek-ai/dsh-settings'))('@deepseek-ai/schemastery')
+  const providerSchema = schema.object({ providers: schema.dict(schema.any()).volatile(), ordinary: schema.string() })
+  const ctx = new Context()
+  testContext.after(() => ctx.fiber.dispose())
+  const config = { ordinary: 'preserved', providers: { local: { apiKeyEnv: 'FIXTURE_KEY', api: 'openai-completions' } } }
+  const effectiveConfig = { ordinary: 'internal default', providers: createVolatile({
+    local: { baseURL: 'http://localhost/v1', api: 'openai-completions', models: [{ id: 'fixture' }] },
+  }) }
+  const entry = { id: 'include:provider', options: { id: 'provider', config }, fiber: {
+    uid: 1, state: 2, ctx, runtime: { Config: providerSchema }, effectiveConfig,
+  } }
+  ctx.provide('profileContext', { home: tmpdir(), name: 'desktop' })
+  ctx.provide('loader', { await: async () => {} })
+  ctx.provide('configEditor', {
+    entries: () => [entry], configuration: () => [{ entry, inherited: {}, override: {} }],
+  })
+  await ctx.plugin(DesktopLegacySettings)
+  const [official] = ctx.settings.describe()
+  assert.equal(official.ns, 'provider')
+  const value = ctx.settings.get('provider')
+  assert.deepEqual(value, {
+    ordinary: 'preserved', providers: { local: { ...config.providers.local, ...official.value.providers.local } },
+  })
+  assert.equal(value.providers.local.models[0].id, 'fixture')
 })
 
 async function fixture(testContext, options = {}) {

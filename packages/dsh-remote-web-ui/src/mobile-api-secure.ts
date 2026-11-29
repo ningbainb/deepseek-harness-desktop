@@ -4,9 +4,12 @@
  * The underlying ApiProxy is never exposed directly to a remote principal.
  */
 
+import type { WorkbenchService } from './workbench/types.ts'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { MobileApiProxy } from './mobile-contract.ts'
+import { asidePrivacyCode, type AsideAnswer } from './session-aside.ts'
+import { imageBytes, isImageEnvelope } from './mobile-images.ts'
 import type { PairingService } from './pairing.ts'
 import {
   canAccessSession,
@@ -23,11 +26,17 @@ import {
 /** Methods the phone surface may call. */
 const MOBILE_ALLOWLIST = new Set([
   'workspace.list',
+  'workbench.read',
+  'workbench.detail',
+  'workbench.decide',
   'session.create',
   'session.list',
   'session.history',
   'session.search',
   'session.prompt',
+  'session.queue',
+  'session.aside',
+  'session.updateQueue',
   'session.models',
   'session.selectModel',
   'session.rename',
@@ -47,12 +56,14 @@ export const MOBILE_API_PATHS = {
 
 /** Route dependencies; user-scope is mandatory for the production surface. */
 export interface MobileApiDeps {
+  aside?: AsideAnswer
   service: PairingService
   apiProxy: MobileApiProxy
   userScope: MobileScopeAuthority
   mobileEnterToSend: () => boolean
   /** Host-side search already restricted to the supplied authorized session IDs. */
   sessionSearch?: MobileScopedSearch
+  workbench?: () => WorkbenchService | undefined
   eventsHeartbeatMs?: number
 }
 
@@ -187,7 +198,7 @@ export function makeMobileApiRoutes(deps: MobileApiDeps): WebRoute[] {
     }
     let envelope: unknown
     try {
-      envelope = await readJsonBody(req)
+      envelope = await readJsonBody(req, method === 'session.prompt')
     } catch {
       writeJson(res, 400, { ok: false, error: { code: 'bad-request', message: 'invalid json body' } })
       return
@@ -205,6 +216,56 @@ export function makeMobileApiRoutes(deps: MobileApiDeps): WebRoute[] {
     const isLive = (): boolean => isCurrentMobileScope(service, userScope, resolved.deviceId, resolved.scope)
     if (!isLive()) {
       writeRpc(res, rpcId, denied(rpcId).result)
+      return
+    }
+    if (method === 'session.aside') {
+      const id = sessionIdFromPayload(payload)
+      const allowed = () => !!id && isLive() && canAccessSession(userScope, resolved.scope, id)
+      if (!deps.aside || !allowed() || req.headers['sec-fetch-site'] === 'cross-site'
+        || !/^application\/json\b/i.test(String(req.headers['content-type']))) {
+        writeRpc(res, rpcId, denied(rpcId).result); return
+      }
+      const answer = deps.aside
+      const disconnect = new AbortController()
+      const close = () => disconnect.abort()
+      res.once('close', close)
+      const stop = service.onDeviceRevoked(deviceId => { if (deviceId === resolved.deviceId) close() })
+      const signal = AbortSignal.any([disconnect.signal, AbortSignal.timeout(45_000)])
+      try {
+        const value = await userScope.run(resolved.scope, () => answer(payload, signal, allowed))
+        if (!res.destroyed) writeRpc(res, rpcId, allowed() ? { ok: true, value } : denied(rpcId).result)
+      } catch (error) {
+        if (!res.destroyed) writeRpc(res, rpcId, denied(rpcId, allowed() ? asidePrivacyCode(error) ?? 'unavailable' : 'not-found').result)
+      }
+      finally { stop(); res.off('close', close) }
+      return
+    }
+    if (method.startsWith('workbench.')) {
+      const workbench = deps.workbench?.()
+      if (!workbench || !isRecord(payload)) { writeRpc(res, rpcId, denied(rpcId, 'unavailable').result); return }
+      const controller = new AbortController()
+      const close = () => controller.abort()
+      res.once('close', close)
+      const stop = service.onDeviceRevoked(id => { if (id === resolved.deviceId) close() })
+      try {
+        const value = await userScope.run(resolved.scope, async () => {
+          if (!isLive()) throw new Error('unpaired')
+          if (method === 'workbench.read') {
+            return typeof payload.cursor === 'string' && payload.cursor.length <= 64
+              ? workbench.wait(payload.cursor, controller.signal) : workbench.snapshot()
+          }
+          const id = payload.requestId
+          if (typeof id !== 'string' || id.length > 128) throw new Error('invalid-request')
+          if (method === 'workbench.detail') return workbench.detail(id)
+          if (req.headers['sec-fetch-site'] === 'cross-site'
+            || !/^application\/json\b/i.test(String(req.headers['content-type'] ?? ''))
+            || (payload.decision !== 'allowed-once' && payload.decision !== 'rejected')) throw new Error('invalid-decision')
+          if (typeof payload.reviewId !== 'string' || payload.reviewId.length > 128) throw new Error('review-required')
+          return await workbench.decide(id, payload.decision, payload.reviewId) || undefined
+        })
+        if (!res.destroyed) writeRpc(res, rpcId, value === undefined || !isLive() ? denied(rpcId).result : { ok: true, value })
+      } catch { if (!res.destroyed) writeRpc(res, rpcId, denied(rpcId, 'unavailable').result) }
+      finally { stop(); res.off('close', close) }
       return
     }
     if (method === MOBILE_PREFERENCES_METHOD) {
@@ -435,6 +496,20 @@ async function dispatch(deps: DispatchDeps): Promise<MobileResponse> {
   if (!canUseSession()) return denied(rpcId)
   const record = isRecord(payload) ? { ...payload, sessionId } : { sessionId }
   const request = { rpcId, payload: record }
+  if (method === 'session.queue') {
+    if (!apiProxy.sessions.queue) return denied(rpcId, 'unavailable')
+    const raw = await apiProxy.sessions.queue({ rpcId, payload: { sessionId } })
+    return canUseSession() ? safeProxyResponse(rpcId, raw) : denied(rpcId)
+  }
+  if (method === 'session.updateQueue') {
+    if (!apiProxy.sessions.updateQueue || !isRecord(payload) || !isRecord(payload.action)
+      || typeof payload.itemId !== 'string' || !payload.itemId || payload.itemId.length > 256
+      || (payload.action.kind !== 'remove' && payload.action.kind !== 'steer')) return denied(rpcId, 'unavailable')
+    const raw = await apiProxy.sessions.updateQueue({
+      rpcId, payload: { sessionId, itemId: payload.itemId, action: { kind: payload.action.kind } },
+    })
+    return canUseSession() ? safeProxyResponse(rpcId, raw) : denied(rpcId)
+  }
   if (method === 'session.history') {
     if (!canUseSession()) return denied(rpcId)
     const raw = await apiProxy.sessions.history(request as never)
@@ -464,14 +539,16 @@ async function dispatch(deps: DispatchDeps): Promise<MobileResponse> {
 }
 
 /** Read a bounded request body. */
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+async function readJsonBody(req: IncomingMessage, imagePrompt: boolean): Promise<unknown> {
   const chunks: Buffer[] = []
   let size = 0
   for await (const chunk of req) {
     const buffer = chunk as Buffer
     size += buffer.length
-    if (size > 64 * 1024) throw new Error('body too large')
+    if (size > 64 * 1024 + (imagePrompt ? Math.ceil(imageBytes / 3) * 4 : 0)) throw new Error('body too large')
     chunks.push(buffer)
   }
-  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  const value: unknown = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  if (size > 64 * 1024 && !isImageEnvelope(value)) throw new Error('invalid large prompt')
+  return value
 }

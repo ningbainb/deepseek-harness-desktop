@@ -46,6 +46,7 @@
     "@linxin666/dsh-tool-describe-image": "workspace:*",
     "@ningbainb/dsh-chat-artifacts": "workspace:*",
     "@ningbainb/dsh-win-control": "workspace:*",
+    "@ningbainb/dsh-privacy-shield": "workspace:*",
     "@ningbainb/dsh-fast-ops": "workspace:*",
     "@ningbainb/dsh-doc-ingest": "workspace:*",
     "@ningbainb/dsh-im-hub": "workspace:*",

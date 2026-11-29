@@ -95,6 +95,7 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
     'win-control',
     'windows-mcp-bridge',
     'fast-ops',
+    'privacy-shield',
     'doc-ingest',
     'im-hub',
     'particle-theme',
@@ -113,7 +114,7 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
     'ui-community-plugins': 'web-ui-community-plugins',
     'ui-skin-center': 'web-ui-skin-center',
   }
-  assert.equal(legacyIds.size, 33)
+  assert.equal(legacyIds.size, 34)
   assert.equal(BUILTIN_BUNDLES.filter(name => name === legacy || name === alpha).length, 1,
     'the two aggregate patches reuse loader IDs and must not be mounted together')
   const active = BUILTIN_BUNDLES.includes(alpha) ? alpha : legacy
@@ -1444,6 +1445,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     '@ningbainb/dsh-local-search',
     '@ningbainb/dsh-memory',
     '@ningbainb/dsh-personal-prompt',
+    '@ningbainb/dsh-privacy-shield',
     '@ningbainb/dsh-user-scope',
     '@ningbainb/dsh-win-control',
   ])
@@ -1497,7 +1499,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     assert.equal(manifest.version, version, `${name} must use its reviewed public release`)
   }
   for (const packageName of DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES) {
-    assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-win-control|dsh-fast-ops|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
+    assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-privacy-shield|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-win-control|dsh-fast-ops|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
   }
   const aionRoot = resolved.get('@linxin666/dsh-client-ui-aionui-panel')
   assert.match(aionRoot, /packages[\\/]dsh-aionui-panel$/u)
@@ -1577,6 +1579,9 @@ test('desktop runtime launcher composes the isolated desktop profile', async () 
     assert.match(result.stdout, /- id: web-ui-skin-center/)
     assert.match(result.stdout, /- id: pet/)
     assert.match(result.stdout, /- id: web-ui-remote-web-ui/)
+    assert.match(result.stdout, /- id: web-ui-remote-web-ui\s*\n\s*name: ["']@linxin666\/dsh-remote-web-ui["']/u)
+    assert.equal(result.stdout.match(/name: ["']@linxin666\/dsh-remote-web-ui["']/gu)?.length, 1)
+    assert.doesNotMatch(result.stdout, /name: ["']@linxin666\/dsh-web-all\/remote-web-ui["']/u)
     assert.match(result.stdout, /- id: live-stats/)
     assert.match(result.stdout, /directory-picker-desktop-host/)
     assert.match(result.stdout, /dsh-host-directory-picker-browse/)

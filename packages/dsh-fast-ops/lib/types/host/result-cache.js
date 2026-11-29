@@ -4,6 +4,11 @@ const MAX_TEXT_ROW_BYTES = 480;
 export class ResultCache {
     entries = new Map();
     totalBytes = 0;
+    earliestExpiry = Infinity;
+    hits = 0;
+    misses = 0;
+    ttlEvictions = 0;
+    capacityEvictions = 0;
     getMaxRefs;
     now;
     constructor(options = {}) {
@@ -22,9 +27,16 @@ export class ResultCache {
         return true;
     }
     prune(now) {
-        for (const [id, entry] of this.entries) {
-            if (this.isExpired(entry, now))
-                this.deleteEntry(id);
+        if (now > this.earliestExpiry) {
+            this.earliestExpiry = Infinity;
+            for (const [id, entry] of this.entries) {
+                if (this.isExpired(entry, now)) {
+                    this.deleteEntry(id);
+                    this.ttlEvictions++;
+                }
+                else if (entry.ref.ttlMs > 0)
+                    this.earliestExpiry = Math.min(this.earliestExpiry, entry.ref.createdAt + entry.ref.ttlMs);
+            }
         }
         const maxRefs = Math.max(1, this.getMaxRefs());
         if (this.entries.size <= maxRefs && this.totalBytes <= MAX_TOTAL_BYTES)
@@ -34,6 +46,7 @@ export class ResultCache {
             if (this.entries.size <= maxRefs && this.totalBytes <= MAX_TOTAL_BYTES)
                 break;
             this.deleteEntry(id);
+            this.capacityEvictions++;
         }
     }
     put(params) {
@@ -57,6 +70,8 @@ export class ResultCache {
             items: params.items,
             lastAccessedAt: now,
         });
+        if (ref.ttlMs > 0)
+            this.earliestExpiry = Math.min(this.earliestExpiry, ref.createdAt + ref.ttlMs);
         this.totalBytes += totalBytes;
         this.prune(now);
         return ref;
@@ -98,8 +113,10 @@ export class ResultCache {
         this.prune(now);
         const entry = this.entries.get(params.refId);
         if (!entry || entry.sessionId !== params.sessionId || entry.principalId !== params.principalId) {
+            this.misses++;
             return { ok: false, refId: params.refId, error: 'reference-not-found' };
         }
+        this.hits++;
         entry.lastAccessedAt = now;
         let filtered = entry.items;
         if (params.equals && typeof params.equals === 'object') {
@@ -169,7 +186,12 @@ export class ResultCache {
         let totalItems = 0;
         for (const entry of this.entries.values())
             totalItems += entry.items.length;
-        return { totalRefs: this.entries.size, totalBytes: this.totalBytes, totalItems };
+        const lookups = this.hits + this.misses;
+        return {
+            totalRefs: this.entries.size, totalBytes: this.totalBytes, totalItems,
+            hits: this.hits, misses: this.misses, hitRate: lookups ? this.hits / lookups : null,
+            ttlEvictions: this.ttlEvictions, capacityEvictions: this.capacityEvictions,
+        };
     }
 }
 function jsonCodePointBytes(value) {

@@ -16,6 +16,12 @@ Use **Render Mermaid locally** on a static artifact containing an escaped `<pre 
 - Completed Markdown fences marked `html-live`, or `html` fences containing a complete HTML document, offer a static preview on request.
 - SEP-1865 MCP Apps from explicitly configured servers appear as interactive cards. Tables, counters, and other controls can use the originating server's tools. The card includes the original tool result and a reload control.
 
+From the share action beneath a finished answer, preview a single answer, a range of messages, or the whole conversation. Save Markdown, HTML, versioned JSON, or a self-contained HTML package with an offline timeline and its data. Message numbers in a range follow visible human and assistant messages. The full preview loads older pages on demand. Tool outcomes, recorded durations and available checkpoint counts appear in the read-only timeline.
+
+The exporter selects visible text, removes recognized credentials and local paths before preview and download, and leaves out reasoning, system messages, raw tool inputs and outputs, and attachments. Review the preview for private information written in prose. Files stay local. To review or restore workspace changes, use the existing Checkpoints panel.
+
+The MCP App container accepts installed client adapters in the keyed Cordis slot `chat-artifacts.app.presentation`. Keys combine the configured server name with `#native-full`, `#native-partial`, `#schema`, or `#web`. A partial native view keeps the next available surface. The built-in MCP island and full Web fallback require the guarded Desktop container. Adapters receive the server name, resource URI, title and preview text. Remote tool results cannot register renderers or supply executable URLs.
+
 ## Install
 
 Add the package to a DSH profile through the standard plugin loader. `cordis.patch.yml` mounts the host plugin, and the package metadata registers the browser renderer. `dsh-web-ui-all` already includes both.

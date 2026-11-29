@@ -293,7 +293,19 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
           return
         }
         try {
-          writeJson(res, 200, { result: await engine.test(alias) })
+            const requested = body?.confirmHostKey
+            let confirmation
+            if (requested !== undefined) {
+              if (typeof requested !== 'object' || requested === null
+                || !('endpoint' in requested) || typeof requested.endpoint !== 'string' || requested.endpoint.length > 512
+                || !('fingerprint' in requested) || typeof requested.fingerprint !== 'string'
+                || !/^SHA256:[A-Za-z0-9+/]{43}$/u.test(requested.fingerprint)) {
+                writeJson(res, 400, { error: 'invalid SSH host key confirmation' })
+                return
+              }
+              confirmation = { endpoint: requested.endpoint, fingerprint: requested.fingerprint }
+            }
+            writeJson(res, 200, { result: await engine.test(alias, confirmation) })
         } catch (error) {
           writeJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
         }

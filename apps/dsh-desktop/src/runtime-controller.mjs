@@ -10,6 +10,7 @@ import {
 } from '@linxin666/dsh-desktop-compat/workspace-file-open-policy'
 import { emitBestEffort } from './best-effort-events.mjs'
 import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
+import { preparePrivacyWorkerEnvironment, readPrivacyPolicy } from './runtime-privacy-policy.mjs'
 import {
   createRuntimeShutdownControl, requestRuntimeShutdown, RUNTIME_SHUTDOWN_CONTROL_ENV,
   RUNTIME_SHUTDOWN_ACK_TIMEOUT_MS, WINDOWS_RUNTIME_FORCE_TIMEOUT_MS,
@@ -731,6 +732,7 @@ export class DshRuntimeController extends EventEmitter {
       const runtimeCliPath = runtimeEntryPath(this.cliPath)
       const desktopRuntimeEntry = isOfficialDshCliPath(this.cliPath)
         || materializeRuntimeLauncherPath(runtimeCliPath) === DESKTOP_RUNTIME_LAUNCHER_PATH
+      if (desktopRuntimeEntry) preparePrivacyWorkerEnvironment(environment, readPrivacyPolicy(this.dshHome).config)
       if (desktopRuntimeEntry) readReadyUrl = createDesktopReadyUrlReader()
       const shutdownControl = this.platform === 'win32' && desktopRuntimeEntry
         ? createRuntimeShutdownControl(this.platform) : undefined

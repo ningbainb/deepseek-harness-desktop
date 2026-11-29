@@ -95,6 +95,11 @@ export class TestSshServer {
     this.clients = clients
   }
 
+  /** Temporary fixture host key in OpenSSH known_hosts format. */
+  get knownHostLine(): string {
+    return `[127.0.0.1]:${this.port} ${readFileSync(join(this.dir, 'host.key.pub'), 'utf8').trim()}\n`
+  }
+
   /** Port of the TCP echo server (tunnel target). */
   get echoPort(): number {
     const address = this.echoServer.address()

@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SshApi } from '../api.ts'
-import type { SshHostSummary, TestResult } from '../../protocol.ts'
+import type { ConfirmedHostKey, SshHostSummary, TestResult } from '../../protocol.ts'
 import { errorMessage, tt } from './helpers.ts'
 import { HostFormDialog } from './HostFormDialog.tsx'
 import css from './panel.module.css'
@@ -56,10 +56,10 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
     return () => { clearTimeout(timer) }
   }, [search, load])
 
-  const runTest = async (alias: string): Promise<void> => {
+  const runTest = async (alias: string, confirmation?: ConfirmedHostKey): Promise<void> => {
     setTestingAlias(alias)
     try {
-      const result = await api.testHost(alias)
+      const result = confirmation ? await api.testHost(alias, confirmation) : await api.testHost(alias)
       setTestResults(prev => ({ ...prev, [alias]: result }))
     } catch (cause) {
       setTestResults(prev => ({ ...prev, [alias]: { ok: false, error: errorMessage(cause) } }))
@@ -138,8 +138,13 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
                         {testingAlias === host.alias && <span className={css.spinner} aria-hidden="true" />}
                         {test !== undefined && (
                           <span className={css.inlineTest} data-status={test.ok ? 'ok' : 'fail'}>
-                            {test.ok ? tt('hosts.testOk', { latency: test.latencyMs ?? 0 }) : tt('hosts.testFail', { error: test.error ?? '' })}
+                            {test.hostKey ? tt(`hosts.key.${test.hostKey.reason}`, { endpoint: test.hostKey.endpoint, fingerprint: test.hostKey.fingerprint })
+                              : test.ok ? tt('hosts.testOk', { latency: test.latencyMs ?? 0 }) : tt('hosts.testFail', { error: test.error ?? '' })}
                           </span>
+                        )}
+                        {test?.hostKey?.reason === 'unknown' && (
+                          <button type="button" className={css.linkButton} disabled={testingAlias === host.alias}
+                            onClick={() => { void runTest(host.alias, test.hostKey) }}>{tt('hosts.key.confirm')}</button>
                         )}
                         <button type="button" className={css.linkButton} onClick={() => { setDialog({ mode: 'edit', host }) }}>{tt('hosts.edit')}</button>
                         <button type="button" className={css.linkButton} data-danger onClick={() => { void deleteHost(host.alias) }}>{tt('hosts.delete')}</button>

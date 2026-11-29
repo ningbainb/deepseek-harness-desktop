@@ -3,12 +3,15 @@ import type { ApprovalOutcome, ApprovalRequestLike } from '../../core/host-types
 import type { ChannelAccessPolicy } from '../../core/settings.ts';
 export interface BoundConversationRef {
     conversationKey: string;
+    reviewerId?: string;
     sendPrompt: (text: string) => Promise<void>;
 }
+type Decision = 'allowed-once' | 'rejected';
 export declare function summarizeToolRequest(request: ApprovalRequestLike): string | undefined;
 export declare class ApprovalBridge {
     private readonly pending;
     private dualApproval;
+    private getArbiter?;
     private readonly lookupBinding;
     private readonly onLog?;
     constructor(options: {
@@ -31,11 +34,16 @@ export declare class ApprovalBridge {
         id?: string;
         toolName?: string;
         message: string;
+        confirmation?: Promise<boolean>;
     };
     resolveById(approvalId: string, decision: 'allowed-once' | 'rejected'): boolean;
+    resolveByIdConfirmed(id: string, decision: Decision): Promise<boolean>;
     cancelConversation(conversationKey: string): void;
     disposeAll(): void;
+    private canApprove;
+    private decide;
     private finishEntry;
     private cleanupEntry;
 }
+export {};
 //# sourceMappingURL=approval-bridge.d.ts.map

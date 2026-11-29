@@ -1,40 +1,15 @@
 import { randomUUID } from 'node:crypto';
+import { getHostService } from "../../core/get-host-service.js";
 import { isApprovalAuthorized } from "./access-policy.js";
-const COMMAND_CLIP = 400;
+import { inspectApproval } from "./approval-review.js";
+const fullReview = '请在原会话查看完整审批。Open the original session to review this request.';
 export function summarizeToolRequest(request) {
-    if (request.callId === undefined)
-        return undefined;
-    const events = request.agent.session?.snapshotEvents?.();
-    if (!Array.isArray(events))
-        return undefined;
-    for (let i = events.length - 1; i >= 0; i -= 1) {
-        const event = events[i];
-        if (!event || event.type !== 'tool/call')
-            continue;
-        const data = event.data;
-        if (String(data?.callId) !== String(request.callId))
-            continue;
-        const raw = data?.arguments;
-        if (typeof raw !== 'string')
-            return undefined;
-        try {
-            const parsed = JSON.parse(raw);
-            if (parsed && typeof parsed === 'object' && typeof parsed.command === 'string') {
-                return parsed.command.length <= COMMAND_CLIP
-                    ? parsed.command
-                    : `${parsed.command.slice(0, COMMAND_CLIP)}…`;
-            }
-        }
-        catch {
-            // Fallback to raw arguments string when payload is not valid JSON.
-        }
-        return raw.length <= COMMAND_CLIP ? raw : `${raw.slice(0, COMMAND_CLIP)}…`;
-    }
-    return undefined;
+    return inspectApproval(request).preview;
 }
 export class ApprovalBridge {
     pending = new Map();
     dualApproval = true;
+    getArbiter;
     lookupBinding;
     onLog;
     constructor(options) {
@@ -63,11 +38,23 @@ export class ApprovalBridge {
         return items.sort((a, b) => b.createdAt - a.createdAt);
     }
     install(ctx) {
+        this.getArbiter = () => getHostService(ctx, 'agentWorkbench')?.approvals;
         const registrar = ctx;
         const dispose = registrar.on('approval/request', (request, next) => this.handleRequest(request, next), { global: true, prepend: true });
+        const journal = ctx;
+        const stopJournal = journal.on('session/event', (session, event) => {
+            if (event.type !== 'approval/decided' || !event.data?.id || !event.data.outcome)
+                return;
+            for (const entry of this.pending.values()) {
+                if (entry.request.agent.session === session && event.data.id === entry.auditId)
+                    this.finishEntry(entry.id, event.data.outcome);
+            }
+        });
         return () => {
+            stopJournal();
             dispose();
             this.disposeAll();
+            this.getArbiter = undefined;
         };
     }
     async handleRequest(request, next) {
@@ -76,17 +63,34 @@ export class ApprovalBridge {
             return next();
         if (request.signal?.aborted)
             return 'cancelled';
-        const id = randomUUID().replace(/-/g, '').slice(0, 6).toLowerCase();
-        const commandPreview = summarizeToolRequest(request);
+        const id = randomUUID();
+        const { auditId, preview } = inspectApproval(request);
+        const arbiter = this.getArbiter?.();
+        const commandPreview = binding.reviewerId && arbiter?.canReview?.(request) !== false ? preview : undefined;
         let settle;
         const imDecision = new Promise((resolve) => {
             settle = resolve;
         });
+        let delegate;
+        const nativeDecision = new Promise((resolve, reject) => {
+            delegate = () => {
+                delegate = undefined;
+                try {
+                    resolve(next());
+                }
+                catch (error) {
+                    reject(error);
+                }
+            };
+        });
         const entry = {
             id,
             conversationKey: binding.conversationKey,
-            toolName: request.toolName,
+            toolName: commandPreview ? request.toolName : 'Tool',
             commandPreview,
+            reviewerId: binding.reviewerId, auditId, request, delivered: false,
+            arbiter,
+            openNative: () => delegate?.(),
             createdAt: Date.now(),
             resolve: settle,
             signal: request.signal,
@@ -97,27 +101,29 @@ export class ApprovalBridge {
             request.signal.addEventListener('abort', onAbort, { once: true });
         }
         this.pending.set(id, entry);
+        entry.unobserve = entry.arbiter?.observe(request, outcome => this.finishEntry(id, outcome));
+        if (!this.pending.has(id)) {
+            entry.unobserve?.();
+            return imDecision;
+        }
         const lines = [
             `工具审批请求 [${id}]`,
-            `工具: \`${request.toolName}\``,
-            ...(commandPreview ? [`参数: \`${commandPreview}\``] : []),
-            `回复 \`/approve ${id}\` 允许，或 \`/reject ${id}\` 拒绝${this.dualApproval ? '（也可直接在桌面端确认）' : ''}`,
+            ...(commandPreview ? [`工具 / Tool: ${request.toolName}`, `参数 / Arguments: \`${commandPreview}\``,
+                `/approve ${id} （允许 / Allow）`] : [fullReview]),
+            `/reject ${id} （拒绝 / Reject）`,
         ];
+        const native = this.dualApproval || !commandPreview;
+        if (native)
+            entry.openNative();
+        const delivery = (async () => { await binding.sendPrompt(lines.join('\n')); })().then(() => {
+            entry.delivered = true;
+            return imDecision;
+        }, () => {
+            this.onLog?.('warn', `failed to deliver IM approval [${id}]`);
+            return native ? imDecision : 'unavailable';
+        });
         try {
-            await binding.sendPrompt(lines.join('\n'));
-        }
-        catch (error) {
-            this.onLog?.('warn', `failed to deliver IM approval [${id}]: ${error instanceof Error ? error.message : String(error)}`);
-            this.cleanupEntry(id);
-            if (this.dualApproval)
-                return next();
-            return 'unavailable';
-        }
-        try {
-            if (this.dualApproval) {
-                return await Promise.race([imDecision, next()]);
-            }
-            return await imDecision;
+            return await Promise.race([imDecision, delivery, nativeDecision]);
         }
         finally {
             this.cleanupEntry(id);
@@ -133,27 +139,53 @@ export class ApprovalBridge {
             return { ok: false, message: '当前会话没有等待确认的审批请求。' };
         }
         const normalizedId = approvalId?.trim().toLowerCase();
+        if (decision === 'allowed-once' && !normalizedId && candidates.length !== 1)
+            return { ok: false, message: fullReview };
         const target = normalizedId
             ? candidates.find((item) => item.id === normalizedId)
             : candidates[0];
         if (!target) {
-            return { ok: false, message: `未找到编号为 \`${approvalId}\` 的待审批请求。` };
+            return { ok: false, message: '没有找到这个待审批请求。No matching pending request.' };
         }
-        const settled = this.finishEntry(target.id, decision);
+        const entry = this.pending.get(target.id);
+        if (entry && decision === 'allowed-once' && !this.canApprove(entry)) {
+            entry.openNative();
+            return { ok: false, message: fullReview };
+        }
+        if (decision === 'allowed-once' && (!entry || policy.mode !== 'allowlist' || policy.allowUsers.includes('*')
+            || !policy.allowUsers.includes(senderId) || senderId !== entry.reviewerId)) {
+            return { ok: false, message: fullReview };
+        }
+        const settled = entry && this.decide(entry, decision);
         if (!settled) {
             return { ok: false, message: `审批 [${target.id}] 已被桌面端或其他方式处理。` };
         }
+        const confirmation = entry.arbiter?.confirm?.(entry.request, decision).catch(() => false);
         return {
             ok: true,
             id: target.id,
             toolName: target.toolName,
-            message: decision === 'allowed-once'
+            confirmation,
+            message: !confirmation ? `已提交 [${target.id}]，请在原会话查看最终结果。Decision submitted to the Host.` : decision === 'allowed-once'
                 ? `已允许 [${target.id}] (\`${target.toolName}\`)`
                 : `已拒绝 [${target.id}] (\`${target.toolName}\`)`,
         };
     }
     resolveById(approvalId, decision) {
-        return this.finishEntry(approvalId.trim().toLowerCase(), decision);
+        const entry = this.pending.get(approvalId.trim().toLowerCase());
+        if (!entry)
+            return false;
+        if (decision === 'allowed-once' && !this.canApprove(entry)) {
+            entry.openNative();
+            return false;
+        }
+        return this.decide(entry, decision);
+    }
+    async resolveByIdConfirmed(id, decision) {
+        const entry = this.pending.get(id.trim().toLowerCase());
+        if (!entry || !this.resolveById(id, decision))
+            return false;
+        return await entry.arbiter?.confirm?.(entry.request, decision).catch(() => false) ?? true;
     }
     cancelConversation(conversationKey) {
         for (const entry of [...this.pending.values()]) {
@@ -166,6 +198,22 @@ export class ApprovalBridge {
         for (const entry of [...this.pending.values()]) {
             this.finishEntry(entry.id, 'unavailable');
         }
+    }
+    canApprove(entry) {
+        if (!entry.delivered || !entry.commandPreview || !entry.reviewerId || entry.request.signal?.aborted)
+            return false;
+        if (entry.arbiter?.canReview?.(entry.request) === false)
+            return false;
+        const binding = this.lookupBinding(entry.request.agent.id);
+        if (binding?.conversationKey !== entry.conversationKey || binding.reviewerId !== entry.reviewerId)
+            return false;
+        const current = inspectApproval(entry.request);
+        return current.auditId === entry.auditId && current.preview === entry.commandPreview;
+    }
+    decide(entry, decision) {
+        if (entry.arbiter)
+            return entry.arbiter.claim(entry.request, decision);
+        return this.finishEntry(entry.id, decision);
     }
     finishEntry(id, outcome) {
         const entry = this.pending.get(id);
@@ -180,6 +228,7 @@ export class ApprovalBridge {
         if (!entry)
             return;
         this.pending.delete(id);
+        entry.unobserve?.();
         if (entry.onAbort && entry.signal) {
             entry.signal.removeEventListener('abort', entry.onAbort);
         }

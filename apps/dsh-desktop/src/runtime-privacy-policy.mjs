@@ -1,0 +1,204 @@
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { mkdir, rename } from 'node:fs/promises'
+import { join } from 'node:path'
+import { withFileLock, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
+
+export function defaultPrivacyPolicy(communityAvailable = false) {
+  return {
+    version: 1,
+    officialKernel: {
+      blockProductAnalytics: true, blockSessionTelemetryOtel: true, blockSessionLogUpload: true,
+      blockPluginInventory: true, disableDevContextPrompt: true, disableTimeContextPrompt: false,
+      disableTmuxContextPrompt: false, anonymousIdPolicy: 'persisted',
+    },
+    communityTelemetry: { enabled: communityAvailable },
+    network: {
+      egressGuardEnabled: true, strictOfflineMode: false,
+      blockedHosts: ['dsh-otel-collector.deepseeksvc.com', '*.sentry.io', '*.posthog.com', '*.mixpanel.com', '*.amplitude.com'],
+      allowedHosts: [], subprocessProxyEnabled: false,
+      subprocessAllowedHosts: ['registry.npmjs.org', 'registry.npmmirror.com', 'pypi.org', 'github.com'],
+    },
+    environment: {
+      envFirewallMode: 'core', allowedEnvKeys: [], extraBlockedEnvPatterns: [],
+      protectSensitivePaths: true, foldUserHomeInPrompts: false,
+    },
+    dlp: { mode: 'warn-confirm', rules: {
+      apiKeys: true, privateKeys: true, connectionStrings: true, highEntropy: true, piiAndInternalNet: false,
+    }, bypassForLoopbackModels: true },
+    ui: { showDockBadge: true },
+  }
+}
+
+const choices = {
+  envFirewallMode: ['core', 'strict', 'inherit'],
+  anonymousIdPolicy: ['persisted', 'per-launch'],
+  mode: ['warn-confirm', 'reversible-redact', 'off'],
+}
+const keyName = /^[A-Za-z_][A-Za-z0-9_().-]{0,126}$/u
+export const privateDesktopEnvKey = /^(?:DSH_DESKTOP_(?:PIPE_.+|SHUTDOWN_CONTROL|WORKSPACE_FILE_OPEN_TOKEN|PRIVACY_(?:MCP_ENV|LAUNCH_ENV))|DSH_WEB_CONTROL_TOKEN)$/iu
+const hostName = /^(?:\*\.)?(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|\[[a-f0-9:]+\])$/iu
+const envGlob = /^[A-Za-z0-9_.*?()-]{1,128}$/u
+function validList(key, entries) {
+  const pattern = key === 'allowedEnvKeys' ? keyName : key === 'extraBlockedEnvPatterns' ? envGlob : hostName
+  return Array.isArray(entries) && entries.length <= 256
+    && entries.every(item => typeof item === 'string' && item.length <= 253 && pattern.test(item)
+      && (key !== 'allowedEnvKeys' || !privateDesktopEnvKey.test(item)))
+}
+
+export function mergePrivacyPolicy(current, change) {
+  if (!change || Object.getPrototypeOf(change) !== Object.prototype) throw new TypeError('Invalid privacy configuration')
+  const next = { ...current }
+  for (const [key, value] of Object.entries(change)) {
+    if (!Object.hasOwn(current, key)) throw new TypeError('Unknown privacy setting')
+    const prior = current[key]
+    if (Array.isArray(prior) && validList(key, value)) next[key] = [...new Set(value)]
+    else if (typeof prior === 'boolean' && typeof value === 'boolean') next[key] = value
+    else if (typeof prior === 'string' && choices[key]?.includes(value)) next[key] = value
+    else if (key === 'version' && value === 1) next[key] = 1
+    else if (prior && typeof prior === 'object' && !Array.isArray(prior)) next[key] = mergePrivacyPolicy(prior, value)
+    else throw new TypeError('Invalid privacy setting')
+  }
+  return next
+}
+
+// Readers in Electron and the controller never rename a file. The owning
+// Runtime quarantines invalid content while holding the same lock as writers.
+export function readPrivacyPolicy(home, communityAvailable = false) {
+  const defaults = defaultPrivacyPolicy(communityAvailable)
+  let data
+  try { data = readFileSync(join(home, 'privacy-shield.json'), 'utf8') }
+  catch (error) {
+    if (error.code === 'ENOENT') return { config: defaults, missing: true, recovered: false }
+    throw error
+  }
+  try {
+    const parsed = JSON.parse(data)
+    if (parsed.version !== 1) throw new TypeError('Invalid policy version')
+    return { config: mergePrivacyPolicy(defaults, parsed), recovered: false }
+  } catch {
+    return { config: defaultPrivacyPolicy(false), recovered: true }
+  }
+}
+
+export async function storePrivacyPolicy(home, change, communityAvailable = false) {
+  const path = join(home, 'privacy-shield.json')
+  await mkdir(home, { recursive: true, mode: 0o700 })
+  return withFileLock(path, async () => {
+    const current = readPrivacyPolicy(home, communityAvailable)
+    const config = mergePrivacyPolicy(current.config, change)
+    if (current.recovered) await rename(path, path + '.corrupt.' + Date.now() + '.' + randomUUID())
+    if (current.recovered || current.missing || Object.keys(change).length) await writePrivateJson(path, config)
+    return { config, recovered: current.recovered }
+  })
+}
+
+export async function resetAnonymousId(home) {
+  const id = randomUUID()
+  await writeFileAtomic(join(home, '.anonymous-user-id'), id + '\n', { mode: 0o600, dirMode: 0o700 })
+  return id
+}
+
+const launchKeys = ['DO_NOT_TRACK', 'DSH_TELEMETRY_DISABLED', 'DSH_TELEMETRY_MODE']
+const launchMarker = 'DSH_DESKTOP_PRIVACY_LAUNCH_ENV'
+
+function privacyLaunchBaseline(env) {
+  return Object.fromEntries(launchKeys.flatMap(key => {
+    const name = process.platform === 'win32' ? Object.keys(env).find(name => name.toUpperCase() === key) : key
+    return name === undefined || env[name] === undefined ? [] : [[key, env[name]]]
+  }))
+}
+
+function restoreLaunchKeys(env, baseline) {
+  for (const key of Object.keys(env)) {
+    if (launchKeys.includes(process.platform === 'win32' ? key.toUpperCase() : key)) delete env[key]
+  }
+  for (const key of launchKeys) if (typeof baseline[key] === 'string') env[key] = baseline[key]
+}
+
+export function preparePrivacyWorkerEnvironment(env, config) {
+  const baseline = privacyLaunchBaseline(env)
+  env[launchMarker] = JSON.stringify(baseline)
+  return applyPrivacyLaunchEnvironment(env, config, baseline)
+}
+
+// Restore only these three caller choices while loading project/user .env. The
+// controller already guarded the spawned worker; no plugin has mounted yet.
+export function loadPrivacyLaunchEnvironment(env, config, loadLayers) {
+  const original = env[launchMarker]
+  delete env[launchMarker]
+  if (original) {
+    try {
+      const baseline = JSON.parse(original)
+      if (baseline && typeof baseline === 'object' && !Array.isArray(baseline)) restoreLaunchKeys(env, baseline)
+    } catch { /* A malformed marker retains the guarded startup values. */ }
+  }
+  const baseline = privacyLaunchBaseline(env)
+  applyPrivacyLaunchEnvironment(env, config, baseline)
+  const environment = loadLayers()
+  // A privacy override may have shadowed the SDK's lower-priority .env
+  // value. Keep that user's original choice for hot updates and rollbacks.
+  for (const key of launchKeys) {
+    if (Object.hasOwn(baseline, key)) continue
+    const selected = environment.getFrom(key, ['project-env', 'user-env'])
+    if (selected) baseline[key] = selected.value
+  }
+  applyPrivacyLaunchEnvironment(env, config, baseline)
+  return { environment, baseline }
+}
+
+function removeLaunchEndpoints(env) {
+  for (const name of Object.keys(env)) {
+    if (/^(?:DSH_(?:PRODUCT_ANALYTICS|TELEMETRY)_OTLP_URL|OTEL_EXPORTER_OTLP(?:_[A-Z]+)?_ENDPOINT)$/iu.test(name)) delete env[name]
+  }
+}
+
+export function applyPrivacyLaunchEnvironment(env, config, baseline = privacyLaunchBaseline(env)) {
+  removeLaunchEndpoints(env)
+  restoreLaunchKeys(env, baseline)
+  if (config.officialKernel.blockSessionTelemetryOtel) {
+    env.DSH_TELEMETRY_DISABLED = '1'
+    env.DSH_TELEMETRY_MODE = 'DISABLED'
+  }
+  if (config.officialKernel.blockProductAnalytics || config.officialKernel.blockSessionTelemetryOtel) env.DO_NOT_TRACK = '1'
+  return env
+}
+
+// Cordis replaces each row's entire config object on a patch by id. Start
+// with the fully composed row so user settings on adjacent fields survive.
+export function adaptDesktopPrivacyPatches(patches, config, composeEntries, baseline = {}) {
+  const kernel = config.officialKernel
+  function adapt(row) {
+    let changed
+    const name = row.name
+    if (row.id === 'product-analytics') changed = { enabled: !kernel.blockProductAnalytics && baseline.DO_NOT_TRACK !== '1' }
+    if (row.id === 'session-log-deepseek') changed = { enabled: !kernel.blockSessionLogUpload }
+    if (row.id === 'plugin-package-inventory-deepseek') changed = { enabled: !kernel.blockPluginInventory }
+    // The official launcher treats every non-empty DISABLED value as a hard
+    // opt-out, even "0". Preserve service registration with its native mode.
+    if (row.id === 'session-telemetry-otel' && (kernel.blockSessionTelemetryOtel || baseline.DSH_TELEMETRY_DISABLED
+      || baseline.DSH_TELEMETRY_MODE === 'DISABLED')) changed = { mode: 'DISABLED' }
+    if (changed) return { ...row, config: { ...row.config, ...changed } }
+    if ((row.id === 'harness-dev-context' && kernel.disableDevContextPrompt)
+      || (name === '@deepseek-ai/dsh-time-context' && kernel.disableTimeContextPrompt)
+      || (name === '@deepseek-ai/dsh-tmux-context' && kernel.disableTmuxContextPrompt)) return { ...row, disabled: true }
+    if (row.group && Array.isArray(row.config)) return { ...row, config: row.config.map(adapt) }
+    if (name === '@deepseek-ai/dsh-agent-preset' && Array.isArray(row.config?.plugins)) {
+      const plugins = row.config.plugins.map(adapt)
+      if (plugins.some((item, i) => item !== row.config.plugins[i])) return { ...row, config: { ...row.config, plugins } }
+    }
+    return row
+  }
+  const overrides = []
+  function collect(rows) {
+    for (const row of rows) {
+      if (row.group && Array.isArray(row.config)) { collect(row.config); continue }
+      const result = adapt(row)
+      if (result === row || !row.id) continue
+      if (result.config !== row.config) overrides.push({ id: row.id, config: result.config })
+      if (result.disabled !== row.disabled) overrides.push({ id: row.id, disabled: result.disabled })
+    }
+  }
+  collect(composeEntries(patches))
+  return [...patches, ...overrides]
+}

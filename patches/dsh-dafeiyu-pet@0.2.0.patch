@@ -292,18 +292,29 @@ diff --git a/assets/whale-widget.js b/assets/whale-widget.js
 -    var c = hitCanvas && hitCanvas.getContext ? hitCanvas.getContext('2d') : null
 +    var c = hitCanvas && hitCanvas.getContext ? hitCanvas.getContext('2d', { willReadFrequently: true }) : null
      if (!c) return ''
-@@ -21959,3 +22167,3 @@
+@@ -21943,2 +22151,5 @@
+ function isWhaleHit(e) {
++  // The visible sprite receives pointer events. Coordinates alone can also land
++  // on a foreground host control, including a browser top-layer popover.
++  if (e.target && !root.contains(e.target)) return false
+   if (typeof dafeiyuPet !== "undefined" && dafeiyuPet && dafeiyuPet.enabled) return dafeiyuPet.hit(e)
+@@ -21959,3 +22170,3 @@
      try {
 -      data = hitCanvas.getContext('2d').getImageData(Math.floor(lx), Math.floor(ly), 1, 1).data
 +      data = hitCanvas.getContext('2d', { willReadFrequently: true }).getImageData(Math.floor(lx), Math.floor(ly), 1, 1).data
      } catch (err) {
-@@ -22004,3 +22212,4 @@
+@@ -22004,3 +22215,4 @@
    var rect = root.getBoundingClientRect()
 -  drag = { active: true, startX: e.clientX, startY: e.clientY, origLeft: rect.left, origTop: rect.top, w: rect.width, h: rect.height, moved: false, vp: vp }
 +  drag = { active: true, startX: e.clientX, startY: e.clientY, rawLeft: state.left, rawTop: state.top, origLeft: rect.left, origTop: rect.top, w: rect.width, h: rect.height, moved: false, vp: vp }
 +  state.left = rect.left; state.top = rect.top
    root.classList.add('dfy-dragging')
-@@ -22258,5 +22467,5 @@
+@@ -22119,3 +22331,3 @@
+     var t = e.touches[0]
+-    if (!isWhaleHit({ clientX: t.clientX, clientY: t.clientY })) return
++    if (!isWhaleHit({ target: e.target, clientX: t.clientX, clientY: t.clientY })) return
+     touchDrag = { id: t.identifier }
+@@ -22258,5 +22470,5 @@
    if (cancelled || noCoord || zeroBoth) {
 -    try { state.left = drag.origLeft; state.top = drag.origTop } catch (err) {}
 +    try { state.left = drag.rawLeft; state.top = drag.rawTop } catch (err) {}
@@ -311,12 +322,12 @@ diff --git a/assets/whale-widget.js b/assets/whale-widget.js
 -    settle()
 +    express()
      return
-@@ -22265,2 +22474,4 @@
+@@ -22265,2 +22477,4 @@
    if (clickAllowed && !drag.moved) {
 +    state.left = drag.rawLeft; state.top = drag.rawTop
 +    express()
      // 长按刚唤出菜单:这次抬手不再当作点击(避免顺带弹出余额泡)
-@@ -22615 +22826,39 @@
+@@ -22615 +22829,39 @@
  })()
 +
 +}

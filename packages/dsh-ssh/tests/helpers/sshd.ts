@@ -40,6 +40,10 @@ export class TestSshd {
   private readonly process: ChildProcess
   private readonly dir: string
 
+  get knownHostLine(): string {
+    return `[127.0.0.1]:${this.port} ${readFileSync(join(this.dir, 'etc', 'host_key.pub'), 'utf8').trim()}\n`
+  }
+
   private constructor(port: number, clientKey: string, root: string, process: ChildProcess, dir: string) {
     this.port = port
     this.clientKey = clientKey

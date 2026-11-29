@@ -2,8 +2,20 @@
  * The `web-ui-plugins` locale dictionaries for the group card.
  */
 
+import { asideMessages } from './aside-messages.ts'
+
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
+  ...asideMessages.zh,
+  sendMode: '发送方式',
+  sendNow: '立即发送',
+  sendQueued: '排到下一轮',
+  sendSteer: '插入当前任务',
+  sendInterruptUnavailable: '中断并优先发送（不可用）',
+  sendSide: '独立旁问',
+  sendBtw: '快速只读提问',
+  asideNeedsSession: '请先打开会话，再发起旁问。',
+  asideTextOnly: '旁问限 2400 个文字字符，请先移除附件。',
   dockDetails: '详情',
   dockConnectionDetails: '接入说明',
   dockAgentTeamCaution: '并行修改可能冲突；切换会重启内核。',
@@ -11,6 +23,9 @@ export const zh = {
   dockSkillMarket: '技能市场',
   pluginOptionsDescription: '使用插件提供的原生配置页面；设置中的独立卡片仍保持原入口。',
   pluginOptionsEntry: '配置入口',
+  pluginSchemaSettings: '插件设置',
+  pluginSchemaPartial: '这里可调整此插件公开的开关。其余字段由插件原界面管理。',
+  pluginSchemaRefused: '主机未保存此更改。请核对最新设置后重试。',
   pluginOptionsPrompt: '输入建议',
   pluginOptionsBrowser: '共享浏览器',
   pluginOptionsExtensions: '扩展插件',
@@ -89,6 +104,16 @@ export type WebUIPluginsKey = keyof typeof zh
 
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
+  ...asideMessages.en,
+  sendMode: 'Send options',
+  sendNow: 'Send now',
+  sendQueued: 'Queue for next turn',
+  sendSteer: 'Steer current task',
+  sendInterruptUnavailable: 'Interrupt and prioritize (unavailable)',
+  sendSide: 'Side conversation',
+  sendBtw: 'Quick read-only question',
+  asideNeedsSession: 'Open a session to ask a side question.',
+  asideTextOnly: 'Side questions accept up to 2,400 characters of text. Remove attachments to continue.',
   dockDetails: 'Details',
   dockConnectionDetails: 'Connection details',
   dockAgentTeamCaution: 'Parallel edits can conflict; switching restarts the runtime.',
@@ -96,6 +121,9 @@ export const en = {
   dockSkillMarket: 'Skill market',
   pluginOptionsDescription: 'Use the configuration page provided by the plugin. Standalone settings cards keep their existing entry points.',
   pluginOptionsEntry: 'Configuration entry',
+  pluginSchemaSettings: 'Plugin settings',
+  pluginSchemaPartial: 'This view supports the published switches. Use the plugin interface for its remaining fields.',
+  pluginSchemaRefused: 'The host did not save the change. Review the latest settings and retry.',
   pluginOptionsPrompt: 'Prompt suggestions',
   pluginOptionsBrowser: 'Shared browser',
   pluginOptionsExtensions: 'Extension plugins',

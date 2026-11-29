@@ -64,19 +64,27 @@ async function waitUntil(predicate, description, timeoutMs = 60_000) {
   throw new Error(`background residency timed out: ${description}`)
 }
 
-async function menuAction(label) {
-  await application.evaluate(({ Menu }, expected) => {
+async function menuAction(label, type) {
+  await application.evaluate(({ Menu }, { label, type }) => {
     const find = items => {
       for (const item of items) {
-        if (item.label === expected) return item
+        if (item.label === label && (!type || item.type === type)) return item
         const nested = item.submenu && find(item.submenu.items)
         if (nested) return nested
       }
     }
     const item = find(Menu.getApplicationMenu().items)
-    if (!item) throw new Error(`native menu action missing: ${expected}`)
+    if (!item) throw new Error(`native menu action missing: ${label}`)
     item.click()
-  }, label)
+  }, { label, type })
+}
+
+async function waitForBackgroundRestart(behavior) {
+  await waitForAsyncPageFunction(page, async expected => {
+    const status = await window.dshDesktop?.getStatus()
+    return status?.state === 'ready' && status.background.closeBehavior === expected && status.background.pending === false
+  }, behavior, { timeout: 600_000 })
+  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
 }
 
 async function windowState() {
@@ -179,8 +187,12 @@ try {
   await verifyHiddenRuntime(initial)
   await restoreFromTray()
   checks.push({ action: 'default-close-to-tray', runtimeReadyWhileHidden: true })
-  await menuAction('退出')
-  await waitUntil(async () => (await readStatus()).background.closeBehavior === 'quit' && (await readStatus()).background.pending === false, 'explicit quit preference')
+  await menuAction('退出', 'radio')
+  await waitUntil(async () => {
+    const current = await preferenceText()
+    return current !== null && JSON.parse(current).closeBehavior === 'quit'
+  }, 'explicit quit preference')
+  await waitForBackgroundRestart('quit')
   await (await application.browserWindow(page)).evaluate(window => window.minimize())
   await waitUntil(async () => (await windowState()).minimized, 'default taskbar minimize')
   assert.equal((await readStatus()).background.trayAvailable, false)
@@ -201,17 +213,12 @@ try {
   await verifyHiddenRuntime(initial)
   await restoreFromTray()
   checks.push({ action: 'native-keyboard-accelerator', restored: true })
-  await menuAction('最小化到托盘并开启后台自动化')
+  await menuAction('最小化到托盘并开启后台自动化', 'radio')
   await waitUntil(async () => {
     const current = await preferenceText()
     return current !== null && JSON.parse(current).closeBehavior === 'minimize-to-tray'
   }, 'saved tray opt-in')
-  await delay(500)
-  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
-  await waitForAsyncPageFunction(page, async () => {
-    const status = await window.dshDesktop.getStatus()
-    return status.state === 'ready' && status.background.pending === false
-  }, undefined, { timeout: 600_000 })
+  await waitForBackgroundRestart('minimize-to-tray')
   const optedIn = await readStatus()
   assert.equal(optedIn.state, 'ready')
   assert.equal(optedIn.background.pending, false)
@@ -228,14 +235,9 @@ try {
   assert.equal((await readStatus()).background.closeBehavior, 'minimize-to-tray')
   await menuAction('最小化到托盘')
   await waitUntil(async () => !(await windowState()).visible, 'restarted tray residency')
-  await menuAction('退出')
+  await menuAction('退出', 'radio')
   await waitUntil(async () => (await windowState()).visible, 'disabling residency restores the main window')
-  await delay(500)
-  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
-  await waitForAsyncPageFunction(page, async () => {
-    const status = await window.dshDesktop.getStatus()
-    return status.state === 'ready' && status.background.pending === false
-  }, undefined, { timeout: 600_000 })
+  await waitForBackgroundRestart('quit')
   assert.equal((await readStatus()).background.trayAvailable, false)
   await application.evaluate(({ Tray }) => {
     globalThis.__dshResidencyProbe.originalSetToolTip = Tray.prototype.setToolTip

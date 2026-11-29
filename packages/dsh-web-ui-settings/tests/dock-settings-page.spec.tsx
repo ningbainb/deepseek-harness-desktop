@@ -3,7 +3,13 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { DockSettingsPage, dockSettingFromUrl } from '../src/client/DockSettingsPage.tsx'
 
-afterEach(() => { cleanup(); window.history.replaceState({}, '', '/') })
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  window.sessionStorage.clear()
+  window.history.replaceState({}, '', '/')
+})
 
 it('keeps one model advanced page title and makes all explanatory text expandable without moving settings controls', () => {
   window.history.replaceState({}, '', '/?desktop-dock-setting=value-mode')
@@ -42,9 +48,68 @@ it('renders the original market settings section without replacing or losing the
   expect(screen.getByRole('textbox').getAttribute('aria-label')).toBe('settings.section:agent-plugin-workspace')
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'market search draft' } })
   act(() => window.dispatchEvent(new CustomEvent('dsh:dock-setting', { detail: 'memory' })))
+  expect(window.location.search).toBe('?desktop-dock-setting=skill-market')
   expect(screen.getByRole('textbox').getAttribute('aria-label')).toBe('web-ui.plugin.item:memory')
   act(() => window.dispatchEvent(new CustomEvent('dsh:dock-setting', { detail: 'skill-market' })))
   expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('market search draft')
+})
+
+it('switches tabs without history operations and restores a reloaded window without overriding a new deep link', () => {
+  window.history.replaceState({ router: { index: 7 } }, '', '/?desktop-dock-setting=models&desktop-dock-theme=light')
+  const link = window.location.href
+  const initialLength = window.history.length
+  const replace = vi.spyOn(window.history, 'replaceState')
+  const push = vi.spyOn(window.history, 'pushState')
+  const navigation = { type: 'navigate', timeOrigin: 1 }
+  vi.stubGlobal('performance', {
+    now: window.performance.now.bind(window.performance),
+    get timeOrigin() { return navigation.timeOrigin },
+    getEntriesByType: () => [{ type: navigation.type }],
+  })
+  const mount = () => render(<DockSettingsPage renderSlot={(() => null) as never} t={key => key} />)
+  const initial = mount()
+  act(() => {
+    window.dispatchEvent(new CustomEvent('dsh:dock-setting', { detail: 'plugin-options' }))
+    window.dispatchEvent(new CustomEvent('dsh:dock-plugin', { detail: '@example/plugin' }))
+    window.dispatchEvent(new CustomEvent('dsh:dock-theme', { detail: 'dark' }))
+  })
+  expect(window.location.href).toBe(link)
+  expect(window.history.length).toBe(initialLength)
+  expect(window.history.state).toEqual({ router: { index: 7 } })
+  expect(replace).not.toHaveBeenCalled()
+  expect(push).not.toHaveBeenCalled()
+  initial.unmount()
+  navigation.type = 'reload'
+  navigation.timeOrigin++
+  const restored = mount()
+  expect(screen.getByRole('main').dataset.dshDockSettings).toBe('plugin-options')
+  expect(screen.getByRole('main').dataset.theme).toBe('dark')
+  expect(screen.getByText('@example/plugin')).toBeTruthy()
+  restored.unmount()
+  // A new window can inherit a copy of its opener's sessionStorage even at the same URL.
+  navigation.type = 'navigate'
+  navigation.timeOrigin++
+  const fresh = mount()
+  expect(screen.getByRole('main').dataset.dshDockSettings).toBe('models')
+  fresh.unmount()
+  // A different deep link is authoritative even if its renderer then reloads.
+  window.history.replaceState(null, '', '/?desktop-dock-setting=memory&desktop-dock-theme=light')
+  navigation.type = 'reload'
+  navigation.timeOrigin++
+  const external = mount()
+  expect(screen.getByRole('main').dataset.dshDockSettings).toBe('memory')
+  expect(screen.getByRole('main').dataset.theme).toBe('light')
+  expect(screen.queryByText('@example/plugin')).toBeNull()
+  external.unmount()
+})
+
+it('keeps switching tabs when session storage is unavailable', () => {
+  window.history.replaceState(null, '', '/?desktop-dock-setting=models')
+  vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new DOMException('Unavailable', 'SecurityError') })
+  render(<DockSettingsPage renderSlot={(() => null) as never} t={key => key} />)
+  act(() => window.dispatchEvent(new CustomEvent('dsh:dock-setting', { detail: 'memory' })))
+  expect(screen.getByRole('main').dataset.dshDockSettings).toBe('memory')
+  expect(window.location.search).toBe('?desktop-dock-setting=models')
 })
 
 it('retains the dedicated document theme after late native theme adoption and releases ownership on unmount', async () => {

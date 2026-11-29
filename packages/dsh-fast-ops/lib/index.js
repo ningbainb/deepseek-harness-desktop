@@ -674,6 +674,7 @@ const DEFAULT_IGNORED_DIRS = /* @__PURE__ */ new Set([
 ]);
 async function readFilesBatch(rootDir, files, options = {}) {
 	const capped = files.slice(0, 32);
+	const snapshots = /* @__PURE__ */ new Map();
 	const results = await Promise.all(capped.map(async (item) => {
 		const resolved = resolveSafeWorkspacePath(rootDir, item.path);
 		if (!resolved.ok) return {
@@ -681,12 +682,20 @@ async function readFilesBatch(rootDir, files, options = {}) {
 			error: resolved.error
 		};
 		try {
-			const buf = await readFile(resolved.absolutePath);
-			if (isLikelyBinary(buf)) return {
+			let snapshot = snapshots.get(resolved.absolutePath);
+			if (!snapshot) {
+				snapshot = readFile(resolved.absolutePath).then((bytes) => isLikelyBinary(bytes) ? void 0 : {
+					lines: bytes.toString("utf8").split(/\r?\n/u),
+					revision: sha256Hex(bytes)
+				});
+				snapshots.set(resolved.absolutePath, snapshot);
+			}
+			const file = await snapshot;
+			if (!file) return {
 				path: resolved.relativePath,
 				error: "binary-file"
 			};
-			const lines = buf.toString("utf8").split(/\r?\n/u);
+			const { lines, revision } = file;
 			const offset = Math.max(1, Math.floor(item.offset ?? 1));
 			const limit = Math.max(1, Math.min(2e3, Math.floor(item.limit ?? 200)));
 			const startIdx = Math.min(lines.length, offset - 1);
@@ -694,7 +703,7 @@ async function readFilesBatch(rootDir, files, options = {}) {
 			const slice = lines.slice(startIdx, endIdx).join("\n");
 			return {
 				path: resolved.relativePath,
-				revision: sha256Hex(buf),
+				revision,
 				totalLines: lines.length,
 				startLine: lines.length === 0 ? 0 : startIdx + 1,
 				endLine: endIdx,
@@ -1910,6 +1919,11 @@ const MAX_TEXT_ROW_BYTES = 480;
 var ResultCache = class {
 	entries = /* @__PURE__ */ new Map();
 	totalBytes = 0;
+	earliestExpiry = Infinity;
+	hits = 0;
+	misses = 0;
+	ttlEvictions = 0;
+	capacityEvictions = 0;
 	getMaxRefs;
 	now;
 	constructor(options = {}) {
@@ -1927,13 +1941,20 @@ var ResultCache = class {
 		return true;
 	}
 	prune(now) {
-		for (const [id, entry] of this.entries) if (this.isExpired(entry, now)) this.deleteEntry(id);
+		if (now > this.earliestExpiry) {
+			this.earliestExpiry = Infinity;
+			for (const [id, entry] of this.entries) if (this.isExpired(entry, now)) {
+				this.deleteEntry(id);
+				this.ttlEvictions++;
+			} else if (entry.ref.ttlMs > 0) this.earliestExpiry = Math.min(this.earliestExpiry, entry.ref.createdAt + entry.ref.ttlMs);
+		}
 		const maxRefs = Math.max(1, this.getMaxRefs());
 		if (this.entries.size <= maxRefs && this.totalBytes <= MAX_TOTAL_BYTES) return;
 		const byAccess = Array.from(this.entries.entries()).sort((a, b) => a[1].lastAccessedAt - b[1].lastAccessedAt);
 		for (const [id] of byAccess) {
 			if (this.entries.size <= maxRefs && this.totalBytes <= MAX_TOTAL_BYTES) break;
 			this.deleteEntry(id);
+			this.capacityEvictions++;
 		}
 	}
 	put(params) {
@@ -1957,6 +1978,7 @@ var ResultCache = class {
 			items: params.items,
 			lastAccessedAt: now
 		});
+		if (ref.ttlMs > 0) this.earliestExpiry = Math.min(this.earliestExpiry, ref.createdAt + ref.ttlMs);
 		this.totalBytes += totalBytes;
 		this.prune(now);
 		return ref;
@@ -1996,11 +2018,15 @@ var ResultCache = class {
 		const now = this.now();
 		this.prune(now);
 		const entry = this.entries.get(params.refId);
-		if (!entry || entry.sessionId !== params.sessionId || entry.principalId !== params.principalId) return {
-			ok: false,
-			refId: params.refId,
-			error: "reference-not-found"
-		};
+		if (!entry || entry.sessionId !== params.sessionId || entry.principalId !== params.principalId) {
+			this.misses++;
+			return {
+				ok: false,
+				refId: params.refId,
+				error: "reference-not-found"
+			};
+		}
+		this.hits++;
 		entry.lastAccessedAt = now;
 		let filtered = entry.items;
 		if (params.equals && typeof params.equals === "object") {
@@ -2061,10 +2087,16 @@ var ResultCache = class {
 		this.prune(this.now());
 		let totalItems = 0;
 		for (const entry of this.entries.values()) totalItems += entry.items.length;
+		const lookups = this.hits + this.misses;
 		return {
 			totalRefs: this.entries.size,
 			totalBytes: this.totalBytes,
-			totalItems
+			totalItems,
+			hits: this.hits,
+			misses: this.misses,
+			hitRate: lookups ? this.hits / lookups : null,
+			ttlEvictions: this.ttlEvictions,
+			capacityEvictions: this.capacityEvictions
 		};
 	}
 };

@@ -3,6 +3,25 @@ import test from 'node:test'
 
 import { classifyNavigation, installNavigationPolicy, isOAuthPopupBootstrap, isOfficialAccountAuthorization } from '../src/navigation-policy.mjs'
 
+test('a fresh Runtime navigation discards shell history and preserves same-runtime routes', () => {
+  const handlers = new Map()
+  const runtime = 'dsh-runtime://app'
+  let previous = 'file:///startup.html'
+  let cleared = 0
+  installNavigationPolicy({ webContents: {
+    on: (type, callback) => handlers.set(type, callback), setWindowOpenHandler() {},
+    navigationHistory: { getActiveIndex: () => 1, getEntryAtIndex: () => ({ url: previous }), clear: () => cleared++ },
+  }, getRuntimeOrigin: () => runtime })
+  const navigated = handlers.get('did-navigate')
+  navigated({}, 'file:///startup.html')
+  assert.equal(cleared, 0)
+  navigated({}, runtime + '/')
+  assert.equal(cleared, 1)
+  previous = runtime + '/session/first'
+  navigated({}, runtime + '/session/next')
+  assert.equal(cleared, 1)
+})
+
 test('official login opens only the exact HTTPS authorization origin and path', async () => {
   const valid = 'https://platform.deepseek.com/dsh/authorize?authorize_id=fixture&theme=dark'
   assert.equal(isOfficialAccountAuthorization(valid), true)

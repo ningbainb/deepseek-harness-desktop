@@ -1,4 +1,5 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
+import { installElectronPrivacyGuard, watchDesktopNetworkPolicy } from './electron-privacy-guard.mjs'
 import { spawnSync } from 'node:child_process'
 import { homedir, release as osRelease } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -827,8 +828,12 @@ export async function startElectronApp(metadata) {
       )
     }
   }
+  const networkPrivacyPolicy = watchDesktopNetworkPolicy(dshHome, telemetryEndpoint !== undefined, () => productTelemetry.refreshConsent())
+  const rendererPrivacy = installElectronPrivacyGuard([electronSession.defaultSession], networkPrivacyPolicy)
   const productTelemetry = new ProductTelemetryClient({
     endpoint: productAnalyticsIdentity === undefined ? undefined : telemetryEndpoint,
+    consent: () => networkPrivacyPolicy.getConfig().communityTelemetry.enabled,
+    fetchImpl: (input, init) => electronSession.defaultSession.fetch(input, { ...init, credentials: 'omit' }),
     actorProvider: productAnalyticsIdentity === undefined
       ? undefined
       : () => productAnalyticsIdentity.actorsAt(new Date()),
@@ -915,6 +920,7 @@ export async function startElectronApp(metadata) {
   const acpInteraction = createAcpInteractionSigner(mainWindow)
   const marketNetworkSession = electronSession.fromPartition('dsh-network-market', { cache: false })
   const updateProbeSession = electronSession.fromPartition('dsh-network-update-probe', { cache: false })
+  for (const session of [mainWindow.webContents.session, marketNetworkSession, updateProbeSession]) rendererPrivacy.attach(session)
   const marketFetch = createAbortableElectronSessionFetch(marketNetworkSession)
   const updateProbeFetch = createAbortableElectronSessionFetch(updateProbeSession)
   const runtimeProxyProjection = runtimeProxyEnvironmentFor(networkPlan.api)
@@ -1485,6 +1491,7 @@ export async function startElectronApp(metadata) {
       ...runtimeProxyProjection.environment,
       DSH_DESKTOP_DOC_PROXY_UNAVAILABLE: runtimeProxyProjection.status === 'unsupported' || networkPlan.api?.mode === 'system' ? '1' : '',
       DSH_DESKTOP_ACP_GESTURE_PUBLIC_KEY: acpInteraction.publicKeyBase64,
+      DSH_DESKTOP_COMMUNITY_TELEMETRY_AVAILABLE: productAnalyticsIdentity ? '1' : '0',
       DSH_DESKTOP_CHECKPOINT_GIT: checkpointGitPath ?? '',
     },
     qqBotCredentials,
@@ -1843,6 +1850,7 @@ export async function startElectronApp(metadata) {
     protocol: mainWindow.webContents.session.protocol,
     getProvider: () => runtimeProvider,
     afterFetch: (request, response) => syncPersistedSkinToMain({ request, response, mainWindow }),
+    transformResponse: (request, response) => rendererPrivacy.mergeResponse(request, response),
     beforeFetch: async (request) => {
       await preparePersistedSkinRequest(request)
       if (!process.env.DSH_DESKTOP_E2E_RUNTIME_FETCH_GATE) return
@@ -3372,7 +3380,9 @@ export async function startElectronApp(metadata) {
         await assertPackagedUpdateIdentity(join(process.resourcesPath, 'app-update.yml'))
       }
       autoUpdater = await loadElectronAutoUpdater(app)
+      rendererPrivacy.attach(autoUpdater.netSession)
     } catch (error) {
+      autoUpdater = undefined
       void logStore.append(`[updater] disabled by identity check: ${error.message}`)
     }
   }
@@ -3574,6 +3584,8 @@ export async function startElectronApp(metadata) {
       })
   })
   app.on('will-quit', () => {
+    rendererPrivacy.close()
+    networkPrivacyPolicy.close()
     closeBehaviorController?.beginExplicitQuit()
   })
   app.on('quit', finalizeRendererIpc)

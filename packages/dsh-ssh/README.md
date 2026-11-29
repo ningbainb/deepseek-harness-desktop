@@ -21,6 +21,10 @@ Built on the capability list of [badseal/ssh-skill](https://github.com/badseal/s
 
 ## Security model
 
+Every SSH handshake checks the destination's public key, including each ProxyJump hop. Existing OpenSSH `~/.ssh/known_hosts` records work with literal, wildcard and hashed hostnames. For a new host, choose **Hosts > Test**, verify the displayed SHA256 fingerprint with the administrator, then choose **Fingerprint verified, trust and connect**. Saved confirmations live in `~/.dsh/ssh-host-keys/` and also apply to Agent tools. A changed or revoked key stops the handshake before password or key authentication. During a planned rotation, independently verify the replacement and update the affected trust records. Host certificates require the OpenSSH client.
+
+The config importer resolves multiple explicit aliases, wildcard defaults and exclusions in file order. It ignores conditional Match blocks and skips aliases that require ProxyCommand, HostKeyAlias or a nonstandard known-hosts file. Include files and executable directives are outside its supported subset.
+
 - All `/api/dsh-ssh/*` routes are loopback-only (with same-origin checks) — the interfaces that execute commands against remote servers are not exposed to the LAN.
 - Passwords / key passphrases are stored in plain text in `~/.dsh/dsh-ssh.json`, file mode 0600, directory 0700 (the same trust model as ssh-skill writing passwords into ssh-config comments).
 - Tunnels only listen on `127.0.0.1`.

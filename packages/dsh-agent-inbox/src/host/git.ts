@@ -53,13 +53,18 @@ async function untrackedLineCount(cwd: string, path: string): Promise<number | u
   } finally { await handle.close() }
 }
 
-export async function changes(cwd: string): Promise<{ files: Change[]; truncated: boolean }> {
+async function workspaceStatus(cwd: string, path: string) {
   if (relative(cwd, await realpath(cwd)) !== '') throw Error('Workspace directory changed')
-  const config = await filterOverrides(cwd)
-  const prefix = (await git(cwd, ['rev-parse', '--show-prefix'])).replace(/\r?\n$/, '')
-  const status = await git(cwd, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all', '--', '.'], false, config)
+  const [config, rawPrefix] = await Promise.all([filterOverrides(cwd), git(cwd, ['rev-parse', '--show-prefix'])])
+  const prefix = rawPrefix.replace(/\r?\n$/, '')
+  const status = await git(cwd, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all', '--', path], false, config)
   const files = parseStatus(status).filter(file => file.path.startsWith(prefix))
     .map(file => ({ ...file, path: file.path.slice(prefix.length) }))
+  return { files, config }
+}
+
+export async function changes(cwd: string): Promise<{ files: Change[]; truncated: boolean }> {
+  const { files, config } = await workspaceStatus(cwd, '.')
   const counts = new Map<string, { added?: number; removed?: number }>()
   let truncated = files.length > 500
   try {
@@ -86,11 +91,12 @@ export async function changes(cwd: string): Promise<{ files: Change[]; truncated
 
 export async function preview(cwd: string, path: string): Promise<DiffPreview | undefined> {
   if (!path || path.length > 4096 || isAbsolute(path) || path.includes('\0')) return
-  const file = (await changes(cwd)).files.find(item => item.path === path)
-  if (!file) return
   const absolute = resolve(cwd, path)
   const rel = relative(cwd, absolute)
-  if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel)) return
+  if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || rel.split(sep).join('/') !== path) return
+  const { files, config } = await workspaceStatus(cwd, path)
+  const file = files.find(item => item.path === path)
+  if (!file) return
   try {
     const stat = await lstat(absolute).catch(error => { if (error.code === 'ENOENT') return undefined; throw error })
     if (stat && (stat.isSymbolicLink() || !stat.isFile() || stat.size > limit || await realpath(absolute) !== absolute)) {
@@ -98,13 +104,12 @@ export async function preview(cwd: string, path: string): Promise<DiffPreview | 
     }
     if (file.status === '??') {
       const empty = process.platform === 'win32' ? 'NUL' : '/dev/null'
-      return { text: await git(cwd, ['diff', ...diffOptions, '--no-index', '--', empty, absolute], true), truncated: false }
+      return { text: await git(cwd, ['diff', ...diffOptions, '--no-index', '--', empty, absolute], true, config), truncated: false }
     }
-    const config = await filterOverrides(cwd)
-    const head = await git(cwd, ['rev-parse', '--verify', 'HEAD']).then(() => ['HEAD'], () => [])
-    const text = await git(cwd, ['diff', ...diffOptions, '--relative', ...head, '--', path], false, config)
-    const staged = head.length ? '' : await git(cwd, ['diff', ...diffOptions, '--relative', '--cached', '--', path], false, config)
-    return { text: (staged + text).slice(0, limit), truncated: (staged + text).length > limit }
+    const diff = (view: string[]) => git(cwd, ['diff', ...diffOptions, '--relative', ...view, '--', path], false, config)
+    const hasHead = await git(cwd, ['rev-parse', '--verify', 'HEAD']).then(() => true, () => false)
+    const text = hasHead ? await diff(['HEAD']) : (await Promise.all([diff(['--cached']), diff([])])).join('')
+    return { text: text.slice(0, limit), truncated: text.length > limit }
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') return { text: '', truncated: true }
     throw error

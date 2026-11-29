@@ -1,0 +1,119 @@
+.trigger {
+  display: inline-grid;
+  place-items: center;
+  width: calc(28px + var(--dsh-content-font-delta, 0px));
+  height: calc(28px + var(--dsh-content-font-delta, 0px));
+  padding: 0;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  color: var(--dsw-alias-label-tertiary);
+  background: transparent;
+  cursor: pointer;
+}
+.trigger svg {
+  width: calc(16px + var(--dsh-content-font-delta, 0px));
+  height: calc(16px + var(--dsh-content-font-delta, 0px));
+}
+@media (hover: hover) {
+  .trigger:hover, .selectWrap select:hover {
+    color: var(--dsw-alias-label-primary);
+    background: var(--dsw-alias-interactive-bg-hover);
+  }
+}
+.trigger:focus-visible, .panel :is(button, select):focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, Highlight);
+  outline-offset: 1px;
+}
+
+.dialog[role='dialog'] { width: min(560px, 100%); max-height: 100%; }
+.scrollContent { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.panel { display: grid; gap: 12px; min-width: 0; color: var(--dsw-alias-label-primary); }
+.field, .range label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-secondary);
+}
+.panel > .field { justify-content: space-between; }
+.selectWrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  color: var(--dsw-alias-label-secondary);
+}
+.selectWrap select {
+  appearance: none;
+  max-width: 100%;
+  min-height: 30px;
+  padding: 2px 26px 2px 10px;
+  border: 0;
+  border-radius: var(--dsw-radius-sm);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  cursor: pointer;
+}
+.selectWrap svg { position: absolute; inset-inline-end: 8px; pointer-events: none; }
+.selectWrap select option { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-layer-2); }
+.range, .footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.number { width: 4em; box-sizing: border-box; }
+.hint, .feedback { margin: 0; font-size: 12px; line-height: 1.5; color: var(--dsw-alias-label-secondary); }
+.feedback { color: var(--dsw-alias-state-error-primary); }
+.preview {
+  min-width: 0;
+  padding-block: 14px;
+  border-block: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+}
+.preview h3 {
+  margin: 0 0 10px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+}
+.timeline { overflow-y: auto; max-height: 42vh; padding: 0; margin: 0; list-style: none; scrollbar-width: thin; }
+.timeline li {
+  position: relative;
+  padding: 0 6px 12px 16px;
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.timeline li:last-child { padding-bottom: 0; }
+.timeline li::before {
+  position: absolute;
+  inset: 9px auto -9px 3px;
+  border-inline-start: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l2);
+  content: '';
+}
+.timeline li:last-child::before { display: none; }
+.timeline li::after {
+  position: absolute;
+  inset: 7px auto auto 1px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--dsw-alias-label-tertiary);
+  content: '';
+}
+.timeline li:is([data-kind='failed'], [data-kind='toolFailed'], [data-kind='toolRejected'])::after { background: var(--dsw-alias-state-error-primary); }
+.rowHead { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 10px; }
+.rowHead strong { font-weight: 500; }
+.timeline time { font-size: 11px; color: var(--dsw-alias-label-secondary); font-variant-numeric: tabular-nums; }
+.timeline pre { white-space: pre-wrap; margin: 3px 0 0; font: inherit; color: var(--dsw-alias-label-secondary); }
+.timeline code { font-size: 12px; }
+.footer { justify-content: space-between; }
+.footer > button { margin-inline-start: auto; }
+@media (forced-colors: active) {
+  .selectWrap select { appearance: auto; padding-inline-end: 6px; }
+  .selectWrap svg { display: none; }
+  .timeline li::after { background: CanvasText; forced-color-adjust: none; }
+}

@@ -5,6 +5,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import { CheckpointSessionCount, CheckpointSessionSection } from './CheckpointSessionSection.tsx'
 import { CheckpointTurnTail } from './CheckpointTurnTail.tsx'
+import { checkpointList } from './api.ts'
+import { changedTurns } from './model.ts'
 import { dictionaries, type CheckpointKey } from './locales.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -31,6 +33,15 @@ const NS = 'workspace-checkpoints'
 export const inject = ['slots', 'locale']
 
 export function apply(ctx: Context): void {
+  ctx.provide('workspaceCheckpointReplay', {
+    async list(sessionId: string, signal: AbortSignal) {
+      const points = changedTurns(await checkpointList(sessionId, signal))
+      return [...points].map(([turn, point]) => ({
+        turn: Number(turn), id: point.checkpointId, time: point.timestamp,
+        files: point.stats.filesChanged, added: point.stats.insertions, deleted: point.stats.deletions,
+      }))
+    },
+  })
   ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-checkpoints: dictionaries')
   ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
     name: 'conversation.chat.turnTail', id: NS, locale: NS,

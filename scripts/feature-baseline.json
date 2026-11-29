@@ -92,6 +92,7 @@
       "description": "Web UI 插件主设置组与安全宿主槽位",
       "patchId": "ui-web-ui-settings",
       "features": [
+        "session-bound-aside-and-native-composer-delivery-actions",
         "latest-settings-write-wins-with-revision-fence",
         "rc2-profile-settings-legacy-alias-read-write-without-scope-expansion",
         "chatgpt-login-polls-until-terminal-state",
@@ -178,11 +179,27 @@
       "path": "packages/dsh-agent-inbox",
       "description": "跨会话审批与工作区变更",
       "features": [
+        "scoped-agent-activity-cursor-and-single-use-reviewed-mobile-decisions",
         "local-owner-approval-decisions",
         "bounded-workspace-diff",
         "approval-inbox-settings-and-dock-shortcuts"
       ],
       "patchId": "agent-inbox",
+      "requiredInAggregate": true,
+      "requiredInCordisPatch": true,
+      "requiredInDesktop": true
+    },
+    {
+      "id": "im-hub",
+      "package": "@ningbainb/dsh-im-hub",
+      "path": "packages/dsh-im-hub",
+      "description": "飞书、钉钉、企微和 Webhook 会话通知与审批",
+      "features": [
+        "bound-conversation-and-operator-authorization",
+        "complete-delivered-tool-review-before-remote-approval",
+        "shared-host-decision-for-desktop-mobile-and-im"
+      ],
+      "patchId": "im-hub",
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
       "requiredInDesktop": true
@@ -256,7 +273,8 @@
       "package": "@ningbainb/dsh-memory",
       "path": "packages/dsh-memory",
       "description": "用户隔离本机长期记忆持久化与显式确认审批",
-      "features": ["local-hybrid-recall-with-explicit-memory-write-confirmation"],
+      "features": [
+        "recent-turn-query-preserves-direct-user-text-and-scope","local-hybrid-recall-with-explicit-memory-write-confirmation"],
       "patchId": "memory",
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -269,6 +287,8 @@
       "description": "安全可回放的会话 Artifact 工具与渲染卡片",
       "patchId": "chat-artifacts",
       "features": [
+        "native-assistant-actions-redacted-local-share-and-read-only-replay",
+        "native-partial-mcp-app-adapters-preserve-sandbox-approval",
         "proactive-diagrams-for-project-and-concept-explanations",
         "diagram-followups-use-durable-recent-session-artifact-identifiers",
         "preview-streamed-html-with-scripts-disabled-until-settlement",
@@ -290,6 +310,8 @@
       "description": "nbfast 提供渐进式文件工具、语法树检索、仓库地图和可回读原文的终端降噪",
       "patchId": "fast-ops",
       "features": [
+        "bounded-reference-pages-check-earliest-expiry-without-sweeping-fresh-cache",
+        "same-file-batch-ranges-share-one-content-digest",
         "nbfast-display-name-and-legacy-search",
         "fast-discover-preserves-existing-tools",
         "ast-outline-search-and-fallback",
@@ -335,6 +357,7 @@
     {
       "id": "ui-task-board",
       "features": [
+        "read-only-run-summaries-through-cordis",
         "visible-persistence-failure-and-retry",
         "unsaved-task-execution-guard",
         "revision-aware-draft-recovery",
@@ -390,6 +413,8 @@
       "description": "桌面小宠物与挂件互动",
       "patchId": "pet",
       "features": [
+        "original-pet-opens-workbench-companion-and-opt-in-daytime-reminders",
+        "companion-panel-fits-viewport-and-returns-keyboard-focus",
         "settings-mutate-void-contract",
         "settings-save-always-settles",
         "failed-save-preserves-draft",
@@ -419,6 +444,7 @@
     {
       "id": "remote-web-ui",
       "features": [
+        "paired-workbench-scope-and-stable-prompt-request-identity",
         "pending-send-preserves-new-draft",
         "ime-composition-enter-guard",
         "desktop-owned-exact-interface-lan-gateway",
@@ -460,6 +486,7 @@
     {
       "id": "ssh",
       "features": [
+        "openssh-known-hosts-and-explicit-first-use-fingerprint-confirmation",
         "host-isolated-transfer-browser",
         "active-transfer-target-lock",
         "desktop-ssh-client-host-pair-preserved",
@@ -546,6 +573,22 @@
       "requiredInAggregate": false,
       "requiredInCordisPatch": false,
       "requiredInDesktop": true
+    },
+    {
+      "id": "privacy-shield",
+      "package": "@ningbainb/dsh-privacy-shield",
+      "path": "packages/dsh-privacy-shield",
+      "description": "本地隐私设置、出站审计、环境过滤、发送前确认和敏感读取审批",
+      "patchId": "privacy-shield",
+      "features": [
+        "native-telemetry-opt-outs",
+        "subprocess-environment-and-network-policy",
+        "prompt-dlp-and-sensitive-read-approval",
+        "privacy-dock-settings-and-audit"
+      ],
+      "requiredInAggregate": true,
+      "requiredInCordisPatch": true,
+      "requiredInDesktop": true
     }
   ],
   "desktopBuiltins": [
@@ -577,6 +620,37 @@
   ],
   "desktopSurfaces": [
     {
+      "id": "privacy-shield-surface",
+      "name": "Live desktop privacy controls and local send confirmation",
+      "uiSelector": "[data-dsh-privacy-dock]",
+      "e2eScript": "scripts/verify-privacy-surface.mjs",
+      "features": ["privacy-dock-and-settings", "live-session-log-sync", "composer-dlp-decisions", "skin-and-locale-support"]
+    },
+    {
+      "id": "privacy-shield-egress",
+      "name": "Official model request privacy and local collector response",
+      "e2eScript": "scripts/verify-privacy-traffic.mjs",
+      "features": ["no-default-hardware-probe", "no-collector-egress", "no-default-session-and-plugin-upload"]
+    },
+    {
+      "id": "desktop-session-activity",
+      "name": "Agent workbench task activity",
+      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session"],
+      "e2eScript": "scripts/verify-control-approval.mjs"
+    },
+    {
+      "id": "desktop-runtime-mouse-history",
+      "name": "Native runtime mouse history",
+      "features": ["within-app-history-navigation", "startup-page-boundary"],
+      "e2eScript": "scripts/verify-mouse-history.mjs"
+    },
+    {
+      "id": "desktop-dsh-host-catalog",
+      "name": "Local Host and offline remote registrations",
+      "features": ["local-host-identity", "untrusted-endpoints-stay-offline", "compact-accessible-host-action-in-native-header"],
+      "e2eScript": "scripts/verify-dsh-host-catalog.mjs"
+    },
+    {
       "id": "sidebar-footer-geometry",
       "name": "Shared sidebar footer geometry across official and bundled skins",
       "uiSelector": "[data-slot=\"sidebar.footer.action\"]",
@@ -600,6 +674,7 @@
         "new-companion-opt-in-preserves-original-companion",
         "full-body-companion-clears-visible-composer-without-saving-automatic-displacement",
         "full-body-companion-keeps-ordinary-send-clicks-and-explicit-dragging",
+        "full-body-companion-respects-hit-testing-for-native-popovers-and-dialogs",
         "full-body-companion-clears-native-turn-navigation-and-return-to-bottom-controls",
         "prompt-predictions-are-isolated-by-conversation",
         "vendor-browser-uses-visible-authenticated-electron-host"
@@ -1417,6 +1492,7 @@
         "model-select",
         "local-acp-permission-bridge-and-interactive-antigravity-isolation",
         "real-composer-submit",
+        "side-and-btw-slash-commands-preserve-main-session-and-draft",
         "pwsh-tool-round-trip",
         "assistant-completion",
         "synthetic-provider-no-paid-inference"
@@ -1551,6 +1627,7 @@
       "id": "desktop-next-navigation",
       "name": "Consolidated Desktop navigation",
       "features": [
+        "mouse-back-forward-keeps-runtime-at-application-history-boundary",
         "five-groups-preserve-all-legacy-entries",
         "six-native-settings-groups-with-direct-links-to-original-sections",
         "official-section-factory-preserves-settings-navigation-and-editors",

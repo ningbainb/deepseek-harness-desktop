@@ -392,6 +392,45 @@ try {
   const frameSelector = 'iframe[data-artifact-frame-mode="interactive"]'
   const frame = artifact.frameLocator(frameSelector)
   await conversation.getByText(finish, { exact: true }).waitFor({ timeout })
+  await conversation.locator('[data-dsh-share-message]').last().click({ timeout })
+  const share = page.getByRole('dialog').filter({ has: page.locator('[data-dsh-share-preview]') })
+  await page.locator('[data-dsh-share-preview], [data-dsh-share-error]').first().waitFor({ timeout })
+  assert.equal(await page.locator('[data-dsh-share-error]').evaluateAll(nodes => nodes.map(node => node.dataset.dshShareError).join()), '', 'single-answer share is available')
+  await share.locator('pre').filter({ hasText: finish }).waitFor({ timeout })
+  assert.equal(await share.getByText(prompt, { exact: true }).count(), 0)
+  await share.getByRole('combobox', { name: /分享范围|Scope/u }).selectOption('all')
+  await share.getByText(prompt, { exact: true }).waitFor({ timeout })
+  await share.screenshot({ path: join(temporary, 'share-replay.png'), animations: 'disabled' })
+  await share.getByRole('combobox', { name: /文件格式|Format/u }).selectOption('json')
+  await app.evaluate(({ dialog }, filePath) => {
+    const original = dialog.showSaveDialog
+    dialog.showSaveDialog = async () => {
+      dialog.showSaveDialog = original
+      return { canceled: false, filePath }
+    }
+  }, join(temporary, 'reviewed-share.json'))
+  await share.getByRole('button', { name: /保存到本机|Save locally/u }).click()
+  const downloadDeadline = Date.now() + timeout
+  let exported
+  while (exported === undefined) {
+    try { exported = JSON.parse(await readFile(join(temporary, 'reviewed-share.json'), 'utf8')) }
+    catch (error) {
+      if (Date.now() >= downloadDeadline || (!(error instanceof SyntaxError) && error.code !== 'ENOENT')) throw error
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
+  assert.equal(exported.schema, 'dsh-visible-conversation')
+  assert.ok(exported.events.some(row => row.kind === 'assistant' && row.text.includes(finish)))
+  assert.ok(exported.events.some(row => row.kind === 'toolCompleted'))
+  assert.ok(!JSON.stringify(exported).includes('window.dshUi.sendAction'), 'raw artifact and tool data stay private')
+  await share.getByRole('combobox', { name: /分享范围|Scope/u }).selectOption('range')
+  const range = share.getByRole('spinbutton')
+  await range.nth(0).fill('1')
+  await range.nth(1).fill('1')
+  await share.getByText(prompt, { exact: true }).waitFor({ timeout })
+  assert.equal(await share.locator('pre').filter({ hasText: finish }).count(), 0)
+  await share.getByRole('button', { name: /关闭|Close/u }).click()
+  console.log('PASS conversation share single/range/full preview, local JSON download and read-only tool timeline')
   await artifact.scrollIntoViewIfNeeded({ timeout })
   assert.equal(await tail.locator('[data-artifact-id]').count(), 2, 'each distinct artifact stays attached exactly once')
   assert.equal(await artifact.count(), 1, 'one tail frame survives the render and patch in the same turn')

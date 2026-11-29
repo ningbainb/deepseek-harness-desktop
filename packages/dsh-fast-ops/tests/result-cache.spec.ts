@@ -2,6 +2,59 @@ import { describe, expect, it } from 'vitest'
 import { ResultCache } from '../src/host/result-cache.ts'
 
 describe('dsh-fast-ops ResultCache', () => {
+  it('measures scoped lookups and counts each automatic eviction once across Host diagnostics', () => {
+    let now = 1000
+    const cache = new ResultCache({ now: () => now, getMaxRefs: () => 2 })
+    const store = (ttlMs = 0) => cache.put({
+      sessionId: 's', principalId: 'owner', producerTool: 'read', ttlMs, items: [{ value: now }],
+    }).refId
+    const page = (refId: string, principalId = 'owner') => cache.page({ sessionId: 's', principalId, refId })
+    expect(cache.stats()).toMatchObject({ hits: 0, misses: 0, hitRate: null, ttlEvictions: 0, capacityEvictions: 0 })
+    const first = store(10)
+    now++
+    const second = store()
+    expect(page(first).ok).toBe(true)
+    expect(page(first, 'other')).toEqual({ ok: false, refId: first, error: 'reference-not-found' })
+    expect(page('unknown')).toEqual({ ok: false, refId: 'unknown', error: 'reference-not-found' })
+    now = 1011
+    expect(page(first).ok).toBe(false)
+    store()
+    store()
+    expect(page(second).ok).toBe(false)
+    expect(cache.stats()).toMatchObject({ totalRefs: 2, totalItems: 2, hits: 1, misses: 4, hitRate: 0.2, ttlEvictions: 1, capacityEvictions: 1 })
+    cache.reclaimAll()
+    expect(cache.stats()).toMatchObject({ totalRefs: 0, hits: 1, misses: 4, ttlEvictions: 1, capacityEvictions: 1 })
+  })
+  it('counts byte-pressure evictions separately from explicit release and clear', () => {
+    const cache = new ResultCache()
+    const store = (value: string) => cache.put({ sessionId: 's', producerTool: 'read', ttlMs: 0, items: [{ value }] }).refId
+    const released = store('released')
+    expect(cache.release('s', released)).toBe(true)
+    const large = store('a'.repeat(16 * 1024 * 1024))
+    expect(cache.page({ sessionId: 's', refId: large }).error).toBe('reference-not-found')
+    store('cleared')
+    expect(cache.clearSession('s')).toBe(1)
+    expect(cache.stats()).toMatchObject({ hits: 0, misses: 1, hitRate: 0, ttlEvictions: 0, capacityEvictions: 1 })
+  })
+
+  it('keeps inclusive TTL boundaries when earlier references are released or inserted later', () => {
+    let now = 1000
+    const cache = new ResultCache({ now: () => now })
+    const put = (ttlMs: number) => cache.put({ sessionId: 's', producerTool: 'read', ttlMs, items: [{ ok: true }] }).refId
+    const read = (refId: string) => cache.page({ sessionId: 's', refId }).ok
+    const long = put(1000)
+    const released = put(100)
+    const short = put(200)
+    cache.release('s', released)
+    now = 1200
+    expect(read(short)).toBe(true)
+    now++
+    expect(read(short)).toBe(false)
+    expect(read(long)).toBe(true)
+    now = 2001
+    expect(read(long)).toBe(false)
+  })
+
   it('supports equals filtering, fields projection, byte-bounded paging, and session isolation', () => {
     let now = 1000
     const cache = new ResultCache({ getMaxRefs: () => 2, now: () => now })

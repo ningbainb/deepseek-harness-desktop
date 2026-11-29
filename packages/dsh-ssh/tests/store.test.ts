@@ -111,6 +111,24 @@ describe('CRUD', () => {
 })
 
 describe('import from ssh config', () => {
+  it('resolves all literal aliases, file order and wildcard defaults without inheriting Match commands', () => {
+    const store = makeStore([
+      'Host dev qa', ' HostName %h.example.test', ' User operator', ' User ignored',
+      ' IdentityFile "~/.ssh/team #1"', 'Match exec "do not execute"',
+      ' Port 9000', ' HostName other.example.test', 'Host * !qa', ' Port 2222 # development',
+      'Host *', ' Port 22', ' ProxyJump none',
+    ].join('\n'))
+    expect(store.importFromSshConfig().added).toBe(2)
+    expect(store.find('dev')).toMatchObject({ host: 'dev.example.test', user: 'operator', port: 2222, proxyJump: [] })
+    expect(store.find('qa')).toMatchObject({ host: 'qa.example.test', user: 'operator', port: 22 })
+    expect(store.find('dev')?.auth.keyPath).toContain('team #1')
+  })
+
+  it('reports aliases with unsupported transport or trust-file settings instead of silently connecting directly', () => {
+    const store = makeStore(['Host custom', ' HostName example.test', ' ProxyCommand custom-wrapper',
+      'Host alternate', ' HostName example.test', ' UserKnownHostsFile custom-trust'].join('\n'))
+    expect(store.importFromSshConfig()).toMatchObject({ added: 0, skippedNames: ['custom', 'alternate'] })
+  })
   const config = [
     '# comments are ignored',
     '',

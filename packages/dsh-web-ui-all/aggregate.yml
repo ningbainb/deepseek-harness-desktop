@@ -31,6 +31,7 @@ patchFrom:
   - ../dsh-tool-describe-image
   - ../dsh-chat-artifacts
   - ../dsh-win-control
+  - ../dsh-privacy-shield
   - ../dsh-fast-ops
   - ../dsh-doc-ingest
   - ../dsh-im-hub
@@ -56,6 +57,7 @@ deps:
   - ../dsh-tool-describe-image
   - ../dsh-chat-artifacts
   - ../dsh-win-control
+  - ../dsh-privacy-shield
   - ../dsh-fast-ops
   - ../dsh-doc-ingest
   - ../dsh-im-hub

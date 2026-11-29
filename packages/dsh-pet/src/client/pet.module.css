@@ -67,6 +67,54 @@
   }
 }
 
+.companion {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  inline-size: min(292px, calc(100vw - 16px));
+  max-block-size: min(420px, calc(100dvh - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 12px;
+  background: var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-layer-2));
+  color: var(--dsw-alias-label-primary);
+  box-shadow: 0 4px 16px var(--dsw-alias-shadow-l1, rgb(0 0 0 / 10%));
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.companionHead, .companionRow, .companionField {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.companionHead { padding: 4px 4px 6px 8px; }
+.companionHead strong { font-size: 14px; font-weight: 600; }
+.companionRow, .companionClose, .companionField select {
+  appearance: auto;
+  margin: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.companionRow { width: 100%; min-height: 32px; padding: 5px 8px; text-align: start; }
+.companionClose { width: 26px; height: 26px; color: var(--dsw-alias-label-secondary); font-size: 18px; line-height: 1; }
+.companion :is(button, select):hover { background: var(--dsw-alias-interactive-bg-hover); }
+.companion :is(button, select):focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: -2px; }
+.companionRow small, .companionField, .companionStatus { color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.companionField { padding: 6px 8px; }
+.companionField select { min-width: 0; max-width: 66%; height: 26px; overflow: hidden; text-overflow: ellipsis; color: var(--dsw-alias-label-primary); }
+.companionField option { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); }
+.companionFooter { margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--dsw-alias-border-l1); }
+.companionStatus { display: block; margin: 5px 8px; }
+
 .panel {
   position: absolute;
   bottom: 100%;

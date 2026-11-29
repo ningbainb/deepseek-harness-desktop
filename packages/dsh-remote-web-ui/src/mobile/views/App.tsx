@@ -9,6 +9,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { WorkspaceView as WorkspaceRow } from '../../mobile-contract.ts'
 import { MuxClient } from '../mux.ts'
 import type { SessionView } from './presentation.ts'
+import { ActivityView } from './ActivityView.tsx'
+import { listWorkspaces as readWorkspaces } from '../api.ts'
 import { ChatView } from './ChatView.tsx'
 import { SessionListView } from './SessionListView.tsx'
 import { WorkspaceView as WorkspaceRoster } from './WorkspaceView.tsx'
@@ -16,8 +18,9 @@ import { WorkspaceView as WorkspaceRoster } from './WorkspaceView.tsx'
 /** One navigation level. */
 type Route =
   | { kind: 'workspaces' }
+  | { kind: 'activity' }
   | { kind: 'sessions'; workspace: WorkspaceRow }
-  | { kind: 'chat'; session: SessionView; workspace: WorkspaceRow }
+  | { kind: 'chat'; session: SessionView; workspace: WorkspaceRow; fromActivity?: boolean }
 
 /** One rendered chat message (produced by the fold). */
 export interface RenderMessage {
@@ -66,6 +69,7 @@ export function App() {
 
   const back = useCallback(() => {
     setRoute(previous => {
+      if (previous.kind === 'activity' || (previous.kind === 'chat' && previous.fromActivity)) return { kind: previous.kind === 'chat' ? 'activity' : 'workspaces' }
       if (previous.kind === 'chat') return { kind: 'sessions', workspace: previous.workspace }
       if (previous.kind === 'sessions') return { kind: 'workspaces' }
       return previous
@@ -88,8 +92,13 @@ export function App() {
 
   return (
     <div className="mobile">
-      {route.kind === 'workspaces'
-        ? <WorkspaceRoster initialWorkspaceId={initialWorkspaceId} onPick={openWorkspace} />
+      {route.kind === 'activity' ? <ActivityView back={back} open={async row => {
+        const workspace = (await readWorkspaces()).find(item => item.sessionIds.some(id => id === row.sessionId))
+        if (!workspace) return false
+        setRoute({ kind: 'chat', workspace, fromActivity: true, session: { sessionId: row.sessionId, title: row.title ?? row.sessionId, running: row.status === 'running', blank: false, updatedAt: row.timestamp } })
+        return true
+      }} /> : route.kind === 'workspaces'
+        ? <WorkspaceRoster openActivity={() => setRoute({ kind: 'activity' })} initialWorkspaceId={initialWorkspaceId} onPick={openWorkspace} />
         : route.kind === 'sessions'
           ? (
             <SessionListView

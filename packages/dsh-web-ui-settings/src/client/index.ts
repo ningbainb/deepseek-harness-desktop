@@ -24,6 +24,8 @@ import { installParticleThemeClient } from '@linxin666/dsh-particle-theme/src/cl
 import { WebUiSettingsBinder } from './compat-settings-scope.ts'
 import { ChatGptAuthSection } from './ChatGptAuthSection.tsx'
 import { WebUIPluginsSection } from './WebUIPluginsCard.tsx'
+import { registerComposerDelivery } from './ComposerDeliveryMenu.tsx'
+import { registerSessionAsideCommands } from './session-aside-commands.ts'
 import { ModelAdvancedEntry } from './ModelAdvancedEntry.tsx'
 import { installDesktopNativeSettings, openDesktopNativeSettings } from './desktop-native-settings.tsx'
 import { RelayOnboardingCard } from './RelayOnboardingCard.tsx'
@@ -31,6 +33,7 @@ import { DesktopExtensionDockEntry, installDesktopManagementRouting, type Worksh
 import { dockSettingFromUrl } from './DockSettingsPage.tsx'
 import { DockSettingsOutlet, mirrorDockSlot } from './dock-slot-mirror.tsx'
 import { createPluginOptionsDirectory } from './plugin-options-directory.ts'
+import { createSchemaOptions } from './plugin-schema-options.ts'
 import { projectCopy } from './ProjectDialog.tsx'
 import { installBrowserClose, installProjectDialog } from './desktop-interactions.tsx'
 import { protectDirectoryEditorFocus } from './directory-editor-focus.ts'
@@ -107,7 +110,7 @@ export interface SidebarFooterActionOwnerProps {
 }
 
 /** Required services. */
-export const inject = ['slots', 'locale', 'connection', 'configForms', 'remote']
+export const inject = ['slots', 'locale', 'connection', 'configForms', 'settingsSchema', 'remote']
 
 /**
  * Register the Web UI plugin group.
@@ -117,6 +120,11 @@ export function apply(ctx: ClientContext): void {
   const dockSetting = dockSettingFromUrl()
   const nativeDesktopSettings = !dockSetting && supportsDesktopSettingsPriority(window)
   if (nativeDesktopSettings) {
+    ctx.effect(() => {
+      const openPrivacy = () => { openDesktopNativeSettings('privacy-shield') }
+      window.addEventListener('dsh-privacy-shield:open-settings', openPrivacy)
+      return () => window.removeEventListener('dsh-privacy-shield:open-settings', openPrivacy)
+    })
     ctx.effect(() => installSettingsOnboardingPriority(ctx.slots, () => ctx.locale.getSnapshot().active), 'web-ui-settings: settings interaction before automatic onboarding')
     ctx.effect(() => installDesktopNativeSettings(ctx), 'web-ui-settings: native desktop preferences')
   }
@@ -158,6 +166,8 @@ export function apply(ctx: ClientContext): void {
   }
   ctx.effect(() => ctx.locale.register('desktop-project', projectCopy), 'web-ui-settings: project dictionaries')
   ctx.effect(() => ctx.locale.register('web-ui-plugins', { zh, en }), 'web-ui-settings: dictionaries')
+  if (!dockSetting) ctx.inject(['conversation', 'sessions'], scope => { registerComposerDelivery(scope) })
+  if (!dockSetting) ctx.inject(['commandUi', 'inputTriggers', 'conversation', 'sessions'], registerSessionAsideCommands)
   const desktopHost = window as Window & { dshDesktop?: unknown; dshDesktopTransport?: unknown }
   if (desktopHost.dshDesktop || desktopHost.dshDesktopTransport) {
     ctx.effect(() => installCustomProviderKeyPersistence(document, {
@@ -315,7 +325,7 @@ export function apply(ctx: ClientContext): void {
         priority: -100,
         locale: 'web-ui-plugins',
         children: { 'web-ui.plugin.item': { kind: 'list', scope: 'root' }, 'desktop-dock.settings.section': { kind: 'list', scope: 'root' }, 'desktop-dock.plugins.row.config': { kind: 'keyed', scope: 'root' } },
-        inject: () => ({ pluginOptions: createPluginOptionsDirectory(ctx.slots) }),
+        inject: () => ({ pluginOptions: createPluginOptionsDirectory(ctx.slots, createSchemaOptions(ctx)) }),
       }, DockSettingsOutlet)
       const cleanups: Array<() => void> = [disposePage]
       try {

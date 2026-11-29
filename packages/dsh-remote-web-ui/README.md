@@ -2,6 +2,8 @@
 
 
 English | [中文](README.zh.md)
+
+**DSH hosts** in the session header and remote panel lists the current local Runtime and its installed version. Registering an HTTPS origin saves an offline bookmark scoped to this profile. The catalog accepts local desktop requests only. A remote Host needs an authenticated transport and identity verification before it can serve sessions or approvals. The current SDK integration exposes local workbench capabilities; SSH entries and paired phones retain their own management screens.
 > 移动端远程控制 + 一键远程更新：扫码配对后用手机远程使用当前 dsh web 工作区；
 > 点击侧边栏更新按钮自动检查并更新 dsh-web-ui 全家桶。
 
@@ -134,9 +136,19 @@ Electron main and is not renderer-controlled.
 
 ## Security model
 
+In 5.6.0 the phone composer can send an ordinary turn, queue it while the Agent is busy, or steer at the next step. Expand **Pending** to withdraw a queued occurrence or turn it into steering. These actions use the Host inbox and require access to that session. If a prompt receipt is lost, keep the tab open and retry the original text in the same mode. The client checks recent history and reuses its request ID for Host deduplication. Atomic interrupt-and-prioritize is unavailable in this SDK.
+
+**Side conversation** keeps a short independent thread. **Quick read-only question** starts each question from a fresh snapshot. Both send up to six recent visible messages (4,800 characters total) to the session's model and expose no tools or local files. The Host checks pairing and session access again before returning an answer. Only direct inference routes from the supported DeepSeek and pi-ai adapters qualify. The desktop uses the same read-only operation. Side history lives in the client, with up to 20 lines per thread. Closing the application or leaving the mobile chat clears that history.
+
+Type `/side` or `/btw` in an open chat, optionally followed by a question, then press Send. The question opens in the side panel for review. Press Ask there to contact the model. Questions are text-only and accept up to 2,400 characters. If the selected model cannot answer, the question stays available to edit.
+
 The mobile adapter delegates already-authorized requests through a plugin-owned SDK Peer with the local owner's principal and `interactions: none`. Pairing, method allowlists, Workspace/Session ownership checks and revocation remain mandatory before delegation; this Peer grants no new phone endpoints or forwarded-event participation. Wire input cannot select the Peer, and its lifetime ends with the plugin context.
 
 Mobile model selection rejects the desktop Antigravity CLI provider. Antigravity OAuth is reserved for direct local interaction.
+
+The phone's **Add images** control accepts up to three PNG, JPEG, WebP or GIF images, up to 2 MiB combined. The Host admits images with the original content and name in the selected send mode. Closing or changing chats clears local image drafts. File receipt uploads remain available in the desktop composer.
+
+On phones and tablets, an artifact tool's disclosure shows its native execution record. Interactive plugin previews use the guarded desktop container.
 
 ## Install
 
@@ -438,6 +450,8 @@ panel still opens at `http://127.0.0.1`.
 - **Dev HMR**: `dsh web --dev` polls every roster bundle by path, so
   rebuilding this package (its own `tsdown --watch`) hot-reloads the client
   bundle; no harness-side watcher is involved.
+
+On Desktop, Side and BTW apply Privacy Shield immediately before model inference. When the Host holds a request, you can edit it or select **Use only my current question** and retry. The Host still checks that question.
 
 ## Dependency rationale
 

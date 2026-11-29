@@ -211,6 +211,11 @@ export class AcpAgentManager {
     }
   }
 
+  private childPrivacyPolicy() {
+    return (this.ctx as { get?: (key: string) => unknown }).get?.('desktopPrivacyShield') as
+      { childEnvironment: (explicit?: Record<string, string>) => NodeJS.ProcessEnv } | undefined
+  }
+
   private principalId(): string {
     const scopes = (this.ctx as { get?: (key: string) => unknown }).get?.('userScope') as AcpUserScope | undefined
     if (!scopes) return 'desktop-profile'
@@ -374,6 +379,7 @@ export class AcpAgentManager {
       args: base.args,
       cwd: cwd || this.acpDir,
       env: base.env,
+      prepareEnvironment: this.childPrivacyPolicy()?.childEnvironment,
       launch: this.launch,
     })
     try {
@@ -479,6 +485,7 @@ export class AcpAgentManager {
       args: agent.args,
       cwd,
       env: agent.env,
+      prepareEnvironment: this.childPrivacyPolicy()?.childEnvironment,
       timeoutMs: agent.timeoutMs,
       launch: this.launch,
       handlers: {

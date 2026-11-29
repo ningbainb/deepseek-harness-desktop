@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import type { HostPayload, ImportResult, SshHostEntry, SshHostSummary } from './protocol.ts'
+import { matchesHostGlob, matchesHostPatterns } from './host-pattern.ts'
 
 /** File format version. */
 const FORMAT_VERSION = 1
@@ -71,8 +72,13 @@ export function validateAlias(alias: string): string | undefined {
  * The host store. Pure file I/O — no cordis dependency, unit-testable.
  */
 export class HostStore {
+  private readonly revisions = new Map<string, number>()
+  private revision = 0
+  hostRevision(alias: string): number { return this.revisions.get(alias) ?? 0 }
   /** The JSON file path. */
   readonly path: string
+  readonly knownHostsPath: string
+  readonly pinDirectory: string
   /** Optional override of the ~/.ssh/config path (tests). */
   private readonly sshConfigOverride: string | undefined
 
@@ -83,6 +89,8 @@ export class HostStore {
   constructor(path?: string, sshConfigOverride?: string) {
     this.path = resolve(path ?? storePath())
     this.sshConfigOverride = sshConfigOverride
+    this.knownHostsPath = join(dirname(sshConfigOverride ?? sshConfigPath()), 'known_hosts')
+    this.pinDirectory = join(dirname(this.path), 'ssh-host-keys')
   }
 
   /** Load all entries (empty store when the file is absent). */
@@ -154,6 +162,7 @@ export class HostStore {
     }
     file.hosts.push(entry)
     this.save(file)
+    this.revisions.set(alias, ++this.revision)
     return entry
   }
 
@@ -212,6 +221,7 @@ export class HostStore {
     if (patch.location !== undefined) entry.location = patch.location.trim() || undefined
     entry.updatedAt = Date.now()
     this.save(file)
+    this.revisions.set(alias, ++this.revision)
     return entry
   }
 
@@ -222,61 +232,60 @@ export class HostStore {
     if (index < 0) throw new Error(`alias '${alias}' not found`)
     file.hosts.splice(index, 1)
     this.save(file)
+    this.revisions.set(alias, ++this.revision)
   }
 
   /**
-   * Import hosts from `~/.ssh/config`: Host blocks with a single non-wildcard
-   * pattern and a HostName become entries (key auth via IdentityFile, jump
-   * hosts via ProxyJump). Existing aliases are skipped.
+   * Import concrete aliases and their effective options in file order.
    * @returns import statistics.
    */
   importFromSshConfig(): ImportResult {
-    // Per-run statistics: a later import must not report earlier runs' skips.
-    this.skippedNames = new Set<string>()
+    const skippedNames = new Set<string>()
     const configPath = this.sshConfigOverride ?? sshConfigPath()
     if (!existsSync(configPath)) return { parsed: 0, added: 0, skipped: 0, skippedNames: [] }
     const lines = readFileSync(configPath, 'utf8').split(/\r?\n/)
-    const blocks: { pattern: string; props: Record<string, string> }[] = []
-    let current: { pattern: string; props: Record<string, string> } | undefined
-    const skip = (name: string, seen: Set<string>): void => {
-      if (name !== '' && !seen.has(name)) {
-        seen.add(name)
-        this.skippedNames.add(name)
-      }
-    }
+    type Block = { patterns: string[]; props: Map<string, string> }
+    const defaults: Block = { patterns: ['*'], props: new Map() }
+    const blocks: Block[] = []
+    let current: Block | undefined = defaults
     for (const raw of lines) {
       const line = raw.trim()
       if (line === '' || line.startsWith('#')) continue
       const match = /^([A-Za-z0-9_\-]+)(?:\s*=\s*|\s+)(.+)$/.exec(line)
       if (match === null) continue
       const key = match[1].toLowerCase()
-      const value = unwrapQuotes(match[2])
+      const value = unwrapQuotes(stripComment(match[2]))
       if (key === 'host') {
-        current = { pattern: value, props: {} }
+        current = { patterns: value.split(/\s+/u), props: new Map() }
         blocks.push(current)
-      } else if (current !== undefined) {
-        current.props[key] = value
+      } else if (key === 'match') {
+        current = undefined
+      } else if (current && !current.props.has(key)) {
+        current.props.set(key, value)
       }
     }
+    const aliases = new Set<string>()
+    for (const { patterns } of blocks) {
+      const literal = patterns.filter(pattern => validateAlias(pattern) === undefined)
+      if (!literal.length) skippedNames.add(patterns.join(' '))
+      for (const alias of literal) aliases.add(alias)
+    }
+    const existing = new Set(this.list().map(entry => entry.alias))
     let added = 0
-    for (const block of blocks) {
-      const pattern = block.pattern.split(/\s+/)[0]
-      if (pattern.includes('*') || pattern.includes('?')) {
-        skip(pattern, this.skippedNames)
-        continue
+    for (const pattern of aliases) {
+      const props: Record<string, string> = Object.create(null)
+      for (const block of [defaults, ...blocks]) {
+        if (!matchesHostPatterns(block.patterns, glob => matchesHostGlob(glob, pattern))) continue
+        for (const [option, value] of block.props) props[option] ??= value
       }
-      const hostName = block.props.hostname
-      if (hostName === undefined || hostName === '') {
-        skip(pattern, this.skippedNames)
-        continue
-      }
-      const existing = this.list().some(entry => entry.alias === pattern)
-      if (existing) {
-        skip(pattern, this.skippedNames)
+      const hostName = props.hostname?.replaceAll('%h', pattern)
+      if (!hostName || existing.has(pattern) || (props.proxycommand && props.proxycommand.toLowerCase() !== 'none')
+        || props.hostkeyalias || props.userknownhostsfile || props.globalknownhostsfile) {
+        skippedNames.add(pattern)
         continue
       }
       let detectedKeyPath: string | undefined
-      if (block.props.identityfile === undefined && block.props.password === undefined) {
+      if (props.identityfile === undefined && props.password === undefined) {
         const sshDir = dirname(configPath)
         for (const candidateName of ['id_ed25519', 'id_rsa', 'id_ecdsa']) {
           const candidatePath = join(sshDir, candidateName)
@@ -286,37 +295,35 @@ export class HostStore {
           }
         }
       }
-      const keyPath = block.props.identityfile ?? detectedKeyPath
+      const keyPath = props.identityfile ?? detectedKeyPath
       const payload: HostPayload = {
         alias: pattern,
         host: hostName,
-        port: block.props.port !== undefined ? Number.parseInt(block.props.port, 10) : 22,
-        user: block.props.user ?? process.env.USER ?? process.env.USERNAME ?? 'root',
+        port: props.port !== undefined ? Number(props.port) : 22,
+        user: props.user ?? process.env.USER ?? process.env.USERNAME ?? 'root',
         auth: {
           kind: keyPath !== undefined ? 'key' : 'password',
           keyPath,
-          password: block.props.password,
+          password: props.password,
         },
-        proxyJump: block.props.proxyjump !== undefined
-          ? block.props.proxyjump.split(',').map(hop => hop.trim()).filter(hop => hop !== '')
+        proxyJump: props.proxyjump && props.proxyjump.toLowerCase() !== 'none'
+          ? props.proxyjump.split(',').map(hop => hop.trim()).filter(hop => hop !== '')
           : [],
-        description: block.props.description,
-        environment: block.props.environment,
-        tags: (block.props.tags ?? '').split(',').map(tag => tag.trim()).filter(tag => tag !== ''),
-        location: block.props.location,
+        description: props.description,
+        environment: props.environment,
+        tags: (props.tags ?? '').split(',').map(tag => tag.trim()).filter(tag => tag !== ''),
+        location: props.location,
       }
       try {
         this.create(payload)
         added += 1
       } catch {
         // Unusable entry (bad alias grammar etc.) — count as skipped.
-        skip(pattern, this.skippedNames)
+        skippedNames.add(pattern)
       }
     }
-    return { parsed: blocks.length, added, skipped: this.skippedNames.size, skippedNames: [...this.skippedNames] }
+    return { parsed: blocks.length, added, skipped: skippedNames.size, skippedNames: [...skippedNames] }
   }
-
-  private skippedNames = new Set<string>()
 
   private load(): StoreFile {
     if (!existsSync(this.path)) return { version: FORMAT_VERSION, hosts: [] }
@@ -348,6 +355,19 @@ export class HostStore {
   }
 }
 
+function stripComment(value: string): string {
+  let quote = ''
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index]
+    if (char === '\\') { index++; continue }
+    if (quote) {
+      if (char === quote) quote = ''
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === '#' && (index === 0 || /\s/u.test(value[index - 1]))) return value.slice(0, index).trim()
+  }
+  return value.trim()
+}
+
 function unwrapQuotes(raw: string): string {
   const trimmed = raw.trim()
   if (
@@ -364,7 +384,6 @@ function unwrapQuotes(raw: string): string {
 export function expandHome(path: string): string {
   const unwrapped = unwrapQuotes(path)
   if (unwrapped === '~') return homedir()
-  if (unwrapped.startsWith('~/')) return join(homedir(), unwrapped.slice(2))
-  if (unwrapped.startsWith('~\\')) return join(homedir(), ...unwrapped.slice(2).split(/[\\/]+/))
+  if (unwrapped.startsWith('~/') || unwrapped.startsWith('~\\')) return join(homedir(), unwrapped.slice(2))
   return unwrapped
 }

@@ -190,6 +190,30 @@ test('display projection and refresh never change the saved anchor or raw positi
   f.toggle(false); f.refresh()
 })
 
+test('a foreground control over the sprite receives its own click, pointer and touch', async t => {
+  const f = await projectedWidget(t)
+  const box = f.root.getBoundingClientRect()
+  const document = f.w.document
+  const panel = document.createElement('div')
+  panel.setAttribute('popover', 'manual')
+  panel.innerHTML = '<button type="button"><svg></svg></button>'
+  document.body.append(panel)
+  const target = panel.querySelector('svg')
+  const observed = []
+  for (const type of ['pointerdown', 'click', 'touchstart']) {
+    const event = new f.w.MouseEvent(type, {
+      bubbles: true, cancelable: true, clientX: box.left + 70, clientY: box.top + 70, button: 0, buttons: 1,
+    })
+    Object.defineProperty(event, 'pointerType', { value: 'mouse' })
+    Object.defineProperty(event, 'touches', { value: [{ identifier: 2, clientX: event.clientX, clientY: event.clientY }] })
+    target.addEventListener(type, () => observed.push(type))
+    target.dispatchEvent(event)
+    assert.equal(event.defaultPrevented, false, type)
+    assert.equal(f.root.classList.contains('dfy-dragging'), false)
+  }
+  assert.deepEqual(observed, ['pointerdown', 'click', 'touchstart'])
+})
+
 test('drag follows the displayed start without projection and cancel restores the original raw anchor', async t => {
   const f = await projectedWidget(t), raw = { ...f.inputs.at(-1) }, display = f.root.getBoundingClientRect()
   const saved = f.w.localStorage.getItem('dfy-pos')

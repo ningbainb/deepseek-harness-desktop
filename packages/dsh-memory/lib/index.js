@@ -1112,12 +1112,12 @@ function extractPendingUserQuery(header, messages) {
 function extractCurrentUserQuery(session) {
 	if (session.header.origin === "subagent") return "";
 	const events = session.events;
-	let start = -1;
-	for (let index = 0; index < events.length; index += 1) if (events[index]?.type === "turn/start") start = index;
+	let start = events.length - 1;
+	while (start >= 0 && events[start]?.type !== "turn/start") start--;
 	if (start < 0) return "";
 	const messages = [];
-	for (const event of events.slice(start + 1)) {
-		const text = textFromEvent(event);
+	for (let index = start + 1; index < events.length; index++) {
+		const text = textFromEvent(events[index]);
 		if (text.length > 0) messages.push(text);
 	}
 	return messages.join("\n").slice(0, MAX_MEMORY_QUERY_LENGTH);

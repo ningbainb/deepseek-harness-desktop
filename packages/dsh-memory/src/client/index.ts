@@ -134,8 +134,10 @@ export function apply(ctx: ClientContext): void {
           toggleQuickSearch()
         }
       }
+      const onSearch = (event: Event) => { openQuickSearch(); event.preventDefault() }
+      window.addEventListener('dsh:memory:search', onSearch)
       window.addEventListener('keydown', onKeyDown)
-      return () => window.removeEventListener('keydown', onKeyDown)
+      return () => { window.removeEventListener('keydown', onKeyDown); window.removeEventListener('dsh:memory:search', onSearch) }
     }, 'memory: quick search shortcut')
   }
 }

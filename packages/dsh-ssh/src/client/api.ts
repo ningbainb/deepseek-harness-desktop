@@ -6,6 +6,7 @@
 import {
   SSH_API,
   type ClusterResult,
+  type ConfirmedHostKey,
   type ExecResult,
   type HostPayload,
   type ImportResult,
@@ -118,11 +119,11 @@ export class SshApi {
   }
 
   // ---------------------------------------------------------------- ops
-  async testHost(alias: string): Promise<TestResult> {
+  async testHost(alias: string, confirmHostKey?: ConfirmedHostKey): Promise<TestResult> {
     const response = await fetch(SSH_API.test, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ alias }),
+      body: JSON.stringify({ alias, confirmHostKey }),
     })
     const body = await readJson<{ result: TestResult }>(response)
     return body.result

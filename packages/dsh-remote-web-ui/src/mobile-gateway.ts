@@ -13,6 +13,7 @@ import type {
   SessionFollowFrame,
   SessionFollowRequest,
   SessionPage,
+  SessionState,
   SessionProjectionBaseline,
   SessionSummary,
   SessionWireEvent,
@@ -64,10 +65,11 @@ async function firstStreamValue<T>(
   namespace: string,
   method: string,
   args: Readonly<Record<string, unknown>>,
+  signal?: AbortSignal,
 ): Promise<T> {
   const controller = new AbortController()
   try {
-    const stream = await gateway.stream({ namespace, method, args, signal: controller.signal })
+    const stream = await gateway.stream({ namespace, method, args, signal: signal ? AbortSignal.any([controller.signal, signal]) : controller.signal })
     for await (const value of stream) return value as T
     throw new Error('remote stream ended before its opening baseline')
   } finally {
@@ -256,10 +258,10 @@ export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayReq
   const cursors = new Map<string, number>()
   const projections = new Map<string, SessionProjectionBaseline>()
 
-  async function snapshot(sessionId: string, maxMessages: number): Promise<Extract<SessionFollowFrame, { type: 'snapshot' }>> {
+  async function snapshot(sessionId: string, maxMessages: number, signal?: AbortSignal): Promise<Extract<SessionFollowFrame, { type: 'snapshot' }>> {
     const value = await firstStreamValue<SessionFollowFrame>(gateway, 'session', 'follow', {
       request: { address: sessionAddress(sessionId), maxMessages },
-    })
+    }, signal)
     if (value.type !== 'snapshot') throw new Error('session follow did not open with a snapshot')
     cursors.set(sessionId, value.cursor)
     projections.set(sessionId, value.projections)
@@ -295,7 +297,7 @@ export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayReq
         const beforeSeq = typeof payload.beforeSeq === 'number' ? payload.beforeSeq : undefined
         try {
           if (beforeSeq === undefined) {
-            const opening = await snapshot(sessionId, maxMessages)
+            const opening = await snapshot(sessionId, maxMessages, request.signal)
             return ok(request.rpcId, {
               events: opening.records,
               hasMore: opening.hasMore,
@@ -323,12 +325,28 @@ export function createMobileGatewayProxy(source: GatewaySource, peer: GatewayReq
           }))
         } catch { return failed(request.rpcId) }
       },
+      async queue(request) {
+        try {
+          const state = await invoke<SessionState>(gateway, 'session', 'state', { request: request.payload })
+          const queued = (state.queue ?? []).filter(item => item.placement !== 'context')
+          const items = queued.slice(0, 10).map(item => ({
+            id: String(item.id),
+            placement: item.placement as 'queued' | 'steering',
+            text: item.content.flatMap(part => isRecord(part) && part.type === 'text' && typeof part.text === 'string'
+              ? [part.text.slice(0, 160)] : []).join(' ').slice(0, 160),
+          }))
+          return ok(request.rpcId, { running: state.running, total: queued.length, items })
+        } catch { return failed(request.rpcId) }
+      },
+      async updateQueue(request) {
+        try { return ok(request.rpcId, await invoke(gateway, 'session', 'updateQueue', { request: request.payload })) } catch { return failed(request.rpcId) }
+      },
       async models(request) {
         const payload = isRecord(request.payload) ? request.payload : {}
         const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : ''
         try {
-          const catalog = await invoke<ModelCatalog>(gateway, 'session', 'modelCatalog', {})
-          if (!projections.has(sessionId)) await snapshot(sessionId, 1)
+          const catalog = await invoke<ModelCatalog>(gateway, 'session', 'modelCatalog', {}, request.signal)
+          if (!projections.has(sessionId)) await snapshot(sessionId, 1, request.signal)
           const current = selectionFrom(projections.get(sessionId), catalog.default)
           const value: SessionModels = {
             current,

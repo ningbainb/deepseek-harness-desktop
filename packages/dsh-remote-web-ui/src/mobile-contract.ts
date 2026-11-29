@@ -25,6 +25,19 @@ export interface HistoryEntry {
 
 export type SessionProjectionsBlock = SessionProjectionBaseline
 
+/** Bounded presentation of an Agent-owned inbox occurrence, scoped to one session. */
+export interface MobileQueueItem {
+  readonly id: string
+  readonly placement: 'queued' | 'steering'
+  readonly text: string
+}
+
+export interface MobileQueue {
+  readonly running: boolean
+  readonly total: number
+  readonly items: readonly MobileQueueItem[]
+}
+
 export type MobileMuxFrame =
   | { readonly type: 'session/event'; readonly sessionId: string; readonly event: SessionWireEvent }
   | { readonly type: 'session/subscribed'; readonly sessionId: string; readonly lastSeq: number }
@@ -54,9 +67,11 @@ export interface MobileApiProxy {
   readonly sessions: {
     create(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
     list(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<{ readonly items: readonly SessionSummary[] }>>
-    history(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
+    history(request: { readonly rpcId: string; readonly payload: unknown; readonly signal?: AbortSignal }): Promise<MobileProxyResponse<unknown>>
     prompt(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
-    models(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
+    queue?(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<MobileQueue>>
+    updateQueue?(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
+    models(request: { readonly rpcId: string; readonly payload: unknown; readonly signal?: AbortSignal }): Promise<MobileProxyResponse<unknown>>
     selectModel(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
     rename(request: { readonly rpcId: string; readonly payload: unknown }): Promise<MobileProxyResponse<unknown>>
   }

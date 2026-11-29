@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type { PointerEvent as ReactPointerEvent, ReactPortal } from 'react'
+import { Companion, frequency } from './Companion.tsx'
 import { createPortal } from 'react-dom'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { PetDisplayConfig } from '../persist.ts'
@@ -67,6 +68,9 @@ export function WhalePet(props: WhalePetProps): ReactPortal {
   const [imageReady, setImageReady] = useState(false)
   const [frameCounts, setFrameCounts] = useState<number[] | null>(null)
   const [hovered, setHovered] = useState(false)
+  const [companion, setCompanion] = useState(false)
+  const [reminder, setReminder] = useState(frequency)
+  const closeCompanion = () => { setCompanion(false); spriteRef.current?.focus() }
   const [renaming, setRenaming] = useState(false)
   const [nameDraft, setNameDraft] = useState('')
   const [dragPos, setDragPos] = useState<{ right: number; bottom: number } | null>(null)
@@ -273,7 +277,14 @@ export function WhalePet(props: WhalePetProps): ReactPortal {
           // click; skip the pet when that happened.
           if (draggedRef.current) return
           props.onPet()
+          setCompanion(value => !value)
         }}
+        tabIndex={0}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); props.onPet(); setCompanion(value => !value) }
+        }}
+        aria-expanded={companion}
+        aria-haspopup="dialog"
         role="button"
         aria-label="whale girl"
       />
@@ -287,7 +298,8 @@ export function WhalePet(props: WhalePetProps): ReactPortal {
           {statusBubble}
         </div>
       )}
-      {hovered && dragRef.current === null && (
+      {(companion || reminder !== 'off') && <Companion t={props.t} open={companion} close={closeCompanion} interval={reminder} change={setReminder} />}
+      {hovered && !companion && dragRef.current === null && (
         <div
           className={styles.panel}
           onPointerEnter={() => {

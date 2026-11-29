@@ -2090,6 +2090,35 @@
         ],
         "results": []
       }
+    },
+    {
+      "name": "@ningbainb/dsh-privacy-shield",
+      "selection": {
+        "version": "0.1.0",
+        "source": "workspace",
+        "path": "packages/dsh-privacy-shield"
+      },
+      "publicSnapshot": {
+        "status": "not-found",
+        "latest": null,
+        "checkedAt": "2026-11-29T11:53:23.822Z",
+        "url": "https://registry.npmjs.org/%40ningbainb%2Fdsh-privacy-shield"
+      },
+      "reason": "Apply native desktop privacy controls and scoped local approvals.",
+      "desktopContracts": [
+        "Owner-only policy and audit",
+        "Composer confirmation",
+        "Sensitive read approval"
+      ],
+      "validation": {
+        "automatedChecks": [
+          "packages/dsh-privacy-shield/tests/content-privacy.spec.ts"
+        ],
+        "desktopAcceptance": [
+          "Review a flagged draft and inspect the live audit and self-check."
+        ],
+        "results": []
+      }
     }
   ],
   "retiredPlugins": [

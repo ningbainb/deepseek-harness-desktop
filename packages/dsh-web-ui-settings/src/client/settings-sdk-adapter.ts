@@ -1,12 +1,16 @@
 import { createElement, type ComponentType } from 'react'
 import { openExternalUrl as openDesktopExternalUrl } from './open-external.ts'
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 export type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
 export type { SnapshotSelectorHook } from '@deepseek-ai/dsh-client-store'
-export type { HostObservable, PropsRenderSlots, RenderFactorySlot, SlotEntryDef, SlotSpec, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+export type { HostObservable, PropsRuntime, PropsRenderSlots, RenderFactorySlot, SlotEntryDef, SlotSpec, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
 export type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
+export type { Context }
+
+export { Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconQueueOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
 
 export const WORK_OFFICE_PRESET_ID = 'work-office'
 

@@ -18,7 +18,7 @@ import {
   readProfilePatches,
 } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
-import { installProxyFromEnvironment } from '@deepseek-ai/dsh-http-proxy'
+import { installProxyFromEnvironment, proxyEnvironmentForChild } from '@deepseek-ai/dsh-http-proxy'
 import { DSH_LAUNCH_ENVIRONMENT_KEY } from '@deepseek-ai/dsh-launch-environment'
 import {
   createRuntimePipeServer,
@@ -41,9 +41,13 @@ import { createRuntimeAccountCallback } from './runtime-account-callback.mjs'
 import { fetchDesktopConnectionApi, openDesktopWireStream } from './runtime-wire-stream.mjs'
 import { adaptDesktopClientHmrPatches, DESKTOP_CLIENT_HMR_PACKAGE } from './runtime-client-hmr.mjs'
 import { installDesktopProfileComposition } from './runtime-profile-composition.mjs'
+import { adaptDesktopRemoteWebPatches } from './runtime-remote-web-patches.mjs'
 import { adaptRuntimeAgentTeamPatches } from './runtime-agent-team-migration.mjs'
 import { adaptDesktopBrowserComponentPatches } from './runtime-browser-component-patches.mjs'
 import { adaptRuntimeOptionalContextSafety } from './runtime-optional-context-safety.mjs'
+import { adaptDesktopPrivacyPatches, loadPrivacyLaunchEnvironment, readPrivacyPolicy, storePrivacyPolicy } from './runtime-privacy-policy.mjs'
+import { createDesktopPrivacyService } from './runtime-privacy-service.mjs'
+import { installChildPrivacyBoundaries } from './runtime-privacy-environment.mjs'
 import { adaptDesktopCommunityIndexPatches, installDesktopWorkshopIndexFetch, installDesktopWorkshopInventory } from './runtime-community-index.mjs'
 import { installDesktopContextPriceCatalogFetch } from './runtime-context-price-catalog.mjs'
 import { installDesktopSubagentListCompatibility } from './runtime-subagent-list-compat.mjs'
@@ -59,23 +63,22 @@ import {
 const NAME = 'dsh-desktop'
 const PROFILE_ROOT_FILENAME = 'cordis.yml'
 const PROFILE_ROOT_CONFIG = '# Electron-owned DSH profile root; composition is supplied as patch layers.\n[]\n'
-const TELEMETRY_ROW_ID = 'session-telemetry-otel'
 const require = createRequire(import.meta.url)
 const defaultInstallAnchor = require.resolve('@deepseek-ai/dsh/package.json')
 
-async function watchDesktopUserPatches(ctx, filename, rootConfig, compose) {
-  const hmr = ctx.get('hmr')
+async function reloadDesktopProfile(ctx, rootConfig, compose) {
   const loader = ctx.get('loader')
-  if (!hmr || !loader) throw new Error('live desktop patch reload requires HMR and Loader')
   const rootUrl = pathToFileURL(rootConfig).href
   const entry = [...loader.entries()].find(candidate =>
     candidate.options.name === 'cordis:include' && candidate.options.config?.path === rootUrl)
   if (!entry) throw new Error('live desktop patch reload could not find the root Include entry')
-  return hmr.registerConfig(filename, async () => {
-    const patches = adaptRuntimeOptionalContextSafety(prepareProfilePatches(ctx, compose(), pathToFileURL(dirname(rootConfig)).href + '/', NAME))
-    const { patches: _oldPatches, ...config } = entry.options.config
-    await entry.update({ config: { ...config, patches } })
-  })
+  const patches = adaptRuntimeOptionalContextSafety(prepareProfilePatches(ctx, compose(), pathToFileURL(dirname(rootConfig)).href + '/', NAME))
+  const { patches: _oldPatches, ...config } = entry.options.config
+  await entry.update({ config: { ...config, patches } })
+}
+
+function watchDesktopUserPatches(ctx, filename, rootConfig, compose) {
+  return ctx.get('hmr').registerConfig(filename, () => reloadDesktopProfile(ctx, rootConfig, compose))
 }
 
 function runtimePipeIdentityFromEnvironment(environment = process.env) {
@@ -115,7 +118,7 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie) {
     const localRequest = redirected ? new Request(url, request) : request
     // Only the authenticated Desktop pipe enters the local owner scope.
     // The LAN gateway forwards only its paired mobile endpoints.
-    if (!redirected && url.pathname.startsWith('/api/dsh-agent-inbox/')) {
+    if (!redirected && (url.pathname.startsWith('/api/dsh-agent-inbox/') || url.pathname.startsWith('/api/dsh-privacy-shield/'))) {
       const userScope = ctx.get('userScope')
       const access = userScope?.desktopScope()
       if (access === undefined) return new Response(null, { status: 403 })
@@ -194,12 +197,6 @@ function createReadySignal() {
   }
 }
 
-function telemetryPatch(layers) {
-  if ((process.env.DSH_TELEMETRY_DISABLED ?? '') === '') return []
-  const hasTelemetry = composeEntries(layers).some(row => row.id === TELEMETRY_ROW_ID)
-  return hasTelemetry ? [{ id: TELEMETRY_ROW_ID, disabled: true }] : []
-}
-
 async function run() {
   // Consume before layered environment loading so plugins and their children
   // never inherit the Desktop's private stop capability.
@@ -215,17 +212,23 @@ async function run() {
   if (typeof dshHome !== 'string' || dshHome === '') throw new Error('DSH_HOME is required')
   process.env.DSH_CLIENT_VERSION ??= require('../package.json').version
 
-  const environment = loadLayeredEnv(NAME)
+  const communityAvailable = process.env.DSH_DESKTOP_COMMUNITY_TELEMETRY_AVAILABLE === '1'
+  const initialPrivacy = invocation.dumpConfig || invocation.profile !== 'desktop'
+    ? readPrivacyPolicy(dshHome, communityAvailable) : await storePrivacyPolicy(dshHome, {}, communityAvailable)
+  const { environment, baseline: launchBaseline } = loadPrivacyLaunchEnvironment(process.env, initialPrivacy.config, () => loadLayeredEnv(NAME))
   const releaseProxy = await installProxyFromEnvironment(environment, message => {
     process.stderr.write(`${NAME}: ${message}\n`)
   })
   const releaseWorkshop = invocation.profile === 'desktop' ? installDesktopWorkshopIndexFetch() : undefined
   const releaseContextPrices = invocation.profile === 'desktop' ? installDesktopContextPriceCatalogFetch() : undefined
-  const disposeProxy = async () => { releaseContextPrices?.(); releaseWorkshop?.(); await releaseProxy() }
+  const privacy = invocation.dumpConfig ? undefined : await createDesktopPrivacyService(dshHome, initialPrivacy, communityAvailable, launchBaseline)
+  const adaptPrivacy = patches => adaptDesktopPrivacyPatches(patches, privacy?.getConfig() ?? initialPrivacy.config, composeEntries, launchBaseline)
+  const disposeProxy = async () => { await privacy?.close(); releaseContextPrices?.(); releaseWorkshop?.(); await releaseProxy() }
   markStartup('environment')
   const profileDir = join(dshHome, 'profiles', invocation.profile)
   const installAnchor = resolveInstallAnchor(invocation.dshCliPath)
   const runtimeManifest = JSON.parse(readFileSync(installAnchor, 'utf8'))
+  process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION = runtimeManifest.version
   const pipeIdentity = runtimePipeIdentityFromEnvironment()
   const profile = await readRecoveredRuntimeProfile({
     home: dshHome,
@@ -242,7 +245,9 @@ async function run() {
     home: dshHome,
     overlayPaths: invocation.patchFiles.map(path => resolve(path)),
     overlays: invocation.patchFiles.flatMap(path => loadOverlayPatches(NAME, resolve(path))),
-    telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
+    // The SDK translates this opt-out to removing an entire row. Desktop
+    // enforces the same opt-out through the registered service's native mode.
+    telemetryDisabledEnv: undefined,
   }
   const rootConfig = join(profile.dir, PROFILE_ROOT_FILENAME)
   writeFileSync(rootConfig, PROFILE_ROOT_CONFIG)
@@ -254,16 +259,16 @@ async function run() {
   const overlayPatches = invocation.patchFiles.flatMap(path => loadOverlayPatches(NAME, resolve(path)))
   const baseLayers = [bundlePatches, profile.patches, homePatches, overlayPatches]
   const rawPatches = adaptDesktopCommunityIndexPatches(
-    adaptDesktopBrowserComponentPatches(adaptRuntimeAgentTeamPatches([...baseLayers.flat(), ...telemetryPatch(baseLayers)])),
+    adaptDesktopBrowserComponentPatches(adaptRuntimeAgentTeamPatches(baseLayers.flat())),
     { layers: baseLayers, profileName: invocation.profile, enableWorkshop: true },
   )
-  const allPatches = adaptDesktopClientHmrPatches(rawPatches, {
+  const allPatches = adaptDesktopClientHmrPatches(adaptDesktopRemoteWebPatches(rawPatches, invocation.profile), {
     enabled: profile.layers.some(layer => layer.packageName === DESKTOP_CLIENT_HMR_PACKAGE),
   })
   const configurationGuard = createDesktopConfigurationGuard()
   markStartup('patches')
   if (invocation.dumpConfig) {
-    process.stdout.write(stringify(composeEntries(allPatches)))
+    process.stdout.write(stringify(composeEntries(adaptPrivacy(allPatches))))
     await disposeProxy()
     return
   }
@@ -276,6 +281,8 @@ async function run() {
   configurationGuard.record(rawPatches, legacySettings.patches)
   markStartup('legacy-settings')
   let migrationCommitted = false
+  const startupPatches = adaptPrivacy(legacySettings.patches)
+  privacy.setProviderRows(composeEntries(startupPatches))
   const composeLive = () => {
     const current = loadProfileDirectory(NAME, profile.dir, installAnchor)
     const raw = adaptDesktopCommunityIndexPatches(
@@ -285,12 +292,14 @@ async function run() {
         ...(loadOptionalPatches(NAME, homePatchPath) ?? []),
       ] },
     )
-    const mapped = adaptDesktopClientHmrPatches(raw, {
+    const mapped = adaptDesktopClientHmrPatches(adaptDesktopRemoteWebPatches(raw, invocation.profile), {
       enabled: current.layers.some(layer => layer.packageName === DESKTOP_CLIENT_HMR_PACKAGE),
     })
     const adapted = adaptRuntimeLegacySettingsPatches(mapped)
     configurationGuard.record(raw, adapted)
-    return adapted
+    const protectedPatches = adaptPrivacy(adapted)
+    privacy.setProviderRows(composeEntries(protectedPatches))
+    return protectedPatches
   }
   let ctx
   let pipeServer
@@ -341,8 +350,14 @@ async function run() {
 
   try {
     const ready = createReadySignal()
-    ctx = await boot(NAME, rootConfig, legacySettings.patches, async hostCtx => {
+    ctx = await boot(NAME, rootConfig, startupPatches, async hostCtx => {
       ctx = hostCtx
+      privacy.attach(() => hostCtx.get('loader'), async () => {
+        await reloadDesktopProfile(hostCtx, rootConfig, composeLive)
+        await hostCtx.get('settings')?.describe?.()
+      })
+      hostCtx.provide('desktopPrivacyShield', privacy.api)
+      installChildPrivacyBoundaries(hostCtx, privacy.api, () => ({ ...process.env, ...proxyEnvironmentForChild() }))
       hostCtx.provide('profileContext', profileContext)
       hostCtx.provide('desktopConfigurationGuard', configurationGuard)
       if (pipeIdentity !== undefined) hostCtx.provide('desktopAgentInbox', true)
@@ -354,7 +369,7 @@ async function run() {
       installDesktopMarketTeamCompatibility(hostCtx)
       installDesktopProfileComposition(hostCtx, {
         rootUrl: pathToFileURL(rootConfig).href,
-        compose: () => migrationCommitted ? composeLive() : legacySettings.patches,
+        compose: () => migrationCommitted ? composeLive() : startupPatches,
         prepare: patches => adaptRuntimeOptionalContextSafety(prepareProfilePatches(hostCtx, patches, pathToFileURL(dirname(rootConfig)).href + '/', NAME)),
       })
       provideCmdline(hostCtx, {

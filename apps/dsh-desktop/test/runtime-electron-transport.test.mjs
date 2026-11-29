@@ -23,6 +23,9 @@ test('runtime scheme is registered as a secure standard Fetch carrier', () => {
       corsEnabled: false,
       allowServiceWorkers: false,
     },
+  }, {
+    scheme: 'dsh-privacy',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, allowServiceWorkers: false },
   }])
 })
 

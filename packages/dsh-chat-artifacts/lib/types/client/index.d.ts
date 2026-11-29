@@ -9,6 +9,15 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis';
 import { type ChatArtifactsKey } from './locales.ts';
 declare module '@deepseek-ai/dsh-client-ui-slots' {
+    interface SlotMap {
+        'shell.overlay': {
+            kind: 'list';
+            scope: 'root';
+            owner: {
+                children?: never;
+            };
+        };
+    }
     interface LocaleNamespaceMap {
         'chat-artifacts': ChatArtifactsKey;
     }

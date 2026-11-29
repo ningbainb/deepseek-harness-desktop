@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MutableRefObject } from 'react'
+import { APP_ADAPTER_SLOT, type AppAdapterDirectory, type AppRenderSlot } from './app-adapter.ts'
+import { selectPluginPresentation } from './plugin-presentation.ts'
 import type { McpUiHostContext, McpUiStyles } from '@modelcontextprotocol/ext-apps'
 import type { PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import {
@@ -55,7 +57,9 @@ const useDesktopSandbox = () => typeof window !== 'undefined' && window.self ===
   && window.location.protocol === 'dsh-runtime:'
   && canRunArtifactScripts(window.location, (window as Window & { __dshArtifactSandboxGuarded?: boolean }).__dshArtifactSandboxGuarded === true)
 
-export function McpAppCard({ app, t, inputActions }: { app: McpAppDescriptor; t: Translate; inputActions?: InputActions }) {
+export function McpAppCard({ app, t, inputActions, adapters, renderSlot }: {
+  app: McpAppDescriptor; t: Translate; inputActions?: InputActions; adapters: AppAdapterDirectory; renderSlot: AppRenderSlot
+}) {
   const dialog = useRef<HTMLDialogElement>(null)
   const teardown = useRef<Teardown>()
   const [fullscreen, setFullscreen] = useState(false)
@@ -66,18 +70,28 @@ export function McpAppCard({ app, t, inputActions }: { app: McpAppDescriptor; t:
   const [resource, setResource] = useState<McpAppPayload>()
   const [loadError, setLoadError] = useState(false)
   const canMount = useDesktopSandbox()
+  const declaration = useSyncExternalStore(adapters.subscribe, () => adapters.forServer(app.server))
+  const variants = declaration.split(',')
+  const native = variants.includes('native-full') ? 'full' : variants.includes('native-partial') ? 'partial' : undefined
+  // Web fallback can run only in an installed adapter in the guarded Desktop container.
+  const plan = selectPluginPresentation({ native, schema: variants.includes('schema'), island: canMount && !loadError, web: canMount && variants.includes('web') })
+  const body = plan.secondary ?? plan.primary
+  const { title, server, resourceUri, resultPreview } = app
+  const adapt = (variant: string) => renderSlot(APP_ADAPTER_SLOT, { title, server, resourceUri, resultPreview },
+    { entryKey: server + '#' + variant, fallback: <p role="status">{t('mcp.unavailable')}</p> })
   const afterTeardown = useCallback((reason: string, change: () => void) => {
     const current = teardown.current
     if (current) void current(reason).then(change)
     else change()
   }, [])
   const reload = useCallback(() => {
+    setLoadError(false)
     setResource(undefined)
     setRevision(value => value + 1)
   }, [])
 
   useEffect(() => {
-    if (!canMount || !visible || collapsed) return
+    if (body !== 'island' || !visible || collapsed) return
     const abort = new AbortController()
     setLoadError(false)
     setResource(undefined)
@@ -90,7 +104,7 @@ export function McpAppCard({ app, t, inputActions }: { app: McpAppDescriptor; t:
       setResource(payload)
     }).catch(() => { if (!abort.signal.aborted) setLoadError(true) })
     return () => abort.abort()
-  }, [app.handle, app.sessionId, canMount, collapsed, revision, visible])
+  }, [app.handle, app.sessionId, body, collapsed, revision, visible])
 
   useEffect(() => {
     if (!dialog.current || typeof IntersectionObserver !== 'function') return
@@ -145,19 +159,22 @@ export function McpAppCard({ app, t, inputActions }: { app: McpAppDescriptor; t:
       </div>
     </header>
     {!collapsed && <>
-      {domains.length > 0 && <div className={css.mcpAppStatus}>
+      {native && adapt('native-' + native)}
+      {(body === 'schema' || body === 'web') && adapt(body)}
+      {body === 'island' && domains.length > 0 && <div className={css.mcpAppStatus}>
         <span>{t(network ? 'mcp.networkAllowed' : 'mcp.networkBlocked')}</span>
         <span className={css.mcpAppDomains}>{domains.join(', ')}</span>
         <button type="button" className={css.actionButton} onClick={() => afterTeardown('network-policy', () => setNetwork(!network))}>
           {t(network ? 'mcp.revokeNetwork' : 'mcp.allowNetwork')}
         </button>
       </div>}
-      {visible && resource && !unavailable
+      {body === 'unavailable' && <p role="status">{t('mcp.unavailable')}</p>}
+      {body === 'island' && (visible && resource && !unavailable
         ? <McpAppView key={app.handle + ':' + revision + ':' + network} app={app} resource={resource} inputActions={inputActions}
           network={network} fullscreen={fullscreen} setFullscreen={setFullscreen} setCollapsed={setCollapsed} teardown={teardown} t={t} />
         : <p className={css.mcpAppStatus} role="status">
           {unavailable ? t('mcp.unavailable') : !visible ? t('card.frameUnloaded') : t('mcp.loading')}
-        </p>}
+        </p>)}
       <details className={css.mcpAppRaw}><summary>{t('mcp.rawResult')}</summary><pre><code>{app.resultPreview}</code></pre></details>
     </>}
   </dialog>

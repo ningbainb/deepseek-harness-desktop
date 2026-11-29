@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "desktopVersion": "5.6.0",
+  "desktopVersion": "5.7.0",
   "upstreamVersion": "0.2.3-alpha.2",
-  "lockfileSha256": "74f1b8470d0b279c1b242693b7cf12448adb57fc18931e29563cc2b748acff01",
+  "lockfileSha256": "5d8cc74f176bbc0732208ddf91ce657b15ed78db652fda25a20d9f0f19ffaa94",
   "policy": {
     "controlledImportPrefixes": [
       "apps/dsh-desktop/src/runtime-provider.mjs",
@@ -177,7 +177,7 @@
       "path": "apps/dsh-desktop/src/runtime-legacy-settings.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 8,
+      "line": 9,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -196,6 +196,15 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-system-prompt",
       "line": 4,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "apps/dsh-desktop/src/runtime-remote-web-patches.mjs",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-app-boot",
+      "line": 1,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
@@ -492,15 +501,6 @@
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-sidebar/client",
-      "line": 3,
-      "typeOnly": true,
-      "classification": "public-experimental",
-      "controlled": false
-    },
-    {
-      "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-client-ui-renderer/client",
       "line": 4,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -509,7 +509,7 @@
     {
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-client-ui-workspace/client",
+      "specifier": "@deepseek-ai/dsh-client-ui-renderer/client",
       "line": 5,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -518,7 +518,7 @@
     {
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-api-session-controller/client",
+      "specifier": "@deepseek-ai/dsh-client-ui-workspace/client",
       "line": 6,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -527,8 +527,17 @@
     {
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-session/types",
+      "specifier": "@deepseek-ai/dsh-api-session-controller/client",
       "line": 7,
+      "typeOnly": true,
+      "classification": "public-experimental",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session/types",
+      "line": 8,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -537,10 +546,46 @@
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 8,
+      "line": 9,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
+    },
+    {
+      "path": "packages/dsh-agent-inbox/src/host/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-session",
+      "line": 1,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-agent-inbox/src/host/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-session/types",
+      "line": 2,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-agent-inbox/src/host/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-user-approval",
+      "line": 3,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-agent-inbox/src/host/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-user-approval/types",
+      "line": 4,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
     },
     {
       "path": "packages/dsh-agent-inbox/src/index.ts",
@@ -555,7 +600,7 @@
       "path": "packages/dsh-agent-inbox/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-user-approval/types",
-      "line": 4,
+      "line": 7,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -564,7 +609,7 @@
       "path": "packages/dsh-agent-inbox/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 5,
+      "line": 8,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -573,7 +618,7 @@
       "path": "packages/dsh-agent-inbox/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-workspace",
-      "line": 6,
+      "line": 9,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -582,7 +627,7 @@
       "path": "packages/dsh-agent-inbox/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 7,
+      "line": 10,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1009,6 +1054,51 @@
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
+    },
+    {
+      "path": "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-ui-primitives",
+      "line": 1,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-client-ui-primitives",
+      "line": 3,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-client-ui-chat/client",
+      "line": 6,
+      "typeOnly": true,
+      "classification": "public-experimental",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-client-ui-slots",
+      "line": 7,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-session/types",
+      "line": 8,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
     },
     {
       "path": "packages/dsh-chat-artifacts/src/core/artifact-index.ts",
@@ -3981,6 +4071,78 @@
       "controlled": false
     },
     {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-host-webserver",
+      "line": 2,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-agent",
+      "line": 3,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-scope",
+      "line": 4,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "line": 5,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-settings",
+      "line": 6,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-system-prompt",
+      "line": 7,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-tools",
+      "line": 8,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-user-approval",
+      "line": 9,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-release-plugin-adapter/src/client/adapter.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
@@ -4245,7 +4407,7 @@
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 20,
+      "line": 18,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4254,24 +4416,6 @@
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-sidebar/client",
-      "line": 21,
-      "typeOnly": true,
-      "classification": "public-experimental",
-      "controlled": false
-    },
-    {
-      "path": "packages/dsh-remote-web-ui/src/client/index.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-client-ui-renderer/client",
-      "line": 22,
-      "typeOnly": true,
-      "classification": "public-experimental",
-      "controlled": false
-    },
-    {
-      "path": "packages/dsh-remote-web-ui/src/client/index.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-client-connection/client",
       "line": 23,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -4280,7 +4424,7 @@
     {
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-api-session-controller/client",
+      "specifier": "@deepseek-ai/dsh-client-ui-renderer/client",
       "line": 24,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -4289,7 +4433,7 @@
     {
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-api-workspace-controller/client",
+      "specifier": "@deepseek-ai/dsh-client-connection/client",
       "line": 25,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -4298,8 +4442,26 @@
     {
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-client-ui-workspace/client",
+      "specifier": "@deepseek-ai/dsh-api-session-controller/client",
       "line": 26,
+      "typeOnly": true,
+      "classification": "public-experimental",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/client/index.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-api-workspace-controller/client",
+      "line": 27,
+      "typeOnly": true,
+      "classification": "public-experimental",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/client/index.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-ui-workspace/client",
+      "line": 28,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4321,6 +4483,60 @@
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/client/slot-contracts.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-ui-conversation/client",
+      "line": 1,
+      "typeOnly": true,
+      "classification": "public-experimental",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/client/slot-contracts.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-client-ui-slots",
+      "line": 2,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/client/slot-contracts.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-client-ui-primitives",
+      "line": 3,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/host-sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-api-session-controller/types",
+      "line": 1,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/host-sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-host-webserver",
+      "line": 2,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/host-sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-llm",
+      "line": 3,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": true
     },
     {
       "path": "packages/dsh-remote-web-ui/src/index.ts",
@@ -4416,7 +4632,7 @@
       "path": "packages/dsh-remote-web-ui/src/mobile-gateway.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-workspace-controller/types",
-      "line": 20,
+      "line": 21,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4488,7 +4704,7 @@
       "path": "packages/dsh-remote-web-ui/tests/host-route-ownership.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 6,
+      "line": 7,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4884,7 +5100,7 @@
       "path": "packages/dsh-task-board/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 18,
+      "line": 19,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4893,7 +5109,7 @@
       "path": "packages/dsh-task-board/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-system-prompt",
-      "line": 20,
+      "line": 21,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5900,7 +6116,7 @@
     {
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-client-ui-conversation/client",
+      "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
       "line": 1,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -5909,7 +6125,7 @@
     {
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-client-ui-workspace/client",
+      "specifier": "@deepseek-ai/dsh-client-ui-conversation/client",
       "line": 5,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -5917,8 +6133,8 @@
     },
     {
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
-      "kind": "static-export",
-      "specifier": "@deepseek-ai/dsh-client-connection/client",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-ui-workspace/client",
       "line": 6,
       "typeOnly": true,
       "classification": "public-experimental",
@@ -5927,16 +6143,16 @@
     {
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "kind": "static-export",
-      "specifier": "@deepseek-ai/dsh-client-store",
+      "specifier": "@deepseek-ai/dsh-client-connection/client",
       "line": 7,
       "typeOnly": true,
-      "classification": "public-stable",
+      "classification": "public-experimental",
       "controlled": true
     },
     {
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "kind": "static-export",
-      "specifier": "@deepseek-ai/dsh-client-ui-slots",
+      "specifier": "@deepseek-ai/dsh-client-store",
       "line": 8,
       "typeOnly": true,
       "classification": "public-stable",
@@ -5945,10 +6161,28 @@
     {
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "kind": "static-export",
-      "specifier": "@deepseek-ai/dsh-client-ui-renderer/client",
+      "specifier": "@deepseek-ai/dsh-client-ui-slots",
       "line": 9,
       "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-client-ui-renderer/client",
+      "line": 10,
+      "typeOnly": true,
       "classification": "public-experimental",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
+      "kind": "static-export",
+      "specifier": "@deepseek-ai/dsh-client-ui-primitives",
+      "line": 11,
+      "typeOnly": true,
+      "classification": "public-stable",
       "controlled": true
     },
     {
@@ -6448,13 +6682,13 @@
     {
       "category": "host-service",
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
-      "line": 439,
+      "line": 464,
       "operation": "agent-inbox"
     },
     {
       "category": "host-service",
       "path": "packages/dsh-agent-inbox/src/index.ts",
-      "line": 16,
+      "line": 20,
       "operation": "sessions"
     },
     {
@@ -6472,8 +6706,8 @@
     {
       "category": "host-service",
       "path": "packages/dsh-chat-artifacts/src/client/index.ts",
-      "line": 32,
-      "operation": "locale"
+      "line": 39,
+      "operation": "sessions"
     },
     {
       "category": "host-service",
@@ -6484,7 +6718,7 @@
     {
       "category": "host-service",
       "path": "packages/dsh-checkpoints/src/client/index.ts",
-      "line": 31,
+      "line": 33,
       "operation": "locale"
     },
     {
@@ -6639,6 +6873,12 @@
     },
     {
       "category": "host-service",
+      "path": "packages/dsh-privacy-shield/src/client/index.ts",
+      "line": 24,
+      "operation": "privacy-shield"
+    },
+    {
+      "category": "host-service",
       "path": "packages/dsh-release-plugin-adapter/src/client/adapter.tsx",
       "line": 53,
       "operation": "locale"
@@ -6652,13 +6892,13 @@
     {
       "category": "host-service",
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
-      "line": 100,
+      "line": 102,
       "operation": "workspaces"
     },
     {
       "category": "host-service",
       "path": "packages/dsh-remote-web-ui/src/index.ts",
-      "line": 62,
+      "line": 66,
       "operation": "connection"
     },
     {
@@ -6712,7 +6952,7 @@
     {
       "category": "host-service",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 110,
+      "line": 113,
       "operation": "remote"
     },
     {
@@ -7012,7 +7252,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-background-residency.mjs",
-      "line": 94,
+      "line": 102,
       "operation": "DSH_HOME"
     },
     {
@@ -7125,6 +7365,12 @@
     },
     {
       "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-dsh-host-catalog.mjs",
+      "line": 26,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-gemini-remote-settings.mjs",
       "line": 77,
       "operation": "DSH_HOME"
@@ -7203,6 +7449,12 @@
     },
     {
       "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-mouse-history.mjs",
+      "line": 20,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-native-plugin-pages.mjs",
       "line": 32,
       "operation": "DSH_HOME"
@@ -7216,13 +7468,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs",
-      "line": 296,
+      "line": 297,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs",
-      "line": 407,
+      "line": 441,
       "operation": "DSH_HOME"
     },
     {
@@ -7324,7 +7576,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-packaged-ssh.mjs",
-      "line": 51,
+      "line": 54,
       "operation": "DSH_HOME"
     },
     {
@@ -7373,6 +7625,24 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-preset-export.mjs",
       "line": 34,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-privacy-subprocess.mjs",
+      "line": 38,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-privacy-surface.mjs",
+      "line": 87,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-privacy-traffic.mjs",
+      "line": 57,
       "operation": "DSH_HOME"
     },
     {
@@ -7858,103 +8128,91 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 116,
+      "line": 117,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 118,
+      "line": 119,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 120,
+      "line": 121,
       "operation": "resolveRuntimePackages"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 224,
-      "operation": "runtimeHome"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
       "line": 225,
-      "operation": "DSH_HOME"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 749,
       "operation": "runtimeHome"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 777,
+      "line": 226,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1359,
+      "line": 750,
+      "operation": "runtimeHome"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 778,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 1365,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1388,
+      "line": 1394,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1421,
+      "line": 1427,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1423,
+      "line": 1429,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1426,
+      "line": 1432,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1469,
+      "line": 1475,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1525,
+      "line": 1532,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1613,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1648,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1649,
+      "line": 1620,
       "operation": "profileDir"
     },
     {
@@ -7966,19 +8224,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1703,
+      "line": 1656,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1708,
+      "line": 1662,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1922,
+      "line": 1710,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 1715,
       "operation": "profileDir"
     },
     {
@@ -7990,37 +8254,43 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1933,
+      "line": 1938,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2715,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2769,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2801,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2865,
+      "line": 1941,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2871,
+      "line": 2723,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 2777,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 2809,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 2873,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 2879,
       "operation": "profileDir"
     },
     {
@@ -9052,67 +9322,43 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 749,
+      "line": 754,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 767,
+      "line": 772,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 791,
+      "line": 796,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 792,
+      "line": 797,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 792,
+      "line": 797,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 793,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 795,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 799,
+      "line": 798,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
       "line": 800,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 800,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 801,
       "operation": "profileDir"
     },
     {
@@ -9124,133 +9370,157 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1141,
+      "line": 805,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1172,
+      "line": 805,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1377,
+      "line": 806,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1383,
+      "line": 809,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1445,
+      "line": 1146,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1447,
+      "line": 1177,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1472,
+      "line": 1382,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1388,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1450,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1452,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1477,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1497,
+      "line": 1502,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1498,
+      "line": 1503,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1499,
+      "line": 1504,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1500,
+      "line": 1505,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1509,
+      "line": 1514,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1511,
+      "line": 1516,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1533,
+      "line": 1538,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1534,
+      "line": 1539,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1551,
+      "line": 1556,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1594,
+      "line": 1599,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1612,
+      "line": 1617,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1625,
+      "line": 1630,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1640,
+      "line": 1645,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1692,
+      "line": 1697,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1766,
+      "line": 1771,
       "operation": "resolveDshCliPath"
     },
     {
@@ -9430,13 +9700,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-controller.mjs",
-      "line": 704,
+      "line": 705,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-controller.mjs",
-      "line": 705,
+      "line": 706,
       "operation": "DSH_PROFILE"
     },
     {
@@ -9532,25 +9802,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-launcher.mjs",
-      "line": 214,
+      "line": 211,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-launcher.mjs",
-      "line": 215,
+      "line": 212,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-launcher.mjs",
-      "line": 226,
+      "line": 228,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-launcher.mjs",
-      "line": 232,
+      "line": 235,
       "operation": "profileDir"
     },
     {
@@ -12982,109 +13252,103 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 240,
+      "line": 241,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 247,
+      "line": 248,
       "operation": "resolveRuntimePackages"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 417,
-      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 418,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 422,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 434,
       "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 419,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 423,
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 435,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 438,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 440,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 554,
+      "line": 436,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 558,
+      "line": 439,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 567,
+      "line": 441,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 555,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 559,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 568,
-      "operation": "ensureDesktopProfile"
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 569,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 570,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 574,
+      "line": 575,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 576,
+      "line": 577,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 617,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 619,
+      "line": 618,
       "operation": "profileDir"
     },
     {
@@ -13096,7 +13360,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 627,
+      "line": 621,
       "operation": "profileDir"
     },
     {
@@ -13120,7 +13384,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 635,
+      "line": 631,
       "operation": "profileDir"
     },
     {
@@ -13138,128 +13402,128 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 687,
+      "line": 638,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 688,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 689,
+      "line": 690,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 689,
+      "line": 690,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 693,
+      "line": 694,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 703,
+      "line": 704,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 763,
+      "line": 764,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 769,
+      "line": 770,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 773,
+      "line": 774,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 776,
+      "line": 777,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 785,
+      "line": 786,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 791,
+      "line": 792,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 793,
+      "line": 794,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 798,
+      "line": 799,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 802,
+      "line": 803,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 805,
+      "line": 806,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 815,
+      "line": 816,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 818,
+      "line": 819,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 822,
+      "line": 823,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 840,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 861,
+      "line": 841,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 862,
-      "operation": "profileDir"
+      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
@@ -13271,7 +13535,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 864,
-      "operation": "ensureDesktopProfile"
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
@@ -13283,109 +13547,109 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 866,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 866,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 870,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 872,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 876,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 893,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 897,
+      "line": 867,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 900,
+      "line": 867,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 871,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 873,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 877,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 894,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 906,
+      "line": 898,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 916,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 920,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 928,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 935,
+      "line": 901,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 942,
+      "line": 907,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 952,
+      "line": 917,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 954,
+      "line": 921,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 963,
+      "line": 929,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 936,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 975,
+      "line": 943,
       "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 953,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 955,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 964,
+      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
@@ -13396,19 +13660,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 985,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 991,
+      "line": 977,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1002,
+      "line": 986,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 992,
       "operation": "profileDir"
     },
     {
@@ -13420,25 +13684,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1008,
+      "line": 1004,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1016,
+      "line": 1009,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1017,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1022,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1032,
+      "line": 1023,
       "operation": "profileDir"
     },
     {
@@ -13450,19 +13714,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1042,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1054,
+      "line": 1034,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1086,
+      "line": 1043,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1055,
       "operation": "profileDir"
     },
     {
@@ -13474,67 +13738,67 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1091,
+      "line": 1088,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1094,
-      "operation": "ensureDesktopProfile"
+      "line": 1092,
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 1095,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1097,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1111,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1121,
+      "line": 1096,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1098,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1112,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1122,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1127,
+      "line": 1128,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1127,
+      "line": 1128,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1140,
+      "line": 1141,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1153,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1169,
+      "line": 1154,
       "operation": "profileDir"
     },
     {
@@ -13546,31 +13810,31 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1174,
+      "line": 1171,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1175,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1176,
+      "line": 1177,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1178,
+      "line": 1179,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1193,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1195,
+      "line": 1194,
       "operation": "profileDir"
     },
     {
@@ -13583,156 +13847,156 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 1197,
-      "operation": "ensureDesktopProfile"
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1199,
-      "operation": "profileDir"
+      "line": 1198,
+      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 1200,
-      "operation": "ensureDesktopProfile"
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1210,
-      "operation": "resolveRuntimePackages"
+      "line": 1201,
+      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 1211,
+      "operation": "resolveRuntimePackages"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1212,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1214,
+      "line": 1215,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1214,
+      "line": 1215,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1216,
+      "line": 1217,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1243,
+      "line": 1244,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1245,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1254,
+      "line": 1246,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 1255,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1255,
-      "operation": "resolveRuntimePackages"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1258,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1263,
-      "operation": "resolveDshCliPath"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1263,
-      "operation": "resolveDshCliPath"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1266,
-      "operation": "DSH_HOME"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1273,
+      "line": 1256,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1273,
+      "line": 1256,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1283,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1283,
-      "operation": "resolveRuntimePackages"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1290,
-      "operation": "resolveDshCliPath"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1290,
-      "operation": "resolveDshCliPath"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1293,
-      "operation": "DSH_HOME"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1305,
+      "line": 1259,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1307,
+      "line": 1264,
+      "operation": "resolveDshCliPath"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1264,
+      "operation": "resolveDshCliPath"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1267,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1274,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1274,
+      "operation": "resolveRuntimePackages"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1284,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1284,
+      "operation": "resolveRuntimePackages"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1291,
+      "operation": "resolveDshCliPath"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1291,
+      "operation": "resolveDshCliPath"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1294,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1306,
       "operation": "profileDir"
     },
     {
@@ -13744,74 +14008,74 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1310,
+      "line": 1309,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1311,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1314,
+      "line": 1315,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1316,
+      "line": 1317,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1319,
+      "line": 1320,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1332,
+      "line": 1333,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1334,
+      "line": 1335,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1345,
+      "line": 1346,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1348,
+      "line": 1349,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1352,
+      "line": 1353,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1355,
+      "line": 1356,
       "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1357,
-      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 1358,
-      "operation": "profileDir"
+      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
@@ -13828,73 +14092,79 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1372,
+      "line": 1361,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile.test.mjs",
+      "line": 1373,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1380,
+      "line": 1381,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1450,
+      "line": 1452,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1525,
+      "line": 1527,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1543,
+      "line": 1545,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1556,
+      "line": 1558,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1563,
+      "line": 1565,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1597,
+      "line": 1602,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1598,
+      "line": 1603,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1599,
+      "line": 1604,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1605,
+      "line": 1610,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
-      "line": 1613,
+      "line": 1618,
       "operation": "profileDir"
     },
     {
@@ -14332,7 +14602,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 590,
+      "line": 593,
       "operation": "DSH_PROFILE"
     },
     {
@@ -14590,25 +14860,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-legacy-settings.test.mjs",
-      "line": 509,
+      "line": 542,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-legacy-settings.test.mjs",
-      "line": 510,
+      "line": 543,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-legacy-settings.test.mjs",
-      "line": 511,
+      "line": 544,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-legacy-settings.test.mjs",
-      "line": 524,
+      "line": 557,
       "operation": "profileDir"
     },
     {
@@ -15207,6 +15477,18 @@
     },
     {
       "category": "profile-home",
+      "path": "packages/dsh-agent-inbox/src/workbench/local-host.ts",
+      "line": 8,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "packages/dsh-agent-inbox/src/workbench/local-host.ts",
+      "line": 8,
+      "operation": "DSH_PROFILE"
+    },
+    {
+      "category": "profile-home",
       "path": "packages/dsh-data-location/src/client/Panel.tsx",
       "line": 22,
       "operation": "DSH_HOME"
@@ -15525,14 +15807,26 @@
     },
     {
       "category": "profile-home",
+      "path": "packages/dsh-privacy-shield/src/sensitive-reads.ts",
+      "line": 27,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "packages/dsh-remote-web-ui/src/hosts/registry.ts",
+      "line": 49,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
       "path": "packages/dsh-remote-web-ui/src/index.ts",
-      "line": 371,
+      "line": 380,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-remote-web-ui/src/index.ts",
-      "line": 371,
+      "line": 380,
       "operation": "profileDir"
     },
     {
@@ -15564,6 +15858,18 @@
       "path": "packages/dsh-remote-web-ui/src/update.ts",
       "line": 416,
       "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "packages/dsh-remote-web-ui/src/workbench/local-host.ts",
+      "line": 8,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "packages/dsh-remote-web-ui/src/workbench/local-host.ts",
+      "line": 8,
+      "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
@@ -15724,25 +16030,25 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
-      "line": 78,
+      "line": 80,
       "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
-      "line": 85,
+      "line": 87,
       "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
-      "line": 108,
+      "line": 110,
       "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
-      "line": 109,
+      "line": 111,
       "operation": "DSH_HOME"
     },
     {
@@ -16202,6 +16508,18 @@
       "operation": "DSH_HOME"
     },
     {
+      "category": "profile-home",
+      "path": "shared/workbench/local-host.ts",
+      "line": 7,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "shared/workbench/local-host.ts",
+      "line": 7,
+      "operation": "DSH_PROFILE"
+    },
+    {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/scripts/verify-history-host-performance.mjs",
       "line": 117,
@@ -16228,61 +16546,61 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 732,
+      "line": 733,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 737,
+      "line": 738,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1334,
+      "line": 1340,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1924,
+      "line": 1932,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2364,
+      "line": 2372,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2699,
+      "line": 2707,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2701,
+      "line": 2709,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2716,
+      "line": 2724,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 3224,
+      "line": 3232,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 3230,
+      "line": 3238,
       "operation": "start"
     },
     {
@@ -16594,229 +16912,229 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 501,
+      "line": 504,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 512,
+      "line": 515,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 522,
+      "line": 525,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 584,
+      "line": 587,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 607,
+      "line": 610,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 629,
+      "line": 632,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 670,
+      "line": 673,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 712,
+      "line": 715,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 718,
+      "line": 721,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 720,
+      "line": 723,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 728,
+      "line": 731,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 745,
+      "line": 748,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 784,
+      "line": 787,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 832,
+      "line": 835,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 865,
+      "line": 868,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 873,
+      "line": 876,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 894,
+      "line": 897,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 904,
+      "line": 907,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 923,
+      "line": 926,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 945,
+      "line": 948,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 971,
+      "line": 974,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 975,
+      "line": 978,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 976,
+      "line": 979,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 988,
+      "line": 991,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1018,
+      "line": 1021,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1023,
+      "line": 1026,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1024,
+      "line": 1027,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1066,
+      "line": 1069,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1072,
+      "line": 1075,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1073,
+      "line": 1076,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1074,
+      "line": 1077,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1090,
+      "line": 1093,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1120,
+      "line": 1123,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1158,
+      "line": 1161,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1256,
+      "line": 1259,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1261,
+      "line": 1264,
       "operation": "stop"
-    },
-    {
-      "category": "runtime-lifecycle",
-      "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
-      "line": 1387,
-      "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
       "line": 1390,
+      "operation": "start"
+    },
+    {
+      "category": "runtime-lifecycle",
+      "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
+      "line": 1393,
       "operation": "stop"
     },
     {
@@ -17140,7 +17458,13 @@
     {
       "category": "session",
       "path": "packages/dsh-agent-inbox/src/index.ts",
-      "line": 32,
+      "line": 89,
+      "operation": "list"
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-agent-inbox/src/index.ts",
+      "line": 92,
       "operation": "list"
     },
     {
@@ -17307,20 +17631,26 @@
     },
     {
       "category": "session",
-      "path": "packages/dsh-remote-web-ui/src/mobile-api-secure.ts",
-      "line": 351,
+      "path": "packages/dsh-privacy-shield/tests/sdk-privacy.spec.ts",
+      "line": 33,
       "operation": "create"
     },
     {
       "category": "session",
       "path": "packages/dsh-remote-web-ui/src/mobile-api-secure.ts",
-      "line": 385,
+      "line": 412,
+      "operation": "create"
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-remote-web-ui/src/mobile-api-secure.ts",
+      "line": 446,
       "operation": "list"
     },
     {
       "category": "session",
       "path": "packages/dsh-remote-web-ui/src/mobile-api-secure.ts",
-      "line": 445,
+      "line": 520,
       "operation": "prompt"
     },
     {
@@ -17404,13 +17734,19 @@
     {
       "category": "slot",
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
-      "line": 442,
+      "line": 468,
+      "operation": "conversation.session.header.actions"
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
+      "line": 473,
       "operation": "sidebar.footer.action"
     },
     {
       "category": "slot",
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
-      "line": 449,
+      "line": 480,
       "operation": "web-ui.plugin.item"
     },
     {
@@ -17440,43 +17776,55 @@
     {
       "category": "slot",
       "path": "packages/dsh-chat-artifacts/src/client/index.ts",
-      "line": 38,
+      "line": 49,
+      "operation": "conversation.chat.assistant-actions"
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-chat-artifacts/src/client/index.ts",
+      "line": 52,
+      "operation": "shell.overlay"
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-chat-artifacts/src/client/index.ts",
+      "line": 57,
       "operation": "conversation.chat.node"
     },
     {
       "category": "slot",
       "path": "packages/dsh-chat-artifacts/src/client/index.ts",
-      "line": 41,
+      "line": 60,
       "operation": "tool.call.toolview"
     },
     {
       "category": "slot",
       "path": "packages/dsh-chat-artifacts/src/client/index.ts",
-      "line": 46,
+      "line": 65,
       "operation": "conversation.chat.turnTail"
     },
     {
       "category": "slot",
       "path": "packages/dsh-chat-artifacts/src/client/index.ts",
-      "line": 49,
+      "line": 70,
       "operation": "conversation.chat.markdown.fence"
     },
     {
       "category": "slot",
       "path": "packages/dsh-checkpoints/src/client/index.ts",
-      "line": 35,
+      "line": 46,
       "operation": "conversation.chat.turnTail"
     },
     {
       "category": "slot",
       "path": "packages/dsh-checkpoints/src/client/index.ts",
-      "line": 38,
+      "line": 49,
       "operation": "conversation.session.panel.section"
     },
     {
       "category": "slot",
       "path": "packages/dsh-checkpoints/src/client/index.ts",
-      "line": 45,
+      "line": 56,
       "operation": "conversation.session.panel.section.actions"
     },
     {
@@ -17637,6 +17985,24 @@
     },
     {
       "category": "slot",
+      "path": "packages/dsh-privacy-shield/src/client/index.ts",
+      "line": 43,
+      "operation": "settings.section"
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-privacy-shield/src/client/index.ts",
+      "line": 46,
+      "operation": "conversation.composer.dock"
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-privacy-shield/src/client/index.ts",
+      "line": 50,
+      "operation": "conversation.hero.options"
+    },
+    {
+      "category": "slot",
       "path": "packages/dsh-release-plugin-adapter/src/client/adapter.tsx",
       "line": 83,
       "operation": "settings.section"
@@ -17650,19 +18016,25 @@
     {
       "category": "slot",
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
-      "line": 124,
+      "line": 121,
+      "operation": "conversation.session.header.actions"
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-remote-web-ui/src/client/index.ts",
+      "line": 142,
       "operation": "sidebar.remote"
     },
     {
       "category": "slot",
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
-      "line": 150,
+      "line": 168,
       "operation": "sidebar.footer.action"
     },
     {
       "category": "slot",
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
-      "line": 176,
+      "line": 194,
       "operation": "web-ui.plugin.item"
     },
     {
@@ -17691,32 +18063,38 @@
     },
     {
       "category": "slot",
+      "path": "packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx",
+      "line": 75,
+      "operation": "conversation.input.right"
+    },
+    {
+      "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx",
-      "line": 270,
+      "line": 271,
       "operation": "settings.section"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx",
-      "line": 275,
+      "line": 276,
       "operation": "settings.section"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx",
-      "line": 282,
+      "line": 283,
       "operation": "settings.section"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx",
-      "line": 290,
+      "line": 291,
       "operation": "settings.section.icon"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx",
-      "line": 293,
+      "line": 294,
       "operation": "settings.section.icon"
     },
     {
@@ -17728,61 +18106,61 @@
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 241,
+      "line": 251,
       "operation": "web-ui.plugin.item"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 246,
+      "line": 256,
       "operation": "settings.section"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 254,
+      "line": 264,
       "operation": "settings.section"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 263,
+      "line": 273,
       "operation": "plugins.row.config"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 266,
+      "line": 276,
       "operation": "web-ui.plugin.item"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 276,
+      "line": 286,
       "operation": "settings.models.footer"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 291,
+      "line": 301,
       "operation": "settings.models.footer"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 297,
+      "line": 307,
       "operation": "sidebar.footer.action"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
-      "line": 312,
+      "line": 322,
       "operation": "root"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
-      "line": 100,
+      "line": 104,
       "operation": "conversation.input.left"
     },
     {
@@ -17884,7 +18262,7 @@
     {
       "category": "workspace",
       "path": "packages/dsh-remote-web-ui/src/mobile-api-secure.ts",
-      "line": 321,
+      "line": 382,
       "operation": "list"
     },
     {

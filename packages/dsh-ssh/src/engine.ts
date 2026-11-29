@@ -6,10 +6,11 @@
  * class composes them behind one new SshEngine instance per plugin apply.
  */
 
-import type { ClusterResult, ExecResult, SshHostSummary, TestResult, TransferProgress, TunnelInfo } from './protocol.ts'
+import type { ClusterResult, ConfirmedHostKey, ExecResult, SshHostSummary, TestResult, TransferProgress, TunnelInfo } from './protocol.ts'
 import type { HostStore } from './store.ts'
 import {
   DEFAULTS,
+  connectChain,
   execCommand,
   disposeRecord,
   sweepPool,
@@ -20,6 +21,7 @@ import { openShell, type ShellSession } from './engine/pty.ts'
 import { download, ls, upload } from './engine/sftp.ts'
 import { listTunnels, startTunnel, stopAllTunnels, stopTunnel, type TunnelRecord } from './engine/tunnel.ts'
 import { cluster } from './engine/cluster.ts'
+import { HostIdentityError } from './engine/known-hosts.ts'
 
 export type { EngineOptions } from './engine/connection-pool.ts'
 export type { ShellSession } from './engine/pty.ts'
@@ -138,15 +140,23 @@ export class SshEngine {
   // ------------------------------------------------------------- misc
 
   /** Probe connectivity: connect, run `true`, close. */
-  async test(alias: string): Promise<TestResult> {
+  async test(alias: string, confirmation?: ConfirmedHostKey): Promise<TestResult> {
     const started = Date.now()
     try {
+      if (confirmation) {
+        const entry = this.store.find(alias)
+        if (!entry) throw new Error(`Unknown SSH alias '${alias}'`)
+        const { client, hops } = await connectChain(this, entry, confirmation)
+        client.end()
+        for (const hop of hops) hop.end()
+      }
       const result = await this.exec(alias, 'true', 10_000)
       return result.success
         ? { ok: true, latencyMs: result.durationMs }
         : { ok: false, latencyMs: result.durationMs, error: 'remote exit code ' + result.exitCode }
     } catch (error) {
-      return { ok: false, latencyMs: Date.now() - started, error: error instanceof Error ? error.message : String(error) }
+      return { ok: false, latencyMs: Date.now() - started, error: error instanceof Error ? error.message : String(error),
+        ...(error instanceof HostIdentityError ? { hostKey: { reason: error.reason, endpoint: error.endpoint, fingerprint: error.fingerprint } } : {}) }
     }
   }
 

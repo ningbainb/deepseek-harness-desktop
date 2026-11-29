@@ -74,6 +74,20 @@ export async function verifyPetComposerClearance({ app, page, sessionId }) {
       layouts.push({ width, height, dark, position: await petPosition() })
       await page.screenshot({ path: join(output, `${width}x${height}-${dark ? 'dark' : 'light'}.png`) })
     }
+    await pet.focus()
+    await page.keyboard.press('Enter')
+    const assistant = page.getByRole('dialog', { name: /鲸鱼助手|Whale assistant/u })
+    await assistant.getByRole('button', { name: /任务与审批|Tasks and approvals/u }).waitFor()
+    const geometry = await assistant.evaluate(sheet => {
+      const box = sheet.getBoundingClientRect()
+      return { visible: box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight,
+        noOverflow: sheet.scrollWidth <= sheet.clientWidth }
+    })
+    assert.deepEqual(geometry, { visible: true, noOverflow: true })
+    await assistant.screenshot({ path: join(output, 'companion.png'), animations: 'disabled' })
+    await page.keyboard.press('Escape')
+    await assistant.waitFor({ state: 'hidden' })
+    assert.ok(await pet.evaluate(sprite => sprite === document.activeElement), 'Escape returns keyboard focus to the pet')
     const start = await petPosition()
     report.drag = { start, delta: { x: -120, y: 60 } }
     await page.mouse.move(start.x, start.y)
@@ -141,6 +155,12 @@ export async function verifyPetComposerClearance({ app, page, sessionId }) {
     report.obstructedDrag = { start: secondStart, requested: obstructed, actual: safeProjection, saved: savedObstructed }
     await pet.click()
     assert.equal(writes.length, 2, 'Clicking the pet must not persist an automatic avoidance position')
+    await assistant.waitFor({ state: 'visible' })
+    await assistant.getByRole('button', { name: /任务与审批|Tasks and approvals/u }).waitFor({ state: 'visible' })
+    await page.screenshot({ path: join(output, 'workbench-pet-assistant.png') })
+    await assistant.getByRole('button', { name: /^(关闭|Close)$/u }).click()
+    await assistant.waitFor({ state: 'hidden' })
+    await page.mouse.move(40, 40)
     await page.screenshot({ path: join(output, 'manual-drag-and-interaction.png') })
     console.log('verified native pet/composer clearance, preserved preferences and drag from displayed position', JSON.stringify({ output, layouts, writes }))
   } catch (error) {

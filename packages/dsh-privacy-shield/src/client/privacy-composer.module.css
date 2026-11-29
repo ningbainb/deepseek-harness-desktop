@@ -1,0 +1,15 @@
+.dialog, .notice {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-module-platform, Canvas);
+  border: 1px solid var(--dsw-alias-border-l2, currentColor);
+  border-radius: 10px;
+  padding: 1rem;
+  max-width: min(34rem, 85vw);
+  max-height: 70vh;
+  overflow: auto;
+}
+.dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.dialog button, .notice button { color: inherit; background: transparent; border: 1px solid currentColor; border-radius: 6px; padding: .35rem .6rem; margin: .3rem; cursor: pointer; }
+.dialog button:focus-visible, .notice button:focus-visible { outline: 2px solid var(--dsw-alias-label-primary, currentColor); outline-offset: 2px; }
+.notice { position: fixed; z-index: 10000; inset-inline-end: 1rem; inset-block-start: 4rem; max-height: 40vh; }
+.notice pre { white-space: pre-wrap; overflow-wrap: anywhere; }

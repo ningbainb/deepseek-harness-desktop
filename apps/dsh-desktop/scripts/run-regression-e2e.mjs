@@ -88,6 +88,18 @@ const CORE_SUITES = [
     args: [],
   },
   ...(SOURCE_ONLY && process.platform === 'win32' ? [{
+    name: 'Privacy Shield: Kernel Telemetry and Hardware Probes',
+    script: 'scripts/verify-privacy-traffic.mjs',
+    args: [],
+  }, {
+    name: 'Privacy Shield: Managed MCP Proxy and Recovery',
+    script: 'scripts/verify-privacy-subprocess.mjs',
+    args: [],
+  }, {
+    name: 'Privacy Shield: Native Settings, Session Log and DLP',
+    script: 'scripts/verify-privacy-surface.mjs',
+    args: [],
+  }, {
     name: 'Release Plugins: Native Settings, Prompt Session Isolation and Visible Browser',
     script: 'scripts/verify-release-plugins.mjs',
     args: [],
@@ -190,6 +202,29 @@ const CORE_SUITES = [
     script: 'scripts/verify-window-chrome.mjs',
     args: [],
   },
+  {
+    name: 'Mouse History Within the Runtime',
+    script: 'scripts/verify-mouse-history.mjs',
+    args: [],
+  },
+  {
+    name: 'Local DSH Host and Offline Registrations',
+    script: 'scripts/verify-dsh-host-catalog.mjs',
+    args: [],
+  },
+  ...(SOURCE_ONLY && process.platform === 'win32' ? [{
+    name: 'Source SSH Host Trust, Terminal and Relaunch',
+    script: 'scripts/verify-packaged-ssh.mjs',
+    args: ['--source'],
+  }, {
+    name: 'Source Composer Scheduling, Companion Panel and Agent Work',
+    script: 'scripts/verify-packaged-agent-work.mjs',
+    args: ['--source'],
+  }, {
+    name: 'Source Paired Mobile Workbench over the LAN Gateway',
+    script: 'scripts/verify-packaged-local-lan-gateway.mjs',
+    args: ['--source'],
+  }] : []),
   {
     name: 'Settings Window Multi-tab & Resizing',
     script: 'scripts/verify-settings-window.mjs',

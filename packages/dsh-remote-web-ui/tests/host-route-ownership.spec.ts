@@ -1,5 +1,6 @@
 /** Actual Cordis + Desktop pipe + installed aggregate updater; no TCP listener or update operations. */
 import { createRequire } from 'node:module'
+import { createServer } from 'node:http'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { Context as HostContext, Fiber, Plugin } from '@deepseek-ai/cordis'
 import { Peer } from '@deepseek-ai/dsh-client-connection'
@@ -49,9 +50,31 @@ async function expectRemoteAvailable(web: Pipe): Promise<void> {
   expect(page.status).toBe(200)
   expect(await page.text()).toContain('<!doctype html>')
   expect((await web.fetch(new Request('http://127.0.0.1/api/pair/status'))).status).toBe(200)
+  const catalog = await web.fetch(new Request('http://127.0.0.1/api/remote/dsh-hosts'))
+  expect(catalog.status).toBe(200)
+  expect(await catalog.json()).toMatchObject({ hosts: [expect.objectContaining({ kind: 'local', trust: 'local-process' })] })
 }
 
 describe('remote host update-route ownership', () => {
+  it('refuses foreign browser requests and LAN Host headers on the catalog HTTP route', async () => {
+    const { ctx, web } = await fixture()
+    const server = createServer((request, response) => {
+      void web.exact.get('/api/remote/dsh-hosts')!.handler(request, response, new URL('http://127.0.0.1/api/remote/dsh-hosts'))
+    })
+    try {
+      await ctx.plugin(remote)
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('expected loopback HTTP listener')
+      const url = `http://127.0.0.1:${address.port}/api/remote/dsh-hosts`
+      expect((await fetch(url)).status).toBe(200)
+      expect((await fetch(url, { headers: { origin: 'https://elsewhere.example', cookie: 'dsh_pair=paired-device' } })).status).toBe(403)
+      expect((await fetch(url, { headers: { 'sec-fetch-site': 'cross-site' } })).status).toBe(403)
+    } finally {
+      await new Promise<void>(resolve => server.close(() => resolve()))
+      await ctx.fiber.dispose()
+    }
+  })
   it('retains standalone update routes by default and removes every route on unload', async () => {
     const { ctx, web } = await fixture()
     try {

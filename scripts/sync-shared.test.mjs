@@ -30,7 +30,22 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 49)
+  assert.equal(entries.length, 65)
+  for (const [file, directory, consumers] of [
+    ['aside-messages.ts', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
+    ['SessionAside.tsx', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
+    ['local-host.ts', 'workbench', ['dsh-agent-inbox', 'dsh-remote-web-ui']],
+    ['types.ts', 'workbench', ['dsh-agent-inbox', 'dsh-task-board', 'dsh-remote-web-ui', 'dsh-pet']],
+    ['use-activity.ts', 'workbench', ['dsh-agent-inbox', 'dsh-remote-web-ui', 'dsh-pet']],
+  ]) {
+    assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/workbench/' + file).map(entry => entry.target),
+      consumers.map(pkg => join(REPO_ROOT, 'packages', pkg, 'src', directory, file)))
+  }
+  assert.deepEqual(entries.filter(entry => entry.file === 'plugin-presentation.ts').map(entry => entry.target), [
+    join(REPO_ROOT, 'packages/dsh-web-ui-settings/src/client/plugin-presentation.ts'),
+    join(REPO_ROOT, 'packages/dsh-chat-artifacts/src/client/plugin-presentation.ts'),
+    join(REPO_ROOT, 'packages/dsh-remote-web-ui/src/mobile/plugin-presentation.ts'),
+  ])
   assert.deepEqual(entries.filter(entry => entry.file === 'loopback-request.ts').map(entry => entry.target), [
     ...['dsh-aionui-panel', 'dsh-git-graph', 'dsh-task-board', 'dsh-local-search']
       .map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/host/loopback-request.ts')),

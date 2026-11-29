@@ -25,6 +25,11 @@ export declare const zh: {
     statsActivated: string;
     statsCacheRefs: string;
     statsSpillSuffix: string;
+    cacheHitRate: string;
+    cacheHits: string;
+    cacheMisses: string;
+    cacheExpired: string;
+    cacheEvicted: string;
     statsAstCalls: string;
     statsDenoiseTokens: string;
     statsTotalSavedSubDenoise: string;

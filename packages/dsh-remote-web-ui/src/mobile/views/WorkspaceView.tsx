@@ -9,11 +9,13 @@ import { useEffect, useState } from 'react'
 import type { WorkspaceView as WorkspaceRow } from '../../mobile-contract.ts'
 import { listWorkspaces } from '../api.ts'
 import { errorText } from './presentation.ts'
+import { activityCopy } from './ActivityView.tsx'
 import { ThemeToggle } from '../theme-toggle.tsx'
 
 /** Props for the workspace roster. */
 export interface WorkspaceViewProps {
   /** Workspace carried by the pairing link; opened after the roster loads. */
+  openActivity?: () => void
   initialWorkspaceId?: string
   /** Open one workspace's session list. */
   onPick(workspace: WorkspaceRow): void
@@ -24,7 +26,7 @@ export interface WorkspaceViewProps {
  * @param props - the pick action.
  * @returns the roster.
  */
-export function WorkspaceView({ initialWorkspaceId, onPick }: WorkspaceViewProps) {
+export function WorkspaceView({ initialWorkspaceId, onPick, openActivity }: WorkspaceViewProps) {
   const [items, setItems] = useState<WorkspaceRow[] | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
 
@@ -90,6 +92,7 @@ export function WorkspaceView({ initialWorkspaceId, onPick }: WorkspaceViewProps
         </header>
         <div className="mobile-empty">
           <p className="mobile-muted">暂无工作区</p>
+          <button className="mobile-button" type="button" onClick={openActivity}>{activityCopy().title}</button>
         </div>
       </div>
     )
@@ -101,6 +104,7 @@ export function WorkspaceView({ initialWorkspaceId, onPick }: WorkspaceViewProps
         <h1 className="mobile-title">工作区</h1>
         <ThemeToggle />
       </header>
+      <button className="mobile-button" type="button" onClick={openActivity}>{activityCopy().title}</button>
       <ul className="mobile-list">
         {items.map(workspace => (
           <li key={workspace.workspaceId}>

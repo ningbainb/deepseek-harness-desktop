@@ -348,6 +348,21 @@ describe('ChatView model sheet', () => {
 })
 
 describe('ChatView composer', () => {
+  it.each([['/side', ''], ['/btw private question', 'private question']])('keeps %s out of the main phone prompt', async (line, expected) => {
+    HTMLDialogElement.prototype.showModal = function () { this.open = true }
+    HTMLDialogElement.prototype.close = function () { this.open = false }
+    loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
+    render(<ChatView session={session} onBack={() => {}} />)
+    await screen.findByText('已完成修改')
+    const main = screen.getByRole('textbox') as HTMLTextAreaElement
+    fireEvent.change(main, { target: { value: line } })
+    fireEvent.click(screen.getByRole('button', { name: /^发送$/ }))
+    const aside = await screen.findByRole('dialog')
+    expect(aside.querySelector('textarea')?.value).toBe(expected)
+    expect(main.value).toBe('')
+    expect(promptMock).not.toHaveBeenCalled()
+    expect(sendCommandMock).not.toHaveBeenCalled()
+  })
   const inputBox = (): HTMLTextAreaElement => screen.getByRole('textbox') as HTMLTextAreaElement
 
   /** Dispatch one keydown through the React tree and return the real event. */

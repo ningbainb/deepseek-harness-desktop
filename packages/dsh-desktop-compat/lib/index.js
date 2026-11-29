@@ -4233,10 +4233,10 @@ var AcpClient = class {
 		if (this.child) return this.child;
 		const child = (this.options.launch ?? spawn)(this.options.command, this.options.args, {
 			cwd: this.options.cwd,
-			env: this.options.env ? {
+			env: this.options.prepareEnvironment ? this.options.prepareEnvironment(this.options.env) : {
 				...process.env,
 				...this.options.env
-			} : process.env,
+			},
 			shell: false,
 			windowsHide: true,
 			stdio: [
@@ -5051,6 +5051,9 @@ var AcpAgentManager = class {
 			}
 		} catch {}
 	}
+	childPrivacyPolicy() {
+		return this.ctx.get?.("desktopPrivacyShield");
+	}
 	principalId() {
 		const scopes = this.ctx.get?.("userScope");
 		if (!scopes) return "desktop-profile";
@@ -5215,6 +5218,7 @@ var AcpAgentManager = class {
 			args: base.args,
 			cwd: cwd || this.acpDir,
 			env: base.env,
+			prepareEnvironment: this.childPrivacyPolicy()?.childEnvironment,
 			launch: this.launch
 		});
 		try {
@@ -5302,6 +5306,7 @@ var AcpAgentManager = class {
 			args: agent.args,
 			cwd,
 			env: agent.env,
+			prepareEnvironment: this.childPrivacyPolicy()?.childEnvironment,
 			timeoutMs: agent.timeoutMs,
 			launch: this.launch,
 			handlers: {

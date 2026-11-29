@@ -28,6 +28,16 @@ While editing a native directory path, delayed composer autofocus cannot cancel 
 
 The docked native file-preview toolbar reserves space for the retained terminal/browser workbench controls, keeping both sets of actions directly accessible. Native fullscreen controls keep their own layout.
 
+## Composer
+
+In 5.6.0, **Send options** beside the composer sends the current draft through the native input controller, including its ordered attachments. **Send now** starts an idle session. During a run, **Queue for next turn** leaves the draft with the Host inbox, and **Steer current task** delivers it at the next step boundary. To stop work, use the native Stop button, review the queue, then send a fresh draft once the Host shows the intended state. **Interrupt and prioritize** is unavailable because the SDK cannot atomically cancel and admit a priority replacement.
+
+**Side conversation** opens a separate short thread for this session. **Quick read-only question** uses a fresh snapshot for each question. Both leave the main draft and history intact. The Host uses the session's supported direct inference provider with tools disabled. The local Host route is provided by the remote-web-ui plugin. The paired phone uses its own scoped route and reconciles an unconfirmed ordinary submission against recent Host history before reusing its original request ID.
+
+Type `/side` or `/btw` in an open chat, optionally followed by a question, then press Send. The question opens in the side panel for review. Press Ask there to contact the model. Questions are text-only and accept up to 2,400 characters. If the selected model cannot answer, the question stays available to edit.
+
+Plugin Options prefers registered native sections and row pages. For enabled package rows with an explicitly auto-generated Host schema, it can render non-secret boolean fields and save edits against the revision shown. Unsupported fields stay with the plugin's own interface.
+
 ## Install
 
 ### From npm (recommended)

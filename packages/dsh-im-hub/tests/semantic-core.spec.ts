@@ -74,6 +74,7 @@ describe('dsh-im-hub semantic core', () => {
       lookupBinding: (agentId) => agentId === 'agent-1'
         ? {
             conversationKey: 'feishu:chat-1',
+            reviewerId: 'u1',
             sendPrompt: async (text) => {
               prompts.push(text)
             },
@@ -91,7 +92,8 @@ describe('dsh-im-hub semantic core', () => {
           whenIdle: vi.fn(),
           session: {
             snapshotEvents: () => [
-              { type: 'tool/call', data: { callId: 'c1', arguments: '{"command":"npm test"}' } },
+              { type: 'tool/call', data: { callId: 'c1', name: 'bash', arguments: '{"command":"npm test"}' } },
+              { type: 'approval/asked', data: { id: 'audit-1', callId: 'c1', toolName: 'bash' } },
             ],
           },
         },

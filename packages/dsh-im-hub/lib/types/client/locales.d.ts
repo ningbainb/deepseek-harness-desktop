@@ -57,7 +57,7 @@ export declare const zh: {
     readonly groupMentionOnlyDesc: "避免群内日常闲聊误唤醒模型，节省调用配额";
     readonly globalSectionTitle: "全局策略与默认工作区（进阶）";
     readonly dualApprovalLabel: "启用双端工具审批同步";
-    readonly dualApprovalDesc: "工具执行需要确认时同时推送至 IM 与桌面端，任意一端先响应即放行或拒绝";
+    readonly dualApprovalDesc: "在 IM 和桌面同时审批。需要完整查看的请求始终在原会话确认。";
     readonly busyModeLabel: "对话忙碌策略";
     readonly busyQueue: "串行排队 (Queue)";
     readonly busySteer: "中止旧轮次并插队 (Steer)";
