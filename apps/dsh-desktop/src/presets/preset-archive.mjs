@@ -1,3 +1,4 @@
+import { zipCentralEntries } from '../zip-central-directory.mjs'
 import { createHash } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
 
@@ -122,54 +123,24 @@ function normalizeArchivePath(value) {
   return segments.join('/')
 }
 
-function findEndOfCentralDirectory(buffer) {
-  const minimum = Math.max(0, buffer.length - 65_557)
-  for (let offset = buffer.length - 22; offset >= minimum; offset -= 1) {
-    if (buffer.readUInt32LE(offset) === 0x06054b50) return offset
-  }
-  throw new TypeError('preset archive is missing a ZIP central directory')
-}
+const PRESET_ZIP_FORMAT = Object.freeze({
+  label: 'preset archive',
+  missingDirectory: 'preset archive is missing a ZIP central directory',
+  unsupportedZip64: 'ZIP64 preset archives are not supported',
+  unsupportedEncoding: 'encrypted or unsupported preset entries are not allowed',
+  forbiddenFlags: 0x0001,
+})
 
 /** Inspect ZIP metadata before decompression so hostile archives cannot allocate unbounded memory. */
 export function inspectPresetZip(raw, limits = PRESET_LIMITS) {
   const buffer = Buffer.from(raw)
   if (buffer.length === 0 || buffer.length > limits.archiveBytes) throw new TypeError('preset archive size is invalid')
-  const endOffset = findEndOfCentralDirectory(buffer)
-  const disk = buffer.readUInt16LE(endOffset + 4)
-  const centralDisk = buffer.readUInt16LE(endOffset + 6)
-  const entriesOnDisk = buffer.readUInt16LE(endOffset + 8)
-  const entryCount = buffer.readUInt16LE(endOffset + 10)
-  const centralSize = buffer.readUInt32LE(endOffset + 12)
-  const centralOffset = buffer.readUInt32LE(endOffset + 16)
-  if (disk !== 0 || centralDisk !== 0 || entriesOnDisk !== entryCount || entryCount === 0 || entryCount > limits.entries) {
-    throw new TypeError('preset archive uses unsupported multi-disk or entry metadata')
-  }
-  if (centralOffset + centralSize > endOffset) throw new TypeError('preset archive central directory is out of bounds')
-
-  let offset = centralOffset
   let totalBytes = 0
   const entries = []
   const names = new Set()
-  for (let index = 0; index < entryCount; index += 1) {
-    if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) {
-      throw new TypeError('preset archive central directory is malformed')
-    }
-    const madeBy = buffer.readUInt16LE(offset + 4)
-    const flags = buffer.readUInt16LE(offset + 8)
-    const compression = buffer.readUInt16LE(offset + 10)
-    const compressedSize = buffer.readUInt32LE(offset + 20)
-    const size = buffer.readUInt32LE(offset + 24)
-    const nameLength = buffer.readUInt16LE(offset + 28)
-    const extraLength = buffer.readUInt16LE(offset + 30)
-    const commentLength = buffer.readUInt16LE(offset + 32)
-    const externalAttributes = buffer.readUInt32LE(offset + 38)
-    const localOffset = buffer.readUInt32LE(offset + 42)
-    if ([compressedSize, size, localOffset].includes(0xffffffff)) throw new TypeError('ZIP64 preset archives are not supported')
-    if ((flags & 0x1) !== 0 || ![0, 8].includes(compression)) throw new TypeError('encrypted or unsupported preset entries are not allowed')
-    const nameStart = offset + 46
-    const nameEnd = nameStart + nameLength
-    if (nameEnd + extraLength + commentLength > buffer.length) throw new TypeError('preset archive entry metadata is out of bounds')
-    const name = normalizeArchivePath(buffer.subarray(nameStart, nameEnd).toString('utf8'))
+  for (const entry of zipCentralEntries(buffer, limits.entries, PRESET_ZIP_FORMAT)) {
+    const { rawName, madeBy, compressedSize, size, externalAttributes, localOffset, centralOffset } = entry
+    const name = normalizeArchivePath(rawName.toString('utf8'))
     if (names.has(name)) throw new TypeError(`preset archive contains duplicate entry ${name}`)
     names.add(name)
     const unixMode = externalAttributes >>> 16
@@ -193,9 +164,7 @@ export function inspectPresetZip(raw, limits = PRESET_LIMITS) {
     const localName = buffer.subarray(localOffset + 30, localOffset + 30 + localNameLength).toString('utf8')
     if (localName !== name) throw new TypeError(`preset archive header names disagree for ${name}`)
     entries.push(Object.freeze({ name, compressedSize, size }))
-    offset = nameEnd + extraLength + commentLength
   }
-  if (offset !== centralOffset + centralSize) throw new TypeError('preset archive central directory length is invalid')
   return Object.freeze(entries)
 }
 

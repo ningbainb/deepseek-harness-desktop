@@ -229,7 +229,10 @@ test('managed Git installs only after staged archive and post-extract version ve
   const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-install-'))
   try {
     const userDataDirectory = join(root, 'user-data')
-    const archive = portableGitZip()
+    const releaseNotes = strToU8('Contents of the managed release notes.')
+    const archive = portableGitZip({
+      'PortableGit/doc/notes.txt': [releaseNotes, { comment: '版本记录', extra: { 0xcafe: strToU8('v1') }, level: 6 }],
+    })
     const archivePath = join(root, 'portable-git.zip')
     const release = releaseFor(archive)
     const paths = managedGitPaths(userDataDirectory)
@@ -252,6 +255,7 @@ test('managed Git installs only after staged archive and post-extract version ve
     assert.notEqual(installed.previousInstallDirectory, null)
     assert.equal(await readFile(join(installed.previousInstallDirectory, 'legacy.txt'), 'utf8'), 'preserve me')
     assert.equal((await readFile(installed.executablePath)).toString('utf8'), 'not-a-real-executable')
+    assert.deepEqual(await readFile(join(paths.installDirectory, 'doc', 'notes.txt')), Buffer.from(releaseNotes))
 
     const state = await readManagedGitInstallState({ userDataDirectory, release })
     assert.equal(state.installedAt, '2026-08-21T01:02:03.000Z')

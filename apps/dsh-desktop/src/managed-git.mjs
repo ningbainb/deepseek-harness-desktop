@@ -1,3 +1,4 @@
+import { zipCentralEntries } from './zip-central-directory.mjs'
 import { spawn as nodeSpawn } from 'node:child_process'
 import { createHash as nodeCreateHash } from 'node:crypto'
 import { createReadStream as nodeCreateReadStream } from 'node:fs'
@@ -651,13 +652,13 @@ function normalizeZipPath(rawName) {
   return Object.freeze({ name: directory ? `${trimmed}/` : trimmed, key: trimmed.toLowerCase(), directory })
 }
 
-function findEndOfCentralDirectory(buffer) {
-  const minimum = Math.max(0, buffer.length - 65_557)
-  for (let offset = buffer.length - 22; offset >= minimum; offset -= 1) {
-    if (buffer.readUInt32LE(offset) === 0x06054b50) return offset
-  }
-  throw new TypeError('managed Git ZIP is missing a central directory')
-}
+const MANAGED_GIT_ZIP_FORMAT = Object.freeze({
+  label: 'managed Git ZIP',
+  missingDirectory: 'managed Git ZIP is missing a central directory',
+  unsupportedZip64: 'managed Git ZIP64 archives are not supported',
+  unsupportedEncoding: 'managed Git ZIP encrypted or unsupported entries are not allowed',
+  forbiddenFlags: ~0x0808,
+})
 
 function assertSafeZipPathGraph(path, { filePaths, directoryPaths, descendantPaths }) {
   const segments = path.key.split('/')
@@ -687,47 +688,15 @@ export function inspectManagedGitZip(raw, limits = MANAGED_GIT_ARCHIVE_LIMITS) {
   const policy = normalizeZipLimits(limits)
   const buffer = Buffer.from(raw)
   if (buffer.length === 0 || buffer.length > policy.archiveBytes) throw new TypeError('managed Git ZIP size is invalid')
-  const endOffset = findEndOfCentralDirectory(buffer)
-  const disk = buffer.readUInt16LE(endOffset + 4)
-  const centralDisk = buffer.readUInt16LE(endOffset + 6)
-  const entriesOnDisk = buffer.readUInt16LE(endOffset + 8)
-  const entryCount = buffer.readUInt16LE(endOffset + 10)
-  const centralSize = buffer.readUInt32LE(endOffset + 12)
-  const centralOffset = buffer.readUInt32LE(endOffset + 16)
-  if (disk !== 0 || centralDisk !== 0 || entriesOnDisk !== entryCount || entryCount === 0 || entryCount > policy.entries) {
-    throw new TypeError('managed Git ZIP uses unsupported multi-disk or entry metadata')
-  }
-  if (centralOffset + centralSize > endOffset || centralOffset < 0) throw new TypeError('managed Git ZIP central directory is out of bounds')
-
-  let offset = centralOffset
   let totalBytes = 0
   const entries = []
   const names = new Set()
   const filePaths = new Set()
   const directoryPaths = new Set()
   const descendantPaths = new Set()
-  for (let index = 0; index < entryCount; index += 1) {
-    if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) {
-      throw new TypeError('managed Git ZIP central directory is malformed')
-    }
-    const madeBy = buffer.readUInt16LE(offset + 4)
-    const flags = buffer.readUInt16LE(offset + 8)
-    const compression = buffer.readUInt16LE(offset + 10)
-    const compressedSize = buffer.readUInt32LE(offset + 20)
-    const size = buffer.readUInt32LE(offset + 24)
-    const nameLength = buffer.readUInt16LE(offset + 28)
-    const extraLength = buffer.readUInt16LE(offset + 30)
-    const commentLength = buffer.readUInt16LE(offset + 32)
-    const externalAttributes = buffer.readUInt32LE(offset + 38)
-    const localOffset = buffer.readUInt32LE(offset + 42)
-    if ([compressedSize, size, localOffset].includes(0xffffffff)) throw new TypeError('managed Git ZIP64 archives are not supported')
-    if ((flags & ~0x0808) !== 0 || (flags & 0x1) !== 0 || ![0, 8].includes(compression)) {
-      throw new TypeError('managed Git ZIP encrypted or unsupported entries are not allowed')
-    }
-    const nameStart = offset + 46
-    const nameEnd = nameStart + nameLength
-    if (nameEnd + extraLength + commentLength > buffer.length) throw new TypeError('managed Git ZIP entry metadata is out of bounds')
-    const path = normalizeZipPath(buffer.subarray(nameStart, nameEnd))
+  for (const entry of zipCentralEntries(buffer, policy.entries, MANAGED_GIT_ZIP_FORMAT)) {
+    const { rawName, madeBy, flags, compression, compressedSize, size, externalAttributes, localOffset, centralOffset } = entry
+    const path = normalizeZipPath(rawName)
     if (names.has(path.key)) throw new TypeError(`managed Git ZIP contains duplicate entry ${path.name}`)
     names.add(path.key)
     assertSafeZipPathGraph(path, { filePaths, directoryPaths, descendantPaths })
@@ -773,9 +742,7 @@ export function inspectManagedGitZip(raw, limits = MANAGED_GIT_ARCHIVE_LIMITS) {
     const localPath = normalizeZipPath(buffer.subarray(localNameStart, localNameStart + localNameLength))
     if (localPath.name !== path.name) throw new TypeError(`managed Git ZIP header names disagree for ${path.name}`)
     entries.push(Object.freeze({ name: path.name, compressedSize, size, directory: path.directory }))
-    offset = nameEnd + extraLength + commentLength
   }
-  if (offset !== centralOffset + centralSize) throw new TypeError('managed Git ZIP central directory length is invalid')
   return Object.freeze(entries)
 }
 

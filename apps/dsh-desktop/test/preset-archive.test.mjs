@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
@@ -8,6 +11,7 @@ import {
   createPresetBuffer,
   inspectPresetZip,
   readPresetBuffer,
+  readPresetFile,
   selectPortableSettings,
 } from '../src/presets/preset-archive.mjs'
 
@@ -65,6 +69,23 @@ test('preset v1 round-trips exact packages, allowlisted settings, skills, and tr
     executableContent: false,
     secretValues: false,
   })
+})
+
+test('a preset file with ZIP comments and variable extra fields imports the same reviewed content', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-commented-preset-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const original = createPresetBuffer(validPreset())
+  const files = unzipSync(original)
+  const encoded = Buffer.from(zipSync({
+    ...files,
+    'settings.json': [files['settings.json'], { comment: '界面', extra: { 0xcafe: strToU8('v1') }, level: 0 }],
+  }))
+  const comment = Buffer.alloc(65_535, 0x41)
+  // fflate emits per-entry comments. The ZIP end record also permits an archive comment.
+  encoded.writeUInt16LE(comment.length, encoded.length - 2)
+  const path = join(root, 'review.dshpreset')
+  await writeFile(path, Buffer.concat([encoded, comment]))
+  assert.deepEqual(await readPresetFile(path), readPresetBuffer(original))
 })
 
 test('preset v1 ignores additive optional manifest metadata but explains unsupported required majors', () => {
