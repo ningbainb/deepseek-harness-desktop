@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -102,4 +102,42 @@ test('duplicate function reports collapse only declared copies with a matching s
     { name: 'mixed', files: [source, independent] },
     { name: 'changed', files: copies },
   ])
+})
+
+test('workspace imports follow the installed link and exclude registry copies with the same name', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dsh-workspace-imports-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const settings = join(cwd, 'packages/settings')
+  const theme = join(cwd, 'packages/theme')
+  const desktop = join(cwd, 'apps/desktop')
+  const registry = join(cwd, 'node_modules', '.pnpm', 'theme@1.0.0', 'node_modules', '@example', 'theme')
+  for (const [directory, name] of [[settings, 'settings'], [theme, 'theme'], [desktop, 'desktop'], [registry, 'theme']]) {
+    mkdirSync(join(directory, 'src'), { recursive: true })
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: '@example/' + name, exports: { './src/*': './src/*' } }))
+    writeFileSync(join(directory, 'src/index.ts'), 'export const value = 1\n')
+  }
+  function linkDependency(importer, name, installedPackage) {
+    const scope = join(importer, 'node_modules', '@example')
+    mkdirSync(scope, { recursive: true })
+    symlinkSync(installedPackage, join(scope, name), 'junction')
+  }
+  linkDependency(settings, 'theme', theme)
+  linkDependency(theme, 'settings', settings)
+  linkDependency(desktop, 'theme', registry)
+  const consumer = "export { value } from '@example/theme/src/index.ts'\n"
+  writeFileSync(join(settings, 'src/index.ts'), consumer)
+  writeFileSync(join(desktop, 'src/index.ts'), consumer)
+  writeFileSync(join(cwd, '.gitignore'), 'node_modules/\n')
+  execFileSync('git', ['init', '--quiet'], { cwd })
+  const script = fileURLToPath(new URL('./architecture-map.mjs', import.meta.url))
+  const options = { cwd, input: JSON.stringify([settings, theme, desktop].map(path => ({ path }))), encoding: 'utf8' }
+  const report = JSON.parse(execFileSync(process.execPath, [script], options))
+  assert.deepEqual(report.localImports, [
+    { file: 'packages/settings/src/index.ts', target: 'packages/theme/src/index.ts', kind: 'static' },
+  ])
+  execFileSync(process.execPath, [script, '--check'], options)
+  writeFileSync(join(theme, 'src/index.ts'), "export type { value } from '@example/settings/src/index.ts'\n")
+  const cycle = spawnSync(process.execPath, [script, '--check'], options)
+  assert.equal(cycle.status, 1)
+  assert.match(cycle.stderr, /packages\/settings\/src\/index\.ts -> packages\/theme\/src\/index\.ts -> packages\/settings\/src\/index\.ts/u)
 })

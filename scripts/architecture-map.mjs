@@ -3,6 +3,7 @@ import { json } from 'node:stream/consumers'
 import { existsSync, readFileSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
+import { visitSourceImports } from './source-imports.mjs'
 import { copyEntries } from './sync-shared.mjs'
 
 // pnpm reports the active workspace, including projects with no dependencies.
@@ -25,44 +26,28 @@ const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--
   .filter(file => existsSync(file))
   .sort()
 const sourceFiles = new Set(files)
+const names = new Set(workspaces.map(({ manifest }) => manifest.name))
+const edgeKinds = { 'static-import': 'static', 'static-export': 'static', 'dynamic-import': 'dynamic', require: 'require' }
 const localImports = []
 const bodies = new Map()
 const options = { allowJs: true, moduleResolution: ts.ModuleResolutionKind.Bundler }
 const moduleCache = ts.createModuleResolutionCache(process.cwd(), ts.sys.useCaseSensitiveFileNames ? s => s : s => s.toLowerCase(), options)
 
-function namedTypes(bindings) {
-  return bindings && ts.isNamedImports(bindings) && bindings.elements.length > 0 && bindings.elements.every(item => item.isTypeOnly)
-}
-
 for (const file of files) {
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
-  function record(specifier, kind) {
-    if (!specifier || !ts.isStringLiteralLike(specifier) || !specifier.text.startsWith('.')) return
-    const result = ts.resolveModuleName(specifier.text, resolve(file), options, ts.sys, moduleCache)
+  visitSourceImports(source, (_node, specifier, kind, typeOnly) => {
+    if (!specifier.startsWith('.')) {
+      const packageName = specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/')
+      if (!names.has(packageName)) return
+    }
+    // The containing file's installed link determines whether a package reference
+    // reaches workspace source. Registry copies resolve outside the source set.
+    const result = ts.resolveModuleName(specifier, resolve(file), options, ts.sys, moduleCache)
     if (!result.resolvedModule) return
     const target = relative(process.cwd(), result.resolvedModule.resolvedFileName).split(sep).join('/')
-    if (sourceFiles.has(target)) localImports.push({ file, target, kind })
-  }
-  function visit(node) {
-    if (ts.isImportDeclaration(node)) {
-      const clause = node.importClause
-      const types = clause?.isTypeOnly || (!clause?.name && namedTypes(clause?.namedBindings))
-      record(node.moduleSpecifier, types ? 'type' : 'static')
-    } else if (ts.isExportDeclaration(node)) {
-      const names = node.exportClause
-      const types = node.isTypeOnly || (names && ts.isNamedExports(names) && names.elements.length && names.elements.every(item => item.isTypeOnly))
-      record(node.moduleSpecifier, types ? 'type' : 'static')
-    } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)) {
-      record(node.argument.literal, 'type')
-    } else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) {
-      record(node.moduleReference.expression, node.isTypeOnly ? 'type' : 'require')
-    } else if (ts.isCallExpression(node)) {
-      if (node.expression.kind === ts.SyntaxKind.ImportKeyword) record(node.arguments[0], 'dynamic')
-      if (ts.isIdentifier(node.expression) && node.expression.text === 'require') record(node.arguments[0], 'require')
-    }
-    ts.forEachChild(node, visit)
-  }
-  visit(source)
+    if (!sourceFiles.has(target)) return
+    localImports.push({ file, target, kind: typeOnly ? 'type' : edgeKinds[kind] })
+  })
   for (const statement of source.statements) {
     if (!ts.isFunctionDeclaration(statement) || !statement.name || !statement.body) continue
     const body = statement.body.getText(source).replaceAll('\r\n', '\n')
@@ -74,7 +59,6 @@ for (const file of files) {
   }
 }
 
-const names = new Set(workspaces.map(({ manifest }) => manifest.name))
 const packages = workspaces.map(({ directory, manifest }) => {
   const dependencies = []
   for (const kind of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
@@ -110,7 +94,7 @@ if (process.argv.includes('--check')) {
     finished.add(file)
   }
   for (const file of files) check(file)
-  console.log(`Checked relative static imports and plugin type dependencies across ${files.length} source files.`)
+  console.log(`Checked static imports and plugin type dependencies across ${files.length} source files, including resolved workspace links.`)
 } else {
   const root = process.cwd()
   const mirrorOwners = new Map(copyEntries(root).map(({ target, sourceRel }) => [
