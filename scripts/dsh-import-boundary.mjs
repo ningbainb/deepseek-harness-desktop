@@ -4,13 +4,16 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import ts from 'typescript'
+import { visitSourceImports } from './source-imports.mjs'
+
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 export const REPOSITORY_ROOT = resolve(SCRIPT_DIR, '..')
 export const BASELINE_PATH = resolve(SCRIPT_DIR, 'dsh-import-boundary.baseline.json')
 
-const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'])
+const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.tsx', '.jsx'])
 const IGNORED_SOURCE_PREFIXES = Object.freeze(['.cache/', '.patch-work/', '.pnpm_patches/'])
-const CONTROLLED_PREFIXES = Object.freeze([
+export const CONTROLLED_PREFIXES = Object.freeze([
   'shared/host/presets/preset-registry.ts',
   'apps/dsh-desktop/src/atomic-write-adapter.mjs',
   'apps/dsh-desktop/src/skill-market-sdk-adapter.mjs',
@@ -49,48 +52,21 @@ function signatureOf(item) {
   return `${item.path}\u0000${item.kind}\u0000${item.specifier}`
 }
 
-function occurrence(kind, specifier, match, source) {
-  const before = source.slice(0, match.index)
-  return {
-    kind,
-    specifier,
-    line: before.split(/\r?\n/u).length,
-    typeOnly: /\b(?:import|export)\s+type\b/u.test(match[0]),
-  }
-}
-
-export function scanSourceText(source) {
+export function scanSourceText(source, path = 'source.ts') {
   if (typeof source !== 'string') throw new TypeError('source text must be a string')
+  const parsed = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
   const found = []
-  const patterns = [
-    {
-      kind: 'static-import',
-      pattern: /\bimport\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?['"](@deepseek-ai\/dsh[^'"]*)['"]/gu,
-    },
-    {
-      kind: 'static-export',
-      pattern: /\bexport\s+(?:type\s+)?[\s\S]*?\s+from\s+['"](@deepseek-ai\/dsh[^'"]*)['"]/gu,
-    },
-    {
-      kind: 'dynamic-import',
-      pattern: /\bimport\s*\(\s*['"](@deepseek-ai\/dsh[^'"]*)['"]\s*\)/gu,
-    },
-    {
-      kind: 'require',
-      pattern: /\brequire\s*\(\s*['"](@deepseek-ai\/dsh[^'"]*)['"]\s*\)/gu,
-    },
-  ]
-  for (const { kind, pattern } of patterns) {
-    for (const match of source.matchAll(pattern)) {
-      found.push(occurrence(kind, match[1], match, source))
-    }
-  }
+  visitSourceImports(parsed, (node, specifier, kind, typeOnly) => {
+    if (!specifier.startsWith('@deepseek-ai/dsh')) return
+    const { line } = parsed.getLineAndCharacterOfPosition(node.getStart(parsed))
+    found.push({ kind, specifier, line: line + 1, typeOnly })
+  })
   return found.toSorted((left, right) => left.line - right.line || left.kind.localeCompare(right.kind))
 }
 
 export function listRepositoryFiles(root) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn('git', ['ls-files', '--cached', '--others', '--exclude-standard'], {
+    const child = spawn('git', ['ls-files', '-z', '--deduplicate', '--cached', '--others', '--exclude-standard'], {
       cwd: root,
       shell: false,
       windowsHide: true,
@@ -107,7 +83,7 @@ export function listRepositoryFiles(root) {
       if (code !== 0) reject(new Error(`git ls-files failed: ${stderr.trim()}`))
       else resolvePromise(
         stdout
-          .split(/\r?\n/u)
+          .split('\0')
           .filter(Boolean)
           .filter((path) => existsSync(resolve(root, path))),
       )
@@ -129,19 +105,26 @@ export function isIgnoredRepositorySourcePath(path) {
   return IGNORED_SOURCE_PREFIXES.some((prefix) => path.startsWith(prefix))
 }
 
+export async function listSdkSourceFiles(root = REPOSITORY_ROOT) {
+  const files = (await listRepositoryFiles(root)).filter(path => !isIgnoredRepositorySourcePath(path))
+  const generatedDirectory = /(?:^|\/)(?:lib|dist|build)\//u
+  const source = files.filter(path => SOURCE_EXTENSIONS.has(sourceExtension(path)) && !/\.d\.[cm]?ts$/u.test(path))
+  const candidates = new Set(source.filter(path => generatedDirectory.test(path)))
+  const sourceEntries = new Set()
+  for (const path of files.filter(path => path === 'package.json' || path.endsWith('/package.json'))) {
+    const manifest = JSON.parse(await readFile(resolve(root, path), 'utf8'))
+    if (manifest.scripts?.build || typeof manifest.main !== 'string') continue
+    const entry = normalizedPath(root, resolve(root, dirname(path), manifest.main))
+    if (candidates.has(entry)) sourceEntries.add(entry)
+  }
+  return source.filter(path => !generatedDirectory.test(path) || sourceEntries.has(path)).toSorted()
+}
+
 export async function scanRepositoryImports(root = REPOSITORY_ROOT) {
-  const paths = (await listRepositoryFiles(root))
-    .map((path) => path.split('\\').join('/'))
-    .filter((path) => SOURCE_EXTENSIONS.has(sourceExtension(path)))
-    .filter((path) => !isIgnoredRepositorySourcePath(path))
-    .filter((path) => !path.includes('/lib/') && !path.includes('/dist/') && !path.includes('/build/'))
-    .filter((path) => !path.endsWith('.d.ts'))
-    .toSorted()
   const entries = []
-  for (const path of paths) {
-    const absolutePath = resolve(root, path)
-    const source = await readFile(absolutePath, 'utf8')
-    for (const item of scanSourceText(source)) entries.push({ path: normalizedPath(root, absolutePath), ...item })
+  for (const path of await listSdkSourceFiles(root)) {
+    const source = await readFile(resolve(root, path), 'utf8')
+    for (const item of scanSourceText(source, path)) entries.push({ path, ...item })
   }
   return entries
 }

@@ -12,8 +12,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 462 |
-| public-experimental | 220 |
+| public-stable | 455 |
+| public-experimental | 219 |
 | compatibility-patch | 52 |
 | private-high-risk | 0 |
 
@@ -21,60 +21,56 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 
 | File | Line | Kind | Specifier | Type-only | Classification | Controlled |
 | --- | ---: | --- | --- | --- | --- | --- |
-| apps/dsh-desktop/scripts/conversation-history-fixture.mjs | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| apps/dsh-desktop/scripts/conversation-history-fixture.mjs | 3 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | apps/dsh-desktop/scripts/conversation-history-fixture.mjs | 4 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
-| apps/dsh-desktop/scripts/verify-sidebar-installed-profile.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/scripts/verify-sidebar-package-pipeline.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/scripts/verify-window-chrome.mjs | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
+| apps/dsh-desktop/scripts/verify-sidebar-installed-profile.mjs | 6 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/scripts/verify-sidebar-package-pipeline.mjs | 7 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/scripts/verify-window-chrome.mjs | 9 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | apps/dsh-desktop/scripts/verify-window-chrome.mjs | 10 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
-| apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 12 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 13 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | apps/dsh-desktop/src/atomic-write-adapter.mjs | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | yes |
 | apps/dsh-desktop/src/runtime-client-hmr.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | yes |
 | apps/dsh-desktop/src/runtime-community-index.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/src/runtime-config-editor.mjs | 1 | static-import | @deepseek-ai/dsh-config-editor | no | public-stable | no |
 | apps/dsh-desktop/src/runtime-config-identity.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/src/runtime-launcher.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/src/runtime-launcher.mjs | 7 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/src/runtime-launcher.mjs | 20 | static-import | @deepseek-ai/dsh-cmdline | no | public-stable | no |
 | apps/dsh-desktop/src/runtime-launcher.mjs | 21 | static-import | @deepseek-ai/dsh-http-proxy | no | public-stable | no |
 | apps/dsh-desktop/src/runtime-launcher.mjs | 22 | static-import | @deepseek-ai/dsh-launch-environment | no | public-stable | no |
-| apps/dsh-desktop/src/runtime-legacy-settings.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/src/runtime-legacy-settings.mjs | 8 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/src/runtime-legacy-settings.mjs | 9 | static-import | @deepseek-ai/dsh-settings | no | public-stable | no |
-| apps/dsh-desktop/src/runtime-market-team-compat.mjs | 1 | static-import | @deepseek-ai/dsh-agent | no | public-stable | yes |
+| apps/dsh-desktop/src/runtime-market-team-compat.mjs | 3 | static-import | @deepseek-ai/dsh-agent | no | public-stable | yes |
 | apps/dsh-desktop/src/runtime-market-team-compat.mjs | 4 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | yes |
 | apps/dsh-desktop/src/runtime-remote-web-patches.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | yes |
-| apps/dsh-desktop/src/runtime-subagent-list-compat.mjs | 1 | static-import | @deepseek-ai/dsh-scope | no | public-stable | yes |
+| apps/dsh-desktop/src/runtime-subagent-list-compat.mjs | 2 | static-import | @deepseek-ai/dsh-scope | no | public-stable | yes |
 | apps/dsh-desktop/src/skill-market-sdk-adapter.mjs | 1 | static-export | @deepseek-ai/dsh-app-boot | no | public-stable | yes |
 | apps/dsh-desktop/src/skill-market-sdk-adapter.mjs | 2 | static-export | @deepseek-ai/dsh-home-paths | no | public-stable | yes |
 | apps/dsh-desktop/test/conversation-history-fixture.test.mjs | 29 | dynamic-import | @deepseek-ai/dsh-session | no | public-stable | no |
-| apps/dsh-desktop/test/conversation-import/session-bridge-transaction.test.mjs | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
-| apps/dsh-desktop/test/conversation-import/transcript-protocol-events.test.mjs | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
-| apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 1 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
+| apps/dsh-desktop/test/conversation-import/session-bridge-transaction.test.mjs | 5 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
+| apps/dsh-desktop/test/conversation-import/transcript-protocol-events.test.mjs | 3 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
+| apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 10 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
 | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 11 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 12 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
-| apps/dsh-desktop/test/fixtures/verify-legacy-user-snapshot.mjs | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
-| apps/dsh-desktop/test/manual-compaction.test.mjs | 1 | static-import | @deepseek-ai/dsh-command-compact | no | public-stable | no |
+| apps/dsh-desktop/test/fixtures/verify-legacy-user-snapshot.mjs | 8 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
+| apps/dsh-desktop/test/manual-compaction.test.mjs | 5 | static-import | @deepseek-ai/dsh-command-compact | no | public-stable | no |
 | apps/dsh-desktop/test/manual-compaction.test.mjs | 6 | static-import | @deepseek-ai/dsh-compaction-basic | no | public-stable | no |
 | apps/dsh-desktop/test/manual-compaction.test.mjs | 7 | static-import | @deepseek-ai/dsh-compaction | no | public-stable | no |
 | apps/dsh-desktop/test/manual-compaction.test.mjs | 13 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | apps/dsh-desktop/test/manual-compaction.test.mjs | 19 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | apps/dsh-desktop/test/manual-compaction.test.mjs | 20 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
 | apps/dsh-desktop/test/manual-compaction.test.mjs | 21 | static-import | @deepseek-ai/dsh-token-meter | no | public-stable | no |
-| apps/dsh-desktop/test/packaged-runtime-sdk-identity.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/packaged-runtime-sdk-identity.test.mjs | 19 | static-export | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/packaged-runtime-sdk-identity.test.mjs | 51 | static-export | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/packaged-runtime-sdk-identity.test.mjs | 53 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-agent-team-migration.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-client-hmr.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-community-index.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-config-editor.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-permission-presets.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-profile-composition.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-profile-recovery-order.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/sidebar-runtime-compatibility.test.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-agent-team-migration.test.mjs | 4 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-client-hmr.test.mjs | 3 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-community-index.test.mjs | 6 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-config-editor.test.mjs | 8 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 11 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-permission-presets.test.mjs | 9 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-profile-composition.test.mjs | 9 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-profile-recovery-order.test.mjs | 6 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
+| apps/dsh-desktop/test/sidebar-runtime-compatibility.test.mjs | 7 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/test/skill-market-side-effects.test.mjs | 83 | dynamic-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
-| packages/dsh-agent-inbox/src/client/Panel.tsx | 1 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
+| packages/dsh-agent-inbox/src/client/Panel.tsx | 3 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-agent-inbox/src/client/Panel.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-sidebar/client | yes | public-experimental | no |
 | packages/dsh-agent-inbox/src/client/Panel.tsx | 5 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-agent-inbox/src/client/Panel.tsx | 6 | static-import | @deepseek-ai/dsh-client-ui-workspace/client | yes | public-experimental | no |
@@ -85,44 +81,44 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-agent-inbox/src/host/sdk-adapter.ts | 2 | static-export | @deepseek-ai/dsh-session/types | no | public-stable | yes |
 | packages/dsh-agent-inbox/src/host/sdk-adapter.ts | 3 | static-export | @deepseek-ai/dsh-user-approval | no | public-stable | yes |
 | packages/dsh-agent-inbox/src/host/sdk-adapter.ts | 4 | static-export | @deepseek-ai/dsh-user-approval/types | yes | public-stable | yes |
-| packages/dsh-agent-inbox/src/index.ts | 1 | static-import | @deepseek-ai/dsh-user-approval | yes | public-stable | no |
+| packages/dsh-agent-inbox/src/index.ts | 6 | static-import | @deepseek-ai/dsh-user-approval | yes | public-stable | no |
 | packages/dsh-agent-inbox/src/index.ts | 7 | static-import | @deepseek-ai/dsh-user-approval/types | yes | public-stable | no |
 | packages/dsh-agent-inbox/src/index.ts | 8 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-agent-inbox/src/index.ts | 9 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
 | packages/dsh-agent-inbox/src/index.ts | 10 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-agent-inbox/tests/inbox.spec.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-agent-inbox/tests/inbox.spec.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/client/current-session.ts | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-aionui-panel/src/client/current-session.ts | 2 | static-import | @deepseek-ai/dsh-session/types | yes | public-stable | no |
-| packages/dsh-aionui-panel/src/client/drag/DragFileInlay.tsx | 15 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-aionui-panel/src/client/drag/DragFileInlay.tsx | 16 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/client/drag/DragFileInlay.tsx | 17 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
-| packages/dsh-aionui-panel/src/client/index.ts | 16 | static-import | @deepseek-ai/dsh-session/types | yes | public-stable | no |
+| packages/dsh-aionui-panel/src/client/index.ts | 17 | static-import | @deepseek-ai/dsh-session/types | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/client/index.ts | 18 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/client/index.ts | 19 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-aionui-panel/src/client/index.ts | 20 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-aionui-panel/src/client/index.ts | 22 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
-| packages/dsh-aionui-panel/src/client/index.ts | 23 | static-import | @deepseek-ai/dsh-client-ui-sidebar-right/client | yes | public-experimental | no |
-| packages/dsh-aionui-panel/src/client/native-browser.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-aionui-panel/src/client/native-browser.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-sidebar-right/client | yes | public-experimental | no |
-| packages/dsh-aionui-panel/src/client/native-panels.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-aionui-panel/src/client/index.ts | 33 | static-import | @deepseek-ai/dsh-client-ui-sidebar-right/client | yes | public-experimental | no |
+| packages/dsh-aionui-panel/src/client/native-browser.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-aionui-panel/src/client/native-browser.tsx | 5 | static-import | @deepseek-ai/dsh-client-ui-sidebar-right/client | yes | public-experimental | no |
+| packages/dsh-aionui-panel/src/client/native-panels.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/client/native-panels.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-sidebar-right/client | yes | public-experimental | no |
 | packages/dsh-aionui-panel/src/client/native-preview.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-sidebar-right/client | yes | public-experimental | no |
 | packages/dsh-aionui-panel/src/client/session-selection.ts | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-aionui-panel/src/client/session-selection.ts | 2 | static-import | @deepseek-ai/dsh-session/types | yes | public-stable | no |
-| packages/dsh-aionui-panel/src/host/gate.ts | 10 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-aionui-panel/src/host/git-service.ts | 11 | static-import | @deepseek-ai/dsh-subprocess | yes | public-stable | no |
+| packages/dsh-aionui-panel/src/host/gate.ts | 12 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
+| packages/dsh-aionui-panel/src/host/git-service.ts | 14 | static-import | @deepseek-ai/dsh-subprocess | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/host/git-service.ts | 15 | static-import | @deepseek-ai/dsh-subprocess | yes | public-stable | no |
-| packages/dsh-aionui-panel/src/host/routes.ts | 9 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-aionui-panel/src/index.ts | 17 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-aionui-panel/src/host/routes.ts | 12 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-aionui-panel/src/index.ts | 18 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/index.ts | 19 | static-import | @deepseek-ai/dsh-subprocess | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/index.ts | 20 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
 | packages/dsh-aionui-panel/src/index.ts | 21 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/client/ArtifactCard.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
+| packages/dsh-chat-artifacts/src/client/ArtifactCard.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
 | packages/dsh-chat-artifacts/src/client/ArtifactCard.tsx | 6 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/client/ArtifactFenceEnhancer.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | no |
+| packages/dsh-chat-artifacts/src/client/ArtifactFenceEnhancer.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | no |
 | packages/dsh-chat-artifacts/src/client/ArtifactFenceEnhancer.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/client/ArtifactFullscreenModal.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
+| packages/dsh-chat-artifacts/src/client/ArtifactFullscreenModal.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
 | packages/dsh-chat-artifacts/src/client/ArtifactFullscreenModal.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/client/ArtifactLiveNode.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | no |
+| packages/dsh-chat-artifacts/src/client/ArtifactLiveNode.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | no |
 | packages/dsh-chat-artifacts/src/client/ArtifactLiveNode.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-chat-artifacts/src/client/ArtifactLiveNode.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/client/ArtifactToolRow.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
@@ -131,32 +127,31 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-chat-artifacts/src/client/ArtifactToolRow.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/client/ArtifactTurnTail.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | no |
 | packages/dsh-chat-artifacts/src/client/ArtifactTurnTail.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/client/McpAppFrame.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-chat-artifacts/src/client/McpAppFrame.tsx | 5 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/client/artifact-transcript.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | no |
-| packages/dsh-chat-artifacts/src/client/index.ts | 10 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
+| packages/dsh-chat-artifacts/src/client/index.ts | 11 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-chat-artifacts/src/client/index.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-tool/client | yes | public-experimental | no |
 | packages/dsh-chat-artifacts/src/client/index.ts | 13 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/client/index.ts | 14 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
-| packages/dsh-chat-artifacts/src/client/sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-primitives | yes | public-stable | yes |
-| packages/dsh-chat-artifacts/src/client/sdk-adapter.ts | 3 | static-export | @deepseek-ai/dsh-client-ui-primitives | yes | public-stable | yes |
+| packages/dsh-chat-artifacts/src/client/sdk-adapter.ts | 5 | static-export | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | yes |
 | packages/dsh-chat-artifacts/src/client/sdk-adapter.ts | 6 | static-export | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | yes |
 | packages/dsh-chat-artifacts/src/client/sdk-adapter.ts | 7 | static-export | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | yes |
 | packages/dsh-chat-artifacts/src/client/sdk-adapter.ts | 8 | static-export | @deepseek-ai/dsh-session/types | yes | public-stable | yes |
 | packages/dsh-chat-artifacts/src/core/artifact-index.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/core/artifact-index.ts | 2 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/core/artifact-index.ts | 3 | static-import | @deepseek-ai/dsh-session-projection | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/host/diagram-runtime.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/host/mcp-app-bridge.ts | 1 | static-import | @deepseek-ai/dsh-user-approval | yes | public-stable | no |
+| packages/dsh-chat-artifacts/src/host/diagram-runtime.ts | 4 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-chat-artifacts/src/host/mcp-app-bridge.ts | 3 | static-import | @deepseek-ai/dsh-user-approval | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/host/mcp-app-bridge.ts | 4 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/host/mcp-app-routes.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/host/mcp-app-servers.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-chat-artifacts/src/host/mcp-app-routes.ts | 2 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-chat-artifacts/src/host/mcp-app-servers.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/host/mcp-app-servers.ts | 4 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-chat-artifacts/src/index.ts | 12 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
+| packages/dsh-chat-artifacts/src/index.ts | 16 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/index.ts | 17 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
 | packages/dsh-chat-artifacts/src/index.ts | 18 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-chat-artifacts/src/index.ts | 19 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-chat-artifacts/tests/mcp-app-host.spec.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-chat-artifacts/tests/tool.spec.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
+| packages/dsh-chat-artifacts/tests/mcp-app-host.spec.ts | 3 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
+| packages/dsh-chat-artifacts/tests/tool.spec.ts | 4 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-chat-artifacts/tests/tool.spec.ts | 5 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-chat-artifacts/tests/tool.spec.ts | 6 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | packages/dsh-chat-artifacts/tests/tool.spec.ts | 7 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
@@ -165,44 +160,44 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-chat-artifacts/tests/tool.spec.ts | 10 | static-import | @deepseek-ai/dsh-tool-executor-native | no | public-stable | no |
 | packages/dsh-checkpoints/src/client/CheckpointDialog.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-checkpoints/src/client/CheckpointTurnTail.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-checkpoints/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
+| packages/dsh-checkpoints/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-checkpoints/src/client/index.ts | 3 | static-import | @deepseek-ai/dsh-client-ui-chat/client | yes | public-experimental | no |
 | packages/dsh-checkpoints/src/client/index.ts | 4 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-checkpoints/src/client/index.ts | 5 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-checkpoints/src/core/sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-atomic-write | no | public-stable | yes |
-| packages/dsh-checkpoints/src/host/routes.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-checkpoints/src/host/routes.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-checkpoints/src/host/sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-home-paths | no | public-stable | yes |
-| packages/dsh-checkpoints/src/index.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
+| packages/dsh-checkpoints/src/index.ts | 2 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-checkpoints/src/index.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-checkpoints/src/index.ts | 4 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-checkpoints/src/index.ts | 5 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
 | packages/dsh-checkpoints/src/index.ts | 6 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-data-location/src/client/Panel.tsx | 1 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
+| packages/dsh-data-location/src/client/Panel.tsx | 2 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-data-location/src/client/Panel.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-data-location/src/client/Panel.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-desktop-client-hmr/src/client/bridge.ts | 1 | static-import | @deepseek-ai/dsh-client-modules/client | yes | public-experimental | no |
-| packages/dsh-desktop-client-hmr/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-modules/client | yes | public-experimental | no |
-| packages/dsh-desktop-client-hmr/src/index.ts | 1 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
+| packages/dsh-desktop-client-hmr/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-modules/client | yes | public-experimental | no |
+| packages/dsh-desktop-client-hmr/src/index.ts | 5 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
 | packages/dsh-desktop-client-hmr/src/index.ts | 6 | static-import | @deepseek-ai/dsh-client-modules | yes | public-stable | no |
 | packages/dsh-desktop-client-hmr/src/index.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-desktop-compat/src/acp/acp-routes.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/acp/acp-routes.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/acp/acp-routes.ts | 8 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/agent-wsl-tool.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/agent-wsl-tool.ts | 5 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/agent-wsl-tool.ts | 6 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 11 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 12 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 13 | static-import | @deepseek-ai/dsh-agent-default-model | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 14 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 15 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 16 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 17 | static-import | @deepseek-ai/dsh-session-query | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 18 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/connectors/connector-routes.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/control-tool-approval.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/conversation-import-route.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/connectors/connector-routes.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/control-tool-approval.ts | 2 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/conversation-import-route.ts | 6 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 7 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 8 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 9 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/index.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/index.ts | 2 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/index.ts | 3 | static-import | @deepseek-ai/dsh-agent-default-model | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/index.ts | 4 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/index.ts | 5 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
@@ -215,126 +210,126 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 2 | static-import | @deepseek-ai/dsh-session-projection-cache | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-checkpoint-recovery.ts | 3 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/session-recovery.ts | 1 | static-import | @deepseek-ai/dsh-session-format-catalog | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/session-recovery.ts | 2 | static-import | @deepseek-ai/dsh-session-format-catalog | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-recovery.ts | 3 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 2 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 3 | static-import | @deepseek-ai/dsh-session-projection-cache | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/tool-call-normalization.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/tool-call-normalization.ts | 2 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 3 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/transcript-balance.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/workspace-file-open-route.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/transcript-balance.ts | 2 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/workspace-file-open-route.ts | 6 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workspace-file-open-route.ts | 7 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts | 1 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts | 2 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts | 3 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
-| packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 4 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 5 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 6 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
-| packages/dsh-desktop-compat/tests/legacy-subagent-recovery.spec.ts | 1 | static-import | @deepseek-ai/dsh-session-format-catalog | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/legacy-subagent-recovery.spec.ts | 7 | static-import | @deepseek-ai/dsh-session-format-catalog | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/legacy-subagent-recovery.spec.ts | 8 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
-| packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 3 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 4 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
-| packages/dsh-desktop-compat/tests/session-title-checkpoint.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
-| packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/session-title-checkpoint.spec.ts | 3 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts | 3 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts | 4 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts | 5 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | no |
-| packages/dsh-desktop-repair/src/index.ts | 3 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | yes |
+| packages/dsh-desktop-pipe-webserver/lib/index.mjs | 6 | static-import | @deepseek-ai/dsh-host-webserver | no | public-stable | yes |
+| packages/dsh-desktop-repair/src/index.ts | 4 | static-import | @deepseek-ai/dsh-agent | no | public-stable | yes |
 | packages/dsh-desktop-repair/src/index.ts | 5 | static-import | @deepseek-ai/dsh-llm | no | public-stable | yes |
 | packages/dsh-desktop-repair/src/index.ts | 6 | static-import | @deepseek-ai/dsh-session | no | public-stable | yes |
 | packages/dsh-desktop-repair/src/index.ts | 7 | static-import | @deepseek-ai/dsh-agent-default-model | yes | public-stable | yes |
 | packages/dsh-desktop-repair/src/index.ts | 8 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | yes |
 | packages/dsh-desktop-repair/src/index.ts | 9 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | yes |
 | packages/dsh-desktop-repair/src/model-runner.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | yes |
-| packages/dsh-desktop-repair/src/tools.ts | 1 | static-import | @deepseek-ai/dsh-tools | no | public-stable | yes |
-| packages/dsh-doc-ingest/src/index.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
+| packages/dsh-desktop-repair/src/tools.ts | 15 | static-import | @deepseek-ai/dsh-tools | no | public-stable | yes |
+| packages/dsh-doc-ingest/src/index.ts | 2 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
 | packages/dsh-doc-ingest/src/index.ts | 3 | static-import | @deepseek-ai/dsh-user-approval | yes | public-stable | no |
 | packages/dsh-doc-ingest/src/index.ts | 4 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-doc-ingest/tests/registration.spec.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-fast-ops/src/host/tool-registry.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-git-graph/src/client/chips/BranchChip.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
-| packages/dsh-git-graph/src/client/chips/BranchPopover.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-primitives | yes | public-stable | no |
+| packages/dsh-doc-ingest/tests/registration.spec.ts | 5 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
+| packages/dsh-fast-ops/src/host/tool-registry.ts | 2 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
+| packages/dsh-git-graph/src/client/chips/BranchChip.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
+| packages/dsh-git-graph/src/client/chips/BranchPopover.tsx | 10 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
 | packages/dsh-git-graph/src/client/chips/BranchPopover.tsx | 11 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-git-graph/src/client/chips/CreateBranchDialog.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-git-graph/src/client/chips/CreateBranchDialog.tsx | 9 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-git-graph/src/client/chips/error-copy.ts | 8 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-git-graph/src/client/graph/GraphDialog.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
+| packages/dsh-git-graph/src/client/graph/GraphDialog.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
 | packages/dsh-git-graph/src/client/graph/GraphDialog.tsx | 9 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-git-graph/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
+| packages/dsh-git-graph/src/client/index.ts | 3 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
 | packages/dsh-git-graph/src/client/slot-contracts.ts | 1 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | yes |
 | packages/dsh-git-graph/src/client/slot-contracts.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | yes |
 | packages/dsh-git-graph/src/client/slot-contracts.ts | 3 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | yes |
 | packages/dsh-git-graph/src/client/slot-contracts.ts | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | yes |
-| packages/dsh-git-graph/src/host/git-service.ts | 10 | static-import | @deepseek-ai/dsh-subprocess | yes | public-stable | no |
+| packages/dsh-git-graph/src/host/git-service.ts | 14 | static-import | @deepseek-ai/dsh-subprocess | yes | public-stable | no |
 | packages/dsh-git-graph/src/host/git-service.ts | 15 | static-import | @deepseek-ai/dsh-subprocess | yes | public-stable | no |
-| packages/dsh-git-graph/src/host/routes.ts | 9 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-git-graph/src/index.ts | 12 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-git-graph/src/host/routes.ts | 12 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-git-graph/src/index.ts | 16 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-git-graph/src/index.ts | 17 | static-import | @deepseek-ai/dsh-subprocess | yes | public-stable | no |
 | packages/dsh-git-graph/src/index.ts | 18 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-git-graph/tests/client.spec.tsx | 11 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
-| packages/dsh-liangshen/src/index.ts | 17 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
-| packages/dsh-liangshen/src/preset-registry.ts | 2 | static-import | @deepseek-ai/dsh-agent-preset-registry | yes | public-stable | no |
-| packages/dsh-liangshen/tests/tool-bootstrap.test.ts | 1 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | no |
-| packages/dsh-live-stats/src/balance-service.ts | 11 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
+| packages/dsh-git-graph/tests/client.spec.tsx | 13 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
+| packages/dsh-liangshen/src/index.ts | 21 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
+| packages/dsh-liangshen/src/preset-registry.ts | 6 | static-import | @deepseek-ai/dsh-agent-preset-registry | yes | public-stable | no |
+| packages/dsh-liangshen/tests/tool-bootstrap.test.ts | 2 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | no |
+| packages/dsh-live-stats/src/balance-service.ts | 13 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | no |
 | packages/dsh-live-stats/src/balance-service.ts | 14 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
 | packages/dsh-live-stats/src/client/LiveStatsSettingsCard.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-live-stats/src/client/LiveStatsSettingsCard.tsx | 8 | static-import | @deepseek-ai/dsh-client-store | yes | public-stable | no |
 | packages/dsh-live-stats/src/client/LiveStatsSettingsCard.tsx | 9 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-live-stats/src/client/TpsLine.tsx | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
+| packages/dsh-live-stats/src/client/TpsLine.tsx | 2 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/TpsLine.tsx | 3 | static-import | @deepseek-ai/dsh-token-meter/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/TpsLine.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-live-stats/src/client/TpsLine.tsx | 5 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
+| packages/dsh-live-stats/src/client/TpsLine.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/balance-selection.ts | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/balance-selection.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
-| packages/dsh-live-stats/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-live-stats/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/index.ts | 6 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/index.ts | 9 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/index.ts | 10 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/index.ts | 11 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/index.ts | 12 | static-import | @deepseek-ai/dsh-token-meter/client | yes | public-experimental | no |
-| packages/dsh-live-stats/src/client/index.ts | 13 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
+| packages/dsh-live-stats/src/client/index.ts | 20 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/index.ts | 21 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/index.ts | 22 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/client/settings-form.ts | 11 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
 | packages/dsh-live-stats/src/client/settings-form.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/estimator.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-live-stats/src/estimator.ts | 2 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
-| packages/dsh-live-stats/src/index.ts | 1 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
-| packages/dsh-live-stats/src/index.ts | 3 | static-import | @deepseek-ai/dsh-session-projection | yes | public-stable | no |
+| packages/dsh-live-stats/src/index.ts | 2 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-live-stats/src/index.ts | 4 | static-import | @deepseek-ai/dsh-session-projection | yes | public-stable | no |
 | packages/dsh-live-stats/src/index.ts | 5 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-live-stats/src/projection.ts | 1 | static-import | @deepseek-ai/dsh-session-projection/types | yes | public-stable | no |
+| packages/dsh-live-stats/src/projection.ts | 5 | static-import | @deepseek-ai/dsh-session-projection/types | yes | public-stable | no |
 | packages/dsh-live-stats/src/projection.ts | 6 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-live-stats/src/projection.ts | 7 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-live-stats/src/projection.ts | 8 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-live-stats/src/projection.ts | 9 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | packages/dsh-live-stats/src/projection.ts | 10 | static-import | @deepseek-ai/dsh-session-projection | yes | public-stable | no |
 | packages/dsh-live-stats/src/projection.ts | 11 | static-import | @deepseek-ai/dsh-token-meter/client | yes | public-experimental | no |
-| packages/dsh-live-stats/src/projection.ts | 12 | static-import | @deepseek-ai/dsh-token-meter/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/projection.ts | 24 | static-export | @deepseek-ai/dsh-token-meter/client | yes | public-experimental | no |
-| packages/dsh-live-stats/src/routes.ts | 8 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-live-stats/tests/estimator.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
-| packages/dsh-live-stats/tests/projection.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| packages/dsh-live-stats/src/routes.ts | 9 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-live-stats/tests/estimator.spec.ts | 2 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| packages/dsh-live-stats/tests/projection.spec.ts | 6 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-live-stats/tests/projection.spec.ts | 9 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-live-stats/tests/projection.spec.ts | 10 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | packages/dsh-live-stats/tests/projection.spec.ts | 11 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-live-stats/tests/projection.spec.ts | 12 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
-| packages/dsh-live-stats/tests/routes.spec.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-live-stats/tests/tps-line.spec.tsx | 3 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
-| packages/dsh-llm-antigravity/src/client/AcpChatView.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
+| packages/dsh-live-stats/tests/routes.spec.ts | 4 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-live-stats/tests/tps-line.spec.tsx | 5 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
+| packages/dsh-llm-antigravity/src/client/AcpChatView.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
 | packages/dsh-llm-antigravity/src/client/AcpChatView.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-llm-antigravity/src/client/AcpComposerControl.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
+| packages/dsh-llm-antigravity/src/client/AcpComposerControl.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-llm-antigravity/src/client/AcpComposerControl.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-llm-antigravity/src/client/AcpEnginePicker.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-llm-antigravity/src/client/AcpEnginePicker.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 4 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 5 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 6 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
-| packages/dsh-llm-antigravity/src/core/tool-bridge.ts | 1 | static-import | @deepseek-ai/dsh-llm/types | yes | public-stable | no |
+| packages/dsh-llm-antigravity/src/core/tool-bridge.ts | 2 | static-import | @deepseek-ai/dsh-llm/types | yes | public-stable | no |
 | packages/dsh-llm-antigravity/src/core/transport.ts | 1 | static-import | @deepseek-ai/dsh-llm/types | yes | public-stable | no |
-| packages/dsh-llm-antigravity/src/index.ts | 1 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
-| packages/dsh-llm-antigravity/src/index.ts | 6 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-llm-antigravity/src/index.ts | 5 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-llm-antigravity/src/index.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-llm-antigravity/src/provider.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-llm-antigravity/src/provider.ts | 2 | static-import | @deepseek-ai/dsh-llm/types | yes | public-stable | no |
-| packages/dsh-llm-antigravity/tests/provider.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| packages/dsh-llm-antigravity/tests/provider.spec.ts | 5 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-llm-antigravity/tests/provider.spec.ts | 6 | static-import | @deepseek-ai/dsh-llm/types | yes | public-stable | no |
-| packages/dsh-local-search/src/host/routes.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-local-search/src/host/routes.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-local-search/src/host/sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-atomic-write | no | public-stable | yes |
 | packages/dsh-local-search/src/host/sdk-adapter.ts | 2 | static-export | @deepseek-ai/dsh-home-paths | no | public-stable | yes |
 | packages/dsh-local-search/src/host/service.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
@@ -342,15 +337,15 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-local-search/src/host/service.ts | 3 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
 | packages/dsh-local-search/src/host/service.ts | 4 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
 | packages/dsh-local-search/src/host/session-content.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
-| packages/dsh-local-search/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
+| packages/dsh-local-search/src/index.ts | 2 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-local-search/src/index.ts | 3 | static-import | @deepseek-ai/dsh-session-query | yes | public-stable | no |
 | packages/dsh-local-search/src/index.ts | 4 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
 | packages/dsh-local-search/src/index.ts | 5 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-local-search/src/index.ts | 6 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-memory/src/client/MemoryActivityPanel.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-memory/src/client/MemorySettingsCard.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-memory/src/client/MemoryActivityPanel.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-memory/src/client/MemorySettingsCard.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-memory/src/client/MemorySettingsCard.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-memory/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-memory/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-memory/src/client/index.ts | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-memory/src/client/index.ts | 5 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-memory/src/client/index.ts | 6 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
@@ -359,41 +354,41 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-memory/src/client/index.ts | 9 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-memory/src/core/query.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-memory/src/core/query.ts | 2 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
-| packages/dsh-memory/src/index.ts | 1 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-memory/src/index.ts | 2 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 3 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
 | packages/dsh-memory/src/index.ts | 4 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 5 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 6 | static-import | @deepseek-ai/dsh-session-query | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 7 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-memory/src/index.ts | 8 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-memory/src/index.ts | 10 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 11 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 12 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-memory/src/routes.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-memory/src/store.ts | 1 | static-import | @deepseek-ai/dsh-home-paths | no | public-stable | no |
+| packages/dsh-memory/src/routes.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-memory/src/store.ts | 3 | static-import | @deepseek-ai/dsh-home-paths | no | public-stable | no |
 | packages/dsh-memory/src/store.ts | 4 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | no |
 | packages/dsh-memory/src/tools.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-memory/src/tools.ts | 2 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-memory/src/tools.ts | 3 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
-| packages/dsh-memory/tests/lock-acquisition.spec.ts | 1 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | no |
+| packages/dsh-memory/tests/lock-acquisition.spec.ts | 5 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | no |
 | packages/dsh-memory/tests/turn-suggestion.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
-| packages/dsh-mode-switcher/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
+| packages/dsh-mode-switcher/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-mode-switcher/src/client/index.ts | 3 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-mode-switcher/src/client/index.ts | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-mode-switcher/src/client/index.ts | 5 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-mode-switcher/src/client/index.ts | 6 | static-import | @deepseek-ai/dsh-client-ui-workspace/client | yes | public-experimental | no |
-| packages/dsh-mode-switcher/src/client/runtime-adapter.ts | 1 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
+| packages/dsh-mode-switcher/src/client/runtime-adapter.ts | 2 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-mode-switcher/src/client/runtime-adapter.ts | 3 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-mode-switcher/src/client/runtime-adapter.ts | 4 | static-import | @deepseek-ai/dsh-client-ui-workspace/client | yes | public-experimental | no |
 | packages/dsh-mode-switcher/src/client/runtime-adapter.ts | 5 | static-import | @deepseek-ai/dsh-session/types | yes | public-stable | no |
-| packages/dsh-model-preferences/src/client/BaiModelAccess.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-model-preferences/src/client/ModelPreferencesCard.tsx | 1 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
+| packages/dsh-model-preferences/src/client/BaiModelAccess.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-model-preferences/src/client/ModelPreferencesCard.tsx | 3 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-model-preferences/src/client/ModelPreferencesCard.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-model-preferences/src/client/ModelPreferencesCard.tsx | 5 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-model-preferences/src/client/ModelSelect.tsx | 1 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
+| packages/dsh-model-preferences/src/client/ModelSelect.tsx | 2 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-model-preferences/src/client/ModelSelect.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
 | packages/dsh-model-preferences/src/client/ModelSelect.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-model-preferences/src/client/ModelSelect.tsx | 25 | dynamic-import | @deepseek-ai/dsh-client-ui-settings/client | no | public-experimental | no |
-| packages/dsh-model-preferences/src/client/index.ts | 7 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-model-preferences/src/client/ModelSelect.tsx | 25 | dynamic-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-model-preferences/src/client/index.ts | 8 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-model-preferences/src/client/index.ts | 10 | static-import | @deepseek-ai/dsh-client-ui-commands/client | yes | public-experimental | no |
 | packages/dsh-model-preferences/src/client/index.ts | 11 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
 | packages/dsh-model-preferences/src/client/index.ts | 12 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
@@ -412,13 +407,13 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-model-preferences/src/client/persist-config.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | yes |
 | packages/dsh-model-preferences/src/core/config.ts | 1 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-model-preferences/src/core/config.ts | 6 | static-import | @deepseek-ai/dsh-api-session-controller/types | yes | public-stable | no |
-| packages/dsh-model-preferences/tests/composer-bai-policy.spec.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
-| packages/dsh-model-preferences/tests/projection.spec.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
+| packages/dsh-model-preferences/tests/composer-bai-policy.spec.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
+| packages/dsh-model-preferences/tests/projection.spec.ts | 4 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
 | packages/dsh-particle-theme/src/client/ParticleThemeSettingsCard.tsx | 1 | static-import | @deepseek-ai/dsh-client-store | yes | public-stable | no |
 | packages/dsh-particle-theme/src/client/ParticleThemeSettingsCard.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-particle-theme/src/client/ParticleThemeSettingsCard.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-particle-theme/src/client/controller.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-particle-theme/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-particle-theme/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-particle-theme/src/client/index.ts | 5 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-particle-theme/src/client/index.ts | 6 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-particle-theme/src/client/index.ts | 7 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
@@ -426,33 +421,33 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-particle-theme/src/client/index.ts | 9 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-particle-theme/src/client/settings-form.ts | 11 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
 | packages/dsh-particle-theme/src/client/settings-form.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-particle-theme/tests/controller.spec.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-particle-theme/tests/settings-card.spec.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-personal-prompt/src/client/PersonalPromptCard.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-particle-theme/tests/controller.spec.ts | 3 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-particle-theme/tests/settings-card.spec.ts | 10 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-personal-prompt/src/client/PersonalPromptCard.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-personal-prompt/src/client/PersonalPromptCard.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-personal-prompt/src/client/index.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-personal-prompt/src/client/index.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-personal-prompt/src/client/index.ts | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-personal-prompt/src/client/index.ts | 5 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-personal-prompt/src/client/index.ts | 6 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-personal-prompt/src/client/index.ts | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-personal-prompt/src/client/index.ts | 8 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-personal-prompt/src/client/persist-config.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | yes |
-| packages/dsh-personal-prompt/src/index.ts | 1 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-personal-prompt/src/index.ts | 2 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-personal-prompt/src/index.ts | 3 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
 | packages/dsh-personal-prompt/src/index.ts | 4 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-personal-prompt/src/index.ts | 5 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-personal-prompt/src/index.ts | 6 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
-| packages/dsh-personal-prompt/tests/host-plugin.spec.ts | 1 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
-| packages/dsh-personal-prompt/tests/official-assembly.spec.ts | 1 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
+| packages/dsh-personal-prompt/src/index.ts | 8 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
+| packages/dsh-personal-prompt/tests/host-plugin.spec.ts | 2 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
+| packages/dsh-personal-prompt/tests/official-assembly.spec.ts | 3 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
 | packages/dsh-personal-prompt/tests/official-assembly.spec.ts | 4 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | no |
 | packages/dsh-personal-prompt/tests/official-assembly.spec.ts | 5 | static-import | @deepseek-ai/dsh-scope | no | public-stable | no |
 | packages/dsh-personal-prompt/tests/official-assembly.spec.ts | 6 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
-| packages/dsh-pet/src/client/PetDockEntry.tsx | 12 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-pet/src/client/PetDockEntry.tsx | 13 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-pet/src/client/PetSettingsCard.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-pet/src/client/PetSettingsCard.tsx | 8 | static-import | @deepseek-ai/dsh-client-store | yes | public-stable | no |
 | packages/dsh-pet/src/client/PetSettingsCard.tsx | 9 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-pet/src/client/WhalePet.tsx | 10 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-pet/src/client/index.ts | 13 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-pet/src/client/WhalePet.tsx | 14 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-pet/src/client/index.ts | 14 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-pet/src/client/index.ts | 18 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-pet/src/client/index.ts | 20 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-pet/src/client/index.ts | 21 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
@@ -464,12 +459,12 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-pet/src/client/settings-form.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-pet/src/event-projection.ts | 9 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-pet/src/event-projection.ts | 10 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
-| packages/dsh-pet/src/index.ts | 10 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-pet/src/index.ts | 11 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-pet/src/index.ts | 12 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-pet/src/routes.ts | 10 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-pet/src/service.ts | 11 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
+| packages/dsh-pet/src/routes.ts | 14 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-pet/src/service.ts | 12 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-pet/src/service.ts | 13 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
-| packages/dsh-pet/tests/service-enabled.spec.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
+| packages/dsh-pet/tests/service-enabled.spec.ts | 6 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
 | packages/dsh-pet/tests/service-enabled.spec.ts | 7 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-pet/tests/service-enabled.spec.ts | 8 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 2 | static-export | @deepseek-ai/dsh-host-webserver | yes | public-stable | yes |
@@ -480,36 +475,36 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 7 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | yes |
 | packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 8 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | yes |
 | packages/dsh-privacy-shield/src/host/sdk-adapter.ts | 9 | static-import | @deepseek-ai/dsh-user-approval | yes | public-stable | yes |
-| packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 4 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 5 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 6 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
-| packages/dsh-release-plugin-adapter/src/index.ts | 1 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
+| packages/dsh-release-plugin-adapter/src/index.ts | 2 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
 | packages/dsh-release-plugin-adapter/src/index.ts | 3 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
-| packages/dsh-release-plugin-adapter/tests/route.spec.ts | 1 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
+| packages/dsh-release-plugin-adapter/tests/route.spec.ts | 2 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/FooterRemoteEntry.tsx | 11 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-remote-web-ui/src/client/PairFailedNotice.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-remote-web-ui/src/client/RemoteEntry.tsx | 10 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/client/PairFailedNotice.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/client/RemoteEntry.tsx | 12 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/RemoteEntry.tsx | 13 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/RemoteEntry.tsx | 14 | static-import | @deepseek-ai/dsh-client-ui-session/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/RemoteEntry.tsx | 15 | static-import | @deepseek-ai/dsh-api-workspace-controller/client | yes | public-experimental | no |
-| packages/dsh-remote-web-ui/src/client/RemotePanel.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
+| packages/dsh-remote-web-ui/src/client/RemotePanel.tsx | 9 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/RemotePanel.tsx | 12 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/RemoteSettingsCard.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/RemoteSettingsCard.tsx | 8 | static-import | @deepseek-ai/dsh-client-store | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/RemoteSettingsCard.tsx | 9 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-remote-web-ui/src/client/UpdateEntry.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/client/UpdateEntry.tsx | 10 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/UpdateEntry.tsx | 11 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/UpdatePanel.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/client/UpdatePanel.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | no |
-| packages/dsh-remote-web-ui/src/client/deep-link.ts | 13 | static-import | @deepseek-ai/dsh-api-workspace-controller/client | yes | public-experimental | no |
+| packages/dsh-remote-web-ui/src/client/deep-link.ts | 14 | static-import | @deepseek-ai/dsh-api-workspace-controller/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/deep-link.ts | 15 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/deep-link.ts | 16 | static-import | @deepseek-ai/dsh-api-workspace-controller/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/deep-link.ts | 17 | static-import | @deepseek-ai/dsh-client-ui-workspace/client | yes | public-experimental | no |
-| packages/dsh-remote-web-ui/src/client/index.ts | 9 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-remote-web-ui/src/client/index.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/index.ts | 17 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
-| packages/dsh-remote-web-ui/src/client/index.ts | 18 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-remote-web-ui/src/client/index.ts | 22 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/index.ts | 23 | static-import | @deepseek-ai/dsh-client-ui-sidebar/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/index.ts | 24 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/src/client/index.ts | 25 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
@@ -524,52 +519,52 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-remote-web-ui/src/host-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-api-session-controller/types | yes | public-stable | yes |
 | packages/dsh-remote-web-ui/src/host-sdk-adapter.ts | 2 | static-export | @deepseek-ai/dsh-host-webserver | yes | public-stable | yes |
 | packages/dsh-remote-web-ui/src/host-sdk-adapter.ts | 3 | static-export | @deepseek-ai/dsh-llm | no | public-stable | yes |
-| packages/dsh-remote-web-ui/src/index.ts | 11 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
-| packages/dsh-remote-web-ui/src/index.ts | 16 | static-import | @deepseek-ai/dsh-api-gateway | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/index.ts | 15 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/index.ts | 17 | static-import | @deepseek-ai/dsh-api-gateway | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/index.ts | 18 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/index.ts | 19 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-remote-web-ui/src/mobile-api-secure.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/mobile-api-secure.ts | 9 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/mobile-contract.ts | 3 | static-import | @deepseek-ai/dsh-api-session-controller/types | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/mobile-contract.ts | 11 | static-import | @deepseek-ai/dsh-api-workspace-controller/types | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/mobile-gateway.ts | 3 | static-import | @deepseek-ai/dsh-api-gateway | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/mobile-gateway.ts | 4 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-remote-web-ui/src/mobile-gateway.ts | 9 | static-import | @deepseek-ai/dsh-api-session-controller/types | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/mobile-gateway.ts | 21 | static-import | @deepseek-ai/dsh-api-workspace-controller/types | yes | public-stable | no |
-| packages/dsh-remote-web-ui/src/mobile-routes.ts | 11 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/mobile-routes.ts | 15 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-remote-web-ui/src/register-routes.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-remote-web-ui/src/routes.ts | 11 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-remote-web-ui/src/startup.ts | 12 | static-import | @deepseek-ai/dsh-cmdline | no | public-stable | no |
-| packages/dsh-remote-web-ui/src/tunnel.ts | 15 | static-import | @deepseek-ai/dsh-home-paths | no | public-stable | no |
-| packages/dsh-remote-web-ui/src/update-routes.ts | 8 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-remote-web-ui/tests/host-route-ownership.spec.ts | 2 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/routes.ts | 12 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-remote-web-ui/src/startup.ts | 13 | static-import | @deepseek-ai/dsh-cmdline | no | public-stable | no |
+| packages/dsh-remote-web-ui/src/tunnel.ts | 18 | static-import | @deepseek-ai/dsh-home-paths | no | public-stable | no |
+| packages/dsh-remote-web-ui/src/update-routes.ts | 9 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-remote-web-ui/tests/host-route-ownership.spec.ts | 6 | static-import | @deepseek-ai/dsh-client-connection | no | public-stable | no |
 | packages/dsh-remote-web-ui/tests/host-route-ownership.spec.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-remote-web-ui/tests/mobile-api.spec.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts | 1 | static-import | @deepseek-ai/dsh-client-connection | no | public-stable | no |
+| packages/dsh-remote-web-ui/tests/mobile-api.spec.ts | 10 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts | 2 | static-import | @deepseek-ai/dsh-client-connection | no | public-stable | no |
 | packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts | 3 | static-import | @deepseek-ai/dsh-api-gateway | yes | public-stable | no |
 | packages/dsh-remote-web-ui/tests/mobile-gateway-projections.spec.ts | 1 | static-import | @deepseek-ai/dsh-api-gateway | yes | public-stable | no |
-| packages/dsh-remote-web-ui/tests/mobile-isolation.spec.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-remote-web-ui/tests/mobile-routes.spec.ts | 2 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-remote-web-ui/tests/mobile-isolation.spec.ts | 5 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-remote-web-ui/tests/mobile-routes.spec.ts | 5 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-remote-web-ui/tests/register-routes.spec.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-remote-web-ui/tests/remote-entry.spec.tsx | 3 | static-import | @deepseek-ai/dsh-api-workspace-controller/client | yes | public-experimental | no |
+| packages/dsh-remote-web-ui/tests/remote-entry.spec.tsx | 5 | static-import | @deepseek-ai/dsh-api-workspace-controller/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/tests/remote-entry.spec.tsx | 6 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-remote-web-ui/tests/remote-entry.spec.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-remote-web-ui/tests/routes.spec.ts | 2 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-ssh/src/client/index.ts | 13 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
+| packages/dsh-remote-web-ui/tests/routes.spec.ts | 6 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-ssh/src/client/index.ts | 15 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-ssh/src/client/index.ts | 17 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-ssh/src/client/index.ts | 18 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
-| packages/dsh-ssh/src/index.ts | 11 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
-| packages/dsh-ssh/src/index.ts | 13 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-ssh/src/index.ts | 12 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-ssh/src/index.ts | 14 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-ssh/src/index.ts | 15 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
 | packages/dsh-ssh/src/index.ts | 16 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-ssh/src/routes.ts | 10 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-ssh/src/routes.ts | 19 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-ssh/src/tools.ts | 7 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-ssh/src/tools.ts | 8 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
-| packages/dsh-ssh/tests/tools.test.ts | 7 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
+| packages/dsh-ssh/tests/tools.test.ts | 8 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-ssh/tests/tools.test.ts | 9 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
 | packages/dsh-task-board/src/client/TaskBoardSettingsCard.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-task-board/src/client/TaskBoardSettingsCard.tsx | 9 | static-import | @deepseek-ai/dsh-client-store | yes | public-stable | no |
 | packages/dsh-task-board/src/client/TaskBoardSettingsCard.tsx | 10 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-task-board/src/client/index.ts | 11 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
+| packages/dsh-task-board/src/client/index.ts | 12 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-task-board/src/client/index.ts | 13 | static-import | @deepseek-ai/dsh-client-ui-workspace/client | yes | public-experimental | no |
 | packages/dsh-task-board/src/client/index.ts | 14 | static-import | @deepseek-ai/dsh-api-workspace-controller/client | yes | public-experimental | no |
 | packages/dsh-task-board/src/client/index.ts | 15 | static-import | @deepseek-ai/dsh-session/types | yes | public-stable | no |
@@ -583,16 +578,16 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-task-board/src/client/main-session.ts | 3 | static-import | @deepseek-ai/dsh-session/types | yes | public-stable | no |
 | packages/dsh-task-board/src/client/settings-form.ts | 11 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
 | packages/dsh-task-board/src/client/settings-form.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-task-board/src/host/routes.ts | 2 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-task-board/src/host/v3-routes.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-task-board/src/index.ts | 13 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
-| packages/dsh-task-board/src/index.ts | 19 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-task-board/src/host/routes.ts | 4 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-task-board/src/host/v3-routes.ts | 4 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-task-board/src/index.ts | 18 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-task-board/src/index.ts | 20 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-task-board/src/index.ts | 21 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
-| packages/dsh-tool-describe-image/src/attach-routes.ts | 16 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | no |
+| packages/dsh-tool-describe-image/src/attach-routes.ts | 18 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | no |
 | packages/dsh-tool-describe-image/src/client/DescribeImageSettingsCard.tsx | 11 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-tool-describe-image/src/client/DescribeImageSettingsCard.tsx | 12 | static-import | @deepseek-ai/dsh-client-store | yes | public-stable | no |
 | packages/dsh-tool-describe-image/src/client/DescribeImageSettingsCard.tsx | 13 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-tool-describe-image/src/client/index.ts | 15 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-tool-describe-image/src/client/index.ts | 16 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-tool-describe-image/src/client/index.ts | 18 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-tool-describe-image/src/client/index.ts | 19 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-tool-describe-image/src/client/index.ts | 20 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
@@ -600,29 +595,29 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-tool-describe-image/src/client/index.ts | 22 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-tool-describe-image/src/client/settings-form.ts | 11 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
 | packages/dsh-tool-describe-image/src/client/settings-form.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-tool-describe-image/src/config-resolve.ts | 10 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
+| packages/dsh-tool-describe-image/src/config-resolve.ts | 12 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | no |
 | packages/dsh-tool-describe-image/src/config-resolve.ts | 13 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
 | packages/dsh-tool-describe-image/src/config-resolve.ts | 14 | static-import | @deepseek-ai/dsh-launch-environment | no | public-stable | no |
-| packages/dsh-tool-describe-image/src/index.ts | 17 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-tool-describe-image/src/index.ts | 18 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-tool-describe-image/src/index.ts | 19 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-tool-describe-image/src/index.ts | 20 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-tool-describe-image/src/model-capability.ts | 2 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | yes |
+| packages/dsh-tool-describe-image/src/model-capability.ts | 3 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | yes |
 | packages/dsh-tool-describe-image/src/model-capability.ts | 4 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | yes |
-| packages/dsh-tool-describe-image/src/vision-client.ts | 11 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | no |
-| packages/dsh-tool-describe-image/tests/attach-routes.spec.ts | 8 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | no |
+| packages/dsh-tool-describe-image/src/vision-client.ts | 13 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | no |
+| packages/dsh-tool-describe-image/tests/attach-routes.spec.ts | 10 | static-import | @deepseek-ai/dsh-attachment | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/attach-routes.spec.ts | 11 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | no |
-| packages/dsh-tool-describe-image/tests/loader-composition.spec.ts | 5 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| packages/dsh-tool-describe-image/tests/loader-composition.spec.ts | 13 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/loader-composition.spec.ts | 14 | static-import | @deepseek-ai/dsh-agent | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/loader-composition.spec.ts | 15 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/loader-composition.spec.ts | 16 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/loader-composition.spec.ts | 17 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/loader-composition.spec.ts | 18 | static-import | @deepseek-ai/dsh-tool-executor-native | no | public-stable | no |
-| packages/dsh-tool-describe-image/tests/settings.spec.ts | 3 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
+| packages/dsh-tool-describe-image/tests/settings.spec.ts | 9 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/settings.spec.ts | 10 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/settings.spec.ts | 11 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/settings.spec.ts | 12 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/settings.spec.ts | 13 | static-import | @deepseek-ai/dsh-tool-executor-native | no | public-stable | no |
-| packages/dsh-tool-describe-image/tests/tool.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| packages/dsh-tool-describe-image/tests/tool.spec.ts | 6 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/tool.spec.ts | 7 | static-import | @deepseek-ai/dsh-attachment | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/tool.spec.ts | 8 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | no |
 | packages/dsh-tool-describe-image/tests/tool.spec.ts | 9 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | no |
@@ -631,130 +626,127 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-tool-describe-image/tests/tool.spec.ts | 20 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/tool.spec.ts | 21 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/tool.spec.ts | 22 | static-import | @deepseek-ai/dsh-tool-executor-native | no | public-stable | no |
-| packages/dsh-tool-describe-image/tests/vision-cache.spec.ts | 3 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
+| packages/dsh-tool-describe-image/tests/vision-cache.spec.ts | 8 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/vision-cache.spec.ts | 9 | static-import | @deepseek-ai/dsh-session-projection | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/vision-cache.spec.ts | 10 | static-import | @deepseek-ai/dsh-system-prompt | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/vision-cache.spec.ts | 11 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-tool-describe-image/tests/vision-cache.spec.ts | 12 | static-import | @deepseek-ai/dsh-tool-executor-native | no | public-stable | no |
-| packages/dsh-user-scope/src/index.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
+| packages/dsh-user-scope/src/index.ts | 3 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
 | packages/dsh-user-scope/src/index.ts | 4 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-user-scope/src/store.ts | 1 | static-import | @deepseek-ai/dsh-home-paths | no | public-stable | no |
+| packages/dsh-user-scope/src/store.ts | 3 | static-import | @deepseek-ai/dsh-home-paths | no | public-stable | no |
 | packages/dsh-user-scope/src/store.ts | 4 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | no |
-| packages/dsh-user-scope/tests/lifecycle.spec.ts | 1 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
+| packages/dsh-user-scope/tests/lifecycle.spec.ts | 5 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
 | packages/dsh-user-scope/tests/lifecycle.spec.ts | 6 | static-import | @deepseek-ai/dsh-workspace | yes | public-stable | no |
-| packages/dsh-value-mode/src/client/ModelPicker.tsx | 1 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
-| packages/dsh-value-mode/src/client/index.ts | 6 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-value-mode/src/client/ModelPicker.tsx | 3 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
+| packages/dsh-value-mode/src/client/index.ts | 9 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/index.ts | 11 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/index.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/index.ts | 13 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/index.ts | 14 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-value-mode/src/client/index.ts | 15 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
-| packages/dsh-value-mode/src/client/model-catalog.ts | 1 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
+| packages/dsh-value-mode/src/client/model-catalog.ts | 2 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/model-catalog.ts | 3 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
-| packages/dsh-value-mode/src/core/expert.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
+| packages/dsh-value-mode/src/core/expert.ts | 2 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-value-mode/src/core/expert.ts | 3 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-value-mode/src/core/model-selection.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-value-mode/src/core/routed-call.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
-| packages/dsh-value-mode/src/index.ts | 10 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-value-mode/src/index.ts | 14 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-value-mode/src/index.ts | 15 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
 | packages/dsh-value-mode/src/index.ts | 16 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
 | packages/dsh-value-mode/src/index.ts | 17 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-value-mode/src/index.ts | 18 | static-import | @deepseek-ai/dsh-agent | yes | public-stable | no |
-| packages/dsh-value-mode/src/preset-registry.ts | 2 | static-import | @deepseek-ai/dsh-agent-preset-registry | yes | public-stable | no |
-| packages/dsh-value-mode/tests/routing.spec.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/bridge.ts | 15 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-value-mode/src/preset-registry.ts | 6 | static-import | @deepseek-ai/dsh-agent-preset-registry | yes | public-stable | no |
+| packages/dsh-value-mode/tests/routing.spec.ts | 5 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/bridge.ts | 17 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/bridge.ts | 18 | static-import | @deepseek-ai/dsh-settings | no | public-stable | no |
 | packages/dsh-web-ui-settings/src/bridge.ts | 19 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/chatgpt-auth-routes.ts | 1 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | yes |
+| packages/dsh-web-ui-settings/src/chatgpt-auth-routes.ts | 2 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | yes |
 | packages/dsh-web-ui-settings/src/chatgpt-auth.ts | 1 | static-import | @deepseek-ai/dsh-authorization | yes | public-stable | yes |
 | packages/dsh-web-ui-settings/src/chatgpt-auth.ts | 7 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | yes |
-| packages/dsh-web-ui-settings/src/client/CommunityPluginsSettingsCard.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/client/DockPluginOptions.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/client/DockSettingsPage.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/client/ProjectDialog.tsx | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/src/client/CommunityPluginsSettingsCard.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/src/client/DockPluginOptions.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/client/DockSettingsPage.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/client/ProjectDialog.tsx | 3 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/ProjectDialog.tsx | 4 | static-import | @deepseek-ai/dsh-api-workspace-controller/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/ProjectDialog.tsx | 5 | static-import | @deepseek-ai/dsh-client-ui-workspace/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/client/RelayOnboardingCard.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/client/WebUIPluginsCard.tsx | 7 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/client/compat-settings-scope.ts | 17 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/src/client/RelayOnboardingCard.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/client/WebUIPluginsCard.tsx | 8 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/client/compat-settings-scope.ts | 20 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/compat-settings-scope.ts | 21 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/compat-settings-scope.ts | 22 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/compat-settings-scope.ts | 23 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/compat-settings-scope.ts | 24 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
 | packages/dsh-web-ui-settings/src/client/compat-settings-scope.ts | 25 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/client/desktop-extension-dock.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-plugin-market/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/client/desktop-preset-navigation.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | yes |
-| packages/dsh-web-ui-settings/src/client/dock-slot-mirror.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/client/desktop-extension-dock.tsx | 10 | static-import | @deepseek-ai/dsh-client-ui-plugin-market/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/src/client/desktop-preset-navigation.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | yes |
+| packages/dsh-web-ui-settings/src/client/dock-slot-mirror.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/client/dock-slot-mirror.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/client/index.ts | 8 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/src/client/index.ts | 11 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/index.ts | 14 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/index.ts | 16 | static-import | @deepseek-ai/dsh-client-ui-settings-models/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/index.ts | 17 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/index.ts | 18 | static-import | @deepseek-ai/dsh-client-ui-model-selection/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/index.ts | 19 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/client/relay-auth-failures.ts | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/client/relay-error-fallback.tsx | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/src/client/relay-error-fallback.tsx | 3 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/relay-send-guard.ts | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/src/client/relay-send-guard.ts | 2 | static-import | @deepseek-ai/dsh-api-session-controller/types | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/client/relay-send-guard.ts | 3 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/client/remote-access-plugin-row.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/client/remote-access-plugin-row.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/client/remote-access-plugin-row.ts | 3 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | yes |
+| packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 4 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 5 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 6 | static-import | @deepseek-ai/dsh-client-ui-workspace/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 7 | static-export | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 8 | static-export | @deepseek-ai/dsh-client-store | yes | public-stable | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 9 | static-export | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | yes |
 | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 10 | static-export | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | yes |
-| packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 11 | static-export | @deepseek-ai/dsh-client-ui-primitives | yes | public-stable | yes |
-| packages/dsh-web-ui-settings/src/client/work-mode/OfficeAppsComposerBar.tsx | 1 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/src/custom-provider-key-sdk-adapter.ts | 1 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | yes |
+| packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 13 | static-export | @deepseek-ai/dsh-client-ui-primitives | no | public-stable | yes |
+| packages/dsh-web-ui-settings/src/client/work-mode/OfficeAppsComposerBar.tsx | 3 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/src/custom-provider-key-sdk-adapter.ts | 2 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | yes |
 | packages/dsh-web-ui-settings/src/custom-provider-key-sdk-adapter.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | yes |
-| packages/dsh-web-ui-settings/src/index.ts | 13 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/index.ts | 17 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/index.ts | 18 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/index.ts | 19 | static-import | @deepseek-ai/dsh-cmdline | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/relay-default-on-ready.ts | 1 | static-import | @deepseek-ai/dsh-cmdline | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/relay-routes.ts | 11 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/relay-routes.ts | 12 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/relay-routes.ts | 13 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | no |
 | packages/dsh-web-ui-settings/src/relay-routes.ts | 14 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/relay-routes.ts | 15 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/dsh-web-ui-settings/tests/bridge.spec.ts | 7 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-web-ui-settings/tests/bridge.spec.ts | 9 | static-import | @deepseek-ai/dsh-settings | no | public-stable | no |
 | packages/dsh-web-ui-settings/tests/bridge.spec.ts | 10 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
-| packages/dsh-web-ui-settings/tests/community-settings.spec.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/tests/compat-scope.spec.ts | 10 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/tests/compat-scope.spec.ts | 12 | static-import | @deepseek-ai/dsh-client-store | yes | public-stable | no |
-| packages/dsh-web-ui-settings/tests/dock-plugin-options.spec.tsx | 2 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
-| packages/dsh-web-ui-settings/tests/dock-slot-mirror.spec.tsx | 1 | static-import | @deepseek-ai/dsh-client-ui-slots | no | public-stable | no |
+| packages/dsh-web-ui-settings/tests/community-settings.spec.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/tests/compat-scope.spec.ts | 11 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/dsh-web-ui-settings/tests/compat-scope.spec.ts | 47 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
+| packages/dsh-web-ui-settings/tests/dock-plugin-options.spec.tsx | 4 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/dsh-web-ui-settings/tests/dock-slot-mirror.spec.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-slots | no | public-stable | no |
 | packages/dsh-web-ui-settings/tests/dock-slot-mirror.spec.tsx | 4 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
 | packages/dsh-web-ui-settings/tests/relay-auth-failures.spec.ts | 2 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/tests/relay-error-fallback.spec.tsx | 2 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
-| packages/dsh-web-ui-settings/tests/relay-routes.spec.ts | 1 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
+| packages/dsh-web-ui-settings/tests/relay-routes.spec.ts | 4 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | no |
 | packages/dsh-web-ui-settings/tests/relay-routes.spec.ts | 5 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-web-ui-settings/tests/relay-send-guard.spec.ts | 2 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/tests/relay-send-guard.spec.ts | 3 | static-import | @deepseek-ai/dsh-client-ui-conversation/client | yes | public-experimental | no |
 | packages/dsh-web-ui-settings/tests/settings-sdk-adapter.ts | 1 | static-export | @deepseek-ai/dsh-client-ui-slots | no | public-stable | yes |
 | packages/dsh-web-ui-settings/tests/settings-sdk-adapter.ts | 2 | static-export | @deepseek-ai/dsh-client-store | no | public-stable | yes |
-| packages/skins/skin-center/src/client/SkinCenter.tsx | 11 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
+| packages/skins/skin-center/src/client/SkinCenter.tsx | 12 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/skins/skin-center/src/client/SkinCenter.tsx | 13 | static-import | @deepseek-ai/dsh-client-ui-theme/client | yes | public-experimental | no |
 | packages/skins/skin-center/src/client/background.ts | 16 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/skins/skin-center/src/client/index.ts | 10 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| packages/skins/skin-center/src/client/index.ts | 11 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/skins/skin-center/src/client/index.ts | 14 | static-import | @deepseek-ai/dsh-client-ui-theme/client | yes | public-experimental | no |
 | packages/skins/skin-center/src/client/index.ts | 16 | static-import | @deepseek-ai/dsh-client-locale/client | yes | public-experimental | no |
 | packages/skins/skin-center/src/client/index.ts | 18 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/skins/skin-center/src/index.ts | 11 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
-| packages/skins/skin-center/src/index.ts | 13 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/skins/skin-center/src/routes.ts | 21 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/skins/skin-center/tests/routes.spec.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
-| packages/skins/ths/src/client/index.ts | 12 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
-| packages/skins/trading/src/client/index.ts | 22 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
+| packages/skins/skin-center/src/index.ts | 12 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/skins/skin-center/src/index.ts | 15 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/skins/skin-center/src/routes.ts | 24 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/skins/skin-center/tests/routes.spec.ts | 11 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/skins/ths/src/client/index.ts | 13 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
+| packages/skins/trading/src/client/index.ts | 23 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
 | packages/skins/trading/src/client/quotes.ts | 22 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
-| scripts/dsh-import-boundary.test.mjs | 86 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
-| scripts/dsh-import-boundary.test.mjs | 87 | static-import | @deepseek-ai/dsh-settings | no | public-stable | no |
-| scripts/dsh-import-boundary.test.mjs | 88 | static-import | @deepseek-ai/dsh-settings | no | public-stable | no |
 | shared/client/settings/settings-form.ts | 10 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
 | shared/client/settings/settings-form.ts | 11 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| shared/host/presets/preset-registry.ts | 1 | static-import | @deepseek-ai/dsh-agent-preset-registry | yes | public-stable | yes |
-| shared/tests/settings-form.spec.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
+| shared/host/presets/preset-registry.ts | 5 | static-import | @deepseek-ai/dsh-agent-preset-registry | yes | public-stable | yes |
+| shared/tests/settings-form.spec.ts | 2 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 
 ## Slot, Host service, Profile/Home, Workspace, Session, and Runtime lifecycle seams
 
@@ -1210,44 +1202,44 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/profile-baseline-quarantine.mjs | 343 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile-migration.mjs | 60 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile-migration.mjs | 72 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 754 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 772 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 796 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 797 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 797 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 798 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 800 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 804 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 805 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 805 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 764 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 782 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 806 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 809 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1146 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1177 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1382 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1388 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1450 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1452 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1477 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1502 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1503 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1504 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1505 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1514 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1516 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1538 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1539 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1556 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1599 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1617 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1630 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1645 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1697 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/src/profile.mjs | 1771 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/src/prompt-customizer-feature.mjs | 88 | profileDir |
-| profile-home | apps/dsh-desktop/src/prompt-customizer-feature.mjs | 89 | profileDir |
-| profile-home | apps/dsh-desktop/src/prompt-customizer-feature.mjs | 90 | profileDir |
-| profile-home | apps/dsh-desktop/src/prompt-customizer-feature.mjs | 128 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 807 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 807 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 808 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 810 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 814 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 815 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 815 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 816 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 819 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1156 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1187 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1392 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1398 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1460 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1462 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1487 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1512 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1513 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1514 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1515 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1524 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1526 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1548 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1549 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1566 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1608 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1626 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1639 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1654 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1706 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/src/profile.mjs | 1780 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/src/prompt-customizer-feature.mjs | 77 | profileDir |
+| profile-home | apps/dsh-desktop/src/prompt-customizer-feature.mjs | 78 | profileDir |
+| profile-home | apps/dsh-desktop/src/prompt-customizer-feature.mjs | 79 | profileDir |
+| profile-home | apps/dsh-desktop/src/prompt-customizer-feature.mjs | 117 | profileDir |
 | profile-home | apps/dsh-desktop/src/repair-transaction.mjs | 127 | profileDir |
 | profile-home | apps/dsh-desktop/src/repair-transaction.mjs | 138 | profileDir |
 | profile-home | apps/dsh-desktop/src/repair-transaction.mjs | 138 | profileDir |
@@ -1299,10 +1291,10 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/runtime-provider.mjs | 229 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-provider.mjs | 230 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-provider.mjs | 231 | profileDir |
-| profile-home | apps/dsh-desktop/src/skill-market-activation.mjs | 91 | profileDir |
-| profile-home | apps/dsh-desktop/src/skill-market-activation.mjs | 96 | profileDir |
-| profile-home | apps/dsh-desktop/src/skill-market-activation.mjs | 98 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/skill-market-activation.mjs | 137 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/skill-market-activation.mjs | 80 | profileDir |
+| profile-home | apps/dsh-desktop/src/skill-market-activation.mjs | 85 | profileDir |
+| profile-home | apps/dsh-desktop/src/skill-market-activation.mjs | 87 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/skill-market-activation.mjs | 126 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/src/user-plugin-archive.mjs | 63 | profileDir |
 | profile-home | apps/dsh-desktop/src/user-plugin-archive.mjs | 362 | profileDir |
 | profile-home | apps/dsh-desktop/src/user-plugin-archive.mjs | 363 | profileDir |
@@ -2028,15 +2020,15 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 30 | profileDir |
 | profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 32 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 35 | profileDir |
-| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 56 | profileDir |
-| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 60 | profileDir |
-| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 91 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 111 | profileDir |
-| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 118 | profileDir |
-| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 142 | profileDir |
-| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 145 | profileDir |
+| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 64 | profileDir |
+| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 68 | profileDir |
+| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 99 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 119 | profileDir |
+| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 126 | profileDir |
 | profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 150 | profileDir |
-| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 152 | profileDir |
+| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 153 | profileDir |
+| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 158 | profileDir |
+| profile-home | apps/dsh-desktop/test/prompt-customizer-feature.test.mjs | 160 | profileDir |
 | profile-home | apps/dsh-desktop/test/qqbot.test.mjs | 21 | profileDir |
 | profile-home | apps/dsh-desktop/test/qqbot.test.mjs | 22 | profileDir |
 | profile-home | apps/dsh-desktop/test/qqbot.test.mjs | 25 | profileDir |
@@ -2164,43 +2156,43 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 40 | profileDir |
 | profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 41 | profileDir |
 | profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 42 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 58 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 62 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 81 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 81 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 82 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 82 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 86 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 89 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 92 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 94 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 67 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 71 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 90 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 90 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 91 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 91 | profileDir |
 | profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 95 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 129 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 130 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 98 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 101 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 103 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 104 | profileDir |
 | profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 138 | profileDir |
 | profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 139 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 146 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 150 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 151 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 156 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 147 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 148 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 155 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 159 | profileDir |
 | profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 160 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 161 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 164 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 168 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 176 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 182 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 190 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 165 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 169 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 170 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 173 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 177 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 185 | profileDir |
 | profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 191 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 192 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 216 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 224 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 228 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 244 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 249 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 251 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 259 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 263 | profileDir |
-| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 265 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 199 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 200 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 201 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 225 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 233 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 237 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 253 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 258 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 260 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 268 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 272 | profileDir |
+| profile-home | apps/dsh-desktop/test/skill-market-activation.test.mjs | 274 | profileDir |
 | profile-home | apps/dsh-desktop/test/skill-market.test.mjs | 17 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/skill-market.test.mjs | 81 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/skill-market.test.mjs | 85 | ensureDesktopProfile |
@@ -2384,13 +2376,13 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/skins/skin-center/tests/skin-switch.spec.ts | 414 | DSH_PROFILE |
 | profile-home | packages/skins/skin-center/tests/skin-switch.spec.ts | 414 | DSH_HOME |
 | profile-home | packages/skins/skin-center/tests/skin-switch.spec.ts | 416 | profileDir |
-| profile-home | scripts/audit-dsh-coupling.mjs | 34 | ensureDesktopProfile |
-| profile-home | scripts/audit-dsh-coupling.mjs | 34 | resolveRuntimePackages |
-| profile-home | scripts/audit-dsh-coupling.mjs | 34 | resolveDshCliPath |
-| profile-home | scripts/audit-dsh-coupling.mjs | 34 | DSH_HOME |
-| profile-home | scripts/audit-dsh-coupling.mjs | 34 | DSH_PROFILE |
-| profile-home | scripts/audit-dsh-coupling.mjs | 34 | profileDir |
-| profile-home | scripts/audit-dsh-coupling.mjs | 34 | runtimeHome |
+| profile-home | scripts/audit-dsh-coupling.mjs | 33 | ensureDesktopProfile |
+| profile-home | scripts/audit-dsh-coupling.mjs | 33 | resolveRuntimePackages |
+| profile-home | scripts/audit-dsh-coupling.mjs | 33 | resolveDshCliPath |
+| profile-home | scripts/audit-dsh-coupling.mjs | 33 | DSH_HOME |
+| profile-home | scripts/audit-dsh-coupling.mjs | 33 | DSH_PROFILE |
+| profile-home | scripts/audit-dsh-coupling.mjs | 33 | profileDir |
+| profile-home | scripts/audit-dsh-coupling.mjs | 33 | runtimeHome |
 | profile-home | scripts/dsh-skin.test.mjs | 21 | DSH_HOME |
 | profile-home | scripts/dsh-skin.test.mjs | 68 | DSH_HOME |
 | profile-home | scripts/dsh-skin.test.mjs | 75 | DSH_HOME |

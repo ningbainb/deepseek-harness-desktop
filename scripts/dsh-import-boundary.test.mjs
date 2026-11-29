@@ -60,6 +60,36 @@ test('boundary rejects a new import and permits controlled adapter imports', () 
   }], baseline), [])
 })
 
+test('SDK edges preserve their source statement, binding kind and line', () => {
+  const source = [
+    "import type { Request } from 'node:http'",
+    "import { credentialRef, type Provider } from '@deepseek-ai/dsh-credentials'",
+    'export type Limits = Record<string, number>',
+    "export { Button } from '@deepseek-ai/dsh-client-ui-primitives'",
+    "import { type Session } from '@deepseek-ai/dsh-session'",
+    "export { type Identity } from '@deepseek-ai/dsh-session'",
+    "type Snapshot = import('@deepseek-ai/dsh-session').Snapshot",
+    "import type Legacy = require('@deepseek-ai/dsh-runtime')",
+    "import Runtime = require('@deepseek-ai/dsh-runtime')",
+    "const future = import('@deepseek-ai/dsh-workspace', { with: { type: 'json' } })",
+    "// require('@deepseek-ai/dsh-comment')",
+    `const fixture = "import '@deepseek-ai/dsh-string'"`,
+    "import '@deepseek-ai/dsh-side-effects'",
+  ].join('\n')
+  assert.deepEqual(scanSourceText(source).map(({ line, kind, specifier, typeOnly }) =>
+    [line, kind, specifier, typeOnly]), [
+    [2, 'static-import', '@deepseek-ai/dsh-credentials', false],
+    [4, 'static-export', '@deepseek-ai/dsh-client-ui-primitives', false],
+    [5, 'static-import', '@deepseek-ai/dsh-session', true],
+    [6, 'static-export', '@deepseek-ai/dsh-session', true],
+    [7, 'dynamic-import', '@deepseek-ai/dsh-session', true],
+    [8, 'require', '@deepseek-ai/dsh-runtime', true],
+    [9, 'require', '@deepseek-ai/dsh-runtime', false],
+    [10, 'dynamic-import', '@deepseek-ai/dsh-workspace', false],
+    [13, 'static-import', '@deepseek-ai/dsh-side-effects', false],
+  ])
+})
+
 test('repository file listing omits tracked files deleted from the working tree', async () => {
   const root = await mkdtemp(resolve(tmpdir(), 'dsh-import-files-'))
   try {
@@ -117,6 +147,21 @@ test('SDK adapters do not permit imports from adjacent application modules', () 
   assert.deepEqual(compareImportBoundary(entries, baseline), [])
   const adjacent = entries.map(entry => ({ ...entry, path: `${entry.path}.uncontrolled.ts` }))
   assert.equal(compareImportBoundary(adjacent, baseline).length, adjacent.length)
+})
+
+test('the SDK scan includes the declared source entry of a no-build package under lib', async t => {
+  const root = await mkdtemp(resolve(tmpdir(), 'dsh-sdk-entry-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await execFileAsync('git', ['init'], { cwd: root, windowsHide: true })
+  for (const name of ['source', 'built']) {
+    const directory = resolve(root, 'packages', name)
+    const scripts = name === 'built' ? { build: 'tsc' } : {}
+    await mkdir(resolve(directory, 'lib'), { recursive: true })
+    await writeFile(resolve(directory, 'package.json'), JSON.stringify({ name, scripts, main: 'lib/index.mjs' }))
+    await writeFile(resolve(directory, 'lib/index.mjs'), "import '@deepseek-ai/dsh-host-webserver'\n")
+    await writeFile(resolve(directory, 'lib/bundle.js'), "import '@deepseek-ai/dsh-settings'\n")
+  }
+  assert.deepEqual((await scanRepositoryImports(root)).map(entry => entry.path), ['packages/source/lib/index.mjs'])
 })
 
 test('repository matches the committed direct-import baseline', async () => {

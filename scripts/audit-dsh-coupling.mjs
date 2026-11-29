@@ -4,10 +4,10 @@ import { dirname, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
+  CONTROLLED_PREFIXES,
   REPOSITORY_ROOT,
   isControlledImportPath,
-  isIgnoredRepositorySourcePath,
-  listRepositoryFiles,
+  listSdkSourceFiles,
   scanRepositoryImports,
 } from './dsh-import-boundary.mjs'
 
@@ -15,7 +15,6 @@ const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 export const AUDIT_JSON_PATH = resolve(REPOSITORY_ROOT, 'docs/archive/desktop-2.5-dsh-coupling-audit.json')
 export const AUDIT_MARKDOWN_PATH = resolve(REPOSITORY_ROOT, 'docs/archive/desktop-2.5-dsh-coupling-audit.md')
 
-const SCANNED_SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx'])
 const SEAM_PATTERNS = Object.freeze([
   {
     category: 'slot',
@@ -59,11 +58,6 @@ function lineAt(source, index) {
   return source.slice(0, index).split(/\r?\n/u).length
 }
 
-function sourceExtension(path) {
-  const dot = path.lastIndexOf('.')
-  return dot < 0 ? '' : path.slice(dot)
-}
-
 function classifyImport(item) {
   if (item.path.startsWith('packages/dsh-desktop-compat/')) return 'compatibility-patch'
   if (item.specifier.includes('/src/') || item.specifier.includes('/lib/')) return 'private-high-risk'
@@ -72,13 +66,7 @@ function classifyImport(item) {
 }
 
 export async function scanRuntimeSeams(root = REPOSITORY_ROOT) {
-  const paths = (await listRepositoryFiles(root))
-    .map((path) => path.split('\\').join('/'))
-    .filter((path) => SCANNED_SOURCE_EXTENSIONS.has(sourceExtension(path)))
-    .filter((path) => !isIgnoredRepositorySourcePath(path))
-    .filter((path) => !path.includes('/lib/') && !path.includes('/dist/') && !path.includes('/build/'))
-    .filter((path) => !path.endsWith('.d.ts'))
-    .toSorted()
+  const paths = await listSdkSourceFiles(root)
   const results = []
   for (const path of paths) {
     const source = canonicalText(await readFile(resolve(root, path), 'utf8'))
@@ -121,10 +109,7 @@ export async function createCouplingAudit(root = REPOSITORY_ROOT) {
     upstreamVersion: desktopManifest.dependencies?.['@deepseek-ai/dsh'],
     lockfileSha256: lockfileHash(lockfile),
     policy: {
-      controlledImportPrefixes: [
-        'apps/dsh-desktop/src/runtime-provider.mjs',
-        'packages/dsh-desktop-compat/src/',
-      ],
+      controlledImportPrefixes: [...CONTROLLED_PREFIXES],
       capabilityIsNotAuthorization: true,
     },
     imports: imports.map((item) => ({

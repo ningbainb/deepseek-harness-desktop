@@ -5,8 +5,34 @@
   "lockfileSha256": "5d8cc74f176bbc0732208ddf91ce657b15ed78db652fda25a20d9f0f19ffaa94",
   "policy": {
     "controlledImportPrefixes": [
+      "shared/host/presets/preset-registry.ts",
+      "apps/dsh-desktop/src/atomic-write-adapter.mjs",
+      "apps/dsh-desktop/src/skill-market-sdk-adapter.mjs",
+      "apps/dsh-desktop/src/runtime-client-hmr.mjs",
+      "apps/dsh-desktop/src/runtime-market-team-compat.mjs",
       "apps/dsh-desktop/src/runtime-provider.mjs",
-      "packages/dsh-desktop-compat/src/"
+      "apps/dsh-desktop/src/runtime-remote-web-patches.mjs",
+      "packages/dsh-agent-inbox/src/host/sdk-adapter.ts",
+      "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
+      "packages/dsh-remote-web-ui/src/host-sdk-adapter.ts",
+      "packages/dsh-remote-web-ui/src/client/slot-contracts.ts",
+      "apps/dsh-desktop/src/runtime-subagent-list-compat.mjs",
+      "packages/dsh-desktop-pipe-webserver/lib/",
+      "packages/dsh-desktop-compat/src/",
+      "packages/dsh-desktop-repair/src/",
+      "packages/dsh-privacy-shield/src/host/sdk-adapter.ts",
+      "packages/dsh-checkpoints/src/core/sdk-adapter.ts",
+      "packages/dsh-checkpoints/src/host/sdk-adapter.ts",
+      "packages/dsh-local-search/src/host/sdk-adapter.ts",
+      "packages/dsh-git-graph/src/client/slot-contracts.ts",
+      "packages/dsh-tool-describe-image/src/model-capability.ts",
+      "packages/dsh-web-ui-settings/src/chatgpt-auth",
+      "packages/dsh-web-ui-settings/src/custom-provider-key-sdk-adapter.ts",
+      "packages/dsh-web-ui-settings/src/client/desktop-preset-navigation.ts",
+      "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
+      "packages/dsh-web-ui-settings/tests/settings-sdk-adapter.ts",
+      "packages/dsh-model-preferences/src/client/persist-config.ts",
+      "packages/dsh-personal-prompt/src/client/persist-config.ts"
     ],
     "capabilityIsNotAuthorization": true
   },
@@ -15,7 +41,7 @@
       "path": "apps/dsh-desktop/scripts/conversation-history-fixture.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -33,7 +59,7 @@
       "path": "apps/dsh-desktop/scripts/verify-sidebar-installed-profile.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 6,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -42,7 +68,7 @@
       "path": "apps/dsh-desktop/scripts/verify-sidebar-package-pipeline.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 7,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -51,7 +77,7 @@
       "path": "apps/dsh-desktop/scripts/verify-window-chrome.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 9,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -69,7 +95,7 @@
       "path": "apps/dsh-desktop/scripts/verify-workspace-relocation.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 12,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -132,7 +158,7 @@
       "path": "apps/dsh-desktop/src/runtime-launcher.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 7,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -168,7 +194,7 @@
       "path": "apps/dsh-desktop/src/runtime-legacy-settings.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 8,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -186,7 +212,7 @@
       "path": "apps/dsh-desktop/src/runtime-market-team-compat.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
@@ -213,7 +239,7 @@
       "path": "apps/dsh-desktop/src/runtime-subagent-list-compat.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-scope",
-      "line": 1,
+      "line": 2,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
@@ -249,7 +275,7 @@
       "path": "apps/dsh-desktop/test/conversation-import/session-bridge-transaction.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 5,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -258,7 +284,7 @@
       "path": "apps/dsh-desktop/test/conversation-import/transcript-protocol-events.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -267,7 +293,7 @@
       "path": "apps/dsh-desktop/test/custom-presets-runtime.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session-projection",
-      "line": 1,
+      "line": 10,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -294,7 +320,7 @@
       "path": "apps/dsh-desktop/test/fixtures/verify-legacy-user-snapshot.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 8,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -303,7 +329,7 @@
       "path": "apps/dsh-desktop/test/manual-compaction.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-command-compact",
-      "line": 1,
+      "line": 5,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -363,46 +389,10 @@
       "controlled": false
     },
     {
-      "path": "apps/dsh-desktop/test/packaged-runtime-sdk-identity.test.mjs",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
-      "typeOnly": false,
-      "classification": "public-stable",
-      "controlled": false
-    },
-    {
-      "path": "apps/dsh-desktop/test/packaged-runtime-sdk-identity.test.mjs",
-      "kind": "static-export",
-      "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 19,
-      "typeOnly": false,
-      "classification": "public-stable",
-      "controlled": false
-    },
-    {
-      "path": "apps/dsh-desktop/test/packaged-runtime-sdk-identity.test.mjs",
-      "kind": "static-export",
-      "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 51,
-      "typeOnly": false,
-      "classification": "public-stable",
-      "controlled": false
-    },
-    {
-      "path": "apps/dsh-desktop/test/packaged-runtime-sdk-identity.test.mjs",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 53,
-      "typeOnly": false,
-      "classification": "public-stable",
-      "controlled": false
-    },
-    {
       "path": "apps/dsh-desktop/test/runtime-agent-team-migration.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 4,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -411,7 +401,7 @@
       "path": "apps/dsh-desktop/test/runtime-client-hmr.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -420,7 +410,7 @@
       "path": "apps/dsh-desktop/test/runtime-community-index.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 6,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -429,7 +419,7 @@
       "path": "apps/dsh-desktop/test/runtime-config-editor.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 8,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -438,7 +428,7 @@
       "path": "apps/dsh-desktop/test/runtime-legacy-settings.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 11,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -447,7 +437,7 @@
       "path": "apps/dsh-desktop/test/runtime-permission-presets.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 9,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -456,7 +446,7 @@
       "path": "apps/dsh-desktop/test/runtime-profile-composition.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 9,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -465,7 +455,7 @@
       "path": "apps/dsh-desktop/test/runtime-profile-recovery-order.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 6,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -474,7 +464,7 @@
       "path": "apps/dsh-desktop/test/sidebar-runtime-compatibility.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-app-boot",
-      "line": 1,
+      "line": 7,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -492,7 +482,7 @@
       "path": "packages/dsh-agent-inbox/src/client/Panel.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-locale/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -591,7 +581,7 @@
       "path": "packages/dsh-agent-inbox/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-user-approval",
-      "line": 1,
+      "line": 6,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -636,7 +626,7 @@
       "path": "packages/dsh-agent-inbox/tests/inbox.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -663,7 +653,7 @@
       "path": "packages/dsh-aionui-panel/src/client/drag/DragFileInlay.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 15,
+      "line": 16,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -681,7 +671,7 @@
       "path": "packages/dsh-aionui-panel/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session/types",
-      "line": 16,
+      "line": 17,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -726,7 +716,7 @@
       "path": "packages/dsh-aionui-panel/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-sidebar-right/client",
-      "line": 23,
+      "line": 33,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -735,7 +725,7 @@
       "path": "packages/dsh-aionui-panel/src/client/native-browser.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 2,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -744,7 +734,7 @@
       "path": "packages/dsh-aionui-panel/src/client/native-browser.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-sidebar-right/client",
-      "line": 4,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -753,7 +743,7 @@
       "path": "packages/dsh-aionui-panel/src/client/native-panels.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 2,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -798,7 +788,7 @@
       "path": "packages/dsh-aionui-panel/src/host/gate.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-workspace",
-      "line": 10,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -807,7 +797,7 @@
       "path": "packages/dsh-aionui-panel/src/host/git-service.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-subprocess",
-      "line": 11,
+      "line": 14,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -825,7 +815,7 @@
       "path": "packages/dsh-aionui-panel/src/host/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 9,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -834,7 +824,7 @@
       "path": "packages/dsh-aionui-panel/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 17,
+      "line": 18,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -870,7 +860,7 @@
       "path": "packages/dsh-chat-artifacts/src/client/ArtifactCard.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 1,
+      "line": 2,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -888,7 +878,7 @@
       "path": "packages/dsh-chat-artifacts/src/client/ArtifactFenceEnhancer.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-chat/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -906,7 +896,7 @@
       "path": "packages/dsh-chat-artifacts/src/client/ArtifactFullscreenModal.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 1,
+      "line": 2,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -924,7 +914,7 @@
       "path": "packages/dsh-chat-artifacts/src/client/ArtifactLiveNode.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-chat/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -1005,7 +995,7 @@
       "path": "packages/dsh-chat-artifacts/src/client/McpAppFrame.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1023,7 +1013,7 @@
       "path": "packages/dsh-chat-artifacts/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-locale/client",
-      "line": 10,
+      "line": 11,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -1057,19 +1047,10 @@
     },
     {
       "path": "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 1,
-      "typeOnly": true,
-      "classification": "public-stable",
-      "controlled": true
-    },
-    {
-      "path": "packages/dsh-chat-artifacts/src/client/sdk-adapter.ts",
       "kind": "static-export",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 3,
-      "typeOnly": true,
+      "line": 5,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
     },
@@ -1131,7 +1112,7 @@
       "path": "packages/dsh-chat-artifacts/src/host/diagram-runtime.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1140,7 +1121,7 @@
       "path": "packages/dsh-chat-artifacts/src/host/mcp-app-bridge.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-user-approval",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1158,7 +1139,7 @@
       "path": "packages/dsh-chat-artifacts/src/host/mcp-app-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1167,7 +1148,7 @@
       "path": "packages/dsh-chat-artifacts/src/host/mcp-app-servers.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1185,7 +1166,7 @@
       "path": "packages/dsh-chat-artifacts/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 12,
+      "line": 16,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1221,7 +1202,7 @@
       "path": "packages/dsh-chat-artifacts/tests/mcp-app-host.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1230,7 +1211,7 @@
       "path": "packages/dsh-chat-artifacts/tests/tool.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 1,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1311,7 +1292,7 @@
       "path": "packages/dsh-checkpoints/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-locale/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -1356,7 +1337,7 @@
       "path": "packages/dsh-checkpoints/src/host/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1374,7 +1355,7 @@
       "path": "packages/dsh-checkpoints/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1419,7 +1400,7 @@
       "path": "packages/dsh-data-location/src/client/Panel.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-locale/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -1455,7 +1436,7 @@
       "path": "packages/dsh-desktop-client-hmr/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-modules/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -1464,7 +1445,7 @@
       "path": "packages/dsh-desktop-client-hmr/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -1491,7 +1472,7 @@
       "path": "packages/dsh-desktop-compat/src/acp/acp-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 7,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1509,7 +1490,7 @@
       "path": "packages/dsh-desktop-compat/src/agent-wsl-tool.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1527,7 +1508,7 @@
       "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 11,
+      "line": 12,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1590,7 +1571,7 @@
       "path": "packages/dsh-desktop-compat/src/connectors/connector-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1599,7 +1580,7 @@
       "path": "packages/dsh-desktop-compat/src/control-tool-approval.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1608,7 +1589,7 @@
       "path": "packages/dsh-desktop-compat/src/conversation-import-route.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 3,
+      "line": 6,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1644,7 +1625,7 @@
       "path": "packages/dsh-desktop-compat/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1761,8 +1742,8 @@
       "path": "packages/dsh-desktop-compat/src/session-recovery.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session-format-catalog",
-      "line": 1,
-      "typeOnly": true,
+      "line": 2,
+      "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true
     },
@@ -1779,7 +1760,7 @@
       "path": "packages/dsh-desktop-compat/src/session-title-checkpoint.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1797,7 +1778,7 @@
       "path": "packages/dsh-desktop-compat/src/tool-call-normalization.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1815,7 +1796,7 @@
       "path": "packages/dsh-desktop-compat/src/transcript-balance.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1824,7 +1805,7 @@
       "path": "packages/dsh-desktop-compat/src/workspace-file-open-route.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 3,
+      "line": 6,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1842,7 +1823,7 @@
       "path": "packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 1,
+      "line": 2,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": false
@@ -1860,7 +1841,7 @@
       "path": "packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 4,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": false
@@ -1887,7 +1868,7 @@
       "path": "packages/dsh-desktop-compat/tests/legacy-subagent-recovery.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session-format-catalog",
-      "line": 1,
+      "line": 7,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": false
@@ -1905,7 +1886,7 @@
       "path": "packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": false
@@ -1923,7 +1904,7 @@
       "path": "packages/dsh-desktop-compat/tests/session-title-checkpoint.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": false
@@ -1932,7 +1913,7 @@
       "path": "packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": false
@@ -1956,11 +1937,20 @@
       "controlled": false
     },
     {
+      "path": "packages/dsh-desktop-pipe-webserver/lib/index.mjs",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-host-webserver",
+      "line": 6,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-repair/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 3,
-      "typeOnly": true,
+      "line": 4,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
     },
@@ -2022,7 +2012,7 @@
       "path": "packages/dsh-desktop-repair/src/tools.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 1,
+      "line": 15,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
@@ -2031,7 +2021,7 @@
       "path": "packages/dsh-doc-ingest/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2058,7 +2048,7 @@
       "path": "packages/dsh-doc-ingest/tests/registration.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2067,7 +2057,7 @@
       "path": "packages/dsh-fast-ops/src/host/tool-registry.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2076,7 +2066,7 @@
       "path": "packages/dsh-git-graph/src/client/chips/BranchChip.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 2,
+      "line": 4,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -2085,8 +2075,8 @@
       "path": "packages/dsh-git-graph/src/client/chips/BranchPopover.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 8,
-      "typeOnly": true,
+      "line": 10,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -2103,7 +2093,7 @@
       "path": "packages/dsh-git-graph/src/client/chips/CreateBranchDialog.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 8,
+      "line": 9,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2121,7 +2111,7 @@
       "path": "packages/dsh-git-graph/src/client/graph/GraphDialog.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 7,
+      "line": 8,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -2139,7 +2129,7 @@
       "path": "packages/dsh-git-graph/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection/client",
-      "line": 2,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2184,7 +2174,7 @@
       "path": "packages/dsh-git-graph/src/host/git-service.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-subprocess",
-      "line": 10,
+      "line": 14,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2202,7 +2192,7 @@
       "path": "packages/dsh-git-graph/src/host/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 9,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2211,7 +2201,7 @@
       "path": "packages/dsh-git-graph/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 12,
+      "line": 16,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2238,7 +2228,7 @@
       "path": "packages/dsh-git-graph/tests/client.spec.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection/client",
-      "line": 11,
+      "line": 13,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2247,7 +2237,7 @@
       "path": "packages/dsh-liangshen/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-system-prompt",
-      "line": 17,
+      "line": 21,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2256,7 +2246,7 @@
       "path": "packages/dsh-liangshen/src/preset-registry.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent-preset-registry",
-      "line": 2,
+      "line": 6,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2265,7 +2255,7 @@
       "path": "packages/dsh-liangshen/tests/tool-bootstrap.test.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-system-prompt",
-      "line": 1,
+      "line": 2,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -2274,8 +2264,8 @@
       "path": "packages/dsh-live-stats/src/balance-service.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-credentials",
-      "line": 11,
-      "typeOnly": true,
+      "line": 13,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -2319,7 +2309,7 @@
       "path": "packages/dsh-live-stats/src/client/TpsLine.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-session-controller/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2346,7 +2336,7 @@
       "path": "packages/dsh-live-stats/src/client/TpsLine.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-conversation/client",
-      "line": 5,
+      "line": 8,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2373,7 +2363,7 @@
       "path": "packages/dsh-live-stats/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2427,7 +2417,7 @@
       "path": "packages/dsh-live-stats/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-session-controller/client",
-      "line": 13,
+      "line": 20,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2490,7 +2480,7 @@
       "path": "packages/dsh-live-stats/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2499,7 +2489,7 @@
       "path": "packages/dsh-live-stats/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session-projection",
-      "line": 3,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2517,7 +2507,7 @@
       "path": "packages/dsh-live-stats/src/projection.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session-projection/types",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2578,15 +2568,6 @@
     },
     {
       "path": "packages/dsh-live-stats/src/projection.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-token-meter/client",
-      "line": 12,
-      "typeOnly": true,
-      "classification": "public-experimental",
-      "controlled": false
-    },
-    {
-      "path": "packages/dsh-live-stats/src/projection.ts",
       "kind": "static-export",
       "specifier": "@deepseek-ai/dsh-token-meter/client",
       "line": 24,
@@ -2598,7 +2579,7 @@
       "path": "packages/dsh-live-stats/src/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 8,
+      "line": 9,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2607,7 +2588,7 @@
       "path": "packages/dsh-live-stats/tests/estimator.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 2,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -2616,7 +2597,7 @@
       "path": "packages/dsh-live-stats/tests/projection.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 6,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -2661,7 +2642,7 @@
       "path": "packages/dsh-live-stats/tests/routes.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2670,7 +2651,7 @@
       "path": "packages/dsh-live-stats/tests/tps-line.spec.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-session-controller/client",
-      "line": 3,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2679,7 +2660,7 @@
       "path": "packages/dsh-llm-antigravity/src/client/AcpChatView.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -2697,7 +2678,7 @@
       "path": "packages/dsh-llm-antigravity/src/client/AcpComposerControl.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-conversation/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2715,7 +2696,7 @@
       "path": "packages/dsh-llm-antigravity/src/client/AcpEnginePicker.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2724,7 +2705,7 @@
       "path": "packages/dsh-llm-antigravity/src/client/SettingsCard.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2760,7 +2741,7 @@
       "path": "packages/dsh-llm-antigravity/src/core/tool-bridge.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm/types",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2778,7 +2759,7 @@
       "path": "packages/dsh-llm-antigravity/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2787,7 +2768,7 @@
       "path": "packages/dsh-llm-antigravity/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 6,
+      "line": 7,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2814,7 +2795,7 @@
       "path": "packages/dsh-llm-antigravity/tests/provider.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 5,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -2832,7 +2813,7 @@
       "path": "packages/dsh-local-search/src/host/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2904,7 +2885,7 @@
       "path": "packages/dsh-local-search/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -2949,7 +2930,7 @@
       "path": "packages/dsh-memory/src/client/MemoryActivityPanel.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2958,7 +2939,7 @@
       "path": "packages/dsh-memory/src/client/MemorySettingsCard.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -2976,7 +2957,7 @@
       "path": "packages/dsh-memory/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3057,7 +3038,7 @@
       "path": "packages/dsh-memory/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3111,7 +3092,7 @@
       "path": "packages/dsh-memory/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 8,
+      "line": 10,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3138,7 +3119,7 @@
       "path": "packages/dsh-memory/src/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3147,7 +3128,7 @@
       "path": "packages/dsh-memory/src/store.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-home-paths",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -3192,7 +3173,7 @@
       "path": "packages/dsh-memory/tests/lock-acquisition.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-atomic-write",
-      "line": 1,
+      "line": 5,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -3210,7 +3191,7 @@
       "path": "packages/dsh-mode-switcher/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-locale/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3255,7 +3236,7 @@
       "path": "packages/dsh-mode-switcher/src/client/runtime-adapter.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-remotes/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3291,7 +3272,7 @@
       "path": "packages/dsh-model-preferences/src/client/BaiModelAccess.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3300,7 +3281,7 @@
       "path": "packages/dsh-model-preferences/src/client/ModelPreferencesCard.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-remotes/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3327,7 +3308,7 @@
       "path": "packages/dsh-model-preferences/src/client/ModelSelect.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-remotes/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3355,7 +3336,7 @@
       "kind": "dynamic-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
       "line": 25,
-      "typeOnly": false,
+      "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
     },
@@ -3363,7 +3344,7 @@
       "path": "packages/dsh-model-preferences/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 7,
+      "line": 8,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3534,7 +3515,7 @@
       "path": "packages/dsh-model-preferences/tests/composer-bai-policy.spec.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-model-selection/client",
-      "line": 2,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3543,7 +3524,7 @@
       "path": "packages/dsh-model-preferences/tests/projection.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-model-selection/client",
-      "line": 1,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3588,7 +3569,7 @@
       "path": "packages/dsh-particle-theme/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3660,7 +3641,7 @@
       "path": "packages/dsh-particle-theme/tests/controller.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3669,7 +3650,7 @@
       "path": "packages/dsh-particle-theme/tests/settings-card.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 10,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3678,7 +3659,7 @@
       "path": "packages/dsh-personal-prompt/src/client/PersonalPromptCard.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3696,7 +3677,7 @@
       "path": "packages/dsh-personal-prompt/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -3759,7 +3740,7 @@
       "path": "packages/dsh-personal-prompt/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3795,7 +3776,7 @@
       "path": "packages/dsh-personal-prompt/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-system-prompt",
-      "line": 6,
+      "line": 8,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3804,7 +3785,7 @@
       "path": "packages/dsh-personal-prompt/tests/host-plugin.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-scope",
-      "line": 1,
+      "line": 2,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -3813,7 +3794,7 @@
       "path": "packages/dsh-personal-prompt/tests/official-assembly.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session-projection",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -3849,7 +3830,7 @@
       "path": "packages/dsh-pet/src/client/PetDockEntry.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 12,
+      "line": 13,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3885,7 +3866,7 @@
       "path": "packages/dsh-pet/src/client/WhalePet.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 10,
+      "line": 14,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3894,7 +3875,7 @@
       "path": "packages/dsh-pet/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 13,
+      "line": 14,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4002,7 +3983,7 @@
       "path": "packages/dsh-pet/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 10,
+      "line": 11,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4020,7 +4001,7 @@
       "path": "packages/dsh-pet/src/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 10,
+      "line": 14,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4029,7 +4010,7 @@
       "path": "packages/dsh-pet/src/service.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 11,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4047,7 +4028,7 @@
       "path": "packages/dsh-pet/tests/service-enabled.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 1,
+      "line": 6,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4146,7 +4127,7 @@
       "path": "packages/dsh-release-plugin-adapter/src/client/adapter.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 2,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4191,7 +4172,7 @@
       "path": "packages/dsh-release-plugin-adapter/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4209,7 +4190,7 @@
       "path": "packages/dsh-release-plugin-adapter/tests/route.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4227,7 +4208,7 @@
       "path": "packages/dsh-remote-web-ui/src/client/PairFailedNotice.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 7,
+      "line": 8,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4236,7 +4217,7 @@
       "path": "packages/dsh-remote-web-ui/src/client/RemoteEntry.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 10,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4272,7 +4253,7 @@
       "path": "packages/dsh-remote-web-ui/src/client/RemotePanel.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 7,
+      "line": 9,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -4317,7 +4298,7 @@
       "path": "packages/dsh-remote-web-ui/src/client/UpdateEntry.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 8,
+      "line": 10,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4353,7 +4334,7 @@
       "path": "packages/dsh-remote-web-ui/src/client/deep-link.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-workspace-controller/client",
-      "line": 13,
+      "line": 14,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4389,7 +4370,7 @@
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 9,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4407,7 +4388,7 @@
       "path": "packages/dsh-remote-web-ui/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 18,
+      "line": 22,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4542,7 +4523,7 @@
       "path": "packages/dsh-remote-web-ui/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 11,
+      "line": 15,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4551,7 +4532,7 @@
       "path": "packages/dsh-remote-web-ui/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-gateway",
-      "line": 16,
+      "line": 17,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4578,7 +4559,7 @@
       "path": "packages/dsh-remote-web-ui/src/mobile-api-secure.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 7,
+      "line": 9,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4641,7 +4622,7 @@
       "path": "packages/dsh-remote-web-ui/src/mobile-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 11,
+      "line": 15,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4659,7 +4640,7 @@
       "path": "packages/dsh-remote-web-ui/src/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 11,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4668,7 +4649,7 @@
       "path": "packages/dsh-remote-web-ui/src/startup.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-cmdline",
-      "line": 12,
+      "line": 13,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -4677,7 +4658,7 @@
       "path": "packages/dsh-remote-web-ui/src/tunnel.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-home-paths",
-      "line": 15,
+      "line": 18,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -4686,7 +4667,7 @@
       "path": "packages/dsh-remote-web-ui/src/update-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 8,
+      "line": 9,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4695,8 +4676,8 @@
       "path": "packages/dsh-remote-web-ui/tests/host-route-ownership.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection",
-      "line": 2,
-      "typeOnly": true,
+      "line": 6,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -4713,7 +4694,7 @@
       "path": "packages/dsh-remote-web-ui/tests/mobile-api.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 7,
+      "line": 10,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4722,7 +4703,7 @@
       "path": "packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection",
-      "line": 1,
+      "line": 2,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -4749,7 +4730,7 @@
       "path": "packages/dsh-remote-web-ui/tests/mobile-isolation.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4758,7 +4739,7 @@
       "path": "packages/dsh-remote-web-ui/tests/mobile-routes.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 2,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4776,7 +4757,7 @@
       "path": "packages/dsh-remote-web-ui/tests/remote-entry.spec.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-workspace-controller/client",
-      "line": 3,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4803,7 +4784,7 @@
       "path": "packages/dsh-remote-web-ui/tests/routes.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 2,
+      "line": 6,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4812,7 +4793,7 @@
       "path": "packages/dsh-ssh/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-locale/client",
-      "line": 13,
+      "line": 15,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4839,7 +4820,7 @@
       "path": "packages/dsh-ssh/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 11,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4848,7 +4829,7 @@
       "path": "packages/dsh-ssh/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 13,
+      "line": 14,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4875,7 +4856,7 @@
       "path": "packages/dsh-ssh/src/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 10,
+      "line": 19,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4902,7 +4883,7 @@
       "path": "packages/dsh-ssh/tests/tools.test.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 7,
+      "line": 8,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -4947,7 +4928,7 @@
       "path": "packages/dsh-task-board/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-session-controller/client",
-      "line": 11,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5073,7 +5054,7 @@
       "path": "packages/dsh-task-board/src/host/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 2,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5082,7 +5063,7 @@
       "path": "packages/dsh-task-board/src/host/v3-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 3,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5091,7 +5072,7 @@
       "path": "packages/dsh-task-board/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 13,
+      "line": 18,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5100,7 +5081,7 @@
       "path": "packages/dsh-task-board/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 19,
+      "line": 20,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5118,7 +5099,7 @@
       "path": "packages/dsh-tool-describe-image/src/attach-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-attachment",
-      "line": 16,
+      "line": 18,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5154,7 +5135,7 @@
       "path": "packages/dsh-tool-describe-image/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 15,
+      "line": 16,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5226,8 +5207,8 @@
       "path": "packages/dsh-tool-describe-image/src/config-resolve.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-credentials",
-      "line": 10,
-      "typeOnly": true,
+      "line": 12,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -5253,7 +5234,7 @@
       "path": "packages/dsh-tool-describe-image/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 17,
+      "line": 18,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5280,7 +5261,7 @@
       "path": "packages/dsh-tool-describe-image/src/model-capability.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 2,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": true
@@ -5298,7 +5279,7 @@
       "path": "packages/dsh-tool-describe-image/src/vision-client.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-attachment",
-      "line": 11,
+      "line": 13,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5307,8 +5288,8 @@
       "path": "packages/dsh-tool-describe-image/tests/attach-routes.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-attachment",
-      "line": 8,
-      "typeOnly": true,
+      "line": 10,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -5325,7 +5306,7 @@
       "path": "packages/dsh-tool-describe-image/tests/loader-composition.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 5,
+      "line": 13,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -5379,8 +5360,8 @@
       "path": "packages/dsh-tool-describe-image/tests/settings.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 3,
-      "typeOnly": true,
+      "line": 9,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -5424,7 +5405,7 @@
       "path": "packages/dsh-tool-describe-image/tests/tool.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 6,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -5505,7 +5486,7 @@
       "path": "packages/dsh-tool-describe-image/tests/vision-cache.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 3,
+      "line": 8,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -5550,7 +5531,7 @@
       "path": "packages/dsh-user-scope/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5568,7 +5549,7 @@
       "path": "packages/dsh-user-scope/src/store.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-home-paths",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -5586,7 +5567,7 @@
       "path": "packages/dsh-user-scope/tests/lifecycle.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 1,
+      "line": 5,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -5604,7 +5585,7 @@
       "path": "packages/dsh-value-mode/src/client/ModelPicker.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-remotes/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5613,7 +5594,7 @@
       "path": "packages/dsh-value-mode/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 6,
+      "line": 9,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5667,7 +5648,7 @@
       "path": "packages/dsh-value-mode/src/client/model-catalog.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-remotes/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5685,8 +5666,8 @@
       "path": "packages/dsh-value-mode/src/core/expert.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 1,
-      "typeOnly": true,
+      "line": 2,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -5721,7 +5702,7 @@
       "path": "packages/dsh-value-mode/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 10,
+      "line": 14,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5766,7 +5747,7 @@
       "path": "packages/dsh-value-mode/src/preset-registry.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent-preset-registry",
-      "line": 2,
+      "line": 6,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5775,7 +5756,7 @@
       "path": "packages/dsh-value-mode/tests/routing.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5784,7 +5765,7 @@
       "path": "packages/dsh-web-ui-settings/src/bridge.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 15,
+      "line": 17,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5811,7 +5792,7 @@
       "path": "packages/dsh-web-ui-settings/src/chatgpt-auth-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": true
@@ -5838,7 +5819,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/CommunityPluginsSettingsCard.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5847,7 +5828,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/DockPluginOptions.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5856,7 +5837,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/DockSettingsPage.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5865,7 +5846,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/ProjectDialog.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-session-controller/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5892,7 +5873,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/RelayOnboardingCard.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5901,7 +5882,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/WebUIPluginsCard.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 7,
+      "line": 8,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5910,7 +5891,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/compat-settings-scope.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 17,
+      "line": 20,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5964,7 +5945,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/desktop-extension-dock.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-plugin-market/client",
-      "line": 1,
+      "line": 10,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -5973,7 +5954,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/desktop-preset-navigation.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-conversation/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": true
@@ -5982,7 +5963,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/dock-slot-mirror.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6000,7 +5981,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-locale/client",
-      "line": 8,
+      "line": 11,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -6063,7 +6044,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/relay-error-fallback.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-session-controller/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -6099,7 +6080,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/remote-access-plugin-row.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6117,7 +6098,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": true
@@ -6180,8 +6161,8 @@
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
       "kind": "static-export",
       "specifier": "@deepseek-ai/dsh-client-ui-primitives",
-      "line": 11,
-      "typeOnly": true,
+      "line": 13,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
     },
@@ -6189,7 +6170,7 @@
       "path": "packages/dsh-web-ui-settings/src/client/work-mode/OfficeAppsComposerBar.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-session-controller/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -6198,8 +6179,8 @@
       "path": "packages/dsh-web-ui-settings/src/custom-provider-key-sdk-adapter.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-credentials",
-      "line": 1,
-      "typeOnly": true,
+      "line": 2,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
     },
@@ -6216,7 +6197,7 @@
       "path": "packages/dsh-web-ui-settings/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 13,
+      "line": 17,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6252,7 +6233,7 @@
       "path": "packages/dsh-web-ui-settings/src/relay-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-credentials",
-      "line": 11,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6288,8 +6269,8 @@
       "path": "packages/dsh-web-ui-settings/tests/bridge.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 7,
-      "typeOnly": true,
+      "line": 9,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -6306,7 +6287,7 @@
       "path": "packages/dsh-web-ui-settings/tests/community-settings.spec.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 3,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -6315,7 +6296,7 @@
       "path": "packages/dsh-web-ui-settings/tests/compat-scope.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 10,
+      "line": 11,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -6324,8 +6305,8 @@
       "path": "packages/dsh-web-ui-settings/tests/compat-scope.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-store",
-      "line": 12,
-      "typeOnly": true,
+      "line": 47,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -6333,7 +6314,7 @@
       "path": "packages/dsh-web-ui-settings/tests/dock-plugin-options.spec.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 2,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6342,7 +6323,7 @@
       "path": "packages/dsh-web-ui-settings/tests/dock-slot-mirror.spec.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 1,
+      "line": 3,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -6378,8 +6359,8 @@
       "path": "packages/dsh-web-ui-settings/tests/relay-routes.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-credentials",
-      "line": 1,
-      "typeOnly": true,
+      "line": 4,
+      "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
     },
@@ -6432,7 +6413,7 @@
       "path": "packages/skins/skin-center/src/client/SkinCenter.tsx",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-slots",
-      "line": 11,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6459,7 +6440,7 @@
       "path": "packages/skins/skin-center/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 10,
+      "line": 11,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -6495,7 +6476,7 @@
       "path": "packages/skins/skin-center/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 11,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6504,7 +6485,7 @@
       "path": "packages/skins/skin-center/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 13,
+      "line": 15,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6513,7 +6494,7 @@
       "path": "packages/skins/skin-center/src/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 21,
+      "line": 24,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6522,7 +6503,7 @@
       "path": "packages/skins/skin-center/tests/routes.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 7,
+      "line": 11,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6531,7 +6512,7 @@
       "path": "packages/skins/ths/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection/client",
-      "line": 12,
+      "line": 13,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -6540,7 +6521,7 @@
       "path": "packages/skins/trading/src/client/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-connection/client",
-      "line": 22,
+      "line": 23,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -6552,33 +6533,6 @@
       "line": 22,
       "typeOnly": true,
       "classification": "public-experimental",
-      "controlled": false
-    },
-    {
-      "path": "scripts/dsh-import-boundary.test.mjs",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-session",
-      "line": 86,
-      "typeOnly": false,
-      "classification": "public-stable",
-      "controlled": false
-    },
-    {
-      "path": "scripts/dsh-import-boundary.test.mjs",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-settings",
-      "line": 87,
-      "typeOnly": false,
-      "classification": "public-stable",
-      "controlled": false
-    },
-    {
-      "path": "scripts/dsh-import-boundary.test.mjs",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-settings",
-      "line": 88,
-      "typeOnly": false,
-      "classification": "public-stable",
       "controlled": false
     },
     {
@@ -6603,7 +6557,7 @@
       "path": "shared/host/presets/preset-registry.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent-preset-registry",
-      "line": 1,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": true
@@ -6612,7 +6566,7 @@
       "path": "shared/tests/settings-form.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 1,
+      "line": 2,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -9322,61 +9276,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 754,
+      "line": 764,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 772,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 796,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 797,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 797,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 798,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 800,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 804,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 805,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 805,
+      "line": 782,
       "operation": "profileDir"
     },
     {
@@ -9388,163 +9294,211 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 809,
+      "line": 807,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1146,
+      "line": 807,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1177,
+      "line": 808,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1382,
+      "line": 810,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1388,
+      "line": 814,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1450,
+      "line": 815,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1452,
+      "line": 815,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1477,
+      "line": 816,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 819,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1156,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1187,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1392,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1398,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1460,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1462,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1487,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1502,
+      "line": 1512,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1503,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1504,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1505,
+      "line": 1513,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
       "line": 1514,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1515,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1524,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1516,
+      "line": 1526,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1538,
+      "line": 1548,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1539,
+      "line": 1549,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1556,
+      "line": 1566,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1599,
+      "line": 1608,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1617,
+      "line": 1626,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1630,
+      "line": 1639,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1645,
+      "line": 1654,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1697,
+      "line": 1706,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1771,
+      "line": 1780,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/prompt-customizer-feature.mjs",
-      "line": 88,
+      "line": 77,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/prompt-customizer-feature.mjs",
-      "line": 89,
+      "line": 78,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/prompt-customizer-feature.mjs",
-      "line": 90,
+      "line": 79,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/prompt-customizer-feature.mjs",
-      "line": 128,
+      "line": 117,
       "operation": "profileDir"
     },
     {
@@ -9856,25 +9810,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/skill-market-activation.mjs",
-      "line": 91,
+      "line": 80,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/skill-market-activation.mjs",
-      "line": 96,
+      "line": 85,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/skill-market-activation.mjs",
-      "line": 98,
+      "line": 87,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/skill-market-activation.mjs",
-      "line": 137,
+      "line": 126,
       "operation": "ensureDesktopProfile"
     },
     {
@@ -14230,43 +14184,31 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
-      "line": 56,
+      "line": 64,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
-      "line": 60,
+      "line": 68,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
-      "line": 91,
+      "line": 99,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
-      "line": 111,
+      "line": 119,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
-      "line": 118,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
-      "line": 142,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
-      "line": 145,
+      "line": 126,
       "operation": "profileDir"
     },
     {
@@ -14278,7 +14220,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
-      "line": 152,
+      "line": 153,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
+      "line": 158,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/prompt-customizer-feature.test.mjs",
+      "line": 160,
       "operation": "profileDir"
     },
     {
@@ -15046,61 +15000,37 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 58,
+      "line": 67,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 62,
+      "line": 71,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 81,
+      "line": 90,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 81,
+      "line": 90,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 82,
+      "line": 91,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 82,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 86,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 89,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 92,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 94,
+      "line": 91,
       "operation": "profileDir"
     },
     {
@@ -15112,13 +15042,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 129,
+      "line": 98,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 130,
+      "line": 101,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
+      "line": 103,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
+      "line": 104,
       "operation": "profileDir"
     },
     {
@@ -15136,25 +15078,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 146,
+      "line": 147,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 150,
+      "line": 148,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 151,
+      "line": 155,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 156,
+      "line": 159,
       "operation": "profileDir"
     },
     {
@@ -15166,37 +15108,37 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 161,
+      "line": 165,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 164,
+      "line": 169,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 168,
+      "line": 170,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 176,
+      "line": 173,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 182,
+      "line": 177,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 190,
+      "line": 185,
       "operation": "profileDir"
     },
     {
@@ -15208,61 +15150,73 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 192,
+      "line": 199,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 216,
+      "line": 200,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 224,
+      "line": 201,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 228,
+      "line": 225,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 244,
+      "line": 233,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 249,
+      "line": 237,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 251,
+      "line": 253,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 259,
+      "line": 258,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 263,
+      "line": 260,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 265,
+      "line": 268,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
+      "line": 272,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
+      "line": 274,
       "operation": "profileDir"
     },
     {
@@ -16366,43 +16320,43 @@
     {
       "category": "profile-home",
       "path": "scripts/audit-dsh-coupling.mjs",
-      "line": 34,
+      "line": 33,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "scripts/audit-dsh-coupling.mjs",
-      "line": 34,
+      "line": 33,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "scripts/audit-dsh-coupling.mjs",
-      "line": 34,
+      "line": 33,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "scripts/audit-dsh-coupling.mjs",
-      "line": 34,
+      "line": 33,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "scripts/audit-dsh-coupling.mjs",
-      "line": 34,
+      "line": 33,
       "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
       "path": "scripts/audit-dsh-coupling.mjs",
-      "line": 34,
+      "line": 33,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "scripts/audit-dsh-coupling.mjs",
-      "line": 34,
+      "line": 33,
       "operation": "runtimeHome"
     },
     {
