@@ -66,7 +66,9 @@ The benchmark covers local parsing, reference paging and file reads. Each batch 
 
 收件箱、配对手机和启用的 IM 通道通过 Host 服务 `agentWorkbench.approvals` 关联同一 SDK 请求。操作端依据官方会话中相应 `approval/decided` 的结果显示确认；超时或结果不符时保留未确认状态。IM 仅对已授权接收方成功送达、可完整展示并可唯一核对的低敏感参数提供批准操作。其他请求可在原会话查看完整审批，IM 仍可拒绝。
 
-Desktop, mobile and IM wait for the authoritative SDK journal before acknowledging a decision. Ambiguous or incomplete IM reviews direct the operator to the original session.
+手机收到审批提交回执超时或中断时会重新读取主机详情。请求仍待处理时会展示当前参数，重新批准或拒绝需要用户主动操作。
+
+After a lost mobile approval response, the phone checks the Host again. A pending request must be explicitly reviewed with its current arguments before another decision. Desktop, mobile and IM wait for the authoritative SDK journal before acknowledging a decision. Ambiguous or incomplete IM reviews direct the operator to the original session.
 
 ## 5.7.0 旁问的隐私检查 / Side-question privacy
 

@@ -2591,7 +2591,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | session | packages/dsh-remote-web-ui/src/mobile-api-secure.ts | 412 | create |
 | session | packages/dsh-remote-web-ui/src/mobile-api-secure.ts | 446 | list |
 | session | packages/dsh-remote-web-ui/src/mobile-api-secure.ts | 520 | prompt |
-| session | packages/dsh-remote-web-ui/src/mobile/views/SessionListView.tsx | 9 | create |
+| session | packages/dsh-remote-web-ui/src/mobile/views/SessionListView.tsx | 10 | create |
 | session | packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts | 21 | list |
 | session | packages/dsh-task-board/src/core/worktree-execution.ts | 286 | subscribe |
 | session | packages/dsh-task-board/src/core/worktree-execution.ts | 288 | prompt |
