@@ -14,7 +14,7 @@ const DATA_FIELDS = Object.freeze([
   'action', 'consistency', 'validation', 'rollbackBoundary',
 ])
 const NATIVE_FIELDS = Object.freeze(['module', 'capability', 'process', 'version', 'abiPolicy', 'acceptance'])
-const ROUTE_PACKAGE_PATHS = Object.freeze([
+const REQUIRED_ROUTE_SOURCES = Object.freeze([
   'packages/dsh-aionui-panel/',
   'packages/dsh-agent-inbox/',
   'packages/dsh-chat-artifacts/',
@@ -24,17 +24,24 @@ const ROUTE_PACKAGE_PATHS = Object.freeze([
   'packages/dsh-local-search/',
   'packages/dsh-memory/',
   'packages/dsh-pet/',
-  'packages/dsh-remote-web-ui/',
+  'packages/dsh-remote-web-ui/src/index.ts',
   'packages/dsh-ssh/',
   'packages/dsh-task-board/',
   'packages/dsh-tool-describe-image/',
   'packages/dsh-web-ui-settings/',
   'packages/skins/skin-center/',
 ])
+const REQUIRED_LOCAL_ROUTES = Object.freeze([
+  { pluginId: 'dsh-checkpoints', endpoint: '/api/dsh-checkpoints/*', source: 'packages/dsh-checkpoints/src/host/routes.ts' },
+  { pluginId: 'dsh-privacy-shield', endpoint: '/api/dsh-privacy-shield/*', source: 'packages/dsh-privacy-shield/src/index.ts' },
+  { pluginId: 'workbench-host-catalog', endpoint: '/api/remote/dsh-hosts', source: 'packages/dsh-remote-web-ui/src/hosts/route.ts' },
+  { pluginId: 'desktop-session-aside', endpoint: '/api/remote/session-aside', source: 'packages/dsh-remote-web-ui/src/session-aside.ts' },
+])
 const DATA_DOMAINS = Object.freeze([
   'sessions-and-attachments', 'workspaces', 'model-providers', 'api-and-oauth-credentials',
   'memory-and-personal-prompt', 'user-scope', 'plugin-config-and-source', 'skills-and-presets',
   'tasks-runs-evidence', 'automation', 'ssh-qq-remote', 'window-theme-preferences', 'local-search-index',
+  'workspace-checkpoints', 'privacy-policy', 'workbench-host-bookmarks',
 ])
 
 function parse(root, path) {
@@ -88,8 +95,15 @@ export function validateArchitectureInventories(root = ROOT) {
       }
     }
   }
-  for (const path of ROUTE_PACKAGE_PATHS) {
-    if (![...localSources].some(source => source.startsWith(path))) errors.push(`transport inventory does not own ${path}`)
+  for (const { pluginId, endpoint, source } of REQUIRED_LOCAL_ROUTES) {
+    const record = transport.records.find(row => row.pluginId === pluginId)
+    if (record?.endpoint !== endpoint || !record.sourcePath.split(';').some(path => path.trim().replaceAll('\\', '/') === source)) {
+      errors.push(`${pluginId} must own ${endpoint} from ${source}`)
+    }
+  }
+  for (const path of REQUIRED_ROUTE_SOURCES) {
+    const present = path.endsWith('/') ? [...localSources].some(source => source.startsWith(path)) : localSources.has(path)
+    if (!present) errors.push(`transport inventory does not own ${path}`)
   }
   for (const record of transport.records) {
     if (!existsSync(resolve(root, record.migrationTest))) errors.push(`transport migration test is missing: ${record.migrationTest}`)

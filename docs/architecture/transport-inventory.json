@@ -381,6 +381,68 @@
       "exitCondition": "all built-in WebRoute and WebUpgradeRoute registrations have carrier-neutral replacements"
     },
     {
+      "pluginId": "dsh-privacy-shield",
+      "sourcePath": "packages/dsh-privacy-shield/src/index.ts",
+      "endpoint": "/api/dsh-privacy-shield/*",
+      "method": "GET, PUT or POST by operation",
+      "requestSchema": "Policy patch, DLP decision category or session identity for send-policy",
+      "responseSchema": "Effective policy, bounded audit snapshot, self-check or send policy",
+      "kind": "JSON",
+      "authPrincipal": "Authenticated private-carrier owner with matching ready desktop principal, local socket and privacy header",
+      "workspaceScope": "Desktop Home policy; send-policy verifies access to the session",
+      "callerSurfaces": [
+        "privacy-center",
+        "privacy-dock",
+        "session-composer"
+      ],
+      "cancellationAndLimits": "32 KiB JSON mutations; aggregated audit metadata; no-store",
+      "v4Target": "Authenticated desktop owner privacy service",
+      "migrationTest": "packages/dsh-privacy-shield/tests/privacy-routes.spec.ts",
+      "owner": "desktop-privacy-shield",
+      "status": "desktop-private-route"
+    },
+    {
+      "pluginId": "workbench-host-catalog",
+      "sourcePath": "packages/dsh-remote-web-ui/src/hosts/route.ts",
+      "endpoint": "/api/remote/dsh-hosts",
+      "method": "GET and POST",
+      "requestSchema": "Register name and HTTPS origin, remove a bookmark, or select by Host ID",
+      "responseSchema": "Local live capabilities and saved Host summaries; unavailable transport is reported explicitly",
+      "kind": "JSON",
+      "authPrincipal": "Loopback socket and authority with same-origin browser markers",
+      "workspaceScope": "Local Host ID namespaces the bookmark directory",
+      "callerSurfaces": [
+        "session-header",
+        "remote-settings"
+      ],
+      "cancellationAndLimits": "4 KiB request body and up to 64 remote entries; no-store",
+      "v4Target": "Local Host registry",
+      "migrationTest": "packages/dsh-remote-web-ui/tests/host-route-ownership.spec.ts",
+      "owner": "remote-web-ui",
+      "status": "desktop-private-route"
+    },
+    {
+      "pluginId": "desktop-session-aside",
+      "sourcePath": "packages/dsh-remote-web-ui/src/session-aside.ts",
+      "endpoint": "/api/remote/session-aside",
+      "method": "POST",
+      "requestSchema": "JSON session identity, aside mode, question and bounded thread context",
+      "responseSchema": "Read-only reply from the current model or a privacy or availability error",
+      "kind": "JSON",
+      "authPrincipal": "Loopback socket and authority with same-origin browser markers",
+      "workspaceScope": "Snapshot of the requested session",
+      "callerSurfaces": [
+        "desktop-composer",
+        "session-slash-commands",
+        "desktop-companion"
+      ],
+      "cancellationAndLimits": "64 KiB request, 45-second timeout and disconnect cancellation; direct model stream has no tools",
+      "v4Target": "Local read-only session question service",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-privacy-surface.mjs",
+      "owner": "remote-web-ui",
+      "status": "desktop-private-route"
+    },
+    {
       "pluginId": "remote-web-ui",
       "sourcePath": "packages/dsh-remote-web-ui/src/index.ts",
       "endpoint": "/api/pair/* and mobile gateway",
