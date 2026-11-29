@@ -12,7 +12,8 @@ import type {
   SessionSummary,
   WorkspaceView,
 } from '../mobile-contract.ts'
-import { callUnary, mintRpcId } from './rpc.ts'
+import { callUnary, mintRpcId, RpcCallError } from './rpc.ts'
+import type { WorkbenchService, WorkbenchSnapshot } from '../workbench/types.ts'
 import { hasPromptReceipt } from './prompt-receipt.ts'
 import type { MobileImage } from '../mobile-images.ts'
 
@@ -149,4 +150,31 @@ export async function selectModel(
 /** Fetch one history page (tail by default) — thin wrapper so views share the call shape. */
 export function loadHistory(sessionId: string, beforeSeq?: number, signal?: AbortSignal) {
   return history(sessionId, beforeSeq, undefined, signal)
+}
+
+export type ApprovalDetail = NonNullable<ReturnType<WorkbenchService['detail']>>
+export type ApprovalDecision = Parameters<WorkbenchService['decide']>[1]
+
+export function readActivity(cursor: string | undefined, signal: AbortSignal) {
+  return callUnary<WorkbenchSnapshot | null>('workbench.read', { cursor }, signal)
+}
+
+/** The Host masks closed and inaccessible requests with the same response. */
+export async function readApproval(requestId: string, sessionId: string, signal: AbortSignal): Promise<ApprovalDetail | null> {
+  try {
+    const detail = await callUnary<ApprovalDetail>('workbench.detail', { requestId }, signal)
+    if (!detail || detail.sessionId !== sessionId || typeof detail.arguments !== 'string'
+      || typeof detail.toolName !== 'string' || typeof detail.reviewId !== 'string' || !detail.reviewId) {
+      throw new Error('Incomplete Host review')
+    }
+    return detail
+  } catch (error) {
+    if (error instanceof RpcCallError && error.error.code === 'not-found') return null
+    throw error
+  }
+}
+
+/** Only an authoritative confirmation can be displayed as a completed decision. */
+export async function confirmApproval(requestId: string, decision: ApprovalDecision, reviewId: string, signal: AbortSignal) {
+  return await callUnary<unknown>('workbench.decide', { requestId, decision, reviewId }, signal) === true
 }
