@@ -1,3 +1,4 @@
+import { mobileLanguage } from '../locale.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { MobileQueue } from '../../mobile-contract.ts'
 import type { MuxClient } from '../mux.ts'
@@ -21,7 +22,7 @@ export type DeliveryMode = 'queue' | 'steer'
 export function DeliveryControls({ sessionId, mux, mode, onChange }: {
   sessionId: string; mux?: MuxClient | undefined; mode: DeliveryMode; onChange(mode: DeliveryMode): void
 }) {
-  const language = navigator.language.toLowerCase().startsWith('en') ? 'en' : 'zh'
+  const language = mobileLanguage()
   const t = language === 'en' ? en : zh
   const [queue, setQueue] = useState<MobileQueue>()
   const [aside, setAside] = useAsideRequest(sessionId)

@@ -67,6 +67,7 @@ const loadHistoryMock = vi.mocked(loadHistory)
 const promptMock = vi.mocked(prompt)
 
 beforeEach(() => {
+  vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['zh-CN'])
   fetchMobilePreferencesMock.mockResolvedValue({ mobileEnterToSend: true })
   promptMock.mockResolvedValue(undefined)
   modelsMock.mockResolvedValue({

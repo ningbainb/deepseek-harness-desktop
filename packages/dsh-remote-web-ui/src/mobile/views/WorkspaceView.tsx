@@ -9,7 +9,8 @@ import { useEffect, useState } from 'react'
 import type { WorkspaceView as WorkspaceRow } from '../../mobile-contract.ts'
 import { listWorkspaces } from '../api.ts'
 import { errorText } from './presentation.ts'
-import { activityCopy } from './ActivityView.tsx'
+import { activityCopy } from '../activity-copy.ts'
+import { mobileCopy } from '../copy.ts'
 import { ThemeToggle } from '../theme-toggle.tsx'
 
 /** Props for the workspace roster. */
@@ -27,6 +28,7 @@ export interface WorkspaceViewProps {
  * @returns the roster.
  */
 export function WorkspaceView({ initialWorkspaceId, onPick, openActivity }: WorkspaceViewProps) {
+  const t = mobileCopy()
   const [items, setItems] = useState<WorkspaceRow[] | undefined>(undefined)
   const [error, setError] = useState<string | undefined>(undefined)
 
@@ -56,13 +58,13 @@ export function WorkspaceView({ initialWorkspaceId, onPick, openActivity }: Work
     return (
       <div className="mobile">
         <header className="mobile-header">
-          <h1 className="mobile-title">工作区</h1>
+          <h1 className="mobile-title">{t.workspaces}</h1>
           <ThemeToggle />
         </header>
         <div className="mobile-empty">
-          <p className="mobile-error">加载失败：{error}</p>
+          <p className="mobile-error">{t.loadError}{error}</p>
           <button type="button" className="mobile-button" onClick={() => { setError(undefined); setItems(undefined) }}>
-            重试
+            {t.retry}
           </button>
         </div>
       </div>
@@ -73,11 +75,11 @@ export function WorkspaceView({ initialWorkspaceId, onPick, openActivity }: Work
     return (
       <div className="mobile">
         <header className="mobile-header">
-          <h1 className="mobile-title">工作区</h1>
+          <h1 className="mobile-title">{t.workspaces}</h1>
           <ThemeToggle />
         </header>
         <div className="mobile-empty">
-          <p className="mobile-muted">加载中…</p>
+          <p className="mobile-muted">{t.loading}</p>
         </div>
       </div>
     )
@@ -87,11 +89,11 @@ export function WorkspaceView({ initialWorkspaceId, onPick, openActivity }: Work
     return (
       <div className="mobile">
         <header className="mobile-header">
-          <h1 className="mobile-title">工作区</h1>
+          <h1 className="mobile-title">{t.workspaces}</h1>
           <ThemeToggle />
         </header>
         <div className="mobile-empty">
-          <p className="mobile-muted">暂无工作区</p>
+          <p className="mobile-muted">{t.noWorkspaces}</p>
           <button className="mobile-button" type="button" onClick={openActivity}>{activityCopy().title}</button>
         </div>
       </div>
@@ -101,7 +103,7 @@ export function WorkspaceView({ initialWorkspaceId, onPick, openActivity }: Work
   return (
     <div className="mobile">
       <header className="mobile-header">
-        <h1 className="mobile-title">工作区</h1>
+        <h1 className="mobile-title">{t.workspaces}</h1>
         <ThemeToggle />
       </header>
       <button className="mobile-button" type="button" onClick={openActivity}>{activityCopy().title}</button>

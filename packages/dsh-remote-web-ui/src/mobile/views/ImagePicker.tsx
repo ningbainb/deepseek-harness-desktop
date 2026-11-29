@@ -1,3 +1,4 @@
+import { mobileLanguage } from '../locale.ts'
 import { useEffect, useRef, useState } from 'react'
 import { imageBytes, imageCount, isImageType, type MobileImage } from '../../mobile-images.ts'
 
@@ -22,7 +23,7 @@ function encode(file: File): Promise<MobileImage> {
 export function ImagePicker({ images, disabled, change, loading }: {
   images: readonly MobileImage[]; disabled: boolean; change(value: MobileImage[]): void; loading(value: boolean): void
 }) {
-  const t = navigator.language.startsWith('en') ? en : zh
+  const t = mobileLanguage() === 'en' ? en : zh
   const input = useRef<HTMLInputElement>(null)
   const mounted = useRef(true)
   const [error, setError] = useState('')

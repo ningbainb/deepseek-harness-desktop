@@ -5,8 +5,10 @@
  * affordance, and every piece of data is fetched on demand.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { WorkspaceView as WorkspaceRow } from '../../mobile-contract.ts'
+import { mobileLanguage, subscribeMobileLanguage } from '../locale.ts'
+import { applyMobileDocumentLanguage } from '../copy.ts'
 import { MuxClient } from '../mux.ts'
 import type { SessionView } from './presentation.ts'
 import { ActivityView } from './ActivityView.tsx'
@@ -45,6 +47,8 @@ export function mobileWorkspaceTarget(search: string): string | undefined {
  * @returns the app tree.
  */
 export function App() {
+  const language = useSyncExternalStore(subscribeMobileLanguage, mobileLanguage)
+  useEffect(() => { applyMobileDocumentLanguage(language) }, [language])
   const [route, setRoute] = useState<Route>({ kind: 'workspaces' })
   const [initialWorkspaceId, setInitialWorkspaceId] = useState<string | undefined>(
     () => mobileWorkspaceTarget(window.location.search),

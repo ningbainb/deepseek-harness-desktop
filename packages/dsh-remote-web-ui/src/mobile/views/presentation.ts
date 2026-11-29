@@ -1,3 +1,5 @@
+import { mobileCopy } from '../copy.ts'
+import { mobileLanguage } from '../locale.ts'
 import { RpcCallError, RpcTransportError } from '../rpc.ts'
 
 /** The session-list row model (list + chat share it). */
@@ -22,7 +24,7 @@ export function toSessionView(item: {
   const titleValue = item.projections?.values?.title
   const title = typeof titleValue === 'string' && titleValue !== ''
     ? titleValue
-    : item.cwd !== undefined ? item.cwd.split('/').filter(Boolean).at(-1) ?? item.cwd : '新会话'
+    : item.cwd !== undefined ? item.cwd.split('/').filter(Boolean).at(-1) ?? item.cwd : mobileCopy().newSession
   return {
     sessionId: item.sessionId,
     title,
@@ -41,8 +43,10 @@ export function formatTime(epochMs: number): string {
   if (date.toDateString() === today.toDateString()) return clock
   const yesterday = new Date(today)
   yesterday.setDate(today.getDate() - 1)
-  if (date.toDateString() === yesterday.toDateString()) return `昨天 ${clock}`
-  return `${String(date.getMonth() + 1)}月${String(date.getDate())}日 ${clock}`
+  if (date.toDateString() === yesterday.toDateString()) return `${mobileCopy().yesterday} ${clock}`
+  const language = mobileLanguage()
+  const day = new Intl.DateTimeFormat(language, { month: 'short', day: 'numeric' }).format(date)
+  return `${day} ${clock}`
 }
 
 /** Shared error text for the surface's small failure affordances. */
@@ -62,6 +66,6 @@ export function errorText(error: unknown): string {
  */
 export function staleHostHint(message: string): string | undefined {
   return /^HTTP 403/.test(message)
-    ? '宿主端插件可能仍在运行旧版本：请重启 dsh web 后再试。'
+    ? mobileCopy().staleHost
     : undefined
 }

@@ -5,6 +5,7 @@
  * mode); the choice persists across visits.
  */
 
+import { mobileCopy } from './copy.ts'
 import { useSyncExternalStore } from 'react'
 import { getMobileTheme, subscribeMobileTheme, toggleMobileTheme } from './mobile-theme.ts'
 
@@ -38,7 +39,7 @@ export function ThemeToggle() {
     <button
       type="button"
       className="mobile-theme-toggle"
-      aria-label={dark ? '切换到浅色' : '切换到深色'}
+      aria-label={dark ? mobileCopy().lightTheme : mobileCopy().darkTheme}
       onClick={() => { toggleMobileTheme() }}
     >
       {dark ? <SunIcon /> : <MoonIcon />}

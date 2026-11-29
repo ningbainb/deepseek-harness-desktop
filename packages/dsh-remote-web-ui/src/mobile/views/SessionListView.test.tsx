@@ -46,6 +46,7 @@ function renderList(props: Partial<SessionListViewProps> = {}): void {
 }
 
 beforeEach(() => {
+  vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['zh-CN'])
   listSessionsMock.mockResolvedValue({ items: [], hasMore: false })
   listWorkspacesMock.mockResolvedValue([workspace])
   createSessionMock.mockResolvedValue({ sessionId: 's-new' })
@@ -54,6 +55,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  vi.restoreAllMocks()
 })
 
 describe('SessionListView roster', () => {

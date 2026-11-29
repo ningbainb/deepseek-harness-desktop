@@ -446,6 +446,7 @@
       "features": [
         "paired-workbench-scope-and-stable-prompt-request-identity",
         "mobile-approval-reconciles-uncertain-receipts-before-explicit-retry",
+        "mobile-controls-follow-ordered-browser-locales",
         "pending-send-preserves-new-draft",
         "ime-composition-enter-guard",
         "desktop-owned-exact-interface-lan-gateway",

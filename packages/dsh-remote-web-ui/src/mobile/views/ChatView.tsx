@@ -1,3 +1,4 @@
+import { mobileCopy } from '../copy.ts'
 /**
  * Chat level: one session. Loads the history tail page on open, appends
  * pages upward (loadOlder), folds live mux frames in as they arrive, and
@@ -116,6 +117,7 @@ function firstMeaningfulLine(text: string): string {
  * @returns the chat surface.
  */
 export function ChatView({ session, mux, onBack }: ChatViewProps) {
+  const t = mobileCopy()
   const [messages, setMessages] = useState<RenderMessage[]>([])
   const [hasOlder, setHasOlder] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -379,14 +381,13 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
     if ((!text.trim() && !images.length) || readingImages || sendInFlight.current || composing.current) return
     const aside = parseAsideCommand(text)
     if (aside) {
-      const english = navigator.language.startsWith('en')
       if ((images.length && aside.question) || aside.question.length > 2400) {
-        setError(english ? 'Side questions accept up to 2,400 characters of text. Remove attachments to continue.' : '旁问限 2400 个文字字符，请先移除附件。')
+        setError(t.asideTooLong)
       } else if (openSessionAside(session.sessionId, aside)) {
         setInput('')
         setError(undefined)
       } else {
-        setError(english ? 'Open a session to ask a side question.' : '请先打开会话，再发起旁问。')
+        setError(t.asideNoSession)
       }
       return
     }
@@ -412,9 +413,9 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
         setError(errorText(reason))
       },
     )
-  }, [input, session.sessionId, deliveryMode, images, readingImages])
+  }, [input, session.sessionId, deliveryMode, images, readingImages, t])
 
-  const modelLabel = currentModel?.model ?? '模型'
+  const modelLabel = currentModel?.model ?? t.model
   const permissionLabel = permissions === undefined
     ? undefined
     : permissions.options.find(option => option.value === permissions.currentValue)?.name
@@ -423,7 +424,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
   return (
     <div className="chat">
       <header className="mobile-header">
-        <button type="button" className="mobile-back" aria-label="返回" onClick={onBack}>‹</button>
+        <button type="button" className="mobile-back" aria-label={t.back} onClick={onBack}>‹</button>
         <h1 className="mobile-title mobile-titleInline">{session.title}</h1>
         <ThemeToggle />
       </header>
@@ -431,23 +432,23 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
       <div className="chat-scroll" ref={ref => { scrollRef.current = ref ?? undefined }}>
         {hasOlder && (
           <button type="button" className="chat-load-older" disabled={loading} onClick={() => { void loadOlder() }}>
-            {loading ? '加载中…' : '加载更早的消息'}
+            {loading ? t.loading : t.older}
           </button>
         )}
         {messages.map(message => <MessageRow key={message.id} message={message} />)}
-        {loading && messages.length === 0 && <p className="chat-typing">加载中…</p>}
-        {!loading && messages.length === 0 && <p className="chat-typing">还没有消息，发一句话开始吧</p>}
+        {loading && messages.length === 0 && <p className="chat-typing">{t.loading}</p>}
+        {!loading && messages.length === 0 && <p className="chat-typing">{t.emptyChat}</p>}
       </div>
       <div className="chat-tools">
         <DeliveryControls key={session.sessionId} sessionId={session.sessionId} mux={mux} mode={deliveryMode} onChange={setDeliveryMode} />
         <button type="button" className="chat-chip" onClick={() => { setSheet('model') }} aria-haspopup="dialog">
-          <span className="chat-chip-label">模型</span>
+          <span className="chat-chip-label">{t.model}</span>
           <span className="chat-chip-value">{modelLabel}</span>
           <span className="chat-chip-chevron" aria-hidden>›</span>
         </button>
         {permissionLabel !== undefined && (
           <button type="button" className="chat-chip" onClick={() => { setSheet('permission') }} aria-haspopup="dialog">
-            <span className="chat-chip-label">权限</span>
+            <span className="chat-chip-label">{t.permissions}</span>
             <span className="chat-chip-value">{permissionLabel}</span>
             <span className="chat-chip-chevron" aria-hidden>›</span>
           </button>
@@ -460,7 +461,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
           className="chat-input"
           rows={1}
           value={input}
-          placeholder={mobileEnterToSend ? '输入消息，Enter 发送…' : '输入消息，Enter 换行，点按钮发送…'}
+          placeholder={mobileEnterToSend ? t.sendHint : t.newlineHint}
           enterKeyHint={mobileEnterToSend ? 'send' : 'enter'}
           onChange={(event) => { draftRevision.current++; setInput(event.target.value) }}
           onCompositionStart={() => { composing.current = true }}
@@ -474,7 +475,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
           }}
         />
         <button type="button" className="chat-send" disabled={sending || readingImages || (!input.trim() && !images.length)} onClick={() => { void send() }}>
-          {sending ? '发送中…' : '发送'}
+          {sending ? t.sending : t.send}
         </button>
       </div>
       {sheet === 'model' && (
@@ -503,6 +504,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
 
 /** One rendered message row (user bubble or assistant bubble with folds). */
 function MessageRow({ message }: { message: RenderMessage }) {
+  const t = mobileCopy()
   return (
     <div className={`chat-msg chat-msg-${message.kind}${message.pending === true ? ' chat-msg-pending' : ''}${message.failed === true ? ' chat-msg-failed' : ''}`}>
       {message.kind === 'assistant' && message.reasoning !== undefined && message.reasoning !== '' && (
@@ -513,9 +515,9 @@ function MessageRow({ message }: { message: RenderMessage }) {
       )}
       <CollapsibleText text={message.text} />
       {message.attachments?.map((part, index) => <small className="chat-msg-file" key={index}>
-        {part.name || (navigator.language.startsWith('en') ? 'Attachment' : '附件')}
+        {part.name || t.attachment}
       </small>)}
-      {message.failed === true && <span className="chat-msg-failtag">本次回复失败</span>}
+      {message.failed === true && <span className="chat-msg-failtag">{t.replyFailed}</span>}
       <span className="chat-msg-time">{formatTime(message.time)}</span>
     </div>
   )
@@ -523,6 +525,7 @@ function MessageRow({ message }: { message: RenderMessage }) {
 
 /** Collapsed-by-default reasoning disclosure (web-UI Think-row parity). */
 function ReasoningDisclosure({ text, pending }: { text: string; pending: boolean }) {
+  const t = mobileCopy()
   const [open, setOpen] = useState(false)
   const summary = pending ? lastLine(text) : firstMeaningfulLine(text)
   return (
@@ -534,7 +537,7 @@ function ReasoningDisclosure({ text, pending }: { text: string; pending: boolean
         onClick={() => { setOpen(value => !value) }}
       >
         <span className="chat-disclosure-caret" aria-hidden>›</span>
-        <span className="chat-disclosure-label">{pending ? '思考中…' : '深度思考'}</span>
+        <span className="chat-disclosure-label">{pending ? t.thinking : t.reasoning}</span>
         {!open && <span className="chat-disclosure-summary">{summary}</span>}
       </button>
       {open && <div className="chat-disclosure-body">{text}</div>}
@@ -544,6 +547,7 @@ function ReasoningDisclosure({ text, pending }: { text: string; pending: boolean
 
 /** Collapsed-by-default tool-call disclosure: summary row + expandable details. */
 function ToolDisclosure({ tools }: { tools: ToolCallInfo[] }) {
+  const t = mobileCopy()
   const [open, setOpen] = useState(false)
   const names = [...new Set(tools.map(tool => tool.name))].join(' / ')
   const hasArtifact = tools.some(tool => tool.name === 'render_artifact' || tool.name === 'patch_artifact')
@@ -558,15 +562,13 @@ function ToolDisclosure({ tools }: { tools: ToolCallInfo[] }) {
         onClick={() => { setOpen(value => !value) }}
       >
         <span className="chat-disclosure-caret" aria-hidden>›</span>
-        <span className="chat-disclosure-label">工具</span>
+        <span className="chat-disclosure-label">{t.tools}</span>
         {!open && <span className="chat-disclosure-summary">{names}</span>}
-        <span className="chat-disclosure-count">{tools.length} 次</span>
+        <span className="chat-disclosure-count">{t.countTools(tools.length)}</span>
       </button>
       {open && (
         <div className="chat-disclosure-body chat-tools-body">
-          {presentation.secondary === 'unavailable' && <small>{navigator.language.toLowerCase().startsWith('zh')
-            ? '此设备显示工具记录。交互预览需要桌面工作台。'
-            : 'This device shows the tool record. Interactive previews require the desktop workbench.'}</small>}
+          {presentation.secondary === 'unavailable' && <small>{t.desktopPreview}</small>}
           {tools.map((tool, index) => (
             <div className="chat-tool-item" key={`${tool.callId}-${index}`}>
               <span className="chat-tool-name">{tool.name}</span>
@@ -581,6 +583,7 @@ function ToolDisclosure({ tools }: { tools: ToolCallInfo[] }) {
 
 /** Long assistant text collapses behind an explicit expand toggle. */
 function CollapsibleText({ text }: { text: string }) {
+  const t = mobileCopy()
   const [open, setOpen] = useState(false)
   if (text.length <= LONG_TEXT_LIMIT) {
     return <span className="chat-msg-text">{text}</span>
@@ -590,7 +593,7 @@ function CollapsibleText({ text }: { text: string }) {
     <span className="chat-msg-text">
       {shown}{!open ? '…' : ''}
       <button type="button" className="chat-msg-toggle" onClick={() => { setOpen(value => !value) }}>
-        {open ? '收起' : `展开全文（${text.length} 字）`}
+        {open ? t.collapse : t.expand(text.length)}
       </button>
     </span>
   )
@@ -636,6 +639,7 @@ function ModelSheet({ sessionId, current, onCurrent, onClose }: {
   onCurrent(selection: { provider: string; model: string; reasoningEffort?: string }): void
   onClose(): void
 }) {
+  const t = mobileCopy()
   const [state, setState] = useState<{ status: 'loading' } | { status: 'error'; message: string } | { status: 'ready'; data: SessionModels }>({ status: 'loading' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -670,18 +674,18 @@ function ModelSheet({ sessionId, current, onCurrent, onClose }: {
 
   if (state.status === 'loading') {
     return (
-      <Sheet title="模型与思考强度" onClose={onClose}>
-        <div className="sheet-status">正在加载模型目录…</div>
+      <Sheet title={t.modelSheet} onClose={onClose}>
+        <div className="sheet-status">{t.modelsLoading}</div>
       </Sheet>
     )
   }
   if (state.status === 'error') {
     return (
-      <Sheet title="模型与思考强度" onClose={onClose}>
+      <Sheet title={t.modelSheet} onClose={onClose}>
         <div className="sheet-status sheet-status-error">
           <span>{state.message}</span>
           {staleHostHint(state.message) !== undefined && <span className="sheet-hint">{staleHostHint(state.message)}</span>}
-          <button type="button" className="chat-load-older" onClick={load}>重试</button>
+          <button type="button" className="chat-load-older" onClick={load}>{t.retry}</button>
         </div>
       </Sheet>
     )
@@ -697,7 +701,7 @@ function ModelSheet({ sessionId, current, onCurrent, onClose }: {
     ? []
     : [
       ...(reasoning.defaultEffort === undefined
-        ? [{ key: 'provider-default', effort: undefined as string | undefined, label: '跟随模型默认' }]
+        ? [{ key: 'provider-default', effort: undefined as string | undefined, label: t.modelDefault }]
         : []),
       ...reasoning.efforts.map(effort => ({
         key: `effort:${effort.id}`,
@@ -708,14 +712,14 @@ function ModelSheet({ sessionId, current, onCurrent, onClose }: {
     ]
 
   return (
-    <Sheet title="模型与思考强度" onClose={onClose}>
+    <Sheet title={t.modelSheet} onClose={onClose}>
       {error !== undefined && <p className="sheet-error">{error}</p>}
       {error !== undefined && staleHostHint(error) !== undefined && <p className="sheet-hint">{staleHostHint(error)}</p>}
       {data.failures.map(failure => (
         <p className="sheet-error" key={failure.id}>{failure.name}: {failure.message}</p>
       ))}
       {data.groups.length === 0 && choices.length === 0 && (
-        <div className="sheet-status">没有可用的模型</div>
+        <div className="sheet-status">{t.noModels}</div>
       )}
       {data.groups.map(group => (
         <div className="sheet-section" key={group.id}>
@@ -748,7 +752,7 @@ function ModelSheet({ sessionId, current, onCurrent, onClose }: {
       ))}
       {effortChoices.length > 0 && (
         <div className="sheet-section">
-          <div className="sheet-section-title">思考强度</div>
+          <div className="sheet-section-title">{t.effort}</div>
           {effortChoices.map(choice => {
             const isSelected = effectiveEffort === choice.effort
             return (
@@ -779,6 +783,7 @@ function PermissionSheet({ sessionId, value, onChanged, onClose }: {
   onChanged(currentValue: string): void
   onClose(): void
 }) {
+  const t = mobileCopy()
   const [confirming, setConfirming] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
@@ -817,16 +822,15 @@ function PermissionSheet({ sessionId, value, onChanged, onClose }: {
 
   if (confirming !== null) {
     return (
-      <Sheet title="确认完全权限" onClose={() => { setConfirming(null) }}>
+      <Sheet title={t.confirmAccess} onClose={() => { setConfirming(null) }}>
         <p className="sheet-confirm-desc">
-          开启完全权限后，远程会话可以在工作区内执行任意操作（包括运行命令、修改所有文件与访问凭证）。
-          仅在您信任当前设备和网络时开启。
+          {t.accessWarning}
         </p>
         {error !== undefined && <p className="sheet-error">{error}</p>}
         <div className="sheet-confirm-actions">
-          <button type="button" className="mobile-button" disabled={busy} onClick={() => { setConfirming(null) }}>取消</button>
+          <button type="button" className="mobile-button" disabled={busy} onClick={() => { setConfirming(null) }}>{t.cancel}</button>
           <button type="button" className="sheet-confirm-danger" disabled={busy} onClick={() => { submit(confirming) }}>
-            {busy ? '提交中…' : '确认开启'}
+            {busy ? t.submitting : t.confirmEnable}
           </button>
         </div>
       </Sheet>
@@ -834,7 +838,7 @@ function PermissionSheet({ sessionId, value, onChanged, onClose }: {
   }
 
   return (
-    <Sheet title="权限" onClose={onClose}>
+    <Sheet title={t.permissions} onClose={onClose}>
       {error !== undefined && <p className="sheet-error">{error}</p>}
       {value.options.map(option => {
         const isSelected = option.value === value.currentValue
