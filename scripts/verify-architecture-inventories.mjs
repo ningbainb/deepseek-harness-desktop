@@ -60,7 +60,7 @@ const DATA_DOMAINS = Object.freeze([
   'sessions-and-attachments', 'workspaces', 'model-providers', 'api-and-oauth-credentials',
   'memory-and-personal-prompt', 'user-scope', 'plugin-config-and-source', 'skills-and-presets',
   'tasks-runs-evidence', 'automation', 'ssh-qq-remote', 'window-theme-preferences', 'local-search-index',
-  'workspace-checkpoints', 'privacy-policy', 'workbench-host-bookmarks',
+  'workspace-checkpoints', 'privacy-policy', 'workbench-host-bookmarks', 'im-channel-settings',
 ])
 
 function parse(root, path) {
