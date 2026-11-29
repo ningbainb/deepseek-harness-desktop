@@ -38,6 +38,14 @@ async function fixture(body, { unhealthy = false, patch = '', health, onStop, on
   }
 }
 
+test('P2 refuses a non-file home override before starting a mutation', async () => fixture(async ({ feature, home, events }) => {
+  await mkdir(join(home, 'cordis.patch.yml'))
+  const failure = { message: 'P2 configuration must be a regular file' }
+  await assert.rejects(feature.status(), failure)
+  await assert.rejects(feature.setEnabled(true), failure)
+  assert.deepEqual(events, [])
+}))
+
 test('P2 explicit enable persists only its opt-in flag and disable retains private SQLite data', async () => fixture(async ({ feature, home, manifestPath, manifest, databasePath }) => {
   assert.equal((await feature.status()).enabled, false)
   assert.equal((await feature.setEnabled(true)).enabled, true)

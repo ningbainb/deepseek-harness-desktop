@@ -1,24 +1,18 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { composeEntries } from './skill-market-sdk-adapter.mjs'
 import { withFileLock } from './atomic-write-adapter.mjs'
-import { DESKTOP_PATCH_START, DESKTOP_PATCH_END, mergeDesktopPatch } from './profile.mjs'
+import { DESKTOP_PATCH_START, DESKTOP_PATCH_END, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
+import { readRegularProfileFile } from './profile-files.mjs'
 import { mergeQqBotPatch, QQBOT_PATCH_START, readQqBotPatchEnabled } from './extensions/qqbot.mjs'
 import { parseDocument } from 'yaml'
 
 const PACKAGE = 'dsh-prompt-customizer'
 const ROW = 'prompt-customizer'
 
-async function bytes(path, optional = false) {
-  try {
-    const info = await lstat(path)
-    if (!info.isFile() || info.isSymbolicLink()) throw new Error('P2 configuration must be a regular file')
-    return await readFile(path)
-  } catch (error) {
-    if (optional && error.code === 'ENOENT') return undefined
-    throw error
-  }
+function bytes(path, optional) {
+  return readRegularProfileFile(path, 'P2 configuration must be a regular file', optional)
 }
 
 function patches(source) {
@@ -49,12 +43,7 @@ function effective(profilePatch, homePatch) {
 }
 
 function renderPolicy(patch, profile) {
-  let rendered = mergeDesktopPatch(patch.toString('utf8'), undefined, {
-    minimalDefaults: profile.desktopDefaults === 'minimal-v1',
-    contextDefaults: profile.desktopContextDefaults === 'sidebar',
-    agentTeamEnabled: profile.desktopAgentTeamEnabled,
-    optionalPlugins: profile.desktopOptionalPlugins,
-  })
+  let rendered = mergeDesktopPatch(patch.toString('utf8'), undefined, desktopProfilePatchOptions(profile))
   if (rendered.includes(QQBOT_PATCH_START)) rendered = mergeQqBotPatch(rendered, readQqBotPatchEnabled(rendered) ?? false)
   return Buffer.from(rendered)
 }

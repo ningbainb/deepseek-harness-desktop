@@ -1,26 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { composeEntries, defaultAgentsHome, expandHomePath } from './skill-market-sdk-adapter.mjs'
 import { withFileLock } from './atomic-write-adapter.mjs'
 import { isSeq, parseDocument } from 'yaml'
-import { DESKTOP_PATCH_START, mergeDesktopPatch } from './profile.mjs'
+import { DESKTOP_PATCH_START, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
+import { readRegularProfileFile } from './profile-files.mjs'
 import { mergeQqBotPatch, QQBOT_PATCH_START, readQqBotPatchEnabled } from './extensions/qqbot.mjs'
 
 const MARKET = 'dsh-agent-plugins-market'
 const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).dependencies[MARKET]
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 
-async function regularBytes(path, optional = false) {
-  try {
-    const metadata = await lstat(path)
-    if (!metadata.isFile() || metadata.isSymbolicLink()) throw new Error('market activation requires regular configuration files')
-    return await readFile(path)
-  } catch (error) {
-    if (optional && error.code === 'ENOENT') return undefined
-    throw error
-  }
+function regularBytes(path, optional) {
+  return readRegularProfileFile(path, 'market activation requires regular configuration files', optional)
 }
 
 function documentOf(bytes) {
@@ -63,12 +57,7 @@ function enablePatch(bytes) {
 
 function reconciledPatch(bytes, profile = {}) {
   let patch = bytes.toString('utf8')
-  if (patch.includes(DESKTOP_PATCH_START)) patch = mergeDesktopPatch(patch, undefined, {
-    minimalDefaults: profile.desktopDefaults === 'minimal-v1',
-    contextDefaults: profile.desktopContextDefaults === 'sidebar',
-    agentTeamEnabled: profile.desktopAgentTeamEnabled,
-    optionalPlugins: profile.desktopOptionalPlugins,
-  })
+  if (patch.includes(DESKTOP_PATCH_START)) patch = mergeDesktopPatch(patch, undefined, desktopProfilePatchOptions(profile))
   if (patch.includes(QQBOT_PATCH_START)) patch = mergeQqBotPatch(patch, readQqBotPatchEnabled(patch))
   return Buffer.from(patch)
 }

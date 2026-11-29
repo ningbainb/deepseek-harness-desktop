@@ -15,6 +15,18 @@ export async function pathExists(path) {
   return (await lstatIfPresent(path)) !== undefined
 }
 
+/** Read activation bytes after checking the directory entry. Optional reads tolerate only a missing file. */
+export async function readRegularProfileFile(path, invalidFileMessage, optional = false) {
+  try {
+    const entry = await fs.lstat(path)
+    if (!entry.isFile() || entry.isSymbolicLink()) throw new Error(invalidFileMessage)
+    return await fs.readFile(path)
+  } catch (error) {
+    if (optional && error.code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
 /** Flush directory changes where the filesystem supports it after a journal write or rename. */
 export async function syncDirectory(path) {
   let handle

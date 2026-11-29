@@ -689,6 +689,16 @@ export function isAgentTeamProfileEnabled(manifest) {
     && manifest.dsh.profile.bundles.includes(AGENT_TEAM_PROFILE_BUNDLE)
 }
 
+/** Map the settings persisted in dsh.profile to managed patch options. */
+export function desktopProfilePatchOptions(profile) {
+  return {
+    minimalDefaults: profile.desktopDefaults === 'minimal-v1',
+    contextDefaults: profile.desktopContextDefaults === 'sidebar',
+    agentTeamEnabled: profile.desktopAgentTeamEnabled,
+    optionalPlugins: profile.desktopOptionalPlugins,
+  }
+}
+
 export function createDesktopProfileManifest(existing = {}, { isNewInstallation = Object.keys(existing).length === 0 } = {}) {
   const existingDsh = existing.dsh !== null && typeof existing.dsh === 'object' && !Array.isArray(existing.dsh)
     ? existing.dsh
@@ -1586,10 +1596,9 @@ export async function ensureDesktopProfile({
         && Array.isArray(existing?.dsh?.profile?.bundles)
         && existing.dsh.profile.bundles.includes('dsh-agent-plugins-market')
       managedPatch = mergeQqBotPatch(mergeDesktopPatch(existingPatch, controlCenterConfiguration, {
-        marketDefaultEnabled, agentTeamEnabled: isAgentTeamProfileEnabled(manifest),
-        optionalPlugins: manifest.dsh.profile.desktopOptionalPlugins,
-        minimalDefaults: manifest.dsh.profile.desktopDefaults === 'minimal-v1',
-        contextDefaults: manifest.dsh.profile.desktopContextDefaults === 'sidebar',
+        ...desktopProfilePatchOptions(manifest.dsh.profile),
+        marketDefaultEnabled,
+        agentTeamEnabled: isAgentTeamProfileEnabled(manifest),
       }), qqBotEnabled)
     } catch (error) {
       throw profileBootstrapError('desktop profile patch is invalid', error)

@@ -42,6 +42,15 @@ async function fixture(body, { stop, start, ensureProfile, verifyHealth = async 
   try { await body({ service, home, profileDir, patchPath, events }) } finally { await rm(home, { recursive: true, force: true }) }
 }
 
+test('market activation refuses a non-file home override before mutating the profile', async () => fixture(async ({ service, home, events }) => {
+  const before = await service.describe()
+  await mkdir(join(home, 'cordis.patch.yml'))
+  const failure = { message: 'market activation requires regular configuration files' }
+  await assert.rejects(service.describe(), failure)
+  await assert.rejects(service.activate({ confirmed: true, expectedRevision: before.revision }), failure)
+  assert.deepEqual(events, [])
+}))
+
 test('describing and cancelling activation never changes the profile or starts a runtime mutation', async () => fixture(async ({ service, patchPath, events, home }) => {
   const before = await readFile(patchPath)
   const status = await service.describe()
