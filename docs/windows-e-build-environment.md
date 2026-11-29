@@ -1,6 +1,6 @@
 # Windows 本地打包与测试空间
 
-Windows 本地开发、依赖安装、测试和打包使用 `D:\dshshequ\deepseek-harness-desktop`。共享构建目录为 `D:\dshshequ\.desktop-build`，与工作树同盘，使 pnpm store 和 node_modules 能通过硬链接复用包内容。macOS、Linux 仍交给原生 GitHub Actions，不在 Windows 本机安装其打包依赖。
+Windows 本地开发、依赖安装、测试和打包使用 `D:\dshshequ` 下的项目工作树。共享构建目录为 `D:\dshshequ\.desktop-build`，与工作树同盘，使 pnpm store 和 node_modules 能通过硬链接复用包内容。macOS、Linux 仍交给原生 GitHub Actions，不在 Windows 本机安装其打包依赖。
 
 在工作树的 PowerShell 中点源环境脚本，然后运行命令：
 

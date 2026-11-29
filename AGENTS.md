@@ -62,4 +62,4 @@ PRIVATE，也不得为了推送改变仓库可见性。推送前须核验远程 
 
 ## Windows 本地磁盘空间边界
 
-- Windows 依赖、完整测试和打包只在 E 盘工作树运行，先点源 `scripts/use-e-build-env.ps1`。缓存、临时文件和产物也放 E 盘；D 盘仅用于编辑与诊断，不复制或清理旧数据。详见 `docs/windows-e-build-environment.md`。
+- Windows 本地工作树使用同盘构建缓存。先点源 `scripts/use-build-env.ps1`，路径、测试与打包命令见 [Windows 本地环境](docs/windows-e-build-environment.md)。

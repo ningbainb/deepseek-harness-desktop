@@ -46,7 +46,7 @@ patchedDependencies:
 从仓库根目录运行，无新增依赖、无 Electron：
 
 ```powershell
-. ./scripts/use-e-build-env.ps1
+. ./scripts/use-build-env.ps1
 node --test packages/dsh-release-plugin-adapter/tests/prompt-pilot-storage.test.mjs
 ```
 
