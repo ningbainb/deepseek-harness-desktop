@@ -23,9 +23,15 @@ if (Test-Path -LiteralPath (Join-Path $taskLocalNodeDirectory 'node.exe')) {
 if (Test-Path -LiteralPath (Join-Path $taskLocalPnpmDirectory 'pnpm.cmd')) {
   $env:PATH = "$taskLocalPnpmDirectory;$env:PATH"
 }
-$taskNodeVersion = [version](& node -p 'process.versions.node')
-if (($taskNodeVersion.Major -eq 22 -and $taskNodeVersion -lt [version]'22.19.0') -or $taskNodeVersion.Major -lt 22 -or $taskNodeVersion.Major -eq 23) {
-  throw "Unsupported Node.js $taskNodeVersion. Use Node 22.19+ or Node 24+ before running Desktop tests."
+$taskManifest = Get-Content -Raw -LiteralPath (Join-Path $taskWorkspaceRoot 'package.json') | ConvertFrom-Json
+$taskNodeEngine = $taskManifest.engines.node
+if ($taskNodeEngine -notmatch '^>=\s*(\d+\.\d+\.\d+)$') {
+  throw "Expected a single Node.js minimum in the workspace package.json engines.node; found '$taskNodeEngine'."
+}
+$taskNodeFloor = [version]$Matches[1]
+$taskNodeVersion = & node -p 'process.versions.node'
+if ($taskNodeVersion -notmatch '^(\d+\.\d+\.\d+)(?:\+[0-9A-Za-z.-]+)?$' -or [version]$Matches[1] -lt $taskNodeFloor) {
+  throw "Unsupported Node.js $taskNodeVersion. This workspace requires Node.js $taskNodeEngine."
 }
 
 @(
