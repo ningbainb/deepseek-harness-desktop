@@ -6,17 +6,26 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-[Download](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · [Mirror Download (5.6.0 Win64)](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
-## 5.7 development preview
+## What's new in 5.6.0
 
-- The ACP workbench selects local agents per conversation. nbfast adds code outlines, structure-aware search and rewrites, and terminal summaries with access to the original output. [ACP](packages/dsh-llm-antigravity/README.md) · [nbfast](packages/dsh-fast-ops/README.md)
-- Work Mode extracts documents and approved web pages. Memory and knowledge search covers conversations, confirmed memories, and selected sources with workspace filters. [Document ingest](packages/dsh-doc-ingest/README.md) · [Local search](packages/dsh-local-search/README.md)
-- MCP Apps can use scoped interactive tools in a conversation. Standard artifacts render Mermaid offline and export SVG or PNG. Workspace checkpoints review changes by turn and support approved restores with undo. [MCP Apps](packages/dsh-chat-artifacts/README.md) · [Checkpoints](packages/dsh-checkpoints/README.md)
+- **Multiple local AI assistants in one workspace.** Switch between local Gemini (Antigravity CLI), Codex, OpenCode, and companion agents per conversation or side by side via `/acp`. [ACP Guide](docs/acp-and-antigravity.md) · [nbfast](packages/dsh-fast-ops/README.md)
+- **Faster, token-saving code operations (`nbfast`).** Read files in batches, preview code changes before patching, and view live token savings directly in the bottom usage bar.
+- **Instant `Ctrl+K` search and direct Office/PDF ingestion.** Search conversations and workspace knowledge bases across Chinese, English, and code terms, and extract Word, Excel, PowerPoint, PDF, and authorized web pages. [Document ingest](packages/dsh-doc-ingest/README.md) · [Local search](packages/dsh-local-search/README.md)
+- **Offline Mermaid diagrams, interactive tool cards, and edit checkpoints.** Render Mermaid offline with SVG/PNG export, run interactive tool cards in chat, and save turn-level restore points with side-by-side diffs and undo without altering Git history. [MCP Apps](packages/dsh-chat-artifacts/README.md) · [Checkpoints](packages/dsh-checkpoints/README.md)
+- **Notifications and faster built-in mirror.** Route task updates to Feishu, DingTalk, WeCom, or webhooks, and use the preconfigured `https://download.1521003.xyz/releases/` regional update mirror with automatic GitHub fallback. Ships with official DSH `0.2.3-alpha.2` and Cordis `4.2.0-alpha.1`.
 
-![Windows conversation workspace](website/assets/desktop-5.3.5-main.webp)
+![Windows conversation workspace](website/assets/desktop-5.6.0-main.webp)
 
-## What's new in 5.3.5
+<table>
+  <tr><th>Plugin Discovery and Community Workshop</th><th>Personal Preferences and Memory</th></tr>
+  <tr><td><a href="website/assets/desktop-5.6.0-dock.webp"><img src="website/assets/desktop-5.6.0-dock.webp" width="440" alt="Community Workshop in 5.6.0 plugin discovery"></a></td><td><a href="website/assets/desktop-5.6.0-memory.webp"><img src="website/assets/desktop-5.6.0-memory.webp" width="440" alt="Memory settings in 5.6.0 Personal Preferences"></a></td></tr>
+</table>
+
+[5.6.0 release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.6.0) · [Mirror download (Windows x64)](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) · [Three-platform CI](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46191307969) · [Windows screenshot provenance](website/assets/desktop-5.6.0-provenance.json)
+
+## What's new in 5.3.5 (Historical)
 
 - **Stability.** Windows in-place upgrades retain your existing directories, conversations and configuration.
 - **Interface.** Keep chats and projects in view. Open tools from the Extension Dock and find Community Workshop in plugin discovery.

@@ -1,23 +1,24 @@
 # DeepSeek Harness Desktop
 
-> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 5.5.0 includes the official DSH 0.2.3-alpha.2 runtime and Web UI.
+> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 5.6.0 includes the official DSH 0.2.3-alpha.2 runtime and Cordis 4.2.0-alpha.1.
 
-## Desktop 5.5.0
+## Desktop 5.6.0
 
-- Release tag: desktop-v5.5.0
-- Published: 2026-11-26
-- Source commit: 34f39ba61c13768eec443b21dcdda699fdbfee5c
+- Release tag: desktop-v5.6.0
+- Published: 2026-11-29
+- Source commit: 66ddd53216249b534b0c7d82a299aeb575cca74e
 - Platforms: Windows 10/11 x64, macOS 13+ on Apple Silicon (Preview), Linux x64 (Preview)
 - License: BSD-3-Clause
 
 ### Highlights
 
-- Windows in-place upgrades preserve the existing installation, data, conversations and configuration.
-- The conversation sidebar focuses on chats and projects. The Extension Dock groups tools, and Community Workshop appears in plugin discovery.
-- Windows Setup completes before Shared Browser downloads. The component is prepared on first use.
-- Personal Preferences manages local memory by global, project and session scope. Model suggestions are saved after confirmation.
-- Work Mode brings office connectors such as Feishu, Tencent Docs, and DingTalk into native conversations.
-- ACP v1 connects local agents. Antigravity OAuth is limited to direct local interaction.
+- Switch between local AI assistants (Gemini / Antigravity CLI, Codex, OpenCode) per conversation or side by side in the right panel, with `/acp` support.
+- Faster, token-saving code inspection and edits (`nbfast`) with live token savings shown in the bottom usage bar.
+- Instant `Ctrl+K` full-text search across conversation history and project knowledge bases, plus direct Office and PDF document reading.
+- Safe per-turn workspace checkpoints for AI file edits without altering your Git history, side-by-side diff inspection, and undoable restores.
+- Offline Mermaid diagram rendering with SVG/PNG export and interactive in-chat tool cards.
+- Feishu, DingTalk, WeCom, and webhook notifications for task completion and approvals, plus on-demand Windows desktop control.
+- Preconfigured default first-party release mirror (`https://download.1521003.xyz/releases/`) with automatic regional selection and GitHub fallback.
 
 ## Links
 
@@ -25,11 +26,11 @@
 - Repository: https://github.com/ningbainb/deepseek-harness-desktop
 - Chinese README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.md
 - English README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.en.md
-- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.5.0
-- Windows x64: https://download.1521003.xyz/releases/desktop-v5.5.0/DeepSeek-Harness-Desktop-Setup-5.5.0-x64.exe
-- macOS arm64 DMG: https://download.1521003.xyz/releases/desktop-v5.5.0/DeepSeek-Harness-Desktop-5.5.0-arm64.dmg
-- Linux x64 DEB: https://download.1521003.xyz/releases/desktop-v5.5.0/DeepSeek-Harness-Desktop-5.5.0-amd64.deb
-- SHA-256 checksums: https://download.1521003.xyz/releases/desktop-v5.5.0/SHA256SUMS.txt
-- Manifest and signing status: https://download.1521003.xyz/releases/desktop-v5.5.0/release-manifest.json
-- Windows screenshot provenance: https://1521003.xyz/assets/desktop-5.5.0-provenance.json
+- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.6.0
+- Windows x64: https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe
+- macOS arm64 DMG: https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg
+- Linux x64 DEB: https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb
+- SHA-256 checksums: https://download.1521003.xyz/releases/desktop-v5.6.0/SHA256SUMS.txt
+- Manifest and signing status: https://download.1521003.xyz/releases/desktop-v5.6.0/release-manifest.json
+- Windows screenshot provenance: https://1521003.xyz/assets/desktop-5.6.0-provenance.json
 - Privacy: https://1521003.xyz/privacy.html

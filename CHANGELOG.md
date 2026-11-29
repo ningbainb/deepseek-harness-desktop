@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.6.0 - 2026-11-29
+
+- 三端同版发布（Windows x64 正式版，macOS arm64 / Linux x64 Preview），随包适配官方 DSH `0.2.3-alpha.2` 与 Cordis `4.2.0-alpha.1`；汇集多款本机 AI 助手与右栏 `/acp` 并排协作、`nbfast` 批量省额度代码读写与实时省额显示、全局 `Ctrl+K` 历史与知识库检索、办公文档与 PDF 直读、Word/Mermaid 离线渲染导出、每轮文件修改检查点对比与可撤销恢复点、飞书/钉钉/企业微信通知、按需电脑操控，以及内置 `https://download.1521003.xyz/releases/` 国内加速更新默认线路（可自动回退 GitHub）。
+- Cross-platform `desktop-v5.6.0` release on official DSH `0.2.3-alpha.2` and Cordis `4.2.0-alpha.1`, adding multi-agent local ACP workbench support, `nbfast` token-saving project inspection with live bottom-bar savings, global `Ctrl+K` search, direct Office/PDF ingestion, offline Mermaid rendering & export, turn-level workspace file-edit checkpoints with undo, Feishu/DingTalk/WeCom notifications, on-demand desktop control, and preconfigured `https://download.1521003.xyz/releases/` regional update mirror with automatic GitHub fallback.
+- [正式版 / Stable release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.6.0) · [国内加速下载 / Mirror](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) · [三端验收 / Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46191307969)
+
 ## 5.2.0 - Development candidate
 
 - 适配官方公开 NPM Runtime/SDK `0.2.1-rc.4` 候选内核，保留全部既有功能与用户配置；Windows 本地测试包已验收，尚未正式发布。

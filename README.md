@@ -6,17 +6,26 @@
 
 DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、插件和任务自动化。
 
-[下载最新版](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · [国内高速镜像 (5.6.0 Windows)](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
 
-## 5.7 开发预览
+## 5.6.0 正式版
 
-- ACP 工作台支持按会话选择本机 Agent。nbfast 提供语法大纲、结构化搜索与改写，以及可取回原文的终端输出摘要。 [ACP](packages/dsh-llm-antigravity/README.zh.md) · [nbfast](packages/dsh-fast-ops/README.zh.md)
-- 办公模式提取文档与经授权的网页。记忆与知识库可按工作区检索会话、已确认记忆和选定资料。 [文档解析](packages/dsh-doc-ingest/README.zh.md) · [本地检索](packages/dsh-local-search/README.zh.md)
-- 会话内的 MCP Apps 支持受控工具交互，普通 Artifact 可离线渲染 Mermaid 并导出 SVG、PNG。工作区检查点可比较轮次变更，并在桌面确认后恢复和撤销。 [MCP Apps](packages/dsh-chat-artifacts/README.zh.md) · [检查点](packages/dsh-checkpoints/README.zh.md)
+- **多款本机 AI 助手同窗协作。** 按会话选用本机 Gemini（Antigravity CLI）、Codex、OpenCode 等助手，右侧栏并排协作并支持 `/acp` 快捷呼出。[ACP 指南](docs/acp-and-antigravity.md) · [nbfast 省钱引擎](packages/dsh-fast-ops/README.zh.md)
+- **更省额度的代码读写（nbfast）与实时省额明细。** 批量读取文件、先预览再精准改写，底部用量栏实时展示节省额度与详细账单。
+- **全局 `Ctrl+K` 搜索与办公文档直读。** 一键检索历史对话与项目知识库，支持 Word、Excel、PPT、PDF 与授权网页解析。[文档解析](packages/dsh-doc-ingest/README.zh.md) · [本地检索](packages/dsh-local-search/README.zh.md)
+- **离线流程图、对话小工具与改文件「后悔药」。** Mermaid 离线渲染与 SVG/PNG 一键导出；每轮自动保存独立检查点并支持左右对比与可撤销恢复。[MCP Apps](packages/dsh-chat-artifacts/README.zh.md) · [检查点](packages/dsh-checkpoints/README.zh.md)
+- **消息推送与默认国内加速更新。** 支持飞书 / 钉钉 / 企业微信通知提醒，默认内置 `https://download.1521003.xyz/releases/` 国内加速线路与 GitHub 自动回退；随包集成官方 DSH `0.2.3-alpha.2` 与 Cordis `4.2.0-alpha.1`。
 
-![Windows 会话主界面](website/assets/desktop-5.3.5-main.webp)
+![Windows 会话主界面](website/assets/desktop-5.6.0-main.webp)
 
-## 5.3.5 正式版
+<table>
+  <tr><th>插件发现与创意工坊</th><th>个人偏好与本地记忆</th></tr>
+  <tr><td><a href="website/assets/desktop-5.6.0-dock.webp"><img src="website/assets/desktop-5.6.0-dock.webp" width="440" alt="5.6.0 插件发现页的创意工坊来源"></a></td><td><a href="website/assets/desktop-5.6.0-memory.webp"><img src="website/assets/desktop-5.6.0-memory.webp" width="440" alt="5.6.0 个人偏好中的记忆设置"></a></td></tr>
+</table>
+
+[5.6.0 发行说明](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.6.0) · [国内加速下载 (Windows x64)](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) · [三端验收 CI](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46191307969) · [Windows 实拍来源](website/assets/desktop-5.6.0-provenance.json)
+
+## 5.3.5 正式版（历史版本）
 
 - **稳定性**。Windows 覆盖安装沿用原目录、会话和配置。
 - **UI 升级**。会话侧栏更聚焦，常用工具从拓展坞直达。创意工坊并入插件的「发现」。
