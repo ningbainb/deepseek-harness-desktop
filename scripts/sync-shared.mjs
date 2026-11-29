@@ -159,14 +159,31 @@ export function stripHeader(rendered, file, sourceRel) {
   return rendered.slice(header.length + separator.length)
 }
 
-/** Apply every copy step. Returns the number of rewritten files. */
-export async function applySync(root = REPO_ROOT) {
-  let written = 0
+/** Yield the same actionable differences to the read-only check and the writer. */
+async function* driftedCopies(root) {
   for (const { source, target, file, sourceRel } of copyEntries(root)) {
     const sourceText = await readFile(source, 'utf8')
-    const rendered = renderCopy(sourceText, file, sourceRel)
+    let rendered
+    try {
+      rendered = await readFile(target, 'utf8')
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+    const body = rendered === undefined ? undefined : stripHeader(rendered, file, sourceRel)
+    if (body === sourceText) continue
+    let reason = 'content drifted from shared source'
+    if (rendered === undefined) reason = 'missing'
+    else if (body === undefined) reason = 'header missing or mangled'
+    yield { target, file, sourceRel, sourceText, reason }
+  }
+}
+
+/** Write only missing or drifted consumers. Returns the number of files written. */
+export async function applySync(root = REPO_ROOT) {
+  let written = 0
+  for await (const { target, file, sourceRel, sourceText } of driftedCopies(root)) {
     await mkdir(dirname(target), { recursive: true })
-    await writeFile(target, rendered)
+    await writeFile(target, renderCopy(sourceText, file, sourceRel))
     written += 1
   }
   return written
@@ -175,21 +192,8 @@ export async function applySync(root = REPO_ROOT) {
 /** Compare every copy against its source. Returns the drifted entries. */
 export async function checkSync(root = REPO_ROOT) {
   const drift = []
-  for (const { source, target, file, sourceRel } of copyEntries(root)) {
-    const sourceText = await readFile(source, 'utf8')
-    let rendered
-    try {
-      rendered = await readFile(target, 'utf8')
-    } catch {
-      drift.push({ target, reason: 'missing' })
-      continue
-    }
-    const stripped = stripHeader(rendered, file, sourceRel)
-    if (stripped === undefined) {
-      drift.push({ target, reason: 'header missing or mangled' })
-    } else if (stripped !== sourceText) {
-      drift.push({ target, reason: 'content drifted from shared source' })
-    }
+  for await (const { target, reason } of driftedCopies(root)) {
+    drift.push({ target, reason })
   }
   return drift
 }

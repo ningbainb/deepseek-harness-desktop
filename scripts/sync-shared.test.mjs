@@ -123,3 +123,54 @@ test('the live tree is in sync', async () => {
   const drift = await checkSync()
   assert.deepEqual(drift, [])
 })
+
+test('applySync writes only actual drift and preserves accepted CRLF headers and mtimes', async t => {
+  const { stat, utimes } = await import('node:fs/promises')
+  const root = await mkdtemp(join(tmpdir(), 'sync-shared-incremental-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const entries = copyEntries(root)
+  const sourceText = 'export const message = "test"\r\n'
+  for (const source of new Set(entries.map(entry => entry.source))) {
+    await mkdir(dirname(source), { recursive: true })
+    await writeFile(source, sourceText)
+  }
+  assert.equal(await applySync(root), entries.length)
+  const [kept, missing, headerDrift, bodyDrift] = entries
+  const keptText = headerFor(kept.file, kept.sourceRel) + '\r\n' + sourceText
+  await writeFile(kept.target, keptText)
+  const priorTime = new Date('2001-01-01T00:00:00Z')
+  await Promise.all(entries.map(({ target }) => utimes(target, priorTime, priorTime)))
+  await rm(missing.target)
+  await writeFile(headerDrift.target, sourceText)
+  await writeFile(bodyDrift.target, renderCopy(sourceText.replace('\r\n', '\n'), bodyDrift.file, bodyDrift.sourceRel))
+  const drift = [
+    { target: missing.target, reason: 'missing' },
+    { target: headerDrift.target, reason: 'header missing or mangled' },
+    { target: bodyDrift.target, reason: 'content drifted from shared source' },
+  ]
+
+  assert.deepEqual(await checkSync(root), drift)
+  assert.equal(await applySync(root), drift.length)
+  assert.deepEqual(await checkSync(root), [])
+  assert.equal(await readFile(kept.target, 'utf8'), keptText)
+  const mtimes = await Promise.all(entries.map(async entry => (await stat(entry.target)).mtimeMs))
+  assert.deepEqual(entries.filter((_, i) => mtimes[i] !== priorTime.getTime()).map(entry => entry.target), drift.map(entry => entry.target))
+  assert.equal(await applySync(root), 0)
+  assert.deepEqual(await Promise.all(entries.map(async entry => (await stat(entry.target)).mtimeMs)), mtimes)
+})
+
+test('checkSync and applySync propagate target read failures other than a missing path', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'sync-shared-read-failure-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const entries = copyEntries(root)
+  const [{ target }] = entries
+  for (const source of new Set(entries.map(entry => entry.source))) {
+    await mkdir(dirname(source), { recursive: true })
+    await writeFile(source, 'export const x = 1')
+  }
+  await mkdir(target, { recursive: true })
+  // Directories reliably fail file reads even for an elevated Windows or Linux runner.
+  for (const inspect of [checkSync, applySync]) {
+    await assert.rejects(inspect(root), { code: 'EISDIR' })
+  }
+})
