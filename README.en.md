@@ -6,7 +6,7 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · [Mirror Download (5.6.0 Win64)](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 5.6.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
 ## What's new in 5.6.0
 
@@ -23,7 +23,7 @@ DeepSeek Harness Desktop is a community-maintained, open-source workspace built 
   <tr><td><a href="website/assets/desktop-5.6.0-dock.webp"><img src="website/assets/desktop-5.6.0-dock.webp" width="440" alt="Community Workshop in 5.6.0 plugin discovery"></a></td><td><a href="website/assets/desktop-5.6.0-memory.webp"><img src="website/assets/desktop-5.6.0-memory.webp" width="440" alt="Memory settings in 5.6.0 Personal Preferences"></a></td></tr>
 </table>
 
-[5.6.0 release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.6.0) · [Mirror download (Windows x64)](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) · [Three-platform CI](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46191307969) · [Windows screenshot provenance](website/assets/desktop-5.6.0-provenance.json)
+[5.6.0 release notes](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.6.0) · Mirror ([Win64](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) / [macOS DMG](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb) / [SHA-256](https://download.1521003.xyz/releases/desktop-v5.6.0/SHA256SUMS.txt)) · [Three-platform CI](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46191307969) · [Windows screenshot provenance](website/assets/desktop-5.6.0-provenance.json)
 
 ## What's new in 5.3.5 (Historical)
 

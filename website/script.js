@@ -79,21 +79,31 @@ async function hydrateLatestRelease() {
 
     const version = String(release.tag_name || '').replace(/^desktop-v/, 'v')
     const windowsDownload = resolveMirroredDownload(installer.browser_download_url)
+    const platformDownloads = resolvePlatformDownloads(release)
+    const macosDownload = resolveMirroredDownload(platformDownloads['macos-arm64'])
+    const linuxDownload = resolveMirroredDownload(platformDownloads['linux-x64'])
+    const macosZipAsset = release.assets?.find(asset => asset.name?.endsWith('-arm64.zip'))
     document.documentElement.dataset.releaseVersion = version.replace(/^v/u, '')
     setLinks('.download-link', windowsDownload)
-    for (const [platform, download] of Object.entries(resolvePlatformDownloads(release))) {
+    for (const [platform, download] of Object.entries(platformDownloads)) {
       setLinks(`[data-platform="${platform}"]`, resolveMirroredDownload(download))
       if (platform === 'linux-x64') {
         const label = download?.endsWith('.deb') ? '下载 DEB' : download?.endsWith('.AppImage') ? '下载 AppImage' : '查看发行页'
         setText('[data-platform="linux-x64"] .code-action', label)
       }
     }
+    if (macosZipAsset?.browser_download_url) {
+      setLinks('[data-platform="macos-arm64-zip"]', resolveMirroredDownload(macosZipAsset.browser_download_url))
+    }
     const terminalAction = document.querySelector('#terminal-action')
     if (terminalAction) {
       terminalAction.dataset.downloadHref = windowsDownload
-      if (document.querySelector('[data-terminal-tab="download"]')?.classList.contains('is-active')) {
-        terminalAction.href = windowsDownload
-      }
+      if (macosDownload) terminalAction.dataset.macosHref = macosDownload
+      if (linuxDownload) terminalAction.dataset.linuxHref = linuxDownload
+      const activeTab = document.querySelector('[data-terminal-tab].is-active')?.dataset.terminalTab || 'download'
+      if (activeTab === 'download') terminalAction.href = windowsDownload
+      else if (activeTab === 'macos' && macosDownload) terminalAction.href = macosDownload
+      else if (activeTab === 'linux' && linuxDownload) terminalAction.href = linuxDownload
     }
     setLinks('.release-page-link', release.html_url)
     setLinks('.checksum-link', resolveMirroredDownload(checksum?.browser_download_url))
@@ -111,9 +121,12 @@ async function hydrateLatestRelease() {
     const command = document.querySelector('#terminal-command')
     if (command) {
       command.dataset.downloadCommand = `下载 DeepSeek Harness Desktop ${version}`
-      if (document.querySelector('[data-terminal-tab="download"]')?.classList.contains('is-active')) {
-        command.textContent = command.dataset.downloadCommand
-      }
+      command.dataset.macosCommand = `下载 DeepSeek Harness Desktop ${version} macOS (arm64 DMG)`
+      command.dataset.linuxCommand = `下载 DeepSeek Harness Desktop ${version} Linux (amd64 DEB)`
+      const activeTab = document.querySelector('[data-terminal-tab].is-active')?.dataset.terminalTab || 'download'
+      if (activeTab === 'download') command.textContent = command.dataset.downloadCommand
+      else if (activeTab === 'macos') command.textContent = command.dataset.macosCommand
+      else if (activeTab === 'linux') command.textContent = command.dataset.linuxCommand
     }
     if (status) status.textContent = '已同步 GitHub'
     document.documentElement.dataset.releaseSource = 'live'
@@ -188,15 +201,55 @@ document.querySelectorAll('[data-terminal-tab]').forEach(button => {
     const command = document.querySelector('#terminal-command')
     const action = document.querySelector('#terminal-action')
     const cta = action?.querySelector('.terminal-cta')
-    const isSource = button.dataset.terminalTab === 'source'
-    command.textContent = isSource ? command.dataset.sourceCommand : command.dataset.downloadCommand
+    const meta = document.querySelector('[data-terminal-meta]')
+    const tab = button.dataset.terminalTab
+    const specs = {
+      download: {
+        cmd: command?.dataset.downloadCommand,
+        href: action?.dataset.downloadHref,
+        label: '立即下载 Windows x64 安装包',
+        cta: '立即下载',
+        meta: ['Windows 10 / 11', 'x64', '348.7 MiB'],
+      },
+      macos: {
+        cmd: command?.dataset.macosCommand,
+        href: action?.dataset.macosHref,
+        label: '立即下载 macOS arm64 DMG 安装包',
+        cta: '下载 DMG',
+        meta: ['macOS 13+ Preview', 'arm64', '450.2 MiB'],
+      },
+      linux: {
+        cmd: command?.dataset.linuxCommand,
+        href: action?.dataset.linuxHref,
+        label: '立即下载 Linux x64 DEB 安装包',
+        cta: '下载 DEB',
+        meta: ['Ubuntu 22.04+ Preview', 'amd64 DEB', '296.4 MiB'],
+      },
+      source: {
+        cmd: command?.dataset.sourceCommand,
+        href: action?.dataset.sourceHref,
+        label: '打开 GitHub 源码仓库',
+        cta: '打开仓库',
+        meta: ['Git', 'BSD-3-Clause', 'GitHub'],
+      },
+    }
+    const spec = specs[tab] ?? specs.download
+    const isSource = tab === 'source'
+    if (command && spec.cmd) command.textContent = spec.cmd
     if (action) {
-      action.href = isSource ? action.dataset.sourceHref : action.dataset.downloadHref
+      if (spec.href) action.href = spec.href
       action.target = isSource ? '_blank' : ''
       action.rel = isSource ? 'noreferrer' : ''
-      action.setAttribute('aria-label', isSource ? '打开 GitHub 源码仓库' : '立即下载 Windows x64 安装包')
+      action.setAttribute('aria-label', spec.label)
     }
-    if (cta) cta.textContent = isSource ? '打开仓库' : '立即下载'
+    if (cta) cta.textContent = spec.cta
+    if (meta) {
+      meta.replaceChildren(...spec.meta.map(text => {
+        const span = document.createElement('span')
+        span.textContent = text
+        return span
+      }))
+    }
   })
 })
 

@@ -233,8 +233,8 @@
     </script>
     <link rel="icon" href="assets/app-icon.png" type="image/png">
     <link rel="preload" as="image" href="assets/desktop-5.6.0-main.webp" type="image/webp" fetchpriority="high">
-    <link rel="stylesheet" href="styles.css">
-    <script src="script.js?v=5.6.0" type="module"></script>
+    <link rel="stylesheet" href="styles.css?v=5.6.0.1">
+    <script src="script.js?v=5.6.0.1" type="module"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">跳到主要内容</a>
@@ -290,6 +290,13 @@
                 <span class="button-stat" data-star-count>489</span>
               </a>
               <a class="btn btn-ghost" href="#latest-features">查看新版亮点</a>
+            </div>
+            <div class="hero-platforms" aria-label="全平台国内加速下载">
+              <span class="hero-platforms-label">国内加速直链：</span>
+              <a class="hero-platform-link" data-platform="macos-arm64" href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg">macOS arm64 (DMG)</a>
+              <a class="hero-platform-link" data-platform="macos-arm64-zip" href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.zip">macOS ZIP</a>
+              <a class="hero-platform-link" data-platform="linux-x64" href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb">Linux x64 (DEB)</a>
+              <a class="hero-platform-link hero-platform-more" href="#download">全部安装包与校验</a>
             </div>
             <p class="support-proof">
               <span>开源免费</span>
@@ -496,6 +503,7 @@
             <article class="install-card reveal">
               <h3>macOS arm64 Preview</h3><p>Apple Silicon，需 macOS 13+。未签名、未公证；首次打开若提示“已损坏”，请拖入 Applications 后在终端执行 <code>xattr -cr "/Applications/DeepSeek Harness Desktop.app"</code>。</p>
               <a class="code-line" data-platform="macos-arm64" href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg"><span class="prompt">$</span><code>Desktop <span class="release-version">v5.6.0</span> macOS</code><span class="code-action">下载 DMG</span></a>
+              <a class="install-secondary-link" data-platform="macos-arm64-zip" href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.zip">或下载免镜像压缩包 (.zip)</a>
             </article>
             <article class="install-card reveal">
               <h3>Linux x64 Preview</h3><p>通过 Ubuntu 22.04 原生验证。</p>
@@ -505,6 +513,8 @@
           <div class="download-terminal reveal reveal-delay">
             <div class="terminal-tabs">
               <button class="terminal-tab is-active" type="button" data-terminal-tab="download">Windows x64</button>
+              <button class="terminal-tab" type="button" data-terminal-tab="macos">macOS arm64</button>
+              <button class="terminal-tab" type="button" data-terminal-tab="linux">Linux x64</button>
               <button class="terminal-tab" type="button" data-terminal-tab="source">源码安装</button>
             </div>
             <div class="terminal-window">
@@ -514,11 +524,11 @@
                   <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M7 6V3h10v10h-3M3 7h10v10H3V7Z"/></svg><span>复制</span>
                 </button>
               </div>
-              <a id="terminal-action" class="terminal-command" data-download-source="terminal" href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe" data-download-href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe" data-source-href="https://github.com/ningbainb/deepseek-harness-desktop" aria-label="立即下载 Windows x64 安装包">
-                <code id="terminal-command" data-download-command="下载 DeepSeek Harness Desktop v5.6.0" data-source-command="git clone https://github.com/ningbainb/deepseek-harness-desktop">下载 DeepSeek Harness Desktop v5.6.0</code>
+              <a id="terminal-action" class="terminal-command" data-download-source="terminal" href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe" data-download-href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe" data-macos-href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg" data-linux-href="https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb" data-source-href="https://github.com/ningbainb/deepseek-harness-desktop" aria-label="立即下载 Windows x64 安装包">
+                <code id="terminal-command" data-download-command="下载 DeepSeek Harness Desktop v5.6.0" data-macos-command="下载 DeepSeek Harness Desktop v5.6.0 macOS (arm64 DMG)" data-linux-command="下载 DeepSeek Harness Desktop v5.6.0 Linux (amd64 DEB)" data-source-command="git clone https://github.com/ningbainb/deepseek-harness-desktop">下载 DeepSeek Harness Desktop v5.6.0</code>
                 <span class="terminal-cta">立即下载</span>
               </a>
-              <div class="terminal-meta"><span>Windows 10 / 11</span><span>x64</span><span class="release-size">348.7 MiB</span></div>
+              <div class="terminal-meta" data-terminal-meta><span>Windows 10 / 11</span><span>x64</span><span class="release-size">348.7 MiB</span></div>
             </div>
           </div>
         </div>

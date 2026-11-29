@@ -539,3 +539,79 @@ html[data-site-theme="vivid"] .intro-window a {
     margin-bottom: 36px;
   }
 }
+
+.hero-platforms {
+  margin-top: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.hero-platforms-label {
+  color: rgba(255, 255, 255, .56);
+  font-size: 12px;
+}
+
+.hero-platform-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, .16);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, .06);
+  color: rgba(235, 241, 250, .88);
+  font-size: 12px;
+  text-decoration: none;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+
+.hero-platform-link:hover {
+  background: rgba(255, 255, 255, .14);
+  border-color: rgba(255, 255, 255, .3);
+  color: #fff;
+}
+
+.hero-platform-more {
+  border-style: dashed;
+  color: rgba(190, 210, 255, .86);
+}
+
+.install-secondary-link {
+  display: inline-block;
+  margin-top: 10px;
+  color: rgba(207, 220, 255, .74);
+  font-size: 12px;
+  text-decoration: underline;
+  text-decoration-color: rgba(145, 170, 255, .36);
+  text-underline-offset: 3px;
+}
+
+.install-secondary-link:hover {
+  color: #fff;
+}
+
+html[data-site-theme="vivid"] .hero-platforms-label {
+  color: #556784;
+}
+
+html[data-site-theme="vivid"] .hero-platform-link {
+  border-color: rgba(53, 77, 118, .18);
+  background: rgba(255, 255, 255, .78);
+  color: #213553;
+}
+
+html[data-site-theme="vivid"] .hero-platform-link:hover {
+  background: #fff;
+  border-color: rgba(65, 105, 238, .42);
+  color: #4169ee;
+}
+
+html[data-site-theme="vivid"] .hero-platform-more {
+  color: #4169ee;
+}
+
+html[data-site-theme="vivid"] .install-secondary-link {
+  color: #4169ee;
+}
