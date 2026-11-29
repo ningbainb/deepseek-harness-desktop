@@ -55,3 +55,52 @@ test('the paired gateway cannot stand in for local Host and aside routes', t => 
     error.message.includes('workbench-host-catalog must own /api/remote/dsh-hosts') &&
     error.message.includes('desktop-session-aside must own /api/remote/session-aside'))
 })
+
+test('IM callback trust boundaries survive a count-preserving collapse into the desktop admin row', t => {
+  const root = inventoryFixture(t)
+  const path = join(root, 'docs/architecture/transport-inventory.json')
+  const transport = JSON.parse(readFileSync(path, 'utf8'))
+  const generic = transport.records.find(row => row.pluginId === 'im-hub-webhook')
+  assert.ok(generic, 'generic inbound IM callback needs its own transport')
+  generic.pluginId = 'another-desktop-admin'
+  writeFileSync(path, JSON.stringify(transport))
+  assert.throws(() => validateArchitectureInventories(root), /im-hub-webhook must own .*webhook\/generic/)
+})
+
+test('an unlisted first-party route registration fails even when inventory counts are unchanged', t => {
+  const root = inventoryFixture(t, false)
+  for (const [name, source] of [
+    ['dsh-new-route', 'export const mount = ctx => ctx.webServer.register({ path: "/api/example", handler })'],
+    ['dsh-new-fetch', 'export const mount = ctx => ctx.connection.fetch.register(route)'],
+    ['dsh-not-a-server', 'export const description = "ctx.webServer.register(route)"; // ctx.webServer.route("GET", "/path", handler)'],
+  ]) {
+    const src = join(root, 'packages', name, 'src')
+    mkdirSync(src, { recursive: true })
+    writeFileSync(join(src, 'index.ts'), source)
+  }
+  assert.throws(() => validateArchitectureInventories(root), error =>
+    error.message.includes('transport inventory does not own packages/dsh-new-route/') &&
+    error.message.includes('transport inventory does not own packages/dsh-new-fetch/') &&
+    !error.message.includes('dsh-not-a-server'))
+})
+
+test('an extra operation in one authority is independent of the checker, but overlapping authorities fail', t => {
+  const root = inventoryFixture(t)
+  const path = join(root, 'docs/architecture/transport-inventory.json')
+  const transport = JSON.parse(readFileSync(path, 'utf8'))
+  const win = transport.records.find(row => row.pluginId === 'dsh-win-control')
+  win.endpoint = win.endpoint.replace('}', ',new-operation}')
+  writeFileSync(path, JSON.stringify(transport))
+  assert.doesNotThrow(() => validateArchitectureInventories(root))
+
+  const pair = transport.records.find(row => row.pluginId === 'pairing-management')
+  pair.endpoint = '/api/pair/*'
+  const im = transport.records.find(row => row.pluginId === 'im-hub-admin')
+  im.endpoint = '/api/dsh-im-hub/*'
+  writeFileSync(path, JSON.stringify(transport))
+  assert.throws(() => validateArchitectureInventories(root), error =>
+    error.message.includes('pairing-bootstrap must own /api/pair/accept') &&
+    error.message.includes('remote-web-ui must own /api/pair/heartbeat') &&
+    error.message.includes('im-hub-webhook must own /api/dsh-im-hub/webhook/generic') &&
+    error.message.includes('im-hub-wecom must own /api/dsh-im-hub/webhook/wecom'))
+})

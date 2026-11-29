@@ -4,6 +4,309 @@
   "defaultTarget": "desktop-private-pipe",
   "records": [
     {
+      "pluginId": "im-hub-admin",
+      "sourcePath": "packages/dsh-im-hub/src/index.ts",
+      "endpoint": "/api/dsh-im-hub/{state,settings,channel/test,channel/restart,approvals/decision}",
+      "method": "GET and POST",
+      "requestSchema": "IM settings, channel ID or approval ID and decision",
+      "responseSchema": "Redacted settings, diagnostics, channel status or approval receipt",
+      "kind": "JSON",
+      "authPrincipal": "Desktop plugin header, no cross-site marker, loopback socket and owner peer when supplied, matching desktop user scope when available (x-dsh-im-hub)",
+      "workspaceScope": "Host profile",
+      "callerSurfaces": [
+        "im-hub-settings"
+      ],
+      "cancellationAndLimits": "256 KiB request body and no-store replies",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "packages/dsh-im-hub/tests/hub-routes.spec.ts",
+      "owner": "im-hub",
+      "evidenceScope": "Registered handler with real authorization checks and controlled services"
+    },
+    {
+      "pluginId": "im-hub-webhook",
+      "sourcePath": "packages/dsh-im-hub/src/index.ts; packages/dsh-im-hub/src/host/channels/webhook.ts",
+      "endpoint": "/api/dsh-im-hub/webhook/generic",
+      "method": "POST",
+      "requestSchema": "Timestamped signature and raw JSON message envelope",
+      "responseSchema": "Acknowledgement or channel error",
+      "kind": "Inbound callback",
+      "authPrincipal": "Enabled channel with configured HMAC-SHA256 signing secret and timestamp inside its replay window",
+      "workspaceScope": "Sender and conversation governed by channel access policy",
+      "callerSurfaces": [
+        "configured-webhook-sender"
+      ],
+      "cancellationAndLimits": "256 KiB raw body and configured replay window",
+      "v4Target": "Signed callback on the configured ingress",
+      "migrationTest": "packages/dsh-im-hub/tests/hub-routes.spec.ts",
+      "owner": "im-hub",
+      "evidenceScope": "Dispatched prefix handler with a signed remote request; public network deployment is environment-specific"
+    },
+    {
+      "pluginId": "im-hub-wecom",
+      "sourcePath": "packages/dsh-im-hub/src/index.ts; packages/dsh-im-hub/src/host/channels/wecom.ts",
+      "endpoint": "/api/dsh-im-hub/webhook/wecom",
+      "method": "GET verification and POST delivery",
+      "requestSchema": "Signed encrypted challenge or encrypted callback message",
+      "responseSchema": "Decrypted challenge, acknowledgement or channel error",
+      "kind": "Inbound callback",
+      "authPrincipal": "Enabled WeCom app channel with configured token, signature and encryption key; checks matching corporate identity when supplied",
+      "workspaceScope": "Sender and conversation governed by channel access policy",
+      "callerSurfaces": [
+        "wecom-app-callback"
+      ],
+      "cancellationAndLimits": "256 KiB inbound body and message deduplication",
+      "v4Target": "Verified WeCom callback on the configured ingress",
+      "migrationTest": "packages/dsh-im-hub/tests/channels.spec.ts",
+      "owner": "im-hub",
+      "evidenceScope": "Channel adapter verifies signed encrypted payloads; no live corporate callback required"
+    },
+    {
+      "pluginId": "dsh-fast-ops",
+      "sourcePath": "packages/dsh-fast-ops/src/index.ts",
+      "endpoint": "/api/dsh-fast-ops/{state,settings,cache/reclaim}",
+      "method": "GET and POST",
+      "requestSchema": "Settings or cache reclamation request",
+      "responseSchema": "Settings, counters, AST availability, cache stats or reclaimed count",
+      "kind": "JSON",
+      "authPrincipal": "Desktop plugin header, no cross-site marker, loopback socket and owner peer when supplied, matching desktop user scope when available (x-dsh-fast-ops)",
+      "workspaceScope": "Host profile",
+      "callerSurfaces": [
+        "fast-ops-settings",
+        "fast-ops-dock"
+      ],
+      "cancellationAndLimits": "64 KiB JSON body and no-store replies",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "packages/dsh-fast-ops/tests/tool-registry.spec.ts",
+      "owner": "fast-ops",
+      "evidenceScope": "Registered handler with real authorization checks and controlled services"
+    },
+    {
+      "pluginId": "dsh-win-control",
+      "sourcePath": "packages/dsh-win-control/src/index.ts",
+      "endpoint": "/api/dsh-win-control/{state,settings,grant,mirrors/probe,install,install/cancel,doctor}",
+      "method": "GET and POST",
+      "requestSchema": "Settings, session grant, mirror probe or toolchain operation",
+      "responseSchema": "Tool catalog, session grant, diagnostics or installer snapshot",
+      "kind": "JSON",
+      "authPrincipal": "Desktop plugin header, no cross-site marker, loopback socket and owner peer when supplied, matching desktop user scope when available (x-dsh-win-control)",
+      "workspaceScope": "Host toolchain and explicit session grants",
+      "callerSurfaces": [
+        "win-control-settings",
+        "win-control-composer"
+      ],
+      "cancellationAndLimits": "64 KiB JSON body, asynchronous installer with explicit cancel",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "packages/dsh-win-control/tests/tool-gate.spec.ts",
+      "owner": "win-control",
+      "evidenceScope": "Registered handler with real authorization checks and controlled services"
+    },
+    {
+      "pluginId": "dsh-llm-antigravity",
+      "sourcePath": "packages/dsh-llm-antigravity/src/index.ts",
+      "endpoint": "/api/dsh-antigravity-cli",
+      "method": "GET and POST",
+      "requestSchema": "Read cached status or request a probe refresh",
+      "responseSchema": "CLI diagnostic, authorization mode, Harness eligibility and models",
+      "kind": "JSON",
+      "authPrincipal": "Required owner peer, x-dsh-antigravity marker, no cross-site marker and loopback when socket address is present",
+      "workspaceScope": "Host profile",
+      "callerSurfaces": [
+        "antigravity-settings",
+        "acp-panel",
+        "model-picker"
+      ],
+      "cancellationAndLimits": "Single in-flight probe, ready results cached for five minutes and failed results for fifteen seconds",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "packages/dsh-llm-antigravity/tests/status-route.spec.ts",
+      "owner": "antigravity",
+      "evidenceScope": "Registered handler with provider disabled; no CLI or Google credentials required"
+    },
+    {
+      "pluginId": "pet-state",
+      "sourcePath": "packages/dsh-pet/src/routes.ts",
+      "endpoint": "/api/pet/{state,interact,set-visible,set-config,set-name}",
+      "method": "GET state and POST mutations",
+      "requestSchema": "Interaction, visibility, placement, size or name",
+      "responseSchema": "Pet state or mutation result",
+      "kind": "JSON",
+      "authPrincipal": "Host WebRoute default admission; handlers do not add a peer, origin or plugin-header check",
+      "workspaceScope": "Host pet settings and interaction state",
+      "callerSurfaces": [
+        "pet-overlay",
+        "pet-settings"
+      ],
+      "cancellationAndLimits": "Routes disposed when disabled; JSON mutations capped at 64 KiB",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-release-plugins.mjs",
+      "owner": "pet",
+      "evidenceScope": "Desktop acceptance reads live state; does not exercise every pet preference mutation"
+    },
+    {
+      "pluginId": "pairing-management",
+      "sourcePath": "packages/dsh-remote-web-ui/src/routes.ts",
+      "endpoint": "/api/pair/{issue,devices,device/*,workspace/*,session/*,stop,events}",
+      "method": "GET, POST and SSE",
+      "requestSchema": "Issue token, enumerate or manage devices and grants, stop pairing or subscribe",
+      "responseSchema": "Pairing token, device inventory, operation result or pairing snapshots",
+      "kind": "JSON and SSE",
+      "authPrincipal": "Local desktop browser with loopback fence; Trusted Host and matching Origin when present; cross-site requests denied",
+      "workspaceScope": "Explicit device workspace and session grants",
+      "callerSurfaces": [
+        "remote-settings"
+      ],
+      "cancellationAndLimits": "4 KiB POST bodies; event streams close with the client",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "packages/dsh-remote-web-ui/tests/routes.spec.ts",
+      "owner": "remote-web-ui"
+    },
+    {
+      "pluginId": "pairing-bootstrap",
+      "sourcePath": "packages/dsh-remote-web-ui/src/routes.ts",
+      "endpoint": "/api/pair/{accept,status}",
+      "method": "POST accept and GET status",
+      "requestSchema": "One-time token to accept; status accepts an optional device cookie",
+      "responseSchema": "Paired-device cookie on success or pairing status snapshot",
+      "kind": "JSON",
+      "authPrincipal": "Trusted Host and matching Origin when present; cross-site requests denied on loopback, configured LAN or public authority; only acceptance requires a valid token",
+      "workspaceScope": "Bootstrap before access to granted resources",
+      "callerSurfaces": [
+        "mobile-client",
+        "remote-settings"
+      ],
+      "cancellationAndLimits": "4 KiB POST body; 10 accept attempts per IP per 30 seconds",
+      "v4Target": "Explicit pairing gateway",
+      "migrationTest": "packages/dsh-remote-web-ui/tests/routes.spec.ts",
+      "owner": "remote-web-ui"
+    },
+    {
+      "pluginId": "mobile-shell",
+      "sourcePath": "packages/dsh-remote-web-ui/src/mobile-routes.ts",
+      "endpoint": "/m and /m/mobile.js",
+      "method": "Browser GET",
+      "requestSchema": "Static mobile document or fixed JavaScript asset",
+      "responseSchema": "HTML or JavaScript; 503 if the bundle is absent",
+      "kind": "Static assets",
+      "authPrincipal": "Bootstrap browser before pairing; static handlers have no device-cookie check",
+      "workspaceScope": "No workspace data",
+      "callerSurfaces": [
+        "mobile-browser"
+      ],
+      "cancellationAndLimits": "Two exact paths; bundle served from packaged assets",
+      "v4Target": "Explicit mobile gateway",
+      "migrationTest": "packages/dsh-remote-web-ui/tests/mobile-routes.spec.ts",
+      "owner": "remote-web-ui"
+    },
+    {
+      "pluginId": "embedded-profile-update",
+      "sourcePath": "packages/dsh-remote-web-ui/src/update-routes.ts",
+      "endpoint": "/api/update/{status,run}",
+      "method": "GET status and POST run",
+      "requestSchema": "Probe registry versions or update the owning profile",
+      "responseSchema": "Version status or bounded process result",
+      "kind": "JSON",
+      "authPrincipal": "Loopback desktop browser, Host and Origin validation, no cross-site marker",
+      "workspaceScope": "Owning profile, conditional on embeddedUpdateRoutes",
+      "callerSurfaces": [
+        "remote-settings-update"
+      ],
+      "cancellationAndLimits": "Ten-minute update deadline and 16 KiB output tail",
+      "v4Target": "Single profile update owner",
+      "migrationTest": "packages/dsh-remote-web-ui/tests/host-route-ownership.spec.ts",
+      "owner": "remote-web-ui",
+      "evidenceScope": "Executable registration, composition and unload; standalone update command behavior covered in update.spec.ts"
+    },
+    {
+      "pluginId": "desktop-acp",
+      "sourcePath": "packages/dsh-desktop-compat/src/acp/acp-routes.ts",
+      "endpoint": "/api/dsh-acp/*",
+      "method": "GET, POST and DELETE",
+      "requestSchema": "Agent, session, prompt or permission operation",
+      "responseSchema": "JSON or streaming ACP events",
+      "kind": "JSON and stream",
+      "authPrincipal": "Required owner, x-dsh-acp, local socket if supplied and matching Origin when present; interaction proof used when configured",
+      "workspaceScope": "Native session workspace or validated local working directory",
+      "callerSurfaces": [
+        "acp-panel",
+        "agent-settings"
+      ],
+      "cancellationAndLimits": "128 KiB JSON body, five-minute permission timeout and session cancellation",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "packages/dsh-desktop-compat/tests/acp-adapter.spec.ts",
+      "owner": "desktop-compat"
+    },
+    {
+      "pluginId": "desktop-connectors",
+      "sourcePath": "packages/dsh-desktop-compat/src/connectors/connector-routes.ts",
+      "endpoint": "/api/dsh-connectors/*",
+      "method": "GET and POST",
+      "requestSchema": "Connector identity, configuration, login, install or verification",
+      "responseSchema": "Connector snapshot, login status or diagnostic",
+      "kind": "JSON",
+      "authPrincipal": "Required owner, x-dsh-connectors, no cross-site marker and loopback when socket address is present",
+      "workspaceScope": "Host profile",
+      "callerSurfaces": [
+        "connector-settings"
+      ],
+      "cancellationAndLimits": "128 KiB JSON body",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "packages/dsh-desktop-compat/tests/connector-registry.spec.ts",
+      "owner": "desktop-compat"
+    },
+    {
+      "pluginId": "workspace-attachments",
+      "sourcePath": "packages/dsh-aionui-panel/src/index.ts; packages/dsh-aionui-panel/src/host/attachments.ts",
+      "endpoint": "/aionui-panel/attachments",
+      "method": "HEAD and POST",
+      "requestSchema": "Session ID, attachment name or reference, bytes or summary request",
+      "responseSchema": "Reference, existence status or text excerpt",
+      "kind": "Binary upload and JSON",
+      "authPrincipal": "Trusted loopback request and attachment marker; summary additionally requires owner peer and Host access to the source session",
+      "workspaceScope": "Registered workspace of a non-subagent session",
+      "callerSurfaces": [
+        "attachment-composer"
+      ],
+      "cancellationAndLimits": "Max 100 MiB upload and 4000-character excerpt; cancel summary when response closes",
+      "v4Target": "Registered Host WebRoute",
+      "migrationTest": "packages/dsh-aionui-panel/tests/attachment-upload.spec.ts",
+      "owner": "aionui-panel"
+    },
+    {
+      "pluginId": "relay-handoff",
+      "sourcePath": "packages/dsh-web-ui-settings/src/relay-connect.ts",
+      "endpoint": "127.0.0.1:<ephemeral>/complete",
+      "method": "POST",
+      "requestSchema": "URL-encoded one-time state and API key",
+      "responseSchema": "HTML completion page",
+      "kind": "Ephemeral HTTP callback",
+      "authPrincipal": "Relay website origin, exact loopback Host and socket, matching unexpired single-use state",
+      "workspaceScope": "Host relay credential configuration",
+      "callerSurfaces": [
+        "relay-onboarding-browser"
+      ],
+      "cancellationAndLimits": "Five-minute default lifetime; 16 KiB body; 15-second request timeout; closes after handoff",
+      "v4Target": "Short-lived loopback callback",
+      "migrationTest": "packages/dsh-web-ui-settings/tests/relay-connect.spec.ts",
+      "owner": "web-ui-settings"
+    },
+    {
+      "pluginId": "ssh-local-forward",
+      "sourcePath": "packages/dsh-ssh/src/engine/tunnel.ts",
+      "endpoint": "127.0.0.1:<local-port>",
+      "method": "TCP forwarding",
+      "requestSchema": "Local stream for a configured remote host and port",
+      "responseSchema": "Bidirectional SSH forward stream",
+      "kind": "TCP tunnel",
+      "authPrincipal": "Remote side uses authenticated pooled SSH connection; local listener admits processes able to connect to the loopback port",
+      "workspaceScope": "Configured SSH alias",
+      "callerSurfaces": [
+        "local-port-forward-client"
+      ],
+      "cancellationAndLimits": "Loopback bind, pinned connection, cleanup per tunnel or alias",
+      "v4Target": "Explicit local SSH forwarding",
+      "migrationTest": "packages/dsh-ssh/tests/engine.test.ts",
+      "owner": "ssh"
+    },
+    {
       "pluginId": "data-location",
       "sourcePath": "apps/dsh-desktop/src/desktop-data-migration.mjs",
       "endpoint": "desktop:data-migration-* and extensions:data-migration-*",
@@ -122,16 +425,16 @@
     },
     {
       "pluginId": "dsh-desktop-compat",
-      "sourcePath": "packages/dsh-desktop-compat/src/index.ts",
-      "endpoint": "/api/desktop/*",
+      "sourcePath": "packages/dsh-desktop-compat/src/workspace-file-open-route.ts; packages/dsh-desktop-compat/src/conversation-import-route.ts",
+      "endpoint": "/desktop/{workspace-file-open-target,conversation-import}",
       "method": "POST",
-      "requestSchema": "workspace capability requests",
+      "requestSchema": "Registered root and relative file path, or project directory and imported conversation seed",
       "responseSchema": "bounded JSON",
       "kind": "raw Node",
-      "authPrincipal": "desktop capability token",
+      "authPrincipal": "Desktop main process launch capability and loopback request",
       "workspaceScope": "registered workspace",
       "callerSurfaces": ["main-window", "conversation-import"],
-      "cancellationAndLimits": "route-specific byte limits",
+      "cancellationAndLimits": "1 MiB file-open request and 32 MiB import body",
       "v4Target": "connection Fetch routes and Electron main IPC",
       "migrationTest": "apps/dsh-desktop/test/workspace-files.test.mjs",
       "owner": "desktop-compat",
@@ -218,7 +521,7 @@
     {
       "pluginId": "skin-and-pet-assets",
       "sourcePath": "packages/skins/skin-center/src/index.ts; packages/dsh-pet/src/index.ts",
-      "endpoint": "/api/skin-center/* and pet resources",
+      "endpoint": "/api/skin-center/* and /pet/whale/{pet.json,spritesheet.webp}",
       "method": "GET/POST",
       "requestSchema": "catalog and preference operations",
       "responseSchema": "JSON and bounded assets",
@@ -444,11 +747,11 @@
     },
     {
       "pluginId": "remote-web-ui",
-      "sourcePath": "packages/dsh-remote-web-ui/src/index.ts",
-      "endpoint": "/api/pair/* and mobile gateway",
-      "method": "HTTP, SSE and WebSocket",
-      "requestSchema": "pairing and grant-scoped workspace, session, queue, read-only aside and workbench operations",
-      "responseSchema": "Mobile shell, scoped JSON, cursor-based activity and session events",
+      "sourcePath": "packages/dsh-remote-web-ui/src/index.ts; packages/dsh-remote-web-ui/src/mobile-api-secure.ts; packages/dsh-remote-web-ui/src/routes.ts",
+      "endpoint": "/m/api/* and /api/pair/heartbeat",
+      "method": "POST and SSE",
+      "requestSchema": "Heartbeat and grant-scoped workspace, session, queue, read-only aside and workbench operations",
+      "responseSchema": "Heartbeat acknowledgement, scoped JSON, cursor-based activity and session events",
       "kind": "Remote",
       "authPrincipal": "paired device",
       "workspaceScope": "explicit device grants",

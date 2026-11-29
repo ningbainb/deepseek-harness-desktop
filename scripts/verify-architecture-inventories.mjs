@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, globSync, readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -32,6 +33,24 @@ const REQUIRED_ROUTE_SOURCES = Object.freeze([
   'packages/skins/skin-center/',
 ])
 const REQUIRED_LOCAL_ROUTES = Object.freeze([
+  { pluginId: 'im-hub-admin', anchor: '/api/dsh-im-hub/state', source: 'packages/dsh-im-hub/src/index.ts' },
+  { pluginId: 'im-hub-webhook', anchor: '/api/dsh-im-hub/webhook/generic', source: 'packages/dsh-im-hub/src/index.ts' },
+  { pluginId: 'im-hub-wecom', anchor: '/api/dsh-im-hub/webhook/wecom', source: 'packages/dsh-im-hub/src/index.ts' },
+  { pluginId: 'dsh-fast-ops', anchor: '/api/dsh-fast-ops/state', source: 'packages/dsh-fast-ops/src/index.ts' },
+  { pluginId: 'dsh-win-control', anchor: '/api/dsh-win-control/state', source: 'packages/dsh-win-control/src/index.ts' },
+  { pluginId: 'dsh-llm-antigravity', endpoint: '/api/dsh-antigravity-cli', source: 'packages/dsh-llm-antigravity/src/index.ts' },
+  { pluginId: 'pet-state', anchor: '/api/pet/state', source: 'packages/dsh-pet/src/routes.ts' },
+  { pluginId: 'pairing-management', anchor: '/api/pair/issue', source: 'packages/dsh-remote-web-ui/src/routes.ts' },
+  { pluginId: 'pairing-bootstrap', anchor: '/api/pair/accept', source: 'packages/dsh-remote-web-ui/src/routes.ts' },
+  { pluginId: 'pairing-bootstrap', anchor: '/api/pair/status', source: 'packages/dsh-remote-web-ui/src/routes.ts' },
+  { pluginId: 'remote-web-ui', anchor: '/api/pair/heartbeat', source: 'packages/dsh-remote-web-ui/src/routes.ts' },
+  { pluginId: 'mobile-shell', anchor: '/m', source: 'packages/dsh-remote-web-ui/src/mobile-routes.ts' },
+  { pluginId: 'embedded-profile-update', anchor: '/api/update/run', source: 'packages/dsh-remote-web-ui/src/update-routes.ts' },
+  { pluginId: 'desktop-acp', endpoint: '/api/dsh-acp/*', source: 'packages/dsh-desktop-compat/src/acp/acp-routes.ts' },
+  { pluginId: 'desktop-connectors', endpoint: '/api/dsh-connectors/*', source: 'packages/dsh-desktop-compat/src/connectors/connector-routes.ts' },
+  { pluginId: 'workspace-attachments', endpoint: '/aionui-panel/attachments', source: 'packages/dsh-aionui-panel/src/index.ts' },
+  { pluginId: 'relay-handoff', endpoint: '127.0.0.1:<ephemeral>/complete', source: 'packages/dsh-web-ui-settings/src/relay-connect.ts' },
+  { pluginId: 'ssh-local-forward', anchor: '127.0.0.1:<local-port>', source: 'packages/dsh-ssh/src/engine/tunnel.ts' },
   { pluginId: 'dsh-checkpoints', endpoint: '/api/dsh-checkpoints/*', source: 'packages/dsh-checkpoints/src/host/routes.ts' },
   { pluginId: 'dsh-privacy-shield', endpoint: '/api/dsh-privacy-shield/*', source: 'packages/dsh-privacy-shield/src/index.ts' },
   { pluginId: 'workbench-host-catalog', endpoint: '/api/remote/dsh-hosts', source: 'packages/dsh-remote-web-ui/src/hosts/route.ts' },
@@ -50,6 +69,51 @@ function parse(root, path) {
 
 function nonEmpty(value) {
   return typeof value === 'string' && value.trim().length > 0
+}
+
+// Inspect actual production registration calls. A package can also import WebRoute
+// types or describe required service shapes without exposing a route of its own.
+function registersHostRoute(path) {
+  const source = readFileSync(path, 'utf8')
+  if (!/\b(?:webServer|connection)\b/.test(source)) return false
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const method = node.expression.name.text
+      const receiver = node.expression.expression
+      const name = ts.isIdentifier(receiver) ? receiver.text : ts.isPropertyAccessExpression(receiver) ? receiver.name.text : undefined
+      if (name === 'webServer' && (method === 'register' || method === 'route')) return true
+      if (method === 'register' && name === 'fetch' && ts.isPropertyAccessExpression(receiver)) {
+        const connection = receiver.expression
+        if ((ts.isIdentifier(connection) && connection.text === 'connection') ||
+            (ts.isPropertyAccessExpression(connection) && connection.name.text === 'connection')) return true
+      }
+    }
+    return ts.forEachChild(node, visit)
+  }
+  return visit(file) === true
+}
+
+function checkUnlistedRouteOwners(root, localSources, errors) {
+  const packages = resolve(root, 'packages')
+  if (!existsSync(packages)) return
+  const owned = [...localSources]
+  for (const src of globSync(['*/src', 'skins/*/src'], { cwd: packages })) {
+    const owner = 'packages/' + dirname(src).replaceAll('\\', '/') + '/'
+    if (owned.some(path => path.startsWith(owner))) continue
+    const cwd = resolve(packages, src)
+    const sourceFiles = globSync('**/*.{ts,tsx,mts,cts,js,jsx,cjs,mjs}', { cwd, exclude: ['**/*.d.ts', '**/__tests__/**', '**/*.test.*', '**/*.spec.*'] })
+    if (sourceFiles.some(path => registersHostRoute(resolve(cwd, path)))) errors.push(`transport inventory does not own ${owner}`)
+  }
+}
+
+// Match a concrete operation in the inventory's exact, prefix and grouped paths.
+function declaresOperation(endpoint, operation) {
+  return endpoint.split(' and ').some(part => {
+    const group = /^([^{}]+)\{([^{}]+)\}$/.exec(part)
+    const paths = group ? group[2].split(',').map(name => group[1] + name.trim()) : [part]
+    return paths.some(path => path === operation || (path.endsWith('/*') && operation.startsWith(path.slice(0, -1))))
+  })
 }
 
 function validateRows(rows, fields, identity, label, errors) {
@@ -95,10 +159,14 @@ export function validateArchitectureInventories(root = ROOT) {
       }
     }
   }
-  for (const { pluginId, endpoint, source } of REQUIRED_LOCAL_ROUTES) {
-    const record = transport.records.find(row => row.pluginId === pluginId)
-    if (record?.endpoint !== endpoint || !record.sourcePath.split(';').some(path => path.trim().replaceAll('\\', '/') === source)) {
-      errors.push(`${pluginId} must own ${endpoint} from ${source}`)
+  checkUnlistedRouteOwners(root, localSources, errors)
+  for (const { pluginId, endpoint, anchor, source } of REQUIRED_LOCAL_ROUTES) {
+    const owners = transport.records.filter(record => {
+      const sources = record.sourcePath.split(';').map(path => path.trim().replaceAll('\\', '/'))
+      return sources.includes(source) && (anchor ? declaresOperation(record.endpoint, anchor) : record.endpoint === endpoint)
+    })
+    if (owners.length !== 1 || owners[0].pluginId !== pluginId) {
+      errors.push(`${pluginId} must own ${anchor ?? endpoint} from ${source}`)
     }
   }
   for (const path of REQUIRED_ROUTE_SOURCES) {
