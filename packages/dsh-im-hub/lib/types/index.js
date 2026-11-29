@@ -177,8 +177,9 @@ export function apply(ctx, options = {}) {
                     sendJson(response, 400, { error: 'invalid decision' });
                     return;
                 }
-                const accepted = await hub.approvalBridge.resolveByIdConfirmed(body.id, body.decision);
-                sendJson(response, accepted ? 200 : 409, { accepted });
+                const status = await hub.approvalBridge.submitById(body.id, body.decision);
+                const codes = { confirmed: 200, submitted: 202, unconfirmed: 202, unavailable: 409 };
+                sendJson(response, codes[status], { accepted: status === 'confirmed', status });
                 return;
             }
             sendJson(response, 404, { error: 'not-found' });

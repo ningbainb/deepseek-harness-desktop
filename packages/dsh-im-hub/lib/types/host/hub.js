@@ -4,7 +4,7 @@ import { FeishuAdapter } from "./channels/feishu.js";
 import { GenericWebhookAdapter } from "./channels/webhook.js";
 import { WeComAdapter } from "./channels/wecom.js";
 import { evaluateAccess } from "./core/access-policy.js";
-import { ApprovalBridge } from "./core/approval-bridge.js";
+import { ApprovalBridge, checkApprovalOutcome } from "./core/approval-bridge.js";
 import { approvalDestination } from "./core/approval-destination.js";
 import { formatHelpMessage, parseControlCommand } from "./core/commands.js";
 import { ConversationQueue } from "./core/conversation-queue.js";
@@ -215,7 +215,7 @@ export class ImHubManager {
                     const result = this.approvalBridge.resolveFromIm(key, cmd.approvalId, cmd.kind === 'approve' ? 'allowed-once' : 'rejected', message.senderId, policy);
                     if (destination.notify) {
                         const text = result.confirmation && !await result.confirmation
-                            ? '请在原会话查看最终结果。Check the original session for the final decision.' : result.message;
+                            ? checkApprovalOutcome : result.message;
                         await sendReply(text);
                     }
                     return;

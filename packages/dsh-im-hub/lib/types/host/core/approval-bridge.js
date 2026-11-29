@@ -3,6 +3,7 @@ import { getHostService } from "../../core/get-host-service.js";
 import { isApprovalAuthorized } from "./access-policy.js";
 import { inspectApproval } from "./approval-review.js";
 const fullReview = '请在原会话查看完整审批。Open the original session to review this request.';
+export const checkApprovalOutcome = '请在原会话查看最终结果。Check the original session for the final decision.';
 export function summarizeToolRequest(request) {
     return inspectApproval(request).preview;
 }
@@ -156,11 +157,13 @@ export class ApprovalBridge {
             || !policy.allowUsers.includes(senderId) || senderId !== entry.reviewerId)) {
             return { ok: false, message: fullReview };
         }
-        const settled = entry && this.decide(entry, decision);
-        if (!settled) {
+        const status = entry && this.decide(entry, decision);
+        if (status === 'unconfirmed')
+            return { ok: false, message: checkApprovalOutcome };
+        if (!entry || status !== 'submitted') {
             return { ok: false, message: `审批 [${target.id}] 已被桌面端或其他方式处理。` };
         }
-        const confirmation = entry.arbiter?.confirm?.(entry.request, decision).catch(() => false);
+        const confirmation = this.confirmation(entry, decision);
         return {
             ok: true,
             id: target.id,
@@ -172,20 +175,38 @@ export class ApprovalBridge {
         };
     }
     resolveById(approvalId, decision) {
+        const entry = this.reviewedEntry(approvalId, decision);
+        return !!entry && this.decide(entry, decision) === 'submitted';
+    }
+    reviewedEntry(approvalId, decision) {
         const entry = this.pending.get(approvalId.trim().toLowerCase());
-        if (!entry)
-            return false;
-        if (decision === 'allowed-once' && !this.canApprove(entry)) {
+        if (entry && decision === 'allowed-once' && !this.canApprove(entry)) {
             entry.openNative();
-            return false;
+            return undefined;
         }
-        return this.decide(entry, decision);
+        return entry;
     }
     async resolveByIdConfirmed(id, decision) {
-        const entry = this.pending.get(id.trim().toLowerCase());
-        if (!entry || !this.resolveById(id, decision))
-            return false;
-        return await entry.arbiter?.confirm?.(entry.request, decision).catch(() => false) ?? true;
+        return await this.submitById(id, decision) === 'confirmed';
+    }
+    async submitById(id, decision) {
+        const entry = this.reviewedEntry(id, decision);
+        if (!entry)
+            return 'unavailable';
+        const claim = this.decide(entry, decision);
+        if (claim !== 'submitted')
+            return claim;
+        return await this.confirmation(entry, decision) ? 'confirmed' : 'submitted';
+    }
+    confirmation(entry, decision) {
+        if (!entry.arbiter?.confirm)
+            return undefined;
+        try {
+            return entry.arbiter.confirm(entry.request, decision).then(matches => matches === true, () => false);
+        }
+        catch {
+            return Promise.resolve(false);
+        }
     }
     cancelConversation(conversationKey) {
         for (const entry of [...this.pending.values()]) {
@@ -211,9 +232,24 @@ export class ApprovalBridge {
         return current.auditId === entry.auditId && current.preview === entry.commandPreview;
     }
     decide(entry, decision) {
-        if (entry.arbiter)
-            return entry.arbiter.claim(entry.request, decision);
-        return this.finishEntry(entry.id, decision);
+        if (entry.submission === 'unconfirmed')
+            return 'unconfirmed';
+        if (entry.submission === 'submitted')
+            return 'unavailable';
+        // Lock before calling the Host: a synchronous exception can follow a consumed claim.
+        entry.submission = 'unconfirmed';
+        try {
+            const accepted = entry.arbiter ? entry.arbiter.claim(entry.request, decision) : this.finishEntry(entry.id, decision);
+            if (accepted) {
+                entry.submission = 'submitted';
+                return 'submitted';
+            }
+            delete entry.submission;
+            return 'unavailable';
+        }
+        catch {
+            return 'unconfirmed';
+        }
     }
     finishEntry(id, outcome) {
         const entry = this.pending.get(id);

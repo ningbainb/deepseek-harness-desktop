@@ -1627,6 +1627,7 @@ function inspectApproval(request) {
 //#endregion
 //#region src/host/core/approval-bridge.ts
 const fullReview = "请在原会话查看完整审批。Open the original session to review this request.";
+const checkApprovalOutcome = "请在原会话查看最终结果。Check the original session for the final decision.";
 function summarizeToolRequest(request) {
 	return inspectApproval(request).preview;
 }
@@ -1791,11 +1792,16 @@ var ApprovalBridge = class {
 			ok: false,
 			message: fullReview
 		};
-		if (!(entry && this.decide(entry, decision))) return {
+		const status = entry && this.decide(entry, decision);
+		if (status === "unconfirmed") return {
+			ok: false,
+			message: checkApprovalOutcome
+		};
+		if (!entry || status !== "submitted") return {
 			ok: false,
 			message: `审批 [${target.id}] 已被桌面端或其他方式处理。`
 		};
-		const confirmation = entry.arbiter?.confirm?.(entry.request, decision).catch(() => false);
+		const confirmation = this.confirmation(entry, decision);
 		return {
 			ok: true,
 			id: target.id,
@@ -1805,18 +1811,34 @@ var ApprovalBridge = class {
 		};
 	}
 	resolveById(approvalId, decision) {
+		const entry = this.reviewedEntry(approvalId, decision);
+		return !!entry && this.decide(entry, decision) === "submitted";
+	}
+	reviewedEntry(approvalId, decision) {
 		const entry = this.pending.get(approvalId.trim().toLowerCase());
-		if (!entry) return false;
-		if (decision === "allowed-once" && !this.canApprove(entry)) {
+		if (entry && decision === "allowed-once" && !this.canApprove(entry)) {
 			entry.openNative();
-			return false;
+			return;
 		}
-		return this.decide(entry, decision);
+		return entry;
 	}
 	async resolveByIdConfirmed(id, decision) {
-		const entry = this.pending.get(id.trim().toLowerCase());
-		if (!entry || !this.resolveById(id, decision)) return false;
-		return await entry.arbiter?.confirm?.(entry.request, decision).catch(() => false) ?? true;
+		return await this.submitById(id, decision) === "confirmed";
+	}
+	async submitById(id, decision) {
+		const entry = this.reviewedEntry(id, decision);
+		if (!entry) return "unavailable";
+		const claim = this.decide(entry, decision);
+		if (claim !== "submitted") return claim;
+		return await this.confirmation(entry, decision) ? "confirmed" : "submitted";
+	}
+	confirmation(entry, decision) {
+		if (!entry.arbiter?.confirm) return void 0;
+		try {
+			return entry.arbiter.confirm(entry.request, decision).then((matches) => matches === true, () => false);
+		} catch {
+			return Promise.resolve(false);
+		}
 	}
 	cancelConversation(conversationKey) {
 		for (const entry of [...this.pending.values()]) if (entry.conversationKey === conversationKey) this.finishEntry(entry.id, "cancelled");
@@ -1833,8 +1855,19 @@ var ApprovalBridge = class {
 		return current.auditId === entry.auditId && current.preview === entry.commandPreview;
 	}
 	decide(entry, decision) {
-		if (entry.arbiter) return entry.arbiter.claim(entry.request, decision);
-		return this.finishEntry(entry.id, decision);
+		if (entry.submission === "unconfirmed") return "unconfirmed";
+		if (entry.submission === "submitted") return "unavailable";
+		entry.submission = "unconfirmed";
+		try {
+			if (entry.arbiter ? entry.arbiter.claim(entry.request, decision) : this.finishEntry(entry.id, decision)) {
+				entry.submission = "submitted";
+				return "submitted";
+			}
+			delete entry.submission;
+			return "unavailable";
+		} catch {
+			return "unconfirmed";
+		}
 	}
 	finishEntry(id, outcome) {
 		const entry = this.pending.get(id);
@@ -2388,7 +2421,7 @@ var ImHubManager = class {
 					return;
 				}
 				const result = this.approvalBridge.resolveFromIm(key, cmd.approvalId, cmd.kind === "approve" ? "allowed-once" : "rejected", message.senderId, policy);
-				if (destination.notify) await sendReply(result.confirmation && !await result.confirmation ? "请在原会话查看最终结果。Check the original session for the final decision." : result.message);
+				if (destination.notify) await sendReply(result.confirmation && !await result.confirmation ? checkApprovalOutcome : result.message);
 				return;
 			}
 		}
@@ -2645,8 +2678,16 @@ function apply(ctx, options = {}) {
 					sendJson(response, 400, { error: "invalid decision" });
 					return;
 				}
-				const accepted = await hub.approvalBridge.resolveByIdConfirmed(body.id, body.decision);
-				sendJson(response, accepted ? 200 : 409, { accepted });
+				const status = await hub.approvalBridge.submitById(body.id, body.decision);
+				sendJson(response, {
+					confirmed: 200,
+					submitted: 202,
+					unconfirmed: 202,
+					unavailable: 409
+				}[status], {
+					accepted: status === "confirmed",
+					status
+				});
 				return;
 			}
 			sendJson(response, 404, { error: "not-found" });

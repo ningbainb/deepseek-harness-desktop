@@ -14,7 +14,7 @@ import { FeishuAdapter } from './channels/feishu.ts'
 import { GenericWebhookAdapter } from './channels/webhook.ts'
 import { WeComAdapter } from './channels/wecom.ts'
 import { evaluateAccess } from './core/access-policy.ts'
-import { ApprovalBridge } from './core/approval-bridge.ts'
+import { ApprovalBridge, checkApprovalOutcome } from './core/approval-bridge.ts'
 import { approvalDestination } from './core/approval-destination.ts'
 import { formatHelpMessage, parseControlCommand } from './core/commands.ts'
 import { ConversationQueue } from './core/conversation-queue.ts'
@@ -275,7 +275,7 @@ export class ImHubManager {
           )
           if (destination.notify) {
             const text = result.confirmation && !await result.confirmation
-              ? '请在原会话查看最终结果。Check the original session for the final decision.' : result.message
+              ? checkApprovalOutcome : result.message
             await sendReply(text)
           }
           return

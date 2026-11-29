@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   ROUTE_PREFIX,
   SECRET_MASK,
@@ -10,7 +10,7 @@ import {
   defaultSettings,
   signWebhookPayload,
 } from '../src/index.ts'
-import type { WebRouteRequestLike, WebRouteResponseLike, WebRouteSpec } from '../src/core/host-types.ts'
+import type { ApprovalOutcome, WebRouteRequestLike, WebRouteResponseLike, WebRouteSpec } from '../src/core/host-types.ts'
 
 async function dispatchRoute(
   handler: WebRouteSpec['handler'],
@@ -52,11 +52,13 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
     const outboundCalls: Array<{ url: string; body: string }> = []
     let registeredRoute: WebRouteSpec | undefined
     let scopeSource = 'desktop'
+    let workbench: unknown
 
     const fakeCtx = {
       effect: (cb: () => () => void) => { cb() },
       on: () => () => {},
       get: (name: string) => {
+        if (name === 'agentWorkbench') return workbench
         if (name === 'webServer') {
           return {
             register: (spec: WebRouteSpec) => {
@@ -119,6 +121,51 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
       expect(stateRes.status).toBe(200)
       const stateJson = stateRes.json()
       expect((stateJson.settings as typeof initial).channels.webhook.signingSecret).toBe(SECRET_MASK)
+
+      const agent = { id: 'agent', followup: vi.fn(), whenIdle: vi.fn() }
+      const conversationKey = 'webhook:conv-ext'
+      vi.spyOn(hub.harnessBridge, 'getBindingByAgentId').mockReturnValue({
+        agent, agentId: agent.id, conversationKey, sessionId: 'session', workspacePath: home, lastActivity: nowMs,
+      })
+      const startApproval = () => hub.approvalBridge.handleRequest({ agent, toolName: 'test' }, () => new Promise(() => {}))
+      const submit = (id: string) => dispatchRoute(handler, {
+        method: 'POST', url: `${ROUTE_PREFIX}/approvals/decision`,
+        headers: { 'x-dsh-im-hub': '1' }, body: JSON.stringify({ id, decision: 'rejected' }),
+      })
+      const standalone = startApproval()
+      const [first] = hub.approvalBridge.pendingForConversation(conversationKey)
+      const submitted = await submit(first.id)
+      expect(submitted.status).toBe(202)
+      expect(submitted.json()).toEqual({ accepted: false, status: 'submitted' })
+      expect(await standalone).toBe('rejected')
+      const repeated = await submit(first.id)
+      expect(repeated.status).toBe(409)
+      expect(repeated.json()).toEqual({ accepted: false, status: 'unavailable' })
+
+      let observe!: (outcome: ApprovalOutcome) => void
+      workbench = { approvals: {
+        observe(_req: object, listener: typeof observe) { observe = listener; return () => {} },
+        claim(_req: object, decision: ApprovalOutcome) { observe(decision); return true },
+        confirm: async () => true,
+      } }
+      const withHost = startApproval()
+      const [second] = hub.approvalBridge.pendingForConversation(conversationKey)
+      const confirmed = await submit(second.id)
+      expect(confirmed.status).toBe(200)
+      expect(confirmed.json()).toEqual({ accepted: true, status: 'confirmed' })
+      expect(await withHost).toBe('rejected')
+
+      const lostClaim = vi.fn(() => { throw new Error('Host acknowledgement lost') })
+      workbench = { approvals: { observe: () => () => {}, claim: lostClaim } }
+      const uncertain = startApproval()
+      const [third] = hub.approvalBridge.pendingForConversation(conversationKey)
+      const unconfirmed = await submit(third.id)
+      expect(unconfirmed.status).toBe(202)
+      expect(unconfirmed.json()).toEqual({ accepted: false, status: 'unconfirmed' })
+      expect((await submit(third.id)).json()).toEqual(unconfirmed.json())
+      expect(lostClaim).toHaveBeenCalledTimes(1)
+      hub.approvalBridge.cancelConversation(conversationKey)
+      expect(await uncertain).toBe('cancelled')
 
       // Test channel via admin endpoint
       const testRes = await dispatchRoute(handler, {

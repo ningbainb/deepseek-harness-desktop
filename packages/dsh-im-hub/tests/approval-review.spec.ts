@@ -23,6 +23,51 @@ function run(options: { raw?: string; duplicate?: boolean; missingId?: boolean; 
 }
 
 describe('IM review and the Host decision', () => {
+  it('submits a standalone decision once without reporting an SDK receipt', async () => {
+    const { bridge, request, next } = run()
+    const outcome = bridge.handleRequest(request, next)
+    const [{ id }] = bridge.pendingForConversation('chat')
+    expect(await bridge.resolveByIdConfirmed(id, 'rejected')).toBe(false)
+    expect(await outcome).toBe('rejected')
+    expect(bridge.resolveById(id, 'allowed-once')).toBe(false)
+  })
+
+  it('retains the claim when the Host cannot tell whether it consumed the decision', async () => {
+    const { bridge, request, next } = run()
+    const claim = vi.fn(() => { throw new Error('Host acknowledgement lost') })
+    const stop = bridge.install({ get: () => ({ approvals: { claim, observe: () => () => {} } }), on: () => () => {} } as unknown as Context)
+    const outcome = bridge.handleRequest(request, next)
+    const [{ id }] = bridge.pendingForConversation('chat')
+    expect(await bridge.submitById(id, 'rejected')).toBe('unconfirmed')
+    expect(bridge.resolveFromIm('chat', id, 'rejected', 'owner', policy).ok).toBe(false)
+    expect(await bridge.resolveByIdConfirmed(id, 'rejected')).toBe(false)
+    expect(claim).toHaveBeenCalledTimes(1)
+    stop()
+    await outcome
+  })
+
+  it.each(['match', 'mismatch', 'error'] as const)('waits for the Host receipt and refuses a second claim (%s)', async receipt => {
+    const { bridge, request, next } = run()
+    const journal = Promise.withResolvers<boolean>()
+    const claim = vi.fn(() => true)
+    const confirm = vi.fn(() => journal.promise)
+    const approvals = { claim, confirm, observe: () => () => {} }
+    const stop = bridge.install({ get: () => ({ approvals }), on: () => () => {} } as unknown as Context)
+    const outcome = bridge.handleRequest(request, next)
+    await new Promise<void>(resolve => setImmediate(resolve))
+    const [{ id }] = bridge.pendingForConversation('chat')
+    const submission = bridge.submitById(id, 'allowed-once')
+    expect(confirm).toHaveBeenCalledWith(request, 'allowed-once')
+    expect(bridge.resolveFromIm('chat', id, 'rejected', 'owner', policy).ok).toBe(false)
+    expect(bridge.resolveById(id, 'allowed-once')).toBe(false)
+    if (receipt === 'error') journal.reject(new Error('Host disconnected'))
+    else journal.resolve(receipt === 'match')
+    expect(await submission).toBe(receipt === 'match' ? 'confirmed' : 'submitted')
+    expect(claim).toHaveBeenCalledTimes(1)
+    stop()
+    await outcome
+  })
+
   it('limits approval delivery to configured recipients, fixed HTTPS endpoints and explicit allowlists', () => {
     const settings = defaultSettings()
     settings.enabled = settings.channels.webhook.enabled = true

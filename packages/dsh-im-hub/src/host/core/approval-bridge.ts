@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ApprovalOutcome, ApprovalRequestLike } from '../../core/host-types.ts'
 import type { ChannelAccessPolicy } from '../../core/settings.ts'
+import type { WorkbenchService } from '../../core/workbench-contract.ts'
 import { getHostService } from '../../core/get-host-service.ts'
 import { isApprovalAuthorized } from './access-policy.ts'
 import { inspectApproval } from './approval-review.ts'
@@ -21,6 +22,7 @@ interface PendingApprovalEntry {
   auditId?: string
   request: ApprovalRequestLike
   delivered: boolean
+  submission?: 'submitted' | 'unconfirmed'
   arbiter?: ApprovalArbiter
   unobserve?: () => void
   openNative: () => void
@@ -30,14 +32,14 @@ interface PendingApprovalEntry {
   signal?: AbortSignal
 }
 
-type Decision = 'allowed-once' | 'rejected'
-interface ApprovalArbiter {
-  claim(request: object, outcome: Decision): boolean
-  observe(request: object, listener: (outcome: ApprovalOutcome) => void): () => void
-  canReview?(request: object): boolean
-  confirm?(request: object, decision: Decision): Promise<boolean>
-}
+type HostApprovals = NonNullable<WorkbenchService['approvals']>
+// Standalone installs and older Host adapters may lack review and receipt capabilities.
+type ApprovalArbiter = Pick<HostApprovals, 'claim' | 'observe'> & Partial<Pick<HostApprovals, 'canReview' | 'confirm'>>
+type Decision = Parameters<HostApprovals['claim']>[1]
+type ClaimStatus = 'submitted' | 'unconfirmed' | 'unavailable'
+type SubmissionStatus = ClaimStatus | 'confirmed'
 const fullReview = '请在原会话查看完整审批。Open the original session to review this request.'
+export const checkApprovalOutcome = '请在原会话查看最终结果。Check the original session for the final decision.'
 
 export function summarizeToolRequest(request: ApprovalRequestLike): string | undefined {
   return inspectApproval(request).preview
@@ -225,12 +227,13 @@ export class ApprovalBridge {
       || !policy.allowUsers.includes(senderId) || senderId !== entry.reviewerId)) {
       return { ok: false, message: fullReview }
     }
-    const settled = entry && this.decide(entry, decision)
-    if (!settled) {
+    const status = entry && this.decide(entry, decision)
+    if (status === 'unconfirmed') return { ok: false, message: checkApprovalOutcome }
+    if (!entry || status !== 'submitted') {
       return { ok: false, message: `审批 [${target.id}] 已被桌面端或其他方式处理。` }
     }
 
-    const confirmation = entry.arbiter?.confirm?.(entry.request, decision).catch(() => false)
+    const confirmation = this.confirmation(entry, decision)
     return {
       ok: true,
       id: target.id,
@@ -246,16 +249,32 @@ export class ApprovalBridge {
     approvalId: string,
     decision: 'allowed-once' | 'rejected',
   ): boolean {
+    const entry = this.reviewedEntry(approvalId, decision)
+    return !!entry && this.decide(entry, decision) === 'submitted'
+  }
+
+  private reviewedEntry(approvalId: string, decision: Decision): PendingApprovalEntry | undefined {
     const entry = this.pending.get(approvalId.trim().toLowerCase())
-    if (!entry) return false
-    if (decision === 'allowed-once' && !this.canApprove(entry)) { entry.openNative(); return false }
-    return this.decide(entry, decision)
+    if (entry && decision === 'allowed-once' && !this.canApprove(entry)) { entry.openNative(); return undefined }
+    return entry
   }
 
   async resolveByIdConfirmed(id: string, decision: Decision): Promise<boolean> {
-    const entry = this.pending.get(id.trim().toLowerCase())
-    if (!entry || !this.resolveById(id, decision)) return false
-    return await entry.arbiter?.confirm?.(entry.request, decision).catch(() => false) ?? true
+    return await this.submitById(id, decision) === 'confirmed'
+  }
+
+  async submitById(id: string, decision: Decision): Promise<SubmissionStatus> {
+    const entry = this.reviewedEntry(id, decision)
+    if (!entry) return 'unavailable'
+    const claim = this.decide(entry, decision)
+    if (claim !== 'submitted') return claim
+    return await this.confirmation(entry, decision) ? 'confirmed' : 'submitted'
+  }
+
+  private confirmation(entry: PendingApprovalEntry, decision: Decision): Promise<boolean> | undefined {
+    if (!entry.arbiter?.confirm) return undefined
+    try { return entry.arbiter.confirm(entry.request, decision).then(matches => matches === true, () => false) }
+    catch { return Promise.resolve(false) }
   }
 
   cancelConversation(conversationKey: string): void {
@@ -281,9 +300,20 @@ export class ApprovalBridge {
     return current.auditId === entry.auditId && current.preview === entry.commandPreview
   }
 
-  private decide(entry: PendingApprovalEntry, decision: Decision): boolean {
-    if (entry.arbiter) return entry.arbiter.claim(entry.request, decision)
-    return this.finishEntry(entry.id, decision)
+  private decide(entry: PendingApprovalEntry, decision: Decision): ClaimStatus {
+    if (entry.submission === 'unconfirmed') return 'unconfirmed'
+    if (entry.submission === 'submitted') return 'unavailable'
+    // Lock before calling the Host: a synchronous exception can follow a consumed claim.
+    entry.submission = 'unconfirmed'
+    try {
+      const accepted = entry.arbiter ? entry.arbiter.claim(entry.request, decision) : this.finishEntry(entry.id, decision)
+      if (accepted) {
+        entry.submission = 'submitted'
+        return 'submitted'
+      }
+      delete entry.submission
+      return 'unavailable'
+    } catch { return 'unconfirmed' }
   }
 
   private finishEntry(id: string, outcome: ApprovalOutcome): boolean {

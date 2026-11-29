@@ -36,7 +36,10 @@ const MANIFEST = [
   },
   {
     file: 'types.ts', source: 'shared/workbench/types.ts',
-    targets: ['dsh-agent-inbox', 'dsh-task-board', 'dsh-remote-web-ui', 'dsh-pet'].map(pkg => `packages/${pkg}/src/workbench/types.ts`),
+    targets: [
+      ...['dsh-agent-inbox', 'dsh-task-board', 'dsh-remote-web-ui', 'dsh-pet'].map(pkg => `packages/${pkg}/src/workbench/types.ts`),
+      'packages/dsh-im-hub/src/core/workbench-contract.ts',
+    ],
   },
   {
     file: 'use-activity.ts', source: 'shared/workbench/use-activity.ts',

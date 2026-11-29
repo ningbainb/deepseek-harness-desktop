@@ -30,7 +30,7 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 65)
+  assert.equal(entries.length, 66)
   for (const [file, directory, consumers] of [
     ['aside-messages.ts', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
     ['SessionAside.tsx', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
@@ -38,8 +38,9 @@ test('copies cover each client and host helper and its consuming plugins', () =>
     ['types.ts', 'workbench', ['dsh-agent-inbox', 'dsh-task-board', 'dsh-remote-web-ui', 'dsh-pet']],
     ['use-activity.ts', 'workbench', ['dsh-agent-inbox', 'dsh-remote-web-ui', 'dsh-pet']],
   ]) {
-    assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/workbench/' + file).map(entry => entry.target),
-      consumers.map(pkg => join(REPO_ROOT, 'packages', pkg, 'src', directory, file)))
+    const targets = consumers.map(pkg => join(REPO_ROOT, 'packages', pkg, 'src', directory, file))
+    if (file === 'types.ts') targets.push(join(REPO_ROOT, 'packages/dsh-im-hub/src/core/workbench-contract.ts'))
+    assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/workbench/' + file).map(entry => entry.target), targets)
   }
   assert.deepEqual(entries.filter(entry => entry.file === 'plugin-presentation.ts').map(entry => entry.target), [
     join(REPO_ROOT, 'packages/dsh-web-ui-settings/src/client/plugin-presentation.ts'),
