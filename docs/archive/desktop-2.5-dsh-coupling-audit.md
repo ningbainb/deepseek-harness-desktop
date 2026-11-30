@@ -2252,7 +2252,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-fast-ops/src/host/settings-store.ts | 12 | DSH_HOME |
 | profile-home | packages/dsh-git-graph/src/host/worktree-service.ts | 214 | DSH_HOME |
 | profile-home | packages/dsh-git-graph/src/index.ts | 82 | DSH_HOME |
-| profile-home | packages/dsh-im-hub/src/host/settings-store.ts | 12 | DSH_HOME |
+| profile-home | packages/dsh-im-hub/src/host/settings-store.ts | 21 | DSH_HOME |
 | profile-home | packages/dsh-liangshen/src/dsh-home.ts | 3 | DSH_HOME |
 | profile-home | packages/dsh-liangshen/src/dsh-home.ts | 20 | DSH_HOME |
 | profile-home | packages/dsh-liangshen/src/dsh-home.ts | 25 | DSH_HOME |
@@ -2522,8 +2522,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 191 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 205 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 220 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 45 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 83 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 61 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 99 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/updater.test.mjs | 111 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/src/client/index.ts | 76 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 31 | start |

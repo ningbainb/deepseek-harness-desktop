@@ -26,7 +26,8 @@
       "packages/dsh-local-search/src/host/sdk-adapter.ts",
       "packages/dsh-git-graph/src/client/slot-contracts.ts",
       "packages/dsh-tool-describe-image/src/model-capability.ts",
-      "packages/dsh-web-ui-settings/src/chatgpt-auth",
+      "packages/dsh-web-ui-settings/src/chatgpt-auth.ts",
+      "packages/dsh-web-ui-settings/src/chatgpt-auth-routes.ts",
       "packages/dsh-web-ui-settings/src/custom-provider-key-sdk-adapter.ts",
       "packages/dsh-web-ui-settings/src/client/desktop-preset-navigation.ts",
       "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
@@ -15576,7 +15577,7 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-im-hub/src/host/settings-store.ts",
-      "line": 12,
+      "line": 21,
       "operation": "DSH_HOME"
     },
     {
@@ -17196,13 +17197,13 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/update-diagnostics.test.mjs",
-      "line": 45,
+      "line": 61,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/update-diagnostics.test.mjs",
-      "line": 83,
+      "line": 99,
       "operation": "start"
     },
     {

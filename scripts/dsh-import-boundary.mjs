@@ -35,7 +35,8 @@ export const CONTROLLED_PREFIXES = Object.freeze([
   'packages/dsh-local-search/src/host/sdk-adapter.ts',
   'packages/dsh-git-graph/src/client/slot-contracts.ts',
   'packages/dsh-tool-describe-image/src/model-capability.ts',
-  'packages/dsh-web-ui-settings/src/chatgpt-auth',
+  'packages/dsh-web-ui-settings/src/chatgpt-auth.ts',
+  'packages/dsh-web-ui-settings/src/chatgpt-auth-routes.ts',
   'packages/dsh-web-ui-settings/src/custom-provider-key-sdk-adapter.ts',
   'packages/dsh-web-ui-settings/src/client/desktop-preset-navigation.ts',
   'packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts',
@@ -97,8 +98,7 @@ function sourceExtension(path) {
 }
 
 export function isControlledImportPath(path) {
-  return CONTROLLED_PREFIXES.some((prefix) => path === prefix
-    || !SOURCE_EXTENSIONS.has(sourceExtension(prefix)) && path.startsWith(prefix))
+  return CONTROLLED_PREFIXES.some((prefix) => prefix.endsWith('/') ? path.startsWith(prefix) : path === prefix)
 }
 
 export function isIgnoredRepositorySourcePath(path) {

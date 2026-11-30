@@ -149,6 +149,8 @@ test('SDK adapters do not permit imports from adjacent application modules', () 
   const adapters = [
     'apps/dsh-desktop/src/atomic-write-adapter.mjs',
     'apps/dsh-desktop/src/skill-market-sdk-adapter.mjs',
+    'packages/dsh-web-ui-settings/src/chatgpt-auth.ts',
+    'packages/dsh-web-ui-settings/src/chatgpt-auth-routes.ts',
     'packages/dsh-web-ui-settings/src/custom-provider-key-sdk-adapter.ts',
     'packages/dsh-web-ui-settings/src/client/desktop-preset-navigation.ts',
     'packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts',
@@ -161,6 +163,8 @@ test('SDK adapters do not permit imports from adjacent application modules', () 
   assert.deepEqual(compareImportBoundary(entries, baseline), [])
   const adjacent = entries.map(entry => ({ ...entry, path: `${entry.path}.uncontrolled.ts` }))
   assert.equal(compareImportBoundary(adjacent, baseline).length, adjacent.length)
+  const protocol = { ...entries[0], path: 'packages/dsh-web-ui-settings/src/chatgpt-auth-protocol.ts' }
+  assert.equal(compareImportBoundary([protocol], baseline).length, 1)
 })
 
 test('the SDK scan includes the declared source entry of a no-build package under lib', async t => {
