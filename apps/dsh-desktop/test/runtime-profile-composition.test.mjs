@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
@@ -10,6 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { boot, composeEntries, prepareProfilePatches, recomposeProfile } from '@deepseek-ai/dsh-app-boot'
 import { mergeDesktopPatch } from '../src/profile.mjs'
 import { adaptDesktopClientHmrPatches } from '../src/runtime-client-hmr.mjs'
+import { adaptRuntimeOptionalContextSafety } from '../src/runtime-optional-context-safety.mjs'
 
 const composition = () => import('../src/runtime-profile-composition.mjs')
 const rootUrl = 'file:///E:/isolated-profile/cordis.yml'
@@ -178,6 +179,39 @@ test('a real SDK Root Include uses transaction patches at boot and fresh caller 
     await ctx?.fiber.dispose()
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('the first real SDK Include retains both compatibility denials and Desktop policy, and reload reads fresh patches', async (t) => {
+  const { installDesktopProfileComposition } = await composition()
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-profile-boot-preflight-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const name = 'future-version-plugin'
+  const rooted = join(directory, 'node_modules', name)
+  await mkdir(rooted, { recursive: true })
+  await writeFile(join(rooted, 'package.json'), JSON.stringify({ name, version: '1.0.0', engines: { dsh: '>=99' } }))
+  const config = join(directory, 'cordis.yml')
+  await writeFile(config, '[]\n')
+  const rows = [{ insert: [{ id: 'future', name }, { id: 'memory', name: 'dsh-context-memory' }] }]
+  let bootReads = 0
+  let liveReads = 0
+  const ctx = await boot('boot-preflight-test', config, rows, host => {
+    host.provide('profileContext', { dir: directory })
+    const protect = patches => adaptRuntimeOptionalContextSafety(patches, { onBlocked() {} })
+    installDesktopProfileComposition(host, {
+      rootUrl: pathToFileURL(config).href,
+      acceptPreparedBoot(patches) { bootReads++; return protect(patches) },
+      compose() { liveReads++; return rows },
+      prepare: patches => protect(prepareProfilePatches(host, patches, pathToFileURL(directory).href + '/')),
+    })
+  })
+  t.after(() => ctx.fiber.dispose())
+  const disabled = () => [...ctx.loader.entries()].filter(row => ['future', 'memory'].includes(row.options.id))
+    .map(row => [row.options.id, row.options.disabled])
+  assert.deepEqual(disabled(), [['future', true], ['memory', true]])
+  assert.deepEqual([bootReads, liveReads], [1, 0])
+  await recomposeProfile(ctx, rows, 'boot-preflight-test')
+  assert.deepEqual(disabled(), [['future', true], ['memory', true]])
+  assert.deepEqual([bootReads, liveReads], [1, 1])
 })
 
 test('nbfast migration keeps shared YAML settings before plugins that reference them', () => {

@@ -15,7 +15,7 @@ import {
   symlink,
   writeFile,
 } from 'node:fs/promises'
-import { dirname, join, relative, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { isMap, parse, parseDocument } from 'yaml'
 
@@ -458,11 +458,16 @@ const WORKSPACE_CONFIG = `packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPe
 
 /** Identify patch files that carry no loader entries, including legacy `{}` placeholders. */
 export function isSemanticallyEmptyPatch(source) {
+  return readPatchEmptiness(source)
+}
+
+function readPatchEmptiness(source, strictLabel) {
   if (typeof source !== 'string') return false
   let parsed
   try {
     parsed = parse(source)
-  } catch {
+  } catch (error) {
+    if (strictLabel) throw profileBootstrapError(`desktop profile ${strictLabel} is invalid`, error)
     return false
   }
   if (parsed === null || parsed === undefined) return true
@@ -1162,15 +1167,6 @@ async function readDesktopManagedPackageJson(path) {
   }
 }
 
-function validateDesktopPatchSyntax(source, label) {
-  if (typeof source !== 'string' || source.trim() === '') return
-  try {
-    parse(source)
-  } catch (error) {
-    throw profileBootstrapError(`desktop profile ${label} is invalid`, error)
-  }
-}
-
 async function writeIfChanged(path, content) {
   try {
     if ((await readFile(path, 'utf8')) === content) return false
@@ -1181,8 +1177,16 @@ async function writeIfChanged(path, content) {
   return true
 }
 
-async function linkTargetsSource(target, source) {
+async function linkTargetsSource(target, source, metadata) {
   if (typeof source !== 'string' || source.length === 0) return false
+  if (metadata.isSymbolicLink()) {
+    try {
+      // Desktop normally writes an absolute junction or symlink directly to the package.
+      if (isAbsolute(source) && await readlink(target) === source) return true
+    } catch {
+      // Other links may still be verifiable by resolving both paths.
+    }
+  }
   try {
     return (await realpath(target)) === (await realpath(source))
   } catch {
@@ -1204,15 +1208,15 @@ async function linkManagedPackage({
 }) {
   const canonicalName = canonicalDesktopPackage(packageName)
   const target = join(profileDir, 'node_modules', ...packagePathSegments(packageName))
-  let targetExists
+  let entry
   try {
     await prepareDirectory(dirname(target))
-    targetExists = await pathExists(target)
+    entry = await lstatIfPresent(target)
   } catch (error) {
     throwProfileNodeModulesBootstrapError('desktop profile managed package path is invalid', error)
   }
-  if (targetExists) {
-    if (await linkTargetsSource(target, sourceDir)) {
+  if (entry) {
+    if (await linkTargetsSource(target, sourceDir, entry)) {
       return { changed: false, record: { mode: 'link', source: sourceDir } }
     }
     let metadata
@@ -1230,7 +1234,7 @@ async function linkManagedPackage({
     }
     const ownedLink = previous?.mode === 'link'
       && metadata.isSymbolicLink()
-      && await linkTargetsSource(target, previous.source)
+      && await linkTargetsSource(target, previous.source, metadata)
     const ownedCopy = previous?.mode === 'copy'
       && metadata.isDirectory()
       && typeof previous.source === 'string'
@@ -1277,7 +1281,7 @@ async function retireManagedPackage({ packageName, profileDir, previous }) {
   if (metadata === undefined) return false
 
   if (previous.mode === 'link' && metadata.isSymbolicLink()) {
-    const owned = await linkTargetsSource(target, previous.source)
+    const owned = await linkTargetsSource(target, previous.source, metadata)
     if (!owned) return false
     await rm(target, { recursive: true, force: true })
     return true
@@ -1361,11 +1365,10 @@ export async function ensureDesktopProfile({
     throw error
   })
   if (!preserveUserProfile) existingPatch = ''
-  validateDesktopPatchSyntax(existingPatch, 'profile patch')
-  if (isSemanticallyEmptyPatch(existingPatch)) existingPatch = ''
+  if (readPatchEmptiness(existingPatch, 'profile patch')) existingPatch = ''
   const homePatchPath = join(dshHome, 'cordis.patch.yml')
   let homePatch = await readFileIfPresent(homePatchPath, 'utf8')
-  validateDesktopPatchSyntax(homePatch, 'home patch')
+  const originalHomePatchEmpty = readPatchEmptiness(homePatch, 'home patch')
   const originalHomePatch = homePatch
   if (preserveUserProfile) {
     const legacySkinMigration = await migrateLegacySkinState({
@@ -1390,7 +1393,8 @@ export async function ensureDesktopProfile({
   // DSH requires a top-level patch array. Repair only documents with no
   // semantic entries: blank/comment-only files, empty arrays, and legacy empty
   // mappings. Non-empty or malformed user configuration remains untouched.
-  if (homePatch !== undefined && isSemanticallyEmptyPatch(homePatch) && homePatch !== ROOT_CONFIG) {
+  if (homePatch !== undefined && homePatch !== ROOT_CONFIG
+    && (homePatch === originalHomePatch ? originalHomePatchEmpty : isSemanticallyEmptyPatch(homePatch))) {
     homePatch = ROOT_CONFIG
   }
   if (preserveUserProfile && homePatch !== originalHomePatch) {

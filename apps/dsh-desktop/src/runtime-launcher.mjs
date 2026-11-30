@@ -264,8 +264,7 @@ async function run() {
   const homePatchPath = join(dshHome, 'cordis.patch.yml')
   const bundlePatches = profile.layers.flatMap(layer => layer.patches)
   const homePatches = loadOptionalPatches(NAME, homePatchPath) ?? []
-  const overlayPatches = invocation.patchFiles.flatMap(path => loadOverlayPatches(NAME, resolve(path)))
-  const baseLayers = [bundlePatches, profile.patches, homePatches, overlayPatches]
+  const baseLayers = [bundlePatches, profile.patches, homePatches, profileContext.overlays]
   const rawPatches = adaptDesktopCommunityIndexPatches(
     adaptDesktopBrowserComponentPatches(adaptRuntimeAgentTeamPatches(baseLayers.flat())),
     { layers: baseLayers, profileName: invocation.profile, enableWorkshop: true },
@@ -379,6 +378,7 @@ async function run() {
         rootUrl: pathToFileURL(rootConfig).href,
         compose: () => migrationCommitted ? composeLive() : startupPatches,
         prepare: patches => adaptRuntimeOptionalContextSafety(prepareProfilePatches(hostCtx, patches, pathToFileURL(dirname(rootConfig)).href + '/', NAME)),
+        acceptPreparedBoot: adaptRuntimeOptionalContextSafety,
       })
       provideCmdline(hostCtx, {
         args: invocation.args,

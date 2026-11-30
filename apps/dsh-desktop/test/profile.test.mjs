@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { cp, mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -982,6 +982,34 @@ test('profile bootstrap is idempotent and links every managed package', async ()
     const linked = join(first.profileDir, 'node_modules', ...packagePathSegments(packageName))
     assert.equal(await realpath(linked), await realpath(source))
   }
+})
+
+test('profile bootstrap retains an indirect link to the same package and rechecks it after a change', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-indirect-profile-link-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const dshHome = join(root, 'home')
+  const source = join(root, 'installed')
+  const alias = join(root, 'indirect')
+  const foreign = join(root, 'unmanaged')
+  const name = 'sample-package'
+  const args = { dshHome, packageRoots: new Map([[name, source]]) }
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir'
+  await mkdir(source)
+  await mkdir(foreign)
+  await writeFile(join(source, 'package.json'), JSON.stringify({ name, version: '1.0.0' }))
+  await writeFile(join(foreign, 'package.json'), JSON.stringify({ name: 'another-package', version: '2.0.0' }))
+  const { profileDir } = await ensureDesktopProfile(args)
+  const target = join(profileDir, 'node_modules', name)
+  await symlink(source, alias, linkType)
+  await rm(target)
+  await symlink(alias, target, linkType)
+  const indirectTarget = await readlink(target)
+  assert.equal((await ensureDesktopProfile(args)).changed, false)
+  assert.equal(await readlink(target), indirectTarget)
+  await rm(alias)
+  await symlink(foreign, alias, linkType)
+  await assert.rejects(ensureDesktopProfile(args), /refusing to replace unmanaged package/u)
+  assert.equal(await realpath(target), await realpath(foreign))
 })
 
 test('profile bootstrap retargets a recorded Desktop link after the install root moves', async () => {
