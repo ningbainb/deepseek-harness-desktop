@@ -21,7 +21,7 @@ const temporary = await mkdtemp(join(tmpdir(), 'dsh-control-approval-'))
 const home = join(temporary, 'dsh-home'), userData = join(temporary, 'user-data')
 const workspace = join(temporary, 'workspace'), documents = join(temporary, 'documents')
 const toolName = 'mcp__playwright-mcp__browser_navigate'
-let attempt = 0, port, app, page, failure
+let attempt = 0, port, app, page, failure, rendererExits
 const hits = [], requests = [], serverErrors = []
 const snapshotTool = 'mcp__playwright-mcp__browser_snapshot'
 const clickTool = 'mcp__playwright-mcp__browser_click'
@@ -134,6 +134,13 @@ try {
     args: executable ? [] : [join(appDir, 'src/main.mjs')], cwd: executable ? dirname(executable) : appDir,
     env, timeout: 600_000 })
   report.executable = executable ?? join(appDir, 'src/main.mjs')
+  rendererExits = await app.evaluateHandle(({ app }) => {
+    const exits = []
+    app.on('render-process-gone', (_event, contents, { reason, exitCode }) => {
+      exits.push({ id: contents.id, reason, exitCode })
+    })
+    return exits
+  })
   await useChineseFixtureLocale(app)
   page = await app.firstWindow({ timeout: 600_000 })
   page.on('pageerror', error => report.errors.push(error.message))
@@ -230,6 +237,7 @@ try {
 } catch (error) {
   failure = error
   report.failure = { message: error.message, stack: error.stack }
+  if (rendererExits) report.rendererExits = await rendererExits.jsonValue().catch(() => [])
   if (page && !page.isClosed()) await page.screenshot({ path: join(temporary, 'failure.png') }).catch(() => {})
 } finally {
   try {
