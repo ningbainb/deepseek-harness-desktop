@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 
 import { strToU8, zipSync } from 'fflate'
 
-import { sanitizeLogLine } from './log-store.mjs'
+import { sanitizeLogLine } from './log-redaction.mjs'
 import { publicRepairStatus } from './ipc.mjs'
 import { isStartupPhase } from './startup-phase.mjs'
 
@@ -18,11 +18,6 @@ const MAX_OBJECT_ENTRIES = 240
 const DEFAULT_COLLECTION_TIMEOUT_MS = 3_000
 const DEFAULT_FILE_SYSTEM = { mkdir, rename, rm, writeFile }
 
-const BEARER_CREDENTIAL = /\b(Authorization\s*:\s*(?:Bearer|Basic)\s+)([^\s]+)/giu
-const SENSITIVE_ASSIGNMENT = /(\b[a-z0-9_-]*(?:token|secret|password|passwd|passphrase|credential|api[_-]?key|access[_-]?key|private[_-]?key|cookie)\b\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]]+)/giu
-const SENSITIVE_JSON_PROPERTY = /((?:"|')(?:npm[_-]?token|(?:deepseek|openai|anthropic)[_-]?api[_-]?key|qqbot[_-]?secret|app[_-]?secret|appsecret|api[_-]?key|access[_-]?token|auth[_-]?token|refresh[_-]?token|password|passwd|passphrase|credential|cookie|authorization)(?:"|')\s*:\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;}\]]+)/giu
-const URL_CREDENTIALS = /([a-z][a-z0-9+.-]*:\/\/)([^\s/@:]+)(?::[^\s/@]+)?@/giu
-const SENSITIVE_QUERY = /([?&](?:token|access_token|auth_token|api_key|apikey|key|secret|password)=)[^&#\s]+/giu
 const WINDOWS_USER_PATH = /[a-z]:[\\/]+users[\\/]+[^\\/\s"'`]+/giu
 const POSIX_USER_PATH = /(?:\/users|\/home)\/[^/\s"'`]+/giu
 const USER_CONTENT_FIELD = /(?:^|[-_.])(prompt|prompts|conversation|conversations|session|sessions|sessionhistory|session_history|toolresult|tool_result|tooloutput|tool_output|assistantresponse|assistant_response|completion|answer|answers)(?:$|[-_.])/iu
@@ -224,23 +219,19 @@ export function projectPluginInventory(value) {
 
 /** Redact bounded logs and omit lines that can carry user conversation content. */
 export function redactDiagnosticLog(value, options = {}) {
-  const lines = String(value ?? '').replaceAll('\u0000', '').split(/\r?\n/u)
+  const lines = sanitizeLogLine(value ?? '').split(/\r?\n/u)
   const safe = lines
     .filter((line) => !USER_CONTENT_LOG_LINE.test(line))
-    .map((line) => redactDiagnosticText(line, options))
+    .map((line) => redactDiagnosticPaths(line, options))
   return boundedText(safe.join('\n'), options.limit ?? MAX_LOG_LENGTH)
 }
 
 /** Remove credentials and local-account identifiers before a diagnostic leaves the device. */
-export function redactDiagnosticText(value, { redactionRoots = [], limit = MAX_DIAGNOSTIC_STRING_LENGTH } = {}) {
-  let text = String(value ?? '').replaceAll('\u0000', '')
-    .replace(BEARER_CREDENTIAL, '$1[redacted]')
-    .replace(SENSITIVE_ASSIGNMENT, '$1[redacted]')
-    .replace(SENSITIVE_JSON_PROPERTY, '$1[redacted]')
-    .replace(URL_CREDENTIALS, '$1[redacted]@')
-    .replace(SENSITIVE_QUERY, '$1[redacted]')
-  text = sanitizeLogLine(text)
+export function redactDiagnosticText(value, options = {}) {
+  return redactDiagnosticPaths(sanitizeLogLine(value ?? ''), options)
+}
 
+function redactDiagnosticPaths(text, { redactionRoots = [], limit = MAX_DIAGNOSTIC_STRING_LENGTH } = {}) {
   for (const root of normalizeRedactionRoots(redactionRoots)) {
     text = text.replace(new RegExp(escapePathForExpression(root.path), 'giu'), root.replacement)
   }

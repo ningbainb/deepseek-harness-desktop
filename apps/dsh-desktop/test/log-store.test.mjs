@@ -13,6 +13,84 @@ test('log sanitization removes common credential shapes', () => {
   )
 })
 
+test('runtime log files and older log tails mask the same credential formats', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-log-masking-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const store = new BoundedLogStore({ directory })
+  const jsonRecord = JSON.stringify({ refresh_token: 'sample"continuation', status: 'ready' })
+  const lines = [
+    'Authorization: Basic sampleAuth',
+    'Cookie: session=sample; identity=second-sample',
+    '[stdout] Cookie: first=sample; second=second-sample',
+    '[stderr] Set-Cookie: test=sample; Path=/; other=second-sample',
+    'NPM_TOKEN=[redacted]sampleSuffix',
+    jsonRecord,
+    'SERVICE_PASSWORD="sample phrase" stage=connecting',
+    'https://sampleUser:samplePassword@stub.invalid/v1?key=sampleQuery&mode=list',
+  ]
+  await writeFile(store.path + '.1', lines.join('\n') + '\n')
+  for (const line of lines) assert.equal(await store.append(line), true)
+  const disk = await readFile(store.path, 'utf8')
+  const tail = await store.tail()
+  for (const text of [disk, tail]) {
+    assert.doesNotMatch(text, /sample|continuation|phrase/u)
+    assert.match(text, /Authorization: Basic \[redacted\]/u)
+    assert.match(text, /"status":"ready"/u)
+    assert.match(text, /stage=connecting/u)
+    assert.match(text, /stub\.invalid\/v1\?key=\[redacted\]&mode=list/u)
+  }
+  assert.equal(tail, [disk.trimEnd(), disk.trimEnd()].join('\n'))
+  assert.deepEqual(JSON.parse(sanitizeLogLine(jsonRecord)), { refresh_token: '[redacted]', status: 'ready' })
+  assert.equal(sanitizeLogLine(tail), tail)
+})
+
+test('sensitive JSON values of any shape preserve adjacent fields and log framing', () => {
+  for (const value of [null, 902, false, 'demo"suffix', { nested: ['a', { b: '} " ]' }] }, ['a', { b: [1, 2] }]]) {
+    const line = '[stdout] ' + JSON.stringify({ request: { credential: value }, state: 'ready' })
+    const expected = '[stdout] {"request":{"credential":"[redacted]"},"state":"ready"}'
+    assert.equal(sanitizeLogLine(line), expected)
+    assert.equal(sanitizeLogLine(expected), expected)
+  }
+  const line = '{"count":9007199254740993, "token" : null,"status":"ok"}'
+  assert.equal(sanitizeLogLine(line), line.replace('null', '"[redacted]"'))
+})
+
+test('text assignments retain the next field and normal URL paths and query survive intact', () => {
+  assert.equal(sanitizeLogLine('token=demo,stage=starting; busy=false'), 'token=[redacted],stage=starting; busy=false')
+  const normal = 'url=https://host.invalid/path/info@v1?email=a@b.test retry=1 status=ready'
+  assert.equal(sanitizeLogLine(normal), normal)
+  assert.equal(sanitizeLogLine('token=test,suffix stage=ready'), 'token=[redacted] stage=ready')
+  assert.equal(sanitizeLogLine('token=test"suffix stage=ready'), 'token=[redacted] stage=ready')
+  const nested = 'auth_token={ "identity": [ "example", { "source": "private" } ] } stage=ready'
+  assert.equal(sanitizeLogLine(nested), 'auth_token=[redacted] stage=ready')
+})
+
+test('empty assignments inside JSON strings preserve the closing quote and neighbouring values', () => {
+  const line = '[stdout] {"note":"token=", "url":"https://example.invalid/?token=", "messages":["token: ","ok"], "n":9007199254740993}'
+  assert.equal(sanitizeLogLine(line), line)
+  assert.equal(sanitizeLogLine('token=",quoted-value" stage=ready'), 'token=[redacted] stage=ready')
+  const escaped = JSON.stringify({ note: 'token="this value", stage=ready', count: 7 })
+  assert.deepEqual(JSON.parse(sanitizeLogLine(escaped)), { note: 'token=[redacted], stage=ready', count: 7 })
+})
+
+test('quoted properties tolerate JSON whitespace before the colon and framed headers allow adjacent tags', () => {
+  const line = '{"token"\n:\n {"value":"sample"},\n "state":"ok"}'
+  assert.equal(sanitizeLogLine(line), '{"token"\n:\n "[redacted]",\n "state":"ok"}')
+  assert.equal(sanitizeLogLine('[runtime][stdout] Cookie: first=demo; second=sample'), '[runtime][stdout] Cookie: [redacted]')
+})
+
+test('tail redacts a multiline structured secret before returning the requested last lines', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-log-structured-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const store = new BoundedLogStore({ directory })
+  const text = JSON.stringify({ token: { items: ['private-value', 'also-private'] }, state: 'ok' }, null, 2)
+  await writeFile(store.path + '.1', text + '\n')
+  const expected = JSON.stringify({ token: '[redacted]', state: 'ok' }, null, 2)
+  assert.equal(await store.tail(20), expected)
+  assert.equal(await store.tail(4), expected)
+  assert.equal(sanitizeLogLine(expected), expected)
+})
+
 test('bounded log store rotates files and returns a recent tail', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-desktop-log-'))
   try {

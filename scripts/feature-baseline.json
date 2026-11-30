@@ -1061,6 +1061,7 @@
         "quit-preserves-windows-until-safe-runtime-stop",
         "final-state-failure-precedes-irreversible-shutdown",
         "terminal-diagnostics-drain-before-window-destruction-with-bounded-visible-deferral",
+        "runtime-log-and-startup-diagnostics-share-credential-masking-including-legacy-tails",
         "reentrant-window-close-cannot-bypass-terminal-quit-barrier",
         "renderer-finalization-is-synchronous-after-owned-io-drains",
         "failed-quit-retains-windows-and-live-transports",

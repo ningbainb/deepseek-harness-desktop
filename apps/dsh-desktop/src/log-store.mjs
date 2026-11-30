@@ -1,16 +1,11 @@
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-const SECRET_ASSIGNMENT = /\b(NPM_TOKEN|DEEPSEEK_API_KEY|OPENAI_API_KEY|ANTHROPIC_API_KEY|QQBOT_SECRET|APP_SECRET|APPSECRET|API_KEY|ACCESS_TOKEN|AUTH_TOKEN)=([^\s]+)/gi
-const BEARER_TOKEN = /(Authorization:\s*Bearer\s+)([^\s]+)/gi
-const DEFAULT_FILE_SYSTEM = { mkdir, readFile, rename, rm, stat, writeFile }
+import { sanitizeLogLine } from './log-redaction.mjs'
 
-export function sanitizeLogLine(value) {
-  return String(value)
-    .replace(BEARER_TOKEN, '$1[redacted]')
-    .replace(SECRET_ASSIGNMENT, '$1=[redacted]')
-    .replaceAll('\u0000', '')
-}
+export { sanitizeLogLine }
+
+const DEFAULT_FILE_SYSTEM = { mkdir, readFile, rename, rm, stat, writeFile }
 
 async function fileSize(path, fileSystem) {
   try {
@@ -122,8 +117,7 @@ export class BoundedLogStore {
       chunks.push(await readIfPresent(`${this.path}.${index}`, this.fileSystem))
     }
     chunks.push(await readIfPresent(this.path, this.fileSystem))
-    return chunks
-      .join('')
+    return sanitizeLogLine(chunks.join(''))
       .split(/\r?\n/u)
       .filter(Boolean)
       .slice(-maxLines)
