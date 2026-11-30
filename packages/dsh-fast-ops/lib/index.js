@@ -1,7 +1,7 @@
 import { createRequire } from "node:module";
-import { access, chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, delimiter, dirname, extname, isAbsolute, join, matchesGlob, normalize, relative, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
+import { access, chmod, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { execFile } from "node:child_process";
 import { constants, existsSync, realpathSync } from "node:fs";
@@ -129,6 +129,17 @@ function withSettingsFile(filename, operation) {
 		if (pending$1.get(key) === tail) pending$1.delete(key);
 	});
 }
+/** Read behind pending saves. Path, filesystem, parsing and schema failures use the plugin's defaults. */
+async function readPrivateSettingsOrDefault(filename, normalize, defaults) {
+	try {
+		return await withSettingsFile(filename(), async (target) => {
+			const raw = await readFile(target, "utf8");
+			return normalize(JSON.parse(raw)).settings;
+		});
+	} catch {
+		return defaults();
+	}
+}
 function updatePrivateSettings(filename, platform, prepare) {
 	return withSettingsFile(filename, async (target) => {
 		const update = await prepare(target);
@@ -183,14 +194,7 @@ function settingsFilePath(home = resolveSettingsHome()) {
 	return join(home, SETTINGS_FILE);
 }
 async function readSettings(home = resolveSettingsHome()) {
-	try {
-		return await withSettingsFile(settingsFilePath(home), async (target) => {
-			const raw = await readFile(target, "utf8");
-			return normalizeSettings(JSON.parse(raw)).settings;
-		});
-	} catch {
-		return defaultSettings();
-	}
+	return readPrivateSettingsOrDefault(() => settingsFilePath(home), normalizeSettings, defaultSettings);
 }
 async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform = process.platform) {
 	return updatePrivateSettings(settingsFilePath(home), platform, () => normalizeSettings(input));

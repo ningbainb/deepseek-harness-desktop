@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, open, rename, rm } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -22,6 +22,22 @@ export function withSettingsFile<T>(filename: string, operation: (target: string
   return result.finally(() => {
     if (pending.get(key) === tail) pending.delete(key)
   })
+}
+
+/** Read behind pending saves. Path, filesystem, parsing and schema failures use the plugin's defaults. */
+export async function readPrivateSettingsOrDefault<T>(
+  filename: () => string,
+  normalize: (input: unknown) => { settings: T },
+  defaults: () => T,
+): Promise<T> {
+  try {
+    return await withSettingsFile(filename(), async target => {
+      const raw = await readFile(target, 'utf8')
+      return normalize(JSON.parse(raw)).settings
+    })
+  } catch {
+    return defaults()
+  }
 }
 
 export function updatePrivateSettings<T extends { settings: unknown }>(

@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import {
   SETTINGS_FILE,
@@ -6,7 +5,7 @@ import {
   normalizeSettings,
   type WinControlSettings,
 } from '../core/settings.ts'
-import { resolveSettingsHome as resolveDshHome, updatePrivateSettings, withSettingsFile } from './private-settings-file.ts'
+import { readPrivateSettingsOrDefault, resolveSettingsHome as resolveDshHome, updatePrivateSettings } from './private-settings-file.ts'
 
 export { resolveDshHome }
 
@@ -15,14 +14,7 @@ export function settingsFilePath(home: string = resolveDshHome()): string {
 }
 
 export async function readSettings(home: string = resolveDshHome()): Promise<WinControlSettings> {
-  try {
-    return await withSettingsFile(settingsFilePath(home), async target => {
-      const raw = await readFile(target, 'utf8')
-      return normalizeSettings(JSON.parse(raw)).settings
-    })
-  } catch {
-    return defaultSettings()
-  }
+  return readPrivateSettingsOrDefault(() => settingsFilePath(home), normalizeSettings, defaultSettings)
 }
 
 export async function writeSettingsAtomic(

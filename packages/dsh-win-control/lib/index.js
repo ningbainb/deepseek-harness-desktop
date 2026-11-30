@@ -1,6 +1,6 @@
-import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
+import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -138,6 +138,17 @@ function withSettingsFile(filename, operation) {
 		if (pending.get(key) === tail) pending.delete(key);
 	});
 }
+/** Read behind pending saves. Path, filesystem, parsing and schema failures use the plugin's defaults. */
+async function readPrivateSettingsOrDefault(filename, normalize, defaults) {
+	try {
+		return await withSettingsFile(filename(), async (target) => {
+			const raw = await readFile(target, "utf8");
+			return normalize(JSON.parse(raw)).settings;
+		});
+	} catch {
+		return defaults();
+	}
+}
 function updatePrivateSettings(filename, platform, prepare) {
 	return withSettingsFile(filename, async (target) => {
 		const update = await prepare(target);
@@ -192,14 +203,7 @@ function settingsFilePath(home = resolveSettingsHome()) {
 	return join(home, SETTINGS_FILE);
 }
 async function readSettings(home = resolveSettingsHome()) {
-	try {
-		return await withSettingsFile(settingsFilePath(home), async (target) => {
-			const raw = await readFile(target, "utf8");
-			return normalizeSettings(JSON.parse(raw)).settings;
-		});
-	} catch {
-		return defaultSettings();
-	}
+	return readPrivateSettingsOrDefault(() => settingsFilePath(home), normalizeSettings, defaultSettings);
 }
 async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform = process.platform) {
 	return updatePrivateSettings(settingsFilePath(home), platform, () => normalizeSettings(input));

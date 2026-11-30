@@ -2,7 +2,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile }
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { replacePrivateJson } from '../host/private-settings-file.ts'
+import { readPrivateSettingsOrDefault, replacePrivateJson, updatePrivateSettings } from '../host/private-settings-file.ts'
 
 describe('private settings replacement', () => {
   let home: string
@@ -12,6 +12,32 @@ describe('private settings replacement', () => {
     target = join(home, 'settings.json')
   })
   afterEach(async () => { await rm(home, { recursive: true, force: true }) })
+
+  it('returns defaults without modifying unreadable settings and reads the preceding queued save', async () => {
+    const normalize = (input: unknown) => ({ settings: Number(input) })
+    const defaults = () => 42
+    const read = () => readPrivateSettingsOrDefault(() => target, normalize, defaults)
+
+    expect(await read()).toBe(42)
+    expect(await readdir(home)).toEqual([])
+    await writeFile(target, '{broken')
+    expect(await read()).toBe(42)
+    expect(await readFile(target, 'utf8')).toBe('{broken')
+
+    let finishSave!: () => void
+    const hold = new Promise<void>(resolve => { finishSave = resolve })
+    const save = updatePrivateSettings(target, process.platform, async () => {
+      await hold
+      return { settings: '7' }
+    })
+    const afterSave = read()
+    const nextSave = updatePrivateSettings(target, process.platform, () => ({ settings: '11' }))
+    finishSave()
+    await save
+    expect(await afterSave).toBe(7)
+    await nextSave
+    expect(await read()).toBe(11)
+  })
 
   it('writes a private, complete UTF-8 JSON document and replaces it without moving it away', async () => {
     await writeFile(target, 'previous')

@@ -3,6 +3,10 @@ import { rename } from 'node:fs/promises';
 export declare function resolveSettingsHome(env?: NodeJS.ProcessEnv): string;
 /** Include the caller's read/normalize step in the same process-local lane as its write. */
 export declare function withSettingsFile<T>(filename: string, operation: (target: string) => Promise<T>): Promise<T>;
+/** Read behind pending saves. Path, filesystem, parsing and schema failures use the plugin's defaults. */
+export declare function readPrivateSettingsOrDefault<T>(filename: () => string, normalize: (input: unknown) => {
+    settings: T;
+}, defaults: () => T): Promise<T>;
 export declare function updatePrivateSettings<T extends {
     settings: unknown;
 }>(filename: string, platform: NodeJS.Platform, prepare: (target: string) => T | Promise<T>): Promise<T>;
