@@ -388,6 +388,7 @@ try {
   await deliveryMenu.click()
   const deliveryPopup = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: '快速只读提问', exact: true }) })
   await deliveryPopup.waitFor()
+  assert.equal(await deliveryPopup.getByRole('menuitem').count(), 1, 'idle composers only need the one-off question in More')
   if (process.env.DSH_DESKTOP_EVIDENCE_DIR) {
     await mkdir(process.env.DSH_DESKTOP_EVIDENCE_DIR, { recursive: true })
     await deliveryPopup.screenshot({ path: join(process.env.DSH_DESKTOP_EVIDENCE_DIR, 'delivery-zh.png'), animations: 'disabled' })
@@ -402,9 +403,13 @@ try {
   assert.equal(await composer.evaluate(element => element.value ?? element.innerText), `Create ${markerPath} and report completion.`,
     'the read-only question must preserve the main composer draft')
   async function openSideConversation() {
-    await deliveryMenu.click()
-    await page.getByRole('menuitem', { name: /^(独立旁问|Side conversation)$/ }).click()
+    const action = page.getByRole('button', { name: /^(旁问|Side chat)$/, exact: true })
+    if (process.env.DSH_DESKTOP_EVIDENCE_DIR) {
+      await action.locator('..').screenshot({ path: join(process.env.DSH_DESKTOP_EVIDENCE_DIR, 'aside-action-zh.png'), animations: 'disabled' })
+    }
+    await action.click()
     await aside.waitFor()
+    assert.equal(await page.getByRole('menu').count(), 0, 'the Side action opens the panel directly')
   }
   await openSideConversation()
   await aside.getByText(sideQuestion, { exact: false }).waitFor()

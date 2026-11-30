@@ -189,7 +189,7 @@ try {
   const errors = []
   dock.on('pageerror', error => errors.push(error.message))
   await dock.locator('#plugins-hub-tab').waitFor()
-  assert.equal(await main.getByRole('button', { name: /智能操控|Smart Control/u }).count(), 0, 'Desktop control entry lives in More tools')
+  assert.equal(await main.getByRole('button', { name: /ningbaiuse|智能操控|Smart Control/u }).count(), 0, 'Desktop control entry lives in More tools')
   assert.equal(await main.getByRole('button', { name: /模型协作|Model collaboration/u }).count(), 0, 'Desktop collaboration settings live in Models advanced')
   const dockEntry = main.getByRole('button', { name: /打开拓展坞|Open Extension Dock/u })
   await dockEntry.waitFor({ timeout: 60_000 })

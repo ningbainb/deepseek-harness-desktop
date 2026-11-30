@@ -106,7 +106,7 @@ export function controlToolApprovalDecision(
   options: ControlToolApprovalOptions = {},
 ): PreToolDecision | undefined {
   if (name === 'desktop_wsl') {
-    if (wslPermission === 'off') return { kind: 'deny', reason: 'Agent WSL 命令已由用户关闭，可在拓展坞的智能操控中调整。' }
+    if (wslPermission === 'off') return { kind: 'deny', reason: 'Agent WSL 命令已由用户关闭，可在拓展坞的 ningbaiuse 中调整。' }
     if (wslPermission === 'allow') return { kind: 'allow' }
     return { kind: 'ask', reason: 'WSL 命令在 Windows 沙箱之外运行，可能修改本机和 Linux 文件；本次命令需要单独确认。' }
   }

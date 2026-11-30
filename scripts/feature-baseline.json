@@ -685,7 +685,7 @@
     {
       "id": "desktop-session-activity",
       "name": "Agent workbench task activity",
-      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session"],
+      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click"],
       "e2eScript": "scripts/verify-control-approval.mjs"
     },
     {
@@ -1546,6 +1546,7 @@
         "real-composer-submit",
         "side-and-btw-slash-commands-preserve-main-session-and-draft",
         "nonmodal-aside-in-native-composer-dock-with-focus-return",
+        "one-click-side-chat-and-contextual-composer-actions",
         "explicit-selected-message-quote-with-host-privacy-review",
         "pwsh-tool-round-trip",
         "assistant-completion",

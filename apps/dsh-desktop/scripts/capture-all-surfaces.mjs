@@ -189,7 +189,7 @@ try {
   )
 
   const settingPages = [
-    ['control-center-tab', '04-control-center.png', '智能操控'],
+    ['control-center-tab', '04-control-center.png', 'ningbaiuse'],
     ['models-tab', '05-models.png', '模型与能力'],
     ['value-mode-tab', '06-model-collaboration.png', '模型协作'],
     ['personal-prompt-tab', '07-personal-preferences.png', '个人偏好'],

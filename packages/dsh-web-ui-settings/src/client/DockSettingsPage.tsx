@@ -165,7 +165,7 @@ export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSl
     '--dsw-alias-brand-primary': palette.accent, '--dsw-alias-border-l2': palette.border,
   } as CSSProperties : undefined
   return <main className={css.page} style={paletteStyle} data-theme={theme} data-dsh-dock-settings={selected}>
-    <p className={css.breadcrumb}>{selected === 'value-mode' || selected === 'prompt-customizer' ? '设置 / 模型 / 高级' : selected === 'shared-browser' || selected === 'agent-team' || selected === 'control-center' || selected === 'win-control' || selected === 'fast-ops' || selected === 'im-hub' ? '更多工具' : t(selected === 'particle-theme' || selected === 'appearance' ? 'dockDesktopGroup' : 'dockAiGroup')}{!personal && selected !== 'value-mode' && selected !== 'prompt-customizer' && <> / {selected === 'shared-browser' ? '共享浏览器' : selected === 'agent-team' ? '团队功能开关' : selected === 'control-center' ? '智能操控' : selected === 'win-control' ? 'Windows 桌面操控' : selected === 'fast-ops' ? 'nbfast' : selected === 'im-hub' ? 'IM 远程通道中心' : t(sectionTitle ?? (selected === 'particle-theme' ? 'dockAppearance' : 'dockVision'))}</>}</p>
+    <p className={css.breadcrumb}>{selected === 'value-mode' || selected === 'prompt-customizer' ? '设置 / 模型 / 高级' : selected === 'shared-browser' || selected === 'agent-team' || selected === 'control-center' || selected === 'win-control' || selected === 'fast-ops' || selected === 'im-hub' ? '更多工具' : t(selected === 'particle-theme' || selected === 'appearance' ? 'dockDesktopGroup' : 'dockAiGroup')}{!personal && selected !== 'value-mode' && selected !== 'prompt-customizer' && <> / {selected === 'shared-browser' ? '共享浏览器' : selected === 'agent-team' ? '团队功能开关' : selected === 'control-center' ? t('controlLabel') : selected === 'win-control' ? 'Windows 桌面操控' : selected === 'fast-ops' ? 'nbfast' : selected === 'im-hub' ? 'IM 远程通道中心' : t(sectionTitle ?? (selected === 'particle-theme' ? 'dockAppearance' : 'dockVision'))}</>}</p>
     {personal && <>
       <h1 className={css.heading}>{t('dockPersonal')}</h1>
       <div className={css.tabs} role="tablist" aria-label={t('dockPersonal')}>
@@ -190,7 +190,7 @@ export function DockSettingsPage({ renderSlot, t, pluginOptions }: PropsRenderSl
     {visited.map(id => <section key={id} id={`dock-form-${id}`} hidden={id !== selected} className={css.content} role={id === 'memory' || id === 'personal-prompt' ? 'tabpanel' : undefined} aria-labelledby={id === 'memory' || id === 'personal-prompt' ? `${id}-tab` : undefined}>
       <SafePluginBoundary pluginName={id} fallback={<p role="alert">{t('dockSettingUnavailable')}</p>}>
         {id === 'shared-browser' && <BrowserComponentCard active={id === selected} />}
-        {id === 'control-center' && <ControlCenterSettingsCard />}
+        {id === 'control-center' && <ControlCenterSettingsCard intro={t('controlIntro')} />}
         {id === 'agent-team' && <AgentTeamSettingsCard detailsLabel={t('dockDetails')} cautionLabel={t('dockAgentTeamCaution')} />}
         {(id === 'value-mode' || id === 'prompt-customizer') && <PromptCustomizerSettingsCard />}
         {id === 'plugin-options' ? <DockPluginOptions directory={pluginOptions} plugin={plugin} renderSlot={renderSlot} t={t} /> : id === 'shared-browser' || id === 'control-center' || id === 'agent-team' || id === 'prompt-customizer' ? null : sectionFor(id)

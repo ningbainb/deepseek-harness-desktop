@@ -7,7 +7,8 @@ import { asideMessages } from './aside-messages.ts'
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   ...asideMessages.zh,
-  sendMode: '发送方式',
+  sideAction: '旁问',
+  sendMode: '更多输入操作',
   sendNow: '立即发送',
   sendQueued: '排到下一轮',
   sendSteer: '插入当前任务',
@@ -82,8 +83,9 @@ export const zh = {
   'dockOpenFailed': '拓展坞未能打开，请从工具菜单重试。',
   'collaborationLabel': '模型协作',
   'collaborationOpenFailed': '模型协作未能打开，请从“工具 → 拓展坞”重试。',
-  'controlLabel': '智能操控',
-  'controlOpenFailed': '智能操控未能打开，请从“工具 → 拓展坞”重试。',
+  'controlLabel': 'ningbaiuse',
+  'controlIntro': '启用浏览器或电脑操控后，可让 Agent 用 ningbaiuse 按名称查找控件。点击和输入沿用当前会话的权限设置。',
+  'controlOpenFailed': 'ningbaiuse 未能打开，请从“工具 → 拓展坞”重试。',
   'pluginManagementLabel': '插件管理',
   'pluginManagementOpenFailed': '插件管理未能打开，请从拓展坞进入插件页重试。',
   'nativePluginUpdated': '{name} 的插件状态已更新。',
@@ -105,7 +107,8 @@ export type WebUIPluginsKey = keyof typeof zh
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
   ...asideMessages.en,
-  sendMode: 'Send options',
+  sideAction: 'Side chat',
+  sendMode: 'More composer actions',
   sendNow: 'Send now',
   sendQueued: 'Queue for next turn',
   sendSteer: 'Steer current task',
@@ -181,8 +184,9 @@ export const en = {
   'dockOpenFailed': 'Extension Dock could not open. Try again from the Tools menu.',
   'collaborationLabel': 'Model collaboration',
   'collaborationOpenFailed': 'Model collaboration could not open. Try Tools → Extension Dock.',
-  'controlLabel': 'Smart Control',
-  'controlOpenFailed': 'Smart Control could not open. Try Tools → Extension Dock.',
+  'controlLabel': 'ningbaiuse',
+  'controlIntro': 'Enable browser or computer control, then ask the Agent to find a control by name with ningbaiuse. Clicks and typing use the current session permissions.',
+  'controlOpenFailed': 'ningbaiuse could not open. Try Tools → Extension Dock.',
   'pluginManagementLabel': 'Plugin management',
   'pluginManagementOpenFailed': 'Plugin management could not open. Try the Plugins page in Extension Dock.',
   'nativePluginUpdated': 'Plugin status updated for {name}.',

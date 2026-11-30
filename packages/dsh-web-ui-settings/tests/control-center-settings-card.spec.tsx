@@ -28,6 +28,7 @@ it('reports restart phases and always releases the Computer Use switch after fai
     onControlCenterProgress(listener: (value: { kind: 'computer'; phase: 'starting' }) => void) { progress = listener; return () => {} },
   }
   render(<ControlCenterSettingsCard />)
+  expect(screen.getByRole('heading', { level: 1, name: 'ningbaiuse' })).toBeTruthy()
   const toggle = await screen.findByRole('switch', { name: 'Computer Use' })
   await waitFor(() => expect((toggle as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(toggle)

@@ -14,7 +14,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | --- | ---: |
 | public-stable | 455 |
 | public-experimental | 219 |
-| compatibility-patch | 52 |
+| compatibility-patch | 53 |
 | private-high-risk | 0 |
 
 ## Direct imports, dynamic imports, and requires
@@ -203,6 +203,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/src/index.ts | 5 | static-import | @deepseek-ai/dsh-session-persistence | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/index.ts | 6 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/index.ts | 7 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/ningbaiuse-tool.ts | 2 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 2 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 3 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
@@ -773,7 +774,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | host-service | packages/dsh-data-location/src/client/Panel.tsx | 239 | data-location |
 | host-service | packages/dsh-desktop-client-hmr/src/client/index.ts | 6 | modules |
 | host-service | packages/dsh-desktop-client-hmr/src/index.ts | 13 | connection.authentication |
-| host-service | packages/dsh-desktop-compat/src/index.ts | 33 | sessions |
+| host-service | packages/dsh-desktop-compat/src/index.ts | 34 | sessions |
 | host-service | packages/dsh-git-graph/src/client/index.ts | 18 | workspace-unknown |
 | host-service | packages/dsh-git-graph/src/index.ts | 27 | subprocess |
 | host-service | packages/dsh-git-graph/src/invariant.ts | 16 | invariants |
@@ -862,7 +863,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-beta-usability.mjs | 95 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-chat-artifacts.mjs | 303 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-context-prompt-customizer.mjs | 54 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-control-approval.mjs | 82 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-control-approval.mjs | 113 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-conversation-scroll.mjs | 31 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/verify-conversation-scroll.mjs | 137 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-conversation-scroll.mjs | 418 | profileDir |
@@ -894,7 +895,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-native-plugin-pages.mjs | 32 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-native-settings-interactions.mjs | 47 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs | 297 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs | 498 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs | 503 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-browser-component.mjs | 117 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-browser-component.mjs | 152 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-browser-component.mjs | 166 | DSH_HOME |
@@ -2683,8 +2684,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | slot | packages/dsh-tool-describe-image/src/client/index.ts | 99 | web-ui.plugin.item |
 | slot | packages/dsh-value-mode/src/client/index.ts | 238 | web-ui.plugin.item |
 | slot | packages/dsh-value-mode/src/client/index.ts | 261 | conversation.session.header.actions |
-| slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 99 | conversation.input.right |
-| slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 112 | conversation.input.dock |
+| slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 101 | conversation.input.right |
+| slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 114 | conversation.input.dock |
 | slot | packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx | 271 | settings.section |
 | slot | packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx | 276 | settings.section |
 | slot | packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx | 283 | settings.section |

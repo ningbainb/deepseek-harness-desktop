@@ -5,16 +5,21 @@
   pointer-events: none;
 }
 .frame { padding-inline: var(--dsh-composer-side-clearance, 16px); }
-.trigger.trigger {
-  gap: 2px;
-  padding-inline: 5px;
+.actions {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+.trigger.trigger, .sideAction.sideAction {
   color: var(--dsw-alias-label-secondary);
 }
+.sideAction.sideAction { padding-inline: 6px 3px; }
+.trigger.trigger { min-inline-size: 24px; padding-inline: 3px; }
 .trigger[aria-expanded="true"] {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
-.trigger:focus-visible, .aside :is(button, input):focus-visible {
+.actions button:focus-visible, .aside :is(button, input):focus-visible {
   outline: 2px solid var(--dsw-alias-button-info-fill);
   outline-offset: 2px;
 }

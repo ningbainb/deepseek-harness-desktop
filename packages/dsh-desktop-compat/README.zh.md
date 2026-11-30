@@ -12,12 +12,24 @@
 
 Desktop 5.0 通过官方 `session/event`、`sessions.flush` 与投影缓存 `write` 接口持久化已确认的会话标题。每个活跃会话的写入串行执行，先落盘权威日志，再生成检查点。已卸载的会话与关闭阶段不安排新写入；失败仅输出固定诊断，不包含标题、路径或内容。这不会改写历史日志或修改官方包。
 
+## ningbaiuse
+
+Windows CUA 的纯文本观察会在可核验时补上 `snapshot_id`。Agent 可以直接使用文字中的进程、窗口、快照和控件编号，准确定位到这次观察里的目标。
+
+实现复用 DSH 已安装的驱动。交互设计参考了 [Playwright MCP](https://github.com/microsoft/playwright-mcp) 的可访问性快照、[agent-browser](https://github.com/vercel-labs/agent-browser) 的控件引用，以及 [CUA](https://github.com/trycua/cua) 的窗口状态读取。
+
+在「更多工具 → ningbaiuse」启用需要的浏览器或电脑驱动，然后直接描述要完成的事。例如：“找到项目设置里的保存按钮，点一下，看看是否出现‘已保存’。”
+
+在长网页上，Agent 可以先调用 `ningbaiuse({surface:"browser",query:"保存"})`，再调用返回的原生观察工具。精简结果保留原始控件编号和分组。`offset` 和 `limit` 可以对新观察中的匹配项分页。筛选只对当前 Agent 接下来的一次对应观察生效，五分钟后过期。直接再取快照可读到原生输出。点击、输入及高级操作沿用原驱动和会话权限。
+
+短页面直接读取原生快照更省。Windows CUA 按名称找控件时可直接调用 `get_window_state`，指定窗口、`query` 和 `include_screenshot:false`。操作后读取新状态，使用新的控件编号。适配层仅保留筛选参数，不缓存截图或整棵控件树。[可复现实测](../../scripts/bench-ningbaiuse/README.md)
+
 ## Agent 终端选择
 
 Windows Desktop 的 Agent 保留官方 `pwsh` 工具作为受沙箱策略管理的原生命令入口，
 并提供独立的 `desktop_wsl` 工具供 Agent 按次选择 Linux 终端。WSL 不在 Windows
 沙箱内，默认每条 WSL 命令都必须由用户单独确认；拒绝或无人确认时不会执行。
-用户可在拓展坞的「智能操控 → Agent 命令终端权限」选择关闭、逐条确认或始终允许。
+用户可在拓展坞的「ningbaiuse → Agent 命令终端权限」选择关闭、逐条确认或始终允许。
 始终允许须先通过桌面端原生风险确认，切换后不会逐条弹窗；配置损坏时安全关闭。
 工具只接受已安装的普通 Linux 发行版，不会误入 Docker Desktop 等内部发行版；
 多个发行版时须明确指定名称。WSL 命令以前台方式运行，默认最长 60 秒。

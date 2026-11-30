@@ -1374,7 +1374,7 @@ function controlToolApprovalDecision(name, wslPermission = "ask", options = {}) 
 	if (name === "desktop_wsl") {
 		if (wslPermission === "off") return {
 			kind: "deny",
-			reason: "Agent WSL 命令已由用户关闭，可在拓展坞的智能操控中调整。"
+			reason: "Agent WSL 命令已由用户关闭，可在拓展坞的 ningbaiuse 中调整。"
 		};
 		if (wslPermission === "allow") return { kind: "allow" };
 		return {
@@ -1666,6 +1666,247 @@ function installAgentWslTool(ctx) {
 			};
 		}
 	}));
+}
+const nativeRef = /^(?:\[\d+\]\s|uid=[\w.-]+\s)|\[ref=[\w.-]+\]/;
+const landmark = /^(?:uid=[\w.-]+\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i;
+const metadata = /^(?:URL:|Title:|- Page (?:URL|Title):|uid=[\w.-]+ RootWebArea\b|window_id=|snapshot_id=|\(.*truncated\))/;
+const safetyNotice = /^[ \t]*(?:CHALLENGE:|### (?:Error|Modal state|Open tabs)|(?:- )?(?:alert|alertdialog)(?:\s|:|$))/im;
+/** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
+function projectObservation(text, options = {}) {
+	const query = options.query?.trim().toLowerCase() ?? "";
+	const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+	const limit = Math.max(1, Math.min(40, Math.trunc(options.limit ?? 12)));
+	if (!query && !offset && options.limit === void 0 && text.length <= 1200 || safetyNotice.test(text)) return text;
+	const prefix = text.slice(0, 2048);
+	const builtin = /^URL: /m.test(prefix);
+	const desktop = /^window_id=\S+ pid=\S+ elements=\d+/m.test(prefix);
+	const devtools = /^(?:uid=\S+ RootWebArea|\s*uid=\S+ (?:button|link|textbox))\b/im.test(prefix);
+	const playwright = /(?:^### Snapshot\b|^\s*- [^\n]{1,240}\[ref=[\w.-]+\])/m.test(prefix);
+	if (!(builtin || desktop || devtools || playwright)) return text;
+	const words = query.split(/\s+/u).filter(Boolean);
+	const header = [];
+	const body = [];
+	const pageChars = 16384;
+	const parents = [];
+	let previousGroup = "";
+	let matches = 0;
+	let candidates = 0;
+	let shown = 0;
+	let used = 0;
+	let full = false;
+	let seenRefs = false;
+	for (let start = 0; start < text.length;) {
+		const end = text.indexOf("\n", start);
+		const stop = end < 0 ? text.length : end;
+		if (stop - start > 8192) return text;
+		const source = text.slice(start, stop).trimEnd();
+		start = end < 0 ? text.length : end + 1;
+		const line = source.trimStart();
+		if (!line) continue;
+		if (metadata.test(line)) {
+			if (header.length >= 8) return text;
+			header.push(line);
+			continue;
+		}
+		if (line.startsWith("#") || line.startsWith("```")) continue;
+		const indent = source.length - line.length;
+		const row = line.replace(/^-\s+/, "");
+		while (parents.length && parents[parents.length - 1].indent >= indent) parents.pop();
+		const ref = nativeRef.test(row);
+		if (ref) seenRefs = true;
+		const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row);
+		if (ref || query && (readable || playwright && line.startsWith("- "))) {
+			candidates++;
+			const context = query || !full && matches >= offset && shown < limit ? parents.map((parent) => parent.text).join(" / ") : "";
+			const haystack = query ? (context + " " + row).toLowerCase() : "";
+			if (words.every((word) => haystack.includes(word))) {
+				if (!full && matches >= offset && shown < limit) {
+					const group = context !== previousGroup ? context : "";
+					const cost = row.length + group.length + 2;
+					if (used + cost > pageChars) {
+						if (!shown) return text;
+						full = true;
+					} else {
+						if (group) body.push(group);
+						previousGroup = context;
+						body.push(row);
+						used += cost;
+						shown++;
+					}
+				}
+				matches++;
+			}
+		}
+		if (landmark.test(row) && parents.length < 12) parents.push({
+			indent,
+			text: row
+		});
+	}
+	if (!seenRefs) return text;
+	const next = offset + shown;
+	const status = `ningbaiuse: ${shown}/${matches} matching rows${next < matches ? `; next offset=${next}` : ""}`;
+	const view = [
+		...header,
+		status,
+		...body
+	].join("\n");
+	return !offset && shown === candidates && view.length >= text.length ? text : view;
+}
+//#endregion
+//#region src/ningbaiuse-window.ts
+function record(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+/** CUA indexes are local to one window snapshot. Copy only its verified public identifier to the native text. */
+function addWindowSnapshotId(text, value) {
+	const header = /^window_id=([1-9]\d{0,15}) pid=([1-9]\d{0,9}) elements=\d{1,8}(\r?\n|$)/u.exec(text);
+	if (!header || /(?:^snapshot_id=|\nwindow_id=)/mu.test(text) || !record(value) || !record(value.structuredContent)) return text;
+	if (Array.isArray(value.content) && value.content.some((block) => !record(block) || block.type !== "text")) return text;
+	const { window_id, pid, snapshot_id } = value.structuredContent;
+	if (!Number.isSafeInteger(window_id) || !Number.isSafeInteger(pid) || String(window_id) !== header[1] || String(pid) !== header[2] || typeof snapshot_id !== "string" || !/^s[0-9a-f]{8}$/u.test(snapshot_id) || snapshot_id.length !== 9) return text;
+	const newline = header[3] || "\n";
+	const endOfHeader = header[0].length - header[3].length;
+	return text.slice(0, endOfHeader) + newline + "snapshot_id=" + snapshot_id + text.slice(endOfHeader);
+}
+//#endregion
+//#region src/ningbaiuse-tool.ts
+const snapshots = {
+	browser: [
+		"mcp__playwright-mcp__browser_snapshot",
+		"mcp__chrome-devtools-mcp__take_snapshot",
+		"dsh_browser_snapshot",
+		"dsh_browser_a11y"
+	],
+	computer: [
+		"cua_driver_native__get_window_state",
+		"mcp__cua-driver-mcp__get_window_state",
+		"mcp__windows__snapshot",
+		"cua_driver_native__list_windows",
+		"mcp__cua-driver-mcp__list_windows",
+		"cua_driver_native__list_apps",
+		"mcp__cua-driver-mcp__list_apps"
+	]
+};
+const allSnapshots = /* @__PURE__ */ new Set([...snapshots.browser, ...snapshots.computer]);
+const lifetimeMs = 5 * 6e4;
+function suggestedArgs(tool, options) {
+	const properties = tool.parameters.properties;
+	const result = {};
+	if (!properties || typeof properties !== "object") return result;
+	if ("include_screenshot" in properties) result.include_screenshot = false;
+	if ("use_vision" in properties) result.use_vision = false;
+	if ("query" in properties && options.query && !/\s/u.test(options.query)) result.query = options.query;
+	if ("max_elements" in properties && !options.offset && (!options.query || result.query)) result.max_elements = Math.max(20, options.limit ?? 32);
+	return result;
+}
+function nativeCallHint(tool, options) {
+	const args = suggestedArgs(tool, options);
+	const required = Array.isArray(tool.parameters.required) ? tool.parameters.required.filter((key) => typeof key === "string" && !(key in args)) : [];
+	const target = tool.name.endsWith("__get_window_state") ? " Use the current window target. For later single-label searches, call this tool directly." : "";
+	const missing = required.length ? " Supply " + required.join(", ") + "." : "";
+	return "Next call " + tool.name + " with " + JSON.stringify(args) + "." + missing + target;
+}
+/** Prepare one rendering of a native observation. Permission, capture and actions stay with its owning tool. */
+function installNingbaiuse(ctx) {
+	const requests = /* @__PURE__ */ new WeakMap();
+	ctx.tools.register(defineTool({
+		name: "ningbaiuse",
+		description: "Filter a large browser or desktop snapshot, then call the named native tool. For small pages use the native snapshot directly. For CUA use get_window_state with query and include_screenshot=false directly. Refresh after actions or window changes and use the new refs.",
+		parameters: {
+			surface: {
+				type: "string",
+				enum: ["browser", "computer"],
+				required: true
+			},
+			query: {
+				type: "string",
+				description: "Optional control name or role."
+			},
+			offset: {
+				type: "integer",
+				description: "Matching rows to skip (default 0)."
+			},
+			limit: {
+				type: "integer",
+				description: "Maximum matching rows to show."
+			},
+			tool: {
+				type: "string",
+				description: "Optional exact native observation tool to use."
+			}
+		},
+		output: {
+			schema: { type: "string" },
+			render: (_args, text) => [{
+				type: "text",
+				text
+			}]
+		},
+		async execute({ surface, query, offset, limit, tool }, exec) {
+			const agent = exec.agent;
+			if (!agent) throw new Error("Open an Agent session to use ningbaiuse.");
+			exec.signal.throwIfAborted();
+			requests.delete(agent);
+			if (query !== void 0 && query.length > 240) throw new Error("query exceeds 240 characters.");
+			if (offset !== void 0 && (!Number.isSafeInteger(offset) || offset < 0)) throw new Error("offset must be a non-negative integer.");
+			if (limit !== void 0 && (!Number.isSafeInteger(limit) || limit < 1 || limit > 40)) throw new Error(`limit must be between 1 and 40.`);
+			const visible = ctx.tools.definitions(agent, exec.toolSet);
+			const candidates = snapshots[surface].flatMap((name) => visible.filter((def) => def.name.toLowerCase() === name));
+			const selected = tool === void 0 ? candidates[0] : candidates.find((candidate) => candidate.name === tool);
+			if (!selected) throw new Error("No matching native observation tool is available in this session." + (candidates.length ? " Available: " + candidates.map((candidate) => candidate.name).join(", ") : ""));
+			const options = {
+				query: query?.trim(),
+				offset,
+				limit
+			};
+			requests.set(agent, {
+				options,
+				name: selected.name,
+				expires: Date.now() + lifetimeMs
+			});
+			const alternatives = candidates.filter((candidate) => candidate !== selected);
+			const other = alternatives.length ? " Other available observations: " + alternatives.map((candidate) => candidate.name).join(", ") + "." : "";
+			return nativeCallHint(selected, options) + other;
+		}
+	}), { when: ({ agent, signal }) => !signal.aborted && ctx.tools.definitions(agent).some((def) => allSnapshots.has(def.name.toLowerCase())) });
+	ctx.on("tools/execute", async (exec, next) => {
+		const agent = exec.agent;
+		const request = agent && requests.get(agent);
+		if (agent && request && request.name === exec.name && request.token === void 0) if (request.expires <= Date.now() || exec.signal.aborted) requests.delete(agent);
+		else request.token = exec.token;
+		return next();
+	});
+	ctx.on("tools/post-execute", async (exec, result, next) => {
+		const decision = await next();
+		const agent = exec.agent;
+		if (!agent) return decision;
+		const request = requests.get(agent);
+		const prepared = request?.name === exec.name && request.token === exec.token;
+		if (prepared) requests.delete(agent);
+		const options = prepared && request.expires > Date.now() ? request.options : void 0;
+		const windowState = exec.name === "cua_driver_native__get_window_state" || exec.name === "mcp__cua-driver-mcp__get_window_state";
+		if (!windowState && !options || exec.signal.aborted || result.isError || decision.kind !== "accept" || decision.content !== void 0 || decision.value !== void 0 || !result.content.every((block) => block.type === "text")) return decision;
+		let changed = false;
+		const content = result.content.map((block) => {
+			const native = windowState ? addWindowSnapshotId(block.text, result.value) : block.text;
+			const text = options ? projectObservation(native, options) : native;
+			if (text === block.text) return block;
+			changed = true;
+			return {
+				...block,
+				text
+			};
+		});
+		return changed ? {
+			...decision,
+			content
+		} : decision;
+	}, { prepend: true });
+	ctx.on("tools/result", (exec, result) => {
+		const agent = exec.agent;
+		const request = agent && requests.get(agent);
+		if (agent && request?.name === exec.name && (request.token === exec.token || !request.token && result.isError)) requests.delete(agent);
+	});
 }
 //#endregion
 //#region src/connectors/builtin-catalog.ts
@@ -6208,6 +6449,7 @@ function apply(ctx) {
 	installSessionTitleCheckpoint(ctx);
 	installControlToolApproval(ctx, { lookupConnectorRisk: (name) => connectorRegistry.matchToolRisk(name) });
 	installAgentWslTool(ctx);
+	installNingbaiuse(ctx);
 	ctx.effect(() => registerDesktopWorkspaceFileOpenRoute(ctx), "dsh-desktop-compat: workspace native-open authority");
 	ctx.effect(() => registerDesktopConversationImportRoute(ctx), "dsh-desktop-compat: conversation import authority");
 	if (process.env.DSH_DESKTOP_BACKGROUND_AUTOMATION === "1") ctx.inject([

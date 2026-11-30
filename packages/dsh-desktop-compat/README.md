@@ -12,13 +12,25 @@ The implementation is host-only and uses public `agent/status`, agent inbox, `fo
 
 Desktop 5.0 persists acknowledged session title changes through the official `session/event`, `sessions.flush` and projection-cache `write` APIs. Writes are serialized per live session and the authoritative log is flushed before taking a checkpoint. Detached sessions and shutdown do not schedule new writes; failures emit a fixed diagnostic without titles, paths or content. This does not rewrite historical logs or patch official packages.
 
+## ningbaiuse
+
+On Windows CUA, a successful text observation can include a verified `snapshot_id` alongside the original PID, window ID and element indexes. The Agent can target a control in that exact window and snapshot using only the visible text.
+
+The implementation uses DSH's installed drivers. Design references include accessibility snapshots in [Playwright MCP](https://github.com/microsoft/playwright-mcp), reference-based selection in [agent-browser](https://github.com/vercel-labs/agent-browser), and window-scoped state in [CUA](https://github.com/trycua/cua).
+
+Open **More tools → ningbaiuse** to enable your browser or computer provider. In chat, ask for an observable outcome, for example “Find Save in Project settings, click it and check whether Saved appears.”
+
+On a large page the Agent can call `ningbaiuse({surface:"browser",query:"Save"})`, then the native snapshot tool named in the reply. The focused text retains original target IDs and group labels. `offset` and `limit` page through matches in a fresh observation. The plan belongs to the live Agent, applies once and expires after five minutes. An unprepared snapshot returns the native output. Clicks, typing and advanced actions use the enabled provider and its permissions.
+
+On a short page, call the native snapshot directly. For a simple Windows CUA lookup, use `get_window_state` with the selected window, `query` and `include_screenshot:false`. Refresh state after acting and use the new references. The adapter stores query options and holds no screenshot or snapshot cache. [Reproducible measurements](../../scripts/bench-ningbaiuse/README.md)
+
 ## Agent terminal choice
 
 On Windows Desktop, the Agent keeps the official sandbox-managed `pwsh` tool
 and gains a separate `desktop_wsl` tool for per-call Linux shell selection.
 WSL is outside the Windows sandbox, so the default is one-shot approval for
 every command; unavailable approval fails closed. The user can choose Off,
-Ask, or Always Allow in Extension Dock > Smart Control > Agent Shell Permission.
+Ask, or Always Allow in Extension Dock > ningbaiuse > Agent Shell Permission.
 Always Allow requires a native Desktop risk confirmation before persistence;
 invalid settings disable WSL commands. Only installed user
 Linux distributions are accepted; Docker Desktop's internal distributions are

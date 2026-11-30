@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconQueueOutlineRegular, Menu, type PropsRuntime,
+  Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, Menu, type PropsRuntime,
 } from './settings-sdk-adapter.ts'
 import type { WebUIPluginsKey } from './locales.ts'
 import css from './composer-delivery.module.css'
@@ -18,7 +18,6 @@ export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.inpu
   const running = props.useSession(view => view.running)
   const { sessionId } = props
   const [open, setOpen] = useState(false)
-  const trigger = useRef<HTMLButtonElement>(null)
   const label = props.t('sendMode')
   function openQuestion(mode: 'side' | 'btw', quote?: string) {
     const accepted = openSessionAside(sessionId, { mode, question: '', quote })
@@ -28,35 +27,38 @@ export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.inpu
   return <>
     <AskAboutSelection sessionId={sessionId} label={props.t('aside.askSelection')}
       onAsk={quote => openQuestion('side', quote)} />
-    <Menu open={open} align="end" side="top" portal compact autoFocus
-      anchor={<Button type="button" ref={trigger} size="sm" variant="ghost" className={css.trigger}
-        data-dsh-delivery-menu="" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open}
-        onClick={() => setOpen(value => !value)}
-        onKeyDown={event => {
-          if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-            event.preventDefault()
-            setOpen(true)
-          }
-        }}>
-        <IconQueueOutlineRegular size={16} />
-        <IconChevronDownOutlineRegular size={10} />
-      </Button>}
-      items={[
-        { id: 'queue', label: props.t(running ? 'sendQueued' : 'sendNow') },
-        { id: 'steer', label: props.t('sendSteer'), disabled: !running },
-        { id: 'interrupt', label: props.t('sendInterruptUnavailable'), disabled: true },
-        { id: 'questions', type: 'separator' },
-        { id: 'side', label: props.t('sendSide') },
-        { id: 'btw', label: props.t('sendBtw') },
-      ]}
-      onClose={() => setOpen(false)}
-      onSelect={mode => {
-        setOpen(false)
-        if (mode === 'queue' || mode === 'steer') props.send(mode)
-        if (mode === 'side' || mode === 'btw') {
-          openQuestion(mode)
-        }
-      }} />
+    <span className={css.actions}>
+      <Button type="button" size="sm" variant="ghost" className={css.sideAction}
+        data-dsh-aside-action="" title={props.t('sendSide')} onClick={() => openQuestion('side')}>
+        {props.t('sideAction')}
+      </Button>
+      <Menu open={open} align="end" side="top" portal compact autoFocus
+        anchor={<Button type="button" size="sm" variant="ghost" className={css.trigger}
+          data-dsh-delivery-menu="" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open}
+          onClick={() => setOpen(value => !value)}
+          onKeyDown={event => {
+            if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+              event.preventDefault()
+              setOpen(true)
+            }
+          }}>
+          <IconChevronDownOutlineRegular size={10} />
+        </Button>}
+        items={[
+          ...(running ? [
+            { id: 'queue', label: props.t('sendQueued') },
+            { id: 'steer', label: props.t('sendSteer') },
+            { id: 'questions', type: 'separator' as const },
+          ] : []),
+          { id: 'btw', label: props.t('sendBtw') },
+        ]}
+        onClose={() => setOpen(false)}
+        onSelect={mode => {
+          setOpen(false)
+          if (running && (mode === 'queue' || mode === 'steer')) props.send(mode)
+          if (mode === 'btw') openQuestion(mode)
+        }} />
+    </span>
   </>
 }
 

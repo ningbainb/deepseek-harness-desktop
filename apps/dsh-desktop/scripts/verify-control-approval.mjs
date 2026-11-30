@@ -23,17 +23,51 @@ const workspace = join(temporary, 'workspace'), documents = join(temporary, 'doc
 const toolName = 'mcp__playwright-mcp__browser_navigate'
 let attempt = 0, port, app, page, failure
 const hits = [], requests = [], serverErrors = []
+const snapshotTool = 'mcp__playwright-mcp__browser_snapshot'
+const clickTool = 'mcp__playwright-mcp__browser_click'
+let confirmed = 0
 const report = { passed: false, temporary, checks: [], errors: [], fullBodyClearance: [], cleanupPassed: false,
   boundary: 'Native Windows Electron UI, real official Playwright MCP and isolated browser. Synthetic model on loopback; no live provider credential.' }
 function chunk(delta, finishReason = null) {
   return { id: `control-${attempt}`, object: 'chat.completion.chunk', created: 0,
     model: 'control-fixture', choices: [{ index: 0, delta, finish_reason: finishReason }] }
 }
+function sendTool(res, id, name, args) {
+  res.write(`data: ${JSON.stringify(chunk({ role: 'assistant', tool_calls: [{ index: 0, id,
+    type: 'function', function: { name, arguments: JSON.stringify(args) } }] }))}\n\n`)
+  res.write(`data: ${JSON.stringify(chunk({}, 'tool_calls'))}\n\n`)
+  res.end('data: [DONE]\n\n')
+}
+function sendObservationStep(res, body) {
+  const result = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
+  assert.ok(body.tools.some(tool => tool.function?.name === 'ningbaiuse'), 'active browser provider must expose ningbaiuse')
+  if (!result('prepare-view')) return sendTool(res, 'prepare-view', 'ningbaiuse', { surface: 'browser', query: 'Ningbai target' })
+  assert.match(JSON.stringify(result('prepare-view').content), /mcp__playwright-mcp__browser_snapshot/)
+  if (!result('read-view')) return sendTool(res, 'read-view', snapshotTool, {})
+  const view = JSON.stringify(result('read-view').content)
+  assert.match(view, /ningbaiuse: 1\/1 matching rows/)
+  assert.doesNotMatch(view, /Unrelated control/)
+  const ref = view.match(/\[ref=(e\d+)\]/u)?.[1]
+  assert.ok(ref, 'the focused view must carry the actual Playwright target')
+  if (!result('activate-target')) return sendTool(res, 'activate-target', clickTool, { target: ref, element: 'Ningbai target' })
+  if (!result('verify-view')) return sendTool(res, 'verify-view', snapshotTool, {})
+  const full = JSON.stringify(result('verify-view').content)
+  assert.match(full, /Ningbai saved/)
+  assert.match(full, /Unrelated control/, 'an unarmed native snapshot must remain complete')
+  return false
+}
 const server = createServer(async (req, res) => {
   try {
+    if (req.method === 'POST' && req.url === '/confirmed') {
+      confirmed++
+      res.writeHead(204).end()
+      return
+    }
     if (req.url?.startsWith('/browser-target')) {
       hits.push(req.url)
-      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Control fixture</title><p>Local browser approval target</p>')
+      const controls = Array.from({ length: 34 }, (_, i) => `<button>Unrelated control ${i}</button>`).join('')
+      res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Control fixture</title><p>Local browser approval target</p>' + controls
+        + '<button id="target">Ningbai target</button><p id="result"></p><script>document.querySelector("#target").onclick=async()=>{await fetch("/confirmed",{method:"POST"});document.querySelector("#result").textContent="Ningbai saved"}</script>')
       return
     }
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return }
@@ -45,13 +79,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     if (body.tools?.length) {
       assert.ok(body.tools.some(tool => tool.function?.name === toolName), 'real Browser Use must expose navigation')
-      if (!body.messages.some(message => message.role === 'tool' && message.tool_call_id === `browser-${attempt}`)) {
-        res.write(`data: ${JSON.stringify(chunk({ role: 'assistant', tool_calls: [{ index: 0,
-          id: `browser-${attempt}`, type: 'function', function: { name: toolName,
-            arguments: JSON.stringify({ url: `http://127.0.0.1:${port}/browser-target?attempt=${attempt}` }) } }] }))}\n\n`)
-        res.write(`data: ${JSON.stringify(chunk({}, 'tool_calls'))}\n\n`)
-        res.end('data: [DONE]\n\n')
-        return
+      if (attempt === 3) {
+        if (sendObservationStep(res, body) !== false) return
+      } else if (!body.messages.some(message => message.role === 'tool' && message.tool_call_id === `browser-${attempt}`)) {
+        return sendTool(res, `browser-${attempt}`, toolName, { url: `http://127.0.0.1:${port}/browser-target?attempt=${attempt}` })
       }
     }
     res.write(`data: ${JSON.stringify(chunk({ role: 'assistant', content: body.tools?.length ? `Control attempt ${attempt} complete.` : 'Control verification' }))}\n\n`)
@@ -140,16 +171,27 @@ try {
     assert.deepEqual(hits, outcome === 'rejected' ? [] : ['/browser-target?attempt=2'])
     report.checks.push({ outcome, passed: true })
   }
+  attempt = 3
+  const composer = page.locator('[data-composer-card] textarea:not([disabled]), [data-composer-card] [contenteditable="true"]:not([aria-disabled="true"])').first()
+  await composer.fill('Find the Ningbai target, click it once, and verify the saved message.')
+  await page.getByRole('button', { name: '发送消息', exact: true }).click()
+  const pendingClick = page.locator('[data-approval-key]')
+  await pendingClick.waitFor({ state: 'visible', timeout: 60_000 })
+  assert.equal(confirmed, 0, 'observation must not activate a control')
+  await pendingClick.getByRole('button', { name: '允许一次', exact: true }).click()
+  await page.getByText('Control attempt 3 complete.', { exact: true }).waitFor({ timeout: 60_000 })
+  assert.equal(confirmed, 1, 'only the approved click should reach the fixture')
+  report.checks.push({ outcome: 'ningbaiuse-focused-snapshot-approved-click-verified', passed: true })
   const log = await waitForSessionLog(join(home, 'sessions'), sessionId)
   let decisions = []
   const deadline = Date.now() + 30_000
   do {
     const events = (await readSessionLogText(log)).trim().split(/\r?\n/).map(line => JSON.parse(line))
     decisions = events.filter(event => event.type === 'approval/decided').map(event => event.data.outcome)
-    if (decisions.length >= 2) break
+    if (decisions.length >= 3) break
     await new Promise(done => setTimeout(done, 100))
   } while (Date.now() < deadline)
-  assert.deepEqual(decisions, ['rejected', 'allowed-once'])
+  assert.deepEqual(decisions, ['rejected', 'allowed-once', 'allowed-once'])
   assert.deepEqual(serverErrors, [])
   assert.deepEqual(report.errors, [])
   report.passed = true

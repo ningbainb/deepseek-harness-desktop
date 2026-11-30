@@ -1677,6 +1677,15 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/ningbaiuse-tool.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-tools",
+      "line": 2,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/recovery.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
@@ -6703,7 +6712,7 @@
     {
       "category": "host-service",
       "path": "packages/dsh-desktop-compat/src/index.ts",
-      "line": 33,
+      "line": 34,
       "operation": "sessions"
     },
     {
@@ -7237,7 +7246,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-control-approval.mjs",
-      "line": 82,
+      "line": 113,
       "operation": "DSH_HOME"
     },
     {
@@ -7429,7 +7438,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs",
-      "line": 498,
+      "line": 503,
       "operation": "DSH_HOME"
     },
     {
@@ -18163,13 +18172,13 @@
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx",
-      "line": 99,
+      "line": 101,
       "operation": "conversation.input.right"
     },
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx",
-      "line": 112,
+      "line": 114,
       "operation": "conversation.input.dock"
     },
     {

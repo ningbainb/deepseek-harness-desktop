@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import css from './dock-settings.module.css'
+import { zh } from './locales.ts'
 
 type ControlState = 'disabled' | 'checking' | 'ready' | 'permission-required' | 'unavailable' | 'failed'
 type FeatureState = Readonly<{ enabled: boolean; provider: string; state: ControlState; message?: string }>
@@ -67,7 +68,7 @@ function progressText(phase: ControlProgress['phase']): string | undefined {
   return labels[phase ?? '']
 }
 
-export function ControlCenterSettingsCard() {
+export function ControlCenterSettingsCard({ intro = zh.controlIntro }: { intro?: string } = {}) {
   const api = bridge()
   const [status, setStatus] = useState<ControlCenterState>(EMPTY)
   const [agentShellPolicy, setAgentShellPolicy] = useState<AgentShellPolicy>({ mode: 'ask', valid: true })
@@ -139,7 +140,7 @@ export function ControlCenterSettingsCard() {
 
   return <div className={css.controlCenter} data-control-center>
     <section className={css.controlHero}>
-      <div><span className={css.controlKicker}>DeepSeek Harness Desktop</span><h1>让 DeepSeek 操作浏览器和电脑</h1><p>两项实验能力默认关闭。启用后，读取状态可直接进行；点击、输入、上传、下载等外部操作仍由 Harness 审批确认。</p></div>
+      <div><h1>ningbaiuse</h1><p>{intro}</p></div>
       <span className={css.controlSafety}>默认关闭</span>
     </section>
     <div className={css.controlGrid}>

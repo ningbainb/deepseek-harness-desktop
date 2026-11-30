@@ -1541,7 +1541,7 @@ const searchEntries = [
   ['用量与余额', '统计 token 额度 套餐 费用 供应商', 'usage-tab'],
   ['会话管理', '聊天历史 搜索 归档 恢复 清理', 'sessions-tab'],
   ['共享浏览器', '独立组件 下载 取消 重试 浏览器权限', 'shared-browser-tab'],
-  ['智能操控', 'Browser Use Computer Use 浏览器 电脑 Playwright Cua', 'control-page-tab'],
+  ['ningbaiuse', '智能操控 Smart Control Browser Use Computer Use 浏览器 电脑 Playwright Cua', 'control-page-tab'],
   ['Windows 桌面操控', 'Windows-MCP Win Control 桌面自动化 截屏 工具门控', 'win-control-tab'],
   ['nbfast', 'fastops fast-ops Fast Ops 省 Token 批量操作 Token-Efficient Batch Toolkit 批量读取 搜索 CAS 编辑 表格 结果缓存', 'fast-ops-tab'],
   ['IM 远程通道中心', 'IM Hub 飞书 钉钉 企业微信 Webhook 双端审批', 'im-hub-tab'],
