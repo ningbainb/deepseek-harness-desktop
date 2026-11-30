@@ -593,7 +593,8 @@
       "features": [
         "native-settings-card-and-per-session-authorization",
         "aggregate-and-standalone-bridge-disabled-by-default",
-        "explicit-bridge-enable-preserves-transport-and-user-settings"
+        "explicit-bridge-enable-preserves-transport-and-user-settings",
+        "bridge-profile-sync-retry-retains-saved-preferences-and-unmanaged-profile-data"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,

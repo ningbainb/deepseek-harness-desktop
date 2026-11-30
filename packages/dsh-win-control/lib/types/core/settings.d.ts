@@ -4,6 +4,7 @@ export declare const PINNED_WINDOWS_MCP_VERSION = "0.8.8";
 export declare const ROUTE_PREFIX = "/api/dsh-win-control";
 export declare const SETTINGS_FILE = "dsh-win-control.settings.json";
 export declare const SETTINGS_VERSION = 1;
+export declare const BRIDGE_SYNC_PENDING = "bridge-profile-sync-pending";
 export declare const SCREENSHOT_SCALES: readonly [0.25, 0.5, 0.75, 1];
 export declare const SCREENSHOT_BACKENDS: readonly ["auto", "dxcam", "mss", "pillow"];
 export declare const EXCLUDABLE_TOOLS: readonly ["App", "PowerShell", "FileSystem"];

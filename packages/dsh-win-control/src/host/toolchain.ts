@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import {
   BRIDGE_ROW_ID,
   PINNED_WINDOWS_MCP_VERSION,
@@ -254,23 +255,65 @@ export function buildBridgeOverrideBlock(
 }
 
 /** Idempotently insert or replace the machine-managed bridge override block in a profile patch YAML. */
-export function upsertBridgeOverride(existingYaml: string, block: string, eol: string = '\n'): string {
-  const normalized = existingYaml.replace(/\r\n/gu, '\n')
-  const startIdx = normalized.indexOf(PROFILE_BLOCK_BEGIN)
-  const endIdx = normalized.indexOf(PROFILE_BLOCK_END)
-  let next: string
-  if (startIdx >= 0 && endIdx > startIdx) {
-    const afterEnd = endIdx + PROFILE_BLOCK_END.length
-    const before = normalized.slice(0, startIdx).replace(/\s+$/u, '')
-    const after = normalized.slice(afterEnd).replace(/^\s+/u, '')
-    next = [before, block, after].filter(Boolean).join('\n\n')
-    if (!next.endsWith('\n')) next += '\n'
-  } else {
-    const trimmed = normalized.trim()
-    const prefix = trimmed === '' || trimmed === '[]' ? '' : `${trimmed}\n\n`
-    next = `${prefix}${block}\n`
+export function upsertBridgeOverride(existingYaml: string, block: string, eol?: string): string {
+  const updated = spliceBridgeBlock(existingYaml, block)
+  return eol === undefined ? updated : updated.replace(/\r?\n/gu, () => eol)
+}
+
+function spliceBridgeBlock(existingYaml: string, block: string): string {
+  const eol = existingYaml.includes('\r\n') ? '\r\n' : '\n'
+  const bom = existingYaml.startsWith('\uFEFF') ? '\uFEFF' : ''
+  const source = existingYaml.slice(bom.length)
+  const managed = block.replace(/\r?\n/gu, eol)
+  const markers = [...source.matchAll(/^#[^\r\n]*/gmu)].filter(([line]) => {
+    const marker = line.trimEnd()
+    return marker === PROFILE_BLOCK_BEGIN || marker === PROFILE_BLOCK_END
+  })
+  if (markers.length) {
+    const [start, end] = markers
+    if (markers.length !== 2 || start[0].trimEnd() !== PROFILE_BLOCK_BEGIN || end[0].trimEnd() !== PROFILE_BLOCK_END) {
+      throw new Error('Incomplete or duplicate Windows control profile markers')
+    }
+    return bom + source.slice(0, start.index) + managed + source.slice(end.index! + end[0].length)
   }
-  return eol === '\n' ? next : next.replace(/\n/gu, eol)
+  if (!source.trim() || source.trim() === '[]') return bom + managed + eol
+  const entries = source.split(/\r?\n/u).map(line => line.trim()).filter(line => line && !line.startsWith('#'))
+  let prefix = source
+  if (entries[0]?.startsWith('[')) {
+    if (entries.length !== 1 || !/^\[\][ \t]*(?:#.*)?$/u.test(entries[0])) throw new Error('Use a block sequence for bridge profile entries')
+    prefix = source.replace(/^([ \t]*)\[\]/mu, '$1')
+  }
+  const separator = prefix.endsWith('\n') ? eol : eol + eol
+  return bom + prefix + separator + managed + eol
+}
+
+export class BridgeProfileLinkError extends Error {
+  constructor() { super('The bridge profile link must resolve to a regular file inside the active profile directory') }
+}
+
+function profilePatchDestination(path: string): string {
+  const entry = lstatSync(path, { throwIfNoEntry: false })
+  if (!entry?.isSymbolicLink()) return path
+  try {
+    const destination = realpathSync(path)
+    const child = relative(realpathSync(dirname(path)), destination)
+    if (child && child !== '..' && !child.startsWith('..' + sep) && !isAbsolute(child) && lstatSync(destination).isFile()) return destination
+  } catch { /* Broken or inaccessible links cannot be synced. */ }
+  throw new BridgeProfileLinkError()
+}
+
+function readProfilePatch(path: string) {
+  try {
+    const file = lstatSync(path)
+    if (!file.isFile()) throw new Error('The bridge profile patch must be a regular file')
+    const bytes = readFileSync(path)
+    const yaml = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    if (yaml.includes('\0')) throw new Error('The bridge profile patch must use UTF-8')
+    return { bytes, yaml, mode: file.mode & 0o777 }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
 }
 
 export function writeBridgeOverrideFile(
@@ -280,20 +323,44 @@ export function writeBridgeOverrideFile(
   version: string = PINNED_WINDOWS_MCP_VERSION,
 ): string {
   const patchPath = join(profileDir, 'cordis.patch.yml')
-  const existing = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : '[]\n'
-  const block = buildBridgeOverrideBlock(executable, settings, version)
-  const updated = upsertBridgeOverride(existing, block)
-  mkdirSync(dirname(patchPath), { recursive: true })
-  const tmpPath = `${patchPath}.tmp-${process.pid}-${Date.now()}`
-  writeFileSync(tmpPath, updated, 'utf8')
+  const destination = profilePatchDestination(patchPath)
+  const previous = readProfilePatch(destination)
+  const updated = upsertBridgeOverride(previous?.yaml ?? '', buildBridgeOverrideBlock(executable, settings, version))
+  if (previous?.yaml === updated) return patchPath
+  mkdirSync(profileDir, { recursive: true })
+  const suffix = randomUUID()
+  const temporary = destination + '.tmp-' + suffix
+  const backup = destination + '.backup-' + suffix
+  const fd = openSync(temporary, 'wx', previous?.mode ?? 0o600)
   try {
-    renameSync(tmpPath, patchPath)
-  } catch (error) {
-    if (existsSync(patchPath)) rmSync(patchPath, { force: true })
-    renameSync(tmpPath, patchPath)
-    if (!existsSync(patchPath)) throw error
+    try { writeFileSync(fd, updated, 'utf8') } finally { closeSync(fd) }
+    const ensureUnchanged = () => {
+      if (profilePatchDestination(patchPath) !== destination) throw new Error('Bridge profile changed during save')
+      const current = readProfilePatch(destination)
+      if (previous ? !current?.bytes.equals(previous.bytes) : current) throw new Error('Bridge profile changed during save')
+    }
+    ensureUnchanged()
+    try {
+      renameSync(temporary, destination)
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? ''
+      if (!previous || process.platform !== 'win32' || !['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(code)) throw error
+      ensureUnchanged()
+      renameSync(destination, backup)
+      try {
+        renameSync(temporary, destination)
+      } catch (replacementError) {
+        try { renameSync(backup, destination) } catch (recoveryError) {
+          throw new AggregateError([replacementError, recoveryError], 'Previous bridge profile retained at ' + backup)
+        }
+        throw replacementError
+      }
+      rmSync(backup)
+    }
+    return patchPath
+  } finally {
+    rmSync(temporary, { force: true })
   }
-  return patchPath
 }
 
 export function resolveActiveProfileDirectory(home: string = resolveDshHome()): string | null {

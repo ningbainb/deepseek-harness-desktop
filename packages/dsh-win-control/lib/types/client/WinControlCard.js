@@ -1,7 +1,7 @@
 import { jsx as _jsx, jsxs as _jsxs } from "react/jsx-runtime";
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EXCLUDABLE_TOOLS, MIRROR_IDS, SCREENSHOT_BACKENDS, SCREENSHOT_SCALES, defaultSettings, } from "../core/settings.js";
-import { cancelWinControlInstall, fetchWinControlState, probeWinControlMirrors, runWinControlDoctor, saveWinControlSettings, startWinControlInstall, } from "./api.js";
+import { BridgeSyncPendingError, cancelWinControlInstall, fetchWinControlState, probeWinControlMirrors, runWinControlDoctor, saveWinControlSettings, startWinControlInstall, } from "./api.js";
 import css from './WinControl.module.css';
 function formatSpeed(bps) {
     if (!bps || bps <= 0)
@@ -49,6 +49,7 @@ function scaleLabel(scale, t) {
 }
 export function WinControlCard({ t }) {
     const [state, setState] = useState(null);
+    const [bridgeSyncPending, setBridgeSyncPending] = useState(false);
     const [draft, setDraft] = useState(defaultSettings);
     const [mirrors, setMirrors] = useState([]);
     const [doctorReport, setDoctorReport] = useState(null);
@@ -134,14 +135,25 @@ export function WinControlCard({ t }) {
     async function handleSave() {
         setBusyAction('save');
         setFeedback(null);
+        const acceptSaved = (saved) => {
+            setDraft(current => current === draft ? saved : current);
+            setState(prev => (prev ? { ...prev, settings: saved } : prev));
+        };
         try {
             const res = await saveWinControlSettings(draft);
-            setDraft(res.settings);
-            setState(prev => (prev ? { ...prev, settings: res.settings } : prev));
+            acceptSaved(res.settings);
+            setBridgeSyncPending(false);
             setFeedback({ kind: 'ok', text: t('savedNotice') });
         }
-        catch {
-            setFeedback({ kind: 'err', text: t('saveError') });
+        catch (error) {
+            if (error instanceof BridgeSyncPendingError) {
+                acceptSaved(error.saved.settings);
+                setBridgeSyncPending(true);
+                setFeedback({ kind: 'err', text: t(error.linkedProfile ? 'bridgeSyncLink' : 'bridgeSyncPending') });
+            }
+            else {
+                setFeedback({ kind: 'err', text: t('saveError') });
+            }
         }
         finally {
             setBusyAction(null);
@@ -184,5 +196,5 @@ export function WinControlCard({ t }) {
                                                 })), children: SCREENSHOT_BACKENDS.map(b => _jsx("option", { value: b, children: b }, b)) })] }), _jsxs("label", { className: css.field, children: [_jsx("span", { children: t('timeoutLabel') }), _jsx("input", { type: "number", className: css.input, min: 5000, max: 600000, step: 5000, value: draft.bridge.toolCallTimeoutMs, onChange: e => setDraft(prev => ({
                                                     ...prev,
                                                     bridge: { ...prev.bridge, toolCallTimeoutMs: Number(e.target.value) },
-                                                })) })] })] }), _jsxs("div", { className: css.chipGroup, children: [_jsxs("span", { children: [t('excludeToolsLabel'), ":"] }), EXCLUDABLE_TOOLS.map(tool => (_jsxs("label", { className: css.chipLabel, children: [_jsx("input", { type: "checkbox", checked: draft.bridge.excludeTools.includes(tool), onChange: () => toggleExcludedTool(tool) }), _jsx("span", { children: tool })] }, tool)))] })] })] }), _jsxs("footer", { className: css.footer, children: [_jsx("div", { className: css.feedbackArea, children: feedback ? (_jsx("span", { className: feedback.kind === 'ok' ? css.notice : css.error, children: feedback.text })) : isDirty ? (_jsx("span", { className: css.dirty, children: t('dirtyNotice') })) : null }), _jsx("button", { type: "button", className: css.primaryBtn, disabled: busyAction !== null, onClick: () => void handleSave(), children: busyAction === 'save' ? t('saving') : t('saveSettings') })] })] }));
+                                                })) })] })] }), _jsxs("div", { className: css.chipGroup, children: [_jsxs("span", { children: [t('excludeToolsLabel'), ":"] }), EXCLUDABLE_TOOLS.map(tool => (_jsxs("label", { className: css.chipLabel, children: [_jsx("input", { type: "checkbox", checked: draft.bridge.excludeTools.includes(tool), onChange: () => toggleExcludedTool(tool) }), _jsx("span", { children: tool })] }, tool)))] })] })] }), _jsxs("footer", { className: css.footer, children: [_jsx("div", { className: css.feedbackArea, "aria-live": "polite", children: feedback ? (_jsx("span", { className: feedback.kind === 'ok' ? css.notice : css.error, children: feedback.text })) : isDirty ? (_jsx("span", { className: css.dirty, children: t('dirtyNotice') })) : null }), _jsx("button", { type: "button", className: css.primaryBtn, disabled: busyAction !== null, onClick: () => void handleSave(), children: busyAction === 'save' ? t('saving') : t(bridgeSyncPending && !isDirty ? 'retryBridgeSync' : 'saveSettings') })] })] }));
 }

@@ -1,9 +1,9 @@
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -21,6 +21,7 @@ const BRIDGE_ROW_ID = "windows-mcp-bridge";
 const PINNED_WINDOWS_MCP_VERSION = "0.8.8";
 const ROUTE_PREFIX = "/api/dsh-win-control";
 const SETTINGS_FILE = "dsh-win-control.settings.json";
+const BRIDGE_SYNC_PENDING = "bridge-profile-sync-pending";
 const SCREENSHOT_SCALES = [
 	.25,
 	.5,
@@ -585,39 +586,119 @@ function buildBridgeOverrideBlock(executable, settings, version = PINNED_WINDOWS
 	].join("\n");
 }
 /** Idempotently insert or replace the machine-managed bridge override block in a profile patch YAML. */
-function upsertBridgeOverride(existingYaml, block, eol = "\n") {
-	const normalized = existingYaml.replace(/\r\n/gu, "\n");
-	const startIdx = normalized.indexOf(PROFILE_BLOCK_BEGIN);
-	const endIdx = normalized.indexOf(PROFILE_BLOCK_END);
-	let next;
-	if (startIdx >= 0 && endIdx > startIdx) {
-		const afterEnd = endIdx + 25;
-		next = [
-			normalized.slice(0, startIdx).replace(/\s+$/u, ""),
-			block,
-			normalized.slice(afterEnd).replace(/^\s+/u, "")
-		].filter(Boolean).join("\n\n");
-		if (!next.endsWith("\n")) next += "\n";
-	} else {
-		const trimmed = normalized.trim();
-		next = `${trimmed === "" || trimmed === "[]" ? "" : `${trimmed}\n\n`}${block}\n`;
+function upsertBridgeOverride(existingYaml, block, eol) {
+	const updated = spliceBridgeBlock(existingYaml, block);
+	return eol === void 0 ? updated : updated.replace(/\r?\n/gu, () => eol);
+}
+function spliceBridgeBlock(existingYaml, block) {
+	const eol = existingYaml.includes("\r\n") ? "\r\n" : "\n";
+	const bom = existingYaml.startsWith("﻿") ? "﻿" : "";
+	const source = existingYaml.slice(bom.length);
+	const managed = block.replace(/\r?\n/gu, eol);
+	const markers = [...source.matchAll(/^#[^\r\n]*/gmu)].filter(([line]) => {
+		const marker = line.trimEnd();
+		return marker === "# >>> dsh-win-control (machine managed) >>>" || marker === "# <<< dsh-win-control <<<";
+	});
+	if (markers.length) {
+		const [start, end] = markers;
+		if (markers.length !== 2 || start[0].trimEnd() !== "# >>> dsh-win-control (machine managed) >>>" || end[0].trimEnd() !== "# <<< dsh-win-control <<<") throw new Error("Incomplete or duplicate Windows control profile markers");
+		return bom + source.slice(0, start.index) + managed + source.slice(end.index + end[0].length);
 	}
-	return eol === "\n" ? next : next.replace(/\n/gu, eol);
+	if (!source.trim() || source.trim() === "[]") return bom + managed + eol;
+	const entries = source.split(/\r?\n/u).map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
+	let prefix = source;
+	if (entries[0]?.startsWith("[")) {
+		if (entries.length !== 1 || !/^\[\][ \t]*(?:#.*)?$/u.test(entries[0])) throw new Error("Use a block sequence for bridge profile entries");
+		prefix = source.replace(/^([ \t]*)\[\]/mu, "$1");
+	}
+	const separator = prefix.endsWith("\n") ? eol : eol + eol;
+	return bom + prefix + separator + managed + eol;
+}
+var BridgeProfileLinkError = class extends Error {
+	constructor() {
+		super("The bridge profile link must resolve to a regular file inside the active profile directory");
+	}
+};
+function profilePatchDestination(path) {
+	if (!lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) return path;
+	try {
+		const destination = realpathSync(path);
+		const child = relative(realpathSync(dirname(path)), destination);
+		if (child && child !== ".." && !child.startsWith(".." + sep) && !isAbsolute(child) && lstatSync(destination).isFile()) return destination;
+	} catch {}
+	throw new BridgeProfileLinkError();
+}
+function readProfilePatch(path) {
+	try {
+		const file = lstatSync(path);
+		if (!file.isFile()) throw new Error("The bridge profile patch must be a regular file");
+		const bytes = readFileSync(path);
+		const yaml = new TextDecoder("utf-8", {
+			fatal: true,
+			ignoreBOM: true
+		}).decode(bytes);
+		if (yaml.includes("\0")) throw new Error("The bridge profile patch must use UTF-8");
+		return {
+			bytes,
+			yaml,
+			mode: file.mode & 511
+		};
+	} catch (error) {
+		if (error.code === "ENOENT") return void 0;
+		throw error;
+	}
 }
 function writeBridgeOverrideFile(profileDir, executable, settings, version = PINNED_WINDOWS_MCP_VERSION) {
 	const patchPath = join(profileDir, "cordis.patch.yml");
-	const updated = upsertBridgeOverride(existsSync(patchPath) ? readFileSync(patchPath, "utf8") : "[]\n", buildBridgeOverrideBlock(executable, settings, version));
-	mkdirSync(dirname(patchPath), { recursive: true });
-	const tmpPath = `${patchPath}.tmp-${process.pid}-${Date.now()}`;
-	writeFileSync(tmpPath, updated, "utf8");
+	const destination = profilePatchDestination(patchPath);
+	const previous = readProfilePatch(destination);
+	const updated = upsertBridgeOverride(previous?.yaml ?? "", buildBridgeOverrideBlock(executable, settings, version));
+	if (previous?.yaml === updated) return patchPath;
+	mkdirSync(profileDir, { recursive: true });
+	const suffix = randomUUID();
+	const temporary = destination + ".tmp-" + suffix;
+	const backup = destination + ".backup-" + suffix;
+	const fd = openSync(temporary, "wx", previous?.mode ?? 384);
 	try {
-		renameSync(tmpPath, patchPath);
-	} catch (error) {
-		if (existsSync(patchPath)) rmSync(patchPath, { force: true });
-		renameSync(tmpPath, patchPath);
-		if (!existsSync(patchPath)) throw error;
+		try {
+			writeFileSync(fd, updated, "utf8");
+		} finally {
+			closeSync(fd);
+		}
+		const ensureUnchanged = () => {
+			if (profilePatchDestination(patchPath) !== destination) throw new Error("Bridge profile changed during save");
+			const current = readProfilePatch(destination);
+			if (previous ? !current?.bytes.equals(previous.bytes) : current) throw new Error("Bridge profile changed during save");
+		};
+		ensureUnchanged();
+		try {
+			renameSync(temporary, destination);
+		} catch (error) {
+			const code = error.code ?? "";
+			if (!previous || process.platform !== "win32" || ![
+				"EEXIST",
+				"EPERM",
+				"EACCES",
+				"EBUSY"
+			].includes(code)) throw error;
+			ensureUnchanged();
+			renameSync(destination, backup);
+			try {
+				renameSync(temporary, destination);
+			} catch (replacementError) {
+				try {
+					renameSync(backup, destination);
+				} catch (recoveryError) {
+					throw new AggregateError([replacementError, recoveryError], "Previous bridge profile retained at " + backup);
+				}
+				throw replacementError;
+			}
+			rmSync(backup);
+		}
+		return patchPath;
+	} finally {
+		rmSync(temporary, { force: true });
 	}
-	return patchPath;
 }
 function resolveActiveProfileDirectory(home = resolveSettingsHome()) {
 	const desktopProfile = join(home, "profiles", "desktop");
@@ -1438,10 +1519,20 @@ function apply(ctx) {
 			if (method === "POST" && url.pathname === `/api/dsh-win-control/settings`) {
 				const saved = await writeSettingsAtomic(await readJsonBody(request), home);
 				cachedSettings = saved.settings;
-				const installed = listManagedVersions(managedToolchainRoot(home));
-				const profileDir = resolveActiveProfileDirectory(home);
-				if (installed.length > 0 && profileDir) writeBridgeOverrideFile(profileDir, installed[0].executable, cachedSettings, installed[0].version);
 				gate.reapply();
+				const [installed] = listManagedVersions(managedToolchainRoot(home));
+				if (installed) try {
+					const profileDir = resolveActiveProfileDirectory(home);
+					if (!profileDir) throw new Error("No active bridge profile");
+					writeBridgeOverrideFile(profileDir, installed.executable, cachedSettings, installed.version);
+				} catch (error) {
+					sendJson(response, 500, {
+						error: BRIDGE_SYNC_PENDING,
+						reason: error instanceof BridgeProfileLinkError ? "profile-link-unavailable" : void 0,
+						...saved
+					});
+					return;
+				}
 				sendJson(response, 200, saved);
 				return;
 			}

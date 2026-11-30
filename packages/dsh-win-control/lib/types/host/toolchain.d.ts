@@ -43,6 +43,9 @@ export declare function listProcesses(options?: {
 export declare function buildBridgeOverrideBlock(executable: string, settings: WinControlSettings, version?: string): string;
 /** Idempotently insert or replace the machine-managed bridge override block in a profile patch YAML. */
 export declare function upsertBridgeOverride(existingYaml: string, block: string, eol?: string): string;
+export declare class BridgeProfileLinkError extends Error {
+    constructor();
+}
 export declare function writeBridgeOverrideFile(profileDir: string, executable: string, settings: WinControlSettings, version?: string): string;
 export declare function resolveActiveProfileDirectory(home?: string): string | null;
 export interface ToolchainInstallerOptions {

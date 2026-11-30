@@ -9,6 +9,7 @@ import type {
   WebServerLike,
 } from './core/host-types.ts'
 import {
+  BRIDGE_SYNC_PENDING,
   PINNED_WINDOWS_MCP_VERSION,
   ROUTE_PREFIX,
   defaultSettings,
@@ -23,6 +24,7 @@ import {
 import { probeDesktop } from './host/desktop-probe.ts'
 import { probeMirrors, type MirrorProbeResult } from './host/mirrors.ts'
 import {
+  BridgeProfileLinkError,
   createToolchainInstaller,
   listManagedVersions,
   managedToolchainRoot,
@@ -173,12 +175,19 @@ export function apply(ctx: Context): void {
         const body = await readJsonBody(request)
         const saved = await writeSettingsAtomic(body, home)
         cachedSettings = saved.settings
-        const installed = listManagedVersions(managedToolchainRoot(home))
-        const profileDir = resolveActiveProfileDirectory(home)
-        if (installed.length > 0 && profileDir) {
-          writeBridgeOverrideFile(profileDir, installed[0].executable, cachedSettings, installed[0].version)
-        }
         gate.reapply()
+        const [installed] = listManagedVersions(managedToolchainRoot(home))
+        if (installed) {
+          try {
+            const profileDir = resolveActiveProfileDirectory(home)
+            if (!profileDir) throw new Error('No active bridge profile')
+            writeBridgeOverrideFile(profileDir, installed.executable, cachedSettings, installed.version)
+          } catch (error) {
+            const reason = error instanceof BridgeProfileLinkError ? 'profile-link-unavailable' : undefined
+            sendJson(response, 500, { error: BRIDGE_SYNC_PENDING, reason, ...saved })
+            return
+          }
+        }
         sendJson(response, 200, saved)
         return
       }

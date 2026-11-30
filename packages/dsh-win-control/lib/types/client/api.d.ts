@@ -1,4 +1,4 @@
-import type { WinControlSettings } from '../core/settings.ts';
+import { type WinControlSettings } from '../core/settings.ts';
 export interface MirrorStatus {
     id: string;
     label: string;
@@ -38,15 +38,21 @@ export interface WinControlStateResponse {
     installer: InstallerState;
     mirrors: MirrorStatus[];
 }
+type SavedSettings = {
+    settings: WinControlSettings;
+    problems: string[];
+};
+export declare class BridgeSyncPendingError extends Error {
+    readonly saved: SavedSettings;
+    readonly linkedProfile: boolean;
+    constructor(saved: SavedSettings, linkedProfile: boolean);
+}
 export declare function fetchWinControlState(sessionId?: string | null): Promise<WinControlStateResponse>;
 export declare function setSessionWinControlGrant(sessionId: string, enabled: boolean): Promise<{
     sessionId: string;
     enabled: boolean;
 }>;
-export declare function saveWinControlSettings(settings: WinControlSettings): Promise<{
-    settings: WinControlSettings;
-    problems: string[];
-}>;
+export declare function saveWinControlSettings(settings: WinControlSettings): Promise<SavedSettings>;
 export declare function probeWinControlMirrors(): Promise<{
     mirrors: MirrorStatus[];
 }>;
@@ -60,4 +66,5 @@ export declare function runWinControlDoctor(): Promise<{
     report: string;
     bridgedCount: number;
 }>;
+export {};
 //# sourceMappingURL=api.d.ts.map

@@ -1,4 +1,4 @@
-import type { WinControlSettings } from '../core/settings.ts'
+import { BRIDGE_SYNC_PENDING, type WinControlSettings } from '../core/settings.ts'
 
 export interface MirrorStatus {
   id: string
@@ -37,6 +37,12 @@ export interface WinControlStateResponse {
   mirrors: MirrorStatus[]
 }
 
+type SavedSettings = { settings: WinControlSettings; problems: string[] }
+
+export class BridgeSyncPendingError extends Error {
+  constructor(readonly saved: SavedSettings, readonly linkedProfile: boolean) { super(BRIDGE_SYNC_PENDING) }
+}
+
 const HEADERS = {
   'content-type': 'application/json',
   'x-dsh-win-control': '1',
@@ -52,6 +58,12 @@ async function callApi<T>(path: string, init?: RequestInit): Promise<T> {
     },
   })
   if (!response.ok) {
+    if (path === '/settings' && response.status === 500) {
+      const receipt = await response.json().catch(() => null)
+      if (receipt?.error === BRIDGE_SYNC_PENDING && receipt.settings?.bridge && receipt.settings?.plugin && Array.isArray(receipt.problems)) {
+        throw new BridgeSyncPendingError({ settings: receipt.settings, problems: receipt.problems }, receipt.reason === 'profile-link-unavailable')
+      }
+    }
     throw new Error(`win-control request failed (${response.status})`)
   }
   return response.json() as Promise<T>
@@ -69,7 +81,7 @@ export function setSessionWinControlGrant(sessionId: string, enabled: boolean): 
   })
 }
 
-export function saveWinControlSettings(settings: WinControlSettings): Promise<{ settings: WinControlSettings; problems: string[] }> {
+export function saveWinControlSettings(settings: WinControlSettings): Promise<SavedSettings> {
   return callApi('/settings', {
     method: 'POST',
     body: JSON.stringify(settings),

@@ -12,6 +12,7 @@ import {
   type WinControlSettings,
 } from '../core/settings.ts'
 import {
+  BridgeSyncPendingError,
   cancelWinControlInstall,
   fetchWinControlState,
   probeWinControlMirrors,
@@ -79,6 +80,7 @@ function scaleLabel(scale: ScreenshotScale, t: (key: WinControlLocaleKey) => str
 
 export function WinControlCard({ t }: WinControlCardProps) {
   const [state, setState] = useState<WinControlStateResponse | null>(null)
+  const [bridgeSyncPending, setBridgeSyncPending] = useState(false)
   const [draft, setDraft] = useState<WinControlSettings>(defaultSettings)
   const [mirrors, setMirrors] = useState<MirrorStatus[]>([])
   const [doctorReport, setDoctorReport] = useState<string | null>(null)
@@ -161,13 +163,23 @@ export function WinControlCard({ t }: WinControlCardProps) {
   async function handleSave() {
     setBusyAction('save')
     setFeedback(null)
+    const acceptSaved = (saved: WinControlSettings) => {
+      setDraft(current => current === draft ? saved : current)
+      setState(prev => (prev ? { ...prev, settings: saved } : prev))
+    }
     try {
       const res = await saveWinControlSettings(draft)
-      setDraft(res.settings)
-      setState(prev => (prev ? { ...prev, settings: res.settings } : prev))
+      acceptSaved(res.settings)
+      setBridgeSyncPending(false)
       setFeedback({ kind: 'ok', text: t('savedNotice') })
-    } catch {
-      setFeedback({ kind: 'err', text: t('saveError') })
+    } catch (error) {
+      if (error instanceof BridgeSyncPendingError) {
+        acceptSaved(error.saved.settings)
+        setBridgeSyncPending(true)
+        setFeedback({ kind: 'err', text: t(error.linkedProfile ? 'bridgeSyncLink' : 'bridgeSyncPending') })
+      } else {
+        setFeedback({ kind: 'err', text: t('saveError') })
+      }
     } finally {
       setBusyAction(null)
     }
@@ -463,7 +475,7 @@ export function WinControlCard({ t }: WinControlCardProps) {
       </details>
 
       <footer className={css.footer}>
-        <div className={css.feedbackArea}>
+        <div className={css.feedbackArea} aria-live="polite">
           {feedback ? (
             <span className={feedback.kind === 'ok' ? css.notice : css.error}>{feedback.text}</span>
           ) : isDirty ? (
@@ -471,7 +483,7 @@ export function WinControlCard({ t }: WinControlCardProps) {
           ) : null}
         </div>
         <button type="button" className={css.primaryBtn} disabled={busyAction !== null} onClick={() => void handleSave()}>
-          {busyAction === 'save' ? t('saving') : t('saveSettings')}
+          {busyAction === 'save' ? t('saving') : t(bridgeSyncPending && !isDirty ? 'retryBridgeSync' : 'saveSettings')}
         </button>
       </footer>
     </section>

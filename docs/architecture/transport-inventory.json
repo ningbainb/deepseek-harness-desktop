@@ -86,7 +86,7 @@
       "endpoint": "/api/dsh-win-control/{state,settings,grant,mirrors/probe,install,install/cancel,doctor}",
       "method": "GET and POST",
       "requestSchema": "Settings, session grant, mirror probe or toolchain operation",
-      "responseSchema": "Tool catalog, session grant, diagnostics or installer snapshot",
+      "responseSchema": "Tool catalog, session grant, diagnostics or installer snapshot. Settings POST returns normalized settings and problems. After a committed save, a bridge-profile-sync-pending failure includes that same receipt and can be retried.",
       "kind": "JSON",
       "authPrincipal": "Desktop plugin header, no cross-site marker, loopback socket and owner peer when supplied, matching desktop user scope when available (x-dsh-win-control)",
       "workspaceScope": "Host toolchain and explicit session grants",

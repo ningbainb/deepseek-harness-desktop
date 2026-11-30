@@ -1,8 +1,8 @@
 import { getHostService } from "./core/get-host-service.js";
-import { PINNED_WINDOWS_MCP_VERSION, ROUTE_PREFIX, defaultSettings, } from "./core/settings.js";
+import { BRIDGE_SYNC_PENDING, PINNED_WINDOWS_MCP_VERSION, ROUTE_PREFIX, defaultSettings, } from "./core/settings.js";
 import { readSettings, resolveDshHome, writeSettingsAtomic, } from "./host/settings-store.js";
 import { probeMirrors } from "./host/mirrors.js";
-import { createToolchainInstaller, listManagedVersions, managedToolchainRoot, resolveActiveProfileDirectory, writeBridgeOverrideFile, } from "./host/toolchain.js";
+import { BridgeProfileLinkError, createToolchainInstaller, listManagedVersions, managedToolchainRoot, resolveActiveProfileDirectory, writeBridgeOverrideFile, } from "./host/toolchain.js";
 import { WinControlGate, collectBridgedCatalog } from "./host/tool-gate.js";
 export { BRIDGE_ROW_ID, EXCLUDABLE_TOOLS, MIRROR_IDS, PACKAGE_ID, PINNED_WINDOWS_MCP_VERSION, ROUTE_PREFIX, SCREENSHOT_BACKENDS, SCREENSHOT_SCALES, defaultSettings, normalizeSettings, } from "./core/settings.js";
 export { readSettings, resolveDshHome, writeSettingsAtomic, } from "./host/settings-store.js";
@@ -105,12 +105,21 @@ export function apply(ctx) {
                 const body = await readJsonBody(request);
                 const saved = await writeSettingsAtomic(body, home);
                 cachedSettings = saved.settings;
-                const installed = listManagedVersions(managedToolchainRoot(home));
-                const profileDir = resolveActiveProfileDirectory(home);
-                if (installed.length > 0 && profileDir) {
-                    writeBridgeOverrideFile(profileDir, installed[0].executable, cachedSettings, installed[0].version);
-                }
                 gate.reapply();
+                const [installed] = listManagedVersions(managedToolchainRoot(home));
+                if (installed) {
+                    try {
+                        const profileDir = resolveActiveProfileDirectory(home);
+                        if (!profileDir)
+                            throw new Error('No active bridge profile');
+                        writeBridgeOverrideFile(profileDir, installed.executable, cachedSettings, installed.version);
+                    }
+                    catch (error) {
+                        const reason = error instanceof BridgeProfileLinkError ? 'profile-link-unavailable' : undefined;
+                        sendJson(response, 500, { error: BRIDGE_SYNC_PENDING, reason, ...saved });
+                        return;
+                    }
+                }
                 sendJson(response, 200, saved);
                 return;
             }

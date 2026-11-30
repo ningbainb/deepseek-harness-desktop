@@ -1,3 +1,13 @@
+import { BRIDGE_SYNC_PENDING } from "../core/settings.js";
+export class BridgeSyncPendingError extends Error {
+    saved;
+    linkedProfile;
+    constructor(saved, linkedProfile) {
+        super(BRIDGE_SYNC_PENDING);
+        this.saved = saved;
+        this.linkedProfile = linkedProfile;
+    }
+}
 const HEADERS = {
     'content-type': 'application/json',
     'x-dsh-win-control': '1',
@@ -12,6 +22,12 @@ async function callApi(path, init) {
         },
     });
     if (!response.ok) {
+        if (path === '/settings' && response.status === 500) {
+            const receipt = await response.json().catch(() => null);
+            if (receipt?.error === BRIDGE_SYNC_PENDING && receipt.settings?.bridge && receipt.settings?.plugin && Array.isArray(receipt.problems)) {
+                throw new BridgeSyncPendingError({ settings: receipt.settings, problems: receipt.problems }, receipt.reason === 'profile-link-unavailable');
+            }
+        }
         throw new Error(`win-control request failed (${response.status})`);
     }
     return response.json();

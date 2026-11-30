@@ -25,6 +25,9 @@ export declare const zh: {
     cancelInstall: string;
     runDoctor: string;
     saveSettings: string;
+    retryBridgeSync: string;
+    bridgeSyncLink: string;
+    bridgeSyncPending: string;
     saving: string;
     savedNotice: string;
     saveError: string;
