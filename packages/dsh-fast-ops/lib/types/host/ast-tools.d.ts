@@ -60,11 +60,13 @@ export declare function rewriteAst(root: string, params: RewriteParams, options?
     error: string;
     dryRun?: undefined;
     written?: undefined;
+    skippedUnsupportedFiles?: undefined;
     rollbackFailed?: undefined;
 } | {
     ok: boolean;
     dryRun: boolean;
     written: string[];
+    skippedUnsupportedFiles: number;
     path?: undefined;
     error?: undefined;
     rollbackFailed?: undefined;
@@ -75,6 +77,7 @@ export declare function rewriteAst(root: string, params: RewriteParams, options?
     rollbackFailed: string[];
     dryRun?: undefined;
     written?: undefined;
+    skippedUnsupportedFiles?: undefined;
 } | {
     ok: boolean;
     error: string;
@@ -82,22 +85,37 @@ export declare function rewriteAst(root: string, params: RewriteParams, options?
     path?: undefined;
     dryRun?: undefined;
     written?: undefined;
+    skippedUnsupportedFiles?: undefined;
 } | {
     ok: boolean;
     error: string;
     path?: undefined;
     currentRevision?: undefined;
+    skippedUnsupportedFiles?: undefined;
     dryRun?: undefined;
     affectedFiles?: undefined;
     files?: undefined;
+    expectedRevisions?: undefined;
 } | {
     ok: boolean;
     path: string;
     error: string;
     currentRevision: string;
+    skippedUnsupportedFiles?: undefined;
     dryRun?: undefined;
     affectedFiles?: undefined;
     files?: undefined;
+    expectedRevisions?: undefined;
+} | {
+    ok: boolean;
+    error: string;
+    skippedUnsupportedFiles: number;
+    path?: undefined;
+    currentRevision?: undefined;
+    dryRun?: undefined;
+    affectedFiles?: undefined;
+    files?: undefined;
+    expectedRevisions?: undefined;
 } | {
     ok: boolean;
     dryRun: boolean;
@@ -109,6 +127,10 @@ export declare function rewriteAst(root: string, params: RewriteParams, options?
         diff: string;
         truncated: boolean;
     }[];
+    expectedRevisions: {
+        [k: string]: string;
+    };
+    skippedUnsupportedFiles: number;
     error?: undefined;
     path?: undefined;
     currentRevision?: undefined;

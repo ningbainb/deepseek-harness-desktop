@@ -4,6 +4,7 @@ export interface ReadRangeRequest {
     path: string;
     offset?: number;
     limit?: number;
+    preserveLineEndings?: boolean;
 }
 export interface ReadBatchItemResult {
     path: string;
@@ -11,6 +12,7 @@ export interface ReadBatchItemResult {
     totalLines?: number;
     startLine?: number;
     endLine?: number;
+    nextOffset?: number | null;
     truncated?: boolean;
     content?: string;
     error?: string;
@@ -59,114 +61,300 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     ok: boolean;
     error: string;
     items: never[];
-    mode?: undefined;
-    totalMatches?: undefined;
-    filesMatched?: undefined;
-    nextOffset?: undefined;
-    spilled?: undefined;
 } | {
+    ok: boolean;
+    error: "not-found" | "read-failed" | "unsupported-file-type" | undefined;
+    items: never[];
+} | {
+    items: {
+        path: string;
+    }[];
+    nextOffset: number | null;
+    spilled: boolean;
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
     ok: boolean;
     mode: "glob";
     totalMatches: number;
     filesMatched: number;
+    error?: undefined;
+} | {
     items: {
         path: string;
     }[];
     nextOffset: number | null;
     spilled: boolean;
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: boolean;
+    mode: "glob";
+    totalMatches: number;
+    filesMatched: number;
     error?: undefined;
 } | {
     spilled: boolean;
     contextRef?: undefined;
     context?: undefined;
-    ok: boolean;
-    mode: "grep";
-    totalMatches: number;
-    filesMatched: number;
     items: {
         path: string;
         line: number;
         text: string;
     }[];
-    nextOffset: null;
+    nextOffset: number | null;
+    refOffset: number;
     ref: StorageReference;
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
     error?: undefined;
 } | {
     spilled: boolean;
     contextRef: StorageReference;
     context?: undefined;
-    ok: boolean;
-    mode: "grep";
-    totalMatches: number;
-    filesMatched: number;
-    items: {
-        path: string;
-        line: number;
-        text: string;
-    }[];
-    nextOffset: null;
-    ref: StorageReference;
-    error?: undefined;
-} | {
-    spilled: boolean;
-    context: SearchContext[];
-    contextRef?: undefined;
-    ok: boolean;
-    mode: "grep";
-    totalMatches: number;
-    filesMatched: number;
-    items: {
-        path: string;
-        line: number;
-        text: string;
-    }[];
-    nextOffset: null;
-    ref: StorageReference;
-    error?: undefined;
-} | {
-    spilled: boolean;
-    contextRef?: undefined;
-    context?: undefined;
-    ok: boolean;
-    mode: "grep";
-    totalMatches: number;
-    filesMatched: number;
     items: {
         path: string;
         line: number;
         text: string;
     }[];
     nextOffset: number | null;
+    refOffset: number;
+    ref: StorageReference;
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
+    error?: undefined;
+} | {
+    spilled: boolean;
+    context: SearchContext[];
+    contextRef?: undefined;
+    items: {
+        path: string;
+        line: number;
+        text: string;
+    }[];
+    nextOffset: number | null;
+    refOffset: number;
+    ref: StorageReference;
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
+    error?: undefined;
+} | {
+    spilled: boolean;
+    contextRef?: undefined;
+    context?: undefined;
+    items: {
+        path: string;
+        line: number;
+        text: string;
+    }[];
+    nextOffset: number | null;
+    refOffset: number;
+    ref: StorageReference;
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
     error?: undefined;
 } | {
     spilled: boolean;
     contextRef: StorageReference;
     context?: undefined;
-    ok: boolean;
-    mode: "grep";
-    totalMatches: number;
-    filesMatched: number;
     items: {
         path: string;
         line: number;
         text: string;
     }[];
     nextOffset: number | null;
+    refOffset: number;
+    ref: StorageReference;
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
     error?: undefined;
 } | {
     spilled: boolean;
     context: SearchContext[];
     contextRef?: undefined;
-    ok: boolean;
-    mode: "grep";
-    totalMatches: number;
-    filesMatched: number;
     items: {
         path: string;
         line: number;
         text: string;
     }[];
     nextOffset: number | null;
+    refOffset: number;
+    ref: StorageReference;
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
+    error?: undefined;
+} | {
+    spilled: boolean;
+    contextRef?: undefined;
+    context?: undefined;
+    items: {
+        path: string;
+        line: number;
+        text: string;
+    }[];
+    nextOffset: number | null;
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
+    error?: undefined;
+} | {
+    spilled: boolean;
+    contextRef: StorageReference;
+    context?: undefined;
+    items: {
+        path: string;
+        line: number;
+        text: string;
+    }[];
+    nextOffset: number | null;
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
+    error?: undefined;
+} | {
+    spilled: boolean;
+    context: SearchContext[];
+    contextRef?: undefined;
+    items: {
+        path: string;
+        line: number;
+        text: string;
+    }[];
+    nextOffset: number | null;
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
+    error?: undefined;
+} | {
+    spilled: boolean;
+    contextRef?: undefined;
+    context?: undefined;
+    items: {
+        path: string;
+        line: number;
+        text: string;
+    }[];
+    nextOffset: number | null;
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
+    error?: undefined;
+} | {
+    spilled: boolean;
+    contextRef: StorageReference;
+    context?: undefined;
+    items: {
+        path: string;
+        line: number;
+        text: string;
+    }[];
+    nextOffset: number | null;
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
+    error?: undefined;
+} | {
+    spilled: boolean;
+    context: SearchContext[];
+    contextRef?: undefined;
+    items: {
+        path: string;
+        line: number;
+        text: string;
+    }[];
+    nextOffset: number | null;
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: boolean;
+    mode: "grep";
+    totalMatches: number;
+    filesMatched: number;
     error?: undefined;
 }>;
 /** Replace in one rename so readers see the previous file until publication. */
@@ -305,11 +493,11 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
 }, checkWrite?: WorkspaceWriteCheck): Promise<{
     ok: boolean;
     error: string;
-    dryRun?: undefined;
-    filesChanged?: undefined;
-    totalReplacements?: undefined;
-    files?: undefined;
 } | {
+    ok: boolean;
+    error: "not-found" | "read-failed" | "unsupported-file-type" | undefined;
+} | {
+    complete: boolean;
     path: string;
     dryRun: boolean;
     filesChanged: number;
@@ -318,11 +506,15 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
         path: string;
         replacements: number;
     }[];
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
     ok: false;
     error: string;
     currentRevision?: string;
 } | {
-    ok: boolean;
+    complete: boolean;
+    path: string;
     dryRun: boolean;
     filesChanged: number;
     totalReplacements: number;
@@ -330,6 +522,45 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
         path: string;
         replacements: number;
     }[];
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: false;
+    error: string;
+    currentRevision?: string;
+} | {
+    filesChanged: number;
+    totalReplacements: number;
+    files: {
+        path: string;
+        replacements: number;
+    }[];
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: boolean;
+    dryRun: boolean;
+    error?: undefined;
+} | {
+    filesChanged: number;
+    totalReplacements: number;
+    files: {
+        path: string;
+        replacements: number;
+    }[];
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: boolean;
+    dryRun: boolean;
     error?: undefined;
 }>;
 /** RFC-4180 CSV/TSV parser handling quoted commas and embedded newlines. */

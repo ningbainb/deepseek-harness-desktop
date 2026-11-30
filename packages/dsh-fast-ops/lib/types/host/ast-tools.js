@@ -51,8 +51,7 @@ export async function searchAst(root, params, signal) {
                 };
             }
             else {
-                lines = file.text.split(/\r?\n/u);
-                page = literalMatchPage(lines, params.pattern, fileOffset, remaining);
+                page = literalMatchPage(file.text, params.pattern, fileOffset, remaining);
             }
         }
         catch {
@@ -89,19 +88,28 @@ export async function searchAst(root, params, signal) {
         bounded, skippedUnsupportedFiles: native ? selected.paths.length - nativePaths.length : 0,
     };
 }
-function literalMatchPage(lines, query, offset, limit) {
+function literalMatchPage(source, query, offset, limit) {
     const matches = [];
-    let total = 0;
-    for (const [line, text] of lines.entries()) {
-        let column = text.indexOf(query);
-        while (column >= 0) {
-            const endColumn = column + query.length;
-            if (total >= offset && matches.length < limit) {
-                matches.push({ start: { line, column }, end: { line, column: endColumn }, text: () => query });
-            }
-            total++;
-            column = text.indexOf(query, endColumn);
+    let line = 0;
+    let lineStart = 0;
+    let nextNewline = source.indexOf('\n');
+    function position(index) {
+        while (nextNewline >= 0 && nextNewline < index) {
+            line++;
+            lineStart = nextNewline + 1;
+            nextNewline = source.indexOf('\n', lineStart);
         }
+        return { line, column: index - lineStart };
+    }
+    let total = 0;
+    let index = source.indexOf(query);
+    while (index >= 0) {
+        const end = index + query.length;
+        if (total >= offset && matches.length < limit) {
+            matches.push({ start: position(index), end: position(end), text: () => query });
+        }
+        total++;
+        index = source.indexOf(query, end);
     }
     return { total, matches };
 }
@@ -143,11 +151,14 @@ export async function rewriteAst(root, params, options = {}) {
     const candidates = [];
     const variables = new Set(Array.from(params.pattern.matchAll(METAVARIABLE), match => match[0]));
     let changes = 0;
+    let skippedUnsupportedFiles = 0;
     for (const path of selected.paths) {
         options.signal?.throwIfAborted();
         const language = languageFor(path);
-        if (!language || !api.supports(language))
+        if (!language || !api.supports(language)) {
+            skippedUnsupportedFiles++;
             continue;
+        }
         const file = await readWorkspaceCodeFile(root, path);
         if (!file)
             return { ok: false, path, error: 'unreadable-source' };
@@ -182,6 +193,9 @@ export async function rewriteAst(root, params, options = {}) {
                     ? error.message : 'invalid-rewrite-pattern' };
         }
     }
+    if (skippedUnsupportedFiles > 0 && skippedUnsupportedFiles === selected.paths.length) {
+        return { ok: false, error: 'unsupported-language', skippedUnsupportedFiles };
+    }
     if (params.dryRun !== false) {
         let available = 60_000;
         const files = candidates.map(file => {
@@ -190,7 +204,8 @@ export async function rewriteAst(root, params, options = {}) {
             available -= diff.length;
             return { path: file.path, revision: file.revision, matches: file.matches, diff, truncated: diff.length < unified.length };
         });
-        return { ok: true, dryRun: true, affectedFiles: candidates.length, files };
+        const expectedRevisions = Object.fromEntries(files.map(file => [file.path, file.revision]));
+        return { ok: true, dryRun: true, affectedFiles: files.length, files, expectedRevisions, skippedUnsupportedFiles };
     }
     const expected = params.expectedRevisions ?? {};
     for (const file of candidates) {
@@ -202,7 +217,7 @@ export async function rewriteAst(root, params, options = {}) {
         return { ok: false, error: 'preview-file-set-changed' };
     }
     if (!candidates.length)
-        return { ok: true, dryRun: false, written: [] };
+        return { ok: true, dryRun: false, written: [], skippedUnsupportedFiles };
     return withWorkspaceWrite([root, ...candidates.map(file => file.absolutePath)], async () => {
         const paths = candidates.map(file => file.path);
         const temps = new Map();
@@ -241,7 +256,7 @@ export async function rewriteAst(root, params, options = {}) {
                 await rename(temps.get(file), file.absolutePath);
                 written.push(file);
             }
-            return { ok: true, dryRun: false, written: paths };
+            return { ok: true, dryRun: false, written: paths, skippedUnsupportedFiles };
         }
         catch {
             const rollbackFailed = [];

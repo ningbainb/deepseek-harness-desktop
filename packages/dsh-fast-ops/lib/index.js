@@ -7,6 +7,7 @@ import { execFile } from "node:child_process";
 import { constants, existsSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import ignore from "ignore";
+import { isUtf8 } from "node:buffer";
 import { promisify, stripVTControlCharacters } from "node:util";
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
@@ -526,6 +527,7 @@ function loadSyntaxApi() {
 const DECLARATIONS = /* @__PURE__ */ new Map([
 	["abstract_class_declaration", "class"],
 	["class_declaration", "class"],
+	["class_definition", "class"],
 	["interface_declaration", "interface"],
 	["type_alias_declaration", "type"],
 	["function_declaration", "function"],
@@ -562,7 +564,7 @@ function compactSignature(text) {
 }
 function getNativeSymbols(root, source, max) {
 	const symbols = [];
-	function visit(node, level) {
+	function visit(node, level, parentKind) {
 		if (symbols.length >= max || level > 12) return;
 		const kind = DECLARATIONS.get(node.kind());
 		if (!kind) {
@@ -583,7 +585,7 @@ function getNativeSymbols(root, source, max) {
 				"type_declaration",
 				"const_declaration",
 				"impl_item"
-			].includes(node.kind())) for (const child of node.children()) visit(child, level);
+			].includes(node.kind())) for (const child of node.children()) visit(child, level, parentKind);
 			return;
 		}
 		const tag = kind === "element" ? node.kind() === "self_closing_tag" ? node : node.children().find((child) => ["start_tag", "self_closing_tag"].includes(child.kind())) : void 0;
@@ -621,7 +623,7 @@ function getNativeSymbols(root, source, max) {
 		const visibility = /^\s*(private|protected|public)\s/u.exec(header)?.[1];
 		symbols.push({
 			name: name.text().slice(0, 120),
-			kind,
+			kind: node.kind() === "function_definition" && parentKind === "class" ? "method" : kind,
 			signature: compactSignature(exported ? `export ${header}` : header),
 			visibility: exported ? "exported" : name.text().startsWith("#") || visibility === "private" ? "private" : visibility === "protected" ? "protected" : visibility === "public" || level > 0 ? "public" : "local",
 			startLine: range.start.line + 1,
@@ -634,7 +636,7 @@ function getNativeSymbols(root, source, max) {
 			"namespace",
 			"struct",
 			"record"
-		].includes(kind)) for (const child of body.children()) visit(child, level + 1);
+		].includes(kind)) for (const child of body.children()) visit(child, level + 1, kind);
 		if (kind === "element" && tag?.kind() === "start_tag") for (const child of node.children()) visit(child, level + 1);
 		if (kind === "key" && value?.kind() === "object") for (const child of value.children()) visit(child, level + 1);
 	}
@@ -781,13 +783,17 @@ async function readFilesBatch(rootDir, files, options = {}) {
 		try {
 			let snapshot = snapshots.get(resolved.absolutePath);
 			if (!snapshot) {
-				snapshot = readFile(resolved.absolutePath).then((bytes) => isLikelyBinary(bytes) ? void 0 : indexReadSnapshot(bytes));
+				snapshot = readFile(resolved.absolutePath).then((bytes) => {
+					if (isLikelyBinary(bytes)) return "binary-file";
+					if (!isUtf8(bytes)) return "invalid-utf8";
+					return indexReadSnapshot(bytes);
+				});
 				snapshots.set(resolved.absolutePath, snapshot);
 			}
 			const file = await snapshot;
-			if (!file) return {
+			if (typeof file === "string") return {
 				path: resolved.relativePath,
-				error: "binary-file"
+				error: file
 			};
 			const offset = Math.max(1, Math.floor(item.offset ?? 1));
 			const limit = Math.max(1, Math.min(2e3, Math.floor(item.limit ?? 200)));
@@ -798,15 +804,16 @@ async function readFilesBatch(rootDir, files, options = {}) {
 				endByte--;
 				if (file.bytes[endByte - 1] === 13) endByte--;
 			}
-			const content = file.bytes.toString("utf8", lineByteOffset(file, startIdx), endByte).replaceAll("\r\n", "\n");
+			const text = file.bytes.toString("utf8", lineByteOffset(file, startIdx), endByte);
 			return {
 				path: resolved.relativePath,
 				revision: file.revision,
 				totalLines: file.totalLines,
 				startLine: startIdx + 1,
 				endLine: endIdx,
+				nextOffset: endIdx < file.totalLines ? endIdx + 1 : null,
 				truncated: endIdx < file.totalLines,
-				content
+				content: item.preserveLineEndings ? text : text.replaceAll("\r\n", "\n")
 			};
 		} catch (error) {
 			return {
@@ -892,26 +899,113 @@ function compileGlobMatcher(patterns) {
 		return positives.length === 0 || positives.some((re) => re.test(relPath));
 	};
 }
-async function walkFiles(rootDir, baseRel, includeHidden, maxScanFiles, out) {
-	if (out.length >= maxScanFiles) return;
-	const absDir = baseRel === "." ? rootDir : join(rootDir, baseRel);
-	let entries;
+var ScanCoverage = class {
+	reasons = /* @__PURE__ */ new Set();
+	skippedPaths = [];
+	skippedCount = 0;
+	skip(path, reason) {
+		this.reasons.add(reason);
+		this.skippedCount++;
+		if (this.skippedPaths.length < 16) this.skippedPaths.push({
+			path,
+			reason
+		});
+	}
+	summary() {
+		return this.reasons.size === 0 ? { complete: true } : {
+			complete: false,
+			truncationReasons: [...this.reasons],
+			skippedCount: this.skippedCount,
+			skippedPaths: this.skippedPaths
+		};
+	}
+};
+async function discoverFiles(rootDir, base, includeHidden, maxFiles) {
+	const files = [];
+	const coverage = new ScanCoverage();
+	async function walk(directory) {
+		let entries;
+		try {
+			entries = await readdir(join(rootDir, directory), { withFileTypes: true });
+		} catch {
+			coverage.skip(directory, "read-failed");
+			return;
+		}
+		entries.sort((a, b) => a.name.localeCompare(b.name));
+		for (const entry of entries) {
+			if (coverage.reasons.has("file-limit")) return;
+			if (entry.isSymbolicLink() || !includeHidden && entry.name.startsWith(".")) continue;
+			const path = directory === "." ? entry.name : directory + "/" + entry.name;
+			if (entry.isDirectory() && !DEFAULT_IGNORED_DIRS.has(entry.name)) await walk(path);
+			if (entry.isFile()) {
+				if (files.length === maxFiles) {
+					coverage.reasons.add("file-limit");
+					return;
+				}
+				files.push(path);
+			}
+		}
+	}
 	try {
-		entries = await readdir(absDir, { withFileTypes: true });
+		const info = await stat(join(rootDir, base));
+		if (info.isDirectory()) await walk(base);
+		else if (info.isFile()) files.push(base);
+		else return { error: "unsupported-file-type" };
+	} catch (error) {
+		return { error: error.code === "ENOENT" ? "not-found" : "read-failed" };
+	}
+	return {
+		files,
+		coverage
+	};
+}
+const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
+async function readScanFile(absolute, path, coverage) {
+	try {
+		const handle = await open(absolute, "r");
+		try {
+			const { size } = await handle.stat();
+			if (size > MAX_SCAN_FILE_BYTES) {
+				coverage.skip(path, "file-size-limit");
+				return;
+			}
+			const bytes = Buffer.allocUnsafe(size + 1);
+			let used = 0;
+			while (used < bytes.length) {
+				const { bytesRead } = await handle.read(bytes, used, bytes.length - used, null);
+				if (bytesRead === 0) break;
+				used += bytesRead;
+				if (used >= size) break;
+			}
+			if (used !== size) {
+				coverage.skip(path, "file-changed");
+				return;
+			}
+			const snapshot = bytes.subarray(0, used);
+			if (isLikelyBinary(snapshot)) return;
+			if (!isUtf8(snapshot)) {
+				coverage.skip(path, "invalid-utf8");
+				return;
+			}
+			return snapshot;
+		} finally {
+			await handle.close();
+		}
 	} catch {
+		coverage.skip(path, "read-failed");
 		return;
 	}
-	entries.sort((a, b) => a.name.localeCompare(b.name));
-	for (const entry of entries) {
-		if (out.length >= maxScanFiles) break;
-		if (!includeHidden && entry.name.startsWith(".")) continue;
-		if (entry.isSymbolicLink()) continue;
-		const rel = baseRel === "." ? entry.name : `${baseRel}/${entry.name}`;
-		if (entry.isDirectory()) {
-			if (DEFAULT_IGNORED_DIRS.has(entry.name)) continue;
-			await walkFiles(rootDir, rel, includeHidden, maxScanFiles, out);
-		} else if (entry.isFile()) out.push(rel);
+}
+function previewWithinBudget(rows, maxRows, maxBytes) {
+	let bytes = 2;
+	const budget = Math.max(512, maxBytes);
+	const preview = [];
+	for (const row of rows.slice(0, maxRows)) {
+		bytes += Buffer.byteLength(JSON.stringify(row)) + (preview.length > 0 ? 1 : 0);
+		if (bytes > budget) break;
+		preview.push(row);
 	}
+	return preview;
 }
 const MAX_CONTEXT_LINES_AROUND_MATCH = 5;
 const MAX_CONTEXT_BLOCK_LINES = 16;
@@ -961,9 +1055,14 @@ async function searchWorkspace(rootDir, params, options = {}) {
 		items: []
 	};
 	const matcher = compileGlobMatcher(params.include);
-	const discovered = [];
-	await walkFiles(rootDir, base.relativePath, params.includeHidden === true, 8e3, discovered);
-	const eligible = discovered.filter(matcher);
+	const scan = await discoverFiles(rootDir, base.relativePath, params.includeHidden === true, 8e3);
+	if ("error" in scan) return {
+		ok: false,
+		error: scan.error,
+		items: []
+	};
+	const { files, coverage } = scan;
+	const eligible = files.filter(matcher);
 	const offset = Math.max(0, Math.floor(params.offset ?? 0));
 	const limit = Math.max(1, Math.min(500, Math.floor(params.limit ?? 80)));
 	if (params.mode === "glob") {
@@ -973,6 +1072,7 @@ async function searchWorkspace(rootDir, params, options = {}) {
 			mode: "glob",
 			totalMatches: eligible.length,
 			filesMatched: eligible.length,
+			...coverage.summary(),
 			items: sliced,
 			nextOffset: offset + sliced.length < eligible.length ? offset + sliced.length : null,
 			spilled: false
@@ -1000,33 +1100,38 @@ async function searchWorkspace(rootDir, params, options = {}) {
 	const requestedContext = params.contextLines ?? 0;
 	const radius = Number.isFinite(requestedContext) ? Math.max(0, Math.min(MAX_CONTEXT_LINES_AROUND_MATCH, Math.floor(requestedContext))) : 0;
 	const matchedFiles = /* @__PURE__ */ new Set();
-	const maxCollected = 2e3;
+	const windowSize = 2e3;
+	const windowStart = Math.floor(offset / windowSize) * windowSize;
+	let totalMatches = 0;
+	let moreMatches = false;
 	for (const relPath of eligible) {
-		if (matches.length >= maxCollected) break;
-		let buf;
-		try {
-			buf = await readFile(join(rootDir, relPath));
-		} catch {
-			continue;
-		}
-		if (buf.byteLength > 2 * 1024 * 1024 || isLikelyBinary(buf)) continue;
-		const lines = Buffer.from(buf).toString("utf8").split(/\r?\n/u);
+		const buf = await readScanFile(join(rootDir, relPath), relPath, coverage);
+		if (!buf) continue;
+		const lines = buf.toString("utf8").split(/\r?\n/u);
 		const pagedMatchLines = [];
 		for (let idx = 0; idx < lines.length; idx++) {
 			if (!regex.test(lines[idx])) continue;
+			if (matches.length === windowSize) {
+				moreMatches = true;
+				coverage.reasons.add("match-limit");
+				break;
+			}
 			matchedFiles.add(relPath);
-			if (radius > 0 && matches.length >= offset && matches.length < offset + limit) pagedMatchLines.push(idx + 1);
-			const snippet = lines[idx].length > 240 ? `${lines[idx].slice(0, 240)}...` : lines[idx];
+			const index = totalMatches++;
+			if (index < windowStart) continue;
+			if (radius > 0 && index >= offset && index < offset + limit) pagedMatchLines.push(idx + 1);
+			const snippet = lines[idx].length > 240 ? lines[idx].slice(0, 240).replace(/[\uD800-\uDBFF]$/u, "") + "..." : lines[idx];
 			matches.push({
 				path: relPath,
 				line: idx + 1,
 				text: snippet
 			});
-			if (matches.length >= maxCollected) break;
 		}
 		if (pagedMatchLines.length > 0) context.push(...collectSearchContext(relPath, sha256Hex(buf), lines, pagedMatchLines, radius));
+		if (moreMatches) break;
 	}
-	const paged = matches.slice(offset, offset + limit);
+	const pageStart = offset - windowStart;
+	const paged = matches.slice(pageStart, pageStart + limit);
 	const serializedBytes = Buffer.byteLength(JSON.stringify(paged), "utf8");
 	const maxInlineBytes = options.maxInlineBytes ?? 16384;
 	let ref;
@@ -1047,7 +1152,7 @@ async function searchWorkspace(rootDir, params, options = {}) {
 			const matchInput = {
 				...scope,
 				items: matches,
-				preview: `fast_search: ${matches.length} matches across ${matchedFiles.size} files`
+				preview: `fast_search: ${matches.length} matches from offset ${windowStart}`
 			};
 			const stored = contextInput ? options.cache.tryPutPair(matchInput, contextInput) : [options.cache.tryPut(matchInput)];
 			if (!stored?.[0]) return {
@@ -1070,10 +1175,12 @@ async function searchWorkspace(rootDir, params, options = {}) {
 	if (ref) return {
 		ok: true,
 		mode: "grep",
-		totalMatches: matches.length,
+		totalMatches,
 		filesMatched: matchedFiles.size,
-		items: paged.slice(0, 15),
-		nextOffset: null,
+		...coverage.summary(),
+		items: previewWithinBudget(paged, 15, maxInlineBytes),
+		nextOffset: moreMatches ? totalMatches : null,
+		refOffset: windowStart,
 		ref,
 		...contextOutput,
 		spilled: true
@@ -1081,10 +1188,11 @@ async function searchWorkspace(rootDir, params, options = {}) {
 	return {
 		ok: true,
 		mode: "grep",
-		totalMatches: matches.length,
+		totalMatches,
 		filesMatched: matchedFiles.size,
+		...coverage.summary(),
 		items: paged,
-		nextOffset: offset + paged.length < matches.length ? offset + paged.length : null,
+		nextOffset: moreMatches || offset + paged.length < totalMatches ? offset + paged.length : null,
 		...contextOutput,
 		spilled: contextRef !== void 0
 	};
@@ -1152,16 +1260,30 @@ function buildCompactDiff(beforeText, afterText, path) {
 	while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix++;
 	let suffix = 0;
 	while (suffix < a.length - prefix && suffix < b.length - prefix && a[a.length - 1 - suffix] === b[b.length - 1 - suffix]) suffix++;
-	if (prefix === a.length && a.length === b.length) return `--- ${path}\n+++ ${path}\n(no changes)`;
-	const removed = a.slice(prefix, a.length - suffix).map((line) => `- ${line}`);
-	const added = b.slice(prefix, b.length - suffix).map((line) => `+ ${line}`);
-	return [
-		`--- ${path}`,
-		`+++ ${path}`,
-		`@@ -${prefix + 1},${removed.length} +${prefix + 1},${added.length} @@`,
-		...removed,
-		...added
-	].join("\n");
+	const output = [`--- ${path}`, `+++ ${path}`];
+	if (prefix === a.length && a.length === b.length) {
+		output.push(beforeText === afterText ? "(no changes)" : "(line endings changed)");
+		return output.join("\n");
+	}
+	const appendHunk = (start, beforeEnd, afterEnd) => {
+		const beforeStart = beforeEnd === start ? start : start + 1;
+		const afterStart = afterEnd === start ? start : start + 1;
+		output.push(`@@ -${beforeStart},${beforeEnd - start} +${afterStart},${afterEnd - start} @@`);
+		for (let i = start; i < beforeEnd; i++) output.push("- " + a[i]);
+		for (let i = start; i < afterEnd; i++) output.push("+ " + b[i]);
+	};
+	const end = a.length - suffix;
+	if (a.length !== b.length) appendHunk(prefix, end, b.length - suffix);
+	else {
+		let i = prefix;
+		while (i < end) {
+			const start = i;
+			while (i < end && a[i] !== b[i]) i++;
+			if (i > start) appendHunk(start, i, i);
+			while (i < end && a[i] === b[i]) i++;
+		}
+	}
+	return output.join("\n");
 }
 async function editFilesBatch(rootDir, params, checkWrite) {
 	const resolved = resolveSafeWorkspacePath(rootDir, params.path);
@@ -1205,7 +1327,11 @@ async function editCurrentFile(rootDir, params, checkWrite) {
 		error: "revision-mismatch",
 		currentRevision
 	};
-	const original = Buffer.from(buf).toString("utf8");
+	if (!isUtf8(buf)) return {
+		ok: false,
+		error: "invalid-utf8"
+	};
+	const original = buf.toString("utf8");
 	const spans = [];
 	for (let i = 0; i < params.edits.length; i++) {
 		const edit = params.edits[i];
@@ -1285,20 +1411,44 @@ async function statFile(rootDir, relPath) {
 			bytes: st.size,
 			mtimeMs: st.mtimeMs
 		};
-		const buf = await readFile(resolved.absolutePath);
-		const binary = isLikelyBinary(buf);
-		const lines = binary ? void 0 : Buffer.from(buf).toString("utf8").split(/\r?\n/u).length;
-		return {
-			ok: true,
-			exists: true,
-			path: resolved.relativePath,
-			kind: "file",
-			bytes: st.size,
-			mtimeMs: st.mtimeMs,
-			binary,
-			lines,
-			revision: sha256Hex(buf)
-		};
+		const file = await open(resolved.absolutePath, "r");
+		try {
+			const metadata = await file.stat();
+			const hash = createHash("sha256");
+			const chunk = Buffer.allocUnsafe(128 * 1024);
+			let bytes = 0;
+			let lines = 1;
+			let binary = false;
+			while (bytes < metadata.size) {
+				const { bytesRead } = await file.read(chunk, 0, Math.min(chunk.length, metadata.size - bytes), null);
+				if (!bytesRead) break;
+				const block = chunk.subarray(0, bytesRead);
+				hash.update(block);
+				if (bytes < 4096) binary ||= isLikelyBinary(block.subarray(0, 4096 - bytes));
+				if (!binary) {
+					for (let i = 0; i < bytesRead; i++) if (block[i] === 10) lines++;
+				}
+				bytes += bytesRead;
+			}
+			const after = await file.stat();
+			if (bytes !== metadata.size || after.size !== bytes || after.mtimeMs !== metadata.mtimeMs || after.ctimeMs !== metadata.ctimeMs) return {
+				ok: false,
+				error: "file-changed"
+			};
+			return {
+				ok: true,
+				exists: true,
+				path: resolved.relativePath,
+				kind: "file",
+				bytes,
+				mtimeMs: metadata.mtimeMs,
+				binary,
+				lines: binary ? void 0 : lines,
+				revision: hash.digest("hex")
+			};
+		} finally {
+			await file.close();
+		}
 	} catch (error) {
 		if (error?.code === "ENOENT") return {
 			ok: true,
@@ -1323,7 +1473,11 @@ async function diffPreview(rootDir, relPath, proposedContent) {
 			ok: false,
 			error: "binary-file"
 		};
-		const before = Buffer.from(buf).toString("utf8");
+		if (!isUtf8(buf)) return {
+			ok: false,
+			error: "invalid-utf8"
+		};
+		const before = buf.toString("utf8");
 		return {
 			ok: true,
 			path: resolved.relativePath,
@@ -1349,8 +1503,12 @@ async function replaceAcrossFiles(rootDir, params, checkWrite) {
 	};
 	const dryRun = params.dryRun !== false;
 	const matcher = compileGlobMatcher(params.include);
-	const files = [];
-	await walkFiles(rootDir, base.relativePath, false, 4e3, files);
+	const scan = await discoverFiles(rootDir, base.relativePath, false, 4e3);
+	if ("error" in scan) return {
+		ok: false,
+		error: scan.error
+	};
+	const { files, coverage } = scan;
 	const changed = [];
 	let totalReplacements = 0;
 	for (const relPath of files.filter(matcher)) {
@@ -1361,13 +1519,8 @@ async function replaceAcrossFiles(rootDir, params, checkWrite) {
 				ok: false,
 				error: resolved.error
 			};
-			let buf;
-			try {
-				buf = await readFile(resolved.absolutePath);
-			} catch {
-				return;
-			}
-			if (buf.byteLength > 2 * 1024 * 1024 || isLikelyBinary(buf)) return;
+			const buf = await readScanFile(resolved.absolutePath, relPath, coverage);
+			if (!buf) return;
 			const text = buf.toString("utf8");
 			if (!text.includes(params.oldText)) return;
 			const parts = text.split(params.oldText);
@@ -1384,6 +1537,8 @@ async function replaceAcrossFiles(rootDir, params, checkWrite) {
 		const conflict = dryRun ? await replace() : await withWorkspaceWrite([abs], replace);
 		if (conflict) return {
 			...conflict,
+			...coverage.summary(),
+			complete: false,
 			path: relPath,
 			dryRun,
 			filesChanged: changed.length,
@@ -1394,6 +1549,7 @@ async function replaceAcrossFiles(rootDir, params, checkWrite) {
 	return {
 		ok: true,
 		dryRun,
+		...coverage.summary(),
 		filesChanged: changed.length,
 		totalReplacements,
 		files: changed.slice(0, 100)
@@ -1415,6 +1571,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
 	let hasText = false;
 	let quoted = false;
 	let pos = 0;
+	let recordStart = 0;
 	while (pos < text.length) {
 		if (column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
 			controls.lastIndex = pos;
@@ -1431,6 +1588,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
 				keep = columns?.has(0) ?? true;
 				pos = end + (boundary === 13 && text.charCodeAt(end + 1) === 10 ? 2 : 1);
 				start = pos;
+				recordStart = pos;
 				continue;
 			}
 		}
@@ -1462,6 +1620,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
 				yield cells;
 				cells = [];
 				column = 0;
+				recordStart = i + 1;
 				row++;
 				columns = columnsForRow?.(row);
 			}
@@ -1472,14 +1631,14 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
 		} else hasText = true;
 		pos = i + 1;
 	}
-	if (hasText || column > 0) {
+	if (hasText || pos > recordStart) {
 		if (keep) cells[column] = prefix + decode(start, text.length);
 		yield cells;
 	}
 }
 /** RFC-4180 CSV/TSV parser handling quoted commas and embedded newlines. */
 function parseDelimitedTable(text, delimiter) {
-	return Array.from(delimitedRows(text, delimiter));
+	return Array.from(delimitedRows(text.replace(/^\uFEFF/u, ""), delimiter));
 }
 async function readTableFile(rootDir, params, options = {}) {
 	const resolved = resolveSafeWorkspacePath(rootDir, params.path);
@@ -1501,6 +1660,11 @@ async function readTableFile(rootDir, params, options = {}) {
 		error: "binary-file"
 	};
 	const delimiter = params.delimiter ?? (resolved.relativePath.toLowerCase().endsWith(".tsv") ? "	" : ",");
+	if (!isUtf8(buf)) return {
+		ok: false,
+		error: "invalid-utf8"
+	};
+	if (buf.length >= 3 && buf.readUIntBE(0, 3) === 15711167) buf = buf.subarray(3);
 	const offset = Math.max(0, Math.floor(params.offset ?? 0));
 	const end = offset + Math.max(1, Math.min(200, Math.floor(params.limit ?? 50)));
 	const selected = /* @__PURE__ */ new Set();
@@ -1542,14 +1706,16 @@ async function readTableFile(rootDir, params, options = {}) {
 	}
 	const maxInlineBytes = options.maxInlineBytes ?? 16384;
 	if (Buffer.byteLength(JSON.stringify(sliced), "utf8") > maxInlineBytes && options.cache && options.sessionId) {
-		const allRecords = delimitedRows(syntax, delimiter, () => selected, decode);
-		allRecords.next();
-		const dataRows = Array.from(allRecords, project);
-		const ref = options.cache.tryPut({
+		function* projectedRows() {
+			const allRecords = delimitedRows(syntax, delimiter, () => selected, decode);
+			allRecords.next();
+			for (const cells of allRecords) yield project(cells);
+		}
+		const ref = options.cache.tryPutRows({
 			sessionId: options.sessionId,
 			principalId: options.principalId,
 			producerTool: "fast_read_table",
-			items: dataRows,
+			items: projectedRows(),
 			ttlMs: options.ttlMs ?? 36e5,
 			preview: `${resolved.relativePath}: ${totalRows} rows (${wantedCols.length} cols)`
 		});
@@ -1564,7 +1730,7 @@ async function readTableFile(rootDir, params, options = {}) {
 			path: resolved.relativePath,
 			headers: wantedCols,
 			totalRows,
-			rows: sliced.slice(0, 10),
+			rows: previewWithinBudget(sliced, 10, maxInlineBytes),
 			ref,
 			spilled: true
 		};
@@ -1630,10 +1796,7 @@ async function searchAst(root, params, signal) {
 						text: () => node.text()
 					}))
 				};
-			} else {
-				lines = file.text.split(/\r?\n/u);
-				page = literalMatchPage(lines, params.pattern, fileOffset, remaining);
-			}
+			} else page = literalMatchPage(file.text, params.pattern, fileOffset, remaining);
 		} catch {
 			continue;
 		}
@@ -1680,27 +1843,33 @@ async function searchAst(root, params, signal) {
 		skippedUnsupportedFiles: native ? selected.paths.length - nativePaths.length : 0
 	};
 }
-function literalMatchPage(lines, query, offset, limit) {
+function literalMatchPage(source, query, offset, limit) {
 	const matches = [];
-	let total = 0;
-	for (const [line, text] of lines.entries()) {
-		let column = text.indexOf(query);
-		while (column >= 0) {
-			const endColumn = column + query.length;
-			if (total >= offset && matches.length < limit) matches.push({
-				start: {
-					line,
-					column
-				},
-				end: {
-					line,
-					column: endColumn
-				},
-				text: () => query
-			});
-			total++;
-			column = text.indexOf(query, endColumn);
+	let line = 0;
+	let lineStart = 0;
+	let nextNewline = source.indexOf("\n");
+	function position(index) {
+		while (nextNewline >= 0 && nextNewline < index) {
+			line++;
+			lineStart = nextNewline + 1;
+			nextNewline = source.indexOf("\n", lineStart);
 		}
+		return {
+			line,
+			column: index - lineStart
+		};
+	}
+	let total = 0;
+	let index = source.indexOf(query);
+	while (index >= 0) {
+		const end = index + query.length;
+		if (total >= offset && matches.length < limit) matches.push({
+			start: position(index),
+			end: position(end),
+			text: () => query
+		});
+		total++;
+		index = source.indexOf(query, end);
 	}
 	return {
 		total,
@@ -1749,10 +1918,14 @@ async function rewriteAst(root, params, options = {}) {
 	const candidates = [];
 	const variables = new Set(Array.from(params.pattern.matchAll(METAVARIABLE), (match) => match[0]));
 	let changes = 0;
+	let skippedUnsupportedFiles = 0;
 	for (const path of selected.paths) {
 		options.signal?.throwIfAborted();
 		const language = languageFor(path);
-		if (!language || !api.supports(language)) continue;
+		if (!language || !api.supports(language)) {
+			skippedUnsupportedFiles++;
+			continue;
+		}
 		const file = await readWorkspaceCodeFile(root, path);
 		if (!file) return {
 			ok: false,
@@ -1805,6 +1978,11 @@ async function rewriteAst(root, params, options = {}) {
 			};
 		}
 	}
+	if (skippedUnsupportedFiles > 0 && skippedUnsupportedFiles === selected.paths.length) return {
+		ok: false,
+		error: "unsupported-language",
+		skippedUnsupportedFiles
+	};
 	if (params.dryRun !== false) {
 		let available = 6e4;
 		const files = candidates.map((file) => {
@@ -1819,11 +1997,14 @@ async function rewriteAst(root, params, options = {}) {
 				truncated: diff.length < unified.length
 			};
 		});
+		const expectedRevisions = Object.fromEntries(files.map((file) => [file.path, file.revision]));
 		return {
 			ok: true,
 			dryRun: true,
-			affectedFiles: candidates.length,
-			files
+			affectedFiles: files.length,
+			files,
+			expectedRevisions,
+			skippedUnsupportedFiles
 		};
 	}
 	const expected = params.expectedRevisions ?? {};
@@ -1840,7 +2021,8 @@ async function rewriteAst(root, params, options = {}) {
 	if (!candidates.length) return {
 		ok: true,
 		dryRun: false,
-		written: []
+		written: [],
+		skippedUnsupportedFiles
 	};
 	return withWorkspaceWrite([root, ...candidates.map((file) => file.absolutePath)], async () => {
 		const paths = candidates.map((file) => file.path);
@@ -1888,7 +2070,8 @@ async function rewriteAst(root, params, options = {}) {
 			return {
 				ok: true,
 				dryRun: false,
-				written: paths
+				written: paths,
+				skippedUnsupportedFiles
 			};
 		} catch {
 			const rollbackFailed = [];
@@ -1931,28 +2114,39 @@ async function rewriteAst(root, params, options = {}) {
 function agentDirectory(agent) {
 	return agent.session?.header?.cwd || agent.workspace?.path || agent.cwd;
 }
-async function resolveCodeWorkspace(ctx, agent, signal) {
-	if (!agent) return void 0;
-	const directory = getHostService(ctx, "workingDirectory");
+async function resolveAgentWorkspace(ctx, agent, signal) {
 	try {
 		signal?.throwIfAborted();
+		const sessionAllowed = remoteSessionCheck(ctx, agent);
+		if (!sessionAllowed()) return void 0;
+		const directory = getHostService(ctx, "workingDirectory");
 		const root = directory ? await directory.ensure(agent, signal) : agentDirectory(agent);
-		return typeof root === "string" && isAbsolute(root) ? root : void 0;
+		signal?.throwIfAborted();
+		if (typeof root !== "string" || !isAbsolute(root) || !sessionAllowed()) return void 0;
+		return {
+			root,
+			sessionAllowed
+		};
 	} catch {
 		signal?.throwIfAborted();
 		return;
 	}
 }
-function remoteSessionCheck(ctx, session) {
+async function resolveCodeWorkspace(ctx, agent, signal) {
+	return agent ? (await resolveAgentWorkspace(ctx, agent, signal))?.root : void 0;
+}
+function remoteSessionCheck(ctx, agent) {
 	const users = () => getHostService(ctx, "userScope");
-	const caller = users()?.currentScope?.();
+	const { source, principalId, deviceId } = users()?.currentScope?.() ?? {};
+	const session = agent.session;
+	const sessionId = session?.id;
 	return () => {
 		const service = users();
 		const active = service?.currentScope?.();
-		if (caller?.source === "remote" && (active?.source !== "remote" || active.principalId !== caller.principalId || active.deviceId !== caller.deviceId)) return false;
-		return active?.source !== "remote" || Boolean(session?.id && service?.canAccess?.(active, {
+		if (source === "remote" && (active?.source !== "remote" || active.principalId !== principalId || active.deviceId !== deviceId)) return false;
+		return active?.source !== "remote" || Boolean(sessionId && agent.session === session && agent.session?.id === sessionId && service?.canAccess?.(active, {
 			kind: "session",
-			sessionId: session.id
+			sessionId
 		}).allowed);
 	};
 }
@@ -1979,17 +2173,11 @@ async function withEditWorkspace(ctx, exec, preview, run) {
 		error: "workspace-unavailable"
 	};
 	if (!agent || !preview && !session?.id) return unavailable;
-	let sessionAllowed;
-	try {
-		sessionAllowed = remoteSessionCheck(ctx, session);
-		if (!sessionAllowed()) return unavailable;
-	} catch {
-		return unavailable;
-	}
 	const hadPolicy = Boolean(getHostService(ctx, "sandboxPolicy"));
 	const hadDirectory = Boolean(getHostService(ctx, "workingDirectory"));
-	const root = await resolveCodeWorkspace(ctx, agent, exec?.signal);
-	if (!root) return unavailable;
+	const workspace = await resolveAgentWorkspace(ctx, agent, exec?.signal);
+	if (!workspace) return unavailable;
+	const { root, sessionAllowed } = workspace;
 	const checkWrite = (purpose) => {
 		if (purpose !== "rollback" && exec?.signal?.aborted) return "cancelled";
 		try {
@@ -2029,7 +2217,7 @@ function denoiseCommandOutput(raw, command, settings) {
 	if (!settings.enabled || raw.length <= MIN_DENOISE_CHARS) return void 0;
 	const { rule, gitOperation } = ruleFor(command) ?? {};
 	if (rule && !settings[rule]) return void 0;
-	const lines = stripVTControlCharacters(raw).split(/\r?\n/u).map((line) => line.replace(/\r+$/u, "").split("\r").at(-1) ?? "");
+	const lines = stripVTControlCharacters(raw).split(/\r\n|[\r\n]/u);
 	const out = [];
 	let passing = 0;
 	let duplicateDiagnostics = 0;
@@ -2038,13 +2226,13 @@ function denoiseCommandOutput(raw, command, settings) {
 	let shortCommits = 0;
 	let insideHunk = false;
 	let stderr = false;
+	let statusSection = "";
 	const seenDiagnostics = /* @__PURE__ */ new Set();
 	const statusCounts = /* @__PURE__ */ new Map();
-	const omittedStatuses = /* @__PURE__ */ new Map();
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
 		if (/^\[stderr\]\s*$/iu.test(line)) stderr = true;
-		if (!stderr && rule === "test" && /^(?:ok \d+ - |(?:PASS|PASSED)\s+\S|\s*[\u2713\u221a]\s+\S|.+::\w+\s+PASSED(?:\s+\[.*\])?$)/u.test(line)) {
+		if (!stderr && rule === "test" && isPassingTest(line)) {
 			passing++;
 			continue;
 		}
@@ -2057,14 +2245,14 @@ function denoiseCommandOutput(raw, command, settings) {
 		}
 		if (!stderr && rule === "git") {
 			if (gitOperation === "status") {
-				const kind = /^([ MADRCUT?!]{2})\s+\S/u.exec(line)?.[1].trim() || /^\t(modified|new file|deleted|renamed|copied|typechange):/u.exec(line)?.[1];
+				if (/^(Changes to be committed|Changes not staged for commit|Unmerged paths):$/u.test(line)) statusSection = line;
+				const xy = /^([ MADRCUT?!]{2})\s+\S/u.exec(line)?.[1];
+				const change = /^\t(modified|new file|deleted|renamed|copied|typechange):/u.exec(line)?.[1];
+				const kind = xy ? JSON.stringify(xy) : change && (statusSection ? statusSection + " " + change : change);
 				if (kind) {
 					const count = (statusCounts.get(kind) ?? 0) + 1;
 					statusCounts.set(kind, count);
-					if (count > 12) {
-						omittedStatuses.set(kind, count - 12);
-						continue;
-					}
+					if (count > 12) continue;
 				}
 			}
 			if (gitOperation === "log" && /^[a-f0-9]{7,40} \S/u.test(line) && ++shortCommits > 30) continue;
@@ -2093,9 +2281,14 @@ function denoiseCommandOutput(raw, command, settings) {
 	if (duplicateDiagnostics) out.push(`[${duplicateDiagnostics} duplicate build diagnostics omitted]`);
 	if (hiddenGitChanges) out.push(`[${hiddenGitChanges} Git hunk lines omitted]`);
 	if (shortCommits > 30) out.push(`[${shortCommits - 30} earlier Git commits omitted]`);
-	for (const [kind, omitted] of omittedStatuses) out.push(`[${omitted} more Git status entries of type ${kind}]`);
+	for (const [kind, count] of statusCounts) if (count > 12) out.push(`[${count - 12} more Git status entries of type ${kind}]`);
 	const text = out.join("\n").trimEnd();
 	return raw.length - text.length >= 220 ? text : void 0;
+}
+function isPassingTest(line) {
+	if (/^ok \d+ - /u.test(line)) return !/\s#\s*(?:skip|todo)\b/iu.test(line);
+	if (/^test \S+ \.\.\. ok$/u.test(line)) return true;
+	return /^(?:(?:PASS|PASSED)\s+\S|\s*[\u2713\u221a]\s+\S|.+::\w+\s+PASSED(?:\s+\[.*\])?$)/u.test(line);
 }
 //#endregion
 //#region src/host/repo-map.ts
@@ -2171,25 +2364,7 @@ function safeMapText(text) {
 function estimateTokens(text) {
 	return Math.ceil(Buffer.byteLength(text, "utf8") / 2);
 }
-const SOURCE_EXTENSIONS = /* @__PURE__ */ new Set([
-	".ts",
-	".tsx",
-	".mts",
-	".cts",
-	".js",
-	".jsx",
-	".mjs",
-	".cjs",
-	".py",
-	".go",
-	".rs",
-	".java",
-	".c",
-	".h",
-	".cpp",
-	".cc",
-	".hpp",
-	".cs",
+const TEXT_OUTLINE_EXTENSIONS = /* @__PURE__ */ new Set([
 	".rb",
 	".php",
 	".swift",
@@ -2197,6 +2372,10 @@ const SOURCE_EXTENSIONS = /* @__PURE__ */ new Set([
 	".vue",
 	".svelte"
 ]);
+function isMapSource(path) {
+	const language = languageFor(path);
+	return language ? language !== "json" : TEXT_OUTLINE_EXTENSIONS.has(extname(path).toLowerCase());
+}
 async function mapRepository(root, params, signal) {
 	const selected = await selectCodeFiles(root, params, 700, signal);
 	if (selected.error) return {
@@ -2205,13 +2384,13 @@ async function mapRepository(root, params, signal) {
 	};
 	const maxTokens = Math.max(40, Math.min(12e3, params.maxTokens ?? 4e3));
 	const [api, churn] = await Promise.all([loadSyntaxApi(), recentChanges(root, signal)]);
-	const score = (path) => 3 * Math.log2(1 + (churn.get(path) ?? 0)) + (SOURCE_EXTENSIONS.has(extname(path).toLowerCase()) ? 2 : 0) - Math.min(5, path.split("/").length) * .5;
+	const score = (path) => 3 * Math.log2(1 + (churn.get(path) ?? 0)) + (isMapSource(path) ? 2 : 0) - Math.min(5, path.split("/").length) * .5;
 	const ordered = selected.paths.sort((a, b) => score(b) - score(a) || a.localeCompare(b)).slice(0, 200);
 	const names = /* @__PURE__ */ new Map();
 	const previews = [];
 	for (const path of ordered) {
 		signal?.throwIfAborted();
-		if (!SOURCE_EXTENSIONS.has(extname(path).toLowerCase())) {
+		if (!isMapSource(path)) {
 			previews.push({
 				path,
 				symbols: []
@@ -2270,6 +2449,41 @@ async function mapRepository(root, params, signal) {
 //#region src/host/result-cache.ts
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_TEXT_ROW_BYTES = 480;
+const FILTER_STRIDE = 64;
+function encodeRows(items) {
+	const snapshot = JSON.stringify(items);
+	return {
+		snapshot,
+		totalItems: items.length,
+		totalBytes: Buffer.byteLength(snapshot)
+	};
+}
+function snapshotRows(entry) {
+	if (typeof entry.snapshot === "string") entry.snapshot = JSON.parse(entry.snapshot);
+	return entry.snapshot;
+}
+function matches(row, filters) {
+	return filters.every(([key, value]) => Object.hasOwn(row, key) && row[key] === value);
+}
+function isProjectionKey(key) {
+	return typeof key === "string" && (key.length <= 128 || key.length <= 256 && Array.from(key).length <= 128);
+}
+function filteredIndex(entry, rows, filters) {
+	const previous = entry.lastFilter;
+	if (previous?.filters.length === filters.length && filters.every(([key, value], i) => previous.filters[i][0] === key && previous.filters[i][1] === value)) return previous;
+	const index = {
+		filters,
+		starts: [],
+		total: 0
+	};
+	for (let i = 0; i < rows.length; i++) {
+		if (!matches(rows[i], filters)) continue;
+		if (index.total % FILTER_STRIDE === 0) index.starts.push(i);
+		index.total++;
+	}
+	if (filters.every(([key, value]) => key.length <= 128 && (value === null || typeof value === "number" || typeof value === "boolean" || typeof value === "string" && value.length <= 256))) entry.lastFilter = index;
+	return index;
+}
 var ResultCache = class {
 	entries = /* @__PURE__ */ new Map();
 	totalBytes = 0;
@@ -2310,31 +2524,58 @@ var ResultCache = class {
 		}
 	}
 	put(params) {
-		return this.store(params, Buffer.byteLength(JSON.stringify(params.items), "utf8"));
+		return this.store(params, encodeRows(params.items));
 	}
 	/** Spill producers must only advertise references that fit the cache. */
 	tryPut(params) {
 		const ref = this.put(params);
 		return this.entries.has(ref.refId) ? ref : void 0;
 	}
+	/** Consume lazy producers only while their complete JSON array can fit in the cache. */
+	tryPutRows(params) {
+		const blocks = [];
+		const pending = [];
+		let totalItems = 0;
+		let totalBytes = 2;
+		for (const row of params.items) {
+			const encoded = JSON.stringify(row);
+			totalBytes += Buffer.byteLength(encoded) + (totalItems ? 1 : 0);
+			if (totalBytes > MAX_TOTAL_BYTES) {
+				this.capacityEvictions++;
+				return;
+			}
+			totalItems++;
+			pending.push(encoded);
+			if (pending.length === 512) {
+				blocks.push(pending.join(","));
+				pending.length = 0;
+			}
+		}
+		if (pending.length) blocks.push(pending.join(","));
+		return this.store(params, {
+			snapshot: "[" + blocks.join(",") + "]",
+			totalItems,
+			totalBytes
+		});
+	}
 	/** Publish related references together so one cannot evict the other before either is returned. */
 	tryPutPair(first, second) {
-		const firstBytes = Buffer.byteLength(JSON.stringify(first.items), "utf8");
-		const secondBytes = Buffer.byteLength(JSON.stringify(second.items), "utf8");
+		const firstPayload = encodeRows(first.items);
+		const secondPayload = encodeRows(second.items);
 		const maxRefs = Math.max(1, this.getMaxRefs());
-		if (maxRefs < 2 || firstBytes + secondBytes > MAX_TOTAL_BYTES) {
+		if (maxRefs < 2 || firstPayload.totalBytes + secondPayload.totalBytes > MAX_TOTAL_BYTES) {
 			this.capacityEvictions += 2;
 			return;
 		}
 		const now = this.now();
-		const a = this.createEntry(first, firstBytes, now);
-		const b = this.createEntry(second, secondBytes, now);
+		const a = this.createEntry(first, firstPayload, now);
+		const b = this.createEntry(second, secondPayload, now);
 		this.retain(a);
 		this.retain(b);
 		this.prune(now, maxRefs);
-		return [a.ref, b.ref];
+		return [{ ...a.ref }, { ...b.ref }];
 	}
-	createEntry(params, totalBytes, now) {
+	createEntry(params, { totalItems, totalBytes, snapshot }, now) {
 		const id = randomUUID();
 		return {
 			ref: {
@@ -2342,13 +2583,13 @@ var ResultCache = class {
 				createdAt: now,
 				ttlMs: Math.max(0, params.ttlMs),
 				producerTool: params.producerTool,
-				totalItems: params.items.length,
+				totalItems,
 				totalBytes,
-				preview: params.preview ?? `${params.producerTool}: ${params.items.length} items (${totalBytes} bytes)`
+				preview: params.preview ?? `${params.producerTool}: ${totalItems} items (${totalBytes} bytes)`
 			},
 			sessionId: params.sessionId,
 			principalId: params.principalId,
-			items: params.items
+			snapshot
 		};
 	}
 	retain(entry) {
@@ -2357,13 +2598,13 @@ var ResultCache = class {
 		if (ref.ttlMs > 0) this.earliestExpiry = Math.min(this.earliestExpiry, ref.createdAt + ref.ttlMs);
 		this.totalBytes += ref.totalBytes;
 	}
-	store(params, totalBytes) {
+	store(params, payload) {
 		const now = this.now();
-		const entry = this.createEntry(params, totalBytes, now);
-		if (totalBytes > MAX_TOTAL_BYTES) this.capacityEvictions++;
+		const entry = this.createEntry(params, payload, now);
+		if (payload.totalBytes > MAX_TOTAL_BYTES) this.capacityEvictions++;
 		else this.retain(entry);
 		this.prune(now);
-		return entry.ref;
+		return { ...entry.ref };
 	}
 	/** Preserve exact content while keeping every row within the smallest supported page. */
 	putText(params) {
@@ -2390,10 +2631,11 @@ var ResultCache = class {
 			i += width;
 		}
 		if (!append(params.text.length)) return void 0;
-		return this.store({
-			...params,
-			items
-		}, accounted);
+		return this.store(params, {
+			snapshot: items,
+			totalItems: items.length,
+			totalBytes: accounted
+		});
 	}
 	lookup(params) {
 		const now = this.now();
@@ -2416,12 +2658,12 @@ var ResultCache = class {
 			refId,
 			error: "reference-not-found"
 		};
-		if (typeof rowIndex !== "number" || !Number.isSafeInteger(rowIndex) || rowIndex < 0 || rowIndex >= entry.items.length) return {
+		if (typeof rowIndex !== "number" || !Number.isSafeInteger(rowIndex) || rowIndex < 0 || rowIndex >= entry.ref.totalItems) return {
 			ok: false,
 			refId,
 			error: "invalid-row-index"
 		};
-		const row = entry.items[rowIndex];
+		const row = snapshotRows(entry)[rowIndex];
 		if (typeof field !== "string" || !Object.prototype.propertyIsEnumerable.call(row, field)) return {
 			ok: false,
 			refId,
@@ -2478,30 +2720,53 @@ var ResultCache = class {
 			refId: params.refId,
 			error: "reference-not-found"
 		};
-		let matchingRows;
-		if (params.equals && typeof params.equals === "object") {
-			const filters = Object.entries(params.equals).slice(0, 16);
-			if (filters.length > 0) {
-				matchingRows = [];
-				for (let i = 0; i < entry.items.length; i++) if (filters.every(([k, v]) => entry.items[i][k] === v)) matchingRows.push(i);
-			}
+		const { refId, fields: requestedFields, equals } = params;
+		if (equals !== void 0 && (equals === null || typeof equals !== "object" || Object.prototype.toString.call(equals) !== "[object Object]")) return {
+			ok: false,
+			refId,
+			error: "invalid-equals"
+		};
+		const filters = [];
+		for (const key in equals) {
+			if (!Object.hasOwn(equals, key)) continue;
+			if (filters.length === 16) return {
+				ok: false,
+				refId,
+				error: "invalid-equals"
+			};
+			filters.push([key, equals[key]]);
 		}
-		const totalFiltered = matchingRows?.length ?? entry.items.length;
+		if (requestedFields !== void 0 && (!Array.isArray(requestedFields) || requestedFields.length > 32 || requestedFields.includes(void 0) || !requestedFields.every(isProjectionKey))) return {
+			ok: false,
+			refId,
+			error: "invalid-fields"
+		};
+		const fields = requestedFields?.length ? requestedFields : null;
+		const rows = snapshotRows(entry);
+		const view = filters.length ? filteredIndex(entry, rows, filters) : void 0;
+		const totalFiltered = view?.total ?? rows.length;
 		const offset = Math.max(0, Math.floor(params.offset ?? 0));
 		const limit = Math.max(1, Math.min(512, Math.floor(params.limit ?? 64)));
 		const maxBytes = pageByteBudget(params.maxBytes);
-		const fields = Array.isArray(params.fields) && params.fields.length > 0 ? params.fields.slice(0, 32).filter((f) => typeof f === "string" && f.length <= 128) : null;
 		const pageItems = [];
 		let bytesUsed = 2;
 		let index = offset;
+		let rawIndex = offset;
+		if (view && offset < totalFiltered) {
+			rawIndex = view.starts[Math.floor(offset / FILTER_STRIDE)];
+			let skip = offset % FILTER_STRIDE;
+			while (skip > 0) if (matches(rows[rawIndex++], filters)) skip--;
+		}
 		while (index < totalFiltered && pageItems.length < limit) {
-			const rowIndex = matchingRows?.[index] ?? index;
-			const sourceRow = entry.items[rowIndex];
+			const rowIndex = rawIndex++;
+			const sourceRow = rows[rowIndex];
+			if (view && !matches(sourceRow, filters)) continue;
 			const projected = fields ? Object.fromEntries(fields.filter((k) => Object.hasOwn(sourceRow, k)).map((k) => [k, sourceRow[k]])) : sourceRow;
-			const itemBytes = Buffer.byteLength(JSON.stringify(projected), "utf8") + (pageItems.length > 0 ? 1 : 0);
+			const serialized = JSON.stringify(projected);
+			const itemBytes = Buffer.byteLength(serialized, "utf8") + (pageItems.length > 0 ? 1 : 0);
 			if (bytesUsed + itemBytes > maxBytes) {
 				if (pageItems.length === 0) {
-					const fieldNames = Object.keys(projected).filter((key) => key.length <= 128).slice(0, 32);
+					const fieldNames = Object.keys(projected).filter(isProjectionKey).slice(0, 32);
 					return {
 						ok: false,
 						refId: params.refId,
@@ -2512,7 +2777,7 @@ var ResultCache = class {
 				}
 				break;
 			}
-			pageItems.push(projected);
+			pageItems.push(JSON.parse(serialized));
 			bytesUsed += itemBytes;
 			index++;
 		}
@@ -2528,6 +2793,7 @@ var ResultCache = class {
 		};
 	}
 	release(sessionId, refId, principalId) {
+		this.prune(this.now());
 		const entry = this.entries.get(refId);
 		if (!entry || entry.sessionId !== sessionId || entry.principalId !== principalId) return false;
 		return this.deleteEntry(refId);
@@ -2546,7 +2812,7 @@ var ResultCache = class {
 	stats() {
 		this.prune(this.now());
 		let totalItems = 0;
-		for (const entry of this.entries.values()) totalItems += entry.items.length;
+		for (const entry of this.entries.values()) totalItems += entry.ref.totalItems;
 		const lookups = this.hits + this.misses;
 		return {
 			totalRefs: this.entries.size,
@@ -2591,15 +2857,42 @@ const SPECIALIZED_TOOLS = [
 ];
 const ALL_FAST_OPS_TOOLS = [...RESIDENT_TOOLS, ...SPECIALIZED_TOOLS];
 const SPECIALIZED_CATALOG = {
-	fast_stat: "Inspect file/directory metadata, size, line count, binary status, and SHA-256 revision.",
-	fast_diff: "Preview unified line diff between current file and proposed content without writing.",
-	fast_replace: "Batch literal replacement across glob-matched files (dryRun defaults to true).",
-	fast_read_table: "Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.",
-	fast_result: "Page, filter (equals), project (fields), or release cached ref:// results. On row-exceeds-max-bytes use action field with the returned raw rowIndex and one field name; concatenate text chunks using nextStart until null. For json encoding, parse the joined text.",
-	fast_outline: "Read declaration names, signatures and exact line ranges without loading function bodies.",
-	fast_ast_search: "Find syntax patterns with ast-grep metavariables. Returns exact revisions and optional line context.",
-	fast_ast_rewrite: "Preview a syntax-pattern rewrite, or apply it using the exact file revisions from that preview.",
-	fast_repo_map: "Return a credential-filtered repository map of paths and signatures within a token budget."
+	fast_stat: {
+		description: "Inspect file/directory metadata, size, line count, binary status, and SHA-256 revision.",
+		keywords: "metadata checksum 文件属性 元数据 大小 哈希 行数"
+	},
+	fast_diff: {
+		description: "Preview unified line diff between current file and proposed content without writing.",
+		keywords: "compare 差异 对比 比较"
+	},
+	fast_replace: {
+		description: "Batch literal replacement across glob-matched files (dryRun defaults to true).",
+		keywords: "bulk replace 跨文件 替换"
+	},
+	fast_read_table: {
+		description: "Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.",
+		keywords: "spreadsheet table columns 表格 读表 列 行"
+	},
+	fast_result: {
+		description: "Page, filter (equals), project (fields), or release cached ref:// results. On row-exceeds-max-bytes use action field with the returned raw rowIndex and one field name; concatenate text chunks using nextStart until null. For json encoding, parse the joined text.",
+		keywords: "cache cursor chunk 缓存 引用 分页 分段"
+	},
+	fast_outline: {
+		description: "Read declaration names, signatures and exact line ranges without loading function bodies.",
+		keywords: "outline declarations symbols 大纲 声明 符号"
+	},
+	fast_ast_search: {
+		description: "Find syntax patterns with ast-grep metavariables. Returns exact revisions and optional line context.",
+		keywords: "syntax pattern 语法 搜索 模式匹配"
+	},
+	fast_ast_rewrite: {
+		description: "Preview a syntax-pattern rewrite, or apply it using the exact file revisions from that preview.",
+		keywords: "syntax rewrite 语法 改写 重构"
+	},
+	fast_repo_map: {
+		description: "Return a credential-filtered repository map of paths and signatures within a token budget.",
+		keywords: "repository map 仓库 地图 项目结构"
+	}
 };
 const FAST_OPS_RESULTS_SERVICE = "fastOpsResults";
 var FastOpsController = class {
@@ -2657,16 +2950,20 @@ var FastOpsController = class {
 			ttlMs: settings.resultCacheTtlMs
 		});
 		if (!ref) return void 0;
+		this.recordSpill(input.agent);
+		return ref;
+	}
+	recordSpill(agent) {
 		this.counters.cacheSpills++;
-		const activated = this.activatedSetFor(input.agent);
+		if (!agent) return;
+		const activated = this.activatedSetFor(agent);
 		if (!activated.has("fast_result")) {
 			activated.add("fast_result");
 			this.counters.toolsActivated++;
 			try {
-				this.reapply(input.agent);
+				this.reapply(agent);
 			} catch {}
 		}
-		return ref;
 	}
 	projectCommandResult(exec, result, decision) {
 		if (!["bash", "pwsh"].includes(exec.name) || result.isError || decision.kind !== "accept" || decision.content !== void 0 || decision.value !== void 0) return decision;
@@ -2700,16 +2997,6 @@ var FastOpsController = class {
 		const serialized = typeof inlinePayload === "string" ? inlinePayload : JSON.stringify(inlinePayload);
 		const inlineBytes = Buffer.byteLength(serialized ?? "", "utf8");
 		this.counters.spillTokensSaved += Math.floor(Math.max(0, spilledBytes - inlineBytes) / 4);
-	}
-	resolveWorkspaceRoot(agent) {
-		if (agent?.workspace?.path) return agent.workspace.path;
-		if (agent?.cwd) return agent.cwd;
-		const registry = getHostService(this.ctx, "workspaceRegistry");
-		try {
-			const first = registry?.list?.()[0];
-			if (first?.path) return first.path;
-		} catch {}
-		return process.cwd();
 	}
 	activatedSetFor(agent) {
 		if (!agent || typeof agent !== "object") return /* @__PURE__ */ new Set();
@@ -2872,12 +3159,18 @@ var FastOpsController = class {
 					required: ["files"],
 					properties: { files: {
 						type: "array",
+						minItems: 1,
+						maxItems: 32,
 						items: {
 							type: "object",
 							additionalProperties: false,
 							required: ["path"],
 							properties: {
 								path: { type: "string" },
+								preserveLineEndings: {
+									type: "boolean",
+									description: "Keep original line endings in the range for exact edits."
+								},
 								offset: {
 									type: "integer",
 									description: "1-based start line; default 1."
@@ -2895,14 +3188,16 @@ var FastOpsController = class {
 					const files = Array.isArray(args?.files) ? args.files : [];
 					this.counters.filesReadInBatches += files.length;
 					const settings = this.getSettings();
-					const result = await readFilesBatch(this.resolveWorkspaceRoot(exec?.agent), files, {
+					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+					if (!root) return noWorkspace;
+					const result = await readFilesBatch(root, files, {
 						...this.cacheScope(exec?.agent),
 						maxInlineBytes: settings.maxInlineBytes,
 						ttlMs: settings.resultCacheTtlMs,
 						cache: this.cache
 					});
 					if (result.spilled) {
-						this.counters.cacheSpills++;
+						this.recordSpill(exec?.agent);
 						this.recordSpillSavings(result.ref?.totalBytes ?? 0, result);
 					}
 					return result;
@@ -2922,7 +3217,7 @@ var FastOpsController = class {
 						},
 						path: {
 							type: "string",
-							description: "Relative workspace directory; default \".\"."
+							description: "Relative workspace file or directory; default \".\"."
 						},
 						include: {
 							type: "array",
@@ -2948,14 +3243,16 @@ var FastOpsController = class {
 				execute: async (args, exec) => {
 					this.counters.batchCalls++;
 					const settings = this.getSettings();
-					const res = await searchWorkspace(this.resolveWorkspaceRoot(exec?.agent), args, {
+					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+					if (!root) return noWorkspace;
+					const res = await searchWorkspace(root, args, {
 						...this.cacheScope(exec?.agent),
 						maxInlineBytes: settings.maxInlineBytes,
 						ttlMs: settings.resultCacheTtlMs,
 						cache: this.cache
 					});
 					if ("spilled" in res && res.spilled) {
-						this.counters.cacheSpills++;
+						this.recordSpill(exec?.agent);
 						const refBytes = "ref" in res ? res.ref?.totalBytes ?? 0 : 0;
 						const contextRefBytes = "contextRef" in res ? res.contextRef?.totalBytes ?? 0 : 0;
 						this.recordSpillSavings(refBytes + contextRefBytes, res);
@@ -3005,55 +3302,77 @@ var FastOpsController = class {
 			});
 			reg({
 				name: "fast_discover",
-				description: "Activate specialized nbfast file, AST, repository map, and result tools on demand by keyword or select:<tool>.",
+				description: "Discover specialized nbfast tools by name or keyword. List candidates without loading, or activate them for the next step.",
 				parameters: {
 					type: "object",
 					additionalProperties: false,
-					required: ["query"],
-					properties: { query: {
-						type: "string",
-						description: "Keyword or select:<tool_name> (or \"all\")."
-					} }
-				},
-				execute: (args, exec) => {
-					const query = String(args?.query ?? "").trim().toLowerCase();
-					const set = this.activatedSetFor(exec?.agent);
-					const matched = [];
-					for (const name of SPECIALIZED_TOOLS) {
-						const desc = SPECIALIZED_CATALOG[name].toLowerCase();
-						if (query === `select:${name}` || query === name || query === "all" || query === "*" || query.length > 0 && (name.includes(query) || desc.includes(query))) {
-							if (!set.has(name)) {
-								set.add(name);
-								this.counters.toolsActivated++;
-							}
-							matched.push(name);
+					properties: {
+						query: {
+							type: "string",
+							description: "English or Chinese keyword, select:<tool_name>, or all."
+						},
+						action: {
+							type: "string",
+							enum: ["activate", "list"],
+							description: "Default: activate. List without a query to browse all specialized tools."
 						}
 					}
-					this.reapply(exec?.agent);
+				},
+				execute: (args, exec) => {
+					const list = args?.action === "list";
+					const query = String(args?.query ?? "").trim().toLowerCase();
+					const words = query.split(/\s+/u);
+					const matched = SPECIALIZED_TOOLS.filter((name) => {
+						if (!query) return list;
+						if (query.startsWith("select:")) return query.slice(7) === name;
+						if (query === "*" || query === "all" || query === name) return true;
+						const searchable = name + " " + SPECIALIZED_CATALOG[name].description.toLowerCase() + " " + SPECIALIZED_CATALOG[name].keywords;
+						return words.every((word) => searchable.includes(word));
+					});
+					const catalog = matched.map((name) => ({
+						name,
+						description: SPECIALIZED_CATALOG[name].description
+					}));
+					if (list) return {
+						activated: [],
+						catalog,
+						note: "Use select:<tool_name> to activate a tool."
+					};
+					if (!exec?.agent) return {
+						activated: [],
+						catalog,
+						note: "Activation requires an active agent."
+					};
+					const set = this.activatedSetFor(exec.agent);
+					for (const name of matched) if (!set.has(name)) {
+						set.add(name);
+						this.counters.toolsActivated++;
+					}
+					this.reapply(exec.agent);
 					return {
 						activated: matched,
-						catalog: matched.map((name) => ({
-							name,
-							description: SPECIALIZED_CATALOG[name]
-						})),
+						catalog,
 						note: matched.length > 0 ? "Activated for the next step in this session." : `No match. Available: ${SPECIALIZED_TOOLS.join(", ")}`
 					};
 				}
 			});
 			reg({
 				name: "fast_stat",
-				description: SPECIALIZED_CATALOG.fast_stat,
+				description: SPECIALIZED_CATALOG.fast_stat.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
 					required: ["path"],
 					properties: { path: { type: "string" } }
 				},
-				execute: (args, exec) => statFile(this.resolveWorkspaceRoot(exec?.agent), String(args?.path ?? ""))
+				execute: async (args, exec) => {
+					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+					return root ? statFile(root, String(args?.path ?? "")) : noWorkspace;
+				}
 			});
 			reg({
 				name: "fast_diff",
-				description: SPECIALIZED_CATALOG.fast_diff,
+				description: SPECIALIZED_CATALOG.fast_diff.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -3063,11 +3382,14 @@ var FastOpsController = class {
 						content: { type: "string" }
 					}
 				},
-				execute: (args, exec) => diffPreview(this.resolveWorkspaceRoot(exec?.agent), String(args?.path ?? ""), String(args?.content ?? ""))
+				execute: async (args, exec) => {
+					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+					return root ? diffPreview(root, String(args?.path ?? ""), String(args?.content ?? "")) : noWorkspace;
+				}
 			});
 			reg({
 				name: "fast_replace",
-				description: SPECIALIZED_CATALOG.fast_replace,
+				description: SPECIALIZED_CATALOG.fast_replace.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -3075,7 +3397,10 @@ var FastOpsController = class {
 					properties: {
 						oldText: { type: "string" },
 						newText: { type: "string" },
-						path: { type: "string" },
+						path: {
+							type: "string",
+							description: "Relative workspace file or directory."
+						},
 						include: {
 							type: "array",
 							items: { type: "string" }
@@ -3090,7 +3415,7 @@ var FastOpsController = class {
 			});
 			reg({
 				name: "fast_read_table",
-				description: SPECIALIZED_CATALOG.fast_read_table,
+				description: SPECIALIZED_CATALOG.fast_read_table.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -3111,14 +3436,16 @@ var FastOpsController = class {
 				},
 				execute: async (args, exec) => {
 					const settings = this.getSettings();
-					const res = await readTableFile(this.resolveWorkspaceRoot(exec?.agent), args, {
+					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+					if (!root) return noWorkspace;
+					const res = await readTableFile(root, args, {
 						...this.cacheScope(exec?.agent),
 						maxInlineBytes: settings.maxInlineBytes,
 						ttlMs: settings.resultCacheTtlMs,
 						cache: this.cache
 					});
 					if ("spilled" in res && res.spilled) {
-						this.counters.cacheSpills++;
+						this.recordSpill(exec?.agent);
 						const refBytes = "ref" in res ? res.ref?.totalBytes ?? 0 : 0;
 						this.recordSpillSavings(refBytes, res);
 					}
@@ -3127,7 +3454,7 @@ var FastOpsController = class {
 			});
 			reg({
 				name: "fast_outline",
-				description: SPECIALIZED_CATALOG.fast_outline,
+				description: SPECIALIZED_CATALOG.fast_outline.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -3149,7 +3476,7 @@ var FastOpsController = class {
 			});
 			reg({
 				name: "fast_ast_search",
-				description: SPECIALIZED_CATALOG.fast_ast_search,
+				description: SPECIALIZED_CATALOG.fast_ast_search.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -3197,7 +3524,7 @@ var FastOpsController = class {
 			});
 			reg({
 				name: "fast_ast_rewrite",
-				description: SPECIALIZED_CATALOG.fast_ast_rewrite,
+				description: SPECIALIZED_CATALOG.fast_ast_rewrite.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -3241,7 +3568,7 @@ var FastOpsController = class {
 			});
 			reg({
 				name: "fast_repo_map",
-				description: SPECIALIZED_CATALOG.fast_repo_map,
+				description: SPECIALIZED_CATALOG.fast_repo_map.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -3263,7 +3590,7 @@ var FastOpsController = class {
 			});
 			reg({
 				name: "fast_result",
-				description: SPECIALIZED_CATALOG.fast_result,
+				description: SPECIALIZED_CATALOG.fast_result.description,
 				parameters: {
 					type: "object",
 					additionalProperties: false,
@@ -3283,9 +3610,16 @@ var FastOpsController = class {
 						maxBytes: { type: "integer" },
 						fields: {
 							type: "array",
-							items: { type: "string" }
+							maxItems: 32,
+							items: {
+								type: "string",
+								maxLength: 128
+							}
 						},
-						equals: { type: "object" },
+						equals: {
+							type: "object",
+							maxProperties: 16
+						},
 						rowIndex: {
 							type: "integer",
 							minimum: 0,
@@ -3328,8 +3662,8 @@ var FastOpsController = class {
 						offset: typeof args?.offset === "number" ? args.offset : void 0,
 						limit: typeof args?.limit === "number" ? args.limit : void 0,
 						maxBytes: typeof args?.maxBytes === "number" ? args.maxBytes : void 0,
-						fields: Array.isArray(args?.fields) ? args.fields : void 0,
-						equals: args?.equals && typeof args.equals === "object" ? args.equals : void 0
+						fields: args?.fields,
+						equals: args?.equals
 					});
 				}
 			});

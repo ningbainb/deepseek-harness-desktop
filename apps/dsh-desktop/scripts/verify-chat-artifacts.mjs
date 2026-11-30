@@ -92,7 +92,14 @@ const server = createServer(async (req, res) => {
     if (fastOpsTurn) {
       const responseFor = id => recentTools.find(message => message.tool_call_id === id)?.content
       const textOf = content => typeof content === 'string' ? content : content.map(item => item.text).join('')
-      if (!responseFor('call_fast_discover')) {
+      if (!responseFor('call_fast_catalog')) {
+        writeCall('fast_discover', 'call_fast_catalog', JSON.stringify({ action: 'list', query: '表格' }))
+        write({}, 'tool_calls')
+      } else if (!responseFor('call_fast_discover')) {
+        const listing = JSON.parse(textOf(responseFor('call_fast_catalog')))
+        assert.deepEqual(listing.catalog.map(tool => tool.name), ['fast_read_table'])
+        assert.deepEqual(listing.activated, [])
+        assert.equal(toolNames.has('fast_read_table'), false)
         assert.ok(toolNames.has('fast_discover'))
         assert.equal(toolNames.has('fast_outline'), false, 'specialized syntax tools remain lazy')
         writeCall('fast_discover', 'call_fast_discover', JSON.stringify({ query: 'all' }))
@@ -582,6 +589,7 @@ try {
   await verifyFastOps()
   assert.deepEqual(fixtureErrors, [])
   console.log('PASS Artifact streaming, inline sizing, natural follow-up patch, sandboxed actions, versions, themes, fullscreen, fences and legacy replay')
+  console.log('PASS browsing the bilingual nbfast catalog leaves schemas unchanged')
   console.log('PASS nbfast lazy discovery, native AST, scoped terminal reference paging and metrics')
   console.log('PASS nbfast legacy projection and complete multi-page recovery of a structured field over 64 KiB')
   console.log('Artifact E2E evidence: ' + temporary)

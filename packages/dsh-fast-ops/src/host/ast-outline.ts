@@ -127,6 +127,7 @@ export interface OutlineSymbol {
 const DECLARATIONS = new Map([
   ['abstract_class_declaration', 'class'],
   ['class_declaration', 'class'],
+  ['class_definition', 'class'],
   ['interface_declaration', 'interface'],
   ['type_alias_declaration', 'type'],
   ['function_declaration', 'function'],
@@ -165,14 +166,14 @@ function compactSignature(text: string): string {
 
 function getNativeSymbols(root: SyntaxNode, source: string, max: number): OutlineSymbol[] {
   const symbols: OutlineSymbol[] = []
-  function visit(node: SyntaxNode, level: number) {
+  function visit(node: SyntaxNode, level: number, parentKind?: string) {
     if (symbols.length >= max || level > 12) return
     const kind = DECLARATIONS.get(node.kind())
     if (!kind) {
       if (['program', 'document', 'module', 'source_file', 'translation_unit', 'compilation_unit', 'object', 'stylesheet',
         'export_statement', 'lexical_declaration', 'variable_declaration', 'declaration_list',
         'decorated_definition', 'type_declaration', 'const_declaration', 'impl_item'].includes(node.kind())) {
-        for (const child of node.children()) visit(child, level)
+        for (const child of node.children()) visit(child, level, parentKind)
       }
       return
     }
@@ -211,7 +212,7 @@ function getNativeSymbols(root: SyntaxNode, source: string, max: number): Outlin
     const visibility = /^\s*(private|protected|public)\s/u.exec(header)?.[1]
     symbols.push({
       name: name.text().slice(0, 120),
-      kind,
+      kind: node.kind() === 'function_definition' && parentKind === 'class' ? 'method' : kind,
       signature: compactSignature(exported ? `export ${header}` : header),
       visibility: exported ? 'exported'
         : name.text().startsWith('#') || visibility === 'private' ? 'private'
@@ -222,7 +223,7 @@ function getNativeSymbols(root: SyntaxNode, source: string, max: number): Outlin
       level,
     })
     if (body && ['class', 'interface', 'namespace', 'struct', 'record'].includes(kind)) {
-      for (const child of body.children()) visit(child, level + 1)
+      for (const child of body.children()) visit(child, level + 1, kind)
     }
     if (kind === 'element' && tag?.kind() === 'start_tag') {
       for (const child of node.children()) visit(child, level + 1)

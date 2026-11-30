@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024
 const MAX_TEXT_ROW_BYTES = 480
+const FILTER_STRIDE = 64
 
 export interface StorageReference {
   readonly refId: string
@@ -13,22 +14,79 @@ export interface StorageReference {
   readonly preview: string
 }
 
-interface CacheInput {
+interface CacheOwner {
   sessionId: string
   principalId?: string
   producerTool: string
-  items: readonly Record<string, unknown>[]
   ttlMs: number
   preview?: string
+}
+
+interface CacheInput extends CacheOwner {
+  items: readonly Record<string, unknown>[]
+}
+
+interface Payload {
+  snapshot: string | CacheInput['items']
+  totalBytes: number
+  totalItems: number
+}
+
+function encodeRows(items: CacheInput['items']): Payload {
+  const snapshot = JSON.stringify(items)
+  return { snapshot, totalItems: items.length, totalBytes: Buffer.byteLength(snapshot) }
 }
 
 interface CacheEntry {
   readonly ref: StorageReference
   readonly sessionId: string
   readonly principalId?: string
-  readonly items: readonly Record<string, unknown>[]
+  // Structured producers hand off serialized snapshots. Decode only on the first read.
+  snapshot: Payload['snapshot']
+  lastFilter?: FilterIndex
   // Only multi-page JSON values are memoized. References own and release their encodings.
   jsonFields?: WeakMap<object, string>
+}
+
+interface FilterIndex {
+  filters: [string, unknown][]
+  starts: number[]
+  total: number
+}
+
+function snapshotRows(entry: CacheEntry): CacheInput['items'] {
+  if (typeof entry.snapshot === 'string') entry.snapshot = JSON.parse(entry.snapshot) as CacheInput['items']
+  return entry.snapshot
+}
+
+function matches(row: Record<string, unknown>, filters: [string, unknown][]): boolean {
+  return filters.every(([key, value]) => Object.hasOwn(row, key) && row[key] === value)
+}
+
+// JSON Schema maxLength counts Unicode code points. Most keys fit without scanning.
+function isProjectionKey(key: unknown): key is string {
+  return typeof key === 'string' && (key.length <= 128 ||
+    (key.length <= 256 && Array.from(key).length <= 128))
+}
+
+function filteredIndex(entry: CacheEntry, rows: CacheInput['items'], filters: [string, unknown][]): FilterIndex {
+  const previous = entry.lastFilter
+  if (previous?.filters.length === filters.length && filters.every(([key, value], i) =>
+    previous.filters[i][0] === key && previous.filters[i][1] === value)) return previous
+
+  // A single sparse index per reference bounds memory even when every row matches.
+  const index: FilterIndex = { filters, starts: [], total: 0 }
+  for (let i = 0; i < rows.length; i++) {
+    if (!matches(rows[i], filters)) continue
+    if (index.total % FILTER_STRIDE === 0) index.starts.push(i)
+    index.total++
+  }
+  // Never retain large caller-owned filter objects or arbitrary-length strings.
+  if (filters.every(([key, value]) => key.length <= 128 && (value === null ||
+    typeof value === 'number' || typeof value === 'boolean' || (typeof value === 'string' && value.length <= 256)))) {
+    entry.lastFilter = index
+  }
+  return index
 }
 
 interface ReferenceScope {
@@ -103,7 +161,7 @@ export class ResultCache {
   }
 
   put(params: CacheInput): StorageReference {
-    return this.store(params, Buffer.byteLength(JSON.stringify(params.items), 'utf8'))
+    return this.store(params, encodeRows(params.items))
   }
 
   /** Spill producers must only advertise references that fit the cache. */
@@ -112,25 +170,50 @@ export class ResultCache {
     return this.entries.has(ref.refId) ? ref : undefined
   }
 
+  /** Consume lazy producers only while their complete JSON array can fit in the cache. */
+  tryPutRows(params: CacheOwner & { items: Iterable<Record<string, unknown>> }): StorageReference | undefined {
+    const blocks: string[] = []
+    const pending: string[] = []
+    let totalItems = 0
+    let totalBytes = 2 // array brackets
+    for (const row of params.items) {
+      const encoded = JSON.stringify(row)
+      totalBytes += Buffer.byteLength(encoded) + (totalItems ? 1 : 0)
+      if (totalBytes > MAX_TOTAL_BYTES) {
+        this.capacityEvictions++
+        return undefined
+      }
+      totalItems++
+      pending.push(encoded)
+      // Bound temporary string handles even when millions of tiny rows fit.
+      if (pending.length === 512) {
+        blocks.push(pending.join(','))
+        pending.length = 0
+      }
+    }
+    if (pending.length) blocks.push(pending.join(','))
+    return this.store(params, { snapshot: '[' + blocks.join(',') + ']', totalItems, totalBytes })
+  }
+
   /** Publish related references together so one cannot evict the other before either is returned. */
   tryPutPair(first: CacheInput, second: CacheInput): [StorageReference, StorageReference] | undefined {
-    const firstBytes = Buffer.byteLength(JSON.stringify(first.items), 'utf8')
-    const secondBytes = Buffer.byteLength(JSON.stringify(second.items), 'utf8')
+    const firstPayload = encodeRows(first.items)
+    const secondPayload = encodeRows(second.items)
     const maxRefs = Math.max(1, this.getMaxRefs())
-    if (maxRefs < 2 || firstBytes + secondBytes > MAX_TOTAL_BYTES) {
+    if (maxRefs < 2 || firstPayload.totalBytes + secondPayload.totalBytes > MAX_TOTAL_BYTES) {
       this.capacityEvictions += 2
       return undefined
     }
     const now = this.now()
-    const a = this.createEntry(first, firstBytes, now)
-    const b = this.createEntry(second, secondBytes, now)
+    const a = this.createEntry(first, firstPayload, now)
+    const b = this.createEntry(second, secondPayload, now)
     this.retain(a)
     this.retain(b)
     this.prune(now, maxRefs)
-    return [a.ref, b.ref]
+    return [{ ...a.ref }, { ...b.ref }]
   }
 
-  private createEntry(params: CacheInput, totalBytes: number, now: number): CacheEntry {
+  private createEntry(params: CacheOwner, { totalItems, totalBytes, snapshot }: Payload, now: number): CacheEntry {
     const id = randomUUID()
     const refId = `ref://${encodeURIComponent(params.sessionId)}/${encodeURIComponent(params.producerTool)}/${id}`
     const ref: StorageReference = {
@@ -138,11 +221,11 @@ export class ResultCache {
       createdAt: now,
       ttlMs: Math.max(0, params.ttlMs),
       producerTool: params.producerTool,
-      totalItems: params.items.length,
+      totalItems,
       totalBytes,
-      preview: params.preview ?? `${params.producerTool}: ${params.items.length} items (${totalBytes} bytes)`,
+      preview: params.preview ?? `${params.producerTool}: ${totalItems} items (${totalBytes} bytes)`,
     }
-    return { ref, sessionId: params.sessionId, principalId: params.principalId, items: params.items }
+    return { ref, sessionId: params.sessionId, principalId: params.principalId, snapshot }
   }
 
   private retain(entry: CacheEntry): void {
@@ -152,24 +235,17 @@ export class ResultCache {
     this.totalBytes += ref.totalBytes
   }
 
-  private store(params: CacheInput, totalBytes: number): StorageReference {
+  private store(params: CacheOwner, payload: Payload): StorageReference {
     const now = this.now()
-    const entry = this.createEntry(params, totalBytes, now)
-    if (totalBytes > MAX_TOTAL_BYTES) this.capacityEvictions++
+    const entry = this.createEntry(params, payload, now)
+    if (payload.totalBytes > MAX_TOTAL_BYTES) this.capacityEvictions++
     else this.retain(entry)
     this.prune(now)
-    return entry.ref
+    return { ...entry.ref }
   }
 
   /** Preserve exact content while keeping every row within the smallest supported page. */
-  putText(params: {
-    sessionId: string
-    principalId?: string
-    producerTool: string
-    text: string
-    ttlMs: number
-    preview?: string
-  }): StorageReference | undefined {
+  putText(params: CacheOwner & { text: string }): StorageReference | undefined {
     if (Buffer.byteLength(params.text, 'utf8') > MAX_TOTAL_BYTES) return undefined
     const items: { text: string }[] = []
     const rowOverhead = Buffer.byteLength('{"text":""}', 'utf8')
@@ -193,7 +269,7 @@ export class ResultCache {
       i += width
     }
     if (!append(params.text.length)) return undefined
-    return this.store({ ...params, items }, accounted)
+    return this.store(params, { snapshot: items, totalItems: items.length, totalBytes: accounted })
   }
 
   private lookup(params: ReferenceScope): CacheEntry | undefined {
@@ -214,10 +290,10 @@ export class ResultCache {
     const entry = this.lookup(params)
     const { refId, rowIndex, field, maxBytes } = params
     if (!entry) return { ok: false, refId, error: 'reference-not-found' }
-    if (typeof rowIndex !== 'number' || !Number.isSafeInteger(rowIndex) || rowIndex < 0 || rowIndex >= entry.items.length) {
+    if (typeof rowIndex !== 'number' || !Number.isSafeInteger(rowIndex) || rowIndex < 0 || rowIndex >= entry.ref.totalItems) {
       return { ok: false, refId, error: 'invalid-row-index' }
     }
-    const row = entry.items[rowIndex]
+    const row = snapshotRows(entry)[rowIndex]
     if (typeof field !== 'string' || !Object.prototype.propertyIsEnumerable.call(row, field)) {
       return { ok: false, refId, error: 'field-not-found' }
     }
@@ -258,49 +334,63 @@ export class ResultCache {
     offset?: number
     limit?: number
     maxBytes?: number
-    fields?: readonly string[]
-    equals?: Record<string, unknown>
+    fields?: unknown
+    equals?: unknown
   }): PageResult {
     const entry = this.lookup(params)
     if (!entry) return { ok: false, refId: params.refId, error: 'reference-not-found' }
-    let matchingRows: number[] | undefined
-    if (params.equals && typeof params.equals === 'object') {
-      const filters = Object.entries(params.equals).slice(0, 16)
-      if (filters.length > 0) {
-        matchingRows = []
-        for (let i = 0; i < entry.items.length; i++) {
-          if (filters.every(([k, v]) => entry.items[i][k] === v)) matchingRows.push(i)
-        }
-      }
+    const { refId, fields: requestedFields, equals } = params
+    if (equals !== undefined && (equals === null || typeof equals !== 'object' ||
+      Object.prototype.toString.call(equals) !== '[object Object]')) {
+      return { ok: false, refId, error: 'invalid-equals' }
     }
-    const totalFiltered = matchingRows?.length ?? entry.items.length
+    const filters: [string, unknown][] = []
+    for (const key in equals) {
+      if (!Object.hasOwn(equals, key)) continue
+      if (filters.length === 16) return { ok: false, refId, error: 'invalid-equals' }
+      filters.push([key, (equals as Record<string, unknown>)[key]])
+    }
+    if (requestedFields !== undefined && (!Array.isArray(requestedFields) || requestedFields.length > 32 ||
+      requestedFields.includes(undefined) || !requestedFields.every(isProjectionKey))) return { ok: false, refId, error: 'invalid-fields' }
+    const fields = requestedFields?.length ? requestedFields : null
+    const rows = snapshotRows(entry)
+    const view = filters.length ? filteredIndex(entry, rows, filters) : undefined
+    const totalFiltered = view?.total ?? rows.length
 
     const offset = Math.max(0, Math.floor(params.offset ?? 0))
     const limit = Math.max(1, Math.min(512, Math.floor(params.limit ?? 64)))
     const maxBytes = pageByteBudget(params.maxBytes)
-    const fields = Array.isArray(params.fields) && params.fields.length > 0
-      ? params.fields.slice(0, 32).filter((f): f is string => typeof f === 'string' && f.length <= 128)
-      : null
 
     const pageItems: Record<string, unknown>[] = []
     let bytesUsed = 2
     let index = offset
+    let rawIndex = offset
+    if (view && offset < totalFiltered) {
+      rawIndex = view.starts[Math.floor(offset / FILTER_STRIDE)]
+      let skip = offset % FILTER_STRIDE
+      while (skip > 0) {
+        if (matches(rows[rawIndex++], filters)) skip--
+      }
+    }
 
     while (index < totalFiltered && pageItems.length < limit) {
-      const rowIndex = matchingRows?.[index] ?? index
-      const sourceRow = entry.items[rowIndex]
+      const rowIndex = rawIndex++
+      const sourceRow = rows[rowIndex]
+      if (view && !matches(sourceRow, filters)) continue
       const projected = fields
         ? Object.fromEntries(fields.filter(k => Object.hasOwn(sourceRow, k)).map(k => [k, sourceRow[k]]))
         : sourceRow
-      const itemBytes = Buffer.byteLength(JSON.stringify(projected), 'utf8') + (pageItems.length > 0 ? 1 : 0)
+      const serialized = JSON.stringify(projected)
+      const itemBytes = Buffer.byteLength(serialized, 'utf8') + (pageItems.length > 0 ? 1 : 0)
       if (bytesUsed + itemBytes > maxBytes) {
         if (pageItems.length === 0) {
-          const fieldNames = Object.keys(projected).filter(key => key.length <= 128).slice(0, 32)
+          const fieldNames = Object.keys(projected).filter(isProjectionKey).slice(0, 32)
           return { ok: false, refId: params.refId, error: 'row-exceeds-max-bytes', rowIndex, fieldNames }
         }
         break
       }
-      pageItems.push(projected)
+      // Page results go back to tool callers, including Host plugins. Keep the snapshot private.
+      pageItems.push(JSON.parse(serialized) as Record<string, unknown>)
       bytesUsed += itemBytes
       index++
     }
@@ -318,6 +408,7 @@ export class ResultCache {
   }
 
   release(sessionId: string, refId: string, principalId?: string): boolean {
+    this.prune(this.now())
     const entry = this.entries.get(refId)
     if (!entry || entry.sessionId !== sessionId || entry.principalId !== principalId) return false
     return this.deleteEntry(refId)
@@ -341,7 +432,7 @@ export class ResultCache {
   stats() {
     this.prune(this.now())
     let totalItems = 0
-    for (const entry of this.entries.values()) totalItems += entry.items.length
+    for (const entry of this.entries.values()) totalItems += entry.ref.totalItems
     const lookups = this.hits + this.misses
     return {
       totalRefs: this.entries.size, totalBytes: this.totalBytes, totalItems,

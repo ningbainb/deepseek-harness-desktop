@@ -3,7 +3,7 @@ import { access, realpath, stat } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { delimiter, extname, isAbsolute, join, normalize, relative, sep } from 'node:path';
 import { promisify } from 'node:util';
-import { loadSyntaxApi, outlineSource } from "./ast-outline.js";
+import { languageFor, loadSyntaxApi, outlineSource } from "./ast-outline.js";
 import { readWorkspaceCodeFile, selectCodeFiles } from "./code-files.js";
 const execFileAsync = promisify(execFile);
 export async function resolveGitExecutable(workspace) {
@@ -74,10 +74,12 @@ function safeMapText(text) {
 function estimateTokens(text) {
     return Math.ceil(Buffer.byteLength(text, 'utf8') / 2);
 }
-const SOURCE_EXTENSIONS = new Set([
-    '.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs', '.py', '.go', '.rs',
-    '.java', '.c', '.h', '.cpp', '.cc', '.hpp', '.cs', '.rb', '.php', '.swift', '.kt', '.vue', '.svelte',
-]);
+const TEXT_OUTLINE_EXTENSIONS = new Set(['.rb', '.php', '.swift', '.kt', '.vue', '.svelte']);
+function isMapSource(path) {
+    const language = languageFor(path);
+    // Data files contribute paths. Only source files contribute declaration signatures.
+    return language ? language !== 'json' : TEXT_OUTLINE_EXTENSIONS.has(extname(path).toLowerCase());
+}
 export async function mapRepository(root, params, signal) {
     const selected = await selectCodeFiles(root, params, 700, signal);
     if (selected.error)
@@ -85,13 +87,13 @@ export async function mapRepository(root, params, signal) {
     const maxTokens = Math.max(40, Math.min(12_000, params.maxTokens ?? 4000));
     const [api, churn] = await Promise.all([loadSyntaxApi(), recentChanges(root, signal)]);
     const score = (path) => 3 * Math.log2(1 + (churn.get(path) ?? 0))
-        + (SOURCE_EXTENSIONS.has(extname(path).toLowerCase()) ? 2 : 0) - Math.min(5, path.split('/').length) * 0.5;
+        + (isMapSource(path) ? 2 : 0) - Math.min(5, path.split('/').length) * 0.5;
     const ordered = selected.paths.sort((a, b) => score(b) - score(a) || a.localeCompare(b)).slice(0, 200);
     const names = new Map();
     const previews = [];
     for (const path of ordered) {
         signal?.throwIfAborted();
-        if (!SOURCE_EXTENSIONS.has(extname(path).toLowerCase())) {
+        if (!isMapSource(path)) {
             previews.push({ path, symbols: [] });
             continue;
         }

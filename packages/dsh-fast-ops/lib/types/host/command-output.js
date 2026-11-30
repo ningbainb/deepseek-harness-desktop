@@ -21,9 +21,7 @@ export function denoiseCommandOutput(raw, command, settings) {
     const { rule, gitOperation } = ruleFor(command) ?? {};
     if (rule && !settings[rule])
         return undefined;
-    const lines = stripVTControlCharacters(raw)
-        .split(/\r?\n/u)
-        .map(line => line.replace(/\r+$/u, '').split('\r').at(-1) ?? '');
+    const lines = stripVTControlCharacters(raw).split(/\r\n|[\r\n]/u);
     const out = [];
     let passing = 0;
     let duplicateDiagnostics = 0;
@@ -32,14 +30,14 @@ export function denoiseCommandOutput(raw, command, settings) {
     let shortCommits = 0;
     let insideHunk = false;
     let stderr = false;
+    let statusSection = '';
     const seenDiagnostics = new Set();
     const statusCounts = new Map();
-    const omittedStatuses = new Map();
     for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
         if (/^\[stderr\]\s*$/iu.test(line))
             stderr = true;
-        if (!stderr && rule === 'test' && /^(?:ok \d+ - |(?:PASS|PASSED)\s+\S|\s*[\u2713\u221a]\s+\S|.+::\w+\s+PASSED(?:\s+\[.*\])?$)/u.test(line)) {
+        if (!stderr && rule === 'test' && isPassingTest(line)) {
             passing++;
             continue;
         }
@@ -52,15 +50,16 @@ export function denoiseCommandOutput(raw, command, settings) {
         }
         if (!stderr && rule === 'git') {
             if (gitOperation === 'status') {
-                const kind = /^([ MADRCUT?!]{2})\s+\S/u.exec(line)?.[1].trim()
-                    || /^\t(modified|new file|deleted|renamed|copied|typechange):/u.exec(line)?.[1];
+                if (/^(Changes to be committed|Changes not staged for commit|Unmerged paths):$/u.test(line))
+                    statusSection = line;
+                const xy = /^([ MADRCUT?!]{2})\s+\S/u.exec(line)?.[1];
+                const change = /^\t(modified|new file|deleted|renamed|copied|typechange):/u.exec(line)?.[1];
+                const kind = xy ? JSON.stringify(xy) : change && (statusSection ? statusSection + ' ' + change : change);
                 if (kind) {
                     const count = (statusCounts.get(kind) ?? 0) + 1;
                     statusCounts.set(kind, count);
-                    if (count > 12) {
-                        omittedStatuses.set(kind, count - 12);
+                    if (count > 12)
                         continue;
-                    }
                 }
             }
             if (gitOperation === 'log' && /^[a-f0-9]{7,40} \S/u.test(line) && ++shortCommits > 30)
@@ -98,8 +97,17 @@ export function denoiseCommandOutput(raw, command, settings) {
         out.push(`[${hiddenGitChanges} Git hunk lines omitted]`);
     if (shortCommits > 30)
         out.push(`[${shortCommits - 30} earlier Git commits omitted]`);
-    for (const [kind, omitted] of omittedStatuses)
-        out.push(`[${omitted} more Git status entries of type ${kind}]`);
+    for (const [kind, count] of statusCounts) {
+        if (count > 12)
+            out.push(`[${count - 12} more Git status entries of type ${kind}]`);
+    }
     const text = out.join('\n').trimEnd();
     return raw.length - text.length >= 220 ? text : undefined;
+}
+function isPassingTest(line) {
+    if (/^ok \d+ - /u.test(line))
+        return !/\s#\s*(?:skip|todo)\b/iu.test(line);
+    if (/^test \S+ \.\.\. ok$/u.test(line))
+        return true;
+    return /^(?:(?:PASS|PASSED)\s+\S|\s*[\u2713\u221a]\s+\S|.+::\w+\s+PASSED(?:\s+\[.*\])?$)/u.test(line);
 }

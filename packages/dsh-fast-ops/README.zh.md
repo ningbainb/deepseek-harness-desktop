@@ -12,6 +12,20 @@ nbfast（`@ningbainb/dsh-fast-ops`）为 DeepSeek Harness 社区桌面版提供�
 
 缓存满时按实际访问顺序回收引用。单份结构化结果超过 16 MiB 容量时，工具返回 `result-exceeds-cache-capacity`。这时可缩小文件行范围、表格选区或搜索范围。已有引用继续遵循原本的有效期和回收规则。
 
+## 文件工具与按需发现
+
+| **工具** | **用法与返回值** |
+| --- | --- |
+| `fast_discover` | 用 `{"action":"list","query":"表格"}` 查询候选工具。省略 `query` 可浏览全部九个按需工具。关键字、`select:<名称>`、`all` 或 `*` 会为当前 Agent 启用匹配项，支持中英文检索。 |
+| `fast_read_files` | 每批最多读 32 个范围。每项分别给出版本、错误或从 1 开始的续读行 `nextOffset`。准备多行精确编辑时，在该范围传 `preserveLineEndings: true` 保留行间的原始换行。默认将 CRLF 显示为 LF。 |
+| `fast_search` | 按相对文件或目录做 glob 或 grep。grep 每个结果窗口最多容纳 2,000 个命中。`nextOffset` 用于继续全局检索。溢出窗口从全局 `refOffset` 开始，对应引用的第 0 行。核对 `complete` 和 `truncationReasons` 再判断命中总数。 |
+| `fast_edit_batch` | 传入刚读到的 `expectedRevision`，对一个 UTF-8 文件应用 1 至 100 段唯一且互不重叠的编辑。`dryRun: true` 可预览。编码无效或版本冲突时停止写入。 |
+| `fast_stat` | 分块计算实际字节数、行数和 SHA-256。目录、二进制文件和不存在的路径各自有对应的返回值。检测到读取期间文件变化时返回 `file-changed`。 |
+| `fast_diff` | 比较文件原文与拟写入文本。行号对齐的远距离替换会分开显示，单独修改换行符也会在预览中标明。 |
+| `fast_replace` | 在单个文件或目录中预览字面替换，可从 `skippedPaths` 和 `truncationReasons` 查看扫描缺口。用 `dryRun: false` 应用时会重新扫描，并在写入时复核读到的版本。 |
+| `fast_read_table` | 按列选择、按零基行号读取 CSV 或 TSV。支持 UTF-8 BOM、引号内换行与文件末尾的空引号记录。溢出时，在缓存配额内保留有序的完整列投影。 |
+| `fast_result` | 在原会话读取、筛选或投影固定快照。`equals` 最多接受 16 个键，`fields` 最多接受 32 个字段名。字段超出单页预算时使用返回的原始行号，分段示例见下文。 |
+
 ## 分段读取大字段
 
 使用 `fast_result` 的 `page` 操作按行分页，可通过 `equals` 筛选、通过 `fields` 选择列。若一行超过字节预算，响应会给出从零开始的原始行号 `rowIndex` 及建议字段名。继续用同一引用读取所需字段。例如，响应给出的行号为 3，字段为 `content`，可使用以下请求。
@@ -35,9 +49,13 @@ nbfast（`@ningbainb/dsh-fast-ops`）为 DeepSeek Harness 社区桌面版提供�
 
 原生解析器或语法库不可用时，大纲标记 `parser: 'fallback'`，搜索可回退到字面匹配，语法级写入要求存在受支持的解析器。设置卡显示解析器可用状态。
 
+大纲包含 Python 类及其方法。字面搜索回退支持跨行匹配，列号按 UTF-16 计算。应用 AST 改写时可以原样传回预览的 `expectedRevisions`。通过 `skippedUnsupportedFiles` 查看不支持的文件数，全部输入均不支持时返回 `unsupported-language`。仓库地图支持 HTML 标签和 CSS 选择器。
+
 ## 终端输出
 
 nbfast 可精简长终端输出中的测试成功记录、重复警告、重复构建诊断和长 Git 差异正文，同时保留失败诊断。终端工具返回的输出能放入会话结果缓存时，摘要会附带 `ref://` 引用。通过 `fast_result` 分页并按顺序拼接 `text` 字段，可还原终端工具结果中的 ANSI 序列和原始换行。命令超出官方终端工具自身的捕获上限时，结果会保留工具原有的完整输出文件提示。引用仅限当前主体和会话使用，受缓存保留时长及淘汰策略限制。设置卡提供总开关及 Git、测试、构建的独立控制。
+
+Git 状态分别保留暂存区和工作区的示例。测试摘要保留 TAP 的 SKIP/TODO 原因、失败记录和以回车分隔的诊断，同时可以折叠通过的 Rust 测试。
 
 ## 致谢与来源
 

@@ -3,30 +3,40 @@ import { getHostService, } from "../core/host-types.js";
 function agentDirectory(agent) {
     return agent.session?.header?.cwd || agent.workspace?.path || agent.cwd;
 }
-export async function resolveCodeWorkspace(ctx, agent, signal) {
-    if (!agent)
-        return undefined;
-    const directory = getHostService(ctx, 'workingDirectory');
+async function resolveAgentWorkspace(ctx, agent, signal) {
     try {
         signal?.throwIfAborted();
+        const sessionAllowed = remoteSessionCheck(ctx, agent);
+        if (!sessionAllowed())
+            return undefined;
+        const directory = getHostService(ctx, 'workingDirectory');
         const root = directory ? await directory.ensure(agent, signal) : agentDirectory(agent);
-        return typeof root === 'string' && isAbsolute(root) ? root : undefined;
+        signal?.throwIfAborted();
+        if (typeof root !== 'string' || !isAbsolute(root) || !sessionAllowed())
+            return undefined;
+        return { root, sessionAllowed };
     }
     catch {
         signal?.throwIfAborted();
         return undefined;
     }
 }
-function remoteSessionCheck(ctx, session) {
+export async function resolveCodeWorkspace(ctx, agent, signal) {
+    return agent ? (await resolveAgentWorkspace(ctx, agent, signal))?.root : undefined;
+}
+function remoteSessionCheck(ctx, agent) {
     const users = () => getHostService(ctx, 'userScope');
-    const caller = users()?.currentScope?.();
+    const { source, principalId, deviceId } = users()?.currentScope?.() ?? {};
+    const session = agent.session;
+    const sessionId = session?.id;
     return () => {
         const service = users();
         const active = service?.currentScope?.();
-        if (caller?.source === 'remote' && (active?.source !== 'remote'
-            || active.principalId !== caller.principalId || active.deviceId !== caller.deviceId))
+        if (source === 'remote' && (active?.source !== 'remote'
+            || active.principalId !== principalId || active.deviceId !== deviceId))
             return false;
-        return active?.source !== 'remote' || Boolean(session?.id && service?.canAccess?.(active, { kind: 'session', sessionId: session.id }).allowed);
+        return active?.source !== 'remote' || Boolean(sessionId && agent.session === session && agent.session?.id === sessionId
+            && service?.canAccess?.(active, { kind: 'session', sessionId }).allowed);
     };
 }
 function sameDirectory(root, current) {
@@ -55,20 +65,12 @@ export async function withEditWorkspace(ctx, exec, preview, run) {
     const unavailable = { ok: false, error: 'workspace-unavailable' };
     if (!agent || (!preview && !session?.id))
         return unavailable;
-    let sessionAllowed;
-    try {
-        sessionAllowed = remoteSessionCheck(ctx, session);
-        if (!sessionAllowed())
-            return unavailable;
-    }
-    catch {
-        return unavailable;
-    }
     const hadPolicy = Boolean(getHostService(ctx, 'sandboxPolicy'));
     const hadDirectory = Boolean(getHostService(ctx, 'workingDirectory'));
-    const root = await resolveCodeWorkspace(ctx, agent, exec?.signal);
-    if (!root)
+    const workspace = await resolveAgentWorkspace(ctx, agent, exec?.signal);
+    if (!workspace)
         return unavailable;
+    const { root, sessionAllowed } = workspace;
     const checkWrite = purpose => {
         if (purpose !== 'rollback' && exec?.signal?.aborted)
             return 'cancelled';

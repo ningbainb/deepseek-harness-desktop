@@ -12,6 +12,20 @@ A batch reads and hashes each distinct file once. Only the requested line ranges
 
 Spill references follow access order when the cache fills. If a structured result exceeds the 16 MiB cache capacity, the tool reports `result-exceeds-cache-capacity`. Request a narrower file range, table selection or search. Previously cached results remain available under the usual expiry and eviction rules.
 
+## File tools and discovery
+
+| **Tool** | **Usage and result contract** |
+| --- | --- |
+| `fast_discover` | Use `{"action":"list","query":"table"}` to browse without loading schemas. List with no query to see all nine specialized tools. A keyword, `select:<name>`, `all` or `*` activates matches for the requesting agent. English and Chinese keywords work. |
+| `fast_read_files` | Request up to 32 ranges. Each returns its own revision, error or 1-based `nextOffset`. Set `preserveLineEndings: true` on a range when passing multiline text to an exact edit. The default view normalizes CRLF to LF. |
+| `fast_search` | Glob or grep a relative file or directory. A grep window holds up to 2,000 matches. `nextOffset` resumes the search globally. A spilled window starts at `refOffset` and its reference starts at row zero. Check `complete` and `truncationReasons` before treating counts as final. |
+| `fast_edit_batch` | Supply the observed `expectedRevision` and 1–100 unique, non-overlapping edits for one UTF-8 file. `dryRun: true` previews the changes. Invalid UTF-8 or a changed revision stops the write. |
+| `fast_stat` | Stream byte size, line count and SHA-256 using bounded working memory. Directories, binary files and missing paths retain their own result shapes. A change detected during the scan returns `file-changed`. |
+| `fast_diff` | Compare proposed text with a file. Distant replacements at aligned line numbers yield separate hunks. A line-ending-only change is identified explicitly. |
+| `fast_replace` | Preview literal replacements in a file or directory. Inspect any `skippedPaths` and `truncationReasons`. Applying with `dryRun: false` rescans the files and checks the observed revisions at write time. |
+| `fast_read_table` | Read CSV or TSV with column selection and zero-based row paging. UTF-8 BOMs, multiline quoted values and a final quoted empty record are supported. A spill retains the full ordered projection within the reference quota. |
+| `fast_result` | Read, filter or project an immutable snapshot in its originating session. `equals` accepts up to 16 keys, `fields` up to 32 names. Use the returned raw row index for a field larger than the page budget. See the cursor example below. |
+
 ## Reading large fields
 
 Use the usual `fast_result` action `page` to page rows, including `equals` filters and `fields` projections. If a row exceeds the byte budget, the response includes its original zero-based `rowIndex` and field name suggestions. Request one field from that same reference. For example, if the response reports row 3 and the field is `content`, send this request.
@@ -35,9 +49,13 @@ Use `fast_discover` with `select:<tool>` to activate tools as needed.
 
 When the native parser or grammar is unavailable, the outline reports `parser: 'fallback'`, search can use literal matching, and structural rewrites require a supported parser. The settings card reports parser availability.
 
+Python class and method declarations are included in outlines. The literal-search fallback can match across line endings and reports UTF-16 columns. Use the preview’s returned `expectedRevisions` for a rewrite. `skippedUnsupportedFiles` counts unsupported inputs. A list consisting solely of unsupported inputs returns `unsupported-language`. Repository maps include HTML tags and CSS selectors.
+
 ## Terminal output
 
 For long shell results, nbfast can hide routine successful test records, repeated warnings, duplicate build diagnostics, and long Git diff bodies. It retains failure diagnostics and adds a `ref://` handle when the output supplied by the shell tool fits the session result cache. Page with `fast_result` and concatenate the `text` fields in order to recover the exact shell-tool result, including ANSI sequences and line endings. Commands exceeding the official shell tool's own capture limit retain its original spill-file notice. References are scoped to the current principal and session, subject to cache expiration and eviction. The settings card includes a master switch and individual Git, test, and build controls.
+
+Git status keeps separate staged and unstaged examples. Test summaries retain TAP SKIP/TODO reasons, failures and diagnostics separated by carriage returns. Passing Rust tests can be folded.
 
 ## Attribution
 

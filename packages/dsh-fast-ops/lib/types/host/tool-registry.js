@@ -13,15 +13,42 @@ export const SPECIALIZED_TOOLS = [
 ];
 export const ALL_FAST_OPS_TOOLS = [...RESIDENT_TOOLS, ...SPECIALIZED_TOOLS];
 const SPECIALIZED_CATALOG = {
-    fast_stat: 'Inspect file/directory metadata, size, line count, binary status, and SHA-256 revision.',
-    fast_diff: 'Preview unified line diff between current file and proposed content without writing.',
-    fast_replace: 'Batch literal replacement across glob-matched files (dryRun defaults to true).',
-    fast_read_table: 'Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.',
-    fast_result: 'Page, filter (equals), project (fields), or release cached ref:// results. On row-exceeds-max-bytes use action field with the returned raw rowIndex and one field name; concatenate text chunks using nextStart until null. For json encoding, parse the joined text.',
-    fast_outline: 'Read declaration names, signatures and exact line ranges without loading function bodies.',
-    fast_ast_search: 'Find syntax patterns with ast-grep metavariables. Returns exact revisions and optional line context.',
-    fast_ast_rewrite: 'Preview a syntax-pattern rewrite, or apply it using the exact file revisions from that preview.',
-    fast_repo_map: 'Return a credential-filtered repository map of paths and signatures within a token budget.',
+    fast_stat: {
+        description: 'Inspect file/directory metadata, size, line count, binary status, and SHA-256 revision.',
+        keywords: 'metadata checksum 文件属性 元数据 大小 哈希 行数',
+    },
+    fast_diff: {
+        description: 'Preview unified line diff between current file and proposed content without writing.',
+        keywords: 'compare 差异 对比 比较',
+    },
+    fast_replace: {
+        description: 'Batch literal replacement across glob-matched files (dryRun defaults to true).',
+        keywords: 'bulk replace 跨文件 替换',
+    },
+    fast_read_table: {
+        description: 'Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.',
+        keywords: 'spreadsheet table columns 表格 读表 列 行',
+    },
+    fast_result: {
+        description: 'Page, filter (equals), project (fields), or release cached ref:// results. On row-exceeds-max-bytes use action field with the returned raw rowIndex and one field name; concatenate text chunks using nextStart until null. For json encoding, parse the joined text.',
+        keywords: 'cache cursor chunk 缓存 引用 分页 分段',
+    },
+    fast_outline: {
+        description: 'Read declaration names, signatures and exact line ranges without loading function bodies.',
+        keywords: 'outline declarations symbols 大纲 声明 符号',
+    },
+    fast_ast_search: {
+        description: 'Find syntax patterns with ast-grep metavariables. Returns exact revisions and optional line context.',
+        keywords: 'syntax pattern 语法 搜索 模式匹配',
+    },
+    fast_ast_rewrite: {
+        description: 'Preview a syntax-pattern rewrite, or apply it using the exact file revisions from that preview.',
+        keywords: 'syntax rewrite 语法 改写 重构',
+    },
+    fast_repo_map: {
+        description: 'Return a credential-filtered repository map of paths and signatures within a token budget.',
+        keywords: 'repository map 仓库 地图 项目结构',
+    },
 };
 export const FAST_OPS_RESULTS_SERVICE = 'fastOpsResults';
 export class FastOpsController {
@@ -76,17 +103,22 @@ export class FastOpsController {
         });
         if (!ref)
             return undefined;
+        this.recordSpill(input.agent);
+        return ref;
+    }
+    recordSpill(agent) {
         this.counters.cacheSpills++;
-        const activated = this.activatedSetFor(input.agent);
+        if (!agent)
+            return;
+        const activated = this.activatedSetFor(agent);
         if (!activated.has('fast_result')) {
             activated.add('fast_result');
             this.counters.toolsActivated++;
             try {
-                this.reapply(input.agent);
+                this.reapply(agent);
             }
             catch { /* The explicit discover tool remains available. */ }
         }
-        return ref;
     }
     projectCommandResult(exec, result, decision) {
         if (!['bash', 'pwsh'].includes(exec.name) || result.isError || decision.kind !== 'accept'
@@ -120,20 +152,6 @@ export class FastOpsController {
         const serialized = typeof inlinePayload === 'string' ? inlinePayload : JSON.stringify(inlinePayload);
         const inlineBytes = Buffer.byteLength(serialized ?? '', 'utf8');
         this.counters.spillTokensSaved += Math.floor(Math.max(0, spilledBytes - inlineBytes) / 4);
-    }
-    resolveWorkspaceRoot(agent) {
-        if (agent?.workspace?.path)
-            return agent.workspace.path;
-        if (agent?.cwd)
-            return agent.cwd;
-        const registry = getHostService(this.ctx, 'workspaceRegistry');
-        try {
-            const first = registry?.list?.()[0];
-            if (first?.path)
-                return first.path;
-        }
-        catch { }
-        return process.cwd();
     }
     activatedSetFor(agent) {
         if (!agent || typeof agent !== 'object')
@@ -305,13 +323,14 @@ export class FastOpsController {
                     required: ['files'],
                     properties: {
                         files: {
-                            type: 'array',
+                            type: 'array', minItems: 1, maxItems: 32,
                             items: {
                                 type: 'object',
                                 additionalProperties: false,
                                 required: ['path'],
                                 properties: {
                                     path: { type: 'string' },
+                                    preserveLineEndings: { type: 'boolean', description: 'Keep original line endings in the range for exact edits.' },
                                     offset: { type: 'integer', description: '1-based start line; default 1.' },
                                     limit: { type: 'integer', description: '1-2000 lines; default 200.' },
                                 },
@@ -324,14 +343,17 @@ export class FastOpsController {
                     const files = Array.isArray(args?.files) ? args.files : [];
                     this.counters.filesReadInBatches += files.length;
                     const settings = this.getSettings();
-                    const result = await readFilesBatch(this.resolveWorkspaceRoot(exec?.agent), files, {
+                    const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+                    if (!root)
+                        return noWorkspace;
+                    const result = await readFilesBatch(root, files, {
                         ...this.cacheScope(exec?.agent),
                         maxInlineBytes: settings.maxInlineBytes,
                         ttlMs: settings.resultCacheTtlMs,
                         cache: this.cache,
                     });
                     if (result.spilled) {
-                        this.counters.cacheSpills++;
+                        this.recordSpill(exec?.agent);
                         this.recordSpillSavings(result.ref?.totalBytes ?? 0, result);
                     }
                     return result;
@@ -346,7 +368,7 @@ export class FastOpsController {
                     required: ['mode'],
                     properties: {
                         mode: { type: 'string', enum: ['glob', 'grep'] },
-                        path: { type: 'string', description: 'Relative workspace directory; default ".".' },
+                        path: { type: 'string', description: 'Relative workspace file or directory; default ".".' },
                         include: { type: 'array', items: { type: 'string' } },
                         pattern: { type: 'string', description: 'Required for grep.' },
                         literal: { type: 'boolean' },
@@ -361,14 +383,17 @@ export class FastOpsController {
                 execute: async (args, exec) => {
                     this.counters.batchCalls++;
                     const settings = this.getSettings();
-                    const res = await searchWorkspace(this.resolveWorkspaceRoot(exec?.agent), args, {
+                    const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+                    if (!root)
+                        return noWorkspace;
+                    const res = await searchWorkspace(root, args, {
                         ...this.cacheScope(exec?.agent),
                         maxInlineBytes: settings.maxInlineBytes,
                         ttlMs: settings.resultCacheTtlMs,
                         cache: this.cache,
                     });
                     if ('spilled' in res && res.spilled) {
-                        this.counters.cacheSpills++;
+                        this.recordSpill(exec?.agent);
                         const refBytes = 'ref' in res ? (res.ref?.totalBytes ?? 0) : 0;
                         const contextRefBytes = 'contextRef' in res ? (res.contextRef?.totalBytes ?? 0) : 0;
                         this.recordSpillSavings(refBytes + contextRefBytes, res);
@@ -408,34 +433,45 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_discover',
-                description: 'Activate specialized nbfast file, AST, repository map, and result tools on demand by keyword or select:<tool>.',
+                description: 'Discover specialized nbfast tools by name or keyword. List candidates without loading, or activate them for the next step.',
                 parameters: {
                     type: 'object',
                     additionalProperties: false,
-                    required: ['query'],
                     properties: {
-                        query: { type: 'string', description: 'Keyword or select:<tool_name> (or "all").' },
+                        query: { type: 'string', description: 'English or Chinese keyword, select:<tool_name>, or all.' },
+                        action: { type: 'string', enum: ['activate', 'list'], description: 'Default: activate. List without a query to browse all specialized tools.' },
                     },
                 },
                 execute: (args, exec) => {
+                    const list = args?.action === 'list';
                     const query = String(args?.query ?? '').trim().toLowerCase();
-                    const set = this.activatedSetFor(exec?.agent);
-                    const matched = [];
-                    for (const name of SPECIALIZED_TOOLS) {
-                        const desc = SPECIALIZED_CATALOG[name].toLowerCase();
-                        const exact = query === `select:${name}` || query === name || query === 'all' || query === '*';
-                        if (exact || (query.length > 0 && (name.includes(query) || desc.includes(query)))) {
-                            if (!set.has(name)) {
-                                set.add(name);
-                                this.counters.toolsActivated++;
-                            }
-                            matched.push(name);
+                    const words = query.split(/\s+/u);
+                    const matched = SPECIALIZED_TOOLS.filter(name => {
+                        if (!query)
+                            return list;
+                        if (query.startsWith('select:'))
+                            return query.slice(7) === name;
+                        if (query === '*' || query === 'all' || query === name)
+                            return true;
+                        const searchable = name + ' ' + SPECIALIZED_CATALOG[name].description.toLowerCase() + ' ' + SPECIALIZED_CATALOG[name].keywords;
+                        return words.every(word => searchable.includes(word));
+                    });
+                    const catalog = matched.map(name => ({ name, description: SPECIALIZED_CATALOG[name].description }));
+                    if (list)
+                        return { activated: [], catalog, note: 'Use select:<tool_name> to activate a tool.' };
+                    if (!exec?.agent)
+                        return { activated: [], catalog, note: 'Activation requires an active agent.' };
+                    const set = this.activatedSetFor(exec.agent);
+                    for (const name of matched) {
+                        if (!set.has(name)) {
+                            set.add(name);
+                            this.counters.toolsActivated++;
                         }
                     }
-                    this.reapply(exec?.agent);
+                    this.reapply(exec.agent);
                     return {
                         activated: matched,
-                        catalog: matched.map(name => ({ name, description: SPECIALIZED_CATALOG[name] })),
+                        catalog,
                         note: matched.length > 0
                             ? 'Activated for the next step in this session.'
                             : `No match. Available: ${SPECIALIZED_TOOLS.join(', ')}`,
@@ -444,18 +480,21 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_stat',
-                description: SPECIALIZED_CATALOG.fast_stat,
+                description: SPECIALIZED_CATALOG.fast_stat.description,
                 parameters: {
                     type: 'object',
                     additionalProperties: false,
                     required: ['path'],
                     properties: { path: { type: 'string' } },
                 },
-                execute: (args, exec) => statFile(this.resolveWorkspaceRoot(exec?.agent), String(args?.path ?? '')),
+                execute: async (args, exec) => {
+                    const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+                    return root ? statFile(root, String(args?.path ?? '')) : noWorkspace;
+                },
             });
             reg({
                 name: 'fast_diff',
-                description: SPECIALIZED_CATALOG.fast_diff,
+                description: SPECIALIZED_CATALOG.fast_diff.description,
                 parameters: {
                     type: 'object',
                     additionalProperties: false,
@@ -465,11 +504,14 @@ export class FastOpsController {
                         content: { type: 'string' },
                     },
                 },
-                execute: (args, exec) => diffPreview(this.resolveWorkspaceRoot(exec?.agent), String(args?.path ?? ''), String(args?.content ?? '')),
+                execute: async (args, exec) => {
+                    const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+                    return root ? diffPreview(root, String(args?.path ?? ''), String(args?.content ?? '')) : noWorkspace;
+                },
             });
             reg({
                 name: 'fast_replace',
-                description: SPECIALIZED_CATALOG.fast_replace,
+                description: SPECIALIZED_CATALOG.fast_replace.description,
                 parameters: {
                     type: 'object',
                     additionalProperties: false,
@@ -477,7 +519,7 @@ export class FastOpsController {
                     properties: {
                         oldText: { type: 'string' },
                         newText: { type: 'string' },
-                        path: { type: 'string' },
+                        path: { type: 'string', description: 'Relative workspace file or directory.' },
                         include: { type: 'array', items: { type: 'string' } },
                         dryRun: { type: 'boolean', description: 'Preview without modifying files; default true.' },
                     },
@@ -486,7 +528,7 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_read_table',
-                description: SPECIALIZED_CATALOG.fast_read_table,
+                description: SPECIALIZED_CATALOG.fast_read_table.description,
                 parameters: {
                     type: 'object',
                     additionalProperties: false,
@@ -501,14 +543,17 @@ export class FastOpsController {
                 },
                 execute: async (args, exec) => {
                     const settings = this.getSettings();
-                    const res = await readTableFile(this.resolveWorkspaceRoot(exec?.agent), args, {
+                    const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+                    if (!root)
+                        return noWorkspace;
+                    const res = await readTableFile(root, args, {
                         ...this.cacheScope(exec?.agent),
                         maxInlineBytes: settings.maxInlineBytes,
                         ttlMs: settings.resultCacheTtlMs,
                         cache: this.cache,
                     });
                     if ('spilled' in res && res.spilled) {
-                        this.counters.cacheSpills++;
+                        this.recordSpill(exec?.agent);
                         const refBytes = 'ref' in res ? (res.ref?.totalBytes ?? 0) : 0;
                         this.recordSpillSavings(refBytes, res);
                     }
@@ -517,7 +562,7 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_outline',
-                description: SPECIALIZED_CATALOG.fast_outline,
+                description: SPECIALIZED_CATALOG.fast_outline.description,
                 parameters: {
                     type: 'object', additionalProperties: false,
                     properties: { ...codeSelection, maxSymbols: { type: 'integer', minimum: 1, maximum: 200 } },
@@ -532,7 +577,7 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_ast_search',
-                description: SPECIALIZED_CATALOG.fast_ast_search,
+                description: SPECIALIZED_CATALOG.fast_ast_search.description,
                 parameters: {
                     type: 'object', additionalProperties: false, required: ['pattern'],
                     properties: {
@@ -562,7 +607,7 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_ast_rewrite',
-                description: SPECIALIZED_CATALOG.fast_ast_rewrite,
+                description: SPECIALIZED_CATALOG.fast_ast_rewrite.description,
                 parameters: {
                     type: 'object', additionalProperties: false, required: ['pattern', 'replacement'],
                     properties: {
@@ -589,7 +634,7 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_repo_map',
-                description: SPECIALIZED_CATALOG.fast_repo_map,
+                description: SPECIALIZED_CATALOG.fast_repo_map.description,
                 parameters: {
                     type: 'object', additionalProperties: false,
                     properties: { ...codeSelection, maxTokens: { type: 'integer', minimum: 40, maximum: 12_000 } },
@@ -604,7 +649,7 @@ export class FastOpsController {
             });
             reg({
                 name: 'fast_result',
-                description: SPECIALIZED_CATALOG.fast_result,
+                description: SPECIALIZED_CATALOG.fast_result.description,
                 parameters: {
                     type: 'object',
                     additionalProperties: false,
@@ -615,8 +660,8 @@ export class FastOpsController {
                         offset: { type: 'integer' },
                         limit: { type: 'integer' },
                         maxBytes: { type: 'integer' },
-                        fields: { type: 'array', items: { type: 'string' } },
-                        equals: { type: 'object' },
+                        fields: { type: 'array', maxItems: 32, items: { type: 'string', maxLength: 128 } },
+                        equals: { type: 'object', maxProperties: 16 },
                         rowIndex: { type: 'integer', minimum: 0, description: 'For field reads: original zero-based row, before equals filtering.' },
                         field: { type: 'string', description: 'Exact top-level field name for action field.' },
                         start: { type: 'integer', minimum: 0, description: 'UTF-16 offset for action field. Start at zero and pass the returned nextStart to continue.' },
@@ -641,8 +686,8 @@ export class FastOpsController {
                         offset: typeof args?.offset === 'number' ? args.offset : undefined,
                         limit: typeof args?.limit === 'number' ? args.limit : undefined,
                         maxBytes: typeof args?.maxBytes === 'number' ? args.maxBytes : undefined,
-                        fields: Array.isArray(args?.fields) ? args.fields : undefined,
-                        equals: args?.equals && typeof args.equals === 'object' ? args.equals : undefined,
+                        fields: args?.fields,
+                        equals: args?.equals,
                     });
                 },
             });

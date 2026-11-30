@@ -39,9 +39,9 @@ export declare class FastOpsController implements FastOpsResultsService {
     private cacheScope;
     isAstAvailable(): Promise<boolean>;
     putText(input: Parameters<FastOpsResultsService['putText']>[0]): StorageReference | undefined;
+    private recordSpill;
     private projectCommandResult;
     private recordSpillSavings;
-    private resolveWorkspaceRoot;
     private activatedSetFor;
     private denyListFor;
     private releaseAgent;

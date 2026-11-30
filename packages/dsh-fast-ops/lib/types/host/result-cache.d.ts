@@ -7,13 +7,15 @@ export interface StorageReference {
     readonly totalBytes: number;
     readonly preview: string;
 }
-interface CacheInput {
+interface CacheOwner {
     sessionId: string;
     principalId?: string;
     producerTool: string;
-    items: readonly Record<string, unknown>[];
     ttlMs: number;
     preview?: string;
+}
+interface CacheInput extends CacheOwner {
+    items: readonly Record<string, unknown>[];
 }
 interface ReferenceScope {
     sessionId: string;
@@ -65,19 +67,18 @@ export declare class ResultCache {
     put(params: CacheInput): StorageReference;
     /** Spill producers must only advertise references that fit the cache. */
     tryPut(params: CacheInput): StorageReference | undefined;
+    /** Consume lazy producers only while their complete JSON array can fit in the cache. */
+    tryPutRows(params: CacheOwner & {
+        items: Iterable<Record<string, unknown>>;
+    }): StorageReference | undefined;
     /** Publish related references together so one cannot evict the other before either is returned. */
     tryPutPair(first: CacheInput, second: CacheInput): [StorageReference, StorageReference] | undefined;
     private createEntry;
     private retain;
     private store;
     /** Preserve exact content while keeping every row within the smallest supported page. */
-    putText(params: {
-        sessionId: string;
-        principalId?: string;
-        producerTool: string;
+    putText(params: CacheOwner & {
         text: string;
-        ttlMs: number;
-        preview?: string;
     }): StorageReference | undefined;
     private lookup;
     readField(params: ReferenceScope & {
@@ -90,8 +91,8 @@ export declare class ResultCache {
         offset?: number;
         limit?: number;
         maxBytes?: number;
-        fields?: readonly string[];
-        equals?: Record<string, unknown>;
+        fields?: unknown;
+        equals?: unknown;
     }): PageResult;
     release(sessionId: string, refId: string, principalId?: string): boolean;
     clearSession(sessionId: string): number;

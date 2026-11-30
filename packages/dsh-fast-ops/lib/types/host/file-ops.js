@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { isUtf8 } from 'node:buffer';
 import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isLikelyBinary, resolveSafeWorkspacePath, sha256Hex } from "./workspace-path.js";
@@ -43,12 +44,18 @@ export async function readFilesBatch(rootDir, files, options = {}) {
         try {
             let snapshot = snapshots.get(resolved.absolutePath);
             if (!snapshot) {
-                snapshot = readFile(resolved.absolutePath).then(bytes => isLikelyBinary(bytes) ? undefined : indexReadSnapshot(bytes));
+                snapshot = readFile(resolved.absolutePath).then(bytes => {
+                    if (isLikelyBinary(bytes))
+                        return 'binary-file';
+                    if (!isUtf8(bytes))
+                        return 'invalid-utf8';
+                    return indexReadSnapshot(bytes);
+                });
                 snapshots.set(resolved.absolutePath, snapshot);
             }
             const file = await snapshot;
-            if (!file)
-                return { path: resolved.relativePath, error: 'binary-file' };
+            if (typeof file === 'string')
+                return { path: resolved.relativePath, error: file };
             const offset = Math.max(1, Math.floor(item.offset ?? 1));
             const limit = Math.max(1, Math.min(2000, Math.floor(item.limit ?? 200)));
             const startIdx = Math.min(file.totalLines, offset - 1);
@@ -59,15 +66,16 @@ export async function readFilesBatch(rootDir, files, options = {}) {
                 if (file.bytes[endByte - 1] === 13)
                     endByte--;
             }
-            const content = file.bytes.toString('utf8', lineByteOffset(file, startIdx), endByte).replaceAll('\r\n', '\n');
+            const text = file.bytes.toString('utf8', lineByteOffset(file, startIdx), endByte);
             return {
                 path: resolved.relativePath,
                 revision: file.revision,
                 totalLines: file.totalLines,
                 startLine: startIdx + 1,
                 endLine: endIdx,
+                nextOffset: endIdx < file.totalLines ? endIdx + 1 : null,
                 truncated: endIdx < file.totalLines,
-                content,
+                content: item.preserveLineEndings ? text : text.replaceAll('\r\n', '\n'),
             };
         }
         catch (error) {
@@ -150,35 +158,122 @@ function compileGlobMatcher(patterns) {
         return positives.length === 0 || positives.some(re => re.test(relPath));
     };
 }
-async function walkFiles(rootDir, baseRel, includeHidden, maxScanFiles, out) {
-    if (out.length >= maxScanFiles)
-        return;
-    const absDir = baseRel === '.' ? rootDir : join(rootDir, baseRel);
-    let entries;
+class ScanCoverage {
+    reasons = new Set();
+    skippedPaths = [];
+    skippedCount = 0;
+    skip(path, reason) {
+        this.reasons.add(reason);
+        this.skippedCount++;
+        if (this.skippedPaths.length < 16)
+            this.skippedPaths.push({ path, reason });
+    }
+    summary() {
+        return this.reasons.size === 0 ? { complete: true } : {
+            complete: false, truncationReasons: [...this.reasons], skippedCount: this.skippedCount, skippedPaths: this.skippedPaths,
+        };
+    }
+}
+async function discoverFiles(rootDir, base, includeHidden, maxFiles) {
+    const files = [];
+    const coverage = new ScanCoverage();
+    async function walk(directory) {
+        let entries;
+        try {
+            entries = await readdir(join(rootDir, directory), { withFileTypes: true });
+        }
+        catch {
+            coverage.skip(directory, 'read-failed');
+            return;
+        }
+        entries.sort((a, b) => a.name.localeCompare(b.name));
+        for (const entry of entries) {
+            if (coverage.reasons.has('file-limit'))
+                return;
+            if (entry.isSymbolicLink() || (!includeHidden && entry.name.startsWith('.')))
+                continue;
+            const path = directory === '.' ? entry.name : directory + '/' + entry.name;
+            if (entry.isDirectory() && !DEFAULT_IGNORED_DIRS.has(entry.name))
+                await walk(path);
+            if (entry.isFile()) {
+                if (files.length === maxFiles) {
+                    coverage.reasons.add('file-limit');
+                    return;
+                }
+                files.push(path);
+            }
+        }
+    }
     try {
-        entries = await readdir(absDir, { withFileTypes: true });
+        // The explicitly requested root already passed resolveSafeWorkspacePath.
+        // Directory entries encountered during traversal still exclude symbolic links.
+        const info = await stat(join(rootDir, base));
+        if (info.isDirectory())
+            await walk(base);
+        else if (info.isFile())
+            files.push(base);
+        else
+            return { error: 'unsupported-file-type' };
+    }
+    catch (error) {
+        return { error: error.code === 'ENOENT' ? 'not-found' : 'read-failed' };
+    }
+    return { files, coverage };
+}
+const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
+async function readScanFile(absolute, path, coverage) {
+    try {
+        const handle = await open(absolute, 'r');
+        try {
+            const { size } = await handle.stat();
+            if (size > MAX_SCAN_FILE_BYTES) {
+                coverage.skip(path, 'file-size-limit');
+                return;
+            }
+            // The extra byte detects growth since stat without reading an unbounded file.
+            const bytes = Buffer.allocUnsafe(size + 1);
+            let used = 0;
+            while (used < bytes.length) {
+                const { bytesRead } = await handle.read(bytes, used, bytes.length - used, null);
+                if (bytesRead === 0)
+                    break;
+                used += bytesRead;
+                if (used >= size)
+                    break;
+            }
+            if (used !== size) {
+                coverage.skip(path, 'file-changed');
+                return;
+            }
+            const snapshot = bytes.subarray(0, used);
+            if (isLikelyBinary(snapshot))
+                return;
+            if (!isUtf8(snapshot)) {
+                coverage.skip(path, 'invalid-utf8');
+                return;
+            }
+            return snapshot;
+        }
+        finally {
+            await handle.close();
+        }
     }
     catch {
+        coverage.skip(path, 'read-failed');
         return;
     }
-    entries.sort((a, b) => a.name.localeCompare(b.name));
-    for (const entry of entries) {
-        if (out.length >= maxScanFiles)
+}
+function previewWithinBudget(rows, maxRows, maxBytes) {
+    let bytes = 2; // JSON array brackets
+    const budget = Math.max(512, maxBytes); // Keep the legacy small preview for low spill thresholds.
+    const preview = [];
+    for (const row of rows.slice(0, maxRows)) {
+        bytes += Buffer.byteLength(JSON.stringify(row)) + (preview.length > 0 ? 1 : 0);
+        if (bytes > budget)
             break;
-        if (!includeHidden && entry.name.startsWith('.'))
-            continue;
-        if (entry.isSymbolicLink())
-            continue;
-        const rel = baseRel === '.' ? entry.name : `${baseRel}/${entry.name}`;
-        if (entry.isDirectory()) {
-            if (DEFAULT_IGNORED_DIRS.has(entry.name))
-                continue;
-            await walkFiles(rootDir, rel, includeHidden, maxScanFiles, out);
-        }
-        else if (entry.isFile()) {
-            out.push(rel);
-        }
+        preview.push(row);
     }
+    return preview;
 }
 const MAX_CONTEXT_LINES_AROUND_MATCH = 5;
 const MAX_CONTEXT_BLOCK_LINES = 16;
@@ -220,9 +315,11 @@ export async function searchWorkspace(rootDir, params, options = {}) {
     if (!base.ok)
         return { ok: false, error: base.error, items: [] };
     const matcher = compileGlobMatcher(params.include);
-    const discovered = [];
-    await walkFiles(rootDir, base.relativePath, params.includeHidden === true, 8000, discovered);
-    const eligible = discovered.filter(matcher);
+    const scan = await discoverFiles(rootDir, base.relativePath, params.includeHidden === true, 8000);
+    if ('error' in scan)
+        return { ok: false, error: scan.error, items: [] };
+    const { files, coverage } = scan;
+    const eligible = files.filter(matcher);
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
     const limit = Math.max(1, Math.min(500, Math.floor(params.limit ?? 80)));
     if (params.mode === 'glob') {
@@ -232,6 +329,7 @@ export async function searchWorkspace(rootDir, params, options = {}) {
             mode: 'glob',
             totalMatches: eligible.length,
             filesMatched: eligible.length,
+            ...coverage.summary(),
             items: sliced,
             nextOffset: offset + sliced.length < eligible.length ? offset + sliced.length : null,
             spilled: false,
@@ -253,36 +351,40 @@ export async function searchWorkspace(rootDir, params, options = {}) {
     const requestedContext = params.contextLines ?? 0;
     const radius = Number.isFinite(requestedContext) ? Math.max(0, Math.min(MAX_CONTEXT_LINES_AROUND_MATCH, Math.floor(requestedContext))) : 0;
     const matchedFiles = new Set();
-    const maxCollected = 2000;
+    const windowSize = 2000;
+    const windowStart = Math.floor(offset / windowSize) * windowSize;
+    let totalMatches = 0;
+    let moreMatches = false;
     for (const relPath of eligible) {
-        if (matches.length >= maxCollected)
-            break;
-        let buf;
-        try {
-            buf = await readFile(join(rootDir, relPath));
-        }
-        catch {
+        const buf = await readScanFile(join(rootDir, relPath), relPath, coverage);
+        if (!buf)
             continue;
-        }
-        if (buf.byteLength > 2 * 1024 * 1024 || isLikelyBinary(buf))
-            continue;
-        const lines = Buffer.from(buf).toString('utf8').split(/\r?\n/u);
+        const lines = buf.toString('utf8').split(/\r?\n/u);
         const pagedMatchLines = [];
         for (let idx = 0; idx < lines.length; idx++) {
             if (!regex.test(lines[idx]))
                 continue;
-            matchedFiles.add(relPath);
-            if (radius > 0 && matches.length >= offset && matches.length < offset + limit)
-                pagedMatchLines.push(idx + 1);
-            const snippet = lines[idx].length > 240 ? `${lines[idx].slice(0, 240)}...` : lines[idx];
-            matches.push({ path: relPath, line: idx + 1, text: snippet });
-            if (matches.length >= maxCollected)
+            if (matches.length === windowSize) {
+                moreMatches = true;
+                coverage.reasons.add('match-limit');
                 break;
+            }
+            matchedFiles.add(relPath);
+            const index = totalMatches++;
+            if (index < windowStart)
+                continue;
+            if (radius > 0 && index >= offset && index < offset + limit)
+                pagedMatchLines.push(idx + 1);
+            const snippet = lines[idx].length > 240 ? lines[idx].slice(0, 240).replace(/[\uD800-\uDBFF]$/u, '') + '...' : lines[idx];
+            matches.push({ path: relPath, line: idx + 1, text: snippet });
         }
         if (pagedMatchLines.length > 0)
             context.push(...collectSearchContext(relPath, sha256Hex(buf), lines, pagedMatchLines, radius));
+        if (moreMatches)
+            break;
     }
-    const paged = matches.slice(offset, offset + limit);
+    const pageStart = offset - windowStart;
+    const paged = matches.slice(pageStart, pageStart + limit);
     const serializedBytes = Buffer.byteLength(JSON.stringify(paged), 'utf8');
     const maxInlineBytes = options.maxInlineBytes ?? 16384;
     let ref;
@@ -296,7 +398,7 @@ export async function searchWorkspace(rootDir, params, options = {}) {
         } : undefined;
         if (serializedBytes > maxInlineBytes) {
             const matchInput = {
-                ...scope, items: matches, preview: `fast_search: ${matches.length} matches across ${matchedFiles.size} files`,
+                ...scope, items: matches, preview: `fast_search: ${matches.length} matches from offset ${windowStart}`,
             };
             const stored = contextInput ? options.cache.tryPutPair(matchInput, contextInput) : [options.cache.tryPut(matchInput)];
             if (!stored?.[0])
@@ -315,10 +417,12 @@ export async function searchWorkspace(rootDir, params, options = {}) {
         return {
             ok: true,
             mode: 'grep',
-            totalMatches: matches.length,
+            totalMatches,
             filesMatched: matchedFiles.size,
-            items: paged.slice(0, 15),
-            nextOffset: null,
+            ...coverage.summary(),
+            items: previewWithinBudget(paged, 15, maxInlineBytes),
+            nextOffset: moreMatches ? totalMatches : null,
+            refOffset: windowStart,
             ref,
             ...contextOutput,
             spilled: true,
@@ -327,10 +431,11 @@ export async function searchWorkspace(rootDir, params, options = {}) {
     return {
         ok: true,
         mode: 'grep',
-        totalMatches: matches.length,
+        totalMatches,
         filesMatched: matchedFiles.size,
+        ...coverage.summary(),
         items: paged,
-        nextOffset: offset + paged.length < matches.length ? offset + paged.length : null,
+        nextOffset: moreMatches || offset + paged.length < totalMatches ? offset + paged.length : null,
         ...contextOutput,
         spilled: contextRef !== undefined,
     };
@@ -402,17 +507,38 @@ export function buildCompactDiff(beforeText, afterText, path) {
         && suffix < b.length - prefix
         && a[a.length - 1 - suffix] === b[b.length - 1 - suffix])
         suffix++;
-    if (prefix === a.length && a.length === b.length)
-        return `--- ${path}\n+++ ${path}\n(no changes)`;
-    const removed = a.slice(prefix, a.length - suffix).map(line => `- ${line}`);
-    const added = b.slice(prefix, b.length - suffix).map(line => `+ ${line}`);
-    return [
-        `--- ${path}`,
-        `+++ ${path}`,
-        `@@ -${prefix + 1},${removed.length} +${prefix + 1},${added.length} @@`,
-        ...removed,
-        ...added,
-    ].join('\n');
+    const output = [`--- ${path}`, `+++ ${path}`];
+    if (prefix === a.length && a.length === b.length) {
+        output.push(beforeText === afterText ? '(no changes)' : '(line endings changed)');
+        return output.join('\n');
+    }
+    const appendHunk = (start, beforeEnd, afterEnd) => {
+        const beforeStart = beforeEnd === start ? start : start + 1;
+        const afterStart = afterEnd === start ? start : start + 1;
+        output.push(`@@ -${beforeStart},${beforeEnd - start} +${afterStart},${afterEnd - start} @@`);
+        for (let i = start; i < beforeEnd; i++)
+            output.push('- ' + a[i]);
+        for (let i = start; i < afterEnd; i++)
+            output.push('+ ' + b[i]);
+    };
+    const end = a.length - suffix;
+    if (a.length !== b.length) {
+        appendHunk(prefix, end, b.length - suffix);
+    }
+    else {
+        // Aligned replacements can omit every unchanged run without an LCS matrix.
+        let i = prefix;
+        while (i < end) {
+            const start = i;
+            while (i < end && a[i] !== b[i])
+                i++;
+            if (i > start)
+                appendHunk(start, i, i);
+            while (i < end && a[i] === b[i])
+                i++;
+        }
+    }
+    return output.join('\n');
 }
 export async function editFilesBatch(rootDir, params, checkWrite) {
     const resolved = resolveSafeWorkspacePath(rootDir, params.path);
@@ -444,7 +570,9 @@ async function editCurrentFile(rootDir, params, checkWrite) {
     if (currentRevision !== params.expectedRevision) {
         return { ok: false, error: 'revision-mismatch', currentRevision };
     }
-    const original = Buffer.from(buf).toString('utf8');
+    if (!isUtf8(buf))
+        return { ok: false, error: 'invalid-utf8' };
+    const original = buf.toString('utf8');
     const spans = [];
     for (let i = 0; i < params.edits.length; i++) {
         const edit = params.edits[i];
@@ -507,20 +635,39 @@ export async function statFile(rootDir, relPath) {
         if (!st.isFile()) {
             return { ok: true, exists: true, path: resolved.relativePath, kind: 'other', bytes: st.size, mtimeMs: st.mtimeMs };
         }
-        const buf = await readFile(resolved.absolutePath);
-        const binary = isLikelyBinary(buf);
-        const lines = binary ? undefined : Buffer.from(buf).toString('utf8').split(/\r?\n/u).length;
-        return {
-            ok: true,
-            exists: true,
-            path: resolved.relativePath,
-            kind: 'file',
-            bytes: st.size,
-            mtimeMs: st.mtimeMs,
-            binary,
-            lines,
-            revision: sha256Hex(buf),
-        };
+        const file = await open(resolved.absolutePath, 'r');
+        try {
+            const metadata = await file.stat();
+            const hash = createHash('sha256');
+            const chunk = Buffer.allocUnsafe(128 * 1024);
+            let bytes = 0;
+            let lines = 1;
+            let binary = false;
+            while (bytes < metadata.size) {
+                const { bytesRead } = await file.read(chunk, 0, Math.min(chunk.length, metadata.size - bytes), null);
+                if (!bytesRead)
+                    break;
+                const block = chunk.subarray(0, bytesRead);
+                hash.update(block);
+                if (bytes < 4096)
+                    binary ||= isLikelyBinary(block.subarray(0, 4096 - bytes));
+                if (!binary) {
+                    for (let i = 0; i < bytesRead; i++)
+                        if (block[i] === 10)
+                            lines++;
+                }
+                bytes += bytesRead;
+            }
+            const after = await file.stat();
+            if (bytes !== metadata.size || after.size !== bytes || after.mtimeMs !== metadata.mtimeMs || after.ctimeMs !== metadata.ctimeMs) {
+                return { ok: false, error: 'file-changed' };
+            }
+            return { ok: true, exists: true, path: resolved.relativePath, kind: 'file',
+                bytes, mtimeMs: metadata.mtimeMs, binary, lines: binary ? undefined : lines, revision: hash.digest('hex') };
+        }
+        finally {
+            await file.close();
+        }
     }
     catch (error) {
         if (error?.code === 'ENOENT') {
@@ -537,7 +684,9 @@ export async function diffPreview(rootDir, relPath, proposedContent) {
         const buf = await readFile(resolved.absolutePath);
         if (isLikelyBinary(buf))
             return { ok: false, error: 'binary-file' };
-        const before = Buffer.from(buf).toString('utf8');
+        if (!isUtf8(buf))
+            return { ok: false, error: 'invalid-utf8' };
+        const before = buf.toString('utf8');
         return {
             ok: true,
             path: resolved.relativePath,
@@ -557,8 +706,10 @@ export async function replaceAcrossFiles(rootDir, params, checkWrite) {
         return { ok: false, error: base.error };
     const dryRun = params.dryRun !== false;
     const matcher = compileGlobMatcher(params.include);
-    const files = [];
-    await walkFiles(rootDir, base.relativePath, false, 4000, files);
+    const scan = await discoverFiles(rootDir, base.relativePath, false, 4000);
+    if ('error' in scan)
+        return { ok: false, error: scan.error };
+    const { files, coverage } = scan;
     const changed = [];
     let totalReplacements = 0;
     for (const relPath of files.filter(matcher)) {
@@ -567,14 +718,8 @@ export async function replaceAcrossFiles(rootDir, params, checkWrite) {
             const resolved = resolveSafeWorkspacePath(rootDir, relPath);
             if (!resolved.ok)
                 return { ok: false, error: resolved.error };
-            let buf;
-            try {
-                buf = await readFile(resolved.absolutePath);
-            }
-            catch {
-                return;
-            }
-            if (buf.byteLength > 2 * 1024 * 1024 || isLikelyBinary(buf))
+            const buf = await readScanFile(resolved.absolutePath, relPath, coverage);
+            if (!buf)
                 return;
             const text = buf.toString('utf8');
             if (!text.includes(params.oldText))
@@ -590,11 +735,12 @@ export async function replaceAcrossFiles(rootDir, params, checkWrite) {
         };
         const conflict = dryRun ? await replace() : await withWorkspaceWrite([abs], replace);
         if (conflict)
-            return { ...conflict, path: relPath, dryRun, filesChanged: changed.length, totalReplacements, files: changed.slice(0, 100) };
+            return { ...conflict, ...coverage.summary(), complete: false, path: relPath, dryRun, filesChanged: changed.length, totalReplacements, files: changed.slice(0, 100) };
     }
     return {
         ok: true,
         dryRun,
+        ...coverage.summary(),
         filesChanged: changed.length,
         totalReplacements,
         files: changed.slice(0, 100),
@@ -618,6 +764,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
     let hasText = false;
     let quoted = false;
     let pos = 0;
+    let recordStart = 0;
     while (pos < text.length) {
         if (column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
             // A skipped record with no quotes can jump directly to its line ending.
@@ -635,6 +782,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
                 keep = columns?.has(0) ?? true;
                 pos = end + (boundary === 13 && text.charCodeAt(end + 1) === 10 ? 2 : 1);
                 start = pos;
+                recordStart = pos;
                 continue;
             }
         }
@@ -675,6 +823,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
                 yield cells;
                 cells = [];
                 column = 0;
+                recordStart = i + 1;
                 row++;
                 columns = columnsForRow?.(row);
             }
@@ -688,7 +837,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
         }
         pos = i + 1;
     }
-    if (hasText || column > 0) {
+    if (hasText || pos > recordStart) {
         if (keep)
             cells[column] = prefix + decode(start, text.length);
         yield cells;
@@ -696,7 +845,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
 }
 /** RFC-4180 CSV/TSV parser handling quoted commas and embedded newlines. */
 export function parseDelimitedTable(text, delimiter) {
-    return Array.from(delimitedRows(text, delimiter));
+    return Array.from(delimitedRows(text.replace(/^\uFEFF/u, ''), delimiter));
 }
 export async function readTableFile(rootDir, params, options = {}) {
     const resolved = resolveSafeWorkspacePath(rootDir, params.path);
@@ -712,6 +861,10 @@ export async function readTableFile(rootDir, params, options = {}) {
     if (isLikelyBinary(buf))
         return { ok: false, error: 'binary-file' };
     const delimiter = params.delimiter ?? (resolved.relativePath.toLowerCase().endsWith('.tsv') ? '\t' : ',');
+    if (!isUtf8(buf))
+        return { ok: false, error: 'invalid-utf8' };
+    if (buf.length >= 3 && buf.readUIntBE(0, 3) === 0xefbbbf)
+        buf = buf.subarray(3);
     const offset = Math.max(0, Math.floor(params.offset ?? 0));
     const limit = Math.max(1, Math.min(200, Math.floor(params.limit ?? 50)));
     const end = offset + limit;
@@ -754,14 +907,17 @@ export async function readTableFile(rootDir, params, options = {}) {
     if (bytes > maxInlineBytes && options.cache && options.sessionId) {
         // A spilled reference covers all rows. Reuse the same bytes so a concurrent
         // file change cannot mix the preview with a different table.
-        const allRecords = delimitedRows(syntax, delimiter, () => selected, decode);
-        allRecords.next();
-        const dataRows = Array.from(allRecords, project);
-        const ref = options.cache.tryPut({
+        function* projectedRows() {
+            const allRecords = delimitedRows(syntax, delimiter, () => selected, decode);
+            allRecords.next();
+            for (const cells of allRecords)
+                yield project(cells);
+        }
+        const ref = options.cache.tryPutRows({
             sessionId: options.sessionId,
             principalId: options.principalId,
             producerTool: 'fast_read_table',
-            items: dataRows,
+            items: projectedRows(),
             ttlMs: options.ttlMs ?? 3600000,
             preview: `${resolved.relativePath}: ${totalRows} rows (${wantedCols.length} cols)`,
         });
@@ -772,7 +928,7 @@ export async function readTableFile(rootDir, params, options = {}) {
             path: resolved.relativePath,
             headers: wantedCols,
             totalRows,
-            rows: sliced.slice(0, 10),
+            rows: previewWithinBudget(sliced, 10, maxInlineBytes),
             ref,
             spilled: true,
         };
