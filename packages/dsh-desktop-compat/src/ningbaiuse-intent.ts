@@ -1,3 +1,5 @@
+import { fieldRequest, matchesField } from './ningbaiuse-form.ts'
+
 // Match UI text already visible to the Agent. No dictionary of app labels, embeddings or retained DOM.
 const uiRequest = /\b(?:buttons?|controls?|links?|fields?|checkbox|option|click|press|tap|choose|select)\b|按钮|控件|选项|链接|点击|点一下|输入框/iu
 const filler = new Set(('a an the to for of in on is are at as be by has have i want which what where lets let me ' +
@@ -19,10 +21,12 @@ function stem(word: string): string {
 }
 /** Recognize target-seeking requests only. Other tasks retain the provider's complete observation. */
 export function isTargetRequest(text: string): boolean {
-  return text.length <= 640 && uiRequest.test(text)
+  return text.length <= 640 && (uiRequest.test(text) || !!fieldRequest(text))
 }
 
 export function intentMatcher(goal: string) {
+  const field = fieldRequest(goal)
+  if (field) return Object.assign((label: string) => matchesField(field, label) ? 1 : 0, { field, requiredNumber: undefined })
   // Verification text describes the next observation. It is not a label for the current action.
   const normalized = goal.normalize('NFKC').toLowerCase().split(/\s+(?:(?:and|then)\s+)+(?:check|verify|confirm|make sure)\b|[,，;；]\s*(?:然后)?(?:确认|检查|验证|看看)/u, 1)[0]!
   const terms = new Set((normalized.match(nonHanWords) ?? []).map(stem).filter(word => !filler.has(word)))
@@ -36,7 +40,7 @@ export function intentMatcher(goal: string) {
   const named = quoted.length ? undefined : /\b(?:labelled|labeled|named|called)\s+(.+?)(?=\s+(?:for|in|on|under|within)\b|[.?!;]|$)/u.exec(normalized)?.[1]
   const imperative = /^(?:please\s+)?(?:click|tap|choose|select|press)\s+(?:the\s+)?(.+?)(?=\s+(?:for|under|within|in|to)\b|[.?!;]|$)/u.exec(normalized)?.[1]
   const required = !quoted.length && !named && imperative ? (imperative.match(nonHanWords) ?? []).map(stem).filter(term => !filler.has(term)) : []
-  const denied = /\b(?:never|do not|don['’]t|must not)\s+(?:click|press|tap|select|choose)\b|(?:不要|禁止|勿)(?:点击|点|选择|按)/u.test(normalized)
+  const denied = /\b(?:never|do not|don['’]t|must not)\s+(?:click|press|tap|select|choose|type|fill|set|check|toggle|enter|uncheck)\b|(?:不要|禁止|勿)(?:点击|点|选择|按|填写|输入|勾选|切换)/u.test(normalized)
   const requestedEffects = effects.filter(effect => effect.test(normalized))
   const otherEffects = effects.filter(effect => !effect.test(normalized))
   const predicate = /\b(?:which|what)\s+(?:control|button|link|option)\s+(?:can\s+(?!i\b))?([a-z]+)\b/u.exec(normalized)?.[1]
@@ -75,8 +79,9 @@ export function intentMatcher(goal: string) {
       const visible: string[] = (name + ' ' + group).normalize('NFKC').match(/\p{Nd}+/gu) ?? []
       for (const number of numbers) if (!visible.includes(number)) return 0
     }
-    const leaf = evidence(name, true)
+    const exact = named === name || quoted.some(term => term.text === name)
+    const leaf = Math.max(exact ? 1 : 0, evidence(name, true))
     return leaf ? leaf + evidence(group.toLowerCase(), false) : 0
   }
-  return Object.assign(score, { requiredNumber: numbers.values().next().value })
+  return Object.assign(score, { field: undefined, requiredNumber: numbers.values().next().value })
 }

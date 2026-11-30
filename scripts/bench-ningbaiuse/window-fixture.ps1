@@ -1,3 +1,4 @@
+param([switch]$ActionBenchmark)
 # A separate process owns only this disposable form. No user windows are enumerated.
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -42,12 +43,28 @@ $status.AutoSize = $true
 $apply.Add_Click({ $status.Text = 'Changes applied' })
 $list.Controls.Add($apply)
 $list.Controls.Add($status)
+if ($ActionBenchmark) {
+    $edit = New-Object System.Windows.Forms.TextBox
+    $edit.AccessibleName = 'Display name'
+    $notify = New-Object System.Windows.Forms.CheckBox
+    $notify.Text = 'Notifications'
+    $list.Controls.Add($edit)
+    $list.Controls.Add($notify)
+    $status.Text = 'Name empty; notifications off'
+    $update = {
+        $displayName = if ($edit.Text.Length) { $edit.Text } else { 'empty' }
+        $notifications = if ($notify.Checked) { 'on' } else { 'off' }
+        $status.Text = "Name $displayName; notifications $notifications"
+    }
+    $edit.Add_TextChanged($update)
+    $notify.Add_CheckedChanged($update)
+}
 $form.Add_Shown({
     [Console]::Out.WriteLine((@{pid=$PID; window_id=$form.Handle.ToInt64()} | ConvertTo-Json -Compress))
     [Console]::Out.Flush()
 })
 $timer = New-Object System.Windows.Forms.Timer
-$timer.Interval = 60000
+$timer.Interval = if ($ActionBenchmark) { 240000 } else { 60000 }
 $timer.Add_Tick({ $form.Close() })
 $timer.Start()
 try { [System.Windows.Forms.Application]::Run($form) } finally { $timer.Dispose(); $form.Dispose() }

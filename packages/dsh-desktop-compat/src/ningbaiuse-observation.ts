@@ -1,4 +1,5 @@
 import { intentMatcher } from './ningbaiuse-intent.ts'
+import type { FieldRequest } from './ningbaiuse-form.ts'
 import { skipUnmatchedFlatRows } from './ningbaiuse-flat-rows.ts'
 
 /** A view of an already rendered, authorized native observation. References belong to the driver. */
@@ -17,12 +18,15 @@ export interface TargetView {
   state: 'ready' | 'none' | 'ambiguous'
   refs: string[]
   selectors: string[]
+  field?: FieldRequest
+  checked?: boolean
 }
 
 const nativeRef = /^(?:\[\d+\]\s|uid=[\w.-]+\s)|\[ref=[\w.-]+\]/
 const landmark = /^(?:(?:uid=[\w.-]+|\[\d+\])\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i
 const metadata = /^(?:URL:|Title:|- Page (?:URL|Title):|uid=[\w.-]+ RootWebArea\b|window_id=|snapshot_id=|\(.*truncated\))/
 const safetyNotice = /^[ \t]*(?:CHALLENGE:|### (?:Error|Modal state|Open tabs)|(?:- )?(?:alert|alertdialog)(?:\s|:|$))/im
+export const hasNativeNotice = (text: string): boolean => safetyNotice.test(text)
 
 type Format = 'browser' | 'windows' | 'devtools' | 'playwright'
 
@@ -108,7 +112,7 @@ export function projectObservation(text: string, options: ObservationOptions = {
   const query = options.query?.trim().toLowerCase() ?? ''
   const offset = Math.max(0, Math.trunc(options.offset ?? 0))
   const limit = Math.max(1, Math.min(MAX_OBSERVATION_ROWS, Math.trunc(options.limit ?? 12)))
-  if ((!goal && !query && !offset && options.limit === undefined && text.length <= 1200) || safetyNotice.test(text)) return text
+  if ((!goal && !query && !offset && options.limit === undefined && text.length <= 1200) || hasNativeNotice(text)) return text
 
   const prefix = text.slice(0, 2048)
   const builtin = /^URL: /m.test(prefix)
@@ -167,7 +171,8 @@ export function projectObservation(text: string, options: ObservationOptions = {
     const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row)
     if (score && ref) {
       const label = visibleText(key, format)
-      const weight = actionable.test(label) ? score(label, parents.at(-1)?.searchable ?? '') : 0
+      const disabled = score.field && / \[(?:disabled|readonly)\](?: |:|$)/u.test(key)
+      const weight = !disabled && actionable.test(label) ? score(label, parents.at(-1)?.searchable ?? '') : 0
       if (weight > best) {
         best = weight
         tied = false
@@ -218,7 +223,10 @@ export function projectObservation(text: string, options: ObservationOptions = {
       selection?.({ state: tied ? 'ambiguous' : 'none', refs: [], selectors: [] })
       return tied ? 'STOP: ambiguous controls. Ask for the group or a more specific label.' : 'No matching control. Stop. available_refs=[]'
     }
-    selection?.({ state: 'ready', refs, selectors })
+    const checkable = score.field?.kind === 'checkbox' || score.field?.kind === 'radio'
+    const checked = checkable && format === 'playwright' && !bestRow.includes('[checked=mixed]')
+      ? /\[checked(?:=true)?\]/u.test(playwrightRow.exec(playwrightKey(bestRow) ?? '')?.[2] ?? '') : undefined
+    selection?.({ state: 'ready', refs, selectors, ...(score.field ? { field: score.field, checked } : {}) })
     // Windows actions require the published snapshot identity. Keep it alongside the native row.
     const identity = desktop ? header.filter(line => /^(window_id|snapshot_id)=/.test(line)) : []
     // A join of just one substring returns the same sliced string in V8.

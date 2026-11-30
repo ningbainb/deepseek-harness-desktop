@@ -39,6 +39,110 @@ function fixture() {
   return { ctx, agent, sibling, invocation, arm, run, post, activation, definition, definitions, signal, user, action, check }
 }
 
+it('checks explicitly requested visible status in the next authorized snapshot after a successful action', async () => {
+  const f = fixture()
+  f.user('Click "Action 12", then verify "Changes saved" is visible.')
+  const read = f.invocation()
+  await f.run(read)
+  const match = await f.post(read)
+  expect(match.content[0].text).toContain('[ref=e12]')
+  const click = f.action('mcp__playwright-mcp__browser_click', { target: 'e12' })
+  expect(f.check(click)).toBeUndefined()
+  await f.run(click)
+  f.ctx.emit(f.ctx, 'tools/result', click as never, { isError: false } as never)
+  const capture = f.invocation()
+  await f.run(capture)
+  const status = { isError: false, content: [{ type: 'text', text: rows + '\n- paragraph: Changes saved' }] }
+  const result = await f.post(capture, status)
+  expect(result.content[0].text).toBe('Visible status: Changes saved')
+  expect(f.check(f.action(click.name, { target: 'e0' }))).toBeTruthy()
+  const next = f.invocation()
+  await f.run(next)
+  expect(await f.post(next, status)).toBe(accept)
+})
+
+it.each([
+  ['- button "Changes saved" [ref=e3]', false],
+  ['- textbox "Changes saved" [ref=e1]', false],
+  ['- paragraph: Changes saved yesterday', false],
+  ['- paragraph: Working\n### Browser tabs\n- paragraph: Changes saved', false],
+  ['```yaml\n- paragraph: Working\n```\n- paragraph: Changes saved', false],
+  ['- status: Changes saved', true],
+] as const)('uses only the requested visible status row in its native section: %s', async (native, observed) => {
+  const f = fixture()
+  f.user('Click "Action 12", then confirm "Changes saved".')
+  const read = f.invocation()
+  await f.run(read)
+  await f.post(read)
+  const click = f.action('mcp__playwright-mcp__browser_click', { target: 'e12' })
+  await f.run(click)
+  f.ctx.emit(f.ctx, 'tools/result', click as never, { isError: false } as never)
+  const verify = f.invocation()
+  await f.run(verify)
+  const result = await f.post(verify, { isError: false, content: [{ type: 'text', text: '### Snapshot\n' + native }] })
+  if (result === accept) expect(observed).toBe(false)
+  else expect(result.content[0].text === 'Visible status: Changes saved').toBe(observed)
+})
+
+it('discards the requested status after a rejected action', async () => {
+  const f = fixture()
+  f.user('Click "Action 12", then verify "Changes saved".')
+  const read = f.invocation()
+  await f.run(read)
+  await f.post(read)
+  const click = f.action('mcp__playwright-mcp__browser_click', { target: 'e12' })
+  await f.run(click)
+  f.ctx.emit(f.ctx, 'tools/result', click as never, { isError: true } as never)
+  const verify = f.invocation()
+  await f.run(verify)
+  expect(await f.post(verify, { isError: false, content: [{ type: 'text', text: '### Snapshot\n- status: Changes saved' }] })).toBe(accept)
+})
+
+it.each([
+  ['Type "Ada 37" into the "Display name" field', 'textbox', 'Display name', 'type', { text: 'Ada 37' }],
+  ['在“显示名称”输入框中输入“Ada 37”', 'textbox', '显示名称', 'type', { text: 'Ada 37' }],
+  ['Select "Blue" from the "Theme" dropdown', 'combobox', 'Theme', 'select_option', { values: ['Blue'] }],
+  ['在“主题”下拉框中选择“蓝色”', 'combobox', '主题', 'select_option', { values: ['蓝色'] }],
+  ['Check the "Notifications" checkbox', 'checkbox', 'Notifications', 'fill_form', { fields: [{ target: 'f2e7', name: 'Notifications', type: 'checkbox', value: 'true' }] }],
+] as const)('matches %s by control role and label, leaving the input value out of the search', async (goal, role, label, method, changes) => {
+  const f = fixture()
+  f.user(goal)
+  const read = f.invocation()
+  await f.run(read)
+  const tree = '### Snapshot\n- button "' + label + '" [ref=e99]\n- ' + role + ' "' + label + '" [ref=f2e7]'
+  const res = await f.post(read, { isError: false, content: [{ type: 'text', text: tree }] })
+  expect(res.content[0].text).toContain('[ref=f2e7]')
+  expect(res.content[0].text).not.toContain('[ref=e99]')
+  const name = 'mcp__playwright-mcp__browser_' + method
+  const args = method === 'fill_form' ? changes : { target: 'f2e7', ...changes }
+  const proper = f.action(name, args)
+  expect(f.check(proper)).toBeUndefined()
+  expect(f.check(f.action(name, method === 'fill_form' ? { fields: [...changes.fields, ...changes.fields] } : { ...args, target: 'e99' }))).toBeTruthy()
+  if (method === 'type') expect(f.check(f.action(name, { ...args, submit: true }))).toBeTruthy()
+  if (method === 'select_option') expect(f.check(f.action(name, { ...args, values: ['Other'] }))).toBeTruthy()
+  await f.run(proper)
+  expect(f.check(proper)).toBeTruthy()
+})
+
+it('binds Windows indexed text input to the fresh field, window and requested value', async () => {
+  const f = fixture()
+  f.user('Type "Ada" into the "Display name" field')
+  const read = f.invocation(computer)
+  await f.run(read)
+  const tree = windowText.replace('Button "Save"', 'Edit "Display name" [actions=[set_value]]')
+  const res = await f.post(read, { isError: false, value: { structuredContent: snapshot }, content: [{ type: 'text', text: tree }] })
+  expect(res.content[0].text).toContain('[18] Edit')
+  const args = { ...snapshot, element_index: 18, text: 'Ada', delivery_mode: 'background' }
+  const name = 'cua_driver_native__type_text'
+  expect(f.check(f.action(name, args))).toBeUndefined()
+  for (const patch of [{ element_index: 7 }, { pid: 1 }, { text: 'Other' }, { scope: 'desktop' }, { target: {} }, { from_zoom: 'other' }]) {
+    expect(f.check(f.action(name, { ...args, ...patch }))).toBeTruthy()
+  }
+  for (const method of ['hotkey', 'press_key', 'future_input']) {
+    expect(f.check(f.action('cua_driver_native__' + method, { ...args, element_index: 7 }))).toBeTruthy()
+  }
+})
+
 it('grounds the first native snapshot in the admitted user request and refuses invented or reused targets', async () => {
   const f = fixture()
   f.user('Which button renames the Folder 24 workspace?')

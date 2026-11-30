@@ -1,3 +1,4 @@
+import type { FieldRequest } from './ningbaiuse-form.ts';
 /** A view of an already rendered, authorized native observation. References belong to the driver. */
 export interface ObservationOptions {
     query?: string;
@@ -11,6 +12,9 @@ export interface TargetView {
     state: 'ready' | 'none' | 'ambiguous';
     refs: string[];
     selectors: string[];
+    field?: FieldRequest;
+    checked?: boolean;
 }
+export declare const hasNativeNotice: (text: string) => boolean;
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
 export declare function projectObservation(text: string, options?: ObservationOptions, selection?: (view: TargetView) => void, goal?: string): string;

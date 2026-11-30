@@ -68,7 +68,10 @@ function sendObservationStep(res, body) {
   if (!result('verify-view')) return call('verify-view', snapshotTool, {})
   const full = JSON.stringify(result('verify-view').content)
   assert.match(full, /Ningbai saved/)
-  assert.match(full, /Unrelated control/, 'an unarmed native snapshot must remain complete')
+  if (attempt === 6) {
+    assert.match(full, /Visible status: Ningbai saved/)
+    assert.doesNotMatch(full, /Unrelated control/)
+  } else assert.match(full, /Unrelated control/, 'an unarmed native snapshot must remain complete')
   return false
 }
 const server = createServer(async (req, res) => {
@@ -221,16 +224,25 @@ try {
   assert.equal(confirmed, 2, 'a guessed real button after an empty search must have no side effect')
   assert.equal(await pendingClick.isVisible(), false)
   report.checks.push({ outcome: 'missing-control-refused-guessed-click', passed: true })
+  attempt = 6
+  await composer.fill('Click the button labeled "Ningbai target 12", then verify "Ningbai saved" is visible.')
+  await page.getByRole('button', { name: '发送消息', exact: true }).click()
+  await pendingClick.waitFor({ state: 'visible', timeout: 60_000 })
+  assert.equal(confirmed, 2)
+  await pendingClick.getByRole('button', { name: '允许一次', exact: true }).click()
+  await page.getByText('Control attempt 6 complete.', { exact: true }).waitFor({ timeout: 60_000 })
+  assert.equal(confirmed, 3, 'the verified action must have reached the local fixture')
+  report.checks.push({ outcome: 'approved-click-literal-status-from-fresh-read', passed: true })
   const log = await waitForSessionLog(join(home, 'sessions'), sessionId)
   let decisions = []
   const deadline = Date.now() + 30_000
   do {
     const events = (await readSessionLogText(log)).trim().split(/\r?\n/).map(line => JSON.parse(line))
     decisions = events.filter(event => event.type === 'approval/decided').map(event => event.data.outcome)
-    if (decisions.length >= 4) break
+    if (decisions.length >= 5) break
     await new Promise(done => setTimeout(done, 100))
   } while (Date.now() < deadline)
-  assert.deepEqual(decisions, ['rejected', 'allowed-once', 'allowed-once', 'allowed-once'])
+  assert.deepEqual(decisions, ['rejected', 'allowed-once', 'allowed-once', 'allowed-once', 'allowed-once'])
   assert.deepEqual(serverErrors, [])
   assert.deepEqual(report.errors, [])
   report.passed = true

@@ -5,6 +5,7 @@ import { detachObservationText, MAX_OBSERVATION_ROWS, projectObservation, type O
 import { isTargetRequest } from './ningbaiuse-intent.ts'
 import { targetEvidence } from './ningbaiuse-targets.ts'
 import { verifiedWindowText } from './ningbaiuse-window.ts'
+import { nativeStatusChecks } from './ningbaiuse-verification.ts'
 
 const snapshots = {
   browser: ['mcp__playwright-mcp__browser_snapshot', 'mcp__chrome-devtools-mcp__take_snapshot',
@@ -58,6 +59,7 @@ export function installNingbaiuse(ctx: Context): void {
   const automaticOnly = new WeakSet<object>()
   const reading = new WeakMap<NonNullable<ToolExecution['agent']>, { token: ToolExecutionToken; goal: string }>()
   const targets = targetEvidence()
+  const status = nativeStatusChecks()
   // The SDK resolves tool schemas after claim, before it commits the eventual admitted user message.
   // This early signal controls only the optional helper advertisement; matching needs durable admission below.
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
@@ -70,11 +72,13 @@ export function installNingbaiuse(ctx: Context): void {
       goals.delete(session)
       automaticOnly.delete(session)
       targets.revoke(session)
+      status.clear(session)
     }
     if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
     goals.delete(session)
     automaticOnly.delete(session)
     targets.revoke(session)
+    status.clear(session)
     const goal = nativeRequest(event.data)
     if (goal) {
       automaticOnly.add(session)
@@ -126,6 +130,7 @@ export function installNingbaiuse(ctx: Context): void {
   // Claim by invocation token at dispatch, after normal approval and guards. Parallel observations cannot share a query.
   ctx.on('tools/execute', async (exec, next) => {
     const agent = exec.agent
+    status.start(exec)
     const request = agent && requests.get(agent)
     if (agent && request && request.name === exec.name && request.token === undefined) {
       if (request.expires <= Date.now() || exec.signal.aborted) requests.delete(agent)
@@ -139,7 +144,10 @@ export function installNingbaiuse(ctx: Context): void {
     } else {
       const reason = targets.check(exec, true)
       if (reason) return { isError: true, content: [{ type: 'text', text: reason }], error: { message: reason } }
-      if (agent && agent.session && targets.consumed(exec)) goals.delete(agent.session)
+      if (agent && agent.session && targets.consumed(exec)) {
+        status.arm(exec, goals.get(agent.session))
+        goals.delete(agent.session)
+      }
     }
     return next()
   })
@@ -157,6 +165,13 @@ export function installNingbaiuse(ctx: Context): void {
     const windowState = exec.name === 'cua_driver_native__get_window_state' || exec.name === 'mcp__cua-driver-mcp__get_window_state'
     if (exec.signal.aborted || result.isError || decision.kind !== 'accept' || decision.content !== undefined
       || decision.value !== undefined || !result.content.every(block => block.type === 'text')) return decision
+    if (!options && !goal && result.content.length === 1) {
+      const checked = status.read(exec, result.content[0]!.text, result.value)
+      if (checked !== undefined) {
+        targets.finish(exec, { state: 'none', refs: [], selectors: [] })
+        return { ...decision, content: [{ type: 'text', text: checked }] }
+      }
+    }
     if (!options && !goal && allSnapshots.has(exec.name.toLowerCase()) && result.content.some(block => block.text.length > 1200)) {
       automaticOnly.delete(agent.session)
     }
@@ -178,11 +193,12 @@ export function installNingbaiuse(ctx: Context): void {
     })
     if (allSnapshots.has(exec.name.toLowerCase())) {
       if (goal && selection?.state !== 'ready') automaticOnly.delete(agent.session)
-      targets.finish(exec, selection ?? (goal || options?.query ? { state: 'none', refs: [], selectors: [] } : undefined), source)
+      targets.finish(exec, selection ?? (goal || options?.query ? { state: 'none', refs: [], selectors: [] } : undefined), source, result.value)
     }
     return changed ? { ...decision, content } : decision
   }, { prepend: true })
   ctx.on('tools/result', (exec, result) => {
+    status.finish(exec, result.isError === true)
     const agent = exec.agent
     const request = agent && requests.get(agent)
     // Pre-dispatch refusals and policy short circuits can skip either waterfall above.

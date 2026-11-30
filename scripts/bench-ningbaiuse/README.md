@@ -96,3 +96,21 @@ Qwen2.5-0.5B-Instruct Q4_K_M ran on a Ryzen 7 6800H CPU with llama.cpp b12864, t
 These timings cover local model inference on captured observations. The model still guessed an index for the missing Archive control. A separate live Playwright MCP check supplied a fresh observation with two Save buttons, requested Personal, and accepted only a visible Save reference. The model selected the Personal button and the next native snapshot confirmed that Personal had been saved while Project was still pending.
 
 HWND, PID, native control IDs and wall-clock timings will vary. The machine-readable `token-results.json` includes per-round counts, p50/p95 measurements and prepared-route overhead. `observation-traces.json` retains both model-facing texts for inspection. The counter fails if a large browser workload no longer beats the native-only single-tool baseline.
+
+## OpenCode Go live form actions
+
+This opt-in benchmark requires the configured `opencode-go` provider and the exact `deepseek-v4.1-flash` model. It requests one native tool choice per task, with a maximum of eight requests in `all` mode. The provider receives text from a synthetic fixture and bounded action schemas. The runner captures real Chromium and Windows observations, passes the model's arguments through ningbaiuse's Host checks, dispatches accepted actions to the native driver and reads the resulting form state from a fresh observation. The browser closes before the Windows fixture opens.
+
+```powershell
+. ./scripts/use-build-env.ps1
+$profileDir = Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'DSH-测试版/test-data/dsh-home'
+$resultsDir = 'D:/dshshequ/.desktop-build/ningbaiuse-deepseek-form'
+node --use-system-ca --experimental-import-meta-resolve scripts/bench-ningbaiuse/go-actions.mjs $profileDir $resultsDir probe
+node --use-system-ca --experimental-import-meta-resolve scripts/bench-ningbaiuse/go-actions.mjs $profileDir $resultsDir all
+```
+
+`probe` checks local provider configuration. `browser` and `windows` run one surface. `baseline` exercises only the fixed browser text-entry and option-selection pair, and accepts an optional final argument with the path to a prior built ningbaiuse module exporting `installNingbaiuse`. Each action run writes its choices, provider counts and expected and observed state to `actions-<mode>.json`. A state mismatch or incorrect dispatch returns a nonzero exit.
+
+On Windows the implementation at `a0ff561c` completed one of the two paired browser tasks. It entered Ada but could not find Theme to select Blue. The current implementation completed both. The provider reported 1,599 total inference tokens for those same two requests on the previous version and 1,420 on the current version, an 11.2% reduction in this sample.
+
+The full current set passed 8/8 with 7,947 provider-reported tokens. Chromium completed text entry, option selection, checking a box, selecting Personal's Save over Project's Save, and stopping when Archive was absent. Windows completed text entry, checked Notifications, and stopped on the same missing target. Six actions reached native drivers. Both missing-target cases left the form unchanged. The Windows fixture independently confirmed the edited name and the checkbox's off/on transition. Counts cover input and output for this benchmark's tool-choice requests. Whole-chat cost and peak memory were outside this measurement.
