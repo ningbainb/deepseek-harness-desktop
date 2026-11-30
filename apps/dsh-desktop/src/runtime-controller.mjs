@@ -9,6 +9,7 @@ import {
   isDesktopWorkspaceFileOpenToken,
 } from '@linxin666/dsh-desktop-compat/workspace-file-open-policy'
 import { emitBestEffort } from './best-effort-events.mjs'
+import { createLogStreamSanitizer } from './log-redaction.mjs'
 import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
 import { preparePrivacyWorkerEnvironment, readPrivacyPolicy } from './runtime-privacy-policy.mjs'
 import {
@@ -781,22 +782,14 @@ export class DshRuntimeController extends EventEmitter {
     // cleared as soon as the child stops, but stdio/error events can arrive
     // after that transition and must still be safe to persist.
     const child = this.child
-    const stdout = createLineReader((line) => this.#handleLine(
-      child,
-      'stdout',
-      line,
-      workspaceFileOpenToken,
-      runtimeControlToken,
-      readReadyUrl,
-    ))
-    const stderr = createLineReader((line) => this.#handleLine(
-      child,
-      'stderr',
-      line,
-      workspaceFileOpenToken,
-      runtimeControlToken,
-      readReadyUrl,
-    ))
+    const readStream = stream => {
+      const sanitize = createLogStreamSanitizer()
+      return createLineReader(line => this.#handleLine(
+        child, stream, line, workspaceFileOpenToken, runtimeControlToken, readReadyUrl, sanitize,
+      ))
+    }
+    const stdout = readStream('stdout')
+    const stderr = readStream('stderr')
     this.child.stdout?.on('data', (chunk) => stdout.write(chunk))
     this.child.stdout?.on('end', () => stdout.end())
     this.child.stderr?.on('data', (chunk) => stderr.write(chunk))
@@ -818,6 +811,7 @@ export class DshRuntimeController extends EventEmitter {
     redactionToken = this.workspaceFileOpenToken,
     runtimeControlToken,
     readReadyUrl = parseDshReadyUrl,
+    sanitize,
   ) {
     if (
       stream === 'stdout'
@@ -837,7 +831,7 @@ export class DshRuntimeController extends EventEmitter {
         return
       }
     }
-    const sanitizedLine = this.#redactWorkspaceFileOpenToken(line, redactionToken)
+    const sanitizedLine = sanitize(this.#redactWorkspaceFileOpenToken(line, redactionToken))
     this.#appendDiagnostic(`[${stream}] ${sanitizedLine}`, redactionToken)
     emitBestEffort(this, 'line', [{ stream, line: sanitizedLine }], (error) => {
       this.#appendDiagnostic(

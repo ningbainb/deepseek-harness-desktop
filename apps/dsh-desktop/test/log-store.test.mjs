@@ -79,6 +79,31 @@ test('quoted properties tolerate JSON whitespace before the colon and framed hea
   assert.equal(sanitizeLogLine('[runtime][stdout] Cookie: first=demo; second=sample'), '[runtime][stdout] Cookie: [redacted]')
 })
 
+test('structured log messages containing Cookie headers remove every cookie and preserve other properties', () => {
+  const meta = { message: 'Cookie: first=fixture-a; second=fixture-b', state: 'ready' }
+  const safe = sanitizeLogLine(JSON.stringify(meta))
+  assert.deepEqual(JSON.parse(safe), { message: 'Cookie: [redacted]', state: 'ready' })
+  assert.equal(sanitizeLogLine(safe), safe)
+  const nested = JSON.stringify({ message: JSON.stringify({ authorization: 'Bearer fixture', next: 2 }), state: 'ready' })
+  const masked = JSON.parse(sanitizeLogLine(nested))
+  assert.equal(masked.state, 'ready')
+  assert.deepEqual(JSON.parse(masked.message), { authorization: '[redacted]', next: 2 })
+})
+
+test('legacy framed logs isolate partial structured values by stream, including across rotation', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-log-framed-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const store = new BoundedLogStore({ directory })
+  await writeFile(store.path + '.1', '[stdout] {"credential": {\n[stderr] waiting for approval\n[stdout] "nested": [\n')
+  await writeFile(store.path, '[updater] update ready\n[stdout] "private-fixture", {"note":"}"}\n[stdout] ]}, "public": 4}\n[stdout] completed\n')
+  const tail = await store.tail()
+  assert.doesNotMatch(tail, /private-fixture/u)
+  assert.match(tail, /\[stderr\] waiting for approval/u)
+  assert.match(tail, /\[updater\] update ready/u)
+  assert.match(tail, /"public": 4/u)
+  assert.match(tail, /\[stdout\] completed/u)
+})
+
 test('tail redacts a multiline structured secret before returning the requested last lines', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-log-structured-'))
   t.after(() => rm(directory, { recursive: true, force: true }))

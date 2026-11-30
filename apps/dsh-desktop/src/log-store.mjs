@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
-import { sanitizeLogLine } from './log-redaction.mjs'
+import { sanitizeLogHistory, sanitizeLogLine } from './log-redaction.mjs'
 
 export { sanitizeLogLine }
 
@@ -117,7 +117,7 @@ export class BoundedLogStore {
       chunks.push(await readIfPresent(`${this.path}.${index}`, this.fileSystem))
     }
     chunks.push(await readIfPresent(this.path, this.fileSystem))
-    return sanitizeLogLine(chunks.join(''))
+    return sanitizeLogHistory(chunks.join(''))
       .split(/\r?\n/u)
       .filter(Boolean)
       .slice(-maxLines)

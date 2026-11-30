@@ -51,6 +51,45 @@ class FakeChild extends EventEmitter {
   }
 }
 
+test('stdout and stderr mask split structured credentials independently for logs and observers across child lifetimes', async t => {
+  let child
+  const lines = []
+  const logged = []
+  const controller = new DshRuntimeController({
+    cliPath: '/runtime/dsh', cwd: process.cwd(), dshHome: '/isolated-home', autoRestart: false,
+    spawnProcess: () => { child = new FakeChild(); return child },
+    probeReady: async () => {}, terminateProcessTree: async active => active.kill(),
+    logStore: { append: async line => { logged.push(line) } },
+  })
+  controller.on('line', entry => lines.push(entry.line))
+  t.after(() => controller.stop())
+  async function ready() {
+    const pending = controller.start()
+    child.stdout.write('dsh web: http://127.0.0.1:43125\ndsh desktop web: ready\n')
+    await pending
+  }
+  await ready()
+  child.stdout.write('{"auth_token":\n{"sub": [\n"private-first",\n')
+  child.stderr.write('normal diagnostic\n')
+  child.stdout.write('{"quoted": "}\\"["}\n]}, "duration": 5}\nnext task complete\n')
+  child.stderr.write('"credential": [\n')
+  child.stderr.write('[worker] new unrelated diagnostic\n')
+  child.stderr.write('{"token"\n :\n ["private-after-colon"], "public": true}\n')
+  child.stdout.write('{"password":{\n')
+  const previous = child
+  await controller.stop()
+  await ready()
+  child.stdout.write('"public": "new process"\n')
+  previous.stdout.write('"private-late"\n')
+  for (const records of [lines, logged]) {
+    const text = records.join('\n')
+    assert.doesNotMatch(text, /private-first|private-late|private-after-colon/u)
+    for (const expected of ['normal diagnostic', '"duration": 5', 'next task complete', '[worker] new unrelated diagnostic', '"public": true', '"public": "new process"']) {
+      assert.ok(text.includes(expected), expected)
+    }
+  }
+})
+
 test('ready parser accepts only the official loopback URL line', () => {
   assert.equal(parseDshReadyUrl('dsh web: http://127.0.0.1:43125'), 'http://127.0.0.1:43125/')
   assert.equal(
@@ -469,7 +508,7 @@ test('Windows packaged controller preserves the private graceful shutdown channe
       const sdkScope = join(appRoot, 'node_modules', '@deepseek-ai')
       await mkdir(sdkScope, { recursive: true })
       await symlink(dirname(desktopRequire.resolve('@deepseek-ai/dsh-atomic-write/package.json')), join(sdkScope, 'dsh-atomic-write'), 'junction')
-      for (const name of ['runtime-controller.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs']) {
+      for (const name of ['runtime-controller.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'log-redaction.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs']) {
         await copyFile(new URL(`../src/${name}`, import.meta.url), join(sourceRoot, name))
       }
       const packaged = await import(pathToFileURL(join(sourceRoot, 'runtime-controller.mjs')).href)
