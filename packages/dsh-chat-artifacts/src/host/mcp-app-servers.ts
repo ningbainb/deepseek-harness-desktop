@@ -2,8 +2,6 @@ import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio'
 import { z } from 'zod'
 import { asObject, MCP_APP_MIME, MCP_APP_TIMEOUT, type JsonRecord } from '../core/mcp-apps.ts'
 import { boundedMcpResult, McpAppsBridge, mcpToolVisibility, type McpAppProvider, type McpAppTool } from './mcp-app-bridge.ts'
@@ -42,8 +40,9 @@ function isManagedServer(ctx: Context, server: string): boolean {
   return manager?.list?.().some(item => item.name === server && item.configured !== false) === true
 }
 
-function serverTransport(config: AppServer) {
+async function serverTransport(config: AppServer, HttpTransport: typeof import('@modelcontextprotocol/client').StreamableHTTPClientTransport) {
   if (config.transport === 'stdio') {
+    const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio')
     return new StdioClientTransport({
       command: config.command, args: config.args, env: config.env, cwd: config.cwd,
       stderr: 'ignore', maxBufferSize: 3 * 1024 * 1024,
@@ -54,7 +53,7 @@ function serverTransport(config: AppServer) {
   if (url.username || url.password || url.hash || !(url.protocol === 'https:' || loopback && url.protocol === 'http:')) {
     throw new Error('MCP App server must use HTTPS or a local HTTP endpoint')
   }
-  return new StreamableHTTPClientTransport(url, { requestInit: { headers: config.headers } })
+  return new HttpTransport(url, { requestInit: { headers: config.headers } })
 }
 
 function modelText(value: unknown): string {
@@ -98,10 +97,12 @@ async function openServer(ctx: Context, bridge: McpAppsBridge, server: string, c
   if (isManagedServer(ctx, server) || ctx.tools.definitions().some(tool => tool.name.startsWith('mcp__' + server + '__'))) {
     throw new Error('MCP App server name is already in use')
   }
+  const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+  const transport = await serverTransport(config, StreamableHTTPClientTransport)
+  lifecycle.throwIfAborted()
   const client = new Client({ name: 'dsh-chat-artifacts', version: '0.1.0' }, {
     capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [MCP_APP_MIME] } } },
   })
-  const transport = serverTransport(config)
   const syncSignal = () => AbortSignal.any([lifecycle, AbortSignal.timeout(MCP_APP_TIMEOUT)])
   const registrations: (() => void)[] = []
   let tools = new Map<string, McpAppTool>()

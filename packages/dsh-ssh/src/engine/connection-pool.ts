@@ -4,10 +4,13 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
-import { Client, type ConnectConfig } from 'ssh2'
+import { createRequire } from 'node:module'
+import type { Client, ConnectConfig } from 'ssh2'
 import type { ConfirmedHostKey, ExecResult, SshHostEntry } from '../protocol.ts'
 import { expandHome, type HostStore } from '../store.ts'
 import { verifyKnownHost } from './known-hosts.ts'
+
+const require = createRequire(import.meta.url)
 
 /** Default engine knobs. */
 export interface EngineOptions {
@@ -109,6 +112,9 @@ export function installKeyboardInteractiveFallback(client: Client, password: str
 /** Connect one ssh2 client and retain an error sink after the handshake. */
 function connectClient(config: ConnectConfig, entry: SshHostEntry, store: HostStore, confirmation?: ConfirmedHostKey): Promise<Client> {
   return new Promise((resolve, reject) => {
+    // The driver is CommonJS. Its module cache shares successful loads across
+    // handshakes and allows another attempt if a previous load failed.
+    const { Client } = require('ssh2') as typeof import('ssh2')
     const client = new Client()
     let settled = false
     let verificationError: Error | undefined

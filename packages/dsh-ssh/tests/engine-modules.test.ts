@@ -6,6 +6,7 @@
  */
 
 import { EventEmitter } from 'node:events'
+import { Module } from 'node:module'
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -48,6 +49,27 @@ function fakeTunnelEngine(entries: unknown[] = []): TunnelEngine {
 }
 
 describe('connection-pool', () => {
+  it('defers the driver until a configured handshake and retries after a load error', async () => {
+    const engine = fakeEngine()
+    const ordinaryRequire = Module.prototype.require
+    let attempts = 0
+    const driver = vi.spyOn(Module.prototype, 'require').mockImplementation(function (this: Module, name) {
+      if (name !== 'ssh2') return ordinaryRequire.call(this, name)
+      attempts++
+      throw new Error('driver load ' + attempts)
+    })
+    try {
+      await expect(acquire(engine, 'unknown')).rejects.toThrow('not found')
+      expect(attempts).toBe(0)
+      const store = { find: () => ({ alias: 'example', host: '127.0.0.1', port: 22, user: 'test',
+        auth: { kind: 'password', password: 'fixture' }, proxyJump: [] }), hostRevision: () => 0 } as unknown as HostStore
+      const configured = { ...engine, store }
+      await expect(acquire(configured, 'example')).rejects.toThrow('driver load 1')
+      await expect(acquire(configured, 'example')).rejects.toThrow('driver load 2')
+      expect(engine.pool.size).toBe(0)
+    } finally { driver.mockRestore() }
+  })
+
   it('appendOutput caps bytes and never splits a surrogate pair', () => {
     const target = { text: '', truncated: false }
     appendOutput(target, Buffer.from('hello'), 3)

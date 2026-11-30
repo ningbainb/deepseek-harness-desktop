@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
-import { StdioClientTransport } from '@modelcontextprotocol/client/stdio';
 import { z } from 'zod';
 import { asObject, MCP_APP_MIME, MCP_APP_TIMEOUT } from "../core/mcp-apps.js";
 import { boundedMcpResult, McpAppsBridge, mcpToolVisibility } from "./mcp-app-bridge.js";
@@ -31,8 +29,9 @@ function isManagedServer(ctx, server) {
     const manager = get.get('mcpManager');
     return manager?.list?.().some(item => item.name === server && item.configured !== false) === true;
 }
-function serverTransport(config) {
+async function serverTransport(config, HttpTransport) {
     if (config.transport === 'stdio') {
+        const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
         return new StdioClientTransport({
             command: config.command, args: config.args, env: config.env, cwd: config.cwd,
             stderr: 'ignore', maxBufferSize: 3 * 1024 * 1024,
@@ -43,7 +42,7 @@ function serverTransport(config) {
     if (url.username || url.password || url.hash || !(url.protocol === 'https:' || loopback && url.protocol === 'http:')) {
         throw new Error('MCP App server must use HTTPS or a local HTTP endpoint');
     }
-    return new StreamableHTTPClientTransport(url, { requestInit: { headers: config.headers } });
+    return new HttpTransport(url, { requestInit: { headers: config.headers } });
 }
 function modelText(value) {
     const wrapped = asObject(value);
@@ -87,10 +86,12 @@ async function openServer(ctx, bridge, server, config, lifecycle) {
     if (isManagedServer(ctx, server) || ctx.tools.definitions().some(tool => tool.name.startsWith('mcp__' + server + '__'))) {
         throw new Error('MCP App server name is already in use');
     }
+    const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client');
+    const transport = await serverTransport(config, StreamableHTTPClientTransport);
+    lifecycle.throwIfAborted();
     const client = new Client({ name: 'dsh-chat-artifacts', version: '0.1.0' }, {
         capabilities: { extensions: { 'io.modelcontextprotocol/ui': { mimeTypes: [MCP_APP_MIME] } } },
     });
-    const transport = serverTransport(config);
     const syncSignal = () => AbortSignal.any([lifecycle, AbortSignal.timeout(MCP_APP_TIMEOUT)]);
     const registrations = [];
     let tools = new Map();

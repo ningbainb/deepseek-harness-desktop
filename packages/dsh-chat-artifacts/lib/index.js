@@ -1,8 +1,6 @@
 import { CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_PLUGIN_ID, CHAT_ARTIFACTS_TOOL_NAME } from "./invariant.js";
 import { createRequire } from "node:module";
 import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { z } from "zod";
 import { readFile, stat } from "node:fs/promises";
 import { defineTool } from "@deepseek-ai/dsh-tools";
@@ -740,15 +738,18 @@ function publicToolName(server, name) {
 function isManagedServer(ctx, server) {
 	return ctx.get("mcpManager")?.list?.().some((item) => item.name === server && item.configured !== false) === true;
 }
-function serverTransport(config) {
-	if (config.transport === "stdio") return new StdioClientTransport({
-		command: config.command,
-		args: config.args,
-		env: config.env,
-		cwd: config.cwd,
-		stderr: "ignore",
-		maxBufferSize: 3 * 1024 * 1024
-	});
+async function serverTransport(config, HttpTransport) {
+	if (config.transport === "stdio") {
+		const { StdioClientTransport } = await import("@modelcontextprotocol/client/stdio");
+		return new StdioClientTransport({
+			command: config.command,
+			args: config.args,
+			env: config.env,
+			cwd: config.cwd,
+			stderr: "ignore",
+			maxBufferSize: 3 * 1024 * 1024
+		});
+	}
 	const url = new URL(config.url);
 	const loopback = [
 		"127.0.0.1",
@@ -756,7 +757,7 @@ function serverTransport(config) {
 		"[::1]"
 	].includes(url.hostname);
 	if (url.username || url.password || url.hash || !(url.protocol === "https:" || loopback && url.protocol === "http:")) throw new Error("MCP App server must use HTTPS or a local HTTP endpoint");
-	return new StreamableHTTPClientTransport(url, { requestInit: { headers: config.headers } });
+	return new HttpTransport(url, { requestInit: { headers: config.headers } });
 }
 function modelText(value) {
 	const content = asObject(asObject(value)?.result)?.content;
@@ -806,11 +807,13 @@ function registerTool(ctx, bridge, provider, tool) {
 }
 async function openServer(ctx, bridge, server, config, lifecycle) {
 	if (isManagedServer(ctx, server) || ctx.tools.definitions().some((tool) => tool.name.startsWith("mcp__" + server + "__"))) throw new Error("MCP App server name is already in use");
+	const { Client, StreamableHTTPClientTransport } = await import("@modelcontextprotocol/client");
+	const transport = await serverTransport(config, StreamableHTTPClientTransport);
+	lifecycle.throwIfAborted();
 	const client = new Client({
 		name: "dsh-chat-artifacts",
 		version: "0.1.0"
 	}, { capabilities: { extensions: { "io.modelcontextprotocol/ui": { mimeTypes: [MCP_APP_MIME] } } } });
-	const transport = serverTransport(config);
 	const syncSignal = () => AbortSignal.any([lifecycle, AbortSignal.timeout(MCP_APP_TIMEOUT)]);
 	const registrations = [];
 	let tools = /* @__PURE__ */ new Map();
