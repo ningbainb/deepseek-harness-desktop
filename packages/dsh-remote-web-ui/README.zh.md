@@ -80,15 +80,15 @@ authority 时，才用 `--trusted-host` 扩展传输层信任列表。
 
 ## 安装
 
-推荐直接安装全家桶聚合包 `@linxin666/dsh-web-ui-all`（一个包装齐全部功能插件与皮肤），或单独安装本插件：
+npm 上已发布的全家桶为 `@linxin666/dsh-web-ui-all`。单独安装本插件时，请使用下方命令中的包名。
 
 ```sh
 ### 从 npm 安装（推荐）
 dsh plugin --profile web add @linxin666/dsh-remote-web-ui
 
 ### 从仓库安装（开发调试）
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-remote-web-ui
 
@@ -169,9 +169,9 @@ dsh web --trusted-host xxxx-xxxx-xxxx.trycloudflare.com
 cd ~/code/dsh-web-ui
 export NPM_TOKEN='<token>'   # 仅当私有 @deepseek-ai 认证仍需要时
 pnpm install
-pnpm --filter @linxin666/dsh-remote-web-ui run build
-pnpm --filter @linxin666/dsh-remote-web-ui test
-pnpm --filter @linxin666/dsh-remote-web-ui run typecheck
+pnpm --filter @ningbainb/dsh-remote-web-ui run build
+pnpm --filter @ningbainb/dsh-remote-web-ui test
+pnpm --filter @ningbainb/dsh-remote-web-ui run typecheck
 ```
 
 peer APIs 来自官方 NPM SDK：这里用到的每个 `@deepseek-ai/*` 包都声明在 devDependencies（rc.6）里，TypeScript/Vitest 直接从 node_modules 解析类型——无需 DSH 源码 checkout。消费者侧 `prepare` 构建（`tsdown.prepare.config.ts`）不做类型检查转译，因此 git 安装也无需任何 harness checkout。

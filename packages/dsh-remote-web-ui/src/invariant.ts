@@ -1,12 +1,12 @@
 /**
- * Package-owned invariant companion for `@linxin666/dsh-remote-web-ui`.
- * @module @linxin666/dsh-remote-web-ui/invariant
+ * Package-owned invariant companion for `@ningbainb/dsh-remote-web-ui`.
+ * @module @ningbainb/dsh-remote-web-ui/invariant
  */
 
 /* jscpd:ignore-start */
 import type { Context } from '@deepseek-ai/cordis'
 
-const PACKAGE_NAME = '@linxin666/dsh-remote-web-ui'
+const PACKAGE_NAME = '@ningbainb/dsh-remote-web-ui'
 
 /** Cordis companion plugin name. */
 export const name = 'remote-web-ui-invariant'

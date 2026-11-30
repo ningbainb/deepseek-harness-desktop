@@ -6,7 +6,7 @@ export const suiteCopy = {
     '编辑先前的消息或重试失败的回复，同时保留原会话。',
     'Edit an earlier message or retry a failed reply while keeping the original conversation.',
   ],
-  '@linxin666/dsh-client-ui-aionui-panel': [
+  '@ningbainb/dsh-client-ui-aionui-panel': [
     '文件浏览与预览', 'File Explorer and Preview',
     '在会话侧栏浏览工作区文件，并在多个标签页中预览内容。',
     'Browse workspace files beside the conversation and preview them in tabs.',
@@ -16,7 +16,7 @@ export const suiteCopy = {
     '为工坊提供社区插件清单，可查看各插件的来源和说明。',
     'Supplies the Workshop with community plugin listings, descriptions and source links.',
   ],
-  '@linxin666/dsh-client-ui-git-graph': [
+  '@ningbainb/dsh-client-ui-git-graph': [
     'Git 分支图', 'Git Graph',
     '查看提交历史和分支关系，在工作区切换或创建分支。',
     'Explore commit history and branch relationships, then switch or create a workspace branch.',
@@ -26,7 +26,7 @@ export const suiteCopy = {
     '浏览社区插件、皮肤与桌宠，并从工坊安装选中的项目。',
     'Browse and install community plugins, skins and pets from the Workshop.',
   ],
-  '@linxin666/dsh-client-ui-mode-switcher': [
+  '@ningbainb/dsh-client-ui-mode-switcher': [
     'Agent 模式切换', 'Agent Mode Switcher',
     '切换会话使用的 Agent 模式。已有聊天记录时，在同一工作区开启新会话。',
     'Switch the session’s Agent mode. After a conversation has started, the new mode opens in a separate session.',
@@ -36,7 +36,7 @@ export const suiteCopy = {
     '为自定义模型声明图像输入能力和可选的推理强度。',
     'Set image input support and available reasoning levels for custom models.',
   ],
-  '@linxin666/dsh-client-ui-model-preferences': [
+  '@ningbainb/dsh-client-ui-model-preferences': [
     '模型偏好', 'Model Preferences',
     '置顶常用模型，调整模型选择器中的服务商顺序。',
     'Pin favorite models and reorder providers in the model selector.',
@@ -51,27 +51,27 @@ export const suiteCopy = {
     '从工坊安装 Agent 预设，并管理已安装预设的启用状态。',
     'Install Agent presets from the Workshop and manage which presets are available.',
   ],
-  '@linxin666/dsh-client-ui-task-board': [
+  '@ningbainb/dsh-client-ui-task-board': [
     '任务看板', 'Task Board',
     '用看板跟踪任务，通过 DSH 会话执行任务或定时运行。',
     'Track tasks on a board and run or schedule them through DSH sessions.',
   ],
-  '@linxin666/dsh-client-ui-web-ui-settings': [
+  '@ningbainb/dsh-client-ui-web-ui-settings': [
     '工作台插件设置', 'Workbench Plugin Settings',
     '在 DSH 设置中打开各插件的设置表单和功能开关。',
     'Open each workbench plugin’s settings and controls from DSH Settings.',
   ],
-  '@linxin666/dsh-desktop-client': [
+  '@ningbainb/dsh-desktop-client': [
     '桌面插件接口', 'Desktop Plugin Interface',
     '为网页插件提供桌面应用公开的接口，供插件调用原生功能。',
     'Connects web plugins to supported native features through the Desktop API.',
   ],
-  '@linxin666/dsh-desktop-client-hmr': [
+  '@ningbainb/dsh-desktop-client-hmr': [
     '插件热重载', 'Plugin Hot Reload',
     '在开发时检测插件构建更新，并通知已连接的桌面客户端。',
     'Detects rebuilt plugins during development and notifies connected desktop clients.',
   ],
-  '@linxin666/dsh-desktop-compat': [
+  '@ningbainb/dsh-desktop-compat': [
     '桌面运行时适配', 'Desktop Runtime Support',
     '为桌面会话提供消息排队、取消状态与浏览器和电脑操控的运行时适配。',
     'Adapts queued messages, cancellation feedback and browser and computer controls to Desktop.',
@@ -81,12 +81,12 @@ export const suiteCopy = {
     '创建用于打开 DSH 网页界面的桌面快捷方式，也可从界面退出服务。',
     'Create a desktop shortcut for the DSH web interface and shut down the service from the interface.',
   ],
-  '@linxin666/dsh-desktop-pipe-webserver': [
+  '@ningbainb/dsh-desktop-pipe-webserver': [
     '桌面本地通信', 'Desktop Local Transport',
     '通过本地管道连接桌面界面和主机，无需监听 TCP 端口。',
     'Connects the desktop interface to its host over a local pipe without opening a TCP port.',
   ],
-  '@linxin666/dsh-desktop-repair': [
+  '@ningbainb/dsh-desktop-repair': [
     '插件修复', 'Plugin Repair',
     '使用已配置的模型修复暂存的插件候选版本，供桌面端复查。',
     'Uses the configured model to repair staged plugin candidates for review.',
@@ -101,7 +101,7 @@ export const suiteCopy = {
     '注册梁神预设，并在会话输入框旁提供切换入口。',
     'Adds the LiangShen Agent preset and a switch beside the message composer.',
   ],
-  '@linxin666/dsh-live-stats': [
+  '@ningbainb/dsh-live-stats': [
     '实时用量统计', 'Live Statistics',
     '查看会话的实时 Token 估算值和生成速度。',
   ],
@@ -110,12 +110,12 @@ export const suiteCopy = {
     '桌宠随 Agent 的工作状态变化，可起名、抚摸或喂食。',
     'Choose and name a companion that reacts to Agent activity, petting and feeding.',
   ],
-  '@linxin666/dsh-release-plugin-adapter': [
+  '@ningbainb/dsh-release-plugin-adapter': [
     '桌面扩展设置', 'Desktop Extension Settings',
     '打开扩展的原生设置，并单独控制大肥鱼挂件的显示。',
     'Opens native extension settings and controls the visibility of the Dafeiyu companion.',
   ],
-  '@linxin666/dsh-remote-web-ui': [
+  '@ningbainb/dsh-remote-web-ui': [
     '移动设备配对', 'Mobile Pairing',
     '用手机扫码配对，查看设备连接状态，并可撤销移动会话。',
     'Pair a phone by QR code, check connected devices and revoke mobile sessions.',
@@ -125,12 +125,12 @@ export const suiteCopy = {
     '批量归档或恢复会话，并设置自动归档和清理策略。',
     'Archive or restore sessions in batches and configure automatic archiving and cleanup.',
   ],
-  '@linxin666/dsh-ssh': [
+  '@ningbainb/dsh-ssh': [
     'SSH 远程主机', 'SSH Hosts',
     '导入 OpenSSH 主机配置，通过 SSH 连接远程终端，支持跳板机。',
     'Import OpenSSH hosts and connect to remote terminals, including through a jump host.',
   ],
-  '@linxin666/dsh-tool-describe-image': [
+  '@ningbainb/dsh-tool-describe-image': [
     '图像描述', 'Image Description',
     '调用已配置的视觉模型描述图片，让文本模型也能使用图片内容。',
     'Use a configured vision model to describe an image for a text-only model.',
@@ -145,7 +145,7 @@ export const suiteCopy = {
     '查看服务商的可用余额、套餐额度与 Token 使用记录。',
     'Review supported provider balances, plan quotas and the token usage ledger.',
   ],
-  '@linxin666/dsh-value-mode': [
+  '@ningbainb/dsh-value-mode': [
     '性价比模式', 'Value Mode',
     '由主模型负责复杂决策，将子任务交给指定的执行模型。',
     'Keep an expert model in charge and delegate subtasks to your chosen executor model.',
@@ -155,7 +155,7 @@ export const suiteCopy = {
     '为使用原版网页套件的配置提供已有插件入口。',
     'Keeps the original public web bundle and its plugin entry points available to existing profiles.',
   ],
-  '@linxin666/dsh-web-ui-all': [
+  '@ningbainb/dsh-web-ui-all': [
     '社区界面兼容包', 'Community UI Compatibility Bundle',
     '为既有配置提供社区插件、皮肤和网页界面挂载位置。',
     'Preserves the community UI bundle, skin support and plugin mount points for existing profiles.',

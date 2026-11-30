@@ -20,7 +20,7 @@
 
 ## 安装
 
-DeepSeek Harness Desktop 通过 `@linxin666/dsh-web-ui-all` 自动挂载这个 bundle。其他 DSH profile 可把本包作为普通 bundle 依赖加入并包含其 patch。
+DeepSeek Harness Desktop 通过 `@ningbainb/dsh-web-ui-all` 自动挂载这个 bundle。其他 DSH profile 可把本包作为普通 bundle 依赖加入并包含其 patch。
 
 ## 配置
 

@@ -21,23 +21,6 @@
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
-      "name": "@linxin666/dsh-client-ui-aionui-panel",
-      "role": "feature",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "web-ui-dsh-aionui-panel"
-      ],
-      "displayName": {
-        "zh": "文件浏览与预览",
-        "en": "File Explorer and Preview"
-      },
-      "description": {
-        "zh": "在会话侧栏浏览工作区文件，并在多个标签页中预览内容。",
-        "en": "Browse workspace files beside the conversation and preview them in tabs."
-      },
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
-    },
-    {
       "name": "@linxin666/dsh-client-ui-community-plugins",
       "role": "feature",
       "license": "BSD-3-Clause",
@@ -53,24 +36,6 @@
         "en": "Supplies the Workshop with community plugin listings, descriptions and source links."
       },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-community-plugins"
-    },
-    {
-      "name": "@linxin666/dsh-client-ui-git-graph",
-      "role": "feature",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "ui-git-graph",
-        "web-ui-git-graph"
-      ],
-      "displayName": {
-        "zh": "Git 分支图",
-        "en": "Git Graph"
-      },
-      "description": {
-        "zh": "查看提交历史和分支关系，在工作区切换或创建分支。",
-        "en": "Explore commit history and branch relationships, then switch or create a workspace branch."
-      },
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
       "name": "@linxin666/dsh-client-ui-market",
@@ -90,24 +55,6 @@
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
-      "name": "@linxin666/dsh-client-ui-mode-switcher",
-      "role": "feature",
-      "license": "BSD-3-Clause",
-      "desktopIds": [
-        "web-ui-mode-switcher"
-      ],
-      "displayName": {
-        "zh": "Agent 模式切换",
-        "en": "Agent Mode Switcher"
-      },
-      "description": {
-        "zh": "切换会话使用的 Agent 模式。已有聊天记录时，在同一工作区开启新会话。",
-        "en": "Switch the session’s Agent mode. After a conversation has started, the new mode opens in a separate session."
-      },
-      "originalAuthor": "ningbainb",
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
-    },
-    {
       "name": "@linxin666/dsh-client-ui-model-capabilities",
       "role": "feature",
       "license": "Apache-2.0",
@@ -124,24 +71,6 @@
         "en": "Set image input support and available reasoning levels for custom models."
       },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
-    },
-    {
-      "name": "@linxin666/dsh-client-ui-model-preferences",
-      "role": "feature",
-      "license": "BSD-3-Clause",
-      "desktopIds": [
-        "ui-model-preferences"
-      ],
-      "displayName": {
-        "zh": "模型偏好",
-        "en": "Model Preferences"
-      },
-      "description": {
-        "zh": "置顶常用模型，调整模型选择器中的服务商顺序。",
-        "en": "Pin favorite models and reorder providers in the model selector."
-      },
-      "originalAuthor": "ningbainb",
-      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
     {
       "name": "@linxin666/dsh-client-ui-plugin-manager",
@@ -195,91 +124,6 @@
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
-      "name": "@linxin666/dsh-client-ui-task-board",
-      "role": "feature",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "ui-task-board",
-        "web-ui-task-board"
-      ],
-      "displayName": {
-        "zh": "任务看板",
-        "en": "Task Board"
-      },
-      "description": {
-        "zh": "用看板跟踪任务，通过 DSH 会话执行任务或定时运行。",
-        "en": "Track tasks on a board and run or schedule them through DSH sessions."
-      },
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
-    },
-    {
-      "name": "@linxin666/dsh-client-ui-web-ui-settings",
-      "role": "feature",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "desktop-web-ui-settings",
-        "web-ui-settings"
-      ],
-      "displayName": {
-        "zh": "工作台插件设置",
-        "en": "Workbench Plugin Settings"
-      },
-      "description": {
-        "zh": "在 DSH 设置中打开各插件的设置表单和功能开关。",
-        "en": "Open each workbench plugin’s settings and controls from DSH Settings."
-      },
-      "originalAuthor": "ningbainb",
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
-    },
-    {
-      "name": "@linxin666/dsh-desktop-client",
-      "role": "desktop",
-      "license": "Apache-2.0",
-      "desktopIds": [],
-      "displayName": {
-        "zh": "桌面插件接口",
-        "en": "Desktop Plugin Interface"
-      },
-      "description": {
-        "zh": "为网页插件提供桌面应用公开的接口，供插件调用原生功能。",
-        "en": "Connects web plugins to supported native features through the Desktop API."
-      },
-      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
-    },
-    {
-      "name": "@linxin666/dsh-desktop-client-hmr",
-      "role": "desktop",
-      "license": "Apache-2.0",
-      "desktopIds": [],
-      "displayName": {
-        "zh": "插件热重载",
-        "en": "Plugin Hot Reload"
-      },
-      "description": {
-        "zh": "在开发时检测插件构建更新，并通知已连接的桌面客户端。",
-        "en": "Detects rebuilt plugins during development and notifies connected desktop clients."
-      }
-    },
-    {
-      "name": "@linxin666/dsh-desktop-compat",
-      "role": "desktop",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "session-persistence-recovery",
-        "desktop-compat"
-      ],
-      "displayName": {
-        "zh": "桌面运行时适配",
-        "en": "Desktop Runtime Support"
-      },
-      "description": {
-        "zh": "为桌面会话提供消息排队、取消状态与浏览器和电脑操控的运行时适配。",
-        "en": "Adapts queued messages, cancellation feedback and browser and computer controls to Desktop."
-      },
-      "originalAuthor": "ningbainb",
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
-    },
-    {
       "name": "@linxin666/dsh-desktop-launcher",
       "role": "feature",
       "license": "Apache-2.0",
@@ -295,38 +139,6 @@
         "en": "Create a desktop shortcut for the DSH web interface and shut down the service from the interface."
       },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
-    },
-    {
-      "name": "@linxin666/dsh-desktop-pipe-webserver",
-      "role": "desktop",
-      "license": "Apache-2.0",
-      "desktopIds": [],
-      "displayName": {
-        "zh": "桌面本地通信",
-        "en": "Desktop Local Transport"
-      },
-      "description": {
-        "zh": "通过本地管道连接桌面界面和主机，无需监听 TCP 端口。",
-        "en": "Connects the desktop interface to its host over a local pipe without opening a TCP port."
-      }
-    },
-    {
-      "name": "@linxin666/dsh-desktop-repair",
-      "role": "desktop",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "desktop-repair"
-      ],
-      "displayName": {
-        "zh": "插件修复",
-        "en": "Plugin Repair"
-      },
-      "description": {
-        "zh": "使用已配置的模型修复暂存的插件候选版本，供桌面端复查。",
-        "en": "Uses the configured model to repair staged plugin candidates for review."
-      },
-      "originalAuthor": "ningbainb",
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
       "name": "@linxin666/dsh-i18n",
@@ -362,24 +174,6 @@
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
-      "name": "@linxin666/dsh-live-stats",
-      "role": "feature",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "live-stats"
-      ],
-      "displayName": {
-        "zh": "实时用量统计",
-        "en": "Live Statistics"
-      },
-      "description": {
-        "zh": "查看会话的实时 Token 估算值和生成速度。",
-        "en": "Live token estimates and generation throughput for DSH Web"
-      },
-      "originalAuthor": "ningbainb",
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
-    },
-    {
       "name": "@linxin666/dsh-pet",
       "role": "feature",
       "license": "Apache-2.0",
@@ -398,40 +192,6 @@
       "sourceRepository": "https://github.com/zhu1090093659/dsh-pet"
     },
     {
-      "name": "@linxin666/dsh-release-plugin-adapter",
-      "role": "desktop",
-      "license": "MIT",
-      "desktopIds": [
-        "release-plugin-adapter"
-      ],
-      "displayName": {
-        "zh": "桌面扩展设置",
-        "en": "Desktop Extension Settings"
-      },
-      "description": {
-        "zh": "打开扩展的原生设置，并单独控制大肥鱼挂件的显示。",
-        "en": "Opens native extension settings and controls the visibility of the Dafeiyu companion."
-      }
-    },
-    {
-      "name": "@linxin666/dsh-remote-web-ui",
-      "role": "feature",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "web-ui-remote-web-ui"
-      ],
-      "displayName": {
-        "zh": "移动设备配对",
-        "en": "Mobile Pairing"
-      },
-      "description": {
-        "zh": "用手机扫码配对，查看设备连接状态，并可撤销移动会话。",
-        "en": "Pair a phone by QR code, check connected devices and revoke mobile sessions."
-      },
-      "originalAuthor": "ningbainb",
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
-    },
-    {
       "name": "@linxin666/dsh-session-archive",
       "role": "feature",
       "license": "Apache-2.0",
@@ -447,41 +207,6 @@
         "zh": "批量归档或恢复会话，并设置自动归档和清理策略。",
         "en": "Archive or restore sessions in batches and configure automatic archiving and cleanup."
       }
-    },
-    {
-      "name": "@linxin666/dsh-ssh",
-      "role": "feature",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "ssh",
-        "web-ui-ssh"
-      ],
-      "displayName": {
-        "zh": "SSH 远程主机",
-        "en": "SSH Hosts"
-      },
-      "description": {
-        "zh": "导入 OpenSSH 主机配置，通过 SSH 连接远程终端，支持跳板机。",
-        "en": "Import OpenSSH hosts and connect to remote terminals, including through a jump host."
-      },
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
-    },
-    {
-      "name": "@linxin666/dsh-tool-describe-image",
-      "role": "feature",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "web-ui-describe-image"
-      ],
-      "displayName": {
-        "zh": "图像描述",
-        "en": "Image Description"
-      },
-      "description": {
-        "zh": "调用已配置的视觉模型描述图片，让文本模型也能使用图片内容。",
-        "en": "Use a configured vision model to describe an image for a text-only model."
-      },
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
       "name": "@linxin666/dsh-update",
@@ -519,24 +244,6 @@
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
-      "name": "@linxin666/dsh-value-mode",
-      "role": "feature",
-      "license": "BSD-3-Clause",
-      "desktopIds": [
-        "ui-value-mode"
-      ],
-      "displayName": {
-        "zh": "性价比模式",
-        "en": "Value Mode"
-      },
-      "description": {
-        "zh": "由主模型负责复杂决策，将子任务交给指定的执行模型。",
-        "en": "Keep an expert model in charge and delegate subtasks to your chosen executor model."
-      },
-      "originalAuthor": "ningbainb",
-      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
-    },
-    {
       "name": "@linxin666/dsh-web-all",
       "role": "compatibility",
       "license": "Apache-2.0",
@@ -552,23 +259,6 @@
         "en": "Keeps the original public web bundle and its plugin entry points available to existing profiles."
       },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
-    },
-    {
-      "name": "@linxin666/dsh-web-ui-all",
-      "role": "compatibility",
-      "license": "Apache-2.0",
-      "desktopIds": [
-        "ui-web-ui-compat"
-      ],
-      "displayName": {
-        "zh": "社区界面兼容包",
-        "en": "Community UI Compatibility Bundle"
-      },
-      "description": {
-        "zh": "为既有配置提供社区插件、皮肤和网页界面挂载位置。",
-        "en": "Preserves the community UI bundle, skin support and plugin mount points for existing profiles."
-      },
-      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
       "name": "@ningbainb/dsh-agent-inbox",
@@ -625,6 +315,120 @@
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
     {
+      "name": "@ningbainb/dsh-client-ui-aionui-panel",
+      "legacyName": "@linxin666/dsh-client-ui-aionui-panel",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-dsh-aionui-panel"
+      ],
+      "displayName": {
+        "zh": "文件浏览与预览",
+        "en": "File Explorer and Preview"
+      },
+      "description": {
+        "zh": "在会话侧栏浏览工作区文件，并在多个标签页中预览内容。",
+        "en": "Browse workspace files beside the conversation and preview them in tabs."
+      },
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-client-ui-git-graph",
+      "legacyName": "@linxin666/dsh-client-ui-git-graph",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "ui-git-graph",
+        "web-ui-git-graph"
+      ],
+      "displayName": {
+        "zh": "Git 分支图",
+        "en": "Git Graph"
+      },
+      "description": {
+        "zh": "查看提交历史和分支关系，在工作区切换或创建分支。",
+        "en": "Explore commit history and branch relationships, then switch or create a workspace branch."
+      },
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-client-ui-mode-switcher",
+      "legacyName": "@linxin666/dsh-client-ui-mode-switcher",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "web-ui-mode-switcher"
+      ],
+      "displayName": {
+        "zh": "Agent 模式切换",
+        "en": "Agent Mode Switcher"
+      },
+      "description": {
+        "zh": "切换会话使用的 Agent 模式。已有聊天记录时，在同一工作区开启新会话。",
+        "en": "Switch the session’s Agent mode. After a conversation has started, the new mode opens in a separate session."
+      },
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-client-ui-model-preferences",
+      "legacyName": "@linxin666/dsh-client-ui-model-preferences",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "ui-model-preferences"
+      ],
+      "displayName": {
+        "zh": "模型偏好",
+        "en": "Model Preferences"
+      },
+      "description": {
+        "zh": "置顶常用模型，调整模型选择器中的服务商顺序。",
+        "en": "Pin favorite models and reorder providers in the model selector."
+      },
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-client-ui-task-board",
+      "legacyName": "@linxin666/dsh-client-ui-task-board",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "ui-task-board",
+        "web-ui-task-board"
+      ],
+      "displayName": {
+        "zh": "任务看板",
+        "en": "Task Board"
+      },
+      "description": {
+        "zh": "用看板跟踪任务，通过 DSH 会话执行任务或定时运行。",
+        "en": "Track tasks on a board and run or schedule them through DSH sessions."
+      },
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-client-ui-web-ui-settings",
+      "legacyName": "@linxin666/dsh-client-ui-web-ui-settings",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "desktop-web-ui-settings",
+        "web-ui-settings"
+      ],
+      "displayName": {
+        "zh": "工作台插件设置",
+        "en": "Workbench Plugin Settings"
+      },
+      "description": {
+        "zh": "在 DSH 设置中打开各插件的设置表单和功能开关。",
+        "en": "Open each workbench plugin’s settings and controls from DSH Settings."
+      },
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
       "name": "@ningbainb/dsh-data-location",
       "role": "feature",
       "license": "BSD-3-Clause",
@@ -641,6 +445,91 @@
       },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-desktop-client",
+      "legacyName": "@linxin666/dsh-desktop-client",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [],
+      "displayName": {
+        "zh": "桌面插件接口",
+        "en": "Desktop Plugin Interface"
+      },
+      "description": {
+        "zh": "为网页插件提供桌面应用公开的接口，供插件调用原生功能。",
+        "en": "Connects web plugins to supported native features through the Desktop API."
+      },
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-desktop-client-hmr",
+      "legacyName": "@linxin666/dsh-desktop-client-hmr",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [],
+      "displayName": {
+        "zh": "插件热重载",
+        "en": "Plugin Hot Reload"
+      },
+      "description": {
+        "zh": "在开发时检测插件构建更新，并通知已连接的桌面客户端。",
+        "en": "Detects rebuilt plugins during development and notifies connected desktop clients."
+      }
+    },
+    {
+      "name": "@ningbainb/dsh-desktop-compat",
+      "legacyName": "@linxin666/dsh-desktop-compat",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "session-persistence-recovery",
+        "desktop-compat"
+      ],
+      "displayName": {
+        "zh": "桌面运行时适配",
+        "en": "Desktop Runtime Support"
+      },
+      "description": {
+        "zh": "为桌面会话提供消息排队、取消状态与浏览器和电脑操控的运行时适配。",
+        "en": "Adapts queued messages, cancellation feedback and browser and computer controls to Desktop."
+      },
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-desktop-pipe-webserver",
+      "legacyName": "@linxin666/dsh-desktop-pipe-webserver",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [],
+      "displayName": {
+        "zh": "桌面本地通信",
+        "en": "Desktop Local Transport"
+      },
+      "description": {
+        "zh": "通过本地管道连接桌面界面和主机，无需监听 TCP 端口。",
+        "en": "Connects the desktop interface to its host over a local pipe without opening a TCP port."
+      }
+    },
+    {
+      "name": "@ningbainb/dsh-desktop-repair",
+      "legacyName": "@linxin666/dsh-desktop-repair",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "desktop-repair"
+      ],
+      "displayName": {
+        "zh": "插件修复",
+        "en": "Plugin Repair"
+      },
+      "description": {
+        "zh": "使用已配置的模型修复暂存的插件候选版本，供桌面端复查。",
+        "en": "Uses the configured model to repair staged plugin candidates for review."
+      },
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
       "name": "@ningbainb/dsh-doc-ingest",
@@ -677,6 +566,25 @@
       },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-live-stats",
+      "legacyName": "@linxin666/dsh-live-stats",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "live-stats"
+      ],
+      "displayName": {
+        "zh": "实时用量统计",
+        "en": "Live Statistics"
+      },
+      "description": {
+        "zh": "查看会话的实时 Token 估算值和生成速度。",
+        "en": "Live token estimates and generation throughput for DSH Web"
+      },
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
       "name": "@ningbainb/dsh-llm-antigravity",
@@ -769,6 +677,79 @@
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
     {
+      "name": "@ningbainb/dsh-release-plugin-adapter",
+      "legacyName": "@linxin666/dsh-release-plugin-adapter",
+      "role": "desktop",
+      "license": "MIT",
+      "desktopIds": [
+        "release-plugin-adapter"
+      ],
+      "displayName": {
+        "zh": "桌面扩展设置",
+        "en": "Desktop Extension Settings"
+      },
+      "description": {
+        "zh": "打开扩展的原生设置，并单独控制大肥鱼挂件的显示。",
+        "en": "Opens native extension settings and controls the visibility of the Dafeiyu companion."
+      }
+    },
+    {
+      "name": "@ningbainb/dsh-remote-web-ui",
+      "legacyName": "@linxin666/dsh-remote-web-ui",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-remote-web-ui"
+      ],
+      "displayName": {
+        "zh": "移动设备配对",
+        "en": "Mobile Pairing"
+      },
+      "description": {
+        "zh": "用手机扫码配对，查看设备连接状态，并可撤销移动会话。",
+        "en": "Pair a phone by QR code, check connected devices and revoke mobile sessions."
+      },
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-ssh",
+      "legacyName": "@linxin666/dsh-ssh",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "ssh",
+        "web-ui-ssh"
+      ],
+      "displayName": {
+        "zh": "SSH 远程主机",
+        "en": "SSH Hosts"
+      },
+      "description": {
+        "zh": "导入 OpenSSH 主机配置，通过 SSH 连接远程终端，支持跳板机。",
+        "en": "Import OpenSSH hosts and connect to remote terminals, including through a jump host."
+      },
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-tool-describe-image",
+      "legacyName": "@linxin666/dsh-tool-describe-image",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-describe-image"
+      ],
+      "displayName": {
+        "zh": "图像描述",
+        "en": "Image Description"
+      },
+      "description": {
+        "zh": "调用已配置的视觉模型描述图片，让文本模型也能使用图片内容。",
+        "en": "Use a configured vision model to describe an image for a text-only model."
+      },
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
       "name": "@ningbainb/dsh-user-scope",
       "role": "feature",
       "license": "Apache-2.0",
@@ -784,6 +765,43 @@
         "en": "Provides user identity, session and workspace ownership, and device-scoped authorization for plugins."
       },
       "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-value-mode",
+      "legacyName": "@linxin666/dsh-value-mode",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "ui-value-mode"
+      ],
+      "displayName": {
+        "zh": "性价比模式",
+        "en": "Value Mode"
+      },
+      "description": {
+        "zh": "由主模型负责复杂决策，将子任务交给指定的执行模型。",
+        "en": "Keep an expert model in charge and delegate subtasks to your chosen executor model."
+      },
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-web-ui-all",
+      "legacyName": "@linxin666/dsh-web-ui-all",
+      "role": "compatibility",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "ui-web-ui-compat"
+      ],
+      "displayName": {
+        "zh": "社区界面兼容包",
+        "en": "Community UI Compatibility Bundle"
+      },
+      "description": {
+        "zh": "为既有配置提供社区插件、皮肤和网页界面挂载位置。",
+        "en": "Preserves the community UI bundle, skin support and plugin mount points for existing profiles."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {

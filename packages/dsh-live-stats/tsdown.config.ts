@@ -1,7 +1,7 @@
 import { clientBundle } from '../../shared/tsdown.client.ts'
 
 export default clientBundle(
-  '@linxin666/dsh-live-stats',
+  '@ningbainb/dsh-live-stats',
   ['src/index.ts', 'src/invariant.ts'],
   {
     lib: {

@@ -4,6 +4,14 @@
 
 ### 5.7.0 工作台套件与控件定位
 
+拓展坞的套件目录与「查看 Desktop 内置能力」共用同一份按需读取的双语目录。任务看板与 SSH 可从两个入口直接打开。选择 nbfast、Windows 桌面操控或 IM 通道中心时，可直接前往相应的控制中心设置。浏览目录不会更改组件的启用状态。原包名仍可用于内置能力搜索。
+
+The suite directory and the Dock’s built-in capabilities list share one on-demand bilingual catalog. Both can open the task board and SSH tools. Select nbfast, Windows desktop control or IM Hub in the suite to reach its existing settings. Browsing keeps activation and permissions with each component. Built-in capabilities are also searchable by their original package names.
+
+桌面 5.7.0 把 18 个实际随桌面加载的本地组件切换到 `@ningbainb`。首次启动会迁移 profile 包清单及 Cordis 加载项中的包名，保留原加载项 ID、禁用状态及配置。第三方插件仍可从旧包路径导入同一组件。桌面锁定的上游桌宠与梁神 0.4.4、外部启动器及皮肤保留各自的包身份。
+
+Desktop 5.7.0 uses the `@ningbainb` scope for 18 local components. On startup it migrates package names in the profile manifest and Cordis loader entries, preserving row IDs, settings and disabled states. Third-party plugins can import the same component through its former package path in the profile. The pinned upstream pet and Liangshen 0.4.4 builds, external launcher and skins keep their own identities.
+
 | 变更入口 | 权威来源 | 兼容性与验证 |
 | --- | --- | --- |
 | 工作台组件及装配 | `packages/dsh-ningbainbdsh` 发布目录和 Cordis patch。共享子插件由 `packages/dsh-web-ui-all/aggregate.yml` 的 `children` 声明一次。 | `pnpm aggregate:check` 校验两个入口；SDK 契约测试从独立 profile 加载套件并单独关闭 SSH。保存的用户配置仍由 profile 所有。 |

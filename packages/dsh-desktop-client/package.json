@@ -1,5 +1,5 @@
 {
-  "name": "@linxin666/dsh-desktop-client",
+  "name": "@ningbainb/dsh-desktop-client",
   "version": "1.2.0",
   "description": "Safe, versioned Desktop Contract client for DSH web plugins without Electron or DSH runtime internals.",
   "type": "module",

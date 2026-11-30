@@ -142,6 +142,15 @@ test('Workshop can reuse the recent installed inventory without caching other re
 
 const suiteCatalog = JSON.parse(await readFile(appRequire.resolve('@ningbainb/ningbainbdsh/catalog.json'), 'utf8'))
 
+test('unknown SDK inventory formats remain readable without rewriting them', async () => {
+  const { presentWorkbenchBundles } = await import('../src/workbench-bundle-presentation.mjs')
+  const newer = { entries: [], cursor: 'more' }
+  assert.equal(presentWorkbenchBundles(newer), newer)
+  const future = { name: suiteCatalog.name, entries: [], meta: { visible: false } }
+  assert.equal(presentWorkbenchBundles([future])[0], future)
+  assert.deepEqual(presentWorkbenchBundles([{ name: suiteCatalog.name, rows: [null, { future: true }] }])[0].rows, [null, { future: true }])
+})
+
 test('official bundle inventory presents every suite member in both languages and retains its operational identity', async () => {
   const { bindDesktopBundleInventory } = await import(moduleUrl)
   const suiteNames = [suiteCatalog.name, ...suiteCatalog.members.map(member => member.name)]
@@ -187,7 +196,7 @@ test('official bundle inventory presents every suite member in both languages an
 
 test('native row presentation resolves root and subpath fallbacks, preserving independent row names', async () => {
   const { bindDesktopBundleInventory } = await import(moduleUrl)
-  const member = suiteCatalog.members.find(row => row.name === '@linxin666/dsh-desktop-compat')
+  const member = suiteCatalog.members.find(row => row.name === '@ningbainb/dsh-desktop-compat')
   const subpath = member.name + '/session-recovery'
   const originalRows = [
     { rowId: 'desktop-compat', entryId: 'loader:0', moduleName: member.name, meta: { title: member.name } },

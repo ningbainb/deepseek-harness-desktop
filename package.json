@@ -7,9 +7,9 @@
     "build": "pnpm -r build",
     "test": "pnpm -r --workspace-concurrency=2 test",
     "typecheck": "pnpm -r typecheck",
-    "desktop:dev": "pnpm --filter @linxin666/dsh-desktop dev",
-    "desktop:test": "pnpm --filter @linxin666/dsh-desktop test",
-    "desktop:pack": "pnpm --filter @linxin666/dsh-desktop pack:win",
+    "desktop:dev": "pnpm --filter @ningbainb/dsh-desktop dev",
+    "desktop:test": "pnpm --filter @ningbainb/dsh-desktop test",
+    "desktop:pack": "pnpm --filter @ningbainb/dsh-desktop pack:win",
     "release:notes:check": "node scripts/validate-release-notes.mjs",
     "website:check": "node scripts/validate-website.mjs",
     "aggregate:check": "node scripts/aggregate.mjs --check && node scripts/ningbainbdsh.mjs --check",
@@ -44,9 +44,9 @@
     "sync-shared:check": "node scripts/sync-shared.mjs --check",
     "builtin-plugin-adaptation:check": "node scripts/verify-builtin-plugin-adaptation.mjs",
     "feature-baseline:check": "node scripts/verify-feature-baseline.mjs --check && node scripts/verify-builtin-plugin-adaptation.mjs",
-    "desktop:regression:e2e": "pnpm --filter @linxin666/dsh-desktop test:regression:e2e",
-    "desktop:plugin-adaptation:e2e": "pnpm --filter @linxin666/dsh-desktop test:plugin-adaptation:e2e",
-    "desktop:regression:e2e:full": "pnpm --filter @linxin666/dsh-desktop test:regression:e2e:full"
+    "desktop:regression:e2e": "pnpm --filter @ningbainb/dsh-desktop test:regression:e2e",
+    "desktop:plugin-adaptation:e2e": "pnpm --filter @ningbainb/dsh-desktop test:plugin-adaptation:e2e",
+    "desktop:regression:e2e:full": "pnpm --filter @ningbainb/dsh-desktop test:regression:e2e:full"
   },
   "engines": {
     "node": ">=24.9.0"

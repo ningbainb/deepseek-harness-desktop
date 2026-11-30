@@ -44,7 +44,7 @@ async function createPackagedFixture(root, { unpack = '{**/src/**,**/package.jso
   // does not cause globstar to silently exclude every unpacked file.
   const unpackPattern = `${source.replaceAll('\\', '/')}/${unpack}`
   const resources = join(root, 'resources')
-  const manifest = { name: '@linxin666/dsh-desktop', version: '4.4.1', type: 'module', main: 'src/main.mjs' }
+  const manifest = { name: '@ningbainb/dsh-desktop', version: '4.4.1', type: 'module', main: 'src/main.mjs' }
   await mkdir(resources, { recursive: true })
   await writeFixtureFile(join(source, 'package.json'), JSON.stringify(manifest))
   for (const name of REQUIRED_UNPACKED_RUNTIME_FILES.filter(name => name.startsWith('src/'))) {

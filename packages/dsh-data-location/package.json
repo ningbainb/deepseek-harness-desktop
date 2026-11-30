@@ -38,7 +38,7 @@
     "prepare": "tsdown"
   },
   "dependencies": {
-    "@linxin666/dsh-desktop-client": "workspace:*"
+    "@ningbainb/dsh-desktop-client": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",

@@ -119,10 +119,10 @@ Completion and failure notifications use the run route. Deep-link identifiers ar
 ## Verification
 
 ```powershell
-pnpm --filter @linxin666/dsh-client-ui-task-board typecheck
-pnpm --filter @linxin666/dsh-client-ui-task-board test
+pnpm --filter @ningbainb/dsh-client-ui-task-board typecheck
+pnpm --filter @ningbainb/dsh-client-ui-task-board test
 node --test scripts/dsh-candidate-execution.test.mjs scripts/dsh-candidate-report.test.mjs
-pnpm --filter @linxin666/dsh-desktop pack:smoke
+pnpm --filter @ningbainb/dsh-desktop pack:smoke
 ```
 
 The tests cover migration, bounded Evidence, success/failure/cancellation, exact Worktree CWD, capability fallback, restart reconciliation without duplicate prompt/create, two-step discard, deep-link routing, and Candidate comparison.

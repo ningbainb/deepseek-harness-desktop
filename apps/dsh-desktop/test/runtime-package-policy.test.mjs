@@ -11,7 +11,7 @@ test('desktop package ownership is unified and protected', () => {
   assert.equal(DESKTOP_RUNTIME_PACKAGE_POLICY.get('@deepseek-ai/dsh').ownership, PACKAGE_OWNERSHIP.DESKTOP_RUNTIME)
   assert.equal(DESKTOP_RUNTIME_PACKAGE_POLICY.get('@deepseek-ai/dsh-ptc-runtime').ownership, PACKAGE_OWNERSHIP.DESKTOP_RUNTIME)
   assert.equal(DESKTOP_RUNTIME_PACKAGE_POLICY.isProtected('@deepseek-ai/dsh-ptc-runtime'), true)
-  assert.equal(DESKTOP_RUNTIME_PACKAGE_POLICY.get('@linxin666/dsh-web-ui-all').ownership, PACKAGE_OWNERSHIP.BUILTIN_PLUGIN)
+  assert.equal(DESKTOP_RUNTIME_PACKAGE_POLICY.get('@ningbainb/dsh-web-ui-all').ownership, PACKAGE_OWNERSHIP.BUILTIN_PLUGIN)
   assert.equal(DESKTOP_RUNTIME_PACKAGE_POLICY.get('schemastery').ownership, PACKAGE_OWNERSHIP.SHARED_SAFE)
   assert.equal(DESKTOP_RUNTIME_PACKAGE_POLICY.isProtected('@deepseek-ai/dsh-agent'), true)
   assert.equal(DESKTOP_RUNTIME_PACKAGE_POLICY.owns('unrelated-community-plugin'), false)
@@ -23,6 +23,13 @@ test('ambiguous ownership fails closed', () => {
     desktopRuntime: ['shared-name'],
     builtinPlugin: ['shared-name'],
   }), /declared more than once/u)
+  const old = '@linxin666/dsh-ssh'
+  const current = '@ningbainb/dsh-ssh'
+  const policy = createRuntimePackagePolicy({ builtinPlugin: [old, current] })
+  assert.deepEqual(policy.names, [current])
+  assert.equal(policy.get(old), policy.get(current))
+  assert.equal(policy.isProtected(old), true)
+  assert.throws(() => createRuntimePackagePolicy({ desktopSupport: [old], builtinPlugin: [current] }), /declared more than once/u)
 })
 
 test('host admission checks the packaged Cordis, Schema and UI primitives singleton identities', () => {

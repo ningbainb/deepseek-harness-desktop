@@ -2,7 +2,7 @@ import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 
 const ROW_ID = 'client-hmr'
 const OFFICIAL_PACKAGE = '@deepseek-ai/dsh-client-hmr'
-export const DESKTOP_CLIENT_HMR_PACKAGE = '@linxin666/dsh-desktop-client-hmr'
+export const DESKTOP_CLIENT_HMR_PACKAGE = '@ningbainb/dsh-desktop-client-hmr'
 
 export function adaptDesktopClientHmrPatches(patches, { enabled } = {}) {
   if (!(enabled ?? patches.some(patch => patch.id === ROW_ID && patch.name === DESKTOP_CLIENT_HMR_PACKAGE))) return patches

@@ -1,6 +1,6 @@
 # Desktop deep links, file association, and notifications
 
-Desktop-aware plugins create allowlisted links through `@linxin666/dsh-desktop-client` helpers such as `taskDeepLink()` and `runDeepLink()`. They should subscribe through the SDK, treat ordinary DSH Web as unavailable, and never construct a link from a path, URL, query string, fragment, command, or package specification.
+Desktop-aware plugins create allowlisted links through `@ningbainb/dsh-desktop-client` helpers such as `taskDeepLink()` and `runDeepLink()`. They should subscribe through the SDK, treat ordinary DSH Web as unavailable, and never construct a link from a path, URL, query string, fragment, command, or package specification.
 
 ## Deep-link allowlist
 

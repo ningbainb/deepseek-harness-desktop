@@ -20,7 +20,7 @@ The local pipe protocol authenticates both the random token and generation befor
 
 ## Route migration
 
-The authoritative route inventory is [transport-inventory.json](./transport-inventory.json). Official Connection, client module, and Typert services are carrier-neutral. Existing community `WebRoute` and `WebUpgradeRoute` registrations run through `@linxin666/dsh-desktop-pipe-webserver`, a no-listener compatibility adapter. The adapter accepts only registered exact or prefix routes and one registered duplex upgrade surface; it does not bind HTTP or emulate an externally reachable server.
+The authoritative route inventory is [transport-inventory.json](./transport-inventory.json). Official Connection, client module, and Typert services are carrier-neutral. Existing community `WebRoute` and `WebUpgradeRoute` registrations run through `@ningbainb/dsh-desktop-pipe-webserver`, a no-listener compatibility adapter. The adapter accepts only registered exact or prefix routes and one registered duplex upgrade surface; it does not bind HTTP or emulate an externally reachable server.
 
 The adapter is temporary. Each inventory record states its current adapter scope and exit condition. It can be removed only after every built-in registration has a carrier-neutral service replacement and the same behavior tests continue to pass.
 

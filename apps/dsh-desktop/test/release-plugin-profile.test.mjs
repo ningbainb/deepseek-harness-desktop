@@ -12,7 +12,7 @@ const releasePlugins = [
   '@local/dsh-prompt-pilot',
   'dsh-dafeiyu-pet',
   'dsh-builtin-browser',
-  '@linxin666/dsh-release-plugin-adapter',
+  '@ningbainb/dsh-release-plugin-adapter',
 ]
 
 test('5.2.0 profiles mount each release plugin once and retain existing companions and browser capabilities', () => {
@@ -22,10 +22,10 @@ test('5.2.0 profiles mount each release plugin once and retain existing companio
     assert.equal(manifest.dsh.profile.bundles.filter(value => value === name).length, 1, `${name}: fresh profile mount`)
     assert.ok(BUILTIN_RUNTIME_PACKAGES.includes(name), `${name}: managed package closure`)
   }
-  for (const name of ['@linxin666/dsh-pet', '@linxin666/dsh-client-ui-aionui-panel', '@deepseek-ai/dsh-browser-use']) {
+  for (const name of ['@linxin666/dsh-pet', '@ningbainb/dsh-client-ui-aionui-panel', '@deepseek-ai/dsh-browser-use']) {
     assert.ok(BUILTIN_RUNTIME_PACKAGES.includes(name), `${name}: existing capability retained`)
   }
-  assert.ok(BUILTIN_BUNDLES.indexOf('@linxin666/dsh-release-plugin-adapter') > BUILTIN_BUNDLES.indexOf('dsh-dafeiyu-pet'))
+  assert.ok(BUILTIN_BUNDLES.indexOf('@ningbainb/dsh-release-plugin-adapter') > BUILTIN_BUNDLES.indexOf('dsh-dafeiyu-pet'))
 })
 
 test('5.2.0 pins release input tarballs without pulling a second Electron runtime', () => {

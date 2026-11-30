@@ -19,7 +19,7 @@ import { PreviewToolbar, downloadTab } from './PreviewToolbar.tsx'
 import { TabContent } from './content.tsx'
 import { openPreviewWorkspaceFile } from './open-external.ts'
 import previewCss from '../styles/preview.module.css'
-import { hasCapability } from '@linxin666/dsh-desktop-client'
+import { hasCapability } from '@ningbainb/dsh-desktop-client'
 
 /** The preview panel (mounted in the preview grid column). */
 export function PreviewPanel({ stores, onOpenBrowser }: { stores: PanelStores; onOpenBrowser?: () => boolean }): JSX.Element {

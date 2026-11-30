@@ -38,7 +38,7 @@
   },
   "lockfile": {
     "path": "pnpm-lock.yaml",
-    "sha256": "bb19c8aed7476b38150b0a6de5f576f14e7f4823956360003733b81cee31a35e"
+    "sha256": "e856f52c19d3468cdfe6eedfeb53583ad9db6b0e85f6d188e462e53e36b697dd"
   },
   "provider": {
     "providerId": "dsh-cli-provider-v1",

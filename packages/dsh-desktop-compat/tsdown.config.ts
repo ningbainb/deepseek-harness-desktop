@@ -1,6 +1,6 @@
 import { clientBundle } from '../../shared/tsdown.client.ts'
 
-export default clientBundle('@linxin666/dsh-desktop-compat', [
+export default clientBundle('@ningbainb/dsh-desktop-compat', [
   'src/index.ts',
   'src/recovery.ts',
   'src/session-recovery.ts',

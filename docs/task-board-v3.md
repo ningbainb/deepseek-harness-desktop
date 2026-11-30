@@ -50,10 +50,10 @@ The normal task ledger write remains a serialized atomic file write. Evidence is
 Run the focused checks from the repository root:
 
 ```powershell
-pnpm --filter @linxin666/dsh-client-ui-task-board typecheck
-pnpm --filter @linxin666/dsh-client-ui-task-board test
-pnpm --filter @linxin666/dsh-client-ui-git-graph typecheck
-pnpm --filter @linxin666/dsh-client-ui-git-graph test
+pnpm --filter @ningbainb/dsh-client-ui-task-board typecheck
+pnpm --filter @ningbainb/dsh-client-ui-task-board test
+pnpm --filter @ningbainb/dsh-client-ui-git-graph typecheck
+pnpm --filter @ningbainb/dsh-client-ui-git-graph test
 node --test scripts/dsh-candidate-execution.test.mjs scripts/dsh-candidate-report.test.mjs
 ```
 

@@ -64,7 +64,7 @@ test('all Windows-only geometry fixtures use the shared storage boundary before 
 test('three-platform release delegates the stable updater channel to the Windows packer once', async () => {
   const workflow = await readFile(workflowPath, 'utf8')
 
-  assert.match(workflow, /^\s*- run: pnpm --filter @linxin666\/dsh-desktop pack:win\s*$/mu)
+  assert.match(workflow, /^\s*- run: pnpm --filter @ningbainb\/dsh-desktop pack:win\s*$/mu)
   assert.doesNotMatch(workflow, /pack:win[^\n]*--config\.publish\.channel/u)
   assert.match(workflow, /DSH_DESKTOP_UPDATE_CHANNEL: stable/u)
 })

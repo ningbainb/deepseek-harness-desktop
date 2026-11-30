@@ -51,7 +51,7 @@ async function launchOnce({ dshHome, userData }) {
       console.error(`runtime did not become ready; recent log:\n${log.slice(-4_000) || '(no runtime log)'}`)
       throw error
     }
-    await page.waitForSelector('style[data-plugin="@linxin666/dsh-client-ui-mode-switcher"]', { state: 'attached' })
+    await page.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-mode-switcher"]', { state: 'attached' })
     port = new URL(page.url()).port
   } finally {
     await app.close()

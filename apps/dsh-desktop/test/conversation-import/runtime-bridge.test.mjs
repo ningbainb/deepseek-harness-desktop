@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 
-import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER } from '@linxin666/dsh-desktop-compat/workspace-file-open-policy'
+import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER } from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import { DSHSessionBridge } from '../../src/conversation-import/session-bridge.mjs'
 
 const CAPABILITY_TOKEN = 'a'.repeat(43)

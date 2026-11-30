@@ -129,7 +129,7 @@ for (const packageName of requiredPackages) {
 // satisfy the package-name inventory while making the packaged Runtime unbootable.
 await access(join(
   unpackedModules,
-  '@linxin666',
+  '@ningbainb',
   'dsh-desktop-pipe-webserver',
   'lib',
   'index.mjs',
@@ -354,7 +354,7 @@ const petRoot = join(unpackedModules, ...packagePathSegments('@linxin666/dsh-pet
 await access(join(petRoot, 'lib', 'client.js'))
 await access(join(petRoot, 'assets', 'whale', 'pet.json'))
 await access(join(petRoot, 'assets', 'whale', 'spritesheet.webp'))
-const sshRoot = join(unpackedModules, ...packagePathSegments('@linxin666/dsh-ssh'))
+const sshRoot = join(unpackedModules, ...packagePathSegments('@ningbainb/dsh-ssh'))
 const sshClientPath = join(sshRoot, 'lib', 'client.js')
 const sshClient = await readFile(sshClientPath, 'utf8')
 const sshClientBytes = (await stat(sshClientPath)).size
@@ -367,9 +367,9 @@ if (TARGET_PLATFORM.platform === 'win32') {
   await access(join(unpackedModules, 'node-pty', 'prebuilds', 'win32-x64', 'conpty.node'))
   await access(join(unpackedModules, 'node-pty', 'prebuilds', 'win32-x64', 'conpty', 'conpty.dll'))
 }
-const aggregateClient = await readFile(join(unpackedModules, '@linxin666', 'dsh-web-ui-all', 'lib', 'client.js'), 'utf8')
+const aggregateClient = await readFile(join(unpackedModules, '@ningbainb', 'dsh-web-ui-all', 'lib', 'client.js'), 'utf8')
 const suiteDirectory = join(unpackedModules, '@ningbainb', 'ningbainbdsh')
-for (const file of ['catalog.json', 'desktop.patch.yml', 'cordis.patch.yml']) {
+for (const file of ['catalog.json', 'workspace-aliases.json', 'NOTICE.md', 'desktop.patch.yml', 'cordis.patch.yml']) {
   const [installed, source] = await Promise.all([
     readFile(join(suiteDirectory, file), 'utf8'),
     readFile(join(appDir, '../../packages/dsh-ningbainbdsh', file), 'utf8'),
@@ -383,11 +383,11 @@ if (!aggregateNavigator.includes('positionNavigator') || !aggregateNavigator.inc
   throw new Error('packaged web UI aggregate is missing composer-aware conversation navigation')
 }
 const aggregatePatch = await readFile(
-  join(unpackedModules, '@linxin666', 'dsh-web-ui-all', 'cordis.patch.yml'),
+  join(unpackedModules, '@ningbainb', 'dsh-web-ui-all', 'cordis.patch.yml'),
   'utf8',
 )
 const aggregateInsertions = YAML.parse(aggregatePatch).flatMap(entry => entry.insert ?? [])
-if (!aggregateInsertions.some(entry => entry.id === 'ui-mode-switcher' && entry.name === '@linxin666/dsh-client-ui-mode-switcher')) {
+if (!aggregateInsertions.some(entry => entry.id === 'ui-mode-switcher' && entry.name === '@ningbainb/dsh-client-ui-mode-switcher')) {
   throw new Error('packaged web UI aggregate is missing the Desktop mode switcher')
 }
 for (const retiredPackage of ['dsh-client-runtime', 'dsh-host-apiproxy']) {
@@ -483,8 +483,8 @@ for (const contract of PACKAGED_PATCH_CONTRACTS) {
   }
 }
 
-const packagedTaskBoard = await import(pathToFileURL(join(unpackedModules, '@linxin666', 'dsh-client-ui-task-board', 'lib', 'index.js')).href)
-const packagedGitGraph = await import(pathToFileURL(join(unpackedModules, '@linxin666', 'dsh-client-ui-git-graph', 'lib', 'index.js')).href)
+const packagedTaskBoard = await import(pathToFileURL(join(unpackedModules, '@ningbainb', 'dsh-client-ui-task-board', 'lib', 'index.js')).href)
+const packagedGitGraph = await import(pathToFileURL(join(unpackedModules, '@ningbainb', 'dsh-client-ui-git-graph', 'lib', 'index.js')).href)
 for (const [name, value] of [
   ['Task Board WorktreeExecutionCoordinator', packagedTaskBoard.WorktreeExecutionCoordinator],
   ['Task Board EvidenceReviewService', packagedTaskBoard.EvidenceReviewService],
@@ -493,11 +493,11 @@ for (const [name, value] of [
 ]) {
   if (typeof value !== 'function') throw new Error(`packaged runtime is missing ${name}`)
 }
-const aionRoot = join(unpackedModules, '@linxin666', 'dsh-client-ui-aionui-panel')
+const aionRoot = join(unpackedModules, '@ningbainb', 'dsh-client-ui-aionui-panel')
 const aionManifest = JSON.parse(await readFile(join(aionRoot, 'package.json'), 'utf8'))
 const aionHost = await readFile(join(aionRoot, 'lib', 'index.js'), 'utf8')
 const aionClient = await readFile(join(aionRoot, 'lib', 'client.js'), 'utf8')
-const desktopCompatRoot = join(unpackedModules, '@linxin666', 'dsh-desktop-compat')
+const desktopCompatRoot = join(unpackedModules, '@ningbainb', 'dsh-desktop-compat')
 const desktopCompatHost = await readFile(join(desktopCompatRoot, 'lib', 'index.js'), 'utf8')
 const desktopOpenPolicy = await import(pathToFileURL(join(desktopCompatRoot, 'lib', 'workspace-file-open-policy.js')).href)
 if (
@@ -524,7 +524,7 @@ if (!/- id: particle-theme\s+name: '@linxin666\/dsh-particle-theme'/u.test(parti
   throw new Error('packaged particle theme patch is missing')
 }
 const settingsBridge = await readFile(
-  join(unpackedModules, '@linxin666', 'dsh-client-ui-web-ui-settings', 'lib', 'index.js'),
+  join(unpackedModules, '@ningbainb', 'dsh-client-ui-web-ui-settings', 'lib', 'index.js'),
   'utf8',
 )
 if (!settingsBridge.includes('"particle-theme"')) {

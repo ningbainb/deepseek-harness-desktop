@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { createDesktopClient } from '@linxin666/dsh-desktop-client'
+import { createDesktopClient } from '@ningbainb/dsh-desktop-client'
 
 describe('data migration Desktop capability', () => {
   it('is read-only without the Desktop bridge', async () => {

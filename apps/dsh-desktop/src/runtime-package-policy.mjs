@@ -5,6 +5,7 @@ import {
   DESKTOP_SUPPORT_PACKAGES,
   DSH_BOOT_RUNTIME_PACKAGES,
 } from './profile.mjs'
+import { canonicalDesktopPackage } from './desktop-package-identity.mjs'
 
 export const PACKAGE_OWNERSHIP = Object.freeze({
   DESKTOP_RUNTIME: 'desktop-runtime',
@@ -36,7 +37,7 @@ export function createRuntimePackagePolicy({
 } = {}) {
   const records = new Map()
   const add = (names, options) => {
-    for (const name of [...new Set(names)].toSorted()) {
+    for (const name of [...new Set(Array.from(names, canonicalDesktopPackage))].toSorted()) {
       if (records.has(name)) throw new Error(`package ownership is declared more than once: ${name}`)
       records.set(name, packageRecord(name, options))
     }
@@ -62,9 +63,9 @@ export function createRuntimePackagePolicy({
   return Object.freeze({
     packages,
     names: Object.freeze(Object.keys(packages).toSorted()),
-    get(name) { return packages[name] },
-    owns(name) { return packages[name] !== undefined },
-    isProtected(name) { return packages[name]?.replaceable === false },
+    get(name) { return packages[canonicalDesktopPackage(name)] },
+    owns(name) { return Object.hasOwn(packages, canonicalDesktopPackage(name)) },
+    isProtected(name) { return packages[canonicalDesktopPackage(name)]?.replaceable === false },
   })
 }
 

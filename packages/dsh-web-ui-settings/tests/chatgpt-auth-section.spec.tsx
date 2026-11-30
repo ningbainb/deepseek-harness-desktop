@@ -15,7 +15,7 @@ const api = vi.hoisted(() => ({
 }))
 const desktop = vi.hoisted(() => ({ openDesktopSurface: vi.fn() }))
 
-vi.mock('@linxin666/dsh-desktop-client', () => ({
+vi.mock('@ningbainb/dsh-desktop-client', () => ({
   openDesktopSurface: desktop.openDesktopSurface,
 }))
 

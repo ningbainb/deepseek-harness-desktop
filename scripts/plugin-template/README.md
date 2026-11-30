@@ -1,4 +1,4 @@
-# @linxin666/dsh-client-ui-__NAME__
+# @ningbainb/dsh-client-ui-__NAME__
 
 English | [中文](README.zh.md)
 
@@ -14,7 +14,7 @@ this file with the real description once the plugin is implemented.
 ### From npm (recommended)
 
 ```sh
-dsh plugin --profile web add @linxin666/dsh-client-ui-__NAME__
+dsh plugin --profile web add @ningbainb/dsh-client-ui-__NAME__
 ```
 
 ### From the repository (development)

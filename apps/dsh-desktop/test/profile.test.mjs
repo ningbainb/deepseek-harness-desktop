@@ -9,6 +9,7 @@ import test from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { runtimeEntryPath } from '../src/runtime-controller.mjs'
+import { desktopFamilyPackage, desktopPackageAliases } from '../src/desktop-package-identity.mjs'
 
 import {
   AGGREGATED_BUNDLES,
@@ -43,7 +44,7 @@ import {
 } from '../src/profile.mjs'
 
 test('Desktop mounts its nonblocking client HMR adapter after the official Web bundle', () => {
-  const adapter = '@linxin666/dsh-desktop-client-hmr'
+  const adapter = '@ningbainb/dsh-desktop-client-hmr'
   assert.equal(BUILTIN_BUNDLES.filter(name => name === adapter).length, 1)
   assert.ok(BUILTIN_BUNDLES.indexOf(adapter) > BUILTIN_BUNDLES.indexOf('@deepseek-ai/dsh-web-app'))
   const manifest = createDesktopProfileManifest()
@@ -68,7 +69,7 @@ test('Desktop keeps the aggregate update owner while disabling only duplicate em
 })
 
 test('published rc.2 Web aggregate cannot silently remove Desktop-only profile rows', () => {
-  const legacy = '@linxin666/dsh-web-ui-all'
+  const legacy = '@ningbainb/dsh-web-ui-all'
   const alpha = '@linxin666/dsh-web-all'
   const roots = resolveRuntimePackages([legacy, alpha])
   const patchRows = (packageName) => parse(readFileSync(join(roots.get(packageName), 'cordis.patch.yml'), 'utf8'))
@@ -125,10 +126,10 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
     'the upstream folded settings client must not duplicate the Desktop settings root')
   assert.ok(managedIds.includes('desktop-web-ui-settings'), 'Desktop mounts its settings document as a direct client entry')
   for (const [upstreamId, desktopId, packageName] of [
-    ['web-ui-task-board', 'ui-task-board', '@linxin666/dsh-client-ui-task-board'],
-    ['web-ui-git-graph', 'ui-git-graph', '@linxin666/dsh-client-ui-git-graph'],
+    ['web-ui-task-board', 'ui-task-board', '@ningbainb/dsh-client-ui-task-board'],
+    ['web-ui-git-graph', 'ui-git-graph', '@ningbainb/dsh-client-ui-git-graph'],
     ['web-ui-pet', 'pet', '@linxin666/dsh-pet'],
-    ['web-ui-ssh', 'ssh', '@linxin666/dsh-ssh'],
+    ['web-ui-ssh', 'ssh', '@ningbainb/dsh-ssh'],
   ]) {
     assert.equal(managedOverrides.find(row => row.id === upstreamId)?.disabled, true,
       `${upstreamId} must not mix an upstream client with Desktop-only Host routes`)
@@ -153,7 +154,7 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
         `Legacy feature ${originalId} remains mounted exactly once as ${id}`)
     }
     assert.equal(managedOverrides.flatMap(row => row.insert ?? []).find(row => row.id === 'web-ui-describe-image')?.name,
-      '@linxin666/dsh-tool-describe-image')
+      '@ningbainb/dsh-tool-describe-image')
     const patch = parse(DESKTOP_PATCH_CONFIG)
     for (const [id, directBundle] of [
       ['web-ui-model-capabilities', '@linxin666/dsh-client-ui-model-capabilities'],
@@ -168,6 +169,43 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
       '0.4.4',
       'the direct archive entry must use the rc.2-compatible settings section')
   }
+})
+
+test('upgrades canonical and legacy Desktop manifests, YAML name guards and Node imports once', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-workspace-name-upgrade-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const { profileDir } = await ensureDesktopProfile({ dshHome, packageRoots: new Map() })
+  const packageFile = join(profileDir, 'package.json')
+  const profileFile = join(profileDir, 'cordis.patch.yml')
+  const homeFile = join(dshHome, 'cordis.patch.yml')
+  const legacy = '@linxin666/dsh-desktop-compat'
+  const canonical = desktopPackageAliases[legacy]
+  assert.equal(canonical, '@ningbainb/dsh-desktop-compat')
+  const source = resolveRuntimePackages([canonical]).get(canonical)
+  const roots = new Map([[legacy, 'unused-stale-path'], [canonical, source]])
+  const previous = JSON.parse(await readFile(packageFile, 'utf8'))
+  previous.dependencies = { [legacy]: '0.1.0', [canonical]: '0.1.1' }
+  previous.dsh.profile.bundles.push(legacy, canonical)
+  previous.dsh.profile.desktopOptionalPlugins = { [legacy]: true, [canonical]: false, untouched: true }
+  await writeFile(packageFile, JSON.stringify(previous))
+  const userPatch = "- id: desktop-session-recovery\n  name: '" + legacy + "/session-recovery'\n  disabled: true\n"
+  await writeFile(profileFile, await readFile(profileFile, 'utf8') + '\n' + userPatch)
+  await writeFile(homeFile, "- id: retained\n  name: &old '" + legacy + "'\n  config: { savedName: *old }\n")
+  const result = await ensureDesktopProfile({ dshHome, packageRoots: roots })
+  assert.equal(result.manifest.dsh.profile.bundles.filter(name => name === canonical).length, 1)
+  assert.equal(result.manifest.dsh.profile.bundles.includes(legacy), false)
+  assert.equal(Object.hasOwn(result.manifest.dependencies, legacy), false)
+  assert.equal(result.manifest.dsh.profile.desktopOptionalPlugins[canonical], false)
+  assert.equal(Object.hasOwn(result.manifest.dsh.profile.desktopOptionalPlugins, legacy), false)
+  const require = createRequire(packageFile)
+  assert.equal(require.resolve(legacy + '/package.json'), require.resolve(canonical + '/package.json'))
+  assert.deepEqual(parse(await readFile(profileFile, 'utf8')).findLast(row => row.id === 'desktop-session-recovery'),
+    { id: 'desktop-session-recovery', name: canonical + '/session-recovery', disabled: true })
+  assert.deepEqual(parse(await readFile(homeFile, 'utf8')), [{ id: 'retained', name: canonical, config: { savedName: legacy } }])
+  assert.equal((await ensureDesktopProfile({ dshHome, packageRoots: roots })).changed, false)
+  assert.equal(desktopFamilyPackage('@ningbainb/dsh-pet'), '@linxin666/dsh-pet')
+  assert.equal(desktopFamilyPackage('@ningbainb/dsh-liangshen'), '@linxin666/dsh-liangshen')
+  assert.equal(desktopFamilyPackage('@linxin666/dsh-skins'), '@linxin666/dsh-skins')
 })
 
 test('nbfast upgrades both legacy package identities to one mount and preserves tagged settings in profile and home', async () => {
@@ -312,7 +350,7 @@ test('Chat Recovery registers a stable rc.2 turn-tail list entry', () => {
 })
 
 test('Desktop aggregate ships the current conversation navigator build', async () => {
-  const root = resolveRuntimePackages(['@linxin666/dsh-web-ui-all']).get('@linxin666/dsh-web-ui-all')
+  const root = resolveRuntimePackages(['@ningbainb/dsh-web-ui-all']).get('@ningbainb/dsh-web-ui-all')
   const shipped = readFileSync(join(root, 'lib/client.js'), 'utf8').replaceAll('\r\n', '\n')
   const workspaceRoot = resolve(import.meta.dirname, '../../../packages/dsh-web-ui-all')
   const workspace = readFileSync(join(workspaceRoot, 'lib/client.js'), 'utf8')
@@ -502,7 +540,7 @@ test('profile mode names are bounded and repair mode has its own managed directo
     const repair = await ensureDesktopProfile({ dshHome, packageRoots: new Map(), mode: 'repair' })
     assert.equal(repair.profileDir, join(dshHome, 'profiles', 'desktop-repair'))
     assert.deepEqual(repair.manifest.dependencies, {})
-    assert.deepEqual(repair.manifest.dsh.profile.bundles, ['@linxin666/dsh-desktop-repair'])
+    assert.deepEqual(repair.manifest.dsh.profile.bundles, ['@ningbainb/dsh-desktop-repair'])
     assert.equal(await readFile(join(repair.profileDir, 'cordis.patch.yml'), 'utf8'), '[]\n')
     await assert.rejects(
       ensureDesktopProfile({ dshHome, packageRoots: new Map(), mode: 'isolated' }),
@@ -515,9 +553,9 @@ test('profile mode names are bounded and repair mode has its own managed directo
 
 test('host-only repair bundle remains dormant in the normal full profile', () => {
   const manifest = createDesktopProfileManifest({
-    dsh: { profile: { bundles: ['@linxin666/dsh-desktop-repair', '@user/plugin'] } },
+    dsh: { profile: { bundles: ['@ningbainb/dsh-desktop-repair', '@user/plugin'] } },
   })
-  assert.equal(manifest.dsh.profile.bundles.includes('@linxin666/dsh-desktop-repair'), false)
+  assert.equal(manifest.dsh.profile.bundles.includes('@ningbainb/dsh-desktop-repair'), false)
   assert.equal(manifest.dsh.profile.bundles.includes('@user/plugin'), true)
 })
 
@@ -525,15 +563,15 @@ test('profile manifest removes bundles already supplied by the web UI aggregate'
   const manifest = createDesktopProfileManifest({
     dependencies: {
       '@community/example': '1.2.3',
-      '@linxin666/dsh-client-ui-aionui-panel': '0.1.2',
+      '@ningbainb/dsh-client-ui-aionui-panel': '0.1.2',
     },
     dsh: {
       profile: {
         bundles: [
-          '@linxin666/dsh-client-ui-aionui-panel',
-          '@linxin666/dsh-client-ui-git-graph',
-          '@linxin666/dsh-client-ui-mode-switcher',
-          '@linxin666/dsh-client-ui-task-board',
+          '@ningbainb/dsh-client-ui-aionui-panel',
+          '@ningbainb/dsh-client-ui-git-graph',
+          '@ningbainb/dsh-client-ui-mode-switcher',
+          '@ningbainb/dsh-client-ui-task-board',
           '@linxin666/dsh-client-ui-skin-center',
           '@linxin666/dsh-skins',
           '@community/example',
@@ -543,16 +581,16 @@ test('profile manifest removes bundles already supplied by the web UI aggregate'
   })
 
   assert.deepEqual(manifest.dsh.profile.bundles, [...BUILTIN_BUNDLES, '@community/example'])
-  assert.equal(manifest.dependencies['@linxin666/dsh-client-ui-aionui-panel'], '0.1.2')
-  assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-client-ui-aionui-panel'), true)
-  assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-client-ui-git-graph'), true)
+  assert.equal(manifest.dependencies['@ningbainb/dsh-client-ui-aionui-panel'], '0.1.2')
+  assert.equal(AGGREGATED_BUNDLES.includes('@ningbainb/dsh-client-ui-aionui-panel'), true)
+  assert.equal(AGGREGATED_BUNDLES.includes('@ningbainb/dsh-client-ui-git-graph'), true)
   assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-client-ui-community-plugins'), true)
-  assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-client-ui-mode-switcher'), false)
+  assert.equal(AGGREGATED_BUNDLES.includes('@ningbainb/dsh-client-ui-mode-switcher'), false)
   assert.equal(BUILTIN_BUNDLES.includes('@linxin666/dsh-client-ui-skill-explorer'), true)
   assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-client-ui-skill-explorer'), false)
   assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-client-ui-skin-center'), true)
   assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-liangshen'), true)
-  assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-tool-describe-image'), true)
+  assert.equal(AGGREGATED_BUNDLES.includes('@ningbainb/dsh-tool-describe-image'), true)
   assert.equal(AGGREGATED_BUNDLES.includes('@ningbainb/dsh-chat-artifacts'), true)
   assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@linxin666/dsh-web-ui-compat'), false)
   assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@linxin666/dsh-client-ui-skin-harbor'), false)
@@ -572,9 +610,9 @@ test('desktop profile uses the DSH 0.1.5 native Codex provider plus the native m
   assert.equal(BUILTIN_BUNDLES.includes('reasoning-slider'), true)
   assert.equal(MANAGED_RUNTIME_PACKAGES.includes('dsh-codex-connect'), false)
   assert.equal(MANAGED_RUNTIME_PACKAGES.includes('reasoning-slider'), true)
-  assert.equal(BUILTIN_BUNDLES.includes('@linxin666/dsh-client-ui-mode-switcher'), false)
-  assert.equal(DEPENDENCY_ONLY_BUNDLES.includes('@linxin666/dsh-client-ui-mode-switcher'), true)
-  assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@linxin666/dsh-client-ui-mode-switcher'), true)
+  assert.equal(BUILTIN_BUNDLES.includes('@ningbainb/dsh-client-ui-mode-switcher'), false)
+  assert.equal(DEPENDENCY_ONLY_BUNDLES.includes('@ningbainb/dsh-client-ui-mode-switcher'), true)
+  assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@ningbainb/dsh-client-ui-mode-switcher'), true)
   assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@linxin666/dsh-client-ui-community-plugins'), true)
   assert.doesNotMatch(DESKTOP_PATCH_CONFIG, /id: ui-mode-switcher/u)
   assert.equal(BUILTIN_BUNDLES.includes('@vectorize-io/hindsight-coding-agents'), false)
@@ -606,15 +644,15 @@ test('desktop profile includes the official QQ Bot bundle', () => {
 })
 
 test('desktop profile always mounts the compatibility bundle that owns native workspace opening', () => {
-  assert.equal(BUILTIN_BUNDLES.includes('@linxin666/dsh-desktop-compat'), true)
-  assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@linxin666/dsh-desktop-compat'), true)
+  assert.equal(BUILTIN_BUNDLES.includes('@ningbainb/dsh-desktop-compat'), true)
+  assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@ningbainb/dsh-desktop-compat'), true)
 })
 
 test('desktop profile directly includes Value Mode as a first-class builtin bundle and isolates it from web-ui-all aggregate', () => {
-  assert.equal(BUILTIN_BUNDLES.includes('@linxin666/dsh-value-mode'), true)
-  assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@linxin666/dsh-value-mode'), true)
-  assert.equal(AGGREGATED_BUNDLES.includes('@linxin666/dsh-value-mode'), false)
-  assert.equal(DEPENDENCY_ONLY_BUNDLES.includes('@linxin666/dsh-value-mode'), false)
+  assert.equal(BUILTIN_BUNDLES.includes('@ningbainb/dsh-value-mode'), true)
+  assert.equal(MANAGED_RUNTIME_PACKAGES.includes('@ningbainb/dsh-value-mode'), true)
+  assert.equal(AGGREGATED_BUNDLES.includes('@ningbainb/dsh-value-mode'), false)
+  assert.equal(DEPENDENCY_ONLY_BUNDLES.includes('@ningbainb/dsh-value-mode'), false)
 })
 
 test('profile bootstrap retires missing links into an old packaged app and preserves user links', async () => {
@@ -720,19 +758,19 @@ test('desktop profile directly mounts better sidebar for DSH 0.1.5 bundle compos
 test('profile manifest adopts pre-installed community Value Mode bundle into builtins without duplication', () => {
   const manifest = createDesktopProfileManifest({
     dependencies: {
-      '@linxin666/dsh-value-mode': '0.1.0',
+      '@ningbainb/dsh-value-mode': '0.1.0',
       '@community/plugin': '1.0.0',
     },
     dsh: {
       profile: {
         bundles: [
-          '@linxin666/dsh-value-mode',
+          '@ningbainb/dsh-value-mode',
           '@community/plugin',
         ],
       },
     },
   })
-  const valueModeOccurrences = manifest.dsh.profile.bundles.filter((b) => b === '@linxin666/dsh-value-mode').length
+  const valueModeOccurrences = manifest.dsh.profile.bundles.filter((b) => b === '@ningbainb/dsh-value-mode').length
   assert.equal(valueModeOccurrences, 1)
   assert.equal(manifest.dsh.profile.bundles.includes('@community/plugin'), true)
 })
@@ -919,7 +957,7 @@ test('profile bootstrap is idempotent and links every managed package', async ()
   const sourceRoot = join(root, 'packages')
   const packageRoots = new Map()
 
-  for (const packageName of ['@linxin666/dsh-web-ui-all', '@linxin666/dsh-pet']) {
+  for (const packageName of ['@ningbainb/dsh-web-ui-all', '@linxin666/dsh-pet']) {
     const packageRoot = join(sourceRoot, ...packagePathSegments(packageName))
     await mkdir(packageRoot, { recursive: true })
     await writeFile(join(packageRoot, 'package.json'), JSON.stringify({ name: packageName, version: '1.0.0' }))
@@ -949,7 +987,7 @@ test('profile bootstrap is idempotent and links every managed package', async ()
 test('profile bootstrap retargets a recorded Desktop link after the install root moves', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-profile-retarget-'))
   const dshHome = join(root, 'home')
-  const packageName = '@linxin666/dsh-client-ui-aionui-panel'
+  const packageName = '@ningbainb/dsh-client-ui-aionui-panel'
   const oldRoot = join(root, 'old-install', 'aionui-panel')
   const nextRoot = join(root, 'next-install', 'aionui-panel')
   try {
@@ -982,7 +1020,7 @@ test('profile bootstrap adopts an unrecorded Desktop link declared by an older p
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-profile-unrecorded-link-'))
   const dshHome = join(root, 'home')
   const profileDir = join(dshHome, 'profiles', 'desktop')
-  const packageName = '@linxin666/dsh-desktop-repair'
+  const packageName = '@ningbainb/dsh-desktop-repair'
   const oldRoot = join(root, 'old-build', 'desktop-repair')
   const nextRoot = join(root, 'installed', 'desktop-repair')
   const target = join(profileDir, 'node_modules', ...packagePathSegments(packageName))
@@ -1018,7 +1056,7 @@ test('profile bootstrap never replaces an unrecorded package target', async () =
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-profile-unmanaged-'))
   const dshHome = join(root, 'home')
   const profileDir = join(dshHome, 'profiles', 'desktop')
-  const packageName = '@linxin666/dsh-client-ui-aionui-panel'
+  const packageName = '@ningbainb/dsh-client-ui-aionui-panel'
   const target = join(profileDir, 'node_modules', ...packagePathSegments(packageName))
   const source = join(root, 'packaged', 'aionui-panel')
   try {
@@ -1187,7 +1225,7 @@ test('published aggregate loader dependencies are linked into the isolated Deskt
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-aggregate-loaders-'))
   try {
     const resolved = resolveRuntimePackages()
-    const aggregateRoot = resolved.get('@linxin666/dsh-web-ui-all')
+    const aggregateRoot = resolved.get('@ningbainb/dsh-web-ui-all')
     if (aggregateRoot === undefined) throw new Error('published web UI aggregate is missing')
     const loaderPackages = aggregateLoaderPackageNames(
       readFileSync(join(aggregateRoot, 'cordis.patch.yml'), 'utf8'),
@@ -1195,7 +1233,8 @@ test('published aggregate loader dependencies are linked into the isolated Deskt
     const { profileDir, manifest } = await ensureDesktopProfile({ dshHome: root })
 
     assert.ok(loaderPackages.length > 0, 'published aggregate must declare loader packages')
-    for (const packageName of loaderPackages) {
+    for (const name of loaderPackages) {
+      const packageName = desktopFamilyPackage(name)
       assert.equal(
         MANAGED_RUNTIME_PACKAGES.includes(packageName),
         true,
@@ -1293,7 +1332,7 @@ test('private pipe overlay keeps SDK startup configuration while disabling the H
       assert.equal(rows.find(row => row.id === id)?.disabled, true, id)
     }
     assert.equal(rows.find(row => row.id === 'desktop-pipe-webserver')?.name,
-      '@linxin666/dsh-desktop-pipe-webserver')
+      '@ningbainb/dsh-desktop-pipe-webserver')
     const connectionSdk = await import(pathToFileURL(join(packageRoots.get(connection.name), 'lib/index.js')).href)
     assert.equal(typeof connectionSdk.HostConnectionService.prototype.admit, 'function')
     const token = rows.find(row => row.id === 'authentication-token')
@@ -1467,7 +1506,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
 
   const aggregate = JSON.parse(readFileSync(join(resolved.get('@linxin666/dsh-web-all'), 'package.json'), 'utf8'))
   const liangshen = JSON.parse(readFileSync(join(resolved.get('@linxin666/dsh-liangshen'), 'package.json'), 'utf8'))
-  const rollbackAggregate = JSON.parse(readFileSync(join(resolved.get('@linxin666/dsh-web-ui-all'), 'package.json'), 'utf8'))
+  const rollbackAggregate = JSON.parse(readFileSync(join(resolved.get('@ningbainb/dsh-web-ui-all'), 'package.json'), 'utf8'))
   const aggregatePatch = readFileSync(join(resolved.get('@linxin666/dsh-web-all'), 'cordis.patch.yml'), 'utf8')
   assert.equal(aggregate.version, '0.4.4')
   assert.equal(liangshen.version, '0.4.4', 'the active Liangshen row uses the published rc.2 preset registry contract')
@@ -1475,10 +1514,10 @@ test('runtime resolver finds every bundled and desktop support package', async (
   assert.equal(liangshen.dsh.engines.dsh, '>=0.2.0-rc.1')
   assert.equal(liangshen.dsh.bundle.patch, './cordis.patch.yml')
   assert.equal(rollbackAggregate.version, '0.1.15', 'the retained Desktop compatibility client must use the workspace build')
-  assert.match(resolved.get('@linxin666/dsh-web-ui-all'), /packages[\\/]dsh-web-ui-all$/u)
+  assert.match(resolved.get('@ningbainb/dsh-web-ui-all'), /packages[\\/]dsh-web-ui-all$/u)
   assert.match(
     DESKTOP_PATCH_CONFIG,
-    /- id: web-ui-mode-switcher\s+name: '@linxin666\/dsh-client-ui-mode-switcher'/u,
+    /- id: web-ui-mode-switcher\s+name: '@ningbainb\/dsh-client-ui-mode-switcher'/u,
     'the Desktop profile must mount the Desktop-owned mode switcher',
   )
   assert.match(
@@ -1487,20 +1526,20 @@ test('runtime resolver finds every bundled and desktop support package', async (
     'the aggregate keeps the community plugin index available',
   )
   assert.deepEqual(DESKTOP_RUNTIME_OVERRIDE_PACKAGES, [
-    '@linxin666/dsh-client-ui-web-ui-settings',
+    '@ningbainb/dsh-client-ui-web-ui-settings',
     '@linxin666/dsh-liangshen',
-    '@linxin666/dsh-live-stats',
-    '@linxin666/dsh-remote-web-ui',
+    '@ningbainb/dsh-live-stats',
+    '@ningbainb/dsh-remote-web-ui',
     '@linxin666/dsh-skins',
-    '@linxin666/dsh-web-ui-all',
-  ])
+    '@ningbainb/dsh-web-ui-all',
+  ].toSorted())
   assert.deepEqual(DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES, [
-    '@linxin666/dsh-client-ui-aionui-panel',
-    '@linxin666/dsh-client-ui-git-graph',
-    '@linxin666/dsh-client-ui-model-preferences',
-    '@linxin666/dsh-client-ui-task-board',
-    '@linxin666/dsh-ssh',
-    '@linxin666/dsh-tool-describe-image',
+    '@ningbainb/dsh-client-ui-aionui-panel',
+    '@ningbainb/dsh-client-ui-git-graph',
+    '@ningbainb/dsh-client-ui-model-preferences',
+    '@ningbainb/dsh-client-ui-task-board',
+    '@ningbainb/dsh-ssh',
+    '@ningbainb/dsh-tool-describe-image',
     '@ningbainb/dsh-agent-inbox',
     '@ningbainb/dsh-chat-artifacts',
     '@ningbainb/dsh-checkpoints',
@@ -1515,7 +1554,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     '@ningbainb/dsh-user-scope',
     '@ningbainb/dsh-win-control',
     '@ningbainb/nbfast',
-  ])
+  ].toSorted())
   const bootRuntime = resolveRuntimePackages(DSH_BOOT_RUNTIME_PACKAGES)
   const basePatch = readFileSync(join(bootRuntime.get('@deepseek-ai/dsh-base'), 'cordis.patch.yml'), 'utf8')
   assert.match(
@@ -1529,11 +1568,11 @@ test('runtime resolver finds every bundled and desktop support package', async (
     'the official base bundle must expose the /compact command',
   )
   assert.match(
-    resolved.get('@linxin666/dsh-client-ui-web-ui-settings'),
+    resolved.get('@ningbainb/dsh-client-ui-web-ui-settings'),
     /packages[\\/]dsh-web-ui-settings$/u,
   )
   assert.match(
-    resolved.get('@linxin666/dsh-remote-web-ui'),
+    resolved.get('@ningbainb/dsh-remote-web-ui'),
     /packages[\\/]dsh-remote-web-ui$/u,
     'the mobile authorization boundary must resolve from the Desktop workspace override',
   )
@@ -1568,12 +1607,12 @@ test('runtime resolver finds every bundled and desktop support package', async (
   for (const packageName of DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES) {
     assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-privacy-shield|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-win-control|nbfast|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
   }
-  const aionRoot = resolved.get('@linxin666/dsh-client-ui-aionui-panel')
+  const aionRoot = resolved.get('@ningbainb/dsh-client-ui-aionui-panel')
   assert.match(aionRoot, /packages[\\/]dsh-aionui-panel$/u)
   const aionManifest = JSON.parse(readFileSync(join(aionRoot, 'package.json'), 'utf8'))
   const aionHost = readFileSync(join(aionRoot, 'lib', 'index.js'), 'utf8')
   const aionClient = readFileSync(join(aionRoot, 'lib', 'client.js'), 'utf8')
-  const desktopCompatRoot = resolved.get('@linxin666/dsh-desktop-compat')
+  const desktopCompatRoot = resolved.get('@ningbainb/dsh-desktop-compat')
   const desktopCompatHost = readFileSync(join(desktopCompatRoot, 'lib', 'index.js'), 'utf8')
   const desktopOpenPolicy = await import(pathToFileURL(join(desktopCompatRoot, 'lib', 'workspace-file-open-policy.js')).href)
   assert.equal(aionManifest.dsh.compatibility.capabilities.includes('workspace-files.open'), true)
@@ -1601,7 +1640,7 @@ async function createIsolatedDshCli(root) {
   await mkdir(isolatedDeepseekScope, { recursive: true })
   await cp(sourceDshRoot, isolatedDshRoot, { recursive: true })
   for (const entry of await readdir(sourceModules, { withFileTypes: true })) {
-    if (entry.name === '.bin' || entry.name === '@deepseek-ai' || entry.name === '@linxin666') continue
+    if (entry.name === '.bin' || entry.name === '@deepseek-ai' || entry.name === '@ningbainb') continue
     await symlink(resolve(sourceModules, entry.name), join(isolatedModules, entry.name), 'junction')
   }
   for (const entry of await readdir(sourceDeepseekScope, { withFileTypes: true })) {
@@ -1609,12 +1648,12 @@ async function createIsolatedDshCli(root) {
     await symlink(resolve(sourceDeepseekScope, entry.name), join(isolatedDeepseekScope, entry.name), 'junction')
   }
 
-  const aggregateRoot = resolveRuntimePackages(['@linxin666/dsh-web-ui-all'])
-    .get('@linxin666/dsh-web-ui-all')
+  const aggregateRoot = resolveRuntimePackages(['@ningbainb/dsh-web-ui-all'])
+    .get('@ningbainb/dsh-web-ui-all')
   if (aggregateRoot === undefined) throw new Error('published web UI aggregate is missing')
-  const isolatedLinxinScope = join(isolatedModules, '@linxin666')
-  await mkdir(isolatedLinxinScope, { recursive: true })
-  await symlink(aggregateRoot, join(isolatedLinxinScope, 'dsh-web-ui-all'), 'junction')
+  const isolatedNingbainbScope = join(isolatedModules, '@ningbainb')
+  await mkdir(isolatedNingbainbScope, { recursive: true })
+  await symlink(aggregateRoot, join(isolatedNingbainbScope, 'dsh-web-ui-all'), 'junction')
 
   return join(isolatedDshRoot, 'lib', 'bin.js')
 }
@@ -1646,8 +1685,8 @@ test('desktop runtime launcher composes the isolated desktop profile', async () 
     assert.match(result.stdout, /- id: web-ui-skin-center/)
     assert.match(result.stdout, /- id: pet/)
     assert.match(result.stdout, /- id: web-ui-remote-web-ui/)
-    assert.match(result.stdout, /- id: web-ui-remote-web-ui\s*\n\s*name: ["']@linxin666\/dsh-remote-web-ui["']/u)
-    assert.equal(result.stdout.match(/name: ["']@linxin666\/dsh-remote-web-ui["']/gu)?.length, 1)
+    assert.match(result.stdout, /- id: web-ui-remote-web-ui\s*\n\s*name: ["']@ningbainb\/dsh-remote-web-ui["']/u)
+    assert.equal(result.stdout.match(/name: ["']@ningbainb\/dsh-remote-web-ui["']/gu)?.length, 1)
     assert.doesNotMatch(result.stdout, /name: ["']@linxin666\/dsh-web-all\/remote-web-ui["']/u)
     assert.match(result.stdout, /- id: live-stats/)
     assert.match(result.stdout, /directory-picker-desktop-host/)

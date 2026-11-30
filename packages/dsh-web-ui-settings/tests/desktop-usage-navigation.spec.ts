@@ -1,9 +1,9 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 import { installDesktopUsageNavigation } from '../src/client/desktop-usage-navigation.ts'
 import { en, zh } from '../src/client/locales.ts'
 
-vi.mock('@linxin666/dsh-desktop-client', () => ({ openDesktopSurface: vi.fn() }))
+vi.mock('@ningbainb/dsh-desktop-client', () => ({ openDesktopSurface: vi.fn() }))
 let dispose: (() => void) | undefined
 
 function fixture(desktop = true) {

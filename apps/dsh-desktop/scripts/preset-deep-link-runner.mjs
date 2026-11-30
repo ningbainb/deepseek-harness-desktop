@@ -79,7 +79,7 @@ export async function runPresetDeepLinkE2E({ appDir, executablePath, electronPat
     await assert.rejects(access(join(dshHome, 'task-templates.json')), /ENOENT/u)
 
     const mainPage = await waitForWindow(app, (page) => page.url().startsWith('dsh-runtime://app/'), timeoutMs)
-    await mainPage.waitForSelector('style[data-plugin="@linxin666/dsh-client-ui-mode-switcher"]', {
+    await mainPage.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-mode-switcher"]', {
       state: 'attached',
       timeout: timeoutMs,
     })

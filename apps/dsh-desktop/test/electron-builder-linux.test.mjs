@@ -93,7 +93,7 @@ test('Linux CI smoke keeps the Chromium sandbox enabled with installed permissio
 test('Linux browser component carrier runs after build and before upload using the actual packaged main', async () => {
   const workflow = YAML.parse(await readFile(join(repositoryDirectory, '.github', 'workflows', 'linux-preview.yml'), 'utf8'))
   const steps = workflow.jobs.build.steps
-  const build = steps.findIndex(step => step.run?.includes('pnpm --filter @linxin666/dsh-desktop pack:linux'))
+  const build = steps.findIndex(step => step.run?.includes('pnpm --filter @ningbainb/dsh-desktop pack:linux'))
   const tests = steps.filter(step => step.run?.includes('node --test apps/dsh-desktop/test/browser-component.test.mjs apps/dsh-desktop/test/runtime-browser-component.test.mjs'))
   assert.equal(tests.length, 1, 'Retain exactly one complete component and adapter test invocation')
   const index = steps.indexOf(tests[0])
@@ -130,7 +130,7 @@ test('Linux preview builds once on Ubuntu 22 and verifies the same hashed deb on
   const buildCommands = buildSteps.map(step => step.run ?? '').join('\n')
   const validationCommands = validationSteps.map(step => step.run ?? '').join('\n')
   const allCommands = Object.values(workflow.jobs).flatMap(job => job.steps.map(step => step.run ?? '')).join('\n')
-  assert.equal(allCommands.match(/pnpm --filter @linxin666\/dsh-desktop pack:linux(?:\s|$)/gu)?.length, 1)
+  assert.equal(allCommands.match(/pnpm --filter @ningbainb\/dsh-desktop pack:linux(?:\s|$)/gu)?.length, 1)
   assert.doesNotMatch(validationCommands, /(?:pack:linux|electron-builder|pnpm\s+(?:-r\s+)?build)/u)
   for (const commands of [buildCommands, validationCommands]) {
     assert.match(commands, /pack:verify:linux/u)

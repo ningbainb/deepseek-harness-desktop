@@ -9,7 +9,7 @@ class Inventory extends Service {
   constructor(ctx) { super(ctx, 'pluginManager') }
   async listBundles() {
     this.reads++
-    return [{ name: '@linxin666/dsh-desktop-repair', rows: [], invocation: this.ctx.invocation }]
+    return [{ name: '@ningbainb/dsh-desktop-repair', rows: [], invocation: this.ctx.invocation }]
   }
 }
 

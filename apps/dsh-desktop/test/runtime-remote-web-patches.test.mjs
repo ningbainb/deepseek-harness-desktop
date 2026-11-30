@@ -5,7 +5,7 @@ import { createDesktopConfigurationGuard } from '../src/runtime-config-identity.
 
 const id = 'web-ui-remote-web-ui'
 const wrapper = '@linxin666/dsh-web-all/remote-web-ui'
-const family = '@linxin666/dsh-remote-web-ui'
+const family = '@ningbainb/dsh-remote-web-ui'
 const base = { insert: [{ id, name: wrapper, config: { plugin: family } }, { id: 'updates', name: 'updater' }] }
 test('Desktop mounts one complete Remote Web plugin on its original row and respects named config guards', () => {
   const patches = [base, { id, name: wrapper, config: { plugin: family, embeddedUpdateRoutes: false } }]

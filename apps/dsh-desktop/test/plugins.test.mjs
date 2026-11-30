@@ -104,7 +104,7 @@ test('PluginManager forwards validated child-only PATH entries without changing 
 test('plugin inventory distinguishes protected built-ins from community bundles', () => {
   const inventory = createPluginInventory({
     dependencies: {
-      '@linxin666/dsh-web-ui-all': 'link:C:/runtime',
+      '@ningbainb/dsh-web-ui-all': 'link:C:/runtime',
       '@community/example': '1.2.3',
       schemastery: 'link:C:/runtime/schemastery',
     },
@@ -112,7 +112,7 @@ test('plugin inventory distinguishes protected built-ins from community bundles'
   }, {
     hostCompatibility,
     installedManifests: new Map([
-      ['@linxin666/dsh-web-ui-all', { name: '@linxin666/dsh-web-ui-all', version: '0.1.15' }],
+      ['@ningbainb/dsh-web-ui-all', { name: '@ningbainb/dsh-web-ui-all', version: '0.1.15' }],
       ['@community/example', {
         name: '@community/example',
         version: '1.2.3',
@@ -124,7 +124,7 @@ test('plugin inventory distinguishes protected built-ins from community bundles'
       }],
     ]),
   })
-  const builtIn = inventory.find((item) => item.name === '@linxin666/dsh-web-ui-all')
+  const builtIn = inventory.find((item) => item.name === '@ningbainb/dsh-web-ui-all')
   const community = inventory.find((item) => item.name === '@community/example')
   const compatibilityDependency = inventory.find((item) => item.name === 'schemastery')
   assert.equal(builtIn.builtIn, true)
@@ -163,6 +163,30 @@ test('retired nbfast names cannot be installed or enabled as an additional commu
   }
 })
 
+test('enabling SSH through its old package name does not register a second copy of the suite component', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-suite-alias-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const name = '@ningbainb/dsh-ssh'
+  const oldName = '@linxin666/dsh-ssh'
+  const oldManifest = { version: '0.1.15', author: 'original contributor' }
+  const restored = createPluginInventory({ dependencies: { [oldName]: '0.1.14', [name]: '0.1.15' } },
+    { installedManifests: new Map([[oldName, oldManifest]]) })
+  assert.equal(restored.length, 1)
+  assert.equal(restored[0].name, name)
+  assert.equal(restored[0].requested, '0.1.15')
+  assert.equal(restored[0].publisher, 'original contributor')
+  const profile = JSON.stringify({ dependencies: { [name]: '0.1.15' }, dsh: { profile: { bundles: [...BUILTIN_BUNDLES] } } })
+  await writeFile(join(profileDir, 'package.json'), profile)
+  const moduleDir = join(profileDir, 'node_modules', ...name.split('/'))
+  await mkdir(moduleDir, { recursive: true })
+  await writeFile(join(moduleDir, 'package.json'), JSON.stringify({ name, dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+  const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs' })
+  const transition = await manager.setEnabled(oldName, true)
+  assert.deepEqual(transition.result, { name, enabled: true, changed: false, restartRequired: false })
+  assert.equal(await readFile(join(profileDir, 'package.json'), 'utf8'), profile)
+  assert.throws(() => manager.prepareRemoval(oldName), /built-in desktop plugin/u)
+})
+
 test('profile recovery candidates do not inspect broken third-party package manifests', async () => {
   const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-plugin-recovery-candidates-'))
   const packageName = '@community/opaque'
@@ -171,7 +195,7 @@ test('profile recovery candidates do not inspect broken third-party package mani
       name: 'dsh-profile-desktop',
       private: true,
       dependencies: {
-        '@linxin666/dsh-web-ui-all': 'link:C:/runtime',
+        '@ningbainb/dsh-web-ui-all': 'link:C:/runtime',
         [packageName]: '1.0.0',
       },
       dsh: { profile: { bundles: [...BUILTIN_BUNDLES, packageName, '@community/bundle-only'] } },
@@ -275,13 +299,13 @@ test('plugin manager lazily checks only community updates and assesses candidate
       name: 'dsh-profile-desktop',
       private: true,
       dependencies: {
-        '@linxin666/dsh-web-ui-all': 'link:C:/runtime',
+        '@ningbainb/dsh-web-ui-all': 'link:C:/runtime',
         '@community/example': '1.2.3',
       },
       dsh: { profile: { bundles: [...BUILTIN_BUNDLES, '@community/example'] } },
     }))
     for (const [name, packageManifest] of [
-      ['@linxin666/dsh-web-ui-all', { name: '@linxin666/dsh-web-ui-all', version: '0.1.15' }],
+      ['@ningbainb/dsh-web-ui-all', { name: '@ningbainb/dsh-web-ui-all', version: '0.1.15' }],
       ['@community/example', {
         name: '@community/example',
         version: '1.2.3',
@@ -310,7 +334,7 @@ test('plugin manager lazily checks only community updates and assesses candidate
     const manager = new PluginManager({ profileDir, registry, hostCompatibility, pnpmCli: 'pnpm.mjs' })
     const inventory = await manager.checkUpdates()
     assert.deepEqual(checkedNames, ['@community/example'])
-    const builtIn = inventory.find((item) => item.name === '@linxin666/dsh-web-ui-all')
+    const builtIn = inventory.find((item) => item.name === '@ningbainb/dsh-web-ui-all')
     const community = inventory.find((item) => item.name === '@community/example')
     assert.equal(builtIn.latestVersion, undefined)
     assert.equal(community.latestVersion, '1.3.0')
@@ -379,7 +403,7 @@ test('candidate preparation enforces compatible, unknown, and incompatible admis
     assert.equal(riskAccepted.compatibility.status, 'incompatible')
     assert.deepEqual(calls.at(-1), ['store', 'add', '@community/example@3.0.0'])
     assert.equal(calls.length, 3)
-    await assert.rejects(manager.prepare('@linxin666/dsh-web-ui-all@latest'), /built-in/u)
+    await assert.rejects(manager.prepare('@ningbainb/dsh-web-ui-all@latest'), /built-in/u)
   } finally {
     await rm(profileDir, { recursive: true, force: true })
   }
@@ -1144,7 +1168,7 @@ test('plugin manager serializes installs and protects built-ins', async () => {
       active -= 1
     }
     const manager = new PluginManager({ profileDir, runner, pnpmCli: 'pnpm.mjs' })
-    await assert.rejects(manager.remove('@linxin666/dsh-web-ui-all'), /built-in/)
+    await assert.rejects(manager.remove('@ningbainb/dsh-web-ui-all'), /built-in/)
     await Promise.all([
       manager.install('@community/first@1.0.0'),
       manager.install('@community/second@1.0.0'),

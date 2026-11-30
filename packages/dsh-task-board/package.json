@@ -1,5 +1,5 @@
 {
-  "name": "@linxin666/dsh-client-ui-task-board",
+  "name": "@ningbainb/dsh-client-ui-task-board",
   "description": "Task board for the DSH web GUI with profile-isolated Host-file persistence, a multi-column kanban view, browser scheduling, and real execution through DSH sessions.",
   "version": "0.1.18",
   "type": "module",

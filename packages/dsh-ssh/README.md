@@ -34,15 +34,15 @@ The config importer resolves multiple explicit aliases, wildcard defaults and ex
 
 ## Install
 
-Install the family aggregate package `@linxin666/dsh-web-ui-all` (all plugins and skins in one) or this plugin alone:
+The published npm bundle is `@linxin666/dsh-web-ui-all`. To install only this plugin, use the package name below.
 
 ```sh
 ### 从 npm 安装（推荐）
 dsh plugin --profile web add @linxin666/dsh-ssh
 
 ### 从仓库安装（开发调试）
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-ssh
 
@@ -63,8 +63,8 @@ The settings panel (plugin config) toggles `announceToAgent` (whether to announc
 
 ```sh
 pnpm install --filter @linxin666/dsh-ssh...
-pnpm --filter @linxin666/dsh-ssh test    # unit tests: store + engine (embedded ssh2 Server + real sshd)
-pnpm --filter @linxin666/dsh-ssh build   # tsc types + tsdown dual-half artifacts
+pnpm --filter @ningbainb/dsh-ssh test    # unit tests: store + engine (embedded ssh2 Server + real sshd)
+pnpm --filter @ningbainb/dsh-ssh build   # tsc types + tsdown dual-half artifacts
 ```
 
 ## Known limitations

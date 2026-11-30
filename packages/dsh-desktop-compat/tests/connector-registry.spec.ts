@@ -242,7 +242,7 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
 
     // 4. Browser CLI login extracts authUrl + deviceCode and auto-connects when process exits 0
     const loginPromise = service.startLogin('feishu')
-    await new Promise(r => setTimeout(r, 20))
+    await vi.waitFor(() => expect(mockChild.stdout.listenerCount('data')).toBeGreaterThan(0))
     mockChild.stdout.emit('data', Buffer.from('Open https://accounts.feishu.cn/device?code=ABCD-1234 and confirm code ABCD-1234\n'))
     const loginSession = await loginPromise
     expect(loginSession.kind).toBe('cli-browser')

@@ -16,6 +16,7 @@ import { LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE } from '../profile-nbfast-migrat
 import { assertExternalPluginDescriptor } from '../external-plugin-source.mjs'
 import { assessPluginCompatibility } from './plugin-compatibility.mjs'
 import { PluginRegistry } from './plugin-registry.mjs'
+import { canonicalDesktopPackage, canonicalPackageEntries, legacyDesktopPackage } from '../desktop-package-identity.mjs'
 
 // The official Runtime adds packages to the isolated profile as its dependency
 // graph evolves. Treat the whole official SDK scope as managed so a new peer
@@ -201,33 +202,6 @@ function gitPrepareAllowBuildFromError(error, installSpec) {
   return allowedBuild
 }
 
-const NINGBAINB_AUTHORED_PACKAGES = new Set([
-  '@linxin666/dsh-value-mode',
-  '@ningbainb/dsh-memory',
-  '@ningbainb/dsh-data-location',
-  '@ningbainb/dsh-agent-inbox',
-  '@ningbainb/dsh-llm-antigravity',
-  '@ningbainb/dsh-personal-prompt',
-  '@ningbainb/dsh-user-scope',
-  '@ningbainb/dsh-chat-artifacts',
-  '@ningbainb/dsh-win-control',
-  NBFAST_PACKAGE,
-  '@ningbainb/dsh-doc-ingest',
-  '@ningbainb/dsh-local-search',
-  '@ningbainb/dsh-im-hub',
-  '@linxin666/dsh-client-ui-model-preferences',
-  '@linxin666/dsh-client-ui-web-ui-settings',
-  '@linxin666/dsh-desktop-compat',
-  '@linxin666/dsh-desktop-repair',
-  '@linxin666/dsh-live-stats',
-  '@linxin666/dsh-particle-theme',
-  '@linxin666/dsh-remote-web-ui',
-  '@linxin666/dsh-client-ui-mode-switcher',
-  '@linxin666/dsh-mode-switcher',
-  '@linxin666/dsh-liangshen',
-  '@linxin666/dsh-desktop',
-])
-
 export function createPluginInventory(manifest, {
   installedManifests = new Map(),
   hostCompatibility,
@@ -235,11 +209,11 @@ export function createPluginInventory(manifest, {
   updateStates = new Map(),
 } = {}) {
   const dependencies = manifest?.dependencies ?? {}
-  const bundles = new Set(manifest?.dsh?.profile?.bundles ?? [])
-  return Object.entries(dependencies)
+  const bundles = new Set((manifest?.dsh?.profile?.bundles ?? []).map(canonicalDesktopPackage))
+  return canonicalPackageEntries(dependencies)
     .map(([name, requested]) => {
       const builtIn = PROTECTED_PACKAGES.has(name)
-      const installed = installedManifests.get(name)
+      const installed = installedManifests.get(name) ?? installedManifests.get(legacyDesktopPackage(name))
       const compatibility = builtIn
         ? MANAGED_COMPATIBILITY
         : compatibilityByName.get(name)
@@ -257,18 +231,13 @@ export function createPluginInventory(manifest, {
               ? localizedDescription.en
               : undefined
       const author = installed?.author
-      const rawPublisher = typeof author === 'string'
+      const publisher = typeof author === 'string'
         ? author
         : typeof author?.name === 'string'
           ? author.name
           : typeof installed?.publisher === 'string'
             ? installed.publisher
             : undefined
-      const publisher = NINGBAINB_AUTHORED_PACKAGES.has(name)
-        ? 'ningbainb'
-        : typeof rawPublisher === 'string' && /666/i.test(rawPublisher)
-          ? undefined
-          : rawPublisher
       const declaredPermissions = installed?.dsh?.permissions
       return {
         name,
@@ -1702,10 +1671,11 @@ export class PluginManager {
 
   setEnabled(rawName, enabled, { dependencySpec } = {}) {
     return this.#enqueue(async () => {
-      const { name } = validatePluginSpec(rawName)
-      if (name !== rawName || typeof enabled !== 'boolean') {
+      const parsed = validatePluginSpec(rawName)
+      if (parsed.name !== rawName || typeof enabled !== 'boolean') {
         throw new TypeError('plugin enablement requires a package name and boolean state')
       }
+      const name = canonicalDesktopPackage(parsed.name)
       if (LEGACY_NBFAST_PACKAGES.includes(name)) throw new Error(`${name} is now provided by ${NBFAST_PACKAGE}`)
       if (!enabled && PROTECTED_PACKAGES.has(name)) {
         throw new Error(`${name} is a built-in desktop plugin and cannot be disabled`)
@@ -1722,7 +1692,7 @@ export class PluginManager {
       }
       const profile = manifest.dsh?.profile ?? {}
       const bundles = new Set(profile.bundles ?? [])
-      const bundleWasEnabled = bundles.has(name)
+      const bundleWasEnabled = bundles.has(name) || AGGREGATED_BUNDLES.includes(name)
       const removedDependencySpec = !enabled && !bundleWasEnabled ? installedSpec : undefined
       const changed = enabled
         ? !bundleWasEnabled || installedSpec === undefined

@@ -14,7 +14,7 @@ Desktop applies the suite's `desktop.patch.yml` at the same position in the prof
 
 ## Standalone profiles
 
-From a checkout with installed and built workspace dependencies, add `link:<absolute path to packages/dsh-ningbainbdsh>` using the DSH profile's plugin manager. This bundle uses the child plugins' native Cordis patches. Keep its dependencies resolvable from the profile in a hoisted installation. Use one workbench bundle per profile so two standalone carriers do not insert the same IDs. Existing installations of `@linxin666/dsh-web-ui-all` can keep using their original bundle.
+From a checkout with installed and built workspace dependencies, add `link:<absolute path to packages/dsh-ningbainbdsh>` using the DSH profile's plugin manager. This bundle uses the child plugins' native Cordis patches. Keep its dependencies resolvable from the profile in a hoisted installation. Use one workbench bundle per profile so two standalone carriers do not insert the same IDs. Existing profiles that use `@linxin666/dsh-web-ui-all` keep working. New workspace references use `@ningbainb/dsh-web-ui-all`. Desktop preserves the independently pinned 0.4.4 Pet and Liangshen packages. The [workspace alias map](workspace-aliases.json) records the supported names.
 
 ## Maintenance
 

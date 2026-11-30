@@ -6,7 +6,7 @@ import * as clientHmr from '../src/runtime-client-hmr.mjs'
 const { adaptDesktopClientHmrPatches } = clientHmr
 
 const official = '@deepseek-ai/dsh-client-hmr'
-const desktop = '@linxin666/dsh-desktop-client-hmr'
+const desktop = '@ningbainb/dsh-desktop-client-hmr'
 
 test('the Desktop HMR package identity is exported for explicit profile admission', () => {
   assert.equal(clientHmr.DESKTOP_CLIENT_HMR_PACKAGE, desktop)

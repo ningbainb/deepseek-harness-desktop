@@ -257,7 +257,7 @@ function classifyPrunableFile(relativePath, target = DEFAULT_PACKING_TARGET) {
   // Workspace packages arrive through pnpm links, so electron-builder sees
   // files that npm's package `files` allowlist would omit. Runtime entry
   // points live in lib/; preview images and manifests deliberately remain.
-  if (packageName.startsWith('@linxin666/')) {
+  if (packageName.startsWith('@linxin666/') || packageName.startsWith('@ningbainb/')) {
     if (FIRST_PARTY_SOURCE_DIRECTORIES.has(packageParts[0])) return 'first-party-source'
     if (fileName.endsWith('.map')) return 'source-map'
     if (FIRST_PARTY_BUILD_FILES.test(fileName)) return 'development-material'
@@ -926,7 +926,7 @@ async function restoreBundledSkinAssets(nodeModulesRoot, {
 async function restoreAllBundledSkinAssets(nodeModulesRoot) {
   const roots = [
     nodeModulesRoot,
-    join(nodeModulesRoot, '@linxin666', 'dsh-web-ui-all', 'node_modules'),
+    join(nodeModulesRoot, '@ningbainb', 'dsh-web-ui-all', 'node_modules'),
     join(nodeModulesRoot, '@linxin666', 'dsh-skins', 'node_modules'),
   ]
   const restored = []

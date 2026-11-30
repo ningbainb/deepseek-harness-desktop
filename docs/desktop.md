@@ -177,7 +177,7 @@ Reference measurements on the Windows 11 development machine for version 2.0.0:
 | Warm DSH readiness | about 2.8–3.0 seconds |
 | First cold Windows file scan | about 25.2 seconds |
 
-The release keeps the official DSH runtime, Chromium, terminal/native modules, SSH, remote UI, all built-in plugin packages, and all skins. The first start may be slower while Windows scans newly installed files. Later starts reuse both the installed files and profile links. Run `pnpm --filter @linxin666/dsh-desktop measure:profile` to reproduce the profile-only benchmark without network access.
+The release keeps the official DSH runtime, Chromium, terminal/native modules, SSH, remote UI, all built-in plugin packages, and all skins. The first start may be slower while Windows scans newly installed files. Later starts reuse both the installed files and profile links. Run `pnpm --filter @ningbainb/dsh-desktop measure:profile` to reproduce the profile-only benchmark without network access.
 
 ## Installation
 
@@ -209,7 +209,7 @@ The upstream settings dialog remains the settings implementation, while the desk
 
 `@linxin666/dsh-particle-theme` is a normal Web UI bundle rather than a mutually exclusive skin. Its fixed, pointer-transparent canvas extends the startup whale language into the main interface. Page profiles reduce density, opacity, and speed while an editable control is focused or a dialog is open, stop animation for a hidden page, and honor `prefers-reduced-motion`. Users can disable the canvas or tune density, opacity, and speed in **Settings > Plugin config > Particle theme**. Device-pixel ratio is capped and sustained slow frames lower scene quality; new scenes can register through `ParticleThemeRegistry` without changing the page controller.
 
-Skin Center v2 switches the active skin atomically in the current page and persists the selection for the next launch; it does not rewrite the Cordis patch or require a page reload. Its background occlusion and the empty/with-content blur controls are independent. Setting both blur values to zero removes the fixed blur layer while keeping a selected skin's artwork mounted. The regression entry `pnpm --filter @linxin666/dsh-desktop test:skin-center:e2e` verifies live Blue Fantasy activation, zero-occlusion artwork, zero-blur overlay safety, five full relaunches, and Electron device scale factors 1, 1.25, and 1.5. Command-line device scaling is automation evidence, not a substitute for a final packaged pass under physical Windows display settings.
+Skin Center v2 switches the active skin atomically in the current page and persists the selection for the next launch; it does not rewrite the Cordis patch or require a page reload. Its background occlusion and the empty/with-content blur controls are independent. Setting both blur values to zero removes the fixed blur layer while keeping a selected skin's artwork mounted. The regression entry `pnpm --filter @ningbainb/dsh-desktop test:skin-center:e2e` verifies live Blue Fantasy activation, zero-occlusion artwork, zero-blur overlay safety, five full relaunches, and Electron device scale factors 1, 1.25, and 1.5. Command-line device scaling is automation evidence, not a substitute for a final packaged pass under physical Windows display settings.
 
 ## Extension Dock
 
@@ -255,7 +255,7 @@ pnpm install --frozen-lockfile
 pnpm desktop:test
 $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
 pnpm desktop:pack
-pnpm --filter @linxin666/dsh-desktop pack:verify
+pnpm --filter @ningbainb/dsh-desktop pack:verify
 ```
 
 Use Node.js 24 and pnpm 11.22.0. The installer is written to `apps/dsh-desktop/dist`.

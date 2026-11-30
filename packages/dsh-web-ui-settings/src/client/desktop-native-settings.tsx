@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 import type { PropsRenderSlots } from './settings-sdk-adapter.ts'
 import { mirrorDockSlot } from './dock-slot-mirror.tsx'
 import { SafePluginBoundary } from './SafePluginBoundary.tsx'

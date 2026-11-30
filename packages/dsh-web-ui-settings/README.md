@@ -1,4 +1,4 @@
-# @linxin666/dsh-client-ui-web-ui-settings
+# @ningbainb/dsh-client-ui-web-ui-settings
 
 English | [中文](README.zh.md)
 
@@ -51,8 +51,8 @@ dsh plugin --profile web add @linxin666/dsh-client-ui-web-ui-settings
 ### From the repository (development)
 
 ```sh
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-web-ui-settings
 ```

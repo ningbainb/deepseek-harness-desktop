@@ -75,7 +75,7 @@ export function assertNoRootIncludeReloadErrors(diagnostics) {
 
 export function assertDesktopHmrGraph(graph) {
   assert.ok(Array.isArray(graph?.entries), 'The real module graph must contain entries')
-  assert.equal(graph.entries.filter(entry => entry.id === '@linxin666/dsh-desktop-client-hmr').length, 1,
+  assert.equal(graph.entries.filter(entry => entry.id === '@ningbainb/dsh-desktop-client-hmr').length, 1,
     'The module graph must retain exactly one asynchronous Desktop HMR owner')
   assert.equal(graph.entries.filter(entry => entry.id === '@deepseek-ai/dsh-client-hmr').length, 0,
     'A profile refresh must not restore the synchronous official HMR owner')

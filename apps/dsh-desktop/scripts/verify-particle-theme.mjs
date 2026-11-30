@@ -86,7 +86,7 @@ try {
   page.on('console', message => {
     if (message.type() === 'error' || message.type() === 'warning') rendererConsole.push(`${message.type()}: ${message.text()}`)
   })
-  await page.waitForSelector('style[data-plugin="@linxin666/dsh-client-ui-mode-switcher"]', {
+  await page.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-mode-switcher"]', {
     state: 'attached',
     timeout: runtimeReadyTimeoutMs,
   })

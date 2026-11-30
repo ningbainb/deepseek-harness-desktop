@@ -330,7 +330,7 @@ async function main() {
     await runPnpm([
       ...pnpmPrefix,
       '--filter',
-      '@linxin666/dsh-desktop',
+      '@ningbainb/dsh-desktop',
       'add',
       ...plan.peers.map((peer) => peer.spec),
       '--save-exact',

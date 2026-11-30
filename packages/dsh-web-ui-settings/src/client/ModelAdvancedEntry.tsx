@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 
 /** Official Models footer seat; editing stays in one dedicated runtime form. */
 export function ModelAdvancedEntry() {

@@ -1,6 +1,6 @@
 # Desktop 3.0 compatibility policy
 
-DeepSeek Harness Desktop 3.0.9 keeps its public integration boundary deliberately small: the Desktop Contract and `@linxin666/dsh-desktop-client` SDK are the supported interfaces for plugins and desktop-aware web surfaces.
+DeepSeek Harness Desktop 3.0.9 keeps its public integration boundary deliberately small: the Desktop Contract and `@ningbainb/dsh-desktop-client` SDK are the supported interfaces for plugins and desktop-aware web surfaces.
 
 ## Public contract
 

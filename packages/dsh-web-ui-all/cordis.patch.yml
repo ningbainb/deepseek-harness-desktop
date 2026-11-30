@@ -5,12 +5,12 @@
 # from self
 - insert:
     - id: ui-web-ui-compat
-      name: '@linxin666/dsh-web-ui-all'
+      name: '@ningbainb/dsh-web-ui-all'
 
 # from ../dsh-web-ui-settings
 - insert:
     - id: ui-web-ui-settings
-      name: '@linxin666/dsh-client-ui-web-ui-settings'
+      name: '@ningbainb/dsh-client-ui-web-ui-settings'
 
 # from ../dsh-user-scope
 - insert:
@@ -20,7 +20,7 @@
 # from ../dsh-model-preferences
 - insert:
     - id: ui-model-preferences
-      name: '@linxin666/dsh-client-ui-model-preferences'
+      name: '@ningbainb/dsh-client-ui-model-preferences'
 
 # from ../dsh-data-location
 - insert:
@@ -60,27 +60,27 @@
 # from ../dsh-aionui-panel
 - insert:
     - id: ui-dsh-aionui-panel
-      name: '@linxin666/dsh-client-ui-aionui-panel'
+      name: '@ningbainb/dsh-client-ui-aionui-panel'
 
 # from ../dsh-task-board
 - insert:
     - id: ui-task-board
-      name: '@linxin666/dsh-client-ui-task-board'
+      name: '@ningbainb/dsh-client-ui-task-board'
 
 # from ../dsh-git-graph
 - insert:
     - id: ui-git-graph
-      name: '@linxin666/dsh-client-ui-git-graph'
+      name: '@ningbainb/dsh-client-ui-git-graph'
 
 # from ../dsh-mode-switcher
 - insert:
     - id: ui-mode-switcher
-      name: '@linxin666/dsh-client-ui-mode-switcher'
+      name: '@ningbainb/dsh-client-ui-mode-switcher'
 
 # from ../dsh-pet
 - insert:
     - id: pet
-      name: '@linxin666/dsh-pet'
+      name: '@ningbainb/dsh-pet'
 
 # from ../dsh-particle-theme
 - insert:
@@ -89,26 +89,26 @@
 
 # from ../dsh-remote-web-ui
 - id: web-startup
-  name: '@linxin666/dsh-remote-web-ui/startup'
+  name: '@ningbainb/dsh-remote-web-ui/startup'
 
 - insert:
     - id: remote-web-ui
-      name: '@linxin666/dsh-remote-web-ui'
+      name: '@ningbainb/dsh-remote-web-ui'
 
 # from ../dsh-live-stats
 - insert:
     - id: live-stats
-      name: '@linxin666/dsh-live-stats'
+      name: '@ningbainb/dsh-live-stats'
 
 # from ../dsh-ssh
 - insert:
     - id: ssh
-      name: '@linxin666/dsh-ssh'
+      name: '@ningbainb/dsh-ssh'
 
 # from ../dsh-tool-describe-image
 - insert:
     - id: describe-image
-      name: '@linxin666/dsh-tool-describe-image'
+      name: '@ningbainb/dsh-tool-describe-image'
 
 # from ../dsh-chat-artifacts
 - insert:
@@ -168,7 +168,7 @@
 # from ../dsh-liangshen
 - insert:
     - id: liangshen
-      name: '@linxin666/dsh-liangshen'
+      name: '@ningbainb/dsh-liangshen'
 
 # from ../skins/skin-center (via ../dsh-skins)
 - insert:

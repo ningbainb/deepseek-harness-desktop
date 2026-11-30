@@ -15,7 +15,7 @@ import {
   hasCapability,
   openDesktopSurface,
   type DockDismissReason,
-} from '@linxin666/dsh-desktop-client'
+} from '@ningbainb/dsh-desktop-client'
 import type { WebUIPluginsKey } from './locales.ts'
 import { APP_BRAND_ICON_DATA_URL } from './app-brand-icon.generated.ts'
 import css from './web-ui-settings.module.css'

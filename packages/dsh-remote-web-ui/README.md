@@ -152,15 +152,15 @@ On phones and tablets, an artifact tool's disclosure shows its native execution 
 
 ## Install
 
-Install the family aggregate package `@linxin666/dsh-web-ui-all` (all plugins and skins in one) or this plugin alone:
+The published npm bundle is `@linxin666/dsh-web-ui-all`. To install only this plugin, use the package name below.
 
 ```sh
 # Recommended: install directly from npm
 dsh plugin --profile web add @linxin666/dsh-remote-web-ui
 
 # Or from the repository (development loop)
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-remote-web-ui
 
@@ -361,9 +361,9 @@ Work from this repository (no sibling checkout needed):
 cd ~/code/dsh-web-ui
 export NPM_TOKEN='<token>'   # only if private @deepseek-ai auth is still required
 pnpm install
-pnpm --filter @linxin666/dsh-remote-web-ui run build
-pnpm --filter @linxin666/dsh-remote-web-ui test
-pnpm --filter @linxin666/dsh-remote-web-ui run typecheck
+pnpm --filter @ningbainb/dsh-remote-web-ui run build
+pnpm --filter @ningbainb/dsh-remote-web-ui test
+pnpm --filter @ningbainb/dsh-remote-web-ui run typecheck
 ```
 
 The peer APIs come from the official NPM SDK: every `@deepseek-ai/*` package

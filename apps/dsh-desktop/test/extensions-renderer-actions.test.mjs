@@ -7,6 +7,7 @@ import vm from 'node:vm'
 
 import { assertNativeDockDestination } from '../src/dock-pages.mjs'
 import { createExtensionOperationQueue } from '../src/ui/extension-operation-queue.mjs'
+import { bindWorkbenchSuite, workbenchText } from '../src/ui/workbench-suite.mjs'
 import { createCommunityMarketService } from '../src/extensions/community-market.mjs'
 import * as marketViewHelpers from '../src/ui/community-market-view.mjs'
 
@@ -14,7 +15,7 @@ const { JSDOM } = createRequire(new URL('../../../packages/dsh-web-ui-settings/p
 const source = await readFile(new URL('../src/ui/extensions.mjs', import.meta.url), 'utf8')
 const html = await readFile(new URL('../src/ui/extensions.html', import.meta.url), 'utf8')
 
-test('the closed built-in catalog allocates no card nodes and reopens with fresh installed versions', () => {
+test('the closed built-in catalog allocates no card nodes and reopens with fresh installed versions', async () => {
   const dom = new JSDOM(html)
   try {
     const document = dom.window.document
@@ -24,20 +25,118 @@ test('the closed built-in catalog allocates no card nodes and reopens with fresh
       nativeTotal: document.querySelector('#native-total'), nativeCount: document.querySelector('#native-count'),
       nativeResultState: document.querySelector('#native-result-state'), escapeHtml: String })
     vm.runInContext(section('const NATIVE_PLUGINS =', 'function skillMarkup('), context)
-    vm.runInContext("renderNativePlugins([{ name: '@linxin666/dsh-ssh', version: '1.0' }])", context)
+    vm.runInContext("renderNativePlugins([{ name: '@ningbainb/dsh-ssh', version: '1.0' }])", context)
     assert.equal(grid.childElementCount, 0)
     const count = Number(document.querySelector('#native-total').textContent)
     assert.ok(count > 10)
     disclosure.open = true
-    vm.runInContext('renderNativePlugins()', context)
+    await vm.runInContext('renderNativePlugins()', context)
     assert.equal(grid.children.length, count)
     assert.match(grid.querySelector('[data-id="ssh"]').textContent, /v1\.0/)
     disclosure.open = false
-    vm.runInContext("renderNativePlugins([{ name: '@linxin666/dsh-ssh', version: '2.0' }])", context)
+    vm.runInContext("renderNativePlugins([{ name: '@ningbainb/dsh-ssh', version: '2.0' }])", context)
     assert.equal(grid.childElementCount, 0)
     disclosure.open = true
-    vm.runInContext('renderNativePlugins()', context)
+    await vm.runInContext('renderNativePlugins()', context)
     assert.match(grid.querySelector('[data-id="ssh"]').textContent, /v2\.0/)
+  } finally { dom.window.close() }
+})
+
+const suiteCatalog = JSON.parse(await readFile(new URL('../../../packages/dsh-ningbainbdsh/catalog.json', import.meta.url), 'utf8'))
+
+function nativeCatalogFixture(getWorkbenchSuite) {
+  const dom = new JSDOM(html)
+  const document = dom.window.document
+  const grid = document.querySelector('#native-plugin-grid')
+  const context = vm.createContext({ document, bindWorkbenchSuite, workbenchText, navigator: { language: 'en-US' }, nativePluginGrid: grid,
+    nativeSearch: document.querySelector('#native-search'), nativeTotal: document.querySelector('#native-total'),
+    nativeCount: document.querySelector('#native-count'), nativeResultState: document.querySelector('#native-result-state'),
+    window: { dshDesktop: { getWorkbenchSuite } }, escapeHtml: String,
+  })
+  vm.runInContext(section('const NATIVE_PLUGINS =', 'function skillMarkup('), context)
+  vm.runInContext(section("bindWorkbenchSuite(document.getElementById('workbench-suite')", 'activateTab(initialTab'), context)
+  return { dom, document, grid, context }
+}
+
+test('built-in cards and suite entries share the real directory, tools, and control-center settings', async () => {
+  let reads = 0
+  const { dom, document, grid, context } = nativeCatalogFixture(async () => { reads++; return suiteCatalog })
+  try {
+    let activated
+    context.activateTab = (tab, _focus, setting) => { activated = [tab.id, setting] }
+    await vm.runInContext('renderNativePlugins()', context)
+    assert.equal(reads, 0)
+    grid.closest('details').open = true
+    const panel = document.querySelector('#workbench-suite')
+    panel.open = true
+    panel.dispatchEvent(new dom.window.Event('toggle'))
+    await vm.runInContext('renderNativePlugins()', context)
+    await tick()
+    assert.equal(reads, 1, 'simultaneous directory and grid reads share one IPC call')
+    const members = new Map(suiteCatalog.members.map(item => [item.name, item]))
+    const shared = vm.runInContext('NATIVE_PLUGINS', context).filter(item => members.has(item.packageName))
+    assert.equal(shared.length, 20)
+    for (const item of shared) {
+      const card = grid.querySelector(`[data-id="${item.id}"]`)
+      const member = members.get(item.packageName)
+      assert.equal(card.querySelector('h3').textContent, member.displayName.en)
+      assert.equal(card.querySelector('.native-card-desc').textContent, member.description.en)
+      assert.equal(card.querySelector('.native-package-name').textContent, 'ningbainbdsh')
+    }
+    for (const id of ['skin-center', 'particle-theme', 'agent-team']) {
+      assert.doesNotMatch(grid.querySelector(`[data-id="${id}"]`).textContent, /ningbainbdsh/u)
+    }
+    vm.runInContext(section("nativePluginGrid?.addEventListener('click'", 'nativeSearch?.addEventListener'), context)
+    for (const id of ['task-board', 'ssh']) {
+      let opened = 0
+      document.getElementById(id + '-tool').addEventListener('click', () => { opened++ })
+      grid.querySelector(`[data-id="${id}"] button`).click()
+      assert.equal(opened, 1)
+    }
+    for (const [name, setting] of [['@ningbainb/nbfast', 'fast-ops'], ['@ningbainb/dsh-im-hub', 'im-hub'], ['@ningbainb/dsh-win-control', 'win-control']]) {
+      const select = panel.querySelector('select')
+      select.value = name
+      select.dispatchEvent(new dom.window.Event('change'))
+      const button = panel.querySelector('output button')
+      assert.equal(button.textContent, 'Open settings')
+      button.click()
+      assert.deepEqual(activated, [setting + '-tab', setting])
+    }
+    context.nativeSearch.value = 'Runtime Support'
+    await vm.runInContext('renderNativePlugins()', context)
+    assert.deepEqual([...grid.children].map(card => card.dataset.id), ['desktop-compat'])
+    context.nativeSearch.value = '@ningbainb/dsh-desktop-compat'
+    await vm.runInContext('renderNativePlugins()', context)
+    assert.deepEqual([...grid.children].map(card => card.dataset.id), ['desktop-compat'])
+    context.nativeSearch.value = '@linxin666/dsh-desktop-compat'
+    await vm.runInContext('renderNativePlugins()', context)
+    assert.deepEqual([...grid.children].map(card => card.dataset.id), ['desktop-compat'])
+  } finally { dom.window.close() }
+})
+
+test('built-in catalog retries missing names and a late response cannot reopen a collapsed grid', async () => {
+  let finish
+  let calls = 0
+  const { dom, grid, context } = nativeCatalogFixture(async () => {
+    if (++calls === 1) throw new Error('offline')
+    return new Promise(resolve => { finish = resolve })
+  })
+  try {
+    grid.closest('details').open = true
+    await vm.runInContext('renderNativePlugins()', context)
+    assert.equal(grid.children.length, 32, 'retained local actions remain available')
+    assert.ok(grid.querySelector('[data-id="ssh"] button'))
+    context.nativeResultState.querySelector('button').click()
+    await tick()
+    grid.closest('details').open = false
+    await vm.runInContext('renderNativePlugins()', context)
+    finish(suiteCatalog)
+    await tick()
+    assert.equal(grid.childElementCount, 0, 'a late result cannot repopulate a closed grid')
+    grid.closest('details').open = true
+    await vm.runInContext('renderNativePlugins()', context)
+    assert.equal(grid.querySelector('[data-id="ssh"] h3').textContent, 'SSH Hosts')
+    assert.equal(calls, 2)
   } finally { dom.window.close() }
 })
 
@@ -106,7 +205,7 @@ test('bundled release plugins expose their original configuration through the na
     escapeHtml: value => String(value), activateTab: (...args) => selected.push(args),
   })
   vm.runInContext(section('const NATIVE_PLUGINS =', 'let currentNativeCategory'), context)
-  const owners = ['@local/dsh-prompt-pilot', 'dsh-builtin-browser', '@linxin666/dsh-release-plugin-adapter']
+  const owners = ['@local/dsh-prompt-pilot', 'dsh-builtin-browser', '@ningbainb/dsh-release-plugin-adapter']
   const markup = vm.runInContext('NATIVE_PLUGINS.map(item => nativePluginMarkup(item, { version: "fixture" })).join("")', context)
   dom.window.document.querySelector('#native-plugin-grid').innerHTML = markup
   vm.runInContext(section("nativePluginGrid?.addEventListener('click'", 'nativeSearch?.addEventListener'), context)

@@ -12,7 +12,7 @@ export interface PluginOptionsDirectory {
 const SECTION_OWNERS: Readonly<Record<string, string>> = {
   'prompt-pilot': '@local/dsh-prompt-pilot',
   'dsh-builtin-browser': 'dsh-builtin-browser',
-  'release-plugin-adapter': '@linxin666/dsh-release-plugin-adapter',
+  'release-plugin-adapter': '@ningbainb/dsh-release-plugin-adapter',
 }
 
 export function nativePluginSettingsSection(key: string): string | undefined {

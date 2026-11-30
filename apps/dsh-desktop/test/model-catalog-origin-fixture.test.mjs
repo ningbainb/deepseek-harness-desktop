@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { isValueModeCatalogInitiator } from '../scripts/model-catalog-origin-fixture.mjs'
 
-const url = 'dsh-runtime://app/plugins/??@deepseek-ai/dsh-api-remotes/client.js,@linxin666/dsh-value-mode/client.js'
+const url = 'dsh-runtime://app/plugins/??@deepseek-ai/dsh-api-remotes/client.js,@ningbainb/dsh-value-mode/client.js'
 test('the actual Promise.then advisory initiator is counted through its async parent', () => {
   assert.equal(isValueModeCatalogInitiator({ callFrames: [{ functionName: 'invokeSelected', url }],
     parent: { description: 'Promise.then', callFrames: [{ functionName: 'fetchModels', url }] } }), true)

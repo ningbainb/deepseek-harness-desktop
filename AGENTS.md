@@ -20,8 +20,7 @@
 
 **此后新建的插件包（`packages/` 下新目录）一律以 `dsh-` 开头**（如 `dsh-aionui-panel`、
 `dsh-task-board`）。既有包已全部更名对齐，新包直接沿用，不允许再出现不带 `dsh-` 前缀的
-包目录。维护中的 `packages/nbfast` 使用产品名 `@ningbainb/nbfast`。仓库自有 npm 包名沿用已发布的 `@linxin666/dsh-*`（UI 类插件按惯例用
-`@linxin666/dsh-client-ui-*`）；`@deepseek-ai/*` 仅用于官方 SDK 和官方运行时包。
+包目录。维护中的 `packages/nbfast` 使用产品名 `@ningbainb/nbfast`。仓库自有非皮肤包使用 `@ningbainb`。历史包名由 `packages/dsh-ningbainbdsh/workspace-aliases.json` 维护；皮肤和锁定的外部发行包沿用实际身份。`@deepseek-ai/*` 仅用于官方 SDK 和官方运行时包。
 
 ## 禁止使用 emoji
 
@@ -39,7 +38,7 @@
 PRIVATE，也不得为了推送改变仓库可见性。推送前须核验远程 URL、目标分支和待推送提交；
 若目标不是上述仓库或分支，须先由维护者确认。
 
-**内测已结束，NPM 包可按正常流程发布**：本仓库任何包（`@linxin666/dsh-*`）发布前
+**内测已结束，NPM 包可按正常流程发布**：本仓库任何包发布前
 仍需由维护者确认发布动作、版本号与 registry 规范，避免误发或破坏线上包。
 
 ## 功能保全与防静默退化规则

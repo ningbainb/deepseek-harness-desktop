@@ -301,7 +301,7 @@ test('private baseline distinguishes valid external activation from Desktop-mana
       name: 'dsh-profile-desktop',
       private: true,
       dependencies: {
-        '@linxin666/dsh-client-ui-git-graph': 'link:C:/Desktop/git-graph',
+        '@ningbainb/dsh-client-ui-git-graph': 'link:C:/Desktop/git-graph',
       },
       dsh: { profile: { bundles: [...BUILTIN_BUNDLES] } },
     }))

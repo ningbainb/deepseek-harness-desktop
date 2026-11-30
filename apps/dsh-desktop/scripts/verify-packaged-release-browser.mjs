@@ -400,10 +400,10 @@ async function checkProfile(includeProbe) {
   const bundles = current.dsh?.profile?.bundles
   assert.ok(Array.isArray(bundles))
   if (baselineBundles) assert.deepEqual(bundles.filter(name => name !== probeName), baselineBundles, 'Preserve every original packaged profile mount and its order')
-  for (const name of ['dsh-builtin-browser', 'dsh-dafeiyu-pet', '@local/dsh-prompt-pilot', '@linxin666/dsh-release-plugin-adapter', '@linxin666/dsh-web-all']) assert.ok(bundles.includes(name), `Packaged profile must retain ${name}`)
+  for (const name of ['dsh-builtin-browser', 'dsh-dafeiyu-pet', '@local/dsh-prompt-pilot', '@ningbainb/dsh-release-plugin-adapter', '@linxin666/dsh-web-all']) assert.ok(bundles.includes(name), `Packaged profile must retain ${name}`)
   // The original companion/AionUI belong to the aggregate, not duplicate
   // top-level bundle mounts. Verify their payload links without adding mounts.
-  for (const name of ['@linxin666/dsh-pet', '@linxin666/dsh-client-ui-aionui-panel', '@deepseek-ai/dsh-browser-use']) assert.ok(Object.hasOwn(current.dependencies, name), `Retain existing capability ${name}`)
+  for (const name of ['@linxin666/dsh-pet', '@ningbainb/dsh-client-ui-aionui-panel', '@deepseek-ai/dsh-browser-use']) assert.ok(Object.hasOwn(current.dependencies, name), `Retain existing capability ${name}`)
   if (includeProbe) assert.equal(bundles.filter(name => name === probeName).length, 1)
   if (baselineDependencies) assert.deepEqual(Object.keys(current.dependencies).filter(name => name !== probeName).sort(), Object.keys(baselineDependencies).sort(), 'No original packaged dependency may disappear')
   for (const [name, spec] of Object.entries(current.dependencies)) if (name !== probeName) {

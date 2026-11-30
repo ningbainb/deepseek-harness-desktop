@@ -16,7 +16,7 @@ import {
 } from '../scripts/verify-runtime-settings-reload.mjs'
 
 test('real HMR graph acceptance requires one Desktop owner and no synchronous official owner', () => {
-  const desktop = { id: '@linxin666/dsh-desktop-client-hmr' }
+  const desktop = { id: '@ningbainb/dsh-desktop-client-hmr' }
   const official = { id: '@deepseek-ai/dsh-client-hmr' }
   assert.doesNotThrow(() => assertDesktopHmrGraph({ entries: [desktop, { id: 'retained-plugin' }] }))
   for (const graph of [undefined, {}, { entries: [] }, { entries: [official] },

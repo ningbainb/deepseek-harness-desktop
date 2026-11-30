@@ -57,7 +57,7 @@ test('Desktop applies the suite at the existing patch layer and removes duplicat
   assert.ok(upgraded.dsh.profile.bundles.includes('@user/example'))
   assert.equal(upgraded.dsh.profile.bundles.includes(suite), false)
   assert.equal(upgraded.dsh.profile.desktopOptionalPlugins.mine, true)
-  assert.ok(JSON.parse(read('catalog.json')).members.some(member => member.name === '@linxin666/dsh-client-ui-mode-switcher' && member.desktopIds.includes('web-ui-mode-switcher')))
+  assert.ok(JSON.parse(read('catalog.json')).members.some(member => member.name === '@ningbainb/dsh-client-ui-mode-switcher' && member.desktopIds.includes('web-ui-mode-switcher')))
 })
 
 test('the SDK loads the suite as a single bundle and honors independent user overrides', async t => {

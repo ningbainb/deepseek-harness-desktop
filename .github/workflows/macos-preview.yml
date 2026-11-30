@@ -67,7 +67,7 @@ jobs:
           )
           NODE
       - name: Build unsigned Apple Silicon package
-        run: pnpm --filter @linxin666/dsh-desktop pack:mac
+        run: pnpm --filter @ningbainb/dsh-desktop pack:mac
       - name: Verify browser component with the packaged Electron carrier
         env:
           DSH_BROWSER_COMPONENT_CARRIER: ${{ github.workspace }}/apps/dsh-desktop/dist/mac-arm64/DeepSeek Harness Desktop.app/Contents/MacOS/DeepSeek Harness Desktop
@@ -77,11 +77,11 @@ jobs:
       - name: Verify the user DMG and internal updater ZIP
         run: node apps/dsh-desktop/scripts/verify-distribution-artifacts.mjs darwin
       - name: Verify packaged bundle
-        run: pnpm --filter @linxin666/dsh-desktop pack:verify:mac
+        run: pnpm --filter @ningbainb/dsh-desktop pack:verify:mac
       - name: Verify bundled Office preview conversion and recalculation
         run: node apps/dsh-desktop/scripts/verify-office-runtime.mjs --resources "apps/dsh-desktop/dist/mac-arm64/DeepSeek Harness Desktop.app/Contents/Resources" --output apps/dsh-desktop/dist/office-runtime-verification
       - name: Run packaged application smoke
-        run: pnpm --filter @linxin666/dsh-desktop pack:smoke:mac
+        run: pnpm --filter @ningbainb/dsh-desktop pack:smoke:mac
       - name: Verify preview signing boundary
         shell: bash
         run: |

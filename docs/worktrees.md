@@ -101,8 +101,8 @@ Requests must be loopback, same-origin, JSON, and at most 256 KiB. Create accept
 From the repository root:
 
 ```powershell
-pnpm --filter @linxin666/dsh-client-ui-git-graph typecheck
-pnpm --filter @linxin666/dsh-client-ui-git-graph test
+pnpm --filter @ningbainb/dsh-client-ui-git-graph typecheck
+pnpm --filter @ningbainb/dsh-client-ui-git-graph test
 node --test scripts/dsh-candidate-execution.test.mjs
 ```
 

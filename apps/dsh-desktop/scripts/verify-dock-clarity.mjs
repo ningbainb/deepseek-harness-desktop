@@ -40,8 +40,9 @@ async function verifyInstalledWorkbench(main) {
     }
   }))
   await writeFile(join(output, 'native-installed-workbench.json'), JSON.stringify(rows, null, 2) + '\n')
-  for (const leaf of ['desktop-client-hmr', 'desktop-compat', 'desktop-launcher', 'desktop-repair', 'liangshen', 'live-stats']) {
-    assert.ok(rows.some(row => row.name === '@linxin666/dsh-' + leaf), 'installed list must exercise ' + leaf)
+  for (const id of ['@ningbainb/dsh-desktop-client-hmr', '@ningbainb/dsh-desktop-compat', launcher,
+    '@ningbainb/dsh-desktop-repair', '@linxin666/dsh-liangshen', '@ningbainb/dsh-live-stats']) {
+    assert.ok(rows.some(row => row.name === id), 'installed list must exercise ' + id)
   }
   assert.equal(rows.find(row => row.name === name)?.title, 'ningbainbdsh', 'the suite has its own product title')
   for (const row of rows) {
@@ -53,7 +54,7 @@ async function verifyInstalledWorkbench(main) {
     assert.equal(row.title, component.displayName.zh, row.name + ' should display its localized name')
     assert.equal(row.description, 'ningbainbdsh · ' + component.description.zh, row.name + ' should identify the suite')
   }
-  await panel.locator('[data-plugin-package="@linxin666/dsh-desktop-client-hmr"]').evaluate(card => card.scrollIntoView({ block: 'start' }))
+  await panel.locator('[data-plugin-package="@ningbainb/dsh-desktop-client-hmr"]').evaluate(card => card.scrollIntoView({ block: 'start' }))
   await main.screenshot({ path: join(output, 'native-installed-workbench.png'), animations: 'disabled' })
   await openLauncher.click()
   const detail = panel.locator(`[data-plugin-detail="${launcher}"]`)
@@ -90,9 +91,9 @@ try {
     assert.equal(await dock.locator('#native-plugin-grid *').count(), 0, 'the collapsed native inventory should allocate no cards')
     const suite = dock.locator('#workbench-suite')
     await suite.locator(':scope > summary').click()
-    await suite.locator('option[value="@linxin666/dsh-ssh"]').waitFor({ state: 'attached' })
-    await suite.locator('select').selectOption('@linxin666/dsh-ssh')
-    assert.match(await suite.locator('output').innerText(), /@linxin666\/dsh-ssh/)
+    await suite.locator('option[value="@ningbainb/dsh-ssh"]').waitFor({ state: 'attached' })
+    await suite.locator('select').selectOption('@ningbainb/dsh-ssh')
+    assert.match(await suite.locator('output').innerText(), /@ningbainb\/dsh-ssh/)
     await suite.locator('output button').waitFor({ state: 'visible' })
     assert.equal(await suite.locator('option[value="@linxin666/dsh-skins"]').count(), 0)
     await suite.screenshot({ path: join(output, 'ningbainbdsh.png'), animations: 'disabled' })
@@ -240,7 +241,7 @@ try {
     await dock.locator('#plugins-hub-tab').click()
     const suite = dock.locator('#workbench-suite')
     await suite.locator(':scope > summary').click()
-    await suite.locator('select').selectOption('@linxin666/dsh-ssh')
+    await suite.locator('select').selectOption('@ningbainb/dsh-ssh')
     const ssh = main.locator('[data-dsh-ssh-view]')
     await ssh.waitFor({ state: 'attached', timeout: 60_000 })
     await suite.locator('output button').click()

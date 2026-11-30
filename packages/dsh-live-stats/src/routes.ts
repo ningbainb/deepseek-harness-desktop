@@ -2,7 +2,7 @@
  * Live Stats HTTP routes.
  * Serves /api/live-stats/balance and /api/live-stats/stats to allow browser client
  * components to query live LLM account balance, heatmap activity, and token ledger data.
- * @module @linxin666/dsh-live-stats/routes
+ * @module @ningbainb/dsh-live-stats/routes
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'

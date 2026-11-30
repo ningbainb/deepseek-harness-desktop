@@ -1,5 +1,5 @@
 {
-  "name": "@linxin666/dsh-client-ui-git-graph",
+  "name": "@ningbainb/dsh-client-ui-git-graph",
   "description": "External dsh web GUI plugin: a compact Git branch selector and Git graph in the native conversation toolbar, with real host-side git operations (switch/create) and guards, as a dsh profile bundle",
   "version": "0.1.18",
   "type": "module",

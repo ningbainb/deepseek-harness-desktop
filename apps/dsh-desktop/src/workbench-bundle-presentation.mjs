@@ -29,7 +29,7 @@ function bundleMeta(meta, copy) {
 }
 
 function presentRow(row, catalog) {
-  const name = row.moduleName
+  const name = row?.moduleName
   if (typeof name !== 'string') return row
   const root = name.split('/').slice(0, name.startsWith('@') ? 2 : 1).join('/')
   const copy = catalog.get(root)
@@ -48,10 +48,11 @@ function presentRow(row, catalog) {
 
 /** Change native display metadata while preserving package identities, controls and diagnostics. */
 export function presentWorkbenchBundles(bundles) {
+  if (!Array.isArray(bundles)) return bundles
   const catalog = catalogMembers()
   return bundles.map(bundle => {
-    const copy = catalog.get(bundle.name)
-    if (!copy) return bundle
+    const copy = catalog.get(bundle?.name)
+    if (!copy || !Array.isArray(bundle.rows)) return bundle
     return { ...bundle, meta: bundleMeta(bundle.meta, copy), rows: bundle.rows.map(row => presentRow(row, catalog)) }
   })
 }

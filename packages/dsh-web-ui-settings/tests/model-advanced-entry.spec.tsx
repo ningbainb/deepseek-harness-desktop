@@ -1,7 +1,7 @@
 /** @vitest-environment jsdom */
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import * as desktop from '@linxin666/dsh-desktop-client'
+import * as desktop from '@ningbainb/dsh-desktop-client'
 import { ModelAdvancedEntry } from '../src/client/ModelAdvancedEntry.tsx'
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 it('opens the same Value Mode editor as legacy model collaboration links without embedding another form', async () => {

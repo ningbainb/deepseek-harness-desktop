@@ -6,7 +6,7 @@
  */
 
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 // Type-only: pulls the settings-surface SlotMap merge (the 'settings.section'
@@ -18,7 +18,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 // Type-only: imports the model options page's additive onboarding slot.
-import type {} from '@linxin666/dsh-client-ui-model-preferences/client'
+import type {} from '@ningbainb/dsh-client-ui-model-preferences/client'
 // Type-only: pulls the sidebar footer action slot contract.
 import { installParticleThemeClient } from '@linxin666/dsh-particle-theme/src/client/index.ts'
 import { WebUiSettingsBinder } from './compat-settings-scope.ts'

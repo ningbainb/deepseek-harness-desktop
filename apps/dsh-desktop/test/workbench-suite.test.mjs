@@ -22,8 +22,8 @@ test('the Dock can browse bundled modules without loading their implementations 
       load: async () => {
         reads++
         return { integrationAuthor: 'ningbainb', members: [
-          { name: '@linxin666/dsh-live-stats', role: 'feature', displayName: 'Live stats', license: 'Apache-2.0' },
-          { name: '@linxin666/dsh-ssh', role: 'feature', displayName: { en: 'SSH hosts', zh: 'SSH 主机' }, license: 'MIT', originalAuthor: 'fixture contributor' },
+          { name: '@ningbainb/dsh-live-stats', role: 'feature', displayName: 'Live stats', license: 'Apache-2.0' },
+          { name: '@ningbainb/dsh-ssh', role: 'feature', displayName: { en: 'SSH hosts', zh: 'SSH 主机' }, license: 'MIT', originalAuthor: 'fixture contributor' },
         ] }
       },
     })
@@ -34,12 +34,12 @@ test('the Dock can browse bundled modules without loading their implementations 
       await tick()
       const select = panel.querySelector('select')
       assert.equal(select.options.length, 2)
-      select.value = '@linxin666/dsh-ssh'
+      select.value = '@ningbainb/dsh-ssh'
       select.dispatchEvent(new dom.window.Event('change'))
       assert.match(panel.textContent, /SSH hosts/)
       assert.match(panel.querySelector(':scope > summary').textContent, /Suite author · ningbainb/)
       assert.match(panel.querySelector('output small').textContent, /fixture contributor/)
-      assert.match(panel.querySelector('output').textContent, /@linxin666\/dsh-ssh.*MIT/s)
+      assert.match(panel.querySelector('output').textContent, /@ningbainb\/dsh-ssh.*MIT/s)
       const why = panel.querySelector('details')
       assert.equal(why?.open, false, 'show an explanation only when requested')
       const open = panel.querySelector('output button')

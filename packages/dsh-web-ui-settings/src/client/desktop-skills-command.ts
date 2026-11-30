@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@linxin666/dsh-client-ui-model-preferences/client'
+import type {} from '@ningbainb/dsh-client-ui-model-preferences/client'
 
 export const DESKTOP_SKILLS_COMMAND = 'desktop-skills-library'
 

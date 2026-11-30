@@ -1,12 +1,12 @@
 /**
- * Package-owned invariant companion for `@linxin666/dsh-live-stats`.
- * @module @linxin666/dsh-live-stats/invariant
+ * Package-owned invariant companion for `@ningbainb/dsh-live-stats`.
+ * @module @ningbainb/dsh-live-stats/invariant
  */
 
 /* jscpd:ignore-start */
 import type { Context } from '@deepseek-ai/cordis'
 
-const PACKAGE_NAME = '@linxin666/dsh-live-stats'
+const PACKAGE_NAME = '@ningbainb/dsh-live-stats'
 
 /** Cordis companion plugin name. */
 export const name = 'live-stats-invariant'

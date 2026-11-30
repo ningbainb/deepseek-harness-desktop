@@ -71,7 +71,7 @@ test('release pruner classifies only non-runtime package files', () => {
   assert.equal(classifyPrunableFile('@deepseek-ai/dsh/lib/index.js'), undefined)
   assert.equal(classifyPrunableFile('pnpm/bin/pnpm.mjs'), undefined)
   assert.equal(
-    classifyPrunableFile('@linxin666/dsh-client-ui-task-board/docs/e2e/demo.png'),
+    classifyPrunableFile('@ningbainb/dsh-client-ui-task-board/docs/e2e/demo.png'),
     'first-party-source',
   )
   assert.equal(
@@ -87,15 +87,15 @@ test('release pruner classifies only non-runtime package files', () => {
     undefined,
   )
   assert.equal(
-    classifyPrunableFile('@linxin666/dsh-client-ui-task-board/lib/client.js.map'),
+    classifyPrunableFile('@ningbainb/dsh-client-ui-task-board/lib/client.js.map'),
     'source-map',
   )
   assert.equal(
-    classifyPrunableFile('@linxin666/dsh-client-ui-task-board/lib/client.js'),
+    classifyPrunableFile('@ningbainb/dsh-client-ui-task-board/lib/client.js'),
     undefined,
   )
   assert.equal(
-    classifyPrunableFile('@linxin666/dsh-desktop-pipe-webserver/lib/index.mjs'),
+    classifyPrunableFile('@ningbainb/dsh-desktop-pipe-webserver/lib/index.mjs'),
     undefined,
   )
 })
@@ -113,8 +113,8 @@ test('release pruner removes classified files and preserves runtime entries', as
       ['node-pty/prebuilds/win32-x64/pty.node', 'x64'],
       ['dsh-better-sidebar/node_modules/node-pty/prebuilds/win32-arm64/pty.node', 'nested-arm64'],
       ['dsh-better-sidebar/node_modules/node-pty/prebuilds/win32-x64/pty.node', 'nested-x64'],
-      ['@linxin666/dsh-client-ui-task-board/docs/e2e/demo.png', 'docs'],
-      ['@linxin666/dsh-client-ui-task-board/lib/client.js', 'runtime'],
+      ['@ningbainb/dsh-client-ui-task-board/docs/e2e/demo.png', 'docs'],
+      ['@ningbainb/dsh-client-ui-task-board/lib/client.js', 'runtime'],
       ['@linxin666/dsh-client-ui-skin-dragon-heir/preview/light.png', 'preview'],
       ['@linxin666/dsh-client-ui-skin-dragon-heir/src/client/art.ts', 'source'],
     ])
@@ -140,7 +140,7 @@ test('release pruner removes classified files and preserves runtime entries', as
       'nested-x64',
     )
     assert.equal(
-      await readFile(join(root, '@linxin666', 'dsh-client-ui-task-board', 'lib', 'client.js'), 'utf8'),
+      await readFile(join(root, '@ningbainb', 'dsh-client-ui-task-board', 'lib', 'client.js'), 'utf8'),
       'runtime',
     )
     assert.equal(

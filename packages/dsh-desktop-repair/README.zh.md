@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`@linxin666/dsh-desktop-repair` 是 DeepSeek Harness Desktop 内置的纯 Host 修复 bundle。它不是普通聊天插件；只有 Desktop 使用私有 `DSH_DESKTOP_REPAIR_JOB` 文件启动受管 `desktop-repair` Profile 时才会运行。
+`@ningbainb/dsh-desktop-repair` 是 DeepSeek Harness Desktop 内置的纯 Host 修复 bundle。它不是普通聊天插件；只有 Desktop 使用私有 `DSH_DESKTOP_REPAIR_JOB` 文件启动受管 `desktop-repair` Profile 时才会运行。
 
 正常 Desktop Profile 连续两次启动失败后，Desktop 可以把受影响的 Profile 配置和已启用插件根复制到本次故障的 staging 目录。本 bundle 最多使用用户已配置的默认模型和一个备用模型检查、修改候选副本。Desktop 随后验证候选，并通过单独的哈希校验、可回滚事务应用结果。模型不会直接修改原 Home。
 
@@ -24,6 +24,6 @@
 ## 开发验证
 
 ```sh
-pnpm --filter @linxin666/dsh-desktop-repair typecheck
-pnpm --filter @linxin666/dsh-desktop-repair test
+pnpm --filter @ningbainb/dsh-desktop-repair typecheck
+pnpm --filter @ningbainb/dsh-desktop-repair test
 ```

@@ -1,6 +1,6 @@
 # Desktop Client SDK
 
-`@linxin666/dsh-desktop-client` is the browser-safe public client for the versioned DeepSeek Harness Desktop Contract. It is independently versioned at `1.2.0` and contains no Electron, Node filesystem, Runtime Provider, or `@deepseek-ai/dsh*` runtime import.
+`@ningbainb/dsh-desktop-client` is the browser-safe public client for the versioned DeepSeek Harness Desktop Contract. It is independently versioned at `1.2.0` and contains no Electron, Node filesystem, Runtime Provider, or `@deepseek-ai/dsh*` runtime import.
 
 ## API boundary
 

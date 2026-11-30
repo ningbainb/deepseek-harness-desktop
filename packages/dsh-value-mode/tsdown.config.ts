@@ -1,6 +1,6 @@
 import { clientBundle } from '../../shared/tsdown.client.ts'
 
-export default clientBundle('@linxin666/dsh-value-mode', ['src/index.ts'], {
+export default clientBundle('@ningbainb/dsh-value-mode', ['src/index.ts'], {
   libExternal: [
     '@deepseek-ai/cordis',
     '@deepseek-ai/dsh-agent',

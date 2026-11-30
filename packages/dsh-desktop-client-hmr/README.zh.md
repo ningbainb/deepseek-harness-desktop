@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-Desktop 自有私有适配包 `@linxin666/dsh-desktop-client-hmr` 0.1.0。显式选中本 bundle 时，由 Desktop profile 组合替换已有 `client-hmr` 行，不修改官方 SDK 文件，也不增加第二个 graph owner。SDK 依赖为公开 NPM 0.2.1-rc.2 包、Cordis 4.0.5 和 Schemastery 3.18.5。
+Desktop 自有私有适配包 `@ningbainb/dsh-desktop-client-hmr` 0.1.0。显式选中本 bundle 时，由 Desktop profile 组合替换已有 `client-hmr` 行，不修改官方 SDK 文件，也不增加第二个 graph owner。SDK 依赖为公开 NPM 0.2.1-rc.2 包、Cordis 4.0.5 和 Schemastery 3.18.5。
 
 ## 安装
 

@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-`@linxin666/dsh-desktop-repair` is the host-only repair bundle built into DeepSeek Harness Desktop. It is not a general chat plugin and is inert unless Desktop starts the managed `desktop-repair` profile with a private `DSH_DESKTOP_REPAIR_JOB` file.
+`@ningbainb/dsh-desktop-repair` is the host-only repair bundle built into DeepSeek Harness Desktop. It is not a general chat plugin and is inert unless Desktop starts the managed `desktop-repair` profile with a private `DSH_DESKTOP_REPAIR_JOB` file.
 
 When the normal Desktop profile fails twice, Desktop can copy only the affected Profile configuration and enabled plugin roots into an incident staging directory. This bundle uses the user's configured default model, with at most one configured fallback, to inspect and edit that candidate. Desktop verifies the candidate and applies it through a separate hash-checked rollback transaction. The model never edits the original Home directly.
 
@@ -24,6 +24,6 @@ The bundle relies only on the public DSH Agent, default-model, Session, system-p
 ## Development
 
 ```sh
-pnpm --filter @linxin666/dsh-desktop-repair typecheck
-pnpm --filter @linxin666/dsh-desktop-repair test
+pnpm --filter @ningbainb/dsh-desktop-repair typecheck
+pnpm --filter @ningbainb/dsh-desktop-repair test
 ```

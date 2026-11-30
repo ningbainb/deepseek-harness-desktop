@@ -25,6 +25,7 @@ import { normalizeWindowPalette } from './window-palette.mjs'
 import { DESKTOP_LAN_GATEWAY_STATES, isPrivateLanIpv4 } from './local-lan-gateway.mjs'
 import { DESKTOP_DISTRIBUTION_IDENTITY } from './distribution-identity.mjs'
 import { assertDockPlugin } from './dock-pages.mjs'
+import { canonicalDesktopPackage } from './desktop-package-identity.mjs'
 
 // 'launch-builtins' was accepted here through 3.0.x. It had no implementation
 // and no caller, so it fell through to the exit branch below - sending it quit
@@ -420,7 +421,7 @@ export function normalizeDesktopDockOpenOptions(value) {
   assertDockPlugin(value.setting, value.plugin)
   if (value.plugin !== undefined && value.plugin.length > 214) throw new TypeError('invalid Dock plugin configuration target')
   return Object.freeze(value.setting !== undefined
-    ? { setting: value.setting, ...(value.plugin === undefined ? {} : { plugin: value.plugin }) }
+    ? { setting: value.setting, ...(value.plugin === undefined ? {} : { plugin: canonicalDesktopPackage(value.plugin) }) }
     : value.tab !== undefined ? { tab: value.tab } : {})
 }
 

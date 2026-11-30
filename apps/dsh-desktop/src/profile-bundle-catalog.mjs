@@ -1,11 +1,12 @@
 import { createRequire } from 'node:module'
+import { desktopFamilyPackage } from './desktop-package-identity.mjs'
 
 export const BUILTIN_BUNDLES = Object.freeze([
   '@deepseek-ai/dsh-base',
-  '@linxin666/dsh-desktop-compat',
+  '@ningbainb/dsh-desktop-compat',
   '@deepseek-ai/dsh-web-app',
-  '@linxin666/dsh-desktop-client-hmr',
-  '@linxin666/dsh-value-mode',
+  '@ningbainb/dsh-desktop-client-hmr',
+  '@ningbainb/dsh-value-mode',
   'dsh-better-sidebar',
   '@linxin666/dsh-web-all',
   // The Desktop pins a newer Skill Center than the aggregate release. Mount
@@ -21,7 +22,7 @@ export const BUILTIN_BUNDLES = Object.freeze([
   '@local/dsh-prompt-pilot',
   'dsh-dafeiyu-pet',
   'dsh-builtin-browser',
-  '@linxin666/dsh-release-plugin-adapter',
+  '@ningbainb/dsh-release-plugin-adapter',
   'dsh-context',
   'dsh-context-memory',
   'dsh-prompt-customizer',
@@ -56,14 +57,14 @@ export const BUILTIN_SKIN_IDS = Object.freeze([
 // Desktop-owned packages supplied to another bundle's composition instead of
 // mounted as top-level bundles. Old top-level rows must still be migrated away.
 export const DEPENDENCY_ONLY_BUNDLES = Object.freeze([
-  '@linxin666/dsh-client-ui-mode-switcher',
+  '@ningbainb/dsh-client-ui-mode-switcher',
   '@linxin666/dsh-particle-theme',
-  '@linxin666/dsh-web-ui-all',
+  '@ningbainb/dsh-web-ui-all',
   '@ningbainb/ningbainbdsh',
 ].toSorted())
 
 // Legacy child packages can still appear as top-level bundles in old profiles.
 // The generated aggregate dependencies already enumerate those exact identities.
-const legacyFamily = createRequire(import.meta.url)('@linxin666/dsh-web-ui-all/package.json')
-export const AGGREGATED_BUNDLES = Object.freeze(Object.keys(legacyFamily.dependencies)
+const legacyFamily = createRequire(import.meta.url)('@ningbainb/dsh-web-ui-all/package.json')
+export const AGGREGATED_BUNDLES = Object.freeze([...new Set(Object.keys(legacyFamily.dependencies).map(desktopFamilyPackage))]
   .filter(name => !DEPENDENCY_ONLY_BUNDLES.includes(name)).toSorted())

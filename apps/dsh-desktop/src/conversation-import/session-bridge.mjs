@@ -6,7 +6,7 @@
 
 import { stat } from 'node:fs/promises'
 import { basename, isAbsolute, resolve } from 'node:path'
-import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER } from '@linxin666/dsh-desktop-compat/workspace-file-open-policy'
+import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_HEADER } from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import { computeTranscriptHash } from './schema.mjs'
 import { convertExternalEventsToDshEvents } from './transcript-protocol.mjs'
 import { desktopRuntimeOrigin } from '../runtime-origin.mjs'

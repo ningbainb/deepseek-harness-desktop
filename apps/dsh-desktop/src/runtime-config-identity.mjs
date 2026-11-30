@@ -1,9 +1,9 @@
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 
 const ALIASES = [
-  { id: 'client-hmr', official: '@deepseek-ai/dsh-client-hmr', desktop: '@linxin666/dsh-desktop-client-hmr' },
+  { id: 'client-hmr', official: '@deepseek-ai/dsh-client-hmr', desktop: '@ningbainb/dsh-desktop-client-hmr' },
   { id: 'permission', official: '@deepseek-ai/dsh-permission-presets', desktop: new URL('./runtime-permission-presets.mjs', import.meta.url).href },
-  { id: 'web-ui-remote-web-ui', official: '@linxin666/dsh-web-all/remote-web-ui', desktop: '@linxin666/dsh-remote-web-ui' },
+  { id: 'web-ui-remote-web-ui', official: '@linxin666/dsh-web-all/remote-web-ui', desktop: '@ningbainb/dsh-remote-web-ui' },
 ]
 
 function matchingRows(entries, id) {

@@ -27,4 +27,10 @@ test('Candidate Matrix workflow emits reports and rejects a blocked candidate wi
   assert.match(workflow, /stable checkout/i)
   assert.match(workflow, /git status --porcelain --untracked-files=no/u)
   assert.match(workflow, /Candidate Matrix report is blocked/u)
+  const [beforePackage, afterPackage] = workflow.split('id: package')
+  const contract = beforePackage.split('id: control_contract')[1]
+  assert.match(contract, /working-directory: .*candidate_root/u)
+  for (const script of ['verify-control-approval.mjs', 'verify-dock-clarity.mjs', 'capture-windows.mjs']) assert.ok(contract.includes(script))
+  assert.ok(afterPackage.includes("if: steps.control_contract.outcome == 'success'"))
+  assert.ok(afterPackage.includes("id = 'native-control-approval-and-plugin-inventory'; status = Convert-Outcome $env:CONTROL_OUTCOME"))
 })

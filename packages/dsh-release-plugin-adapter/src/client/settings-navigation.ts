@@ -1,4 +1,4 @@
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 
 type Owner = '@local/dsh-prompt-pilot' | 'dsh-builtin-browser'
 interface NavigationTarget {

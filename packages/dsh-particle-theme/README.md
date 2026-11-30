@@ -20,7 +20,7 @@ The controller selects a page profile automatically:
 
 ## Install
 
-DeepSeek Harness Desktop mounts this bundle through `@linxin666/dsh-web-ui-all`. For another DSH profile, add the package as a normal bundle dependency and include its patch.
+DeepSeek Harness Desktop mounts this bundle through `@ningbainb/dsh-web-ui-all`. For another DSH profile, add the package as a normal bundle dependency and include its patch.
 
 ## Configuration
 

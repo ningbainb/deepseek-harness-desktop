@@ -2,7 +2,7 @@
  * Pet persistence — tiny JSON store for affinity + display config, written
  * under $DSH_HOME (defaults to ~/.dsh) as `pet.json`. Deliberately minimal:
  * one file, atomic rename write, tolerant read (corrupt file → defaults).
- * @module @linxin666/dsh-pet/persist
+ * @module @ningbainb/dsh-pet/persist
  */
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'

@@ -1,5 +1,5 @@
 import { createExtensionOperationQueue } from './extension-operation-queue.mjs'
-import { bindWorkbenchSuite } from './workbench-suite.mjs'
+import { bindWorkbenchSuite, workbenchText } from './workbench-suite.mjs'
 import { presetExportFailureMessage } from './preset-export-view.mjs'
 import {
   communityMarketFailureMessage,
@@ -346,17 +346,7 @@ function pluginStatusMarkup(plugin) {
 }
 
 function formatInstalledPublisher(plugin) {
-  const raw = typeof plugin?.publisher === 'string' ? plugin.publisher.trim() : ''
-  if (raw && !/666/i.test(raw)) {
-    if (raw === '社区作者' && typeof plugin?.name === 'string' && /666/i.test(plugin.name)) {
-      return ''
-    }
-    return raw
-  }
-  if (typeof plugin?.name === 'string' && /666/i.test(plugin.name)) {
-    return ''
-  }
-  return '社区作者'
+  return typeof plugin?.publisher === 'string' ? plugin.publisher.trim() : ''
 }
 
 function pluginMarkup(plugin) {
@@ -416,7 +406,7 @@ const NATIVE_PLUGINS = [
   },
   {
     id: 'dafeiyu-pet', name: '大肥鱼挂件', packageName: 'dsh-dafeiyu-pet',
-    settingsOwner: '@linxin666/dsh-release-plugin-adapter', category: 'ui', categoryLabel: '界面主题',
+    settingsOwner: '@ningbainb/dsh-release-plugin-adapter', category: 'ui', categoryLabel: '界面主题',
     description: '可选的角色、动作和任务联动挂件；默认不显示，与原有桌宠独立设置。',
     features: ['默认关闭', '角色与动作', '独立显示开关'], icon: 'smile',
   },
@@ -438,77 +428,44 @@ const NATIVE_PLUGINS = [
   },
   {
     id: 'value-mode',
-    name: '性价比模式 (Value Mode)',
-    packageName: '@linxin666/dsh-value-mode',
-    author: 'ningbainb',
+    packageName: '@ningbainb/dsh-value-mode',
     category: 'ai',
-    categoryLabel: 'AI 核心',
-    description: '智能专家主控与副模型子代理分流调度，在保证深度思考质量的同时显著降低 Token 消耗。',
-    features: ['专家双模调度', '动态 Token 节约', '开箱即用'],
     icon: 'sparkles',
   },
   {
     id: 'memory',
-    name: '长期记忆持久化 (Memory)',
     packageName: '@ningbainb/dsh-memory',
-    author: 'ningbainb',
     category: 'ai',
-    categoryLabel: 'AI 核心',
-    description: '当前用户本机长期事实与偏好记忆持久化，支持跨会话语义注入与敏感信息自动拦截。',
-    features: ['用户隔离', '显式确认', '凭据拦截'],
     icon: 'brain',
   },
   {
     id: 'data-location',
-    name: '数据目录迁移',
     packageName: '@ningbainb/dsh-data-location',
-    author: 'ningbainb',
-    category: 'tools', categoryLabel: '工具协同',
-    description: '通过目录与空间预检将数据迁移到其他磁盘，并在启动异常时自动回滚。',
-    features: ['目录预检', '校验复制', '失败回滚'],
+    category: 'tools',
     icon: 'hard-drive',
   },
   {
     id: 'agent-inbox',
-    name: '审批收件箱',
     packageName: '@ningbainb/dsh-agent-inbox',
-    author: 'ningbainb',
-    category: 'tools', categoryLabel: '工具协同',
-    description: '集中处理跨会话工具审批并实时预览各工作区 Git 变更差异。',
-    features: ['跨会话审批', 'Git 变更预览', '桌面提醒'],
+    category: 'tools',
     icon: 'inbox',
   },
   {
     id: 'llm-antigravity',
-    name: 'Antigravity CLI (Gemini)',
     packageName: '@ningbainb/dsh-llm-antigravity',
-    author: 'ningbainb',
     category: 'ai',
-    categoryLabel: 'AI 核心',
-    description: '基于官方 ACP v1 协议与合规认证模式接入本机 Antigravity CLI，支持交互式会话、能力探测与推理档位控制。',
-    features: ['官方 ACP v1', '条款合规隔离', '能力探测'],
     icon: 'terminal',
   },
   {
     id: 'personal-prompt',
-    name: '回复偏好',
     packageName: '@ningbainb/dsh-personal-prompt',
-    author: 'ningbainb',
     category: 'ai',
-    categoryLabel: 'AI 核心',
-    description: '本地多 Profile 提示词配置管理，按工作区与全局作用域自动注入模型请求上下文。',
-    features: ['Profile 切换', '上下文注入', '工作区隔离'],
     icon: 'text',
   },
   {
     id: 'model-preferences',
-    name: '模型偏好与选择器',
-    packageName: '@linxin666/dsh-client-ui-model-preferences',
-    author: 'ningbainb',
+    packageName: '@ningbainb/dsh-client-ui-model-preferences',
     category: 'ai',
-    categoryLabel: 'AI 核心',
-    description: '自定义供应商排序、模型自定义钉选与一键模型切换器。',
-    features: ['自定义排序', '快捷钉选', '供应商分组'],
     icon: 'sliders',
   },
   {
@@ -523,45 +480,26 @@ const NATIVE_PLUGINS = [
   },
   {
     id: 'describe-image',
-    name: '多模态图像描述',
-    packageName: '@linxin666/dsh-tool-describe-image',
+    packageName: '@ningbainb/dsh-tool-describe-image',
     category: 'ai',
-    categoryLabel: 'AI 核心',
-    description: '调用多模态视觉能力解析图片内容，生成高精结构化描述与多模态交互。',
-    features: ['图生文', '本地图像识别', '结构化标签'],
     icon: 'image',
   },
   {
     id: 'desktop-compat',
-    name: '桌面原生兼容层',
-    packageName: '@linxin666/dsh-desktop-compat',
-    author: 'ningbainb',
+    packageName: '@ningbainb/dsh-desktop-compat',
     category: 'system',
-    categoryLabel: '运行守护',
-    description: '深度对接 Windows/macOS 系统原生文件、受信任工作区打开与后台排程服务。',
-    features: ['安全路径白名单', '后台排程', '上下文修复'],
     icon: 'shield',
   },
   {
     id: 'desktop-repair',
-    name: '环境自愈与故障隔离',
-    packageName: '@linxin666/dsh-desktop-repair',
-    author: 'ningbainb',
+    packageName: '@ningbainb/dsh-desktop-repair',
     category: 'system',
-    categoryLabel: '运行守护',
-    description: '三层启动防死锁与配置自愈引擎，异常时自动安全隔离并支持配置快照一键回滚。',
-    features: ['防死锁自愈', '配置快照', '零感知恢复'],
     icon: 'heart-pulse',
   },
   {
     id: 'user-scope',
-    name: '用户作用域与安全守卫',
     packageName: '@ningbainb/dsh-user-scope',
-    author: 'ningbainb',
     category: 'system',
-    categoryLabel: '运行守护',
-    description: '本地回环通信身份校验，保障多用户配置隔离、敏感 Token 与工作区私密安全。',
-    features: ['回环隔离', '主体校验', '零泄露防护'],
     icon: 'lock',
   },
   {
@@ -576,13 +514,8 @@ const NATIVE_PLUGINS = [
   },
   {
     id: 'live-stats',
-    name: '实时监控看板',
-    packageName: '@linxin666/dsh-live-stats',
-    author: 'ningbainb',
+    packageName: '@ningbainb/dsh-live-stats',
     category: 'system',
-    categoryLabel: '运行守护',
-    description: '毫秒级跟踪模型请求延迟、Token 吞吐速度与会话开销分析。',
-    features: ['毫秒吞吐', 'Token 统计', '网络延迟监控'],
     icon: 'activity',
   },
   {
@@ -597,53 +530,32 @@ const NATIVE_PLUGINS = [
   },
   {
     id: 'remote-web-ui',
-    name: '远程移动配对控制',
-    packageName: '@linxin666/dsh-remote-web-ui',
-    author: 'ningbainb',
+    packageName: '@ningbainb/dsh-remote-web-ui',
     category: 'tools',
-    categoryLabel: '工具协同',
-    description: '局域网加密配对与手机端快捷控制台，手机扫码即可随时查看进度与发出指令。',
-    features: ['手机即开即用', '局域网极速直连', '安全令牌授权'],
     icon: 'smartphone',
   },
   {
     id: 'ssh',
-    name: 'SSH 远程开发',
-    packageName: '@linxin666/dsh-ssh',
+    packageName: '@ningbainb/dsh-ssh',
     category: 'tools',
-    categoryLabel: '工具协同',
-    description: '轻量管理远程 Linux 主机认证与会话，直接在桌面端穿透操作远程开发环境。',
-    features: ['免密登录', '远程会话', '通道加密'],
     icon: 'terminal',
   },
   {
     id: 'git-graph',
-    name: 'Git 分支图谱',
-    packageName: '@linxin666/dsh-client-ui-git-graph',
+    packageName: '@ningbainb/dsh-client-ui-git-graph',
     category: 'tools',
-    categoryLabel: '工具协同',
-    description: '当前工作区 Git 提交历史的可视化分支树，支持分支比对与提交详情检查。',
-    features: ['分支树可视化', '提交历史溯源', '无需外部工具'],
     icon: 'git-branch',
   },
   {
     id: 'task-board',
-    name: '任务看板与工作流',
-    packageName: '@linxin666/dsh-client-ui-task-board',
+    packageName: '@ningbainb/dsh-client-ui-task-board',
     category: 'tools',
-    categoryLabel: '工具协同',
-    description: '多工作区任务泳道与进度状态卡片，支持与 Worktree 及后台自动化执行联动。',
-    features: ['泳道看板', '多任务协同', '自动化关联'],
     icon: 'layout',
   },
   {
     id: 'aionui-panel',
-    name: 'AionUI 多端控制面板',
-    packageName: '@linxin666/dsh-client-ui-aionui-panel',
+    packageName: '@ningbainb/dsh-client-ui-aionui-panel',
     category: 'tools',
-    categoryLabel: '工具协同',
-    description: '多端统一管理侧边面板，支持跨端会话监控与统一交互入口。',
-    features: ['多端管理', '侧边面板', '快速呼出'],
     icon: 'panel',
   },
   {
@@ -669,34 +581,20 @@ const NATIVE_PLUGINS = [
   },
   {
     id: 'pet',
-    name: '桌面桌宠挂件',
     packageName: '@linxin666/dsh-pet',
     category: 'ui',
-    categoryLabel: '界面主题',
-    description: '呆萌桌面互动桌宠，陪伴编码会话，支持轻触反馈与不同心情动态动作。',
-    features: ['动态动作', '交互反馈', '低内存占用'],
     icon: 'smile',
   },
   {
     id: 'mode-switcher',
-    name: '交互模式切换器',
-    packageName: '@linxin666/dsh-client-ui-mode-switcher',
-    author: 'ningbainb',
+    packageName: '@ningbainb/dsh-client-ui-mode-switcher',
     category: 'ui',
-    categoryLabel: '界面主题',
-    description: '桌面通过设置中的原生 Agent 预设管理工作方式；保留当前会话、历史预设与 Web 模式切换。',
-    features: ['原生预设设置', '保留旧配置', 'Web 模式切换'],
     icon: 'toggle',
   },
   {
     id: 'liangshen',
-    name: '量身定制体验',
     packageName: '@linxin666/dsh-liangshen',
-    author: 'ningbainb',
     category: 'ui',
-    categoryLabel: '界面主题',
-    description: '支持个人按需定制快捷操作与交互行为注入。',
-    features: ['个性化定制', '快捷通道', '深度拓展'],
     icon: 'user-check',
   },
 ]
@@ -732,7 +630,14 @@ function nativeIconSvg(icon) {
   return `<svg class="native-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${content}</svg>`
 }
 
+const suiteDestinations = new Map([...document.querySelectorAll('[data-workbench-package]')].map(control => [
+  control.dataset.workbenchPackage,
+  control.dataset.desktopTool ? { tool: control.dataset.desktopTool } : { setting: control.dataset.setting },
+]))
+
 function nativeSettings(item) {
+  const destination = suiteDestinations.get(item.packageName)
+  if (destination) return destination
   if (item.id === 'prompt-customizer') return { setting: 'value-mode' }
   if (item.settingsOwner) return { plugin: item.settingsOwner }
   if (['agent-team', 'value-mode', 'personal-prompt', 'memory', 'particle-theme', 'describe-image', 'data-location', 'agent-inbox', 'llm-antigravity'].includes(item.id)) return { setting: item.id }
@@ -749,38 +654,66 @@ function openNativeSettings({ setting, plugin, tool }) {
 function nativePluginMarkup(item, installedPlugin) {
   const version = installedPlugin?.version ? `v${installedPlugin.version}` : '内置'
   const settings = nativeSettings(item)
-  const settingsLink = settings?.plugin
-    ? `<button type="button" class="secondary" data-open-native-plugin-options="${escapeHtml(settings.plugin)}">打开设置</button>`
-    : settings ? `<button type="button" class="secondary" data-open-dock-setting="${escapeHtml(settings.setting)}">${item.id === 'prompt-customizer' ? '打开高级设置' : '打开设置'}</button>` : ''
-  const featuresHtml = item.features.map((f) => `<span class="native-feature-tag">${escapeHtml(f)}</span>`).join('')
-  const subtitle = item.author
-    ? `作者：${item.author}`
-    : /666/i.test(item.packageName)
-      ? ''
-      : item.packageName
+  const english = (globalThis.navigator?.language ?? document.documentElement.lang).startsWith('en')
+  let settingsLink = ''
+  if (settings) {
+    const action = settings.tool ? 'data-open-native-tool' : settings.plugin ? 'data-open-native-plugin-options' : 'data-open-dock-setting'
+    const target = settings.tool ?? settings.plugin ?? settings.setting
+    let label = english ? 'Open settings' : '打开设置'
+    if (settings.tool) label = english ? 'Open tool' : '打开工具'
+    if (item.id === 'prompt-customizer') label = english ? 'Open advanced settings' : '打开高级设置'
+    settingsLink = `<button type="button" class="secondary" ${action}="${escapeHtml(target)}">${label}</button>`
+  }
+  const featuresHtml = !item.features?.length ? '' : `<div class="native-features-row">${item.features.map(f => `<span class="native-feature-tag">${escapeHtml(f)}</span>`).join('')}</div>`
+  const subtitle = item.suite ? 'ningbainbdsh' : item.author ? `作者：${item.author}` : item.packageName
   const subtitleHtml = subtitle ? `<span class="native-package-name">${escapeHtml(subtitle)}</span>` : ''
-  return `<article class="native-card" data-category="${escapeHtml(item.category)}" data-id="${escapeHtml(item.id)}"><div class="native-card-header"><div class="native-card-icon-wrap">${nativeIconSvg(item.icon)}</div><div class="native-card-title-group"><div class="native-card-name-row"><h3 class="native-card-title">${escapeHtml(item.name)}</h3><span class="badge builtin">原生内置</span></div>${subtitleHtml}</div></div><p class="native-card-desc">${escapeHtml(item.description)}</p><div class="native-features-row">${featuresHtml}</div><div class="native-card-footer"><div class="native-status-pill"><span class="status-dot"></span><span>随桌面版维护 (${escapeHtml(version)})</span></div>${settingsLink}<span class="native-safe-badge" title="受保护的桌面级原生能力">内置</span></div></article>`
+  return `<article class="native-card" data-category="${escapeHtml(item.category)}" data-id="${escapeHtml(item.id)}"><div class="native-card-header"><div class="native-card-icon-wrap">${nativeIconSvg(item.icon)}</div><div class="native-card-title-group"><div class="native-card-name-row"><h3 class="native-card-title">${escapeHtml(item.name ?? item.packageName.split('/').at(-1))}</h3><span class="badge builtin">原生内置</span></div>${subtitleHtml}</div></div><p class="native-card-desc">${escapeHtml(item.description ?? '')}</p>${featuresHtml}<div class="native-card-footer"><div class="native-status-pill"><span class="status-dot"></span><span>随桌面版维护 (${escapeHtml(version)})</span></div>${settingsLink}<span class="native-safe-badge" title="受保护的桌面级原生能力">内置</span></div></article>`
 }
 
 let currentNativeCategory = 'all'
 let cachedInstalledPlugins = []
+let catalogRequest
+let nativeComponents
+let nativeRenderRevision = 0
 
-function renderNativePlugins(installedPlugins = cachedInstalledPlugins) {
+function loadWorkbenchCatalog() {
+  if (!catalogRequest) {
+    catalogRequest = Promise.resolve().then(() => window.dshDesktop.getWorkbenchSuite()).then(catalog => {
+      if (!Array.isArray(catalog?.members) || !catalog.members.length) throw new TypeError('Empty suite catalog')
+      const members = new Map(catalog.members.map(member => [member.name, member]))
+      nativeComponents = NATIVE_PLUGINS.map(item => {
+        const member = members.get(item.packageName)
+        if (!member) return item
+        return { ...item, suite: true, name: workbenchText(member.displayName, navigator.language),
+          description: workbenchText(member.description, navigator.language), searchNames: [...Object.values(member.displayName), member.legacyName].filter(Boolean).join(' ') }
+      })
+      return catalog
+    }).catch(error => { catalogRequest = undefined; throw error })
+  }
+  return catalogRequest
+}
+
+async function renderNativePlugins(installedPlugins = cachedInstalledPlugins) {
   if (installedPlugins) cachedInstalledPlugins = installedPlugins
   if (!nativePluginGrid) return
+  const revision = ++nativeRenderRevision
   if (nativeTotal) nativeTotal.textContent = NATIVE_PLUGINS.length
   if (nativeCount) nativeCount.textContent = NATIVE_PLUGINS.length
   if (nativePluginGrid.closest('details')?.open === false) {
     if (nativePluginGrid.childElementCount) nativePluginGrid.replaceChildren()
     return
   }
+  if (!nativeComponents) {
+    try { await loadWorkbenchCatalog() } catch { /* Retain local actions and allow a fresh read on the next interaction. */ }
+    if (revision !== nativeRenderRevision || nativePluginGrid.closest('details')?.open === false) return
+  }
   const pluginMap = new Map((cachedInstalledPlugins || []).map((p) => [p.name, p]))
   const q = (nativeSearch?.value || '').trim().toLowerCase()
 
-  const filtered = NATIVE_PLUGINS.filter((item) => {
+  const filtered = (nativeComponents ?? NATIVE_PLUGINS).filter((item) => {
     if (currentNativeCategory !== 'all' && item.category !== currentNativeCategory) return false
     if (!q) return true
-    const haystack = `${item.name} ${item.packageName} ${item.description} ${item.features.join(' ')}`.toLowerCase()
+    const haystack = [item.id, item.name, item.packageName, item.suite && 'ningbainbdsh', item.description, item.searchNames, ...(item.features ?? [])].filter(Boolean).join(' ').toLowerCase()
     return haystack.includes(q)
   })
 
@@ -788,6 +721,16 @@ function renderNativePlugins(installedPlugins = cachedInstalledPlugins) {
     nativeResultState.textContent = filtered.length === NATIVE_PLUGINS.length
       ? `已加载全部 ${NATIVE_PLUGINS.length} 项原生核心能力`
       : `找到 ${filtered.length} 项原生能力`
+    if (!nativeComponents) {
+      const english = (globalThis.navigator?.language ?? document.documentElement.lang).startsWith('en')
+      nativeResultState.textContent = english ? 'Suite names are unavailable. ' : '暂时无法读取套件名称。'
+      const retry = document.createElement('button')
+      retry.type = 'button'
+      retry.className = 'secondary'
+      retry.textContent = english ? 'Retry' : '重新读取'
+      retry.addEventListener('click', () => renderNativePlugins(), { once: true })
+      nativeResultState.append(retry)
+    }
   }
 
   nativePluginGrid.innerHTML = filtered.length
@@ -841,15 +784,7 @@ function marketPluginMarkup(plugin) {
     : ''
   const downloads = Number.isSafeInteger(plugin.downloads) ? compactNumber.format(plugin.downloads) : '--'
   const stars = Number.isSafeInteger(plugin.stars) ? compactNumber.format(plugin.stars) : '--'
-  const hiddenOwner = typeof plugin.owner === 'string' && /666/i.test(plugin.owner)
-  const hiddenSpec = typeof plugin.installSpec === 'string' && /666/i.test(plugin.installSpec)
-  const author = hiddenOwner
-    ? ''
-    : plugin.owner
-      ? `by ${plugin.owner}`
-      : hiddenSpec
-        ? ''
-        : '社区作者'
+  const author = plugin.owner ? `by ${plugin.owner}` : ''
   const authorHtml = author ? `<p>${escapeHtml(author)}</p>` : ''
   const failure = plugin.failureCategory ? `<p class="market-operation-state error" role="status">失败分类：${escapeHtml(plugin.failureCategory)}</p>` : ''
   return `<article class="market-card"><div class="market-card-head"><div class="market-card-title"><h3 title="${escapeHtml(plugin.name)}">${escapeHtml(plugin.displayName)}</h3>${authorHtml}</div><div class="name-row"><span class="badge">${sourceBadge}</span>${verificationBadge}${deprecatedBadge}</div></div><p class="description">${escapeHtml(marketDescription(plugin))}</p><div class="market-source" title="${escapeHtml(plugin.installSpec)}">${escapeHtml(plugin.installSpec)}</div>${operationState}${failure}<div class="market-card-foot"><div class="market-stats"><span>DL ${escapeHtml(downloads)}</span><span>STAR ${escapeHtml(stars)}</span><span>${escapeHtml(plugin.category)}</span></div>${action}</div></article>`
@@ -1678,6 +1613,8 @@ searchItems.addEventListener('keydown', event => {
 })
 
 nativePluginGrid?.addEventListener('click', event => {
+  const tool = event.target.closest('[data-open-native-tool]')
+  if (tool) return openNativeSettings({ tool: tool.dataset.openNativeTool })
   const pluginOptions = event.target.closest('[data-open-native-plugin-options]')
   if (pluginOptions) {
     void openNativeSettings({ plugin: pluginOptions.dataset.openNativePluginOptions })
@@ -2432,12 +2369,10 @@ try {
 renderNativePlugins()
 bindWorkbenchSuite(document.getElementById('workbench-suite'), {
   language: navigator.language,
-  load: () => window.dshDesktop.getWorkbenchSuite(),
+  load: loadWorkbenchCatalog,
   nativeEntry: member => {
     const item = NATIVE_PLUGINS.find(entry => entry.packageName === member.name)
-    if (!item) return
-    const tool = document.getElementById(`${item.id}-tool`)?.dataset.desktopTool
-    return { name: item.name, description: item.description, settings: tool ? { tool } : nativeSettings(item) }
+    return { settings: nativeSettings(item ?? { packageName: member.name }) }
   },
   configure: openNativeSettings,
 })

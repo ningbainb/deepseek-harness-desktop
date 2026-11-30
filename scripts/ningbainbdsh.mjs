@@ -4,11 +4,12 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUILTIN_BUNDLES } from '../apps/dsh-desktop/src/profile-bundle-catalog.mjs'
+import { desktopFamilyPackage, legacyDesktopPackage } from '../apps/dsh-desktop/src/desktop-package-identity.mjs'
 import { suiteCopy } from './ningbainbdsh-copy.mjs'
 
 const desktop = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))
 const { parse, stringify } = desktop('yaml')
-const legacy = createRequire(desktop.resolve('@linxin666/dsh-web-ui-all/package.json'))
+const legacy = createRequire(desktop.resolve('@ningbainb/dsh-web-ui-all/package.json'))
 const upstream = createRequire(desktop.resolve('@linxin666/dsh-web-all/package.json'))
 const output = fileURLToPath(new URL('../packages/dsh-ningbainbdsh/', import.meta.url))
 const read = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n')
@@ -41,7 +42,7 @@ const desktopLayout = [
 const desktopRows = desktopLayout.map(([id, target = id]) => {
   const row = original.get(id)
   if (!row) throw new Error('Missing Desktop compatibility row ' + id)
-  return id === 'particle-theme' ? { ...row, config: { ...row.config, enabled: false } } : { ...row, id: target }
+  return id === 'particle-theme' ? { ...row, config: { ...row.config, enabled: false } } : { ...row, id: target, name: desktopFamilyPackage(row.name) }
 })
 
 function packageInfo(name) {
@@ -88,13 +89,13 @@ const members = []
 const dependencies = {}
 const standalone = []
 const familyOrder = insertions(compatibility).map(row => row.name).filter(name => Object.hasOwn(family.dependencies, name))
-const names = new Set([...familyOrder, ...Object.keys(family.dependencies), ...Object.keys(publicFamily.dependencies), ...Object.keys(desktopDeps)])
+const names = new Set([...familyOrder, ...Object.keys(family.dependencies), ...Object.keys(publicFamily.dependencies), ...Object.keys(desktopDeps)].map(desktopFamilyPackage))
 for (const name of names) {
   if (name === suite.name || visual(name) || !/^@(linxin666|ningbainb)\//u.test(name)) continue
   const { manifest, directory } = packageInfo(name)
   const carrier = name === family.name || name === publicFamily.name
   const desktopOnly = !Object.hasOwn(family.dependencies, name) &&
-    (name.startsWith('@linxin666/dsh-desktop-') || name === '@linxin666/dsh-release-plugin-adapter')
+    (name.startsWith('@ningbainb/dsh-desktop-') || name === '@ningbainb/dsh-release-plugin-adapter')
   const role = carrier ? 'compatibility' : desktopOnly ? 'desktop' : 'feature'
   const patch = readPatch(manifest, directory)
   if (role === 'feature') {
@@ -104,11 +105,11 @@ for (const name of names) {
   }
   const desktopIds = desktopRows.filter(row => row.name === name).map(row => row.id)
   for (const row of publicRows) {
-    if (row.name === name || row.config?.plugin === name) desktopIds.push(row.id)
+    if (desktopFamilyPackage(row.name) === name || desktopFamilyPackage(row.config?.plugin) === name) desktopIds.push(row.id)
   }
   // Packages outside the two family carriers are mounted directly (or only in
   // Desktop repair/HMR contexts). Their native patch is the authority on IDs.
-  if (!carrier && (BUILTIN_BUNDLES.includes(name) || name === '@linxin666/dsh-desktop-repair')) {
+  if (!carrier && (BUILTIN_BUNDLES.includes(name) || name === '@ningbainb/dsh-desktop-repair')) {
     desktopIds.push(...insertions(patch).map(row => row.id))
   }
   if (name === '@ningbainb/dsh-win-control') desktopIds.push('windows-mcp-bridge')
@@ -116,7 +117,7 @@ for (const name of names) {
   if (!license) throw new Error('Missing component license for ' + name)
   const author = typeof manifest.author === 'string' ? manifest.author : manifest.author?.name
   const originalAuthor = author?.split(/[<(]/u)[0].trim()
-  members.push({ name, role, license, desktopIds: [...new Set(desktopIds)], ...productCopy(manifest),
+  members.push({ name, legacyName: legacyDesktopPackage(name), role, license, desktopIds: [...new Set(desktopIds)], ...productCopy(manifest),
     originalAuthor: originalAuthor && !originalAuthor.includes('@') ? originalAuthor : undefined,
     sourceRepository: sourceRepository(manifest.repository) })
 }

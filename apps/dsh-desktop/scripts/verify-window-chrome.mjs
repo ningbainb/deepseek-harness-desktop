@@ -51,7 +51,7 @@ function attachRendererDiagnostics(window) {
       const location = message.location()
       const suffix = location.url ? ` (${location.url}:${location.lineNumber}:${location.columnNumber})` : ''
       const detail = message.text()
-      if (detail.includes('@linxin666/dsh-client-ui-web-ui-settings: failed:')) settingsActivationErrors.push(detail)
+      if (detail.includes('@ningbainb/dsh-client-ui-web-ui-settings: failed:')) settingsActivationErrors.push(detail)
       console.error(`renderer console ${message.type()}: ${detail}${suffix}`)
     }
   })
@@ -96,7 +96,7 @@ try {
     console.error(`window chrome missing at ${page.url()}: ${(await page.locator('body').innerText()).slice(0, 1_000)}`)
     throw error
   }
-  await page.waitForSelector('style[data-plugin="@linxin666/dsh-client-ui-mode-switcher"]', {
+  await page.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-mode-switcher"]', {
     state: 'attached',
     timeout: runtimeReadyTimeoutMs,
   })

@@ -12,9 +12,9 @@ The plugin lives in `packages/dsh-git-graph`. Its host and client projects resol
 
 ```sh
 pnpm install
-pnpm --filter @linxin666/dsh-client-ui-git-graph typecheck
-pnpm --filter @linxin666/dsh-client-ui-git-graph test
-pnpm --filter @linxin666/dsh-client-ui-git-graph build
+pnpm --filter @ningbainb/dsh-client-ui-git-graph typecheck
+pnpm --filter @ningbainb/dsh-client-ui-git-graph test
+pnpm --filter @ningbainb/dsh-client-ui-git-graph build
 ```
 
 The package uses the repository's shared browser build preset in `shared/tsdown.client.ts`. The host serves the resulting `lib/client.js` at `/plugins/<id>/client.js`.
@@ -36,8 +36,8 @@ Or install the family aggregate package `@linxin666/dsh-web-ui-all` all at once 
 Install from the repository when you need to debug code:
 
 ```sh
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-git-graph
 ```
@@ -53,6 +53,8 @@ dsh plugin --profile <name> add link:/absolute/path/to/dsh-git-graph
 A `link:` install references the local directory directly; a rebuild takes effect immediately without reinstalling (after a code change, `pnpm run build` then refresh the page). Note that `link:` takes an absolute path (`~` is expanded by the shell, not by pnpm semantics).
 
 ## Uninstall
+
+For an npm install, remove the published package. For a local Community workspace link, remove `@ningbainb/dsh-client-ui-git-graph`.
 
 ```sh
 dsh plugin --profile web remove @linxin666/dsh-client-ui-git-graph

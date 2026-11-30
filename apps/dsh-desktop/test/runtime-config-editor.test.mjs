@@ -15,7 +15,7 @@ const settingsRequire = createRequire(require.resolve('@deepseek-ai/dsh-settings
 const { default: ConfigEditor } = await import(pathToFileURL(settingsRequire.resolve('@deepseek-ai/dsh-config-editor')).href)
 const DesktopConfigEditor = createDesktopConfigEditor(ConfigEditor)
 const official = '@deepseek-ai/dsh-client-hmr'
-const desktop = '@linxin666/dsh-desktop-client-hmr'
+const desktop = '@ningbainb/dsh-desktop-client-hmr'
 const source = Buffer.from('# retained fixture comment\r\n' + JSON.stringify([{ insert: [
   { id: 'client-hmr', name: official, config: { pollIntervalMs: 500 } },
   { id: 'retained', name: 'cordis:group', group: true, config: [] },
@@ -122,7 +122,7 @@ for (const useFacade of [false, true]) {
     assert.match(document, /# retained fixture comment/u)
     assert.match(document, /name: '@deepseek-ai\/dsh-client-hmr'|name: "@deepseek-ai\/dsh-client-hmr"|name: @deepseek-ai\/dsh-client-hmr/u)
     assert.match(document, /pollIntervalMs: 1250/u)
-    assert.doesNotMatch(document, /@linxin666\/dsh-desktop-client-hmr/u)
+    assert.doesNotMatch(document, /@ningbainb\/dsh-desktop-client-hmr/u)
     assert.equal(value.actual().options.name, desktop)
     assert.equal(value.actual().options.config.pollIntervalMs, 1250)
     assert.equal(value.ctx.get('configurationFixtureOwner').pollIntervalMs, 1250)

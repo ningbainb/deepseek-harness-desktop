@@ -22,6 +22,8 @@ Windows CUA 的纯文本观察会在可核验时补上 `snapshot_id`。Agent 可
 
 Agent 可以直接读取原生快照。收到单条纯文字的控件请求后，Host 按本轮用户原话匹配界面上的名称、分组和数字。找到唯一目标时返回原生定位信息；没有匹配或存在并列候选时，会停止对应操作，等待缩小范围。聚焦观察之后，Host 会核对驱动的目标输入是否使用已显示的定位信息。执行一次、切换页面、收到新指令或经过五分钟后，都需要刷新。Windows 的编号操作还要核对进程、窗口和快照。具体操作和审批沿用原驱动。
 
+填写表单时同时写出控件名和值，例如 `在“显示名称”输入框中输入“Ada”` 或 `在“主题”下拉框中选择“蓝色”`。要核对操作结果，可以追加 `然后确认出现“已保存”`。下一次原生读取会核对可见文字。找不到目标时页面保持原样。Windows 使用选中控件实际提供的操作。
+
 需要手动搜索时，可以在提问中写出 `ningbaiuse`。Agent 可调用 `ningbaiuse({surface:"browser",query:"保存"})`，再调用返回的原生观察工具。`offset` 和 `limit` 对新观察中的匹配项分页，并保留原生编号和分组。普通查询读到长页面或自动查找未能定位时，也可以使用手动工具。询问短页面时直接读取原生结果即可。
 
 按界面上的名称搜索。例如，`Team 12` 能找到该组的控件，即使别组的按钮碰巧编号为 `[12]`。要直接找这个编号，可以输入 `[12]`。搜索没有命中时，试试更短的界面名称，或重新读取快照。
@@ -77,6 +79,6 @@ DeepSeek Harness Desktop 2.0 会在隔离的 desktop profile 中自动挂载这�
 ## 开发
 
 ```bash
-pnpm --filter @linxin666/dsh-desktop-compat test
-pnpm --filter @linxin666/dsh-desktop-compat build
+pnpm --filter @ningbainb/dsh-desktop-compat test
+pnpm --filter @ningbainb/dsh-desktop-compat build
 ```

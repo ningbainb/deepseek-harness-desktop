@@ -11,10 +11,10 @@
   "mounts": {
     "topLevel": [
       "@deepseek-ai/dsh-base",
-      "@linxin666/dsh-desktop-compat",
+      "@ningbainb/dsh-desktop-compat",
       "@deepseek-ai/dsh-web-app",
-      "@linxin666/dsh-desktop-client-hmr",
-      "@linxin666/dsh-value-mode",
+      "@ningbainb/dsh-desktop-client-hmr",
+      "@ningbainb/dsh-value-mode",
       "dsh-better-sidebar",
       "@linxin666/dsh-web-all",
       "@linxin666/dsh-client-ui-skill-explorer",
@@ -27,18 +27,18 @@
       "@local/dsh-prompt-pilot",
       "dsh-dafeiyu-pet",
       "dsh-builtin-browser",
-      "@linxin666/dsh-release-plugin-adapter",
+      "@ningbainb/dsh-release-plugin-adapter",
       "dsh-context",
       "dsh-context-memory",
       "dsh-prompt-customizer"
     ],
     "dependencyOnly": [
-      "@linxin666/dsh-client-ui-mode-switcher",
       "@linxin666/dsh-particle-theme",
-      "@linxin666/dsh-web-ui-all",
+      "@ningbainb/dsh-client-ui-mode-switcher",
+      "@ningbainb/dsh-web-ui-all",
       "@ningbainb/ningbainbdsh"
     ],
-    "repairBundle": "@linxin666/dsh-desktop-repair",
+    "repairBundle": "@ningbainb/dsh-desktop-repair",
     "aggregateEntries": [
       {
         "id": "web-ui-compat",
@@ -120,7 +120,7 @@
   },
   "plugins": [
     {
-      "name": "@linxin666/dsh-release-plugin-adapter",
+      "name": "@ningbainb/dsh-release-plugin-adapter",
       "selection": {
         "version": "0.1.0",
         "source": "workspace",
@@ -129,7 +129,8 @@
       "publicSnapshot": {
         "status": "not-found",
         "checkedAt": "2026-10-26T14:34:56.1246129Z",
-        "url": "https://registry.npmjs.org/@linxin666%2Fdsh-release-plugin-adapter"
+        "url": "https://registry.npmjs.org/@linxin666%2Fdsh-release-plugin-adapter",
+        "package": "@linxin666/dsh-release-plugin-adapter"
       },
       "reason": "Keep release-specific SDK adaptation in a private workspace package, separate from immutable plugin tarballs and the official Runtime.",
       "desktopContracts": [
@@ -332,7 +333,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-client-ui-aionui-panel",
+      "name": "@ningbainb/dsh-client-ui-aionui-panel",
       "selection": {
         "version": "0.1.15",
         "source": "workspace",
@@ -342,7 +343,8 @@
         "status": "available",
         "latest": "0.3.6",
         "checkedAt": "2026-09-12T06:50:35.699Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-aionui-panel"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-aionui-panel",
+        "package": "@linxin666/dsh-client-ui-aionui-panel"
       },
       "reason": "公开最新版仍 require 当前运行时不存在的 @deepseek-ai/dsh-client-runtime/client；保留已迁至官方拆分 SDK、保有桌面文件打开能力的 workspace 版。",
       "desktopContracts": [
@@ -392,7 +394,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-client-ui-git-graph",
+      "name": "@ningbainb/dsh-client-ui-git-graph",
       "selection": {
         "version": "0.1.18",
         "source": "workspace",
@@ -402,7 +404,8 @@
         "status": "available",
         "latest": "0.3.20",
         "checkedAt": "2026-09-12T06:50:35.537Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-git-graph"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-git-graph",
+        "package": "@linxin666/dsh-client-ui-git-graph"
       },
       "reason": "保留 workspace 版本。公开 0.3.20 的 lib/index.js 未导出 Desktop 打包校验与任务执行所依赖的 WorktreeHostService 和 WorktreeWorkspaceRegistry，不能直接替换。",
       "desktopContracts": [
@@ -421,7 +424,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-client-ui-mode-switcher",
+      "name": "@ningbainb/dsh-client-ui-mode-switcher",
       "selection": {
         "version": "0.1.0",
         "source": "workspace",
@@ -431,7 +434,8 @@
         "status": "not-found",
         "latest": null,
         "checkedAt": "2026-09-12T06:50:35.682Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-mode-switcher"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-mode-switcher",
+        "package": "@linxin666/dsh-client-ui-mode-switcher"
       },
       "reason": "Keep the Desktop-owned workspace implementation; no public replacement was available in the registry snapshot.",
       "desktopContracts": [
@@ -477,7 +481,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-client-ui-model-preferences",
+      "name": "@ningbainb/dsh-client-ui-model-preferences",
       "selection": {
         "version": "0.1.0",
         "source": "workspace",
@@ -487,7 +491,8 @@
         "status": "not-found",
         "latest": null,
         "checkedAt": "2026-09-12T06:50:35.648Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-model-preferences"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-model-preferences",
+        "package": "@linxin666/dsh-client-ui-model-preferences"
       },
       "reason": "Keep the Desktop-owned workspace implementation; no public replacement was available in the registry snapshot.",
       "desktopContracts": [
@@ -590,7 +595,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-client-ui-task-board",
+      "name": "@ningbainb/dsh-client-ui-task-board",
       "selection": {
         "version": "0.1.18",
         "source": "workspace",
@@ -600,7 +605,8 @@
         "status": "available",
         "latest": "0.3.20",
         "checkedAt": "2026-09-12T06:50:35.938Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-task-board"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-task-board",
+        "package": "@linxin666/dsh-client-ui-task-board"
       },
       "reason": "新版使用 DSH_HOME/task-board/ledger-v2.json 与 /api/task-board；当前 Desktop 使用 profile/state/task-board/tasks-v3.json 与 /api/dsh-task-board/v3，并有独立 Worktree/Run/Evidence 接线。需要数据迁移和执行流程整合，不能覆盖。",
       "desktopContracts": [
@@ -621,7 +627,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-client-ui-web-ui-settings",
+      "name": "@ningbainb/dsh-client-ui-web-ui-settings",
       "selection": {
         "version": "0.2.3-desktop.1",
         "source": "workspace",
@@ -631,7 +637,8 @@
         "status": "available",
         "latest": "0.3.20",
         "checkedAt": "2026-09-12T06:50:36.329Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-web-ui-settings"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-client-ui-web-ui-settings",
+        "package": "@linxin666/dsh-client-ui-web-ui-settings"
       },
       "reason": "新版通用设置 bridge 可以工作，但 apply 中未包含当前 Desktop Dock 专页/入口、项目对话框、授权/中转页与粒子补挂；替换会丢桌面设置功能。",
       "desktopContracts": [
@@ -652,7 +659,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-desktop-client",
+      "name": "@ningbainb/dsh-desktop-client",
       "selection": {
         "version": "1.2.0",
         "source": "workspace",
@@ -662,7 +669,8 @@
         "status": "not-found",
         "latest": null,
         "checkedAt": "2026-09-12T06:50:36.102Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-client"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-client",
+        "package": "@linxin666/dsh-desktop-client"
       },
       "reason": "Keep the Desktop-owned workspace implementation; no public replacement was available in the registry snapshot.",
       "desktopContracts": [
@@ -681,7 +689,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-desktop-compat",
+      "name": "@ningbainb/dsh-desktop-compat",
       "selection": {
         "version": "2.0.0",
         "source": "workspace",
@@ -691,7 +699,8 @@
         "status": "not-found",
         "latest": null,
         "checkedAt": "2026-09-12T06:50:36.138Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-compat"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-compat",
+        "package": "@linxin666/dsh-desktop-compat"
       },
       "reason": "Keep the Desktop-owned workspace implementation; no public replacement was available in the registry snapshot.",
       "desktopContracts": [
@@ -709,7 +718,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-desktop-client-hmr",
+      "name": "@ningbainb/dsh-desktop-client-hmr",
       "selection": {
         "version": "0.1.0",
         "source": "workspace",
@@ -719,7 +728,8 @@
         "status": "not-found",
         "latest": null,
         "checkedAt": "2026-10-17T17:43:15.309Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-client-hmr"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-client-hmr",
+        "package": "@linxin666/dsh-desktop-client-hmr"
       },
       "reason": "Use a Desktop-owned adapter over the official module registry and client controller to avoid synchronous whole-graph file scans on slow disks while preserving authenticated graph and rebuild delivery.",
       "desktopContracts": [
@@ -743,7 +753,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-desktop-pipe-webserver",
+      "name": "@ningbainb/dsh-desktop-pipe-webserver",
       "selection": {
         "version": "0.1.0",
         "source": "workspace",
@@ -753,7 +763,8 @@
         "status": "not-found",
         "latest": null,
         "checkedAt": "2026-09-13T00:00:00Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-pipe-webserver"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-pipe-webserver",
+        "package": "@linxin666/dsh-desktop-pipe-webserver"
       },
       "reason": "Desktop-owned temporary compatibility boundary for reviewed WebRoute and upgrade subsets over the authenticated private pipe; it creates no TCP listener and has a documented exit condition.",
       "desktopContracts": [
@@ -800,7 +811,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-desktop-repair",
+      "name": "@ningbainb/dsh-desktop-repair",
       "selection": {
         "version": "0.1.0",
         "source": "workspace",
@@ -810,7 +821,8 @@
         "status": "not-found",
         "latest": null,
         "checkedAt": "2026-09-12T06:50:36.27Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-repair"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-desktop-repair",
+        "package": "@linxin666/dsh-desktop-repair"
       },
       "reason": "Keep the Desktop-owned workspace implementation; no public replacement was available in the registry snapshot.",
       "desktopContracts": [
@@ -858,7 +870,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-live-stats",
+      "name": "@ningbainb/dsh-live-stats",
       "selection": {
         "version": "0.1.15",
         "source": "workspace",
@@ -868,7 +880,8 @@
         "status": "available",
         "latest": "0.1.20",
         "checkedAt": "2026-09-12T06:50:36.611Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-live-stats"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-live-stats",
+        "package": "@linxin666/dsh-live-stats"
       },
       "reason": "公开最新版仍依赖已移除的 client-runtime、installSettingsSection/settingsNamespace；保留已适配当前官方 SDK 的 Desktop workspace 版。",
       "desktopContracts": [
@@ -946,7 +959,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-remote-web-ui",
+      "name": "@ningbainb/dsh-remote-web-ui",
       "selection": {
         "version": "0.1.15",
         "source": "workspace",
@@ -956,7 +969,8 @@
         "status": "available",
         "latest": "0.3.20",
         "checkedAt": "2026-09-12T06:50:36.612Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-remote-web-ui"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-remote-web-ui",
+        "package": "@linxin666/dsh-remote-web-ui"
       },
       "reason": "新版更新入口直接调用自身更新服务，缺 Desktop.checkForUpdates 接管；其全量 /api gate 允许配对远端，未保留当前 mobile-only /m/api 隔离方案。",
       "desktopContracts": [
@@ -1030,7 +1044,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-ssh",
+      "name": "@ningbainb/dsh-ssh",
       "selection": {
         "version": "0.1.18",
         "source": "workspace",
@@ -1040,7 +1054,8 @@
         "status": "available",
         "latest": "0.3.20",
         "checkedAt": "2026-09-12T06:50:36.888Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-ssh"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-ssh",
+        "package": "@linxin666/dsh-ssh"
       },
       "reason": "保留已包含 SFTP 主机切换竞态修复的 Desktop workspace 版，以及现有 PTY/SFTP/隧道与回环同源保护；公开最新版尚未包含清旧目录与旧请求失效处理。",
       "desktopContracts": [
@@ -1061,7 +1076,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-tool-describe-image",
+      "name": "@ningbainb/dsh-tool-describe-image",
       "selection": {
         "version": "0.1.15",
         "source": "workspace",
@@ -1071,7 +1086,8 @@
         "status": "available",
         "latest": "0.3.20",
         "checkedAt": "2026-09-12T06:50:37.002Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-tool-describe-image"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-tool-describe-image",
+        "package": "@linxin666/dsh-tool-describe-image"
       },
       "reason": "保留 Desktop workspace 的附件保存与引用读取，迁入禁用及原生视觉透传，并修复当前官方 SDK 的草稿附件、提交结果和取消接口；按待生效模型选择查询真实输入能力。",
       "desktopContracts": [
@@ -1126,7 +1142,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-value-mode",
+      "name": "@ningbainb/dsh-value-mode",
       "selection": {
         "version": "0.1.0",
         "source": "workspace",
@@ -1136,7 +1152,8 @@
         "status": "not-found",
         "latest": null,
         "checkedAt": "2026-09-12T06:50:37.003Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-value-mode"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-value-mode",
+        "package": "@linxin666/dsh-value-mode"
       },
       "reason": "Keep the Desktop-owned workspace implementation; no public replacement was available in the registry snapshot.",
       "desktopContracts": [
@@ -1154,7 +1171,7 @@
       }
     },
     {
-      "name": "@linxin666/dsh-web-ui-all",
+      "name": "@ningbainb/dsh-web-ui-all",
       "selection": {
         "version": "0.1.15",
         "source": "workspace",
@@ -1164,7 +1181,8 @@
         "status": "available",
         "latest": "0.3.6",
         "checkedAt": "2026-09-12T06:50:37.165Z",
-        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-web-ui-all"
+        "url": "https://registry.npmjs.org/%40linxin666%2Fdsh-web-ui-all",
+        "package": "@linxin666/dsh-web-ui-all"
       },
       "reason": "Use the Desktop workspace aggregate to retain every existing mount and integrate updated external plugin versions.",
       "desktopContracts": [
@@ -1184,7 +1202,11 @@
     },
     {
       "name": "@ningbainb/ningbainbdsh",
-      "selection": { "version": "0.1.0", "source": "workspace", "path": "packages/dsh-ningbainbdsh" },
+      "selection": {
+        "version": "0.1.0",
+        "source": "workspace",
+        "path": "packages/dsh-ningbainbdsh"
+      },
       "publicSnapshot": {
         "status": "not-found",
         "latest": null,
@@ -1192,10 +1214,19 @@
         "url": "https://registry.npmjs.org/%40ningbainb%2Fningbainbdsh"
       },
       "reason": "Compose the workspace suite into the desktop profile with the existing loader IDs and user preferences.",
-      "desktopContracts": ["Single mount per feature", "Skin-independent membership", "Read-only on-demand module directory"],
+      "desktopContracts": [
+        "Single mount per feature",
+        "Skin-independent membership",
+        "Read-only on-demand module directory"
+      ],
       "validation": {
-        "automatedChecks": ["scripts/ningbainbdsh.test.mjs", "apps/dsh-desktop/test/workbench-suite.test.mjs"],
-        "desktopAcceptance": ["Open the suite in Extension Dock and inspect a member in the installed application."],
+        "automatedChecks": [
+          "scripts/ningbainbdsh.test.mjs",
+          "apps/dsh-desktop/test/workbench-suite.test.mjs"
+        ],
+        "desktopAcceptance": [
+          "Open the suite in Extension Dock and inspect a member in the installed application."
+        ],
         "results": []
       }
     },

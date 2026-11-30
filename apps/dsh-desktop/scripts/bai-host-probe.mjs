@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { readFile, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
-import { RELAY_BASE_URL, RELAY_CREDENTIAL_REF } from '@linxin666/dsh-client-ui-web-ui-settings'
+import { RELAY_BASE_URL, RELAY_CREDENTIAL_REF } from '@ningbainb/dsh-client-ui-web-ui-settings'
 
-const sdkRequire = createRequire(import.meta.resolve('@linxin666/dsh-client-ui-web-ui-settings'))
+const sdkRequire = createRequire(import.meta.resolve('@ningbainb/dsh-client-ui-web-ui-settings'))
 const { credentialRef } = await import(pathToFileURL(sdkRequire.resolve('@deepseek-ai/dsh-credentials')).href)
 const proxyRequire = createRequire(import.meta.resolve('@deepseek-ai/dsh-http-proxy'))
 const { MockAgent, getGlobalDispatcher, setGlobalDispatcher } = proxyRequire('undici')

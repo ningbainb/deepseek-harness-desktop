@@ -13,7 +13,7 @@ import { currentSessionId } from './current-session.ts'
 export const NATIVE_BROWSER = 'dsh-browser'
 const ADDRESS_PREFIX = 'dsh-resource://desktop-browser/'
 export const nativeBrowserDefinition: SidebarRightTabDefinition = {
-  id: '@linxin666/dsh-client-ui-aionui-panel/browser', kind: NATIVE_BROWSER,
+  id: '@ningbainb/dsh-client-ui-aionui-panel/browser', kind: NATIVE_BROWSER,
   title: () => t('native.browser'),
   patterns: [`${ADDRESS_PREFIX}*`],
   canOpen: address => /^dsh-resource:\/\/desktop-browser\/[\w-]{1,100}$/u.test(address),

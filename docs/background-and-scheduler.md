@@ -14,7 +14,7 @@ Renderers receive only the read-only `background` summary nested in the existing
 
 ## Durable Host scheduling
 
-With background automation enabled, Desktop starts the DSH runtime with `DSH_DESKTOP_BACKGROUND_AUTOMATION=1`. `@linxin666/dsh-desktop-compat` provides a host runner that uses the Runtime Provider's registered workspace and session lifecycle; it does not fabricate shell execution.
+With background automation enabled, Desktop starts the DSH runtime with `DSH_DESKTOP_BACKGROUND_AUTOMATION=1`. `@ningbainb/dsh-desktop-compat` provides a host runner that uses the Runtime Provider's registered workspace and session lifecycle; it does not fabricate shell execution.
 
 Task Board persists the schedule, timezone, misfire policy, lease, provider evidence, next slot, and execution key. Host admission writes the running record before invoking an agent. A conflicting browser admission reloads the ledger and never starts an agent. Host admission likewise leaves a browser-owned running record untouched, so a browser settlement cannot be overwritten.
 

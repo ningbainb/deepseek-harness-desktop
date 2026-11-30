@@ -28,12 +28,20 @@ async function attempt({ surface, task, goal, schema, tools, hostInput, observe,
   // The provider sees this fixture's controls only. Machine identifiers, local URLs and snapshot headers stay on this device.
   const observation = visible.text.split(/\r?\n/).filter(line => !/window_id=|pid=|snapshot_id=|Page URL:|127\.0\.0\.1|file:\/\/|[a-z]:\\/i.test(line)).join('\n').replace(/\bid=\d+\s*/g, '')
   const chosen = await cloud.decide(goal, observation, [...tools.cloud, stopTool])
+  const beforeState = stateOf(before)
   let dispatched = false
   let reason
   if (chosen.action !== 'no_action') {
-    const attempt = await perform(host, chosen, before)
-    dispatched = attempt.dispatched
-    reason = attempt.reason
+    try {
+      const action = await perform(host, chosen, before)
+      dispatched = action.dispatched
+      reason = action.reason
+    } catch (error) {
+      // A rejected native target is an observed outcome. Keep the remaining
+      // fixed cases comparable; let missing fixtures or Host errors fail loud.
+      if (!(error instanceof assert.AssertionError) || !/^Native (browser|Windows) tool failed:/u.test(error.message)) throw error
+      reason = 'Native driver rejected the action'
+    }
   }
   const after = await observe()
   const actual = stateOf(after)
@@ -46,7 +54,7 @@ async function attempt({ surface, task, goal, schema, tools, hostInput, observe,
     }
     checkbox = { before: toggle(before), after: toggle(after) }
   }
-  report.tests.push({ surface, task, goal, observation, chosen, dispatched, reason, expected, actual, pass, checkbox })
+  report.tests.push({ surface, task, goal, observation, chosen, dispatched, reason, beforeState, expected, actual, pass, checkbox })
   await writeFile(join(directory, 'actions-' + mode + '.json'), JSON.stringify(report, null, 2) + '\n')
   console.log(JSON.stringify({ surface, task, model: chosen.model, tool: chosen.action, dispatched, pass }))
 }

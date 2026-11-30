@@ -34,7 +34,7 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @linxin666/dsh-desktop exec playwright install chromium
+      - run: pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
       - name: Inspect the exact failed production Setup
         shell: pwsh
         env:
@@ -100,4 +100,4 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: node apps/dsh-desktop/scripts/prepare-native-fixture-storage.mjs
-      - run: pnpm --filter @linxin666/dsh-desktop test:runtime-provider:e2e
+      - run: pnpm --filter @ningbainb/dsh-desktop test:runtime-provider:e2e

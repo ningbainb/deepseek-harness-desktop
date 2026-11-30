@@ -13,7 +13,7 @@ Original plugin settings navigation and independent Dafeiyu companion visibility
 
 The integrating Desktop owns dependency installation and profile composition. Mount this package's `cordis.patch.yml` alongside the original three vendor patches. Preserve the identities `@local/dsh-prompt-pilot@1.2.3`, `dsh-dafeiyu-pet@0.2.0` and `dsh-builtin-browser@0.4.14`. Keep all existing pet, AionUI and official browser rows.
 
-The original plugin-options directory must map the three package owners to sections `prompt-pilot`, `dsh-builtin-browser` and `release-plugin-adapter`. Navigation prefers the Dock document's existing events, then the `selectDockSetting` preload or the public `@linxin666/dsh-desktop-client` contract `openDesktopSurface('extensions', { setting: 'plugin-options', plugin: owner })` for native settings pages.
+The original plugin-options directory must map the three package owners to sections `prompt-pilot`, `dsh-builtin-browser` and `release-plugin-adapter`. Navigation prefers the Dock document's existing events, then the `selectDockSetting` preload or the public `@ningbainb/dsh-desktop-client` contract `openDesktopSurface('extensions', { setting: 'plugin-options', plugin: owner })` for native settings pages.
 
 ## Config
 

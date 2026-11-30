@@ -54,7 +54,7 @@ async function installClientProbe() {
   await writeFile(join(target, 'package.json'), JSON.stringify({
     name: fixtureName, version: '0.0.0-test', type: 'module', main: 'index.mjs',
     exports: { '.': './index.mjs', './client': './client.js', './package.json': './package.json' },
-    dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web', inject: ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-workspace', '@linxin666/dsh-tool-describe-image'] } },
+    dsh: { bundle: { patch: './cordis.patch.yml' }, client: { platform: 'web', inject: ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-client-ui-conversation', '@deepseek-ai/dsh-client-ui-workspace', '@ningbainb/dsh-tool-describe-image'] } },
   }))
   await writeFile(join(target, 'index.mjs'), 'export function apply() {}\n')
   await writeFile(join(target, 'cordis.patch.yml'), `- insert:\n    - id: image-adaptation-fixture\n      name: '${fixtureName}'\n`)

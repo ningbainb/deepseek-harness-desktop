@@ -32,7 +32,7 @@ const suggestions = { A: 'RELEASE_SUGGESTION_A', B: 'RELEASE_SUGGESTION_B' }
 const owners = {
   prompt: ['@local/dsh-prompt-pilot', 'prompt-pilot'],
   browser: ['dsh-builtin-browser', 'dsh-builtin-browser'],
-  pet: ['@linxin666/dsh-release-plugin-adapter', 'release-plugin-adapter'],
+  pet: ['@ningbainb/dsh-release-plugin-adapter', 'release-plugin-adapter'],
 }
 const args = process.argv.slice(2)
 if (args.some(argument => !argument.startsWith('--output='))) throw new Error('Usage: node scripts/verify-release-plugins.mjs [--output=absolute-directory]')

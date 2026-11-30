@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-`@linxin666/dsh-desktop-client` is the public, browser-safe SDK for optional DeepSeek Harness Desktop integrations. It uses only the versioned Desktop Contract and returns an `unavailable` result when loaded in ordinary DSH web.
+`@ningbainb/dsh-desktop-client` is the public, browser-safe SDK for optional DeepSeek Harness Desktop integrations. It uses only the versioned Desktop Contract and returns an `unavailable` result when loaded in ordinary DSH web.
 
 ## What it does
 
@@ -36,7 +36,7 @@ import {
   subscribeLocalLanGatewayStatus,
   subscribeDeepLinks,
   taskDeepLink,
-} from '@linxin666/dsh-desktop-client'
+} from '@ningbainb/dsh-desktop-client'
 
 const dock = await getDockEntryState()
 if (dock.available) {

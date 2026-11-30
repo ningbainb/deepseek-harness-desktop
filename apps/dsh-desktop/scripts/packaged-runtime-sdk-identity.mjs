@@ -99,7 +99,7 @@ export async function verifyPackagedRuntimeSdkIdentity(resources, { expectedMani
   }
   const launcherPath = join(unpackedRoot, 'src', 'runtime-launcher.mjs')
   const manifest = createRequire(launcherPath)('../package.json')
-  if (manifest.name !== '@linxin666/dsh-desktop' || typeof manifest.version !== 'string'
+  if (manifest.name !== '@ningbainb/dsh-desktop' || typeof manifest.version !== 'string'
     || (expectedManifest !== undefined && (manifest.name !== expectedManifest.name || manifest.version !== expectedManifest.version))) {
     throw new Error('unpacked Runtime Desktop manifest identity mismatch')
   }

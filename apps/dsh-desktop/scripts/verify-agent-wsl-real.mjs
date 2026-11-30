@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join, resolve, sep, win32 } from 'node:path'
 
-import { controlToolApprovalDecision, installAgentWslTool } from '@linxin666/dsh-desktop-compat'
+import { controlToolApprovalDecision, installAgentWslTool } from '@ningbainb/dsh-desktop-compat'
 import { AgentShellPermissionStore } from '../src/agent-shell-permission.mjs'
 
 if (process.platform !== 'win32') throw new Error('real Agent WSL acceptance runs only on Windows')

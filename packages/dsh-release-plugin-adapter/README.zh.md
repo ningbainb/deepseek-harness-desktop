@@ -13,7 +13,7 @@
 
 依赖安装与 profile 组合由集成 Desktop 负责。本包 `cordis.patch.yml` 与三份原 vendor patch 一起挂载。保留 `@local/dsh-prompt-pilot@1.2.3`、`dsh-dafeiyu-pet@0.2.0`、`dsh-builtin-browser@0.4.14` 的原身份；已有 pet、AionUI 和官方浏览器行全部保留。
 
-既有插件选项目录须将三个包 owner 对应到 `prompt-pilot`、`dsh-builtin-browser`、`release-plugin-adapter` section。导航优先使用 Dock 文档既有事件，其次使用 `selectDockSetting` preload；原生设置页使用公共 `@linxin666/dsh-desktop-client` 契约 `openDesktopSurface('extensions', { setting: 'plugin-options', plugin: owner })`。
+既有插件选项目录须将三个包 owner 对应到 `prompt-pilot`、`dsh-builtin-browser`、`release-plugin-adapter` section。导航优先使用 Dock 文档既有事件，其次使用 `selectDockSetting` preload；原生设置页使用公共 `@ningbainb/dsh-desktop-client` 契约 `openDesktopSurface('extensions', { setting: 'plugin-options', plugin: owner })`。
 
 ## 配置
 

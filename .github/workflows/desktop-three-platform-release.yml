@@ -55,7 +55,7 @@ jobs:
         with:
           path: ~/AppData/Local/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm --filter @linxin666/dsh-desktop exec playwright install chromium
+      - run: pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
       - name: Prepare confined native Windows fixture storage
         shell: pwsh
         run: node apps/dsh-desktop/scripts/prepare-native-fixture-storage.mjs
@@ -72,12 +72,12 @@ jobs:
             throw 'DSH_TELEMETRY_ENDPOINT must be a credential-free HTTPS URL ending exactly in /v1/events.'
           }
           @{ endpoint = $endpoint.AbsoluteUri; officialBuild = $true } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM apps/dsh-desktop/build/telemetry-config.json
-      - run: pnpm --filter @linxin666/dsh-desktop pack:win
-      - run: pnpm --filter @linxin666/dsh-desktop pack:verify
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:win
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:verify
       - run: node apps/dsh-desktop/scripts/verify-office-runtime.mjs --resources apps/dsh-desktop/dist/win-unpacked/resources --output apps/dsh-desktop/dist/office-runtime-verification
-      - run: pnpm --filter @linxin666/dsh-desktop pack:smoke
-      - run: pnpm --filter @linxin666/dsh-desktop release:signatures:verify
-      - run: pnpm --filter @linxin666/dsh-desktop release:manifest:verify
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:smoke
+      - run: pnpm --filter @ningbainb/dsh-desktop release:signatures:verify
+      - run: pnpm --filter @ningbainb/dsh-desktop release:manifest:verify
       - name: Upload built Windows candidate for parallel verification
         uses: actions/upload-artifact@v4
         with:
@@ -132,7 +132,7 @@ jobs:
         with:
           path: ~/AppData/Local/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm --filter @linxin666/dsh-desktop exec playwright install chromium
+      - run: pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
       - name: Prepare confined native Windows fixture storage
         shell: pwsh
         run: node apps/dsh-desktop/scripts/prepare-native-fixture-storage.mjs
@@ -195,7 +195,7 @@ jobs:
         with:
           path: ~/AppData/Local/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm --filter @linxin666/dsh-desktop exec playwright install chromium
+      - run: pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
       - name: Prepare confined native Windows fixture storage
         shell: pwsh
         run: node apps/dsh-desktop/scripts/prepare-native-fixture-storage.mjs
@@ -212,10 +212,10 @@ jobs:
           $env:DSH_DESKTOP_E2E_EXECUTABLE = (Resolve-Path 'apps/dsh-desktop/dist/win-unpacked/DeepSeek Harness Desktop.exe').Path
           if ('${{ matrix.shard }}' -eq '1') {
             # The full suite checks the native layout variant of this fixture.
-            pnpm --filter @linxin666/dsh-desktop test:directory-picker:e2e
+            pnpm --filter @ningbainb/dsh-desktop test:directory-picker:e2e
           }
           $env:DSH_DESKTOP_E2E_RECEIPT = Join-Path $env:GITHUB_WORKSPACE '.tmp/release-qa/packaged-full-shard-${{ matrix.shard }}.json'
-          pnpm --filter @linxin666/dsh-desktop test:regression:e2e:full --shard=${{ matrix.shard }}/4 --retry-flaky=1 --collect-failures
+          pnpm --filter @ningbainb/dsh-desktop test:regression:e2e:full --shard=${{ matrix.shard }}/4 --retry-flaky=1 --collect-failures
       - name: Preserve Windows acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -287,7 +287,7 @@ jobs:
         with:
           path: ~/Library/Caches/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm --filter @linxin666/dsh-desktop exec playwright install chromium
+      - run: pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
       - run: pnpm verify
       - name: Configure anonymous product metrics
         env:
@@ -299,11 +299,11 @@ jobs:
           if (endpoint.protocol !== 'https:' || endpoint.pathname !== '/v1/events' || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) throw new Error('Invalid telemetry endpoint')
           await writeFile('apps/dsh-desktop/build/telemetry-config.json', JSON.stringify({ endpoint: endpoint.href, officialBuild: true }, null, 2) + '\n')
           NODE
-      - run: pnpm --filter @linxin666/dsh-desktop pack:mac
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:mac
       - run: node apps/dsh-desktop/scripts/verify-distribution-artifacts.mjs darwin
-      - run: pnpm --filter @linxin666/dsh-desktop pack:verify:mac
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:verify:mac
       - run: node apps/dsh-desktop/scripts/verify-office-runtime.mjs --resources "apps/dsh-desktop/dist/mac-arm64/DeepSeek Harness Desktop.app/Contents/Resources" --output apps/dsh-desktop/dist/office-runtime-verification
-      - run: pnpm --filter @linxin666/dsh-desktop pack:smoke:mac
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:smoke:mac
       - name: Verify unsigned Preview and checksums
         working-directory: apps/dsh-desktop/dist
         run: |
@@ -346,7 +346,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('pnpm-lock.yaml') }}
-      - run: pnpm --filter @linxin666/dsh-desktop exec playwright install chromium
+      - run: pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
       - run: pnpm verify
       - name: Configure anonymous product metrics
         env:
@@ -358,16 +358,16 @@ jobs:
           if (endpoint.protocol !== 'https:' || endpoint.pathname !== '/v1/events' || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) throw new Error('Invalid telemetry endpoint')
           await writeFile('apps/dsh-desktop/build/telemetry-config.json', JSON.stringify({ endpoint: endpoint.href, officialBuild: true }, null, 2) + '\n')
           NODE
-      - run: pnpm --filter @linxin666/dsh-desktop pack:linux
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:linux
       - run: node apps/dsh-desktop/scripts/verify-distribution-artifacts.mjs linux
-      - run: pnpm --filter @linxin666/dsh-desktop pack:verify:linux
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:verify:linux
       - run: node apps/dsh-desktop/scripts/verify-office-runtime.mjs --resources apps/dsh-desktop/dist/linux-unpacked/resources --output apps/dsh-desktop/dist/office-runtime-verification
-      - run: pnpm --filter @linxin666/dsh-desktop pack:sandbox:linux
+      - run: pnpm --filter @ningbainb/dsh-desktop pack:sandbox:linux
       - name: Run packaged Linux smoke
         run: |
           sudo chown root:root apps/dsh-desktop/dist/linux-unpacked/chrome-sandbox
           sudo chmod 4755 apps/dsh-desktop/dist/linux-unpacked/chrome-sandbox
-          xvfb-run -a pnpm --filter @linxin666/dsh-desktop pack:smoke:linux
+          xvfb-run -a pnpm --filter @ningbainb/dsh-desktop pack:smoke:linux
       - name: Verify archives and checksums
         working-directory: apps/dsh-desktop/dist
         run: |

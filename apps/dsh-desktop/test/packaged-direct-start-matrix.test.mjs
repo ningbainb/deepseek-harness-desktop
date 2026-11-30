@@ -132,18 +132,18 @@ test('4.1.0 verification preserves all enabled Desktop and community-facing bund
     name => name !== '@linxin666/dsh-web-ui-all',
   )
   manifest.dsh.profile.bundles.push('@linxin666/dsh-web-all')
-  manifest.dependencies['@linxin666/dsh-web-ui-all'] = 'link:legacy-carrier'
+  manifest.dependencies['@ningbainb/dsh-web-ui-all'] = 'link:legacy-carrier'
   await writeFile(manifestPath, JSON.stringify(manifest))
   assert.equal((await verifyPackagedDirectStart(layout, {
     runtimeLog: '[startup] direct-state=ready-full\n',
   })).version, '4.1.0')
 
-  delete manifest.dependencies['@linxin666/dsh-web-ui-all']
+  delete manifest.dependencies['@ningbainb/dsh-web-ui-all']
   await writeFile(manifestPath, JSON.stringify(manifest))
   await assert.rejects(verifyPackagedDirectStart(layout, {
     runtimeLog: '[startup] direct-state=ready-full\n',
   }), /dropped an enabled legacy bundle/u)
-  manifest.dependencies['@linxin666/dsh-web-ui-all'] = 'link:legacy-carrier'
+  manifest.dependencies['@ningbainb/dsh-web-ui-all'] = 'link:legacy-carrier'
   manifest.dsh.profile.bundles = manifest.dsh.profile.bundles.filter(
     name => name !== '@linxin666/dsh-client-ui-skill-explorer',
   )

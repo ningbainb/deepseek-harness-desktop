@@ -3,7 +3,7 @@ import test from 'node:test'
 import { createDesktopConfigurationGuard } from '../src/runtime-config-identity.mjs'
 
 const official = '@deepseek-ai/dsh-client-hmr'
-const desktop = '@linxin666/dsh-desktop-client-hmr'
+const desktop = '@ningbainb/dsh-desktop-client-hmr'
 const patches = name => [{ insert: [{ id: 'client-hmr', name, config: { pollIntervalMs: 1250 } }] }]
 const entry = (name = desktop, id = 'client-hmr') => ({ options: { id, name } })
 

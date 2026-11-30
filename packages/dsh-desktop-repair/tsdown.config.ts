@@ -1,6 +1,6 @@
 import { clientBundle } from '../../shared/tsdown.client.ts'
 
-export default clientBundle('@linxin666/dsh-desktop-repair', ['src/index.ts'], {
+export default clientBundle('@ningbainb/dsh-desktop-repair', ['src/index.ts'], {
   libExternal: [
     '@deepseek-ai/dsh-agent',
     '@deepseek-ai/dsh-agent-default-model',

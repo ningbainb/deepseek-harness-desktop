@@ -1,4 +1,5 @@
 import { isAlias, isMap, isScalar, isSeq, parseDocument, visit as visitYaml } from 'yaml'
+import { canonicalDesktopPackage, desktopPackageAliases } from './desktop-package-identity.mjs'
 
 export const NBFAST_PACKAGE = '@ningbainb/nbfast'
 export const LEGACY_NBFAST_PACKAGES = Object.freeze(['@ningbainb/dsh-fast-ops', '@linxin666/dsh-fast-ops'])
@@ -10,15 +11,16 @@ function nbfastName(name) {
 function renameLoaderName(doc, row) {
   const field = row.get('name', true)
   const value = isAlias(field) ? field.resolve(doc) : field
-  if (!isScalar(value) || !nbfastName(value.value)) return false
+  if (!isScalar(value)) return false
+  const target = nbfastName(value.value) ? NBFAST_PACKAGE : canonicalDesktopPackage(value.value)
+  if (target === value.value && !(isAlias(field) && nbfastName(value.value))) return false
   if (isAlias(field)) {
-    const replacement = doc.createNode(NBFAST_PACKAGE)
+    const replacement = doc.createNode(target)
     replacement.comment = field.comment
     replacement.commentBefore = field.commentBefore
     row.set('name', replacement)
     return true
   }
-  if (value.value === NBFAST_PACKAGE) return false
   // If another field shares this scalar, move its original value and anchor
   // to the first alias. Later aliases then continue to resolve to that value.
   if (value.anchor) {
@@ -32,14 +34,14 @@ function renameLoaderName(doc, row) {
       return original
     } })
   }
-  row.set('name', NBFAST_PACKAGE)
+  row.set('name', target)
   return true
 }
 
 // Patch IDs can be assigned by users; an override in the home layer may reference
 // a mount declared in the profile layer. Collect identities before migrating either.
-export function migrateNbfastPatches(profile, home, managedBounds) {
-  if (![...LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE].some(name => profile?.includes(name) || home?.includes(name))) {
+export function migrateDesktopPackagePatches(profile, home, managedBounds) {
+  if (![...LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE, ...Object.keys(desktopPackageAliases)].some(name => profile?.includes(name) || home?.includes(name))) {
     return { profile, home }
   }
   const documents = [profile, home].map(source => source && parseDocument(source))

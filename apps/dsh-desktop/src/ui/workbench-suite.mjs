@@ -11,6 +11,11 @@ const locales = {
   },
 }
 
+export function workbenchText(value, language) {
+  const lang = language?.startsWith('zh') ? 'zh' : 'en'
+  return typeof value === 'string' ? value : value?.[language] ?? value?.[lang] ?? value?.[lang === 'zh' ? 'zh-CN' : 'en-US'] ?? value?.en
+}
+
 /** The manifest is loaded on the first expansion. Opening the directory never activates a module. */
 export function bindWorkbenchSuite(panel, { language, load, nativeEntry = () => undefined, configure }) {
   const doc = panel.ownerDocument
@@ -18,7 +23,6 @@ export function bindWorkbenchSuite(panel, { language, load, nativeEntry = () => 
   const copy = locales[lang]
   const body = panel.querySelector('.workbench-suite-body')
   let state = 'idle'
-  const localized = value => typeof value === 'string' ? value : value?.[language] ?? value?.[lang] ?? value?.[lang === 'zh' ? 'zh-CN' : 'en-US'] ?? value?.en
   function element(tag, text) {
     const node = doc.createElement(tag)
     if (text) node.textContent = text
@@ -44,8 +48,7 @@ export function bindWorkbenchSuite(panel, { language, load, nativeEntry = () => 
           groups.set(role, group)
           select.append(group)
         }
-        const entry = nativeEntry(member)
-        const title = localized(member.displayName) || (lang === 'zh' && entry?.name) || member.name.split('/').at(-1)
+        const title = workbenchText(member.displayName, language) || member.name
         const option = element('option', title)
         option.value = member.name
         groups.get(role).append(option)
@@ -54,7 +57,7 @@ export function bindWorkbenchSuite(panel, { language, load, nativeEntry = () => 
         const member = members.find(row => row.name === select.value)
         if (!member) return
         const entry = nativeEntry(member)
-        const description = localized(member.description) || (lang === 'zh' && entry?.description)
+        const description = workbenchText(member.description, language)
         const identity = [member.name, member.license, member.originalAuthor].filter(Boolean).join(' · ')
         output.replaceChildren()
         if (description) output.append(element('p', description))

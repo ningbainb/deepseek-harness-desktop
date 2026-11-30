@@ -1,5 +1,5 @@
 {
-  "name": "@linxin666/dsh-remote-web-ui",
+  "name": "@ningbainb/dsh-remote-web-ui",
   "description": "Mobile remote control for the dsh web GUI: scan-to-pair QR entry beside the settings button, one-time pairing tokens, live device status, and revocable mobile sessions",
   "author": "ningbainb",
   "version": "0.1.15",
@@ -67,7 +67,7 @@
     "@deepseek-ai/schemastery": "3.20.0-alpha.1",
     "@deepseek-ai/dsh-cmdline": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-home-paths": "0.2.3-alpha.2",
-    "@linxin666/dsh-desktop-client": "workspace:*",
+    "@ningbainb/dsh-desktop-client": "workspace:*",
     "@ningbainb/dsh-user-scope": "workspace:*",
     "cloudflared": "^0.7.3",
     "clsx": "^2.1.1",

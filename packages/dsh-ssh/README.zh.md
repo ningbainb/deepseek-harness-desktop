@@ -34,15 +34,15 @@
 
 ## 安装
 
-推荐直接安装全家桶聚合包 `@linxin666/dsh-web-ui-all`（一个包装齐全部功能插件与皮肤），或单独安装本插件：
+npm 上已发布的全家桶为 `@linxin666/dsh-web-ui-all`。单独安装本插件时，请使用下方命令中的包名。
 
 ```sh
 ### 从 npm 安装（推荐）
 dsh plugin --profile web add @linxin666/dsh-ssh
 
 ### 从仓库安装（开发调试）
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-ssh
 
@@ -63,8 +63,8 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-ssh
 
 ```sh
 pnpm install --filter @linxin666/dsh-ssh...
-pnpm --filter @linxin666/dsh-ssh test    # 单测：store + 引擎（内嵌 ssh2 Server + 真实 sshd）
-pnpm --filter @linxin666/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
+pnpm --filter @ningbainb/dsh-ssh test    # 单测：store + 引擎（内嵌 ssh2 Server + 真实 sshd）
+pnpm --filter @ningbainb/dsh-ssh build   # tsc 类型 + tsdown 双半区产物
 ```
 
 ## 已知限制

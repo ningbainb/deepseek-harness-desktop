@@ -87,7 +87,7 @@ try {
   page = await electronApp.firstWindow()
   page.on('pageerror', error => console.error(`renderer error: ${error.message}`))
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: runtimeReadyTimeoutMs })
-  await page.waitForSelector('style[data-plugin="@linxin666/dsh-client-ui-web-ui-settings"]', {
+  await page.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-web-ui-settings"]', {
     state: 'attached',
     timeout: runtimeReadyTimeoutMs,
   })

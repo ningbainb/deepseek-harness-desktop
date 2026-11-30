@@ -1,5 +1,5 @@
 {
-  "name": "@linxin666/dsh-release-plugin-adapter",
+  "name": "@ningbainb/dsh-release-plugin-adapter",
   "version": "0.1.0",
   "private": true,
   "description": "Original plugin settings navigation and independent Dafeiyu companion visibility, with a read-only support route.",
@@ -35,7 +35,7 @@
     "test:prompt-pilot": "node --test tests/prompt-pilot-storage.test.mjs"
   },
   "dependencies": {
-    "@linxin666/dsh-desktop-client": "workspace:*"
+    "@ningbainb/dsh-desktop-client": "workspace:*"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",

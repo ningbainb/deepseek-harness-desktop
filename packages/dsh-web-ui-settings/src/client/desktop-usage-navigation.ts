@@ -1,4 +1,4 @@
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 
 export function installDesktopUsageNavigation(doc: Document, translate: (key: 'usageOpenFailed') => string, openNative?: () => boolean): () => void {
   const host = doc.defaultView as (Window & { dshDesktop?: unknown; dshDesktopTransport?: unknown }) | null

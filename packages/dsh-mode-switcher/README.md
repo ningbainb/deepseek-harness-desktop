@@ -21,7 +21,7 @@ This plugin is included in the managed desktop profile. For a standalone develop
 
 ```sh
 pnpm install
-pnpm --filter @linxin666/dsh-client-ui-mode-switcher build
+pnpm --filter @ningbainb/dsh-client-ui-mode-switcher build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-mode-switcher
 ```
 
@@ -30,9 +30,9 @@ Restart `dsh web` after installation.
 ## Development
 
 ```sh
-pnpm --filter @linxin666/dsh-client-ui-mode-switcher typecheck
-pnpm --filter @linxin666/dsh-client-ui-mode-switcher test
-pnpm --filter @linxin666/dsh-client-ui-mode-switcher build
+pnpm --filter @ningbainb/dsh-client-ui-mode-switcher typecheck
+pnpm --filter @ningbainb/dsh-client-ui-mode-switcher test
+pnpm --filter @ningbainb/dsh-client-ui-mode-switcher build
 ```
 
 ## License

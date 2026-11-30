@@ -13,7 +13,7 @@ try {
   electronApp = await electron.launch({ executablePath: electronPath, args: [resolve(appDir, 'src', 'main.mjs')], cwd: appDir, env: { ...process.env, DSH_DESKTOP_USER_DATA: resolve(temporary, 'user-data'), DSH_HOME: resolve(temporary, 'dsh-home'), DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_VERIFY_UPDATER: '0' } })
   const page = await electronApp.firstWindow()
   await page.waitForURL(/^http:\/\/127\.0\.0\.1:/u, { timeout: 90_000 })
-  await page.waitForSelector('style[data-plugin="@linxin666/dsh-client-ui-web-ui-settings"]', { state: 'attached', timeout: 90_000 })
+  await page.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-web-ui-settings"]', { state: 'attached', timeout: 90_000 })
   const intro = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: /^(?:继续|Continue)$/u }) })
   if (await intro.isVisible().catch(() => false)) await intro.getByRole('button', { name: /^(?:继续|Continue)$/u }).click()
   const prompt = page.locator('#dsh-desktop-star-prompt[data-open="true"]')

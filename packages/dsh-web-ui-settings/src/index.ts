@@ -72,7 +72,7 @@ export const inject = ['webServer'] as const
  * @param ctx - host plugin context.
  * @param config - loopback-default bridge and authenticated-proxy config.
  */
-export const apply = mountOnce('@linxin666/dsh-client-ui-web-ui-settings', applyImpl)
+export const apply = mountOnce('@ningbainb/dsh-client-ui-web-ui-settings', applyImpl)
 
 export * from './relay-protocol.ts'
 export { makeRelayRoutes } from './relay-routes.ts'

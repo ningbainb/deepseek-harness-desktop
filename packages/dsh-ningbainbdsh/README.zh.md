@@ -14,7 +14,7 @@
 
 ## 独立配置
 
-在已安装依赖并构建工作区的仓库中，通过 DSH 配置的插件管理器添加 `link:<packages/dsh-ningbainbdsh 的绝对路径>`。套件使用各模块的原生 Cordis patch。在 hoisted 安装布局中，请确保 profile 能解析各组件依赖。同一个 profile 使用一个工作台套件即可，避免两个聚合包插入相同 ID。已安装 `@linxin666/dsh-web-ui-all` 的用户可继续使用原入口。
+在已安装依赖并构建工作区的仓库中，通过 DSH 配置的插件管理器添加 `link:<packages/dsh-ningbainbdsh 的绝对路径>`。套件使用各模块的原生 Cordis patch。在 hoisted 安装布局中，请确保 profile 能解析各组件依赖。同一个 profile 使用一个工作台套件即可，避免两个聚合包插入相同 ID。已有 `@linxin666/dsh-web-ui-all` 配置可以继续使用。新工作区使用 `@ningbainb/dsh-web-ui-all`。桌面仍按原锁定版本加载 0.4.4 的桌宠和梁神。[工作区别名表](workspace-aliases.json) 列出了受支持的包名。
 
 ## 维护
 

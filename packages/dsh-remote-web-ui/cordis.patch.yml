@@ -8,8 +8,8 @@
 # The official runtime safety guard remains authoritative; the override is
 # inert unless the user explicitly passes --host.
 - id: web-startup
-  name: '@linxin666/dsh-remote-web-ui/startup'
+  name: '@ningbainb/dsh-remote-web-ui/startup'
 
 - insert:
     - id: remote-web-ui
-      name: '@linxin666/dsh-remote-web-ui'
+      name: '@ningbainb/dsh-remote-web-ui'

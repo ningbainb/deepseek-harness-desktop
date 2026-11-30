@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { runPackagedDesktop } from './packaged-smoke-runner.mjs'
+import { canonicalDesktopPackage } from '../src/desktop-package-identity.mjs'
 
 const SCRIPT_DIRECTORY = dirname(fileURLToPath(import.meta.url))
 const PROBE_PACKAGE = '@fixture/direct-start-session-probe'
@@ -226,9 +227,11 @@ export async function verifyPackagedDirectStart(layout, result) {
   if (!manifest.dsh?.profile?.bundles?.includes(layout.expectedProbeBundle)) {
     throw new Error(`packaged direct-start ${layout.version} did not retain and attempt every enabled test bundle`)
   }
-  for (const name of layout.expectedLegacyBundles ?? []) {
-    if (manifest.dsh?.profile?.bundles?.includes(name)) continue
-    if (name === '@linxin666/dsh-web-ui-all') {
+  const active = new Set((manifest.dsh?.profile?.bundles ?? []).map(canonicalDesktopPackage))
+  for (const legacy of layout.expectedLegacyBundles ?? []) {
+    const name = canonicalDesktopPackage(legacy)
+    if (active.has(name)) continue
+    if (name === '@ningbainb/dsh-web-ui-all') {
       const replacementEnabled = manifest.dsh?.profile?.bundles?.includes('@linxin666/dsh-web-all')
       const rollbackCarrierRetained = typeof manifest.dependencies?.[name] === 'string'
         && manifest.dependencies[name].length > 0

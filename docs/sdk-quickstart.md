@@ -1,11 +1,11 @@
 # Desktop Client SDK quickstart
 
-Use `@linxin666/dsh-desktop-client` when a DSH Web plugin can enhance itself inside DeepSeek Harness Desktop but must remain usable in ordinary Web. The SDK is browser-safe and is the only supported plugin entry point for Desktop-only conveniences.
+Use `@ningbainb/dsh-desktop-client` when a DSH Web plugin can enhance itself inside DeepSeek Harness Desktop but must remain usable in ordinary Web. The SDK is browser-safe and is the only supported plugin entry point for Desktop-only conveniences.
 
 ## Discover Desktop and capabilities
 
 ```ts
-import { createDesktopClient } from '@linxin666/dsh-desktop-client'
+import { createDesktopClient } from '@ningbainb/dsh-desktop-client'
 
 const desktop = createDesktopClient()
 const contract = await desktop.getContract()
@@ -22,7 +22,7 @@ Capability detection is required because Contract API version and Desktop produc
 ## Send a notification
 
 ```ts
-import { createDesktopClient, runDeepLink } from '@linxin666/dsh-desktop-client'
+import { createDesktopClient, runDeepLink } from '@ningbainb/dsh-desktop-client'
 
 const desktop = createDesktopClient()
 await desktop.showNotification({
@@ -54,7 +54,7 @@ if (!result.opened) {
 ## Hand a plugin install source to Extension Dock
 
 ```ts
-const result = await desktop.requestPluginInstall({ source: '@linxin666/dsh-web-ui-all' })
+const result = await desktop.requestPluginInstall({ source: '@ningbainb/dsh-web-ui-all' })
 
 if (!('available' in result) && result.accepted) {
   // Extension Dock opened on the plugins tab with the source pre-filled.

@@ -21,7 +21,8 @@ import { isMap, parse, parseDocument } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
-import { LEGACY_NBFAST_PACKAGES, migrateNbfastPatches, NBFAST_PACKAGE } from './profile-nbfast-migration.mjs'
+import { LEGACY_NBFAST_PACKAGES, migrateDesktopPackagePatches, NBFAST_PACKAGE } from './profile-nbfast-migration.mjs'
+import { canonicalDesktopPackage, canonicalPackageEntries, desktopPackageAliases } from './desktop-package-identity.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled, reconcileManagedPatch } from './extensions/qqbot.mjs'
 
 import {
@@ -42,7 +43,7 @@ const IN_PROCESS_SUBAGENT_PACKAGE = Object.hasOwn(DESKTOP_DEPENDENCIES, '@deepse
 export const AGENT_TEAM_PROFILE_BUNDLE = '@deepseek-ai/dsh-experimental-agent-team-profile'
 export const AGENT_TEAM_VERSION = DESKTOP_DEPENDENCIES['@deepseek-ai/dsh']
 
-export const DESKTOP_REPAIR_BUNDLE = '@linxin666/dsh-desktop-repair'
+export const DESKTOP_REPAIR_BUNDLE = '@ningbainb/dsh-desktop-repair'
 
 export const CONTROL_CENTER_RUNTIME_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-browser-use',
@@ -115,21 +116,21 @@ export const BUILTIN_RUNTIME_PACKAGES = Object.freeze([
   '@local/dsh-prompt-pilot',
   'dsh-dafeiyu-pet',
   'dsh-builtin-browser',
-  '@linxin666/dsh-release-plugin-adapter',
+  '@ningbainb/dsh-release-plugin-adapter',
   'dsh-agent-plugins-market',
-  '@linxin666/dsh-desktop-client-hmr',
+  '@ningbainb/dsh-desktop-client-hmr',
   ...AGENT_TEAM_RUNTIME_PACKAGES,
   ...AGGREGATED_BUNDLES,
   ...DEPENDENCY_ONLY_BUNDLES,
   ...CONTROL_CENTER_RUNTIME_PACKAGES,
-  '@linxin666/dsh-desktop-pipe-webserver',
+  '@ningbainb/dsh-desktop-pipe-webserver',
   '@linxin666/dsh-client-ui-model-capabilities',
   '@linxin666/dsh-usage',
   '@linxin666/dsh-session-archive',
-  '@linxin666/dsh-desktop-compat',
-  '@linxin666/dsh-desktop-client',
+  '@ningbainb/dsh-desktop-compat',
+  '@ningbainb/dsh-desktop-client',
   '@linxin666/dsh-client-ui-skill-explorer',
-  '@linxin666/dsh-value-mode',
+  '@ningbainb/dsh-value-mode',
   '@linxin666/dsh-web-all',
   '@tencent-connect/dsh-qqbot',
   'dsh-better-sidebar',
@@ -179,12 +180,12 @@ export const DESKTOP_PLUGIN_COMPAT_PACKAGES = Object.freeze([
 // Resolve these direct application dependencies before consulting the pinned
 // aggregate's dependency tree so fresh and packaged profiles use them.
 export const DESKTOP_RUNTIME_OVERRIDE_PACKAGES = Object.freeze([
-  '@linxin666/dsh-client-ui-web-ui-settings',
+  '@ningbainb/dsh-client-ui-web-ui-settings',
   '@linxin666/dsh-liangshen',
-  '@linxin666/dsh-live-stats',
-  '@linxin666/dsh-remote-web-ui',
+  '@ningbainb/dsh-live-stats',
+  '@ningbainb/dsh-remote-web-ui',
   '@linxin666/dsh-skins',
-  '@linxin666/dsh-web-ui-all',
+  '@ningbainb/dsh-web-ui-all',
 ].toSorted())
 
 // Reviewed public releases override the older aggregate carrier. Keep these
@@ -204,11 +205,11 @@ export const DESKTOP_PUBLISHED_OVERRIDE_PACKAGES = Object.freeze([
 // and Evidence fixes, so their package version is not used as evidence of the
 // aggregate release.
 export const DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES = Object.freeze([
-  '@linxin666/dsh-client-ui-aionui-panel',
-  '@linxin666/dsh-client-ui-git-graph',
-  '@linxin666/dsh-client-ui-model-preferences',
-  '@linxin666/dsh-client-ui-task-board',
-  '@linxin666/dsh-tool-describe-image',
+  '@ningbainb/dsh-client-ui-aionui-panel',
+  '@ningbainb/dsh-client-ui-git-graph',
+  '@ningbainb/dsh-client-ui-model-preferences',
+  '@ningbainb/dsh-client-ui-task-board',
+  '@ningbainb/dsh-tool-describe-image',
   '@ningbainb/dsh-chat-artifacts',
   '@ningbainb/dsh-checkpoints',
   '@ningbainb/dsh-memory',
@@ -217,7 +218,7 @@ export const DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES = Object.freeze([
   '@ningbainb/dsh-agent-inbox',
   '@ningbainb/dsh-llm-antigravity',
   '@ningbainb/dsh-personal-prompt',
-  '@linxin666/dsh-ssh',
+  '@ningbainb/dsh-ssh',
   '@ningbainb/dsh-user-scope',
   '@ningbainb/dsh-win-control',
   '@ningbainb/dsh-privacy-shield',
@@ -389,7 +390,7 @@ ${LEGACY_DESKTOP_PATCH_CONFIG.trimEnd()}
   disabled: true
 - id: web-ui-remote-web-ui
   config:
-    plugin: '@linxin666/dsh-remote-web-ui'
+    plugin: '@ningbainb/dsh-remote-web-ui'
     embeddedUpdateRoutes: false
 ${COMMUNITY_SUITE_PATCH}
 - id: web-ui-model-capabilities
@@ -406,7 +407,7 @@ ${COMMUNITY_SUITE_PATCH}
 - id: web-ui-liangshen
   disabled: false
 - id: web-startup
-  name: '@linxin666/dsh-remote-web-ui/startup'
+  name: '@ningbainb/dsh-remote-web-ui/startup'
 - id: ui-plugin-manager
   name: '@deepseek-ai/dsh-client-ui-plugin-manager'
 - insert:
@@ -509,11 +510,11 @@ export function createDesktopProfileManifest(existing = {}, { isNewInstallation 
     && !Array.isArray(existingDsh.profile)
     ? existingDsh.profile
     : {}
-  const existingBundles = existingProfile.bundles
+  const existingBundles = Array.isArray(existingProfile.bundles) ? existingProfile.bundles.map(canonicalDesktopPackage) : []
   const agentTeamEnabled = isAgentTeamProfileEnabled(existing)
   const retainedOptionalPlugins = existingProfile.desktopOptionalPlugins !== null && typeof existingProfile.desktopOptionalPlugins === 'object'
     && !Array.isArray(existingProfile.desktopOptionalPlugins) ? existingProfile.desktopOptionalPlugins : {}
-  const optionalPlugins = { ...retainedOptionalPlugins, ...Object.fromEntries(['dsh-context-memory', 'dsh-prompt-customizer'].map(name => [
+  const optionalPlugins = { ...Object.fromEntries(canonicalPackageEntries(retainedOptionalPlugins)), ...Object.fromEntries(['dsh-context-memory', 'dsh-prompt-customizer'].map(name => [
     name, typeof existingProfile.desktopOptionalPlugins?.[name] === 'boolean'
       ? existingProfile.desktopOptionalPlugins[name]
       : Array.isArray(existingBundles) && existingBundles.includes(name),
@@ -534,7 +535,7 @@ export function createDesktopProfileManifest(existing = {}, { isNewInstallation 
     communityBundles.push(name)
   }
   const dependencies = Object.fromEntries(
-    Object.entries(existingDependencies)
+    canonicalPackageEntries(existingDependencies)
       .filter(([name]) =>
         !isRetiredManagedPackage(name)),
   )
@@ -566,7 +567,7 @@ async function retireMissingPackagedLinks(existing, profileDir, activePackageRoo
   const dependencies = existing?.dependencies ?? {}
   const retired = []
   for (const [name, spec] of Object.entries(dependencies)) {
-    if (activePackageRoots.has(name) || typeof spec !== 'string' || !spec.startsWith('link:')) continue
+    if (activePackageRoots.has(canonicalDesktopPackage(name)) || typeof spec !== 'string' || !spec.startsWith('link:')) continue
     const source = spec.slice(5).replaceAll('\\', '/')
     if (!source.toLowerCase().endsWith(`/resources/app.asar.unpacked/node_modules/${name.toLowerCase()}`)) continue
     try {
@@ -1052,7 +1053,7 @@ function migrateNativePluginManagerRows(source) {
 
 export function mergeDesktopPatch(existing = '', controlCenterConfiguration = createDefaultControlCenterConfiguration(), options = {}) {
   const bounds = managedSectionBounds(existing, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
-  return mergeCurrentDesktopPatch(migrateNbfastPatches(String(existing), undefined, bounds).profile, controlCenterConfiguration, options)
+  return mergeCurrentDesktopPatch(migrateDesktopPackagePatches(String(existing), undefined, bounds).profile, controlCenterConfiguration, options)
 }
 
 function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options) {
@@ -1201,6 +1202,7 @@ async function linkManagedPackage({
   legacyDependencySpec,
   prepareDirectory,
 }) {
+  const canonicalName = canonicalDesktopPackage(packageName)
   const target = join(profileDir, 'node_modules', ...packagePathSegments(packageName))
   let targetExists
   try {
@@ -1223,7 +1225,7 @@ async function linkManagedPackage({
     // package manifest is therefore a recoverable Desktop bootstrap failure,
     // unlike a malformed bundled runtime package at sourceDir.
     const installed = await readDesktopManagedPackageJson(join(target, 'package.json'))
-    if (previous?.mode === 'copy' && previous.source === sourceDir && installed?.name === packageName) {
+    if (previous?.mode === 'copy' && previous.source === sourceDir && installed?.name === canonicalName) {
       return { changed: false, record: previous }
     }
     const ownedLink = previous?.mode === 'link'
@@ -1232,7 +1234,7 @@ async function linkManagedPackage({
     const ownedCopy = previous?.mode === 'copy'
       && metadata.isDirectory()
       && typeof previous.source === 'string'
-      && installed?.name === packageName
+      && (installed?.name === packageName || installed?.name === canonicalName)
     const packaged = await readJsonIfPresent(join(sourceDir, 'package.json'))
     const matchingLegacyVersion = typeof installed?.version === 'string'
       && installed.version.length > 0
@@ -1240,8 +1242,8 @@ async function linkManagedPackage({
     const declaredByLegacyProfile = typeof legacyDependencySpec === 'string'
       && legacyDependencySpec.length > 0
     const migratableLegacyInstall = (metadata.isDirectory() || metadata.isSymbolicLink())
-      && packaged?.name === packageName
-      && (installed === undefined || installed.name === packageName)
+      && packaged?.name === canonicalName
+      && (installed === undefined || installed.name === packageName || installed.name === canonicalName)
       && (matchingLegacyVersion || declaredByLegacyProfile)
     if (!ownedLink && !ownedCopy && !migratableLegacyInstall) {
       // An unrecorded managed-package path is part of the Desktop profile
@@ -1283,7 +1285,7 @@ async function retireManagedPackage({ packageName, profileDir, previous }) {
 
   if (previous.mode === 'copy' && metadata.isDirectory()) {
     const installed = await readDesktopManagedPackageJson(join(target, 'package.json'))
-    if (installed?.name !== packageName || previous.source === undefined) return false
+    if ((installed?.name !== packageName && installed?.name !== canonicalDesktopPackage(packageName)) || previous.source === undefined) return false
     await rm(target, { recursive: true, force: true })
     return true
   }
@@ -1327,7 +1329,7 @@ export async function ensureDesktopProfile({
     await readDesktopProfileJson(manifestPath, 'manifest'),
     'manifest',
   )
-  const activePackageRoots = new Map(packageRoots ?? resolveRuntimePackages())
+  const activePackageRoots = packageRoots ? new Map(canonicalPackageEntries(Object.fromEntries(packageRoots))) : resolveRuntimePackages()
   const repairedExisting = preserveUserProfile
     ? await retireMissingPackagedLinks(existing, profileDir, activePackageRoots)
     : existing
@@ -1373,9 +1375,9 @@ export async function ensureDesktopProfile({
       profileDir,
     })
     const bounds = managedSectionBounds(legacySkinMigration.profilePatch, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
-    const nbfast = migrateNbfastPatches(legacySkinMigration.profilePatch, legacySkinMigration.homePatch, bounds)
-    existingPatch = nbfast.profile
-    homePatch = nbfast.home
+    const migrated = migrateDesktopPackagePatches(legacySkinMigration.profilePatch, legacySkinMigration.homePatch, bounds)
+    existingPatch = migrated.profile
+    homePatch = migrated.home
     changed = legacySkinMigration.stateChanged || changed
     try {
       await writeFile(join(dshHome, 'skin-center-active.json'),
@@ -1422,7 +1424,15 @@ export async function ensureDesktopProfile({
     ...(Array.isArray(existing?.dsh?.profile?.bundles) ? existing.dsh.profile.bundles : []),
     ...Object.keys(previousRecords),
   ].filter(isRetiredLegacySkinPackage)
+  // Third-party plugins resolve Node imports relative to this isolated profile.
+  // Keep old module paths pointing at the same build without declaring another
+  // dependency or bundle (the SDK discovers inventory from those declarations).
+  const linkedRoots = new Map(activePackageRoots)
+  for (const [legacy, canonical] of Object.entries(desktopPackageAliases)) {
+    if (activePackageRoots.has(canonical)) linkedRoots.set(legacy, activePackageRoots.get(canonical))
+  }
   const packagesToRetire = new Set([
+    ...Object.keys(desktopPackageAliases).filter(name => !linkedRoots.has(name)),
     ...RETIRED_MANAGED_PACKAGES,
     ...CODEX_PROVIDER_CONFLICTS,
     ...legacyProfilePackages,
@@ -1439,7 +1449,7 @@ export async function ensureDesktopProfile({
   changed = retired.some(Boolean) || changed
   const prepareDirectory = createProfileDirectoryPreparer()
   const linked = await Promise.all(
-    [...activePackageRoots]
+    [...linkedRoots]
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(async ([packageName, sourceDir]) => ({
         packageName,

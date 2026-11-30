@@ -19,8 +19,8 @@ export const REMOTE_WEB_UI_LIB_EXTERNAL = [
   '@deepseek-ai/dsh-settings',
 ]
 
-export default clientBundle('@linxin666/dsh-remote-web-ui', ['src/index.ts', 'src/invariant.ts', 'src/startup.ts'], {
+export default clientBundle('@ningbainb/dsh-remote-web-ui', ['src/index.ts', 'src/invariant.ts', 'src/startup.ts'], {
   clientOnlyBundle: REMOTE_WEB_UI_CLIENT_ONLY_BUNDLE,
   libExternal: REMOTE_WEB_UI_LIB_EXTERNAL,
-  companions: [mobileBundle('@linxin666/dsh-remote-web-ui', 'src/mobile/index.tsx')],
+  companions: [mobileBundle('@ningbainb/dsh-remote-web-ui', 'src/mobile/index.tsx')],
 })

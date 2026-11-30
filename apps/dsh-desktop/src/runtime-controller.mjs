@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import {
   DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV,
   isDesktopWorkspaceFileOpenToken,
-} from '@linxin666/dsh-desktop-compat/workspace-file-open-policy'
+} from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import { emitBestEffort } from './best-effort-events.mjs'
 import { createLogStreamSanitizer } from './log-redaction.mjs'
 import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'

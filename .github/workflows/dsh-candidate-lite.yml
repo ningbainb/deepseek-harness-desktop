@@ -140,15 +140,30 @@ jobs:
         env:
           DSH_CANDIDATE_VERSION: ${{ needs.resolve-candidate.outputs.candidate_version }}
         run: |
-          pnpm --filter @linxin666/dsh-desktop exec playwright install chromium
-          pnpm --filter @linxin666/dsh-desktop test:runtime-provider:e2e
-          pnpm --filter @linxin666/dsh-desktop test:directory-picker:e2e
-          pnpm --filter @linxin666/dsh-desktop test:task-board-worktree:e2e
-          pnpm --filter @linxin666/dsh-desktop test:preset-deep-link:e2e
+          pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
+          pnpm --filter @ningbainb/dsh-desktop test:runtime-provider:e2e
+          pnpm --filter @ningbainb/dsh-desktop test:directory-picker:e2e
+          pnpm --filter @ningbainb/dsh-desktop test:task-board-worktree:e2e
+          pnpm --filter @ningbainb/dsh-desktop test:preset-deep-link:e2e
+
+      - name: Verify native controls and installed plugins on the candidate
+        id: control_contract
+        if: steps.desktop_e2e.outcome == 'success'
+        continue-on-error: true
+        working-directory: ${{ steps.isolate.outputs.candidate_root }}
+        shell: pwsh
+        run: |
+          pnpm --dir packages/dsh-desktop-compat build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node apps/dsh-desktop/scripts/verify-control-approval.mjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node apps/dsh-desktop/scripts/verify-dock-clarity.mjs "--output=$env:RUNNER_TEMP/candidate-native-ui"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node --experimental-import-meta-resolve scripts/bench-ningbaiuse/capture-windows.mjs "$env:RUNNER_TEMP/candidate-accessibility"
 
       - name: Package candidate then smoke upgrade and shutdown checks without touching Stable
         id: package
-        if: steps.desktop_e2e.outcome == 'success'
+        if: steps.control_contract.outcome == 'success'
         continue-on-error: true
         working-directory: ${{ steps.isolate.outputs.candidate_root }}
         env:
@@ -156,11 +171,11 @@ jobs:
         shell: pwsh
         run: |
           pnpm desktop:pack
-          pnpm --filter @linxin666/dsh-desktop pack:verify
-          pnpm --filter @linxin666/dsh-desktop pack:smoke
+          pnpm --filter @ningbainb/dsh-desktop pack:verify
+          pnpm --filter @ningbainb/dsh-desktop pack:smoke
           $env:DSH_DESKTOP_E2E_EXECUTABLE = (Resolve-Path 'apps/dsh-desktop/dist/win-unpacked/DeepSeek Harness Desktop.exe').Path
-          pnpm --filter @linxin666/dsh-desktop test:profile-migration:e2e
-          pnpm --filter @linxin666/dsh-desktop test:update-shutdown:e2e
+          pnpm --filter @ningbainb/dsh-desktop test:profile-migration:e2e
+          pnpm --filter @ningbainb/dsh-desktop test:update-shutdown:e2e
 
       - name: Exercise deterministic candidate CWD and event fixture
         id: execution
@@ -182,6 +197,7 @@ jobs:
           PREPARE_OUTCOME: ${{ steps.prepare.outcome }}
           UNIT_OUTCOME: ${{ steps.unit.outcome }}
           DESKTOP_E2E_OUTCOME: ${{ steps.desktop_e2e.outcome }}
+          CONTROL_OUTCOME: ${{ steps.control_contract.outcome }}
           PACKAGE_OUTCOME: ${{ steps.package.outcome }}
           EXECUTION_OUTCOME: ${{ steps.execution.outcome }}
         run: |
@@ -234,6 +250,7 @@ jobs:
               @{ id = 'candidate-install-exact-peers'; status = Convert-Outcome $env:PREPARE_OUTCOME },
               @{ id = 'dependency-exports-contract-builtins-task-board-git-graph-worktree-evidence-preset-deep-link-plugin-rollback-scheduler'; status = Convert-Outcome $env:UNIT_OUTCOME },
               @{ id = 'provider-lifecycle-profile-directory-picker-task-board-worktree-preset-deep-link'; status = Convert-Outcome $env:DESKTOP_E2E_OUTCOME },
+              @{ id = 'native-control-approval-and-plugin-inventory'; status = Convert-Outcome $env:CONTROL_OUTCOME },
               @{ id = 'packaged-smoke-upgrade-shutdown'; status = Convert-Outcome $env:PACKAGE_OUTCOME },
               @{ id = 'candidate-worktree-cwd-and-events'; status = Convert-Outcome $env:EXECUTION_OUTCOME },
               @{ id = 'stable-checkout-guard'; status = 'passed' },
@@ -280,6 +297,7 @@ jobs:
             ${{ runner.temp }}/dsh-candidate-execution.json
             ${{ runner.temp }}/dsh-candidate-execution.md
             ${{ runner.temp }}/supported-runtimes.candidate.json
+            ${{ runner.temp }}/candidate-native-ui/result.json
 
       - name: Update compatibility issue on blocked candidate
         if: always() && github.event_name == 'workflow_dispatch' && steps.report.outcome == 'failure' && github.event.inputs.compatibility_issue != ''

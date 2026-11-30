@@ -10,7 +10,7 @@ describe('legacy invariant companion', () => {
     expect(inject).toEqual(['invariants'])
     expect(await apply(ctx)).toBe(dispose)
     expect(register).toHaveBeenCalledOnce()
-    expect(register.mock.calls[0]?.[0]).toBe('@linxin666/dsh-live-stats')
+    expect(register.mock.calls[0]?.[0]).toBe('@ningbainb/dsh-live-stats')
     const installer = register.mock.calls[0]?.[1] as unknown as () => void
     expect(installer()).toBeUndefined()
   })

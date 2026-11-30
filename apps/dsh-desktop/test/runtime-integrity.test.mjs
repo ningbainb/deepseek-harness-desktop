@@ -113,7 +113,7 @@ test('package verification consumes the shared critical runtime file contract', 
   assert.match(source, /await verifyPackagedRuntimeCriticalFiles\(unpackedModules\)/u)
   assert.match(source, /const aggregateNavigator = aggregateClient/u)
   assert.match(source, /YAML\.parse\(aggregatePatch\)\.flatMap\(entry => entry\.insert \?\? \[\]\)/u)
-  assert.match(source, /entry\.id === 'ui-mode-switcher' && entry\.name === '@linxin666\/dsh-client-ui-mode-switcher'/u)
+  assert.match(source, /entry\.id === 'ui-mode-switcher' && entry\.name === '@ningbainb\/dsh-client-ui-mode-switcher'/u)
   assert.match(source, /aggregateNavigator\.includes\('positionNavigator'\)/u)
   assert.match(source, /aggregateNavigator\.includes\('\[data-composer-seat\]'\)/u)
   assert.match(source, /throw new Error\('packaged web UI aggregate is missing composer-aware conversation navigation'\)/u)

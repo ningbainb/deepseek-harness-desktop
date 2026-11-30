@@ -4,7 +4,7 @@
 export function isValueModeCatalogInitiator(stack) {
   for (let depth = 0; stack && depth < 32; depth++, stack = stack.parent) {
     if (stack.callFrames?.some(frame => frame.functionName === 'fetchModels'
-      && typeof frame.url === 'string' && frame.url.includes('@linxin666/dsh-value-mode/client.js'))) return true
+      && typeof frame.url === 'string' && frame.url.includes('@ningbainb/dsh-value-mode/client.js'))) return true
   }
   return false
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Link every dsh-web-ui family plugin into the dsh profile's global
- * @linxin666 namespace (~/.dsh/profiles/node_modules/@linxin666).
+ * node_modules using its declared package identity and any retained aliases.
  *
  * The dsh loader resolves plugin rows (cordis.patch.yml `name:` entries) by
  * Node package resolution from the profile directory, which walks up through
@@ -54,8 +54,7 @@ function report(msg) {
   console.log(`[link-profile] ${msg}`)
 }
 
-/** Family packages publish under this scope; everything else under packages/ is not ours to link. */
-const FAMILY_SCOPE = '@linxin666/'
+const aliases = JSON.parse(readFileSync(join(REPO_ROOT, 'packages/dsh-ningbainbdsh/workspace-aliases.json'), 'utf8'))
 
 /** Every family package: packages/* and packages/skins/* that has a package.json with a name. */
 function familyPackages() {
@@ -63,9 +62,13 @@ function familyPackages() {
   for (const manifest of familyPackageManifests(REPO_ROOT)) {
     let name
     try { name = JSON.parse(readFileSync(manifest, 'utf8')).name } catch { continue }
-    if (name && name.startsWith(FAMILY_SCOPE)) {
-      found.push({ name: name.slice(FAMILY_SCOPE.length), dir: dirname(manifest) })
+    if (/^@(ningbainb|linxin666)\/[a-z0-9-]+$/u.test(name)) {
+      found.push({ name, dir: dirname(manifest) })
     }
+  }
+  const byName = new Map(found.map(pkg => [pkg.name, pkg.dir]))
+  for (const [legacy, name] of Object.entries(aliases)) {
+    if (byName.has(name)) found.push({ name: legacy, dir: byName.get(name) })
   }
   return found
 }
@@ -79,30 +82,28 @@ function main() {
     process.exit(1)
   }
   const PROFILES_NM = join(HOME, '.dsh', 'profiles', 'node_modules')
-  const LINK_DIR = join(PROFILES_NM, FAMILY_SCOPE)
 
   const packages = familyPackages()
   report(`found ${packages.length} family package(s) under packages/`)
   if (DRY) report('--dry-run: no changes will be made')
 
-  if (!existsSync(LINK_DIR)) {
-    if (DRY) {
-      report(`would create link dir: ${LINK_DIR}`)
-      process.exit(0)
-    }
-    mkdirSync(LINK_DIR, { recursive: true })
-    report(`created link dir: ${LINK_DIR}`)
+  const scopes = new Set(packages.map(({ name }) => dirname(name)))
+  for (const scope of scopes) {
+    const directory = join(PROFILES_NM, scope)
+    if (existsSync(directory)) continue
+    if (DRY) report(`would create link dir: ${directory}`)
+    else mkdirSync(directory, { recursive: true })
   }
 
   let changed = 0
   for (const { name, dir } of packages) {
-    const linkPath = join(LINK_DIR, name)
+    const linkPath = join(PROFILES_NM, name)
     // Windows without Developer Mode cannot create symlinks (EPERM), so this
     // machine uses directory junctions instead. Junctions require absolute
     // targets and readlink reports the absolute target, so the keep-check
     // compares against that same absolute value on win32.
     const WIN32 = process.platform === 'win32'
-    const target = WIN32 ? dir : relative(LINK_DIR, dir) // keep links relative, like the official ones
+    const target = WIN32 ? dir : relative(dirname(linkPath), dir) // keep links relative, like the official ones
     let existing = 'missing'
     let linkIsJunctionDir = false
     try {
@@ -142,16 +143,18 @@ function main() {
 
   // Report stale family links (pointing outside this repo) so the user can
   // clean them by hand if needed.
+  const knownNames = new Set(packages.map(pkg => pkg.name))
   const stale = []
-  for (const entry of readdirSync(LINK_DIR)) {
-    const linkPath = join(LINK_DIR, entry)
-    let target
-    try { target = readlinkSync(linkPath) } catch { continue }
-    const abs = resolvePath(LINK_DIR, target)
-    const known = packages.some((p) => p.name === entry)
-    if (known) continue
-    if (abs.startsWith(REPO_ROOT)) continue
-    stale.push({ entry, target })
+  for (const scope of scopes) {
+    const directory = join(PROFILES_NM, scope)
+    if (!existsSync(directory)) continue
+    for (const entry of readdirSync(directory)) {
+      const name = scope + '/' + entry
+      if (knownNames.has(name)) continue
+      let target
+      try { target = readlinkSync(join(directory, entry)) } catch { continue }
+      if (!resolvePath(directory, target).startsWith(REPO_ROOT)) stale.push({ entry: name, target })
+    }
   }
   if (stale.length) {
     for (const s of stale) report(`stale (untouched): ${s.entry} -> ${s.target}`)

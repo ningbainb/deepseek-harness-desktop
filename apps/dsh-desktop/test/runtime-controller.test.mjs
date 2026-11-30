@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import {
   DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV,
   isDesktopWorkspaceFileOpenToken,
-} from '@linxin666/dsh-desktop-compat/workspace-file-open-policy'
+} from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import {
   DEFAULT_STARTUP_TIMEOUT_MS,
   DESKTOP_REMOTE_HOST_ENV,
@@ -501,9 +501,9 @@ test('Windows packaged controller preserves the private graceful shutdown channe
       const appRoot = join(root, layout)
       const sourceRoot = join(appRoot, 'src')
       await mkdir(sourceRoot, { recursive: true })
-      const scopeRoot = join(appRoot, 'node_modules', '@linxin666')
+      const scopeRoot = join(appRoot, 'node_modules', '@ningbainb')
       await mkdir(scopeRoot, { recursive: true })
-      const compatRoot = dirname(desktopRequire.resolve('@linxin666/dsh-desktop-compat/package.json'))
+      const compatRoot = dirname(desktopRequire.resolve('@ningbainb/dsh-desktop-compat/package.json'))
       await symlink(compatRoot, join(scopeRoot, 'dsh-desktop-compat'), 'junction')
       const sdkScope = join(appRoot, 'node_modules', '@deepseek-ai')
       await mkdir(sdkScope, { recursive: true })

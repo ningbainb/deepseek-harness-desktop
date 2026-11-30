@@ -36,7 +36,7 @@ For a standalone DSH installation, add the package to your profile:
 
 ```sh
 pnpm install
-pnpm --filter @linxin666/dsh-value-mode build
+pnpm --filter @ningbainb/dsh-value-mode build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-value-mode
 ```
 
@@ -56,9 +56,9 @@ Use **Settings -> Web UI Plugins -> Value Mode** for full adjustments.
 ## Development
 
 ```sh
-pnpm --filter @linxin666/dsh-value-mode typecheck
-pnpm --filter @linxin666/dsh-value-mode test
-pnpm --filter @linxin666/dsh-value-mode build
+pnpm --filter @ningbainb/dsh-value-mode typecheck
+pnpm --filter @ningbainb/dsh-value-mode test
+pnpm --filter @ningbainb/dsh-value-mode build
 ```
 
 ## License

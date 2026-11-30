@@ -2,7 +2,7 @@
  * LLM Token Usage Ledger Store.
  * Aggregates daily token usage, model distributions, and activity heatmaps across
  * all sessions and providers, persisted in the profile state.
- * @module @linxin666/dsh-live-stats/ledger-store
+ * @module @ningbainb/dsh-live-stats/ledger-store
  */
 
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'

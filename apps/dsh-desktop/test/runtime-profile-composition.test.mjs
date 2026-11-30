@@ -14,7 +14,7 @@ import { adaptDesktopClientHmrPatches } from '../src/runtime-client-hmr.mjs'
 const composition = () => import('../src/runtime-profile-composition.mjs')
 const rootUrl = 'file:///E:/isolated-profile/cordis.yml'
 const official = '@deepseek-ai/dsh-client-hmr'
-const desktop = '@linxin666/dsh-desktop-client-hmr'
+const desktop = '@ningbainb/dsh-desktop-client-hmr'
 const patchesFor = (pollIntervalMs, disabled = true) => [
   { insert: [{ id: 'client-hmr', name: official }] },
   { id: 'client-hmr', name: desktop, disabled, config: { pollIntervalMs } },

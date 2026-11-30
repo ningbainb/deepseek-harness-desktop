@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 import { openPluginSettings } from '../src/client/settings-navigation.ts'
 
-vi.mock('@linxin666/dsh-desktop-client', () => ({ openDesktopSurface: vi.fn() }))
+vi.mock('@ningbainb/dsh-desktop-client', () => ({ openDesktopSurface: vi.fn() }))
 beforeEach(() => { vi.mocked(openDesktopSurface).mockReset(); vi.mocked(openDesktopSurface).mockResolvedValue(false) })
 
 describe('real Desktop settings navigation', () => {

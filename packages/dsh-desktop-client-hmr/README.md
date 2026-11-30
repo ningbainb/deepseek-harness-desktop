@@ -2,7 +2,7 @@
 
 English | [中文](README.zh.md)
 
-Private Desktop adapter `@linxin666/dsh-desktop-client-hmr` 0.1.0. Desktop profile composition replaces the existing `client-hmr` row when this bundle is explicitly selected, without modifying official SDK files or adding a second graph owner. The SDK dependencies are the public NPM 0.2.1-rc.2 packages, Cordis 4.0.5 and Schemastery 3.18.5.
+Private Desktop adapter `@ningbainb/dsh-desktop-client-hmr` 0.1.0. Desktop profile composition replaces the existing `client-hmr` row when this bundle is explicitly selected, without modifying official SDK files or adding a second graph owner. The SDK dependencies are the public NPM 0.2.1-rc.2 packages, Cordis 4.0.5 and Schemastery 3.18.5.
 
 ## Install
 

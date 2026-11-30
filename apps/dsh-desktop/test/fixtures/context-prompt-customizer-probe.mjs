@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { DesktopPipeWebServer } from '@linxin666/dsh-desktop-pipe-webserver'
+import { DesktopPipeWebServer } from '@ningbainb/dsh-desktop-pipe-webserver'
 import { createDesktopPipeSessionCookie, installLegacyConnectionAdmission } from '../../src/runtime-cookie.mjs'
 import { join } from 'node:path'
 import { hostFixture, load, modelText, occurrences } from './context-suite-host.mjs'

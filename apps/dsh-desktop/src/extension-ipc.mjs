@@ -14,6 +14,7 @@ import { createRuntimeMutationCoordinator } from './runtime-mutation-coordinator
 import { createSkillMarketActivation } from './skill-market-activation.mjs'
 import { createPromptCustomizerFeature } from './prompt-customizer-feature.mjs'
 import { assertDockPlugin, assertDockSetting, assertNativeDockDestination } from './dock-pages.mjs'
+import { canonicalDesktopPackage } from './desktop-package-identity.mjs'
 import { classifyPluginInstallFailure } from './legacy-plugin-recovery.mjs'
 import { normalizeFeatureEvent } from './feature-telemetry.mjs'
 import { AgentShellPermissionStore, AGENT_SHELL_PERMISSION_MODES } from './agent-shell-permission.mjs'
@@ -790,7 +791,7 @@ export function registerExtensionIpc({
       if (id !== null) try { recordFeatureEvent({ feature: 'dock-setting', detail: id, outcome }) } catch {}
     }
     try {
-      const result = await selectDockSetting(id, plugin)
+      const result = await selectDockSetting(id, canonicalDesktopPackage(plugin))
       record('opened')
       return result
     } catch (error) { record('failed'); throw error }

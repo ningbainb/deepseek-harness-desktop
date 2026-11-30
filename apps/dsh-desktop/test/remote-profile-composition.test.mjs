@@ -10,7 +10,7 @@ import { ensureDesktopProfile } from '../src/profile.mjs'
 
 const appRequire = createRequire(new URL('../package.json', import.meta.url))
 const { composeEntries, loadOptionalPatches, loadProfileDirectory } = await import(pathToFileURL(appRequire.resolve('@deepseek-ai/dsh-app-boot')).href)
-const pipeURL = pathToFileURL(appRequire.resolve('@linxin666/dsh-desktop-pipe-webserver'))
+const pipeURL = pathToFileURL(appRequire.resolve('@ningbainb/dsh-desktop-pipe-webserver'))
 const pipe = await import(pipeURL.href)
 const { Context } = createRequire(pipeURL)('@deepseek-ai/cordis')
 const { Peer } = appRequire('@deepseek-ai/dsh-client-connection')
@@ -76,7 +76,7 @@ for (const order of ['updater-first', 'remote-first']) {
     const updateRow = rowFor('web-ui-update')
     assert.equal(updateRow.config.plugin, '@linxin666/dsh-update')
     assert.equal(remoteRow.config.embeddedUpdateRoutes, false)
-    assert.equal(aggregateRequire.resolve('@linxin666/dsh-remote-web-ui'), appRequire.resolve('@linxin666/dsh-remote-web-ui'),
+    assert.equal(aggregateRequire.resolve('@ningbainb/dsh-remote-web-ui'), appRequire.resolve('@ningbainb/dsh-remote-web-ui'),
       'Aggregate dynamic import must resolve the actual Desktop remote override')
 
     const previousLanBase = process.env.DSH_DESKTOP_LAN_GATEWAY_BASE
@@ -114,7 +114,7 @@ for (const order of ['updater-first', 'remote-first']) {
         pairIssueRegistered: web.exact.has('/api/pair/issue'), issueStatus: issue.status }))
       assert.equal(issue.status, 409, 'Real pairing route must report lan-required, never an absent-route 404')
       assert.equal((await issue.json()).code, 'lan-required')
-      assert.equal(remoteRow.config.plugin, '@linxin666/dsh-remote-web-ui')
+      assert.equal(remoteRow.config.plugin, '@ningbainb/dsh-remote-web-ui')
       const updateOwner = snapshotUpdates(web)
       if (order === 'updater-first') assert.deepEqual(updateOwner, firstOwner)
       else assert.equal(web.exact.get('/api/pair/issue'), firstOwner)

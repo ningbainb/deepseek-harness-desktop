@@ -8,7 +8,7 @@
 
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
-import * as desktop from '@linxin666/dsh-desktop-client'
+import * as desktop from '@ningbainb/dsh-desktop-client'
 
 const particleClient = vi.hoisted(() => vi.fn())
 

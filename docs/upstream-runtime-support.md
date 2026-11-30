@@ -46,3 +46,5 @@ The generator does not fetch a registry, repository, or network resource. Normal
 ```powershell
 node --test scripts/runtime-support.test.mjs scripts/runtime-support-matrix.test.mjs scripts/dsh-candidate-report.test.mjs scripts/dsh-candidate-execution.test.mjs scripts/resolve-dsh-candidate-input.test.mjs scripts/community-plugin-quality-report.test.mjs
 ```
+
+The Windows candidate runs the same native control approval and installed-plugin inventory checks as Desktop, followed by a UI Automation read on a synthetic Windows form. An unsuccessful or skipped check blocks candidate packaging. Legacy package resolution is checked against actual workspace exports and the two independently pinned registry builds. See the [identity contract tests](../packages/dsh-ningbainbdsh/tests/workspace-aliases.test.mjs).

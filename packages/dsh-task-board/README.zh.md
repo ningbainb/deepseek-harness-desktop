@@ -55,15 +55,15 @@ scripts/dsh-task-board.js                          # 一键挂载/卸载/状态 
 
 ## 安装
 
-推荐直接安装全家桶聚合包 `@linxin666/dsh-web-ui-all`（一个包装齐全部功能插件与皮肤），或单独安装本插件：
+npm 上已发布的全家桶为 `@linxin666/dsh-web-ui-all`。单独安装本插件时，请使用下方命令中的包名。
 
 ```sh
 ### 从 npm 安装（推荐）
 dsh plugin --profile web add @linxin666/dsh-client-ui-task-board
 
 ### 从仓库安装（开发调试）
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-task-board
 
@@ -102,8 +102,8 @@ profile 清单中注册的行：
 
 ```json
 {
-  "dependencies": { "@linxin666/dsh-client-ui-task-board": "link:/Users/zcl/code/dsh-web-ui/packages/dsh-task-board" },
-  "dsh": { "profile": { "bundles": [ "...", "@linxin666/dsh-client-ui-task-board" ] } }
+  "dependencies": { "@ningbainb/dsh-client-ui-task-board": "link:/Users/zcl/code/dsh-web-ui/packages/dsh-task-board" },
+  "dsh": { "profile": { "bundles": [ "...", "@ningbainb/dsh-client-ui-task-board" ] } }
 }
 ```
 

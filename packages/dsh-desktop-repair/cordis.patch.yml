@@ -2,4 +2,4 @@
 # profile. The ordinary desktop and desktop-builtins profiles do not mount it.
 - insert:
     - id: desktop-repair
-      name: '@linxin666/dsh-desktop-repair'
+      name: '@ningbainb/dsh-desktop-repair'

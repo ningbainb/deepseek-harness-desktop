@@ -12,7 +12,7 @@ const desktop = vi.hoisted(() => ({
   openDesktopSurface: vi.fn(),
 }))
 
-vi.mock('@linxin666/dsh-desktop-client', () => desktop)
+vi.mock('@ningbainb/dsh-desktop-client', () => desktop)
 
 import {
   DesktopCollaborationEntry,

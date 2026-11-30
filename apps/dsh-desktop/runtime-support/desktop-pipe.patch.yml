@@ -10,7 +10,7 @@
 
 - insert:
     - id: desktop-pipe-webserver
-      name: '@linxin666/dsh-desktop-pipe-webserver'
+      name: '@ningbainb/dsh-desktop-pipe-webserver'
 
 - id: web-runtime
   disabled: true

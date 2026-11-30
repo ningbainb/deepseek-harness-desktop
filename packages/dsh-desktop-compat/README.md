@@ -22,6 +22,8 @@ Open **More tools → ningbaiuse** to enable your browser or computer provider. 
 
 The Agent can inspect the native snapshot immediately. For a single text request about a control, the Host uses the words from the current user message to match visible labels, group names and numbers. A unique match keeps its native locator. Missing or tied targets stop the action until the search is refined. After a focused observation, the Host checks supported target-addressed inputs against the displayed references. They expire after one action, navigation, new user input or five minutes. Windows indexed actions must also match the process, window and snapshot. The native provider still handles the operation and its approval.
 
+For form input, name the field and its value, such as `Type "Ada" into the "Display name" field`. For a dropdown use `Select "Blue" from the "Theme" dropdown`. To check a result, add `then verify "Changes saved" is visible`. The next native read checks that exact visible text. A missing control leaves the page untouched. Windows uses the capabilities reported by the selected control.
+
 To search manually, mention `ningbaiuse`. The Agent can call `ningbaiuse({surface:"browser",query:"Save"})`, then the named native snapshot tool. The focused text keeps original target IDs and group labels. `offset` and `limit` page through matches in a fresh observation. The optional search tool is also available after a long general observation or an unsuccessful automatic search. A general short-page read uses the native tool directly.
 
 Use the words shown on screen. For example, `Team 12` finds controls in that group even when an unrelated button has the native reference `[12]`. To look up that exact reference, enter `[12]`. When a search has no target, try a shorter visible name or take a fresh snapshot.
@@ -83,6 +85,6 @@ The desktop compatibility layer connects to locally installed ACP v1 adapters ov
 ## Development
 
 ```bash
-pnpm --filter @linxin666/dsh-desktop-compat test
-pnpm --filter @linxin666/dsh-desktop-compat build
+pnpm --filter @ningbainb/dsh-desktop-compat test
+pnpm --filter @ningbainb/dsh-desktop-compat build
 ```

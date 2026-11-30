@@ -1,5 +1,5 @@
 {
-  "name": "@linxin666/dsh-value-mode",
+  "name": "@ningbainb/dsh-value-mode",
   "description": "Value Mode (性价比模式) plugin for DeepSeek Harness: uses an expert controller for top-level work and routes delegated subagent tasks to a configured executor model.",
   "version": "0.1.0",
   "type": "module",

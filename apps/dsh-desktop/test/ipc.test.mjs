@@ -377,6 +377,8 @@ test('Extension Dock deep links accept only the collaboration settings and plugi
   assert.deepEqual(normalizeDesktopDockOpenOptions({ setting: 'usage' }), { setting: 'usage' })
   assert.deepEqual(normalizeDesktopDockOpenOptions({ setting: 'agent-inbox' }), { setting: 'agent-inbox' })
   assert.deepEqual(normalizeDesktopDockOpenOptions({ setting: 'plugin-options', plugin: '@local/dsh-prompt-pilot' }), { setting: 'plugin-options', plugin: '@local/dsh-prompt-pilot' })
+  assert.deepEqual(normalizeDesktopDockOpenOptions({ setting: 'plugin-options', plugin: '@linxin666/dsh-release-plugin-adapter' }),
+    { setting: 'plugin-options', plugin: '@ningbainb/dsh-release-plugin-adapter' })
   assert.deepEqual(normalizeDesktopDockOpenOptions({ setting: 'plugin-options' }), { setting: 'plugin-options' })
   assert.deepEqual(normalizeDesktopDockOpenOptions({ tab: 'market' }), { tab: 'market' })
   assert.deepEqual(normalizeDesktopDockOpenOptions({ tab: 'plugins' }), { tab: 'plugins' })

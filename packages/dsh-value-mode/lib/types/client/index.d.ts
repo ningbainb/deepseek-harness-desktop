@@ -1,5 +1,5 @@
 /**
- * @module @linxin666/dsh-value-mode/client
+ * @module @ningbainb/dsh-value-mode/client
  * Browser half of the Value Mode (性价比模式) plugin.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis';

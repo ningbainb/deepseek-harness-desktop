@@ -1,5 +1,5 @@
 {
-  "name": "@linxin666/dsh-client-ui-web-ui-settings",
+  "name": "@ningbainb/dsh-client-ui-web-ui-settings",
   "description": "Web UI plugin group for the dsh settings page: one first-level settings section that hosts the dsh-web-ui family plugins' enable switches and configuration forms.",
   "author": "ningbainb",
   "version": "0.2.3-desktop.1",
@@ -43,8 +43,8 @@
     "react": "^18.2.0"
   },
   "dependencies": {
-    "@linxin666/dsh-client-ui-model-preferences": "workspace:*",
-    "@linxin666/dsh-desktop-client": "workspace:*",
+    "@ningbainb/dsh-client-ui-model-preferences": "workspace:*",
+    "@ningbainb/dsh-desktop-client": "workspace:*",
     "@linxin666/dsh-particle-theme": "workspace:*",
     "schemastery": "^3.18.0"
   },

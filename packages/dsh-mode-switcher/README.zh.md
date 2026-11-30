@@ -21,7 +21,7 @@
 
 ```sh
 pnpm install
-pnpm --filter @linxin666/dsh-client-ui-mode-switcher build
+pnpm --filter @ningbainb/dsh-client-ui-mode-switcher build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-mode-switcher
 ```
 
@@ -30,9 +30,9 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-mode-switcher
 ## 开发
 
 ```sh
-pnpm --filter @linxin666/dsh-client-ui-mode-switcher typecheck
-pnpm --filter @linxin666/dsh-client-ui-mode-switcher test
-pnpm --filter @linxin666/dsh-client-ui-mode-switcher build
+pnpm --filter @ningbainb/dsh-client-ui-mode-switcher typecheck
+pnpm --filter @ningbainb/dsh-client-ui-mode-switcher test
+pnpm --filter @ningbainb/dsh-client-ui-mode-switcher build
 ```
 
 ## 许可证

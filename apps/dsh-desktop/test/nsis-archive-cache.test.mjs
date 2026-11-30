@@ -7,7 +7,7 @@ test('installer reuse invalidates only its exact generated NSIS cache, preservin
   const { invalidateNsisArchiveCache } = await import('../scripts/nsis-archive-cache.mjs')
   const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-nsis-cache-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const cache = join(root, '@linxin666dsh-desktop-5.2.0-x64.nsis.7z')
+  const cache = join(root, '@ningbainbdsh-desktop-5.2.0-x64.nsis.7z')
   await writeFile(cache, 'interrupted-archive')
   await writeFile(join(root, 'user-backup.7z'), 'retain')
   assert.equal(await invalidateNsisArchiveCache(root, '5.2.0'), true)

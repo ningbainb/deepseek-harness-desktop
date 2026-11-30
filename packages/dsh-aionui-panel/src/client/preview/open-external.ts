@@ -1,7 +1,7 @@
 /** User-visible failure handling for the optional Desktop native-file action. */
 
-import { openWorkspaceFile } from '@linxin666/dsh-desktop-client'
-import type { WorkspaceFileOpenRequest, WorkspaceFileOpenResult } from '@linxin666/dsh-desktop-client'
+import { openWorkspaceFile } from '@ningbainb/dsh-desktop-client'
+import type { WorkspaceFileOpenRequest, WorkspaceFileOpenResult } from '@ningbainb/dsh-desktop-client'
 import { toast } from '../components/overlay.tsx'
 import { t } from '../locales.ts'
 

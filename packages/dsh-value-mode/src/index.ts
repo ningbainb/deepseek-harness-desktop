@@ -1,5 +1,5 @@
 /**
- * @module @linxin666/dsh-value-mode
+ * @module @ningbainb/dsh-value-mode
  * Value Mode (性价比模式) DSH Plugin
  *
  * Balances coding performance and model cost by using the expert model as the

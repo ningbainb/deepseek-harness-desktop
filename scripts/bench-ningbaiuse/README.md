@@ -109,8 +109,15 @@ node --use-system-ca --experimental-import-meta-resolve scripts/bench-ningbaiuse
 node --use-system-ca --experimental-import-meta-resolve scripts/bench-ningbaiuse/go-actions.mjs $profileDir $resultsDir all
 ```
 
-`probe` checks local provider configuration. `browser` and `windows` run one surface. `baseline` exercises only the fixed browser text-entry and option-selection pair, and accepts an optional final argument with the path to a prior built ningbaiuse module exporting `installNingbaiuse`. Each action run writes its choices, provider counts and expected and observed state to `actions-<mode>.json`. A state mismatch or incorrect dispatch returns a nonzero exit.
+`probe` checks local provider configuration. `browser` and `windows` run one surface. Pass a prior module with an exported `installNingbaiuse` as the final argument to `all` to compare all eight tasks. The optional `baseline` mode runs only the text-entry and option-selection pair. Keep separate output directories for each version. `actions-<mode>.json` records model choices, dispatch, provider usage and observed form state. A failed case is retained and the runner returns a nonzero exit after the fixed set.
 
-On Windows the implementation at `a0ff561c` completed one of the two paired browser tasks. It entered Ada but could not find Theme to select Blue. The current implementation completed both. The provider reported 1,599 total inference tokens for those same two requests on the previous version and 1,420 on the current version, an 11.2% reduction in this sample.
+A Windows run compared the same eight synthetic tasks using the configured OpenCode Go DeepSeek V4.1 Flash model. The old adapter used six source files checked against commit `a0ff561c`. The provider reported the following counts for tool-choice requests.
 
-The full current set passed 8/8 with 7,947 provider-reported tokens. Chromium completed text entry, option selection, checking a box, selecting Personal's Save over Project's Save, and stopping when Archive was absent. Windows completed text entry, checked Notifications, and stopped on the same missing target. Six actions reached native drivers. Both missing-target cases left the form unchanged. The Windows fixture independently confirmed the edited name and the checkbox's off/on transition. Counts cover input and output for this benchmark's tool-choice requests. Whole-chat cost and peak memory were outside this measurement.
+| Version | Browser | Windows | Native actions | Input tokens | Output tokens | Total tokens |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `a0ff561c` | 4/5 | 3/3 | 5 | 8,758 | 453 | 9,211 |
+| Updated | 5/5 | 3/3 | 6 | 7,347 | 600 | 7,947 |
+
+The previous adapter returned “No matching control” when asked to choose Blue in the Theme list. The model stopped and the browser fixture stayed Red. The updated adapter exposed the list and a real selection changed it to Blue. Both versions entered Ada, checked Notifications, saved to Personal, and stopped safely on missing targets. Fresh Windows observations confirmed the name and checkbox state after each action.
+
+Across these eight requests the updated adapter used 1,411 fewer input tokens and 147 more output tokens, reducing the total by 1,264 tokens (13.7%). Several individual requests increased, including the newly successful selection. The sample covers this model and these fixtures. Whole-chat cost, repeated-run variability and peak memory were outside this measurement.

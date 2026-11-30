@@ -7,7 +7,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { EventEmitter } from "node:events"
 import {
-  AGGREGATE_PACKAGE,
   checkUpdates,
   compareVersions,
   familyChildren,
@@ -18,6 +17,10 @@ import {
   resolveUpdateTarget,
   runUpdate,
 } from "../src/update.ts"
+
+// Published profiles keep their original package identities across upgrades.
+const AGGREGATE_PACKAGE = '@linxin666/dsh-web-ui-all'
+const canonicalAggregate = '@ningbainb/dsh-web-ui-all'
 
 /** One temp fixture root per suite; removed after each test. */
 let fixture: string | undefined
@@ -138,6 +141,18 @@ describe("findProfile", () => {
 })
 
 describe("resolveAnchorManifest", () => {
+  it.each([
+    [[canonicalAggregate, AGGREGATE_PACKAGE], canonicalAggregate],
+    [[AGGREGATE_PACKAGE, '@ningbainb/dsh-remote-web-ui'], AGGREGATE_PACKAGE],
+    [['@ningbainb/dsh-remote-web-ui'], '@ningbainb/dsh-remote-web-ui'],
+    [['@linxin666/dsh-remote-web-ui'], '@linxin666/dsh-remote-web-ui'],
+  ] as const)("resolves installed package identities %j", (installed, selected) => {
+    const manifests = new Set(installed.map(name => name + '/package.json'))
+    expect(resolveAnchorManifest(spec => {
+      if (manifests.has(spec)) return spec
+      throw new Error('missing')
+    })).toBe(selected + '/package.json')
+  })
   it("prefers the aggregate over the self package", () => {
     const resolve = (specifier: string) => {
       if (specifier.startsWith(AGGREGATE_PACKAGE)) return "/pkg/all/package.json"
@@ -158,6 +173,45 @@ describe("resolveAnchorManifest", () => {
 })
 
 describe("checkUpdates", () => {
+  it.each([
+    { profileSpec: 'workspace:*', childSpec: '^1.0.0' },
+    { profileSpec: 'file:../aggregate', childSpec: 'workspace:^' },
+    { profileSpec: '1.0.0', childSpec: 'workspace:*' },
+  ])("keeps a workspace installation offline with %o", async ({ profileSpec, childSpec }) => {
+    const profileDir = join(makeFixture(), 'profiles', 'web')
+    const pkg = (name: string) => join(profileDir, 'node_modules', name)
+    const child = '@ningbainb/nbfast'
+    writeManifest(profileDir, { name: 'dsh-profile-web', dependencies: { [canonicalAggregate]: profileSpec } })
+    writeManifest(pkg(canonicalAggregate), { name: canonicalAggregate, version: '1.0.0', dependencies: { [child]: childSpec } })
+    writeManifest(pkg(child), { name: child, version: '0.5.0' })
+    const anchorManifestPath = join(pkg(canonicalAggregate), 'package.json')
+    const fetchLatest = vi.fn(async () => '9.9.9')
+    expect(await checkUpdates({ anchorManifestPath, resolve: spec => pkg(spec), fetchLatest })).toEqual({
+      mode: 'link', profileName: 'web', anchor: canonicalAggregate, outdated: false,
+      packages: [
+        { name: canonicalAggregate, current: '1.0.0', outdated: false },
+        { name: child, current: '0.5.0', outdated: false },
+      ],
+    })
+    expect(fetchLatest).not.toHaveBeenCalled()
+    expect(resolveUpdateTarget({ anchorManifestPath })).toEqual({ error: 'link' })
+  })
+  it("updates registry-managed members under their installed identities in a mixed-scope profile", async () => {
+    const profileDir = join(makeFixture(), 'profiles', 'web')
+    const pkg = (name: string) => join(profileDir, 'node_modules', name)
+    const names = [canonicalAggregate, '@ningbainb/nbfast', '@linxin666/dsh-particle-theme']
+    writeManifest(profileDir, { name: 'dsh-profile-web', dependencies: { [canonicalAggregate]: '^1.0.0' } })
+    writeManifest(pkg(canonicalAggregate), { name: canonicalAggregate, version: '1.0.0',
+      dependencies: { [names[1]]: '1.0.0', [names[2]]: '1.0.0', '@deepseek-ai/sdk': '1.0.0' } })
+    for (const name of names.slice(1)) writeManifest(pkg(name), { name, version: '1.0.0' })
+    const anchorManifestPath = join(pkg(canonicalAggregate), 'package.json')
+    const fetchLatest = vi.fn(async () => '1.0.1')
+    const status = await checkUpdates({ anchorManifestPath, resolve: spec => pkg(spec), fetchLatest })
+    expect(status.mode).toBe('npm')
+    expect(status.packages).toEqual(names.map(name => ({ name, current: '1.0.0', latest: '1.0.1', outdated: true })))
+    expect(fetchLatest.mock.calls).toEqual(names.map(name => [name]))
+    expect(resolveUpdateTarget({ anchorManifestPath })).toEqual({ profileName: 'web', profileDir, packages: names })
+  })
   it("reports an outdated npm install with per-package comparison", async () => {
     const anchor = npmFixture("0.1.10", "0.1.9")
     const status = await checkUpdates({

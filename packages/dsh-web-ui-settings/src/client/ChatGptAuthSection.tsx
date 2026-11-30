@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 import type { ChatGptAuthState, ChatGptLoginMode } from '../chatgpt-auth-protocol.ts'
 import { chatGptAuthClient, ChatGptAuthClientError } from './chatgpt-auth-client.ts'
 import { reportFeatureEvent } from './feature-telemetry.ts'

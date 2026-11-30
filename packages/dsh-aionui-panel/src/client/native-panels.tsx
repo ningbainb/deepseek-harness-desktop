@@ -25,12 +25,12 @@ export function bindNativePanelOwnership(ctx: Context, layout: Pick<PanelLayoutC
 
 export const nativePanelDefinitions: readonly SidebarRightTabDefinition[] = [
   {
-    id: '@linxin666/dsh-client-ui-aionui-panel/files', kind: NATIVE_FILE_TOOLS,
+    id: '@ningbainb/dsh-client-ui-aionui-panel/files', kind: NATIVE_FILE_TOOLS,
     title: () => t('native.files'),
     guide: [{ id: 'files', order: 20, title: () => t('native.files'), description: () => t('native.filesHint') }],
   },
   {
-    id: '@linxin666/dsh-client-ui-aionui-panel/changes', kind: NATIVE_GIT_CHANGES,
+    id: '@ningbainb/dsh-client-ui-aionui-panel/changes', kind: NATIVE_GIT_CHANGES,
     title: () => t('native.changes'),
     guide: [{ id: 'changes', order: 30, title: () => t('native.changes'), description: () => t('native.changesHint') }],
   },

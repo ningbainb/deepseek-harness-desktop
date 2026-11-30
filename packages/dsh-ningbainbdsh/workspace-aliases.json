@@ -1,0 +1,22 @@
+{
+  "@linxin666/dsh-client-ui-aionui-panel": "@ningbainb/dsh-client-ui-aionui-panel",
+  "@linxin666/dsh-client-ui-git-graph": "@ningbainb/dsh-client-ui-git-graph",
+  "@linxin666/dsh-client-ui-mode-switcher": "@ningbainb/dsh-client-ui-mode-switcher",
+  "@linxin666/dsh-client-ui-model-preferences": "@ningbainb/dsh-client-ui-model-preferences",
+  "@linxin666/dsh-client-ui-task-board": "@ningbainb/dsh-client-ui-task-board",
+  "@linxin666/dsh-client-ui-web-ui-settings": "@ningbainb/dsh-client-ui-web-ui-settings",
+  "@linxin666/dsh-desktop-client": "@ningbainb/dsh-desktop-client",
+  "@linxin666/dsh-desktop-client-hmr": "@ningbainb/dsh-desktop-client-hmr",
+  "@linxin666/dsh-desktop-compat": "@ningbainb/dsh-desktop-compat",
+  "@linxin666/dsh-desktop-pipe-webserver": "@ningbainb/dsh-desktop-pipe-webserver",
+  "@linxin666/dsh-desktop-repair": "@ningbainb/dsh-desktop-repair",
+  "@linxin666/dsh-liangshen": "@ningbainb/dsh-liangshen",
+  "@linxin666/dsh-live-stats": "@ningbainb/dsh-live-stats",
+  "@linxin666/dsh-pet": "@ningbainb/dsh-pet",
+  "@linxin666/dsh-release-plugin-adapter": "@ningbainb/dsh-release-plugin-adapter",
+  "@linxin666/dsh-remote-web-ui": "@ningbainb/dsh-remote-web-ui",
+  "@linxin666/dsh-ssh": "@ningbainb/dsh-ssh",
+  "@linxin666/dsh-tool-describe-image": "@ningbainb/dsh-tool-describe-image",
+  "@linxin666/dsh-value-mode": "@ningbainb/dsh-value-mode",
+  "@linxin666/dsh-web-ui-all": "@ningbainb/dsh-web-ui-all"
+}

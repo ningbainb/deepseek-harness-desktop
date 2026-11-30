@@ -401,7 +401,7 @@ try {
   })
   try {
     await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: runtimeReadyTimeoutMs })
-    await page.waitForSelector('style[data-plugin="@linxin666/dsh-client-ui-aionui-panel"]', {
+    await page.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-aionui-panel"]', {
       state: 'attached',
       timeout: runtimeReadyTimeoutMs,
     })

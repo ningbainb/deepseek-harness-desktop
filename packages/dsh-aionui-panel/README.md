@@ -6,15 +6,15 @@ English | [中文](README.zh.md)
 
 ## Install
 
-Install the family aggregate package `@linxin666/dsh-web-ui-all` (all plugins and skins in one) or this plugin alone:
+The published npm bundle is `@linxin666/dsh-web-ui-all`. To install only this plugin, use the package name below.
 
 ```sh
 # Recommended: install directly from npm
 dsh plugin --profile web add @linxin666/dsh-client-ui-aionui-panel
 
 # Or from the repository (development loop)
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-aionui-panel
 

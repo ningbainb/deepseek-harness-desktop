@@ -36,7 +36,7 @@ DeepSeek Harness 性价比模式（Value Mode）V2 插件：由专家主控模�
 
 ```sh
 pnpm install
-pnpm --filter @linxin666/dsh-value-mode build
+pnpm --filter @ningbainb/dsh-value-mode build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-value-mode
 ```
 
@@ -56,9 +56,9 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-value-mode
 ## 开发与测试
 
 ```sh
-pnpm --filter @linxin666/dsh-value-mode typecheck
-pnpm --filter @linxin666/dsh-value-mode test
-pnpm --filter @linxin666/dsh-value-mode build
+pnpm --filter @ningbainb/dsh-value-mode typecheck
+pnpm --filter @ningbainb/dsh-value-mode test
+pnpm --filter @ningbainb/dsh-value-mode build
 ```
 
 ## 许可证

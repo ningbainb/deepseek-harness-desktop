@@ -104,7 +104,7 @@ try {
     await debuggerSession.send('Debugger.enable')
   }
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: runtimeReadyTimeoutMs })
-  await page.waitForSelector('style[data-plugin="@linxin666/dsh-client-ui-mode-switcher"]', {
+  await page.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-mode-switcher"]', {
     state: 'attached',
     timeout: runtimeReadyTimeoutMs,
   })

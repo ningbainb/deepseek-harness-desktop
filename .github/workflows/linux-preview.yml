@@ -81,7 +81,7 @@ jobs:
           )
           NODE
       - name: Build the Linux x64 deb installer
-        run: pnpm --filter @linxin666/dsh-desktop pack:linux
+        run: pnpm --filter @ningbainb/dsh-desktop pack:linux
       - name: Verify browser component with the packaged Electron carrier
         env:
           DSH_BROWSER_COMPONENT_CARRIER: ${{ github.workspace }}/apps/dsh-desktop/dist/linux-unpacked/deepseek-harness-desktop
@@ -91,11 +91,11 @@ jobs:
       - name: Verify the single installer and deb updater payload
         run: node apps/dsh-desktop/scripts/verify-distribution-artifacts.mjs linux
       - name: Verify packaged Linux runtime
-        run: pnpm --filter @linxin666/dsh-desktop pack:verify:linux
+        run: pnpm --filter @ningbainb/dsh-desktop pack:verify:linux
       - name: Verify bundled Office preview conversion and recalculation
         run: node apps/dsh-desktop/scripts/verify-office-runtime.mjs --resources apps/dsh-desktop/dist/linux-unpacked/resources --output apps/dsh-desktop/dist/office-runtime-verification
       - name: Verify packaged Landlock enforcement
-        run: pnpm --filter @linxin666/dsh-desktop pack:sandbox:linux
+        run: pnpm --filter @ningbainb/dsh-desktop pack:sandbox:linux
       - name: Run packaged Electron smoke under Xvfb
         shell: bash
         run: |
@@ -104,7 +104,7 @@ jobs:
           sudo chown root:root "$sandbox"
           sudo chmod 4755 "$sandbox"
           test "$(stat -c '%U:%G %a' "$sandbox")" = 'root:root 4755'
-          xvfb-run -a pnpm --filter @linxin666/dsh-desktop pack:smoke:linux
+          xvfb-run -a pnpm --filter @ningbainb/dsh-desktop pack:smoke:linux
       - name: Validate Linux archives and write checksums
         shell: bash
         working-directory: apps/dsh-desktop/dist
@@ -273,7 +273,7 @@ jobs:
           set -Eeuo pipefail
           trap 'status=$?; printf "::error::Ubuntu 24 packaged-runtime line=%s status=%s command=%s\n" "$LINENO" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
           printf '[ubuntu24] verify the real installed packaged runtime\n'
-          pnpm --filter @linxin666/dsh-desktop pack:verify:linux | tee apps/dsh-desktop/dist/linux-ubuntu24-qa/package.log
+          pnpm --filter @ningbainb/dsh-desktop pack:verify:linux | tee apps/dsh-desktop/dist/linux-ubuntu24-qa/package.log
       - name: Verify the same bundled Office engines on Ubuntu 24
         run: node apps/dsh-desktop/scripts/verify-office-runtime.mjs --resources apps/dsh-desktop/dist/linux-unpacked/resources --output apps/dsh-desktop/dist/linux-ubuntu24-qa/office-runtime-verification
       - name: Verify the downloaded Landlock engine on Ubuntu 24
@@ -282,7 +282,7 @@ jobs:
           set -Eeuo pipefail
           trap 'status=$?; printf "::error::Ubuntu 24 Landlock line=%s status=%s command=%s\n" "$LINENO" "$status" "$BASH_COMMAND" >&2; exit "$status"' ERR
           printf '[ubuntu24] verify the installed Landlock engine\n'
-          pnpm --filter @linxin666/dsh-desktop pack:sandbox:linux | tee apps/dsh-desktop/dist/linux-ubuntu24-qa/sandbox.log
+          pnpm --filter @ningbainb/dsh-desktop pack:sandbox:linux | tee apps/dsh-desktop/dist/linux-ubuntu24-qa/sandbox.log
       - name: Run the downloaded Electron under Ubuntu 24 Xvfb
         shell: bash
         run: |
@@ -295,7 +295,7 @@ jobs:
           printf 'Installed sandbox ownership/mode=%s\n' "$(stat -c '%U:%G %a' "$sandbox")"
           test "$(stat -c '%U:%G %a' "$sandbox")" = 'root:root 4755'
           printf '[ubuntu24] launch the installed application under native Xvfb with its sandbox enabled\n'
-          xvfb-run -a pnpm --filter @linxin666/dsh-desktop pack:smoke:linux | tee apps/dsh-desktop/dist/linux-ubuntu24-qa/smoke.log
+          xvfb-run -a pnpm --filter @ningbainb/dsh-desktop pack:smoke:linux | tee apps/dsh-desktop/dist/linux-ubuntu24-qa/smoke.log
       - name: Record Ubuntu 24 acceptance for the shared installer
         shell: bash
         working-directory: apps/dsh-desktop/dist

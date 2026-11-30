@@ -11,203 +11,6 @@
   "upstreamVersion": "0.2.3-alpha.2",
   "entries": [
     {
-      "packageName": "@linxin666/dsh-client-ui-aionui-panel",
-      "version": "0.1.15",
-      "manifestPath": "packages/dsh-aionui-panel/package.json",
-      "license": "Apache-2.0",
-      "compatibility": {
-        "desktop": {
-          "range": ">=2.7.0 <4.0.0",
-          "api": "^1.2.0"
-        },
-        "runtime": {
-          "range": "^0.1.1-rc.1 || ^0.1.5-alpha.1",
-          "evidence": {
-            "providerId": "dsh-cli-provider-v1",
-            "runtime": "0.1.5-alpha.1",
-            "desktop": "3.4.0",
-            "verifiedAt": "2026-09-09",
-            "matrixArtifact": "runtime-support/supported-runtimes.json"
-          }
-        },
-        "capabilities": [
-          "workspace-files.open"
-        ],
-        "surfaces": [
-          "main"
-        ]
-      },
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-client-ui-aionui-panel build",
-          "pnpm --filter @linxin666/dsh-client-ui-aionui-panel test",
-          "pnpm --filter @linxin666/dsh-client-ui-aionui-panel typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": true,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-client-ui-git-graph",
-      "version": "0.1.18",
-      "manifestPath": "packages/dsh-git-graph/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown --config tsdown.prepare.config.ts"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-client-ui-git-graph build",
-          "pnpm --filter @linxin666/dsh-client-ui-git-graph test",
-          "pnpm --filter @linxin666/dsh-client-ui-git-graph typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-client-ui-mode-switcher",
-      "version": "0.1.0",
-      "manifestPath": "packages/dsh-mode-switcher/package.json",
-      "license": "BSD-3-Clause",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-client-ui-mode-switcher build",
-          "pnpm --filter @linxin666/dsh-client-ui-mode-switcher test",
-          "pnpm --filter @linxin666/dsh-client-ui-mode-switcher typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-client-ui-model-preferences",
-      "version": "0.1.0",
-      "manifestPath": "packages/dsh-model-preferences/package.json",
-      "license": "BSD-3-Clause",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-client-ui-model-preferences build",
-          "pnpm --filter @linxin666/dsh-client-ui-model-preferences test",
-          "pnpm --filter @linxin666/dsh-client-ui-model-preferences typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
       "packageName": "@linxin666/dsh-client-ui-skin-blue-fantasy",
       "version": "0.1.15",
       "manifestPath": "packages/skins/blue-fantasy/package.json",
@@ -724,327 +527,6 @@
       }
     },
     {
-      "packageName": "@linxin666/dsh-client-ui-task-board",
-      "version": "0.1.18",
-      "manifestPath": "packages/dsh-task-board/package.json",
-      "license": "Apache-2.0",
-      "compatibility": {
-        "desktop": {
-          "range": ">=2.7.0 <4.0.0",
-          "api": "^1.2.0"
-        },
-        "runtime": {
-          "range": "^0.1.1-rc.1 || ^0.1.5-alpha.1",
-          "evidence": {
-            "providerId": "dsh-cli-provider-v1",
-            "runtime": "0.1.5-alpha.1",
-            "desktop": "3.4.0",
-            "verifiedAt": "2026-09-09",
-            "matrixArtifact": "runtime-support/supported-runtimes.json"
-          }
-        },
-        "surfaces": [
-          "main"
-        ]
-      },
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "pnpm run build"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-client-ui-task-board build",
-          "pnpm --filter @linxin666/dsh-client-ui-task-board test",
-          "pnpm --filter @linxin666/dsh-client-ui-task-board typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": true,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-client-ui-web-ui-settings",
-      "version": "0.2.3-desktop.1",
-      "manifestPath": "packages/dsh-web-ui-settings/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-client-ui-web-ui-settings build",
-          "pnpm --filter @linxin666/dsh-client-ui-web-ui-settings test",
-          "pnpm --filter @linxin666/dsh-client-ui-web-ui-settings typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-desktop-client-hmr",
-      "version": "0.1.0",
-      "manifestPath": "packages/dsh-desktop-client-hmr/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-desktop-client-hmr build",
-          "pnpm --filter @linxin666/dsh-desktop-client-hmr test",
-          "pnpm --filter @linxin666/dsh-desktop-client-hmr typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-desktop-compat",
-      "version": "2.0.0",
-      "manifestPath": "packages/dsh-desktop-compat/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-desktop-compat build",
-          "pnpm --filter @linxin666/dsh-desktop-compat test",
-          "pnpm --filter @linxin666/dsh-desktop-compat typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-desktop-repair",
-      "version": "0.1.0",
-      "manifestPath": "packages/dsh-desktop-repair/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-desktop-repair build",
-          "pnpm --filter @linxin666/dsh-desktop-repair test",
-          "pnpm --filter @linxin666/dsh-desktop-repair typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-liangshen",
-      "version": "0.1.15",
-      "manifestPath": "packages/dsh-liangshen/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-liangshen build",
-          "pnpm --filter @linxin666/dsh-liangshen test",
-          "pnpm --filter @linxin666/dsh-liangshen typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-live-stats",
-      "version": "0.1.15",
-      "manifestPath": "packages/dsh-live-stats/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-live-stats build",
-          "pnpm --filter @linxin666/dsh-live-stats test",
-          "pnpm --filter @linxin666/dsh-live-stats typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
       "packageName": "@linxin666/dsh-particle-theme",
       "version": "0.1.15",
       "manifestPath": "packages/dsh-particle-theme/package.json",
@@ -1067,133 +549,6 @@
           "pnpm --filter @linxin666/dsh-particle-theme build",
           "pnpm --filter @linxin666/dsh-particle-theme test",
           "pnpm --filter @linxin666/dsh-particle-theme typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-pet",
-      "version": "0.1.15",
-      "manifestPath": "packages/dsh-pet/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown --config tsdown.prepare.config.ts"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-pet build",
-          "pnpm --filter @linxin666/dsh-pet test",
-          "pnpm --filter @linxin666/dsh-pet typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-release-plugin-adapter",
-      "version": "0.1.0",
-      "manifestPath": "packages/dsh-release-plugin-adapter/package.json",
-      "license": "MIT",
-      "compatibility": null,
-      "installScripts": [],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-release-plugin-adapter build",
-          "pnpm --filter @linxin666/dsh-release-plugin-adapter test",
-          "pnpm --filter @linxin666/dsh-release-plugin-adapter typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-remote-web-ui",
-      "version": "0.1.15",
-      "manifestPath": "packages/dsh-remote-web-ui/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown --config tsdown.prepare.config.ts"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-remote-web-ui build",
-          "pnpm --filter @linxin666/dsh-remote-web-ui test",
-          "pnpm --filter @linxin666/dsh-remote-web-ui typecheck"
         ]
       },
       "ci": {
@@ -1253,181 +608,6 @@
         "compatibilityDeclared": false,
         "buildDeclared": true,
         "testsDeclared": false,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-ssh",
-      "version": "0.1.18",
-      "manifestPath": "packages/dsh-ssh/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "pnpm run build"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-ssh build",
-          "pnpm --filter @linxin666/dsh-ssh test",
-          "pnpm --filter @linxin666/dsh-ssh typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-tool-describe-image",
-      "version": "0.1.15",
-      "manifestPath": "packages/dsh-tool-describe-image/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-tool-describe-image build",
-          "pnpm --filter @linxin666/dsh-tool-describe-image test",
-          "pnpm --filter @linxin666/dsh-tool-describe-image typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-value-mode",
-      "version": "0.1.0",
-      "manifestPath": "packages/dsh-value-mode/package.json",
-      "license": "BSD-3-Clause",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-value-mode build",
-          "pnpm --filter @linxin666/dsh-value-mode test",
-          "pnpm --filter @linxin666/dsh-value-mode typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
-      "packageName": "@linxin666/dsh-web-ui-all",
-      "version": "0.1.15",
-      "manifestPath": "packages/dsh-web-ui-all/package.json",
-      "license": "Apache-2.0",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @linxin666/dsh-web-ui-all build",
-          "pnpm --filter @linxin666/dsh-web-ui-all test"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
         "ciPassed": false,
         "smokePassed": false
       }
@@ -1565,6 +745,309 @@
       }
     },
     {
+      "packageName": "@ningbainb/dsh-client-ui-aionui-panel",
+      "version": "0.1.15",
+      "manifestPath": "packages/dsh-aionui-panel/package.json",
+      "license": "Apache-2.0",
+      "compatibility": {
+        "desktop": {
+          "range": ">=2.7.0 <4.0.0",
+          "api": "^1.2.0"
+        },
+        "runtime": {
+          "range": "^0.1.1-rc.1 || ^0.1.5-alpha.1",
+          "evidence": {
+            "providerId": "dsh-cli-provider-v1",
+            "runtime": "0.1.5-alpha.1",
+            "desktop": "3.4.0",
+            "verifiedAt": "2026-09-09",
+            "matrixArtifact": "runtime-support/supported-runtimes.json"
+          }
+        },
+        "capabilities": [
+          "workspace-files.open"
+        ],
+        "surfaces": [
+          "main"
+        ]
+      },
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-client-ui-aionui-panel build",
+          "pnpm --filter @ningbainb/dsh-client-ui-aionui-panel test",
+          "pnpm --filter @ningbainb/dsh-client-ui-aionui-panel typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": true,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-client-ui-git-graph",
+      "version": "0.1.18",
+      "manifestPath": "packages/dsh-git-graph/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown --config tsdown.prepare.config.ts"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-client-ui-git-graph build",
+          "pnpm --filter @ningbainb/dsh-client-ui-git-graph test",
+          "pnpm --filter @ningbainb/dsh-client-ui-git-graph typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-client-ui-mode-switcher",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-mode-switcher/package.json",
+      "license": "BSD-3-Clause",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-client-ui-mode-switcher build",
+          "pnpm --filter @ningbainb/dsh-client-ui-mode-switcher test",
+          "pnpm --filter @ningbainb/dsh-client-ui-mode-switcher typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-client-ui-model-preferences",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-model-preferences/package.json",
+      "license": "BSD-3-Clause",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-client-ui-model-preferences build",
+          "pnpm --filter @ningbainb/dsh-client-ui-model-preferences test",
+          "pnpm --filter @ningbainb/dsh-client-ui-model-preferences typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-client-ui-task-board",
+      "version": "0.1.18",
+      "manifestPath": "packages/dsh-task-board/package.json",
+      "license": "Apache-2.0",
+      "compatibility": {
+        "desktop": {
+          "range": ">=2.7.0 <4.0.0",
+          "api": "^1.2.0"
+        },
+        "runtime": {
+          "range": "^0.1.1-rc.1 || ^0.1.5-alpha.1",
+          "evidence": {
+            "providerId": "dsh-cli-provider-v1",
+            "runtime": "0.1.5-alpha.1",
+            "desktop": "3.4.0",
+            "verifiedAt": "2026-09-09",
+            "matrixArtifact": "runtime-support/supported-runtimes.json"
+          }
+        },
+        "surfaces": [
+          "main"
+        ]
+      },
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "pnpm run build"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-client-ui-task-board build",
+          "pnpm --filter @ningbainb/dsh-client-ui-task-board test",
+          "pnpm --filter @ningbainb/dsh-client-ui-task-board typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": true,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-client-ui-web-ui-settings",
+      "version": "0.2.3-desktop.1",
+      "manifestPath": "packages/dsh-web-ui-settings/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-client-ui-web-ui-settings build",
+          "pnpm --filter @ningbainb/dsh-client-ui-web-ui-settings test",
+          "pnpm --filter @ningbainb/dsh-client-ui-web-ui-settings typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
       "packageName": "@ningbainb/dsh-data-location",
       "version": "0.1.0",
       "manifestPath": "packages/dsh-data-location/package.json",
@@ -1587,6 +1070,133 @@
           "pnpm --filter @ningbainb/dsh-data-location build",
           "pnpm --filter @ningbainb/dsh-data-location test",
           "pnpm --filter @ningbainb/dsh-data-location typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-desktop-client-hmr",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-desktop-client-hmr/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-desktop-client-hmr build",
+          "pnpm --filter @ningbainb/dsh-desktop-client-hmr test",
+          "pnpm --filter @ningbainb/dsh-desktop-client-hmr typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-desktop-compat",
+      "version": "2.0.0",
+      "manifestPath": "packages/dsh-desktop-compat/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-desktop-compat build",
+          "pnpm --filter @ningbainb/dsh-desktop-compat test",
+          "pnpm --filter @ningbainb/dsh-desktop-compat typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-desktop-repair",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-desktop-repair/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-desktop-repair build",
+          "pnpm --filter @ningbainb/dsh-desktop-repair test",
+          "pnpm --filter @ningbainb/dsh-desktop-repair typecheck"
         ]
       },
       "ci": {
@@ -1675,6 +1285,94 @@
           "pnpm --filter @ningbainb/dsh-im-hub build",
           "pnpm --filter @ningbainb/dsh-im-hub test",
           "pnpm --filter @ningbainb/dsh-im-hub typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-liangshen",
+      "version": "0.1.15",
+      "manifestPath": "packages/dsh-liangshen/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-liangshen build",
+          "pnpm --filter @ningbainb/dsh-liangshen test",
+          "pnpm --filter @ningbainb/dsh-liangshen typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-live-stats",
+      "version": "0.1.15",
+      "manifestPath": "packages/dsh-live-stats/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-live-stats build",
+          "pnpm --filter @ningbainb/dsh-live-stats test",
+          "pnpm --filter @ningbainb/dsh-live-stats typecheck"
         ]
       },
       "ci": {
@@ -1873,6 +1571,50 @@
       }
     },
     {
+      "packageName": "@ningbainb/dsh-pet",
+      "version": "0.1.15",
+      "manifestPath": "packages/dsh-pet/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown --config tsdown.prepare.config.ts"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-pet build",
+          "pnpm --filter @ningbainb/dsh-pet test",
+          "pnpm --filter @ningbainb/dsh-pet typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
       "packageName": "@ningbainb/dsh-privacy-shield",
       "version": "0.1.0",
       "manifestPath": "packages/dsh-privacy-shield/package.json",
@@ -1917,6 +1659,177 @@
       }
     },
     {
+      "packageName": "@ningbainb/dsh-release-plugin-adapter",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-release-plugin-adapter/package.json",
+      "license": "MIT",
+      "compatibility": null,
+      "installScripts": [],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-release-plugin-adapter build",
+          "pnpm --filter @ningbainb/dsh-release-plugin-adapter test",
+          "pnpm --filter @ningbainb/dsh-release-plugin-adapter typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-remote-web-ui",
+      "version": "0.1.15",
+      "manifestPath": "packages/dsh-remote-web-ui/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown --config tsdown.prepare.config.ts"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-remote-web-ui build",
+          "pnpm --filter @ningbainb/dsh-remote-web-ui test",
+          "pnpm --filter @ningbainb/dsh-remote-web-ui typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-ssh",
+      "version": "0.1.18",
+      "manifestPath": "packages/dsh-ssh/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "pnpm run build"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-ssh build",
+          "pnpm --filter @ningbainb/dsh-ssh test",
+          "pnpm --filter @ningbainb/dsh-ssh typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-tool-describe-image",
+      "version": "0.1.15",
+      "manifestPath": "packages/dsh-tool-describe-image/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-tool-describe-image build",
+          "pnpm --filter @ningbainb/dsh-tool-describe-image test",
+          "pnpm --filter @ningbainb/dsh-tool-describe-image typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
       "packageName": "@ningbainb/dsh-user-scope",
       "version": "0.1.0",
       "manifestPath": "packages/dsh-user-scope/package.json",
@@ -1939,6 +1852,93 @@
           "pnpm --filter @ningbainb/dsh-user-scope build",
           "pnpm --filter @ningbainb/dsh-user-scope test",
           "pnpm --filter @ningbainb/dsh-user-scope typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-value-mode",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-value-mode/package.json",
+      "license": "BSD-3-Clause",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-value-mode build",
+          "pnpm --filter @ningbainb/dsh-value-mode test",
+          "pnpm --filter @ningbainb/dsh-value-mode typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-web-ui-all",
+      "version": "0.1.15",
+      "manifestPath": "packages/dsh-web-ui-all/package.json",
+      "license": "Apache-2.0",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-web-ui-all build",
+          "pnpm --filter @ningbainb/dsh-web-ui-all test"
         ]
       },
       "ci": {

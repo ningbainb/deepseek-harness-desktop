@@ -58,7 +58,7 @@
     },
     {
       "id": "release-plugin-adapter",
-      "package": "@linxin666/dsh-release-plugin-adapter",
+      "package": "@ningbainb/dsh-release-plugin-adapter",
       "path": "packages/dsh-release-plugin-adapter",
       "description": "发布插件的官方 SDK 契约适配与独立配置入口",
       "features": [
@@ -83,7 +83,7 @@
     },
     {
       "id": "ui-web-ui-compat",
-      "package": "@linxin666/dsh-web-ui-all",
+      "package": "@ningbainb/dsh-web-ui-all",
       "path": "packages/dsh-web-ui-all",
       "description": "聚合包自身的桌面布局兼容与会话导航插件",
       "features": [
@@ -98,7 +98,7 @@
     },
     {
       "id": "ui-web-ui-settings",
-      "package": "@linxin666/dsh-client-ui-web-ui-settings",
+      "package": "@ningbainb/dsh-client-ui-web-ui-settings",
       "path": "packages/dsh-web-ui-settings",
       "description": "Web UI 插件主设置组与安全宿主槽位",
       "patchId": "ui-web-ui-settings",
@@ -153,7 +153,7 @@
     },
     {
       "id": "ui-model-preferences",
-      "package": "@linxin666/dsh-client-ui-model-preferences",
+      "package": "@ningbainb/dsh-client-ui-model-preferences",
       "path": "packages/dsh-model-preferences",
       "description": "模型供应商偏好排序、自定义钉选与模型选择器",
       "patchId": "ui-model-preferences",
@@ -381,9 +381,9 @@
     },
     {
       "id": "ui-dsh-aionui-panel",
-      "package": "@linxin666/dsh-client-ui-aionui-panel",
+      "package": "@ningbainb/dsh-client-ui-aionui-panel",
       "path": "packages/dsh-aionui-panel",
-      "description": "AionUI 桌面多端管理侧边面板",
+      "description": "工作区文件浏览与多标签预览",
       "patchId": "ui-dsh-aionui-panel",
       "features": [
         "aionui-render-failure-isolation",
@@ -404,7 +404,7 @@
         "revision-aware-draft-recovery",
         "desktop-dock-opens-existing-board-with-web-entry-and-background-scheduler-preserved"
       ],
-      "package": "@linxin666/dsh-client-ui-task-board",
+      "package": "@ningbainb/dsh-client-ui-task-board",
       "path": "packages/dsh-task-board",
       "description": "任务看板与本地工作流卡片面板",
       "patchId": "ui-task-board",
@@ -414,7 +414,7 @@
     },
     {
       "id": "ui-git-graph",
-      "package": "@linxin666/dsh-client-ui-git-graph",
+      "package": "@ningbainb/dsh-client-ui-git-graph",
       "path": "packages/dsh-git-graph",
       "description": "本地 Git 分支树图谱展示面板",
       "features": [
@@ -427,7 +427,7 @@
     },
     {
       "id": "ui-mode-switcher",
-      "package": "@linxin666/dsh-client-ui-mode-switcher",
+      "package": "@ningbainb/dsh-client-ui-mode-switcher",
       "path": "packages/dsh-mode-switcher",
       "description": "专家/极简/标准交互模式切换器",
       "features": [
@@ -449,7 +449,7 @@
     },
     {
       "id": "pet",
-      "package": "@linxin666/dsh-pet",
+      "package": "@ningbainb/dsh-pet",
       "path": "packages/dsh-pet",
       "description": "桌面小宠物与挂件互动",
       "patchId": "pet",
@@ -496,7 +496,7 @@
         "mobile-page-direct-pair-bootstrap",
         "paired-mobile-api-only-lan-allowlist"
       ],
-      "package": "@linxin666/dsh-remote-web-ui",
+      "package": "@ningbainb/dsh-remote-web-ui",
       "path": "packages/dsh-remote-web-ui",
       "description": "移动端扫码安全配对、局域网穿透与轻量控制器",
       "patchId": "remote-web-ui",
@@ -506,7 +506,7 @@
     },
     {
       "id": "live-stats",
-      "package": "@linxin666/dsh-live-stats",
+      "package": "@ningbainb/dsh-live-stats",
       "path": "packages/dsh-live-stats",
       "description": "模型 Token / 延迟 / 响应指标实时监控看板",
       "patchId": "live-stats",
@@ -537,7 +537,7 @@
         "desktop-ssh-client-host-pair-preserved",
         "desktop-dock-opens-existing-ssh-panel-with-web-entry-preserved"
       ],
-      "package": "@linxin666/dsh-ssh",
+      "package": "@ningbainb/dsh-ssh",
       "path": "packages/dsh-ssh",
       "description": "SSH 远程开发与主机配置管理",
       "patchId": "ssh",
@@ -547,7 +547,7 @@
     },
     {
       "id": "describe-image",
-      "package": "@linxin666/dsh-tool-describe-image",
+      "package": "@ningbainb/dsh-tool-describe-image",
       "path": "packages/dsh-tool-describe-image",
       "description": "本地多模态图像描述与图生文工具",
       "features": [
@@ -563,9 +563,9 @@
     },
     {
       "id": "liangshen",
-      "package": "@linxin666/dsh-liangshen",
+      "package": "@ningbainb/dsh-liangshen",
       "path": "packages/dsh-liangshen",
-      "description": "量身定制交互与功能扩展",
+      "description": "梁神 Agent 预设与会话切换入口",
       "features": [
         "official-sdk-persona-prefix-suffix",
         "legacy-owned-preset-auto-refresh",
@@ -656,15 +656,15 @@
     "@local/dsh-prompt-pilot",
     "dsh-dafeiyu-pet",
     "dsh-builtin-browser",
-    "@linxin666/dsh-release-plugin-adapter",
+    "@ningbainb/dsh-release-plugin-adapter",
     "@deepseek-ai/dsh-base",
-    "@linxin666/dsh-desktop-compat",
+    "@ningbainb/dsh-desktop-compat",
     "@deepseek-ai/dsh-web-app",
-    "@linxin666/dsh-desktop-client-hmr",
-    "@linxin666/dsh-value-mode",
+    "@ningbainb/dsh-desktop-client-hmr",
+    "@ningbainb/dsh-value-mode",
     "dsh-better-sidebar",
     "@linxin666/dsh-web-all",
-    "@linxin666/dsh-web-ui-all",
+    "@ningbainb/dsh-web-ui-all",
     "@linxin666/dsh-client-ui-skill-explorer",
     "dsh-agent-plugins-market",
     "@tencent-connect/dsh-qqbot",
@@ -703,7 +703,7 @@
     {
       "id": "desktop-session-activity",
       "name": "Agent workbench task activity",
-      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets"],
+      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets", "role-and-value-bound-form-actions", "post-action-visible-status-from-fresh-native-read"],
       "e2eScript": "scripts/verify-control-approval.mjs"
     },
     {

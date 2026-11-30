@@ -6,7 +6,7 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { getDockEntryState, openDesktopSurface } from '@linxin666/dsh-desktop-client'
+import { getDockEntryState, openDesktopSurface } from '@ningbainb/dsh-desktop-client'
 import { SafePluginBoundary } from './SafePluginBoundary.tsx'
 import { RepairStatusCard } from './RepairStatusCard.tsx'
 import type { WebUIPluginsKey } from './locales.ts'

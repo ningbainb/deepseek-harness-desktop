@@ -12,9 +12,9 @@
 
 ```sh
 pnpm install
-pnpm --filter @linxin666/dsh-client-ui-git-graph typecheck
-pnpm --filter @linxin666/dsh-client-ui-git-graph test
-pnpm --filter @linxin666/dsh-client-ui-git-graph build
+pnpm --filter @ningbainb/dsh-client-ui-git-graph typecheck
+pnpm --filter @ningbainb/dsh-client-ui-git-graph test
+pnpm --filter @ningbainb/dsh-client-ui-git-graph build
 ```
 
 浏览器构建使用仓库共享预设 `shared/tsdown.client.ts`。宿主通过 `/plugins/<id>/client.js` 提供构建产物 `lib/client.js`。
@@ -36,8 +36,8 @@ dsh plugin --profile web add @linxin666/dsh-client-ui-git-graph
 需要改代码调试时再从仓库安装：
 
 ```sh
-git clone https://github.com/zhu1090093659/dsh-web-ui.git
-cd dsh-web-ui
+git clone https://github.com/ningbainb/deepseek-harness-desktop.git
+cd deepseek-harness-desktop
 pnpm install && pnpm -r build
 dsh plugin --profile web add link:$(pwd)/packages/dsh-git-graph
 ```
@@ -53,6 +53,8 @@ dsh plugin --profile <name> add link:/absolute/path/to/dsh-git-graph
 `link:` 安装直接引用本地目录，重建后立即生效、无需重装（改完 `pnpm run build` 后刷新页面即可）。注意 `link:` 后跟的是绝对路径（`~` 由 shell 展开，不是 pnpm 语义）。
 
 ## 卸载
+
+从 npm 安装时，按下方命令移除已发布包。从本社区版工作区以 `link:` 安装时，移除 `@ningbainb/dsh-client-ui-git-graph`。
 
 ```sh
 dsh plugin --profile web remove @linxin666/dsh-client-ui-git-graph

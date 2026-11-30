@@ -21,6 +21,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectPatchBlocks, parseManifest, parsePatchRows, resolveEntries } from './aggregate-manifest.mjs'
+import { desktopFamilyPackage } from '../apps/dsh-desktop/src/desktop-package-identity.mjs'
 import * as desktopCatalog from '../apps/dsh-desktop/src/profile-bundle-catalog.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -137,16 +138,18 @@ export function validateFeatureBaseline(
       }
     }
 
+    // The independently pinned Desktop build can differ from the workspace child.
+    const desktopName = desktopFamilyPackage(plugin.package)
     // Check Desktop package.json dependencies (if directly required)
     if (plugin.requiredInDesktop) {
-      if (!desktopDeps.has(plugin.package)) {
+      if (!desktopDeps.has(desktopName)) {
         errors.push(`[DESKTOP DEPENDENCY REMOVED] Core plugin ${plugin.package} is missing from apps/dsh-desktop package.json!`)
       }
     }
 
     const registered = plugin.requiredInAggregate
-      ? profile.AGGREGATED_BUNDLES.includes(plugin.package) || (desktopDeps.has(plugin.package) && profile.DEPENDENCY_ONLY_BUNDLES.includes(plugin.package))
-      : hasDesktopMount(plugin.package)
+      ? profile.AGGREGATED_BUNDLES.includes(desktopName) || (desktopDeps.has(desktopName) && profile.DEPENDENCY_ONLY_BUNDLES.includes(desktopName))
+      : hasDesktopMount(desktopName)
     if (!registered) {
       errors.push(`[PROFILE BUNDLE MISSING] Core plugin ${plugin.package} is not registered in apps/dsh-desktop profile.mjs!`)
     }

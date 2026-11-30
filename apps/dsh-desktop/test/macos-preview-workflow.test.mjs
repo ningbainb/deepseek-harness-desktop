@@ -13,9 +13,9 @@ test('macOS preview workflow builds and smokes an isolated unsigned arm64 packag
   assert.match(workflow, /runs-on: macos-15/u)
   assert.match(workflow, /test "\$\(uname -m\)" = "arm64"/u)
   assert.match(workflow, /node-version: 24/u)
-  assert.match(workflow, /pnpm --filter @linxin666\/dsh-desktop pack:mac/u)
-  assert.match(workflow, /pnpm --filter @linxin666\/dsh-desktop pack:verify:mac/u)
-  assert.match(workflow, /pnpm --filter @linxin666\/dsh-desktop pack:smoke:mac/u)
+  assert.match(workflow, /pnpm --filter @ningbainb\/dsh-desktop pack:mac/u)
+  assert.match(workflow, /pnpm --filter @ningbainb\/dsh-desktop pack:verify:mac/u)
+  assert.match(workflow, /pnpm --filter @ningbainb\/dsh-desktop pack:smoke:mac/u)
   assert.match(workflow, /CSC_IDENTITY_AUTO_DISCOVERY: 'false'/u)
   assert.match(workflow, /REQUIRE_SIGNING: 'false'/u)
   assert.match(workflow, /Developer ID Application/u)
@@ -31,7 +31,7 @@ test('macOS preview workflow builds and smokes an isolated unsigned arm64 packag
 test('macOS browser component carrier runs after build and before upload using the actual packaged main', async () => {
   const workflow = YAML.parse(await readFile(workflowPath, 'utf8'))
   const steps = workflow.jobs.build.steps
-  const build = steps.findIndex(step => step.run?.includes('pnpm --filter @linxin666/dsh-desktop pack:mac'))
+  const build = steps.findIndex(step => step.run?.includes('pnpm --filter @ningbainb/dsh-desktop pack:mac'))
   const tests = steps.filter(step => step.run?.includes('node --test apps/dsh-desktop/test/browser-component.test.mjs apps/dsh-desktop/test/runtime-browser-component.test.mjs'))
   assert.equal(tests.length, 1, 'Retain exactly one complete component and adapter test invocation')
   const index = steps.indexOf(tests[0])

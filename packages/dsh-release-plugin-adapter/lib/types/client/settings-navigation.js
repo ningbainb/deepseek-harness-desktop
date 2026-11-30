@@ -1,4 +1,4 @@
-import { openDesktopSurface } from '@linxin666/dsh-desktop-client';
+import { openDesktopSurface } from '@ningbainb/dsh-desktop-client';
 /** Prefer Dock document navigation, then use the existing narrow Desktop contract. */
 export async function openPluginSettings(owner, target) {
     if (owner !== '@local/dsh-prompt-pilot' && owner !== 'dsh-builtin-browser')

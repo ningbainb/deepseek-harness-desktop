@@ -1,6 +1,6 @@
 /**
  * Remote update support for the dsh-web-ui family — host half. Detects the
- * installed aggregate package (@linxin666/dsh-web-ui-all) and its family
+ * installed dsh-web-ui-all aggregate and its family
  * children, probes the npm registry for newer releases, and runs the actual
  * update as `pnpm update` inside the owning dsh profile directory.
  *
@@ -16,14 +16,15 @@ import { spawn } from 'node:child_process'
 /** npm registry base used for version probes. */
 export const NPM_REGISTRY = 'https://registry.npmjs.org'
 
-/** The family scope every dsh-web-ui package is published under. */
-export const FAMILY_SCOPE = '@linxin666/'
+/** Current workspace scope. Published installations keep their historical IDs. */
+export const FAMILY_SCOPE = '@ningbainb/'
+const LEGACY_SCOPE = '@linxin666/'
 
 /** The aggregate package that is the canonical update entry point. */
-export const AGGREGATE_PACKAGE = '@linxin666/dsh-web-ui-all'
+export const AGGREGATE_PACKAGE = FAMILY_SCOPE + 'dsh-web-ui-all'
 
 /** Fallback anchor: this plugin's own package when the aggregate is absent. */
-export const SELF_PACKAGE = '@linxin666/dsh-remote-web-ui'
+export const SELF_PACKAGE = FAMILY_SCOPE + 'dsh-remote-web-ui'
 
 /** A profile manifest `name` prefix (e.g. `dsh-profile-web`). */
 const PROFILE_NAME_PREFIX = 'dsh-profile-'
@@ -141,7 +142,7 @@ type DependencySpec = string | { version: string } | undefined
 /** Whether a dependency spec is a local link/file/dev-mode install. */
 export function isLinkedSpec(spec: DependencySpec): boolean {
   if (typeof spec !== 'string') return false
-  return /^(?:link|file):|^\.{1,2}(?:[/\\]|$)/.test(spec)
+  return /^(?:workspace|link|file):|^\.{1,2}(?:[/\\]|$)/.test(spec)
 }
 
 /** One package's current-vs-latest comparison. */
@@ -191,7 +192,7 @@ export interface UpdateCheckDeps {
 export function resolveAnchorManifest(
   resolve: (specifier: string) => string,
 ): string | undefined {
-  for (const name of [AGGREGATE_PACKAGE, SELF_PACKAGE]) {
+  for (const name of [AGGREGATE_PACKAGE, LEGACY_SCOPE + 'dsh-web-ui-all', SELF_PACKAGE, LEGACY_SCOPE + 'dsh-remote-web-ui']) {
     try {
       return resolve(name + '/package.json')
     } catch {
@@ -221,33 +222,47 @@ export interface UpdateTarget {
 export function resolveUpdateTarget(
   deps: { anchorManifestPath?: string },
 ): UpdateTarget | { error: 'not-found' | 'link' } {
-  const manifestPath = deps.anchorManifestPath
-  if (manifestPath === undefined) return { error: 'not-found' }
-  const manifest = readManifest(manifestPath)
-  if (manifest === undefined) return { error: 'not-found' }
-  const anchor = typeof manifest.name === 'string' ? manifest.name : undefined
-  if (anchor === undefined) return { error: 'not-found' }
-  const profile = findProfile(manifestPath)
-  if (profile === undefined) return { error: 'link' }
-  const profileManifest = readManifest(join(profile.dir, 'package.json'))
-  const spec = (profileManifest?.dependencies as Record<string, DependencySpec> | undefined)?.[anchor]
-  if (isLinkedSpec(spec)) return { error: 'link' }
+  const installation = readInstallation(deps.anchorManifestPath)
+  if (installation === undefined) return { error: 'not-found' }
+  const { profile, mode, names } = installation
+  if (profile === undefined || mode !== 'npm') return { error: 'link' }
   return {
     profileName: profile.name,
     profileDir: profile.dir,
-    packages: [anchor, ...familyChildren(manifest)],
+    packages: names,
   }
 }
 
-/** Family children of the anchor: its dependencies under the family scope. */
+/** Keep the actual installed identities, including legacy skins in newer aggregates. */
 export function familyChildren(anchorManifest: Record<string, unknown>): string[] {
   const dependencies = anchorManifest.dependencies
   if (typeof dependencies !== 'object' || dependencies === null) return []
   const names: string[] = []
   for (const [name, spec] of Object.entries(dependencies)) {
-    if (name.startsWith(FAMILY_SCOPE) && typeof spec === 'string') names.push(name)
+    if ((name.startsWith(FAMILY_SCOPE) || name.startsWith(LEGACY_SCOPE)) && typeof spec === 'string') names.push(name)
   }
   return names
+}
+
+/** Both HTTP endpoints must agree on which installation pnpm owns. */
+function readInstallation(manifestPath: string | undefined) {
+  if (manifestPath === undefined) return undefined
+  const manifest = readManifest(manifestPath)
+  if (manifest === undefined || typeof manifest.name !== 'string') return undefined
+  const anchor = manifest.name
+  const profile = findProfile(manifestPath)
+  const profileManifest = profile && readManifest(join(profile.dir, 'package.json'))
+  const spec = (profileManifest?.dependencies as Record<string, DependencySpec> | undefined)?.[anchor]
+  const children = familyChildren(manifest)
+  const childSpecs = manifest.dependencies as Record<string, string> | undefined
+  // Published pnpm manifests have versioned dependencies. Desktop bundles can
+  // ship the source manifest inside a profile, even when the profile pins a version.
+  const workspace = (typeof spec === 'string' && spec.startsWith('workspace:'))
+    || children.some(name => childSpecs?.[name]?.startsWith('workspace:'))
+  let mode: 'npm' | 'link' | 'workspace' = 'npm'
+  if (workspace) mode = 'workspace'
+  else if (profile === undefined || isLinkedSpec(spec)) mode = 'link'
+  return { anchor, profile, mode, names: [anchor, ...children] }
 }
 
 /**
@@ -298,29 +313,20 @@ function readInstalledVersion(resolve: (specifier: string) => string | undefined
  * @returns the status snapshot.
  */
 export async function checkUpdates(deps: UpdateCheckDeps): Promise<UpdateStatus> {
-  const manifestPath = deps.anchorManifestPath
-  if (manifestPath === undefined) {
+  const installation = readInstallation(deps.anchorManifestPath)
+  if (installation === undefined) {
     return { mode: 'missing', packages: [], outdated: false }
   }
-  const manifest = readManifest(manifestPath)
-  if (manifest === undefined) {
-    return { mode: 'missing', packages: [], outdated: false }
-  }
-  const anchor = typeof manifest.name === 'string' ? manifest.name : undefined
-  if (anchor === undefined) {
-    return { mode: 'missing', packages: [], outdated: false }
-  }
-  // A package inside a dsh profile directory is a registry install; one that
-  // lives outside every profile (e.g. a repo checkout wired through
-  // link-profile.mjs) is a local dev install pnpm cannot update.
-  const profile = findProfile(manifestPath)
-  const profileManifest = profile === undefined ? undefined : readManifest(join(profile.dir, "package.json"))
-  const linked = profile === undefined
-    || isLinkedSpec((profileManifest?.dependencies as Record<string, DependencySpec> | undefined)?.[anchor])
+  const { anchor, profile, names, mode } = installation
   if (profile === undefined) {
     return { mode: 'link', packages: [], outdated: false }
   }
-  const names = [anchor, ...familyChildren(manifest)]
+  if (mode === 'workspace') {
+    return {
+      mode: 'link', profileName: profile.name, anchor, outdated: false,
+      packages: names.map(name => ({ name, current: readInstalledVersion(deps.resolve, name), outdated: false })),
+    }
+  }
   const packages: UpdatePackageStatus[] = []
   let probeFailures = 0
   for (const name of names) {
@@ -338,7 +344,7 @@ export async function checkUpdates(deps: UpdateCheckDeps): Promise<UpdateStatus>
   // instead of a misleading "all up to date" (the panel needs the reason).
   const error = probeFailures === names.length && names.length > 0 ? 'registry-unreachable' : undefined
   return {
-    mode: linked ? 'link' : 'npm',
+    mode,
     profileName: profile.name,
     anchor,
     packages,

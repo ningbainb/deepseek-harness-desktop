@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
-import { apply as mountPipeWebServer } from '@linxin666/dsh-desktop-pipe-webserver'
+import { apply as mountPipeWebServer } from '@ningbainb/dsh-desktop-pipe-webserver'
 
 import { createDesktopFrontendFetch } from '../src/runtime-frontend-assets.mjs'
 import { ensureDesktopProfile, resolveDshCliPath, resolveRuntimePackages } from '../src/profile.mjs'

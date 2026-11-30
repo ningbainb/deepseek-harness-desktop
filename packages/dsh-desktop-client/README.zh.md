@@ -2,7 +2,7 @@
 
 [English](README.md) | 中文
 
-`@linxin666/dsh-desktop-client` 是 DeepSeek Harness Desktop 可选集成的公开浏览器安全 SDK。它只使用版本化 Desktop Contract，在普通 DSH Web 中返回 `unavailable`。
+`@ningbainb/dsh-desktop-client` 是 DeepSeek Harness Desktop 可选集成的公开浏览器安全 SDK。它只使用版本化 Desktop Contract，在普通 DSH Web 中返回 `unavailable`。
 
 ## 能力
 
@@ -36,7 +36,7 @@ import {
   subscribeLocalLanGatewayStatus,
   subscribeDeepLinks,
   taskDeepLink,
-} from '@linxin666/dsh-desktop-client'
+} from '@ningbainb/dsh-desktop-client'
 
 const dock = await getDockEntryState()
 if (dock.available) {

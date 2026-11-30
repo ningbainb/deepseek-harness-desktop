@@ -14,7 +14,7 @@ import type { ISessions, SessionListState } from '@deepseek-ai/dsh-api-session-c
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { PairingPhase } from '../pairing.ts'
-import { createDesktopClient, type DesktopAvailability, type LocalLanGatewayStatus } from '@linxin666/dsh-desktop-client'
+import { createDesktopClient, type DesktopAvailability, type LocalLanGatewayStatus } from '@ningbainb/dsh-desktop-client'
 import { RemotePanel, type PanelState } from './RemotePanel.tsx'
 import { copyText, issuePair, stopPair, type IssueResponse, type PairStateFrame, type TunnelStatusFrame } from './pair-api.ts'
 import { PhoneIcon } from './PhoneIcon.tsx'

@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { createDesktopClient, type DataMigrationPlan, type DataMigrationStatus } from '@linxin666/dsh-desktop-client'
+import { createDesktopClient, type DataMigrationPlan, type DataMigrationStatus } from '@ningbainb/dsh-desktop-client'
 import { useEffect, useRef, useState } from 'react'
 import css from './data-location.module.css'
 

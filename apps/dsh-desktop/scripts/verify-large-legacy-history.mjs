@@ -32,12 +32,12 @@ const settleTurnControl = process.argv.includes('--settle-turn-control')
 assert.ok(!withoutLayoutSettings || withoutLayoutAddons, 'settings control requires the layout-addon control')
 // Diagnostic control only: no product manifest or installed profile is changed.
 const layoutAddons = [
-  { id: 'ui-web-ui-compat', name: '@linxin666/dsh-web-ui-all' },
-  { id: 'ui-dsh-aionui-panel', name: '@linxin666/dsh-client-ui-aionui-panel' },
+  { id: 'ui-web-ui-compat', name: '@ningbainb/dsh-web-ui-all' },
+  { id: 'ui-dsh-aionui-panel', name: '@ningbainb/dsh-client-ui-aionui-panel' },
   { id: 'particle-theme', name: '@linxin666/dsh-particle-theme' },
   { id: 'pet', name: '@linxin666/dsh-pet' },
 ]
-if (withoutLayoutSettings) layoutAddons.push({ id: 'ui-web-ui-settings', name: '@linxin666/dsh-client-ui-web-ui-settings' })
+if (withoutLayoutSettings) layoutAddons.push({ id: 'ui-web-ui-settings', name: '@ningbainb/dsh-client-ui-web-ui-settings' })
 const hostProbeEpoch = Date.now()
 const profileSources = profileNavigation ? [...resolveRuntimePackages()].map(([label, root]) => ({
   label, markers: [label, root.replaceAll('\\', '/')],

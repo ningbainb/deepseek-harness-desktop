@@ -35,38 +35,25 @@ test('confirmed desktop and plugin manifests attribute author to ningbainb', asy
   }
 })
 
-test('createPluginInventory attributes confirmed plugins to ningbainb and omits 666 publishers', () => {
-  const manifest = {
-    dependencies: {
-      '@linxin666/dsh-value-mode': '0.1.0',
-      '@ningbainb/dsh-memory': '0.1.0',
-      '@linxin666/dsh-ssh': '0.1.0',
-      'dsh-context': '0.87.1',
-    },
-    dsh: { profile: { bundles: [] } },
+test('plugin inventory retains the actual manifest publisher for integrated and external packages', () => {
+  const authors = {
+    '@ningbainb/dsh-value-mode': 'ningbainb',
+    '@ningbainb/dsh-memory': { name: 'ningbainb' },
+    '@ningbainb/dsh-ssh': 'linxin666',
+    '@linxin666/dsh-liangshen': 'Upstream author',
+    'dsh-context': 'bowenliang123',
+    '@community/undeclared': undefined,
   }
-  const installedManifests = new Map([
-    ['@linxin666/dsh-value-mode', { version: '0.1.0', author: 'linxin666' }],
-    ['@ningbainb/dsh-memory', { version: '0.1.0' }],
-    ['@linxin666/dsh-ssh', { version: '0.1.0', author: 'linxin666' }],
-    ['dsh-context', { version: '0.87.1', author: 'bowenliang123' }],
-  ])
-
-  const inventory = new Map(
-    createPluginInventory(manifest, { installedManifests }).map((entry) => [entry.name, entry]),
-  )
-
-  assert.equal(inventory.get('@linxin666/dsh-value-mode')?.publisher, 'ningbainb')
-  assert.equal(inventory.get('@ningbainb/dsh-memory')?.publisher, 'ningbainb')
-  assert.equal(inventory.get('@linxin666/dsh-ssh')?.publisher, undefined)
-  assert.equal(inventory.get('dsh-context')?.publisher, 'bowenliang123')
+  const dependencies = Object.fromEntries(Object.keys(authors).map(name => [name, '0.1.0']))
+  const installedManifests = new Map(Object.entries(authors).map(([name, author]) => [name, { name, version: '0.1.0', author }]))
+  const inventory = createPluginInventory({ dependencies }, { installedManifests })
+  assert.equal(inventory.length, Object.keys(authors).length)
+  for (const plugin of inventory) assert.equal(plugin.publisher, authors[plugin.name]?.name ?? authors[plugin.name])
 })
 
-test('extensions renderer marks confirmed native plugins as ningbainb and suppresses 666 labels', async () => {
+test('installed cards and the market show supplied attributions while the suite identifies its integration', async () => {
   const source = await readFile(join(appDirectory, 'src', 'ui', 'extensions.mjs'), 'utf8')
-  assert.match(source, /id:\s*'value-mode'[\s\S]*?author:\s*'ningbainb'/)
-  assert.match(source, /id:\s*'liangshen'[\s\S]*?author:\s*'ningbainb'/)
-  assert.match(source, /作者：\$\{item\.author\}/)
-  assert.match(source, /\/666\/i\.test\(item\.packageName\)/)
-  assert.match(source, /formatInstalledPublisher\(plugin\)/)
+  assert.match(source, /item\.suite \? 'ningbainbdsh'/u)
+  assert.match(source, /formatInstalledPublisher\(plugin\)/u)
+  assert.doesNotMatch(source, /\/666\/i\.test/u)
 })
