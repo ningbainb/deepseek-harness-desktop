@@ -96,9 +96,9 @@ export function App() {
 
   return (
     <div className="mobile">
-      {route.kind === 'activity' ? <ActivityView back={back} open={async row => {
-        const workspace = (await readWorkspaces()).find(item => item.sessionIds.some(id => id === row.sessionId))
-        if (!workspace) return false
+      {route.kind === 'activity' ? <ActivityView back={back} open={async (row, signal) => {
+        const workspace = (await readWorkspaces(signal)).find(item => item.sessionIds.some(id => id === row.sessionId))
+        if (signal.aborted || !workspace) return false
         setRoute({ kind: 'chat', workspace, fromActivity: true, session: { sessionId: row.sessionId, title: row.title ?? row.sessionId, running: row.status === 'running', blank: false, updatedAt: row.timestamp } })
         return true
       }} /> : route.kind === 'workspaces'

@@ -50,8 +50,8 @@ export interface MobilePreferences {
 }
 
 /** The workspace roster (session ids come back per workspace). */
-export async function listWorkspaces(): Promise<WorkspaceView[]> {
-  const { items } = await callUnary<{ items: WorkspaceView[] }>('workspace.list', {})
+export async function listWorkspaces(signal?: AbortSignal): Promise<WorkspaceView[]> {
+  const { items } = await callUnary<{ items: WorkspaceView[] }>('workspace.list', {}, signal)
   return items
 }
 

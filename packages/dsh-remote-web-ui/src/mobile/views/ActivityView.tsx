@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useActivity } from '../../workbench/use-activity.ts'
 import type { ActivityRow } from '../../workbench/types.ts'
 import { readActivity } from '../api.ts'
@@ -32,15 +32,33 @@ function Approval({ requestId, sessionId }: { requestId: string; sessionId: stri
     </>
   }
 }
-export function ActivityView({ back, open }: { back(): void; open(row: ActivityRow): Promise<boolean> }) {
+export function ActivityView({ back, open }: { back(): void; open(row: ActivityRow, signal: AbortSignal): Promise<boolean> }) {
   const t = activityCopy()
   const { snapshot, failed } = useActivity(readActivity)
   const [error, setError] = useState(false)
+  const lookup = useRef<AbortController | null>(null)
+  useEffect(() => () => lookup.current?.abort(), [])
+
+  async function openRow(row: ActivityRow) {
+    lookup.current?.abort()
+    const request = new AbortController()
+    lookup.current = request
+    setError(false)
+    try {
+      const found = await open(row, request.signal)
+      if (!request.signal.aborted) setError(!found)
+    } catch {
+      if (!request.signal.aborted) setError(true)
+    } finally {
+      if (lookup.current === request) lookup.current = null
+    }
+  }
+
   return <main className="mobile"><header className="mobile-header"><button type="button" className="mobile-back" aria-label={t.back} onClick={back}>‹</button><h1 className="mobile-title">{t.title}</h1></header>
     <div aria-live="polite">{error ? t.unavailable : !snapshot ? t[failed ? 'unavailable' : 'loading'] : !snapshot.rows.length ? t.empty : ''}</div>
     {snapshot?.boardFailed && <p role="status">{t.ledger}</p>}
     <ul className="mobile-list">{snapshot?.rows.map(row => <li className="mobile-activityItem" key={JSON.stringify([row.hostId, row.eventType, row.eventId])}>
-      <button className="mobile-row" onClick={() => { setError(false); void open(row).then(ok => setError(!ok), () => setError(true)) }}>
+      <button className="mobile-row" onClick={() => void openRow(row)}>
         <span className="mobile-activitySummary">
           <span className="mobile-rowTitle">{row.title ?? row.sessionId}</span>
           <span className="mobile-rowMeta">{t[row.status]} · {snapshot.host.name}{row.model && ' · ' + row.model} · {new Date(row.timestamp).toLocaleString()}</span>
