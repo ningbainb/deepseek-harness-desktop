@@ -1,3 +1,4 @@
+import { StreamConnection } from "./stream-connection.js";
 function defaultWebSocketFactory(url) {
     return new WebSocket(url);
 }
@@ -9,10 +10,7 @@ export class DingTalkAdapter {
     fetchImpl;
     webSocketFactory;
     tokenCache = null;
-    ws = null;
-    reconnectTimer = null;
-    stopping = false;
-    reconnectAttempts = 0;
+    stream = new StreamConnection();
     dedupIds = new Set();
     status = {
         id: 'dingtalk',
@@ -31,9 +29,9 @@ export class DingTalkAdapter {
         return { ...this.status };
     }
     async start() {
-        await this.stop();
+        const signal = this.stream.reset();
+        this.tokenCache = null;
         const cfg = this.getConfig();
-        this.stopping = false;
         if (!cfg.enabled) {
             this.status = { id: 'dingtalk', enabled: false, state: 'disabled', messageCount: this.status.messageCount };
             return;
@@ -56,13 +54,15 @@ export class DingTalkAdapter {
             messageCount: this.status.messageCount,
         };
         try {
-            const { endpoint, ticket } = await this.openGatewayConnection(cfg);
-            if (this.stopping)
+            const { endpoint, ticket } = await this.openGatewayConnection(cfg, signal);
+            if (signal.aborted)
                 return;
             const sep = endpoint.includes('?') ? '&' : '?';
-            this.openWebSocket(`${endpoint}${sep}ticket=${encodeURIComponent(ticket)}`);
+            this.openWebSocket(`${endpoint}${sep}ticket=${encodeURIComponent(ticket)}`, signal);
         }
         catch (error) {
+            if (signal.aborted)
+                return;
             const message = error instanceof Error ? error.message : String(error);
             this.status = {
                 id: 'dingtalk',
@@ -72,29 +72,11 @@ export class DingTalkAdapter {
                 messageCount: this.status.messageCount,
             };
             this.onEvent?.('error', `dingtalk start failed: ${message}`);
-            this.scheduleReconnect();
+            this.stream.retry(signal, () => this.start());
         }
     }
     async stop() {
-        this.stopping = true;
-        if (this.reconnectTimer) {
-            clearTimeout(this.reconnectTimer);
-            this.reconnectTimer = null;
-        }
-        if (this.ws) {
-            const active = this.ws;
-            this.ws = null;
-            active.onopen = null;
-            active.onmessage = null;
-            active.onerror = null;
-            active.onclose = null;
-            try {
-                active.close(1000, 'stopped');
-            }
-            catch {
-                // Ignore close errors.
-            }
-        }
+        this.stream.reset();
         this.tokenCache = null;
         const cfg = this.getConfig();
         this.status = {
@@ -108,12 +90,13 @@ export class DingTalkAdapter {
         if (!cfg.clientId || !cfg.clientSecret) {
             throw new Error('dingtalk clientId and clientSecret are required');
         }
+        const signal = this.stream.signal;
         const now = Date.now();
         if (this.tokenCache && now < this.tokenCache.expiresAt) {
             return this.tokenCache.token;
         }
         const response = await this.fetchImpl('https://api.dingtalk.com/v1.0/oauth2/accessToken', {
-            method: 'POST',
+            method: 'POST', signal,
             headers: { 'content-type': 'application/json; charset=utf-8' },
             body: JSON.stringify({
                 appKey: cfg.clientId,
@@ -127,6 +110,7 @@ export class DingTalkAdapter {
         if (!json.accessToken) {
             throw new Error(`dingtalk token error: ${json.message ?? 'missing accessToken'}`);
         }
+        signal.throwIfAborted();
         const ttlMs = Math.max(60, (json.expireIn ?? 7200) - 300) * 1000;
         this.tokenCache = {
             token: json.accessToken,
@@ -194,9 +178,9 @@ export class DingTalkAdapter {
             return { ok: false, detail: error instanceof Error ? error.message : String(error) };
         }
     }
-    async openGatewayConnection(cfg) {
+    async openGatewayConnection(cfg, signal) {
         const response = await this.fetchImpl('https://api.dingtalk.com/v1.0/gateway/connections/open', {
-            method: 'POST',
+            method: 'POST', signal,
             headers: {
                 accept: 'application/json',
                 'content-type': 'application/json; charset=utf-8',
@@ -220,55 +204,24 @@ export class DingTalkAdapter {
         }
         return { endpoint: json.endpoint, ticket: json.ticket };
     }
-    openWebSocket(url) {
+    openWebSocket(url, signal) {
         const ws = this.webSocketFactory(url);
-        this.ws = ws;
-        ws.onopen = () => {
-            this.reconnectAttempts = 0;
-            this.status = {
-                id: 'dingtalk',
-                enabled: true,
-                state: 'connected',
-                detail: 'stream connected',
-                lastEventAt: Date.now(),
-                messageCount: this.status.messageCount,
-            };
-            this.onEvent?.('info', 'dingtalk stream connected');
-        };
-        ws.onmessage = (event) => {
-            if (typeof event.data !== 'string')
-                return;
-            void this.handleStreamFrame(ws, event.data);
-        };
-        ws.onerror = () => {
-            this.status = {
-                ...this.status,
-                state: 'error',
-                lastError: 'dingtalk stream socket error',
-            };
-        };
-        ws.onclose = () => {
-            if (!this.stopping) {
+        this.stream.attach(signal, ws, {
+            open: () => {
                 this.status = {
-                    ...this.status,
-                    state: 'connecting',
-                    detail: 'reconnecting',
+                    id: 'dingtalk', enabled: true, state: 'connected', detail: 'stream connected',
+                    lastEventAt: Date.now(), messageCount: this.status.messageCount,
                 };
-                this.scheduleReconnect();
-            }
-        };
-    }
-    scheduleReconnect() {
-        if (this.stopping || this.reconnectTimer)
-            return;
-        const delayMs = Math.min(30_000, 1000 * Math.pow(2, this.reconnectAttempts));
-        this.reconnectAttempts += 1;
-        this.reconnectTimer = setTimeout(() => {
-            this.reconnectTimer = null;
-            if (!this.stopping) {
-                void this.start();
-            }
-        }, delayMs);
+                this.onEvent?.('info', 'dingtalk stream connected');
+            },
+            message: data => { if (typeof data === 'string')
+                void this.handleStreamFrame(ws, data); },
+            error: () => { this.status = { ...this.status, state: 'error', lastError: 'dingtalk stream socket error' }; },
+            close: () => {
+                this.status = { ...this.status, state: 'connecting', detail: 'reconnecting' };
+                this.stream.retry(signal, () => this.start());
+            },
+        });
     }
     async handleStreamFrame(ws, raw) {
         let frame;

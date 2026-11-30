@@ -15,10 +15,7 @@ export declare class DingTalkAdapter implements ChannelAdapter {
     private readonly fetchImpl;
     private readonly webSocketFactory;
     private tokenCache;
-    private ws;
-    private reconnectTimer;
-    private stopping;
-    private reconnectAttempts;
+    private readonly stream;
     private readonly dedupIds;
     private status;
     constructor(options: DingTalkAdapterOptions);
@@ -33,7 +30,6 @@ export declare class DingTalkAdapter implements ChannelAdapter {
     }>;
     private openGatewayConnection;
     private openWebSocket;
-    private scheduleReconnect;
     private handleStreamFrame;
     private recordSeen;
 }

@@ -3,6 +3,7 @@ import {
   DingTalkAdapter,
   FeishuAdapter,
   GenericWebhookAdapter,
+  ImHubManager,
   WeComAdapter,
   computeWeComSignature,
   decryptWeComPayload,
@@ -12,6 +13,7 @@ import {
   type InboundMessage,
 } from '../src/index.ts'
 import type { WebSocketLike } from '../src/host/core/types.ts'
+import type { Context } from '@deepseek-ai/cordis'
 
 class MockSocket implements WebSocketLike {
   readyState = 1
@@ -30,6 +32,201 @@ class MockSocket implements WebSocketLike {
     this.closed = true
   }
 }
+
+describe.each(['feishu', 'dingtalk'] as const)('%s stream connection ownership', channel => {
+  function setup() {
+    const config = defaultSettings().channels
+    Object.assign(config.feishu, { enabled: true, appId: 'app', appSecret: 'secret' })
+    Object.assign(config.dingtalk, { enabled: true, clientId: 'app', clientSecret: 'secret' })
+    const requests: { result: PromiseWithResolvers<Response>; signal?: AbortSignal | null }[] = []
+    const sockets: { url: string; socket: MockSocket }[] = []
+    const onEvent = vi.fn()
+    const shared = {
+      onMessage: vi.fn(), onEvent,
+      fetchImpl: (_input: string | URL, init?: RequestInit) => {
+        const result = Promise.withResolvers<Response>()
+        requests.push({ result, signal: init?.signal })
+        return result.promise
+      },
+      webSocketFactory(url: string) {
+        const socket = new MockSocket()
+        sockets.push({ url, socket })
+        return socket
+      },
+    }
+    const adapter = channel === 'feishu'
+      ? new FeishuAdapter({ ...shared, getConfig: () => config.feishu })
+      : new DingTalkAdapter({ ...shared, getConfig: () => config.dingtalk })
+    function respond(index: number, id: string) {
+      const endpoint = 'wss://channel.invalid/' + id
+      requests[index].result.resolve(Response.json({ data: { URL: endpoint }, endpoint, ticket: id }))
+    }
+    return { adapter, requests, respond, sockets, onEvent, config: config[channel] }
+  }
+
+  it.each(['success', 'failure'])('ignores an older endpoint %s after a newer start connects', async outcome => {
+    vi.useFakeTimers()
+    const { adapter, requests, respond, sockets, onEvent } = setup()
+    try {
+      const first = adapter.start()
+      await Promise.resolve()
+      const second = adapter.start()
+      await Promise.resolve()
+      respond(1, 'current')
+      await second
+      sockets[0].socket.onopen?.({})
+      if (outcome === 'success') respond(0, 'stale')
+      else requests[0].result.reject(new Error('old connection failure'))
+      await first
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(sockets.map(({ url }) => new URL(url).pathname)).toEqual(['/current'])
+      expect(requests).toHaveLength(2)
+      expect(adapter.getStatus().state).toBe('connected')
+      expect(onEvent.mock.calls.filter(([level]) => level === 'error')).toEqual([])
+      expect(requests[0].signal?.aborted).toBe(true)
+    } finally { await adapter.stop(); vi.useRealTimers() }
+  })
+
+  it('backs off on current failures, resets after open and cancels a scheduled retry on stop', async () => {
+    vi.useFakeTimers()
+    const { adapter, requests, respond, sockets } = setup()
+    try {
+      const first = adapter.start()
+      await Promise.resolve()
+      requests[0].result.reject(new Error('unreachable'))
+      await first
+      expect(adapter.getStatus()).toMatchObject({ state: 'error', lastError: 'unreachable' })
+      await vi.advanceTimersByTimeAsync(999)
+      expect(requests).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(1)
+      requests[1].result.reject(new Error('unreachable again'))
+      await vi.advanceTimersByTimeAsync(1_999)
+      expect(requests).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(1)
+      respond(2, 'recovered')
+      await vi.advanceTimersByTimeAsync(0)
+      sockets[0].socket.onopen?.({})
+      expect(adapter.getStatus().state).toBe('connected')
+      sockets[0].socket.onclose?.({})
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(requests).toHaveLength(4)
+      requests[3].result.reject(new Error('unavailable'))
+      await vi.advanceTimersByTimeAsync(0)
+      await adapter.stop()
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(requests).toHaveLength(4)
+      expect(adapter.getStatus().state).toBe('idle')
+    } finally { await adapter.stop(); vi.useRealTimers() }
+  })
+
+  it('prevents a delayed credential response from replacing the new connection credential', async () => {
+    const { adapter, requests, respond } = setup()
+    const token = () => 'fetchTenantAccessToken' in adapter ? adapter.fetchTenantAccessToken() : adapter.fetchAccessToken()
+    const tokenResponse = (value: string) => Response.json({ tenant_access_token: value, accessToken: value })
+    try {
+      const oldToken = token()
+      const restart = adapter.start()
+      await Promise.resolve()
+      respond(1, 'current')
+      await restart
+      const currentToken = token()
+      requests[2].result.resolve(tokenResponse('current'))
+      await expect(currentToken).resolves.toBe('current')
+      requests[0].result.resolve(tokenResponse('old'))
+      await expect(oldToken).rejects.toMatchObject({ name: 'AbortError' })
+      await expect(token()).resolves.toBe('current')
+      expect(requests).toHaveLength(3)
+    } finally { await adapter.stop() }
+  })
+
+  it('honors an immediate stop and discards callbacks retained by a disconnected socket', async () => {
+    vi.useFakeTimers()
+    const { adapter, requests, respond, sockets, config } = setup()
+    try {
+      const pending = adapter.start()
+      await adapter.stop()
+      await Promise.resolve()
+      if (requests.length) respond(0, 'stopped')
+      await pending
+      expect(sockets).toHaveLength(0)
+      expect(adapter.getStatus().state).toBe('idle')
+      config.enabled = false
+      await adapter.start()
+      expect(adapter.getStatus().state).toBe('disabled')
+      config.enabled = true
+      const previous = adapter.start()
+      await Promise.resolve()
+      respond(requests.length - 1, 'previous')
+      await previous
+      const socket = sockets.at(-1)!.socket
+      const previousCallbacks = { open: socket.onopen!, message: socket.onmessage!, error: socket.onerror!, close: socket.onclose! }
+      socket.onopen?.({})
+      const current = adapter.start()
+      await Promise.resolve()
+      respond(requests.length - 1, 'current')
+      await current
+      sockets.at(-1)!.socket.onopen?.({})
+      const requestsAtOpen = requests.length
+      previousCallbacks.open({})
+      previousCallbacks.message({ data: JSON.stringify({ message_id: 'old', type: 'SYSTEM', headers: { topic: 'ping' } }) })
+      previousCallbacks.error({})
+      previousCallbacks.close({})
+      await vi.advanceTimersByTimeAsync(31_000)
+      expect(socket.closed).toBe(true)
+      expect(socket.sent).toEqual([])
+      expect(requests).toHaveLength(requestsAtOpen)
+      expect(adapter.getStatus().state).toBe('connected')
+      if (channel === 'feishu') expect(sockets.at(-1)!.socket.sent).toHaveLength(1)
+    } finally { await adapter.stop(); vi.useRealTimers() }
+  })
+})
+
+describe('IM Host disposal', () => {
+  it('lets newer channel settings own the connection while a manual restart finishes stopping', async () => {
+    const original = defaultSettings()
+    original.enabled = true
+    Object.assign(original.channels.feishu, { enabled: true, appId: 'old', appSecret: 'secret' })
+    const updated = structuredClone(original)
+    updated.channels.feishu.appId = 'new'
+    const fetchImpl = vi.fn(async () => Response.json({ data: { URL: 'wss://channel.invalid/current' } }))
+    const manager = new ImHubManager({ initialSettings: original, fetchImpl, webSocketFactory: () => new MockSocket() })
+    try {
+      const pending = manager.restartChannel('feishu')
+      await manager.applySettings(updated)
+      await pending
+      expect(fetchImpl).toHaveBeenCalledOnce()
+      expect(manager.getSettings()).toBe(updated)
+    } finally { await manager.dispose() }
+  })
+
+  it.each(['restart', 'settings-load'])('blocks an in-flight %s after the plugin disposer runs', async operation => {
+    const settings = defaultSettings()
+    settings.enabled = true
+    Object.assign(settings.channels.feishu, { enabled: true, appId: 'app', appSecret: 'secret' })
+    const fetchImpl = vi.fn(async () => Response.json({ data: { URL: 'wss://channel.invalid/feishu' } }))
+    const webSocketFactory = vi.fn(() => new MockSocket())
+    const makeManager = () => new ImHubManager({ initialSettings: settings, fetchImpl, webSocketFactory })
+    const manager = makeManager()
+    const uninstall = manager.install({ get: () => undefined, on: () => () => {} } as unknown as Context)
+    const loaded = Promise.withResolvers<typeof settings>()
+    const pending = operation === 'restart'
+      ? manager.restartChannel('feishu')
+      : loaded.promise.then(value => manager.applySettings(value))
+    uninstall()
+    loaded.resolve({ ...settings, busyMode: 'steer' })
+    await pending
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(webSocketFactory).not.toHaveBeenCalled()
+    expect(manager.getSettings()).toBe(settings)
+    expect(manager.getStateSnapshot().channels.feishu.state).toBe('idle')
+
+    const remounted = makeManager()
+    try {
+      await remounted.applySettings(settings)
+      expect(webSocketFactory).toHaveBeenCalledOnce()
+    } finally { await remounted.dispose() }
+  })
+})
 
 describe('dsh-im-hub lightweight domestic channel adapters', () => {
   it('FeishuAdapter caches tenant_access_token, handles WS receive event with dedup, and sends card', async () => {

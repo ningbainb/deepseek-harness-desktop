@@ -1,3 +1,4 @@
+import { StreamConnection } from './stream-connection.ts'
 import type { ChannelStatusSnapshot, FeishuChannelConfig } from '../../core/settings.ts'
 import type {
   ChannelAdapter,
@@ -45,11 +46,7 @@ export class FeishuAdapter implements ChannelAdapter {
   private readonly webSocketFactory: WebSocketFactory
 
   private tokenCache: { token: string; expiresAt: number } | null = null
-  private ws: WebSocketLike | null = null
-  private pingTimer: ReturnType<typeof setInterval> | null = null
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null
-  private stopping = false
-  private reconnectAttempts = 0
+  private readonly stream = new StreamConnection()
   private readonly dedupIds = new Set<string>()
   private status: ChannelStatusSnapshot = {
     id: 'feishu',
@@ -71,9 +68,9 @@ export class FeishuAdapter implements ChannelAdapter {
   }
 
   async start(): Promise<void> {
-    await this.stop()
+    const signal = this.stream.reset()
+    this.tokenCache = null
     const cfg = this.getConfig()
-    this.stopping = false
     if (!cfg.enabled) {
       this.status = { id: 'feishu', enabled: false, state: 'disabled', messageCount: this.status.messageCount }
       return
@@ -98,10 +95,11 @@ export class FeishuAdapter implements ChannelAdapter {
     }
 
     try {
-      const wsUrl = await this.requestWsEndpoint(cfg)
-      if (this.stopping) return
-      this.openWebSocket(wsUrl)
+      const wsUrl = await this.requestWsEndpoint(cfg, signal)
+      if (signal.aborted) return
+      this.openWebSocket(wsUrl, signal)
     } catch (error) {
+      if (signal.aborted) return
       const message = error instanceof Error ? error.message : String(error)
       this.status = {
         id: 'feishu',
@@ -111,33 +109,12 @@ export class FeishuAdapter implements ChannelAdapter {
         messageCount: this.status.messageCount,
       }
       this.onEvent?.('error', `feishu start failed: ${message}`)
-      this.scheduleReconnect()
+      this.stream.retry(signal, () => this.start())
     }
   }
 
   async stop(): Promise<void> {
-    this.stopping = true
-    if (this.pingTimer) {
-      clearInterval(this.pingTimer)
-      this.pingTimer = null
-    }
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer)
-      this.reconnectTimer = null
-    }
-    if (this.ws) {
-      const active = this.ws
-      this.ws = null
-      active.onopen = null
-      active.onmessage = null
-      active.onerror = null
-      active.onclose = null
-      try {
-        active.close(1000, 'stopped')
-      } catch {
-        // Ignore close errors on teardown.
-      }
-    }
+    this.stream.reset()
     this.tokenCache = null
     const cfg = this.getConfig()
     this.status = {
@@ -152,13 +129,14 @@ export class FeishuAdapter implements ChannelAdapter {
     if (!cfg.appId || !cfg.appSecret) {
       throw new Error('feishu appId and appSecret are required')
     }
+    const signal = this.stream.signal
     const now = Date.now()
     if (this.tokenCache && now < this.tokenCache.expiresAt) {
       return this.tokenCache.token
     }
     const baseUrl = resolveFeishuBaseUrl(cfg.domain)
     const response = await this.fetchImpl(`${baseUrl}/open-apis/auth/v3/tenant_access_token/internal`, {
-      method: 'POST',
+      method: 'POST', signal,
       headers: { 'content-type': 'application/json; charset=utf-8' },
       body: JSON.stringify({ app_id: cfg.appId, app_secret: cfg.appSecret }),
     })
@@ -174,6 +152,7 @@ export class FeishuAdapter implements ChannelAdapter {
     if ((json.code !== undefined && json.code !== 0) || !json.tenant_access_token) {
       throw new Error(`feishu token error: ${json.msg ?? json.code ?? 'missing token'}`)
     }
+    signal.throwIfAborted()
     const ttlMs = Math.max(60, (json.expire ?? 7200) - 300) * 1000
     this.tokenCache = {
       token: json.tenant_access_token,
@@ -240,10 +219,10 @@ export class FeishuAdapter implements ChannelAdapter {
     }
   }
 
-  private async requestWsEndpoint(cfg: FeishuChannelConfig): Promise<string> {
+  private async requestWsEndpoint(cfg: FeishuChannelConfig, signal: AbortSignal): Promise<string> {
     const baseUrl = resolveFeishuBaseUrl(cfg.domain)
     const response = await this.fetchImpl(`${baseUrl}/callback/ws/endpoint`, {
-      method: 'POST',
+      method: 'POST', signal,
       headers: { 'content-type': 'application/json; charset=utf-8' },
       body: JSON.stringify({
         AppID: cfg.appId,
@@ -265,69 +244,27 @@ export class FeishuAdapter implements ChannelAdapter {
     return url
   }
 
-  private openWebSocket(url: string): void {
+  private openWebSocket(url: string, signal: AbortSignal): void {
     const ws = this.webSocketFactory(url)
-    this.ws = ws
-
-    ws.onopen = () => {
-      this.reconnectAttempts = 0
-      this.status = {
-        id: 'feishu',
-        enabled: true,
-        state: 'connected',
-        detail: 'websocket connected',
-        lastEventAt: Date.now(),
-        messageCount: this.status.messageCount,
-      }
-      this.onEvent?.('info', 'feishu websocket connected')
-      if (this.pingTimer) clearInterval(this.pingTimer)
-      this.pingTimer = setInterval(() => {
-        try {
-          ws.send(JSON.stringify({ type: 'ping', ts: Date.now() }))
-        } catch {
-          // Wait for close/reconnect handler.
-        }
-      }, 30_000)
-    }
-
-    ws.onmessage = (event) => {
-      void this.handleWsFrame(ws, event.data)
-    }
-
-    ws.onerror = () => {
-      this.status = {
-        ...this.status,
-        state: 'error',
-        lastError: 'feishu websocket error',
-      }
-    }
-
-    ws.onclose = () => {
-      if (this.pingTimer) {
-        clearInterval(this.pingTimer)
-        this.pingTimer = null
-      }
-      if (!this.stopping) {
+    this.stream.attach(signal, ws, {
+      open: () => {
         this.status = {
-          ...this.status,
-          state: 'connecting',
-          detail: 'reconnecting',
+          id: 'feishu', enabled: true, state: 'connected', detail: 'websocket connected',
+          lastEventAt: Date.now(), messageCount: this.status.messageCount,
         }
-        this.scheduleReconnect()
-      }
-    }
-  }
-
-  private scheduleReconnect(): void {
-    if (this.stopping || this.reconnectTimer) return
-    const delayMs = Math.min(30_000, 1000 * Math.pow(2, this.reconnectAttempts))
-    this.reconnectAttempts += 1
-    this.reconnectTimer = setTimeout(() => {
-      this.reconnectTimer = null
-      if (!this.stopping) {
-        void this.start()
-      }
-    }, delayMs)
+        this.onEvent?.('info', 'feishu websocket connected')
+      },
+      message: data => { void this.handleWsFrame(ws, data) },
+      error: () => { this.status = { ...this.status, state: 'error', lastError: 'feishu websocket error' } },
+      close: () => {
+        this.status = { ...this.status, state: 'connecting', detail: 'reconnecting' }
+        this.stream.retry(signal, () => this.start())
+      },
+      ping: () => {
+        try { ws.send(JSON.stringify({ type: 'ping', ts: Date.now() })) }
+        catch { /* socket close schedules reconnection */ }
+      },
+    })
   }
 
   private async handleWsFrame(ws: WebSocketLike, rawData: unknown): Promise<void> {

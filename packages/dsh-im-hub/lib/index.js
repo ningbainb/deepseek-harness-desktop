@@ -227,6 +227,81 @@ function structuredCloneSafe(value) {
 	return JSON.parse(JSON.stringify(value));
 }
 //#endregion
+//#region src/host/channels/stream-connection.ts
+/** Own one inbound stream, including discovery, socket callbacks and its reconnect timer. */
+var StreamConnection = class {
+	attempt = new AbortController();
+	socket;
+	heartbeat;
+	reconnect;
+	failures = 0;
+	get signal() {
+		return this.attempt.signal;
+	}
+	reset() {
+		this.attempt.abort();
+		this.attempt = new AbortController();
+		clearTimeout(this.reconnect);
+		this.reconnect = void 0;
+		const socket = this.socket;
+		if (socket) {
+			this.detach(socket);
+			try {
+				socket.close(1e3, "stopped");
+			} catch {}
+		}
+		return this.signal;
+	}
+	detach(socket) {
+		clearInterval(this.heartbeat);
+		this.heartbeat = void 0;
+		this.socket = void 0;
+		socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
+	}
+	attach(signal, socket, events) {
+		if (signal.aborted) {
+			try {
+				socket.close(1e3, "stopped");
+			} catch {}
+			return;
+		}
+		this.socket = socket;
+		const current = () => !signal.aborted && this.socket === socket;
+		socket.onopen = () => {
+			if (!current()) return;
+			this.failures = 0;
+			events.open();
+			if (events.ping && current()) {
+				clearInterval(this.heartbeat);
+				this.heartbeat = setInterval(() => {
+					if (current()) events.ping?.();
+				}, 3e4);
+			}
+		};
+		socket.onmessage = (event) => {
+			if (current()) events.message(event.data);
+		};
+		socket.onerror = () => {
+			if (current()) events.error();
+		};
+		socket.onclose = () => {
+			if (!current()) return;
+			this.detach(socket);
+			events.close();
+		};
+	}
+	retry(signal, restart) {
+		if (signal.aborted || this.reconnect !== void 0) return;
+		const delayMs = Math.min(3e4, 1e3 * 2 ** this.failures);
+		this.failures++;
+		this.reconnect = setTimeout(() => {
+			if (signal.aborted) return;
+			this.reconnect = void 0;
+			restart();
+		}, delayMs);
+	}
+};
+//#endregion
 //#region src/host/channels/dingtalk.ts
 function defaultWebSocketFactory$1(url) {
 	return new WebSocket(url);
@@ -239,10 +314,7 @@ var DingTalkAdapter = class {
 	fetchImpl;
 	webSocketFactory;
 	tokenCache = null;
-	ws = null;
-	reconnectTimer = null;
-	stopping = false;
-	reconnectAttempts = 0;
+	stream = new StreamConnection();
 	dedupIds = /* @__PURE__ */ new Set();
 	status = {
 		id: "dingtalk",
@@ -261,9 +333,9 @@ var DingTalkAdapter = class {
 		return { ...this.status };
 	}
 	async start() {
-		await this.stop();
+		const signal = this.stream.reset();
+		this.tokenCache = null;
 		const cfg = this.getConfig();
-		this.stopping = false;
 		if (!cfg.enabled) {
 			this.status = {
 				id: "dingtalk",
@@ -291,11 +363,12 @@ var DingTalkAdapter = class {
 			messageCount: this.status.messageCount
 		};
 		try {
-			const { endpoint, ticket } = await this.openGatewayConnection(cfg);
-			if (this.stopping) return;
+			const { endpoint, ticket } = await this.openGatewayConnection(cfg, signal);
+			if (signal.aborted) return;
 			const sep = endpoint.includes("?") ? "&" : "?";
-			this.openWebSocket(`${endpoint}${sep}ticket=${encodeURIComponent(ticket)}`);
+			this.openWebSocket(`${endpoint}${sep}ticket=${encodeURIComponent(ticket)}`, signal);
 		} catch (error) {
+			if (signal.aborted) return;
 			const message = error instanceof Error ? error.message : String(error);
 			this.status = {
 				id: "dingtalk",
@@ -305,26 +378,11 @@ var DingTalkAdapter = class {
 				messageCount: this.status.messageCount
 			};
 			this.onEvent?.("error", `dingtalk start failed: ${message}`);
-			this.scheduleReconnect();
+			this.stream.retry(signal, () => this.start());
 		}
 	}
 	async stop() {
-		this.stopping = true;
-		if (this.reconnectTimer) {
-			clearTimeout(this.reconnectTimer);
-			this.reconnectTimer = null;
-		}
-		if (this.ws) {
-			const active = this.ws;
-			this.ws = null;
-			active.onopen = null;
-			active.onmessage = null;
-			active.onerror = null;
-			active.onclose = null;
-			try {
-				active.close(1e3, "stopped");
-			} catch {}
-		}
+		this.stream.reset();
 		this.tokenCache = null;
 		const cfg = this.getConfig();
 		this.status = {
@@ -336,10 +394,12 @@ var DingTalkAdapter = class {
 	}
 	async fetchAccessToken(cfg = this.getConfig()) {
 		if (!cfg.clientId || !cfg.clientSecret) throw new Error("dingtalk clientId and clientSecret are required");
+		const signal = this.stream.signal;
 		const now = Date.now();
 		if (this.tokenCache && now < this.tokenCache.expiresAt) return this.tokenCache.token;
 		const response = await this.fetchImpl("https://api.dingtalk.com/v1.0/oauth2/accessToken", {
 			method: "POST",
+			signal,
 			headers: { "content-type": "application/json; charset=utf-8" },
 			body: JSON.stringify({
 				appKey: cfg.clientId,
@@ -349,6 +409,7 @@ var DingTalkAdapter = class {
 		if (!response.ok) throw new Error(`dingtalk token HTTP ${response.status}`);
 		const json = await response.json();
 		if (!json.accessToken) throw new Error(`dingtalk token error: ${json.message ?? "missing accessToken"}`);
+		signal.throwIfAborted();
 		const ttlMs = Math.max(60, (json.expireIn ?? 7200) - 300) * 1e3;
 		this.tokenCache = {
 			token: json.accessToken,
@@ -414,9 +475,10 @@ var DingTalkAdapter = class {
 			};
 		}
 	}
-	async openGatewayConnection(cfg) {
+	async openGatewayConnection(cfg, signal) {
 		const response = await this.fetchImpl("https://api.dingtalk.com/v1.0/gateway/connections/open", {
 			method: "POST",
+			signal,
 			headers: {
 				accept: "application/json",
 				"content-type": "application/json; charset=utf-8"
@@ -442,51 +504,39 @@ var DingTalkAdapter = class {
 			ticket: json.ticket
 		};
 	}
-	openWebSocket(url) {
+	openWebSocket(url, signal) {
 		const ws = this.webSocketFactory(url);
-		this.ws = ws;
-		ws.onopen = () => {
-			this.reconnectAttempts = 0;
-			this.status = {
-				id: "dingtalk",
-				enabled: true,
-				state: "connected",
-				detail: "stream connected",
-				lastEventAt: Date.now(),
-				messageCount: this.status.messageCount
-			};
-			this.onEvent?.("info", "dingtalk stream connected");
-		};
-		ws.onmessage = (event) => {
-			if (typeof event.data !== "string") return;
-			this.handleStreamFrame(ws, event.data);
-		};
-		ws.onerror = () => {
-			this.status = {
-				...this.status,
-				state: "error",
-				lastError: "dingtalk stream socket error"
-			};
-		};
-		ws.onclose = () => {
-			if (!this.stopping) {
+		this.stream.attach(signal, ws, {
+			open: () => {
+				this.status = {
+					id: "dingtalk",
+					enabled: true,
+					state: "connected",
+					detail: "stream connected",
+					lastEventAt: Date.now(),
+					messageCount: this.status.messageCount
+				};
+				this.onEvent?.("info", "dingtalk stream connected");
+			},
+			message: (data) => {
+				if (typeof data === "string") this.handleStreamFrame(ws, data);
+			},
+			error: () => {
+				this.status = {
+					...this.status,
+					state: "error",
+					lastError: "dingtalk stream socket error"
+				};
+			},
+			close: () => {
 				this.status = {
 					...this.status,
 					state: "connecting",
 					detail: "reconnecting"
 				};
-				this.scheduleReconnect();
+				this.stream.retry(signal, () => this.start());
 			}
-		};
-	}
-	scheduleReconnect() {
-		if (this.stopping || this.reconnectTimer) return;
-		const delayMs = Math.min(3e4, 1e3 * Math.pow(2, this.reconnectAttempts));
-		this.reconnectAttempts += 1;
-		this.reconnectTimer = setTimeout(() => {
-			this.reconnectTimer = null;
-			if (!this.stopping) this.start();
-		}, delayMs);
+		});
 	}
 	async handleStreamFrame(ws, raw) {
 		let frame;
@@ -588,11 +638,7 @@ var FeishuAdapter = class {
 	fetchImpl;
 	webSocketFactory;
 	tokenCache = null;
-	ws = null;
-	pingTimer = null;
-	reconnectTimer = null;
-	stopping = false;
-	reconnectAttempts = 0;
+	stream = new StreamConnection();
 	dedupIds = /* @__PURE__ */ new Set();
 	status = {
 		id: "feishu",
@@ -611,9 +657,9 @@ var FeishuAdapter = class {
 		return { ...this.status };
 	}
 	async start() {
-		await this.stop();
+		const signal = this.stream.reset();
+		this.tokenCache = null;
 		const cfg = this.getConfig();
-		this.stopping = false;
 		if (!cfg.enabled) {
 			this.status = {
 				id: "feishu",
@@ -641,10 +687,11 @@ var FeishuAdapter = class {
 			messageCount: this.status.messageCount
 		};
 		try {
-			const wsUrl = await this.requestWsEndpoint(cfg);
-			if (this.stopping) return;
-			this.openWebSocket(wsUrl);
+			const wsUrl = await this.requestWsEndpoint(cfg, signal);
+			if (signal.aborted) return;
+			this.openWebSocket(wsUrl, signal);
 		} catch (error) {
+			if (signal.aborted) return;
 			const message = error instanceof Error ? error.message : String(error);
 			this.status = {
 				id: "feishu",
@@ -654,30 +701,11 @@ var FeishuAdapter = class {
 				messageCount: this.status.messageCount
 			};
 			this.onEvent?.("error", `feishu start failed: ${message}`);
-			this.scheduleReconnect();
+			this.stream.retry(signal, () => this.start());
 		}
 	}
 	async stop() {
-		this.stopping = true;
-		if (this.pingTimer) {
-			clearInterval(this.pingTimer);
-			this.pingTimer = null;
-		}
-		if (this.reconnectTimer) {
-			clearTimeout(this.reconnectTimer);
-			this.reconnectTimer = null;
-		}
-		if (this.ws) {
-			const active = this.ws;
-			this.ws = null;
-			active.onopen = null;
-			active.onmessage = null;
-			active.onerror = null;
-			active.onclose = null;
-			try {
-				active.close(1e3, "stopped");
-			} catch {}
-		}
+		this.stream.reset();
 		this.tokenCache = null;
 		const cfg = this.getConfig();
 		this.status = {
@@ -689,11 +717,13 @@ var FeishuAdapter = class {
 	}
 	async fetchTenantAccessToken(cfg = this.getConfig()) {
 		if (!cfg.appId || !cfg.appSecret) throw new Error("feishu appId and appSecret are required");
+		const signal = this.stream.signal;
 		const now = Date.now();
 		if (this.tokenCache && now < this.tokenCache.expiresAt) return this.tokenCache.token;
 		const baseUrl = resolveFeishuBaseUrl(cfg.domain);
 		const response = await this.fetchImpl(`${baseUrl}/open-apis/auth/v3/tenant_access_token/internal`, {
 			method: "POST",
+			signal,
 			headers: { "content-type": "application/json; charset=utf-8" },
 			body: JSON.stringify({
 				app_id: cfg.appId,
@@ -703,6 +733,7 @@ var FeishuAdapter = class {
 		if (!response.ok) throw new Error(`feishu token HTTP ${response.status}`);
 		const json = await response.json();
 		if (json.code !== void 0 && json.code !== 0 || !json.tenant_access_token) throw new Error(`feishu token error: ${json.msg ?? json.code ?? "missing token"}`);
+		signal.throwIfAborted();
 		const ttlMs = Math.max(60, (json.expire ?? 7200) - 300) * 1e3;
 		this.tokenCache = {
 			token: json.tenant_access_token,
@@ -764,10 +795,11 @@ var FeishuAdapter = class {
 			};
 		}
 	}
-	async requestWsEndpoint(cfg) {
+	async requestWsEndpoint(cfg, signal) {
 		const baseUrl = resolveFeishuBaseUrl(cfg.domain);
 		const response = await this.fetchImpl(`${baseUrl}/callback/ws/endpoint`, {
 			method: "POST",
+			signal,
 			headers: { "content-type": "application/json; charset=utf-8" },
 			body: JSON.stringify({
 				AppID: cfg.appId,
@@ -780,63 +812,47 @@ var FeishuAdapter = class {
 		if (json.code !== void 0 && json.code !== 0 || !url) throw new Error(`feishu ws endpoint error: ${json.msg ?? json.code ?? "missing URL"}`);
 		return url;
 	}
-	openWebSocket(url) {
+	openWebSocket(url, signal) {
 		const ws = this.webSocketFactory(url);
-		this.ws = ws;
-		ws.onopen = () => {
-			this.reconnectAttempts = 0;
-			this.status = {
-				id: "feishu",
-				enabled: true,
-				state: "connected",
-				detail: "websocket connected",
-				lastEventAt: Date.now(),
-				messageCount: this.status.messageCount
-			};
-			this.onEvent?.("info", "feishu websocket connected");
-			if (this.pingTimer) clearInterval(this.pingTimer);
-			this.pingTimer = setInterval(() => {
+		this.stream.attach(signal, ws, {
+			open: () => {
+				this.status = {
+					id: "feishu",
+					enabled: true,
+					state: "connected",
+					detail: "websocket connected",
+					lastEventAt: Date.now(),
+					messageCount: this.status.messageCount
+				};
+				this.onEvent?.("info", "feishu websocket connected");
+			},
+			message: (data) => {
+				this.handleWsFrame(ws, data);
+			},
+			error: () => {
+				this.status = {
+					...this.status,
+					state: "error",
+					lastError: "feishu websocket error"
+				};
+			},
+			close: () => {
+				this.status = {
+					...this.status,
+					state: "connecting",
+					detail: "reconnecting"
+				};
+				this.stream.retry(signal, () => this.start());
+			},
+			ping: () => {
 				try {
 					ws.send(JSON.stringify({
 						type: "ping",
 						ts: Date.now()
 					}));
 				} catch {}
-			}, 3e4);
-		};
-		ws.onmessage = (event) => {
-			this.handleWsFrame(ws, event.data);
-		};
-		ws.onerror = () => {
-			this.status = {
-				...this.status,
-				state: "error",
-				lastError: "feishu websocket error"
-			};
-		};
-		ws.onclose = () => {
-			if (this.pingTimer) {
-				clearInterval(this.pingTimer);
-				this.pingTimer = null;
 			}
-			if (!this.stopping) {
-				this.status = {
-					...this.status,
-					state: "connecting",
-					detail: "reconnecting"
-				};
-				this.scheduleReconnect();
-			}
-		};
-	}
-	scheduleReconnect() {
-		if (this.stopping || this.reconnectTimer) return;
-		const delayMs = Math.min(3e4, 1e3 * Math.pow(2, this.reconnectAttempts));
-		this.reconnectAttempts += 1;
-		this.reconnectTimer = setTimeout(() => {
-			this.reconnectTimer = null;
-			if (!this.stopping) this.start();
-		}, delayMs);
+		});
 	}
 	async handleWsFrame(ws, rawData) {
 		const text = decodeFrameText(rawData);
@@ -2325,11 +2341,12 @@ var ImHubManager = class {
 		return this.settings;
 	}
 	async applySettings(next) {
+		if (this.disposed) return;
 		this.settings = next;
 		this.approvalBridge.setDualApproval(next.dualApproval);
 		if (!next.enabled) {
 			await Promise.all(CHANNEL_IDS.map((id) => this.adapters[id].stop()));
-			this.pushEvent("hub", "info", "IM Hub disabled; all channels stopped");
+			if (!this.disposed && this.settings === next) this.pushEvent("hub", "info", "IM Hub disabled; all channels stopped");
 			return;
 		}
 		await Promise.all(CHANNEL_IDS.map(async (id) => {
@@ -2339,8 +2356,10 @@ var ImHubManager = class {
 	}
 	async restartChannel(channelId) {
 		const adapter = this.adapters[channelId];
+		if (this.disposed) return adapter.getStatus();
+		const settings = this.settings;
 		await adapter.stop();
-		if (this.settings.enabled && this.settings.channels[channelId].enabled) await adapter.start();
+		if (!this.disposed && this.settings === settings && settings.enabled && settings.channels[channelId].enabled) await adapter.start();
 		return adapter.getStatus();
 	}
 	async testChannel(channelId) {

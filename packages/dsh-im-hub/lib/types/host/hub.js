@@ -97,11 +97,14 @@ export class ImHubManager {
         return this.settings;
     }
     async applySettings(next) {
+        if (this.disposed)
+            return;
         this.settings = next;
         this.approvalBridge.setDualApproval(next.dualApproval);
         if (!next.enabled) {
             await Promise.all(CHANNEL_IDS.map((id) => this.adapters[id].stop()));
-            this.pushEvent('hub', 'info', 'IM Hub disabled; all channels stopped');
+            if (!this.disposed && this.settings === next)
+                this.pushEvent('hub', 'info', 'IM Hub disabled; all channels stopped');
             return;
         }
         await Promise.all(CHANNEL_IDS.map(async (id) => {
@@ -116,8 +119,11 @@ export class ImHubManager {
     }
     async restartChannel(channelId) {
         const adapter = this.adapters[channelId];
+        if (this.disposed)
+            return adapter.getStatus();
+        const settings = this.settings;
         await adapter.stop();
-        if (this.settings.enabled && this.settings.channels[channelId].enabled) {
+        if (!this.disposed && this.settings === settings && settings.enabled && settings.channels[channelId].enabled) {
             await adapter.start();
         }
         return adapter.getStatus();

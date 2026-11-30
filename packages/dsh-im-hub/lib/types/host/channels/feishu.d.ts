@@ -17,11 +17,7 @@ export declare class FeishuAdapter implements ChannelAdapter {
     private readonly fetchImpl;
     private readonly webSocketFactory;
     private tokenCache;
-    private ws;
-    private pingTimer;
-    private reconnectTimer;
-    private stopping;
-    private reconnectAttempts;
+    private readonly stream;
     private readonly dedupIds;
     private status;
     constructor(options: FeishuAdapterOptions);
@@ -36,7 +32,6 @@ export declare class FeishuAdapter implements ChannelAdapter {
     }>;
     private requestWsEndpoint;
     private openWebSocket;
-    private scheduleReconnect;
     private handleWsFrame;
     private recordSeen;
 }

@@ -199,7 +199,8 @@
         "complete-delivered-tool-review-before-remote-approval",
         "shared-host-decision-for-desktop-mobile-and-im",
         "im-decision-submission-distinct-from-confirmed-host-receipt",
-        "concurrent-im-settings-preserve-unmodified-fields-and-unreadable-files"
+        "concurrent-im-settings-preserve-unmodified-fields-and-unreadable-files",
+        "im-stream-restart-and-dispose-release-superseded-channel-connections"
       ],
       "patchId": "im-hub",
       "requiredInAggregate": true,
