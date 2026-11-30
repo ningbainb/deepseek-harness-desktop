@@ -84,6 +84,7 @@ try {
         DSH_DESKTOP_USER_DATA: userData,
         DSH_DESKTOP_DISABLE_UPDATES: '1',
         DSH_DESKTOP_VERIFY_UPDATER: '0',
+        DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
         DSH_HOME: dshHome,
         DSH_AGENTS_HOME: join(userData, 'agents'),
       },
