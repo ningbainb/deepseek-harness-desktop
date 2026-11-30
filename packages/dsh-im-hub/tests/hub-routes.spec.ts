@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   ROUTE_PREFIX,
   SECRET_MASK,
+  SETTINGS_FILE,
   apply,
   defaultSettings,
   signWebhookPayload,
@@ -47,6 +48,45 @@ async function dispatchRoute(
 }
 
 describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
+  it('keeps the active channel settings and original file when reloading or updating a damaged document', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'im-hub-reload-'))
+    let handler!: WebRouteSpec['handler']
+    const ctx = {
+      effect: (cb: () => unknown) => cb(),
+      on: () => () => {},
+      get: (name: string) => name === 'webServer'
+        ? { register: (spec: WebRouteSpec) => { handler = spec.handler } }
+        : undefined,
+    } as unknown as Context
+    const initial = defaultSettings()
+    initial.enabled = true
+    initial.channels.webhook.enabled = true
+    initial.channels.webhook.signingSecret = 'active-secret'
+    const hub = apply(ctx, { home, initialSettings: initial })
+    const request = { url: `${ROUTE_PREFIX}/settings`, headers: { 'x-dsh-im-hub': '1' } }
+    const path = join(home, SETTINGS_FILE)
+    const corrupt = 'private-secret-from-disk!'
+    try {
+      await writeFile(path, corrupt)
+      for (const method of ['GET', 'POST']) {
+        const response = await dispatchRoute(handler, { ...request, method, body: '{}' })
+        expect(response.status).toBe(500)
+        expect(response.body).not.toContain('private-secret')
+        expect(hub.getSettings()).toEqual(initial)
+        expect(hub.getStateSnapshot().channels.webhook.state).toBe('webhook-ready')
+        expect(await readFile(path, 'utf8')).toBe(corrupt)
+      }
+      await writeFile(path, JSON.stringify(initial))
+      const saved = await dispatchRoute(handler, { ...request, method: 'POST', body: '{"busyMode":"steer"}' })
+      expect(saved.status).toBe(200)
+      expect(hub.getSettings()).toEqual({ ...initial, busyMode: 'steer' })
+      expect(saved.body).not.toContain(initial.channels.webhook.signingSecret)
+    } finally {
+      await hub.dispose()
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('enforces desktop loopback owner auth on admin routes and allows signed external webhooks', async () => {
     const home = await mkdtemp(join(tmpdir(), 'im-hub-routes-'))
     const outboundCalls: Array<{ url: string; body: string }> = []

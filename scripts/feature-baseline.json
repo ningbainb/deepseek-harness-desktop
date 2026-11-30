@@ -198,7 +198,8 @@
         "bound-conversation-and-operator-authorization",
         "complete-delivered-tool-review-before-remote-approval",
         "shared-host-decision-for-desktop-mobile-and-im",
-        "im-decision-submission-distinct-from-confirmed-host-receipt"
+        "im-decision-submission-distinct-from-confirmed-host-receipt",
+        "concurrent-im-settings-preserve-unmodified-fields-and-unreadable-files"
       ],
       "patchId": "im-hub",
       "requiredInAggregate": true,

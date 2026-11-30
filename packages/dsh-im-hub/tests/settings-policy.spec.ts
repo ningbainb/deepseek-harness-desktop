@@ -1,9 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   SECRET_MASK,
+  SETTINGS_FILE,
   defaultAccessPolicy,
   defaultSettings,
   evaluateAccess,
@@ -56,6 +57,53 @@ describe('dsh-im-hub settings and access policy', () => {
 
       const reread = await readSettings(home)
       expect(reread.channels.feishu.appSecret).toBe('super-secret-feishu')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it.each(['{ broken', 'null', '[]'])('preserves an invalid settings document on save (%s)', async (content) => {
+    const home = await mkdtemp(join(tmpdir(), 'im-hub-invalid-'))
+    const path = join(home, SETTINGS_FILE)
+    try {
+      await writeFile(path, content)
+      await expect(writeSettingsAtomic({ busyMode: 'steer' }, home)).rejects.toThrow()
+      expect(await readFile(path, 'utf8')).toBe(content)
+      expect(await readdir(home)).toEqual([SETTINGS_FILE])
+      expect(await readSettings(home)).toEqual(defaultSettings())
+      await writeFile(path, '{}')
+      expect((await writeSettingsAtomic({ busyMode: 'steer' }, home)).settings.busyMode).toBe('steer')
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('leaves an unreadable settings target and its contents in place', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'im-hub-read-error-'))
+    const path = join(home, SETTINGS_FILE)
+    try {
+      await mkdir(path)
+      await writeFile(join(path, 'sentinel'), 'preserve')
+      await expect(writeSettingsAtomic({ enabled: true }, home)).rejects.toThrow()
+      expect(await readFile(join(path, 'sentinel'), 'utf8')).toBe('preserve')
+      expect(await readdir(home)).toEqual([SETTINGS_FILE])
+    } finally {
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
+  it('merges concurrent partial saves with the last stored settings and secret', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'im-hub-concurrent-'))
+    try {
+      await writeSettingsAtomic({ channels: { webhook: { signingSecret: 'original' } } }, home)
+      await Promise.all([
+        writeSettingsAtomic({ busyMode: 'steer', channels: { webhook: { signingSecret: 'rotated' } } }, home),
+        writeSettingsAtomic({ maxReplyChars: 713, channels: { webhook: { signingSecret: SECRET_MASK } } }, home),
+      ])
+      expect(await readSettings(home)).toMatchObject({
+        busyMode: 'steer', maxReplyChars: 713, channels: { webhook: { signingSecret: 'rotated' } },
+      })
+      expect(await readdir(home)).toEqual([SETTINGS_FILE])
     } finally {
       await rm(home, { recursive: true, force: true })
     }

@@ -1,7 +1,7 @@
 import { getHostService, } from "./core/host-types.js";
 import { CHANNEL_IDS, ROUTE_PREFIX, defaultSettings, } from "./core/settings.js";
 import { ImHubManager } from "./host/hub.js";
-import { readSettings, resolveDshHome, writeSettingsAtomic } from "./host/settings-store.js";
+import { loadSettings, resolveDshHome, writeSettingsAtomic } from "./host/settings-store.js";
 export { CHANNEL_IDS, PACKAGE_ID, ROUTE_PREFIX, SECRET_MASK, SETTINGS_FILE, defaultAccessPolicy, defaultSettings, normalizeSettings, redactSettingsForClient, } from "./core/settings.js";
 export { readSettings, resolveDshHome, writeSettingsAtomic } from "./host/settings-store.js";
 export { evaluateAccess, isApprovalAuthorized } from "./host/core/access-policy.js";
@@ -70,7 +70,7 @@ export function apply(ctx, options = {}) {
         nowMs: options.nowMs,
     });
     if (!options.initialSettings) {
-        void readSettings(home)
+        void loadSettings(home)
             .then((loaded) => hub.applySettings(loaded))
             .catch(() => { });
     }
@@ -131,7 +131,7 @@ export function apply(ctx, options = {}) {
                 return;
             }
             if (method === 'GET' && url.pathname === `${ROUTE_PREFIX}/settings`) {
-                const loaded = await readSettings(home);
+                const loaded = await loadSettings(home);
                 await hub.applySettings(loaded);
                 sendJson(response, 200, { settings: hub.getStateSnapshot().settings });
                 return;

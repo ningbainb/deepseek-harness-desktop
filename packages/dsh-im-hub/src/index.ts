@@ -17,7 +17,7 @@ import {
 import { ImHubManager } from './host/hub.ts'
 import type { TurnRunner } from './host/core/harness-bridge.ts'
 import type { FetchLike, WebSocketFactory } from './host/core/types.ts'
-import { readSettings, resolveDshHome, writeSettingsAtomic } from './host/settings-store.ts'
+import { loadSettings, resolveDshHome, writeSettingsAtomic } from './host/settings-store.ts'
 
 export {
   CHANNEL_IDS,
@@ -136,7 +136,7 @@ export function apply(ctx: Context, options: ApplyImHubOptions = {}): ImHubManag
   })
 
   if (!options.initialSettings) {
-    void readSettings(home)
+    void loadSettings(home)
       .then((loaded) => hub.applySettings(loaded))
       .catch(() => {})
   } else {
@@ -203,7 +203,7 @@ export function apply(ctx: Context, options: ApplyImHubOptions = {}): ImHubManag
         return
       }
       if (method === 'GET' && url.pathname === `${ROUTE_PREFIX}/settings`) {
-        const loaded = await readSettings(home)
+        const loaded = await loadSettings(home)
         await hub.applySettings(loaded)
         sendJson(response, 200, { settings: hub.getStateSnapshot().settings })
         return

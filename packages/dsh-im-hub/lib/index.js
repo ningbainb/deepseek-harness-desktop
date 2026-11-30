@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -2472,6 +2472,12 @@ var ImHubManager = class {
 };
 //#endregion
 //#region src/host/settings-store.ts
+const settingsOperations = new ConversationQueue(Number.POSITIVE_INFINITY);
+function withSettingsFile(home, operation) {
+	const target = resolve(settingsFilePath(home));
+	const key = process.platform === "win32" ? target.toLowerCase() : target;
+	return settingsOperations.enqueue(key, () => operation(target));
+}
 function resolveDshHome(env = process.env) {
 	const fromEnv = String(env.DSH_HOME ?? "").trim();
 	return fromEnv === "" ? join(homedir(), ".dsh") : fromEnv;
@@ -2481,15 +2487,36 @@ function settingsFilePath(home = resolveDshHome()) {
 }
 async function readSettings(home = resolveDshHome()) {
 	try {
-		const raw = await readFile(settingsFilePath(home), "utf8");
-		return normalizeSettings(JSON.parse(raw)).settings;
+		return await loadSettings(home);
 	} catch {
 		return defaultSettings();
 	}
 }
+function loadSettings(home) {
+	return withSettingsFile(home, readStoredSettings);
+}
+async function readStoredSettings(target) {
+	let raw;
+	try {
+		raw = await readFile(target, "utf8");
+	} catch (error) {
+		if (error.code === "ENOENT") return defaultSettings();
+		throw error;
+	}
+	let parsed;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		throw new Error("Invalid IM Hub settings file");
+	}
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid IM Hub settings file");
+	return normalizeSettings(parsed).settings;
+}
 async function writeSettingsAtomic(input, home = resolveDshHome(), platform = process.platform) {
-	const normalized = normalizeSettings(input, await readSettingsIfPresent(home));
-	const target = settingsFilePath(home);
+	return withSettingsFile(home, (target) => writeStoredSettings(input, target, platform));
+}
+async function writeStoredSettings(input, target, platform) {
+	const normalized = normalizeSettings(input, await readStoredSettings(target));
 	await mkdir(dirname(target), { recursive: true });
 	const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 	const tmpPath = `${target}.tmp-${suffix}`;
@@ -2522,14 +2549,6 @@ async function writeSettingsAtomic(input, home = resolveDshHome(), platform = pr
 		throw error;
 	}
 	return normalized;
-}
-async function readSettingsIfPresent(home) {
-	try {
-		const raw = await readFile(settingsFilePath(home), "utf8");
-		return normalizeSettings(JSON.parse(raw)).settings;
-	} catch {
-		return;
-	}
 }
 //#endregion
 //#region src/index.ts
@@ -2583,7 +2602,7 @@ function apply(ctx, options = {}) {
 		turnRunner: options.turnRunner,
 		nowMs: options.nowMs
 	});
-	if (!options.initialSettings) readSettings(home).then((loaded) => hub.applySettings(loaded)).catch(() => {});
+	if (!options.initialSettings) loadSettings(home).then((loaded) => hub.applySettings(loaded)).catch(() => {});
 	else hub.applySettings(options.initialSettings).catch(() => {});
 	const handleRequest = async (request, response, peer) => {
 		const url = new URL(request.url ?? "/", "http://localhost");
@@ -2636,7 +2655,7 @@ function apply(ctx, options = {}) {
 				return;
 			}
 			if (method === "GET" && url.pathname === `/api/dsh-im-hub/settings`) {
-				const loaded = await readSettings(home);
+				const loaded = await loadSettings(home);
 				await hub.applySettings(loaded);
 				sendJson(response, 200, { settings: hub.getStateSnapshot().settings });
 				return;

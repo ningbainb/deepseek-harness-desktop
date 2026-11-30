@@ -1,7 +1,14 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { SETTINGS_FILE, defaultSettings, normalizeSettings, } from "../core/settings.js";
+import { ConversationQueue } from "./core/conversation-queue.js";
+const settingsOperations = new ConversationQueue(Number.POSITIVE_INFINITY);
+function withSettingsFile(home, operation) {
+    const target = resolve(settingsFilePath(home));
+    const key = process.platform === 'win32' ? target.toLowerCase() : target;
+    return settingsOperations.enqueue(key, () => operation(target));
+}
 export function resolveDshHome(env = process.env) {
     const fromEnv = String(env.DSH_HOME ?? '').trim();
     return fromEnv === '' ? join(homedir(), '.dsh') : fromEnv;
@@ -11,17 +18,44 @@ export function settingsFilePath(home = resolveDshHome()) {
 }
 export async function readSettings(home = resolveDshHome()) {
     try {
-        const raw = await readFile(settingsFilePath(home), 'utf8');
-        return normalizeSettings(JSON.parse(raw)).settings;
+        return await loadSettings(home);
     }
     catch {
         return defaultSettings();
     }
 }
+export function loadSettings(home) {
+    return withSettingsFile(home, readStoredSettings);
+}
+async function readStoredSettings(target) {
+    let raw;
+    try {
+        raw = await readFile(target, 'utf8');
+    }
+    catch (error) {
+        if (error.code === 'ENOENT')
+            return defaultSettings();
+        throw error;
+    }
+    let parsed;
+    try {
+        parsed = JSON.parse(raw);
+    }
+    catch {
+        // A JSON parse error may include the connector secret next to the invalid byte.
+        throw new Error('Invalid IM Hub settings file');
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        throw new Error('Invalid IM Hub settings file');
+    }
+    return normalizeSettings(parsed).settings;
+}
 export async function writeSettingsAtomic(input, home = resolveDshHome(), platform = process.platform) {
-    const existing = await readSettingsIfPresent(home);
+    return withSettingsFile(home, (target) => writeStoredSettings(input, target, platform));
+}
+async function writeStoredSettings(input, target, platform) {
+    const existing = await readStoredSettings(target);
     const normalized = normalizeSettings(input, existing);
-    const target = settingsFilePath(home);
     await mkdir(dirname(target), { recursive: true });
     const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
     const tmpPath = `${target}.tmp-${suffix}`;
@@ -57,13 +91,4 @@ export async function writeSettingsAtomic(input, home = resolveDshHome(), platfo
         throw error;
     }
     return normalized;
-}
-async function readSettingsIfPresent(home) {
-    try {
-        const raw = await readFile(settingsFilePath(home), 'utf8');
-        return normalizeSettings(JSON.parse(raw)).settings;
-    }
-    catch {
-        return undefined;
-    }
 }

@@ -1,12 +1,21 @@
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import {
   SETTINGS_FILE,
   defaultSettings,
   normalizeSettings,
   type ImHubSettings,
 } from '../core/settings.ts'
+import { ConversationQueue } from './core/conversation-queue.ts'
+
+const settingsOperations = new ConversationQueue(Number.POSITIVE_INFINITY)
+
+function withSettingsFile<T>(home: string, operation: (target: string) => Promise<T>): Promise<T> {
+  const target = resolve(settingsFilePath(home))
+  const key = process.platform === 'win32' ? target.toLowerCase() : target
+  return settingsOperations.enqueue(key, () => operation(target))
+}
 
 export function resolveDshHome(env: NodeJS.ProcessEnv = process.env): string {
   const fromEnv = String(env.DSH_HOME ?? '').trim()
@@ -19,11 +28,36 @@ export function settingsFilePath(home: string = resolveDshHome()): string {
 
 export async function readSettings(home: string = resolveDshHome()): Promise<ImHubSettings> {
   try {
-    const raw = await readFile(settingsFilePath(home), 'utf8')
-    return normalizeSettings(JSON.parse(raw)).settings
+    return await loadSettings(home)
   } catch {
     return defaultSettings()
   }
+}
+
+export function loadSettings(home: string): Promise<ImHubSettings> {
+  return withSettingsFile(home, readStoredSettings)
+}
+
+async function readStoredSettings(target: string): Promise<ImHubSettings> {
+  let raw: string
+  try {
+    raw = await readFile(target, 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return defaultSettings()
+    throw error
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(raw)
+  } catch {
+    // A JSON parse error may include the connector secret next to the invalid byte.
+    throw new Error('Invalid IM Hub settings file')
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('Invalid IM Hub settings file')
+  }
+  return normalizeSettings(parsed).settings
 }
 
 export async function writeSettingsAtomic(
@@ -31,9 +65,12 @@ export async function writeSettingsAtomic(
   home: string = resolveDshHome(),
   platform: NodeJS.Platform = process.platform,
 ): Promise<{ settings: ImHubSettings; problems: string[] }> {
-  const existing = await readSettingsIfPresent(home)
+  return withSettingsFile(home, (target) => writeStoredSettings(input, target, platform))
+}
+
+async function writeStoredSettings(input: unknown, target: string, platform: NodeJS.Platform) {
+  const existing = await readStoredSettings(target)
   const normalized = normalizeSettings(input, existing)
-  const target = settingsFilePath(home)
   await mkdir(dirname(target), { recursive: true })
   const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
   const tmpPath = `${target}.tmp-${suffix}`
@@ -64,13 +101,4 @@ export async function writeSettingsAtomic(
     throw error
   }
   return normalized
-}
-
-async function readSettingsIfPresent(home: string): Promise<ImHubSettings | undefined> {
-  try {
-    const raw = await readFile(settingsFilePath(home), 'utf8')
-    return normalizeSettings(JSON.parse(raw)).settings
-  } catch {
-    return undefined
-  }
 }
