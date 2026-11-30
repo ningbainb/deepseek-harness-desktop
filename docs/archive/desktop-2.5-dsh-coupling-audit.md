@@ -876,7 +876,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 148 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-directory-picker.mjs | 61 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-discovery-surfaces.mjs | 82 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-dock-clarity.mjs | 31 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-dock-clarity.mjs | 73 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dock-model-catalog.mjs | 41 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dock-settings.mjs | 157 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dsh-host-catalog.mjs | 26 | DSH_HOME |
@@ -1266,8 +1266,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/runtime-browser-component.mjs | 27 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-candidate-policy.mjs | 19 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-candidate-policy.mjs | 21 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/runtime-community-index.mjs | 111 | profileDir |
-| profile-home | apps/dsh-desktop/src/runtime-community-index.mjs | 112 | profileDir |
+| profile-home | apps/dsh-desktop/src/runtime-community-index.mjs | 130 | profileDir |
+| profile-home | apps/dsh-desktop/src/runtime-community-index.mjs | 131 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-controller.mjs | 706 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-controller.mjs | 707 | DSH_PROFILE |
 | profile-home | apps/dsh-desktop/src/runtime-graph-validator.mjs | 71 | profileDir |

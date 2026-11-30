@@ -7330,7 +7330,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-dock-clarity.mjs",
-      "line": 31,
+      "line": 73,
       "operation": "DSH_HOME"
     },
     {
@@ -9670,13 +9670,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-community-index.mjs",
-      "line": 111,
+      "line": 130,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-community-index.mjs",
-      "line": 112,
+      "line": 131,
       "operation": "profileDir"
     },
     {

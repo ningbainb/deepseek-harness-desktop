@@ -19,7 +19,49 @@ const destinationIds = ['control-center', 'models', 'value-mode', 'personal-prom
   'plugins-hub', 'plugin-options', 'skills', 'qqbot', 'appearance', 'particle-theme', 'backup', 'recovery'].map(id => `${id}-tab`)
 const errors = []
 const samples = []
-let app, dock, failure
+let installedWorkbench
+let app, main, dock, failure
+
+async function verifyInstalledWorkbench(main) {
+  const { members, name } = JSON.parse(await readFile(new URL('../../../packages/dsh-ningbainbdsh/catalog.json', import.meta.url), 'utf8'))
+  const panel = main.locator('[data-plugin-panel]')
+  const listed = panel.locator('[data-plugin-package]')
+  const inventory = new Map(members.map(member => [member.name, member]))
+  const launcher = '@linxin666/dsh-desktop-launcher'
+  const openLauncher = panel.locator(`[data-plugin-package="${launcher}"] button[aria-describedby]`)
+  await openLauncher.waitFor({ state: 'visible', timeout: 90_000 })
+  const rows = await listed.evaluateAll(items => items.map(item => {
+    const title = item.querySelector('button[aria-describedby]')
+    const descriptionId = title?.getAttribute('aria-describedby')
+    return {
+      name: item.dataset.pluginPackage,
+      title: title?.textContent,
+      description: descriptionId && document.getElementById(descriptionId)?.textContent,
+    }
+  }))
+  await writeFile(join(output, 'native-installed-workbench.json'), JSON.stringify(rows, null, 2) + '\n')
+  for (const leaf of ['desktop-client-hmr', 'desktop-compat', 'desktop-launcher', 'desktop-repair', 'liangshen', 'live-stats']) {
+    assert.ok(rows.some(row => row.name === '@linxin666/dsh-' + leaf), 'installed list must exercise ' + leaf)
+  }
+  assert.equal(rows.find(row => row.name === name)?.title, 'ningbainbdsh', 'the suite has its own product title')
+  for (const row of rows) {
+    const component = inventory.get(row.name)
+    if (!component) {
+      if (row.name !== name) assert.doesNotMatch(row.description ?? '', /^ningbainbdsh · /u)
+      continue
+    }
+    assert.equal(row.title, component.displayName.zh, row.name + ' should display its localized name')
+    assert.equal(row.description, 'ningbainbdsh · ' + component.description.zh, row.name + ' should identify the suite')
+  }
+  await panel.locator('[data-plugin-package="@linxin666/dsh-desktop-client-hmr"]').evaluate(card => card.scrollIntoView({ block: 'start' }))
+  await main.screenshot({ path: join(output, 'native-installed-workbench.png'), animations: 'disabled' })
+  await openLauncher.click()
+  const detail = panel.locator(`[data-plugin-detail="${launcher}"]`)
+  await detail.getByRole('heading', { name: inventory.get(launcher).displayName.zh, exact: true }).waitFor()
+  assert.equal((await detail.locator('[data-plugin-name]').innerText()).trim(), launcher, 'the original package identity remains available in details')
+  await main.screenshot({ path: join(output, 'native-launcher-detail.png'), animations: 'disabled' })
+  return { members: rows.filter(row => inventory.has(row.name)).length, detail: launcher }
+}
 
 try {
   await Promise.all([mkdir(output, { recursive: true }), mkdir(home), mkdir(userData)])
@@ -31,7 +73,7 @@ try {
     env: { ...process.env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_DESKTOP_DISABLE_UPDATES: '1',
       DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_DESKTOP_OPEN_EXTENSIONS: '1' } })
   await useChineseFixtureLocale(app)
-  const main = await app.firstWindow()
+  main = await app.firstWindow()
   await dismissFirstRunModelChooserWhenShown(main)
   await main.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
   for (let attempt = 0; attempt < 240; attempt++) {
@@ -203,13 +245,19 @@ try {
     await ssh.waitFor({ state: 'attached', timeout: 60_000 })
     await suite.locator('output button').click()
     await ssh.waitFor({ state: 'visible', timeout: 45_000 })
+    await ssh.getByRole('button', { name: /^(关闭|Close)$/u }).click()
+    await main.getByRole('button', { name: /打开拓展坞|Open Extension Dock/u }).click()
+    await dock.locator('#plugins-hub-tab').click()
+    await dock.locator('#plugins-home').getByRole('button', { name: /^已安装\s/u }).click()
+    installedWorkbench = await verifyInstalledWorkbench(main)
   }
   assert.deepEqual(errors, [])
-  await writeFile(join(output, 'result.json'), JSON.stringify({ baseline, mode: 'isolated-windows-electron', samples, errors }, null, 2) + '\n')
+  await writeFile(join(output, 'result.json'), JSON.stringify({ baseline, mode: 'isolated-windows-electron', samples, installedWorkbench, errors }, null, 2) + '\n')
   console.log(JSON.stringify({ passed: true, baseline, output, samples }))
 } catch (error) {
   failure = error
   await dock?.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
+  await main?.screenshot({ path: join(output, 'main-failure.png') }).catch(() => {})
   console.error((await readFile(join(userData, 'logs/runtime.log'), 'utf8').catch(() => '')).slice(-2500))
   throw error
 } finally {

@@ -4,6 +4,7 @@ import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { DESKTOP_COMMUNITY_INDEX_URL } from './dock-pages.mjs'
+import { presentWorkbenchBundles } from './workbench-bundle-presentation.mjs'
 
 export { DESKTOP_COMMUNITY_INDEX_URL }
 const officialMarket = '@deepseek-ai/dsh-plugin-market'
@@ -69,13 +70,29 @@ export function installDesktopWorkshopIndexFetch(target = globalThis) {
   return () => { if (target.fetch === fetchIndex) target.fetch = original }
 }
 
+// A Cordis service returns a fresh callable proxy on each read. Compare stored
+// descriptors so unloading restores the original method without touching a later owner.
+function overrideServiceMethod(service, key, method) {
+  const previous = Object.getOwnPropertyDescriptor(service, key)
+  Object.defineProperty(service, key, {
+    value: method,
+    writable: previous?.writable ?? true,
+    enumerable: previous?.enumerable ?? false,
+    configurable: previous?.configurable ?? true,
+  })
+  return () => {
+    if (Object.getOwnPropertyDescriptor(service, key)?.value !== method) return
+    if (previous) Object.defineProperty(service, key, previous)
+    else delete service[key]
+  }
+}
+
 // Official Discover decorates each entry from the same bundle inventory that
 // the Plugins panel has just read. Reuse that scan only for bundled Workshop
 // requests. Other reads, including mutation preconditions, stay authoritative.
-export function shareDesktopWorkshopInventory(manager, market, getRevision, now = Date.now) {
+export function bindDesktopBundleInventory(manager, getRevision, now = Date.now) {
   const workshopRead = new AsyncLocalStorage()
   const readBundles = manager.listBundles
-  const searchMarket = market.search
   let recent
   const invalidate = () => { recent = undefined }
   const listBundles = function (...args) {
@@ -84,7 +101,7 @@ export function shareDesktopWorkshopInventory(manager, market, getRevision, now 
       return recent.result
     }
     invalidate()
-    const result = readBundles.apply(this, args)
+    const result = Promise.resolve(readBundles.apply(this, args)).then(presentWorkbenchBundles)
     if (revision !== undefined && getRevision() === revision) {
       const record = { revision, at: now(), result }
       recent = record
@@ -92,18 +109,20 @@ export function shareDesktopWorkshopInventory(manager, market, getRevision, now 
     }
     return result
   }
-  const search = function (url, ...args) {
-    if (url === DESKTOP_COMMUNITY_INDEX_URL) return workshopRead.run(true, () => searchMarket.call(this, url, ...args))
-    return searchMarket.call(this, url, ...args)
-  }
-  manager.listBundles = listBundles
-  market.search = search
+  const restoreInventory = overrideServiceMethod(manager, 'listBundles', listBundles)
   return {
     invalidate,
+    attachMarket(market) {
+      const searchMarket = market.search
+      const search = function (url, ...args) {
+        if (url === DESKTOP_COMMUNITY_INDEX_URL) return workshopRead.run(true, () => searchMarket.call(this, url, ...args))
+        return searchMarket.call(this, url, ...args)
+      }
+      return overrideServiceMethod(market, 'search', search)
+    },
     dispose() {
       invalidate()
-      if (manager.listBundles === listBundles) manager.listBundles = readBundles
-      if (market.search === search) market.search = searchMarket
+      restoreInventory()
     },
   }
 }
@@ -119,12 +138,15 @@ export function installDesktopWorkshopInventory(ctx, profileDir) {
       return undefined
     }
   }
-  ctx.inject(['pluginManager', 'pluginMarket'], scope => {
+  ctx.inject(['pluginManager'], scope => {
     const manager = scope.get('pluginManager')
-    const market = scope.get('pluginMarket')
-    if (typeof manager?.listBundles !== 'function' || typeof market?.search !== 'function') return
-    const { invalidate, dispose } = shareDesktopWorkshopInventory(manager, market, profileRevision)
+    if (typeof manager?.listBundles !== 'function') return
+    const { attachMarket, invalidate, dispose } = bindDesktopBundleInventory(manager, profileRevision)
     scope.on('plugin-manager/changed', invalidate)
-    scope.effect(() => dispose, 'Desktop Workshop inventory')
+    scope.effect(() => dispose, 'Desktop plugin inventory')
+    scope.inject(['pluginMarket'], marketScope => {
+      const market = marketScope.get('pluginMarket')
+      if (typeof market?.search === 'function') marketScope.effect(() => attachMarket(market), 'Desktop Workshop inventory')
+    })
   })
 }

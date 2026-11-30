@@ -107,34 +107,141 @@ test('Desktop enables the official Discover source once and uses the bundled Wor
 })
 
 test('Workshop can reuse the recent installed inventory without caching other reads or crossing revisions', async () => {
-  const { DESKTOP_COMMUNITY_INDEX_URL, shareDesktopWorkshopInventory } = await import(moduleUrl)
+  const { DESKTOP_COMMUNITY_INDEX_URL, bindDesktopBundleInventory } = await import(moduleUrl)
   let revision = 'first'
   let time = 0
   let scans = 0
-  const manager = { async listBundles() { return [++scans] } }
+  const manager = { async listBundles() { return [{ name: '@example/test', version: String(++scans), rows: [] }] } }
   const market = { async search() { return manager.listBundles() } }
   const originalRead = manager.listBundles
   const originalSearch = market.search
-  const { invalidate, dispose } = shareDesktopWorkshopInventory(manager, market, () => revision, () => time)
+  const { attachMarket, invalidate, dispose } = bindDesktopBundleInventory(manager, () => revision, () => time)
+  const detachMarket = attachMarket(market)
+  const scan = async pending => Number((await pending)[0].version)
   try {
-    assert.deepEqual(await manager.listBundles(), [1])
-    assert.deepEqual(await market.search(DESKTOP_COMMUNITY_INDEX_URL, {}), [1])
-    assert.deepEqual(await market.search('https://example.com/plugins.json', {}), [2])
-    assert.deepEqual(await manager.listBundles(), [3])
+    assert.equal(await scan(manager.listBundles()), 1)
+    assert.equal(await scan(market.search(DESKTOP_COMMUNITY_INDEX_URL, {})), 1)
+    assert.equal(await scan(market.search('https://example.com/plugins.json', {})), 2)
+    assert.equal(await scan(manager.listBundles()), 3)
     revision = 'second'
-    assert.deepEqual(await market.search(DESKTOP_COMMUNITY_INDEX_URL, {}), [4])
+    assert.equal(await scan(market.search(DESKTOP_COMMUNITY_INDEX_URL, {})), 4)
     invalidate()
-    assert.deepEqual(await market.search(DESKTOP_COMMUNITY_INDEX_URL, {}), [5])
+    assert.equal(await scan(market.search(DESKTOP_COMMUNITY_INDEX_URL, {})), 5)
     time += 5_001
-    assert.deepEqual(await market.search(DESKTOP_COMMUNITY_INDEX_URL, {}), [6])
+    assert.equal(await scan(market.search(DESKTOP_COMMUNITY_INDEX_URL, {})), 6)
     revision = undefined
-    assert.deepEqual(await market.search(DESKTOP_COMMUNITY_INDEX_URL, {}), [7])
-    assert.deepEqual(await market.search(DESKTOP_COMMUNITY_INDEX_URL, {}), [8])
+    assert.equal(await scan(market.search(DESKTOP_COMMUNITY_INDEX_URL, {})), 7)
+    assert.equal(await scan(market.search(DESKTOP_COMMUNITY_INDEX_URL, {})), 8)
   } finally {
+    detachMarket()
     dispose()
   }
   assert.equal(manager.listBundles, originalRead)
   assert.equal(market.search, originalSearch)
+})
+
+const suiteCatalog = JSON.parse(await readFile(appRequire.resolve('@ningbainb/ningbainbdsh/catalog.json'), 'utf8'))
+
+test('official bundle inventory presents every suite member in both languages and retains its operational identity', async () => {
+  const { bindDesktopBundleInventory } = await import(moduleUrl)
+  const suiteNames = [suiteCatalog.name, ...suiteCatalog.members.map(member => member.name)]
+  const originals = suiteNames.map(name => ({
+    name, version: '1.2.3', installed: true, enabled: false, official: false, optional: false,
+    availability: 'profile', removable: false, readOnlyReason: 'management-required', source: '1.2.3',
+    rows: [], overrides: [], description: 'Original package description.',
+    meta: { title: { en: name, de: 'Paket' }, description: { en: 'Original.', de: 'Paketbeschreibung' }, icon: 'data:original', error: 'original metadata diagnostic' },
+  }))
+  const otherNames = ['@linxin666/dsh-skins', '@other/dsh-desktop-compat', '@linxin666/unrelated', '@linxin666/dsh-desktop-compat-extra']
+  const excluded = otherNames.map(name => ({ name, meta: { title: name }, rows: [] }))
+  const inventory = [...originals, ...excluded]
+  const before = structuredClone(inventory)
+  const manager = { async listBundles() { return inventory } }
+  const binding = bindDesktopBundleInventory(manager, () => undefined)
+  try {
+    const result = await manager.listBundles()
+    assert.deepEqual(result.map(bundle => bundle.name), inventory.map(bundle => bundle.name))
+    const suite = result.find(bundle => bundle.name === suiteCatalog.name)
+    for (const lang of ['zh', 'en']) {
+      assert.match(typeof suite.meta.title === 'string' ? suite.meta.title : suite.meta.title[lang], /ningbainbdsh/)
+      assert.match(suite.meta.description[lang], /ningbainb/)
+    }
+    for (const member of suiteCatalog.members) {
+      const shown = result.find(bundle => bundle.name === member.name)
+      const { meta: display, ...operational } = shown
+      const { meta: originalMeta, ...originalFields } = originals.find(bundle => bundle.name === member.name)
+      assert.deepEqual(operational, originalFields, member.name)
+      for (const lang of ['zh', 'en']) {
+        assert.ok(display.title[lang].includes(member.displayName[lang]), member.name)
+        assert.ok(display.description[lang].includes(member.description[lang]), member.name)
+        assert.match(display.description[lang], /ningbainbdsh/)
+      }
+      assert.equal(display.title.de, originalMeta.title.de)
+      assert.equal(display.description.de, originalMeta.description.de)
+      assert.equal(display.icon, originalMeta.icon)
+      assert.equal(display.error, originalMeta.error)
+    }
+    assert.deepEqual(result.slice(suiteNames.length), excluded)
+    assert.deepEqual(inventory, before, 'SDK inventory may be shared by other readers')
+  } finally { binding.dispose() }
+})
+
+test('native row presentation resolves root and subpath fallbacks, preserving independent row names', async () => {
+  const { bindDesktopBundleInventory } = await import(moduleUrl)
+  const member = suiteCatalog.members.find(row => row.name === '@linxin666/dsh-desktop-compat')
+  const subpath = member.name + '/session-recovery'
+  const originalRows = [
+    { rowId: 'desktop-compat', entryId: 'loader:0', moduleName: member.name, meta: { title: member.name } },
+    { rowId: 'session-persistence-recovery', moduleName: subpath },
+    { rowId: 'custom-config', moduleName: subpath + '/custom', meta: { title: { en: 'Already named', zh: '已有名称' }, description: 'Custom setup.' } },
+    { rowId: 'external', moduleName: '@example/other', meta: { title: '@example/other' } },
+    { rowId: 'partially-translated', moduleName: subpath, meta: {
+      title: { en: subpath, de: 'Sitzungswiederherstellung' }, description: { de: 'Wiederherstellung.' },
+    } },
+  ]
+  const before = structuredClone(originalRows)
+  const manager = { async listBundles() { return [{ name: member.name, rows: originalRows }] } }
+  const { dispose } = bindDesktopBundleInventory(manager, () => undefined)
+  try {
+    const [{ rows }] = await manager.listBundles()
+    assert.deepEqual(rows.map(({ meta, ...identity }) => identity), before.map(({ meta, ...identity }) => identity))
+    for (const lang of ['en', 'zh']) {
+      assert.ok(rows[0].meta.title[lang].includes(member.displayName[lang]))
+      assert.ok(rows[1].meta.title[lang].includes(member.displayName[lang]))
+      assert.match(rows[1].meta.title[lang], /session-recovery/)
+    }
+    assert.deepEqual(rows.slice(2, 4), before.slice(2, 4))
+    for (const lang of ['en', 'zh']) {
+      assert.equal(rows[4].meta.title[lang], rows[1].meta.title[lang], 'only fill SDK specifier fallbacks')
+    }
+    assert.equal(rows[4].meta.title.de, before[4].meta.title.de)
+    assert.deepEqual(rows[4].meta.description, before[4].meta.description)
+    assert.deepEqual(originalRows, before)
+  } finally { dispose() }
+})
+
+test('disabling Workshop leaves native suite metadata active and an earlier projected result intact', async () => {
+  const { DESKTOP_COMMUNITY_INDEX_URL, bindDesktopBundleInventory } = await import(moduleUrl)
+  const member = suiteCatalog.members.find(row => row.name === '@linxin666/dsh-desktop-launcher')
+  let enabled = false
+  const manager = { async listBundles() { return [{ name: member.name, rows: [], enabled }] } }
+  const market = { async search() { return manager.listBundles() } }
+  const originalRead = manager.listBundles
+  const originalSearch = market.search
+  const { attachMarket, dispose } = bindDesktopBundleInventory(manager, () => String(enabled))
+  try {
+    const before = await manager.listBundles()
+    assert.equal(before[0].meta.title.zh, member.displayName.zh)
+    const detachMarket = attachMarket(market)
+    assert.deepEqual(await market.search(DESKTOP_COMMUNITY_INDEX_URL), before)
+    detachMarket()
+    assert.equal(market.search, originalSearch)
+    enabled = true
+    const [after] = await manager.listBundles()
+    assert.equal(after.meta.title.zh, before[0].meta.title.zh)
+    assert.equal(before[0].enabled, false)
+    assert.equal(after.enabled, true)
+  } finally { dispose() }
+  assert.equal(manager.listBundles, originalRead)
 })
 
 test('foreign market replacements and independent Web profiles remain untouched', async () => {

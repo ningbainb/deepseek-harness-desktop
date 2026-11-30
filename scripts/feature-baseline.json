@@ -685,7 +685,7 @@
       "name": "Suite membership and module settings in Extension Dock",
       "uiSelector": "#workbench-suite",
       "e2eScript": "scripts/verify-dock-clarity.mjs",
-      "features": ["load-members-on-first-open", "discover-included-modules", "explain-opt-in-defaults"]
+      "features": ["load-members-on-first-open", "discover-included-modules", "explain-opt-in-defaults", "native-installed-list-localized-suite-titles", "native-detail-preserves-package-identity"]
     },
     {
       "id": "privacy-shield-surface",

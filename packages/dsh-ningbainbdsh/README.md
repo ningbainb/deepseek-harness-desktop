@@ -8,6 +8,8 @@ The community workbench suite installs functional plugins through one Cordis bun
 
 ## Desktop
 
+The native Installed list and the Extension Dock use the same localized module names. Installed descriptions identify the ningbainbdsh suite. Each module's details also show its actual npm package name for configuration, dependency checks and updates.
+
 Desktop applies the suite's `desktop.patch.yml` at the same position in the profile as the original workbench entries. Saved settings, plugin IDs and per-feature permission checks retain their precedence. Desktop repair and platform services run in their original contexts. The catalog is data only and registers no polling, background service or Agent tool.
 
 ## Standalone profiles
