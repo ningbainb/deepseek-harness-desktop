@@ -131,30 +131,41 @@ export async function scanRepositoryImports(root = REPOSITORY_ROOT) {
 
 export function createBoundaryBaseline(entries) {
   const counts = {}
+  const runtimeCounts = {}
   for (const item of entries) {
     if (isControlledImportPath(item.path)) continue
     const signature = signatureOf(item)
     counts[signature] = (counts[signature] ?? 0) + 1
+    if (!item.typeOnly) runtimeCounts[signature] = (runtimeCounts[signature] ?? 0) + 1
   }
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     policy: 'New direct @deepseek-ai/dsh* imports are allowed only in controlled adapter/compat modules.',
     controlledPrefixes: [...CONTROLLED_PREFIXES],
     counts: Object.fromEntries(Object.entries(counts).toSorted(([left], [right]) => left.localeCompare(right))),
+    runtimeCounts: Object.fromEntries(Object.entries(runtimeCounts).toSorted(([left], [right]) => left.localeCompare(right))),
   }
 }
 
 export function compareImportBoundary(entries, baseline) {
-  if (baseline?.schemaVersion !== 1 || baseline.counts === null || typeof baseline.counts !== 'object') {
+  if (baseline?.schemaVersion !== 2 || !baseline.counts || typeof baseline.counts !== 'object'
+    || !baseline.runtimeCounts || typeof baseline.runtimeCounts !== 'object') {
     throw new TypeError('invalid DSH import boundary baseline')
   }
-  const actual = createBoundaryBaseline(entries).counts
+  const actual = createBoundaryBaseline(entries)
   const violations = []
-  for (const [signature, count] of Object.entries(actual)) {
+  for (const [signature, count] of Object.entries(actual.counts)) {
     const allowed = baseline.counts[signature] ?? 0
-    if (count <= allowed) continue
     const [path, kind, specifier] = signature.split('\u0000')
-    violations.push({ path, kind, specifier, allowed, actual: count })
+    if (count > allowed) {
+      violations.push({ path, kind, specifier, allowed, actual: count })
+      continue
+    }
+    const runtimeCount = actual.runtimeCounts[signature] ?? 0
+    const allowedRuntime = baseline.runtimeCounts[signature] ?? 0
+    if (runtimeCount > allowedRuntime) {
+      violations.push({ path, kind, specifier, runtime: true, allowed: allowedRuntime, actual: runtimeCount })
+    }
   }
   return violations.toSorted((left, right) => left.path.localeCompare(right.path) || left.specifier.localeCompare(right.specifier))
 }
@@ -183,7 +194,7 @@ async function main() {
     return
   }
   for (const violation of violations) {
-    console.error(`${violation.path}: new ${violation.kind} of ${violation.specifier} (${violation.actual} > ${violation.allowed})`)
+    console.error(`${violation.path}: new ${violation.runtime ? 'runtime ' : ''}${violation.kind} of ${violation.specifier} (${violation.actual} > ${violation.allowed})`)
   }
   process.exitCode = 1
 }

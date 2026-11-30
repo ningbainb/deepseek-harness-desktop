@@ -60,6 +60,20 @@ test('boundary rejects a new import and permits controlled adapter imports', () 
   }], baseline), [])
 })
 
+test('an existing SDK type reference cannot be promoted to a runtime dependency', () => {
+  const path = 'packages/example/src/client/view.ts'
+  const rows = source => scanSourceText(source).map(item => ({ ...item, path }))
+  const target = '@deepseek-ai/' + 'dsh-session'
+  const type = rows("import type { Session } from '" + target + "'")
+  const value = rows("import { Session } from '" + target + "'")
+  const mixed = createBoundaryBaseline([...value, ...type])
+
+  assert.equal(compareImportBoundary(value, createBoundaryBaseline(type)).length, 1)
+  assert.equal(compareImportBoundary([...value, ...value], mixed).length, 1)
+  assert.deepEqual(compareImportBoundary([...type, ...type], mixed), [])
+  assert.equal(compareImportBoundary([...type, ...type, ...type], mixed).length, 1)
+})
+
 test('SDK edges preserve their source statement, binding kind and line', () => {
   const source = [
     "import type { Request } from 'node:http'",
