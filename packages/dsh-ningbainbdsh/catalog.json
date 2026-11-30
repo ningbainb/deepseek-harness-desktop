@@ -10,7 +10,14 @@
       "desktopIds": [
         "web-ui-chat-recovery"
       ],
-      "description": "Chat recovery for the dsh web GUI: fork-based editing and explicit retry of the last failed turn while preserving the original session",
+      "displayName": {
+        "zh": "会话恢复",
+        "en": "Chat Recovery"
+      },
+      "description": {
+        "zh": "编辑先前的消息或重试失败的回复，同时保留原会话。",
+        "en": "Edit an earlier message or retry a failed reply while keeping the original conversation."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -20,7 +27,14 @@
       "desktopIds": [
         "web-ui-dsh-aionui-panel"
       ],
-      "description": "DSH web GUI right-panel system: a pixel-faithful re-implementation of AionUi's Explorer + Preview columns (file tree, filename search, git changes, multi-tab preview of 10+ formats) driven by real host-side fs/git services, hot-pluggable via a profile bundle without any dsh source changes",
+      "displayName": {
+        "zh": "文件浏览与预览",
+        "en": "File Explorer and Preview"
+      },
+      "description": {
+        "zh": "在会话侧栏浏览工作区文件，并在多个标签页中预览内容。",
+        "en": "Browse workspace files beside the conversation and preview them in tabs."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
@@ -30,7 +44,14 @@
       "desktopIds": [
         "web-ui-community-plugins"
       ],
-      "description": "Community plugin index data source for the dsh web ecosystem: community.json is the single source of the Workshop store plugin list and the dsh-market.com plugin manifest.",
+      "displayName": {
+        "zh": "社区插件目录",
+        "en": "Community Plugin Index"
+      },
+      "description": {
+        "zh": "为工坊提供社区插件清单，可查看各插件的来源和说明。",
+        "en": "Supplies the Workshop with community plugin listings, descriptions and source links."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-community-plugins"
     },
     {
@@ -41,7 +62,14 @@
         "ui-git-graph",
         "web-ui-git-graph"
       ],
-      "description": "External dsh web GUI plugin: a compact Git branch selector and Git graph in the native conversation toolbar, with real host-side git operations (switch/create) and guards, as a dsh profile bundle",
+      "displayName": {
+        "zh": "Git 分支图",
+        "en": "Git Graph"
+      },
+      "description": {
+        "zh": "查看提交历史和分支关系，在工作区切换或创建分支。",
+        "en": "Explore commit history and branch relationships, then switch or create a workspace branch."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
@@ -51,7 +79,14 @@
       "desktopIds": [
         "web-ui-market"
       ],
-      "description": "Workshop browser card: browse skins, pets and community plugins from dsh-market.com and install them in the GUI (assets into the DSH home directories, plugins through the optional plugin manager).",
+      "displayName": {
+        "zh": "社区工坊",
+        "en": "Community Workshop"
+      },
+      "description": {
+        "zh": "浏览社区插件、皮肤与桌宠，并从工坊安装选中的项目。",
+        "en": "Browse and install community plugins, skins and pets from the Workshop."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -61,7 +96,14 @@
       "desktopIds": [
         "web-ui-mode-switcher"
       ],
-      "description": "A session-header agent mode switcher that applies in place for blank sessions and starts a safe same-workspace session after conversation history exists.",
+      "displayName": {
+        "zh": "Agent 模式切换",
+        "en": "Agent Mode Switcher"
+      },
+      "description": {
+        "zh": "切换会话使用的 Agent 模式。已有聊天记录时，在同一工作区开启新会话。",
+        "en": "Switch the session’s Agent mode. After a conversation has started, the new mode opens in a separate session."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
@@ -73,7 +115,14 @@
         "web-ui-model-capabilities",
         "ui-model-capabilities"
       ],
-      "description": "Per-model capability declarations (image input and reasoning efforts) for custom pi-ai providers, edited in place on the Models settings cards; writes the official llm-pi-ai settings namespace, no DSH source changes.",
+      "displayName": {
+        "zh": "模型能力",
+        "en": "Model Capabilities"
+      },
+      "description": {
+        "zh": "为自定义模型声明图像输入能力和可选的推理强度。",
+        "en": "Set image input support and available reasoning levels for custom models."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -83,7 +132,14 @@
       "desktopIds": [
         "ui-model-preferences"
       ],
-      "description": "Persisted model pinning and provider ordering for the official DeepSeek Harness model selector.",
+      "displayName": {
+        "zh": "模型偏好",
+        "en": "Model Preferences"
+      },
+      "description": {
+        "zh": "置顶常用模型，调整模型选择器中的服务商顺序。",
+        "en": "Pin favorite models and reorder providers in the model selector."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -94,7 +150,14 @@
       "desktopIds": [
         "web-ui-plugin-manager"
       ],
-      "description": "Update checking for the dsh web GUI's official Plugins page: compares installed plugins against the version their registry source serves, gates the update on the DSH runtime minimum the release declares, and drives the update through the official installer channel or this package's loopback CLI gateway."
+      "displayName": {
+        "zh": "插件更新",
+        "en": "Plugin Updates"
+      },
+      "description": {
+        "zh": "检查已安装插件的可用版本，并确认更新与当前 DSH 兼容。",
+        "en": "Check installed plugins for updates and see whether a newer version supports your DSH runtime."
+      }
     },
     {
       "name": "@linxin666/dsh-client-ui-preset-center",
@@ -103,7 +166,14 @@
       "desktopIds": [
         "web-ui-preset-center"
       ],
-      "description": "Community agent-preset manager: the Workshop's Presets panel and the host library that installs, declares, disables and uninstalls presets downloaded from dsh-market.com, keeping a downloaded composition inert until the plugin declares it to the agent-preset registry.",
+      "displayName": {
+        "zh": "Agent 预设中心",
+        "en": "Agent Presets"
+      },
+      "description": {
+        "zh": "从工坊安装 Agent 预设，并管理已安装预设的启用状态。",
+        "en": "Install Agent presets from the Workshop and manage which presets are available."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-presets"
     },
     {
@@ -114,7 +184,14 @@
         "web-ui-skill-explorer",
         "ui-skill-explorer"
       ],
-      "description": "DSH skill center: browse loaded skills by source (bundled / project / user / custom / runtime), enable or disable, create and delete, in a web GUI panel.",
+      "displayName": {
+        "zh": "技能中心（Skill Explorer）",
+        "en": "Skill Explorer"
+      },
+      "description": {
+        "zh": "DSH 技能中心：按来源分级浏览已加载 skill（系统内置 / 项目 / 用户 / 自定义 / 运行时），支持启用/禁用、创建与删除（移入 .trash）。",
+        "en": "DSH skill center: browse loaded skills grouped by source (bundled / project / user / custom / runtime), with enable/disable, create and delete (move to .trash)."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -125,7 +202,14 @@
         "ui-task-board",
         "web-ui-task-board"
       ],
-      "description": "Task board for the DSH web GUI with profile-isolated Host-file persistence, a multi-column kanban view, browser scheduling, and real execution through DSH sessions.",
+      "displayName": {
+        "zh": "任务看板",
+        "en": "Task Board"
+      },
+      "description": {
+        "zh": "用看板跟踪任务，通过 DSH 会话执行任务或定时运行。",
+        "en": "Track tasks on a board and run or schedule them through DSH sessions."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
@@ -136,7 +220,14 @@
         "desktop-web-ui-settings",
         "web-ui-settings"
       ],
-      "description": "Web UI plugin group for the dsh settings page: one first-level settings section that hosts the dsh-web-ui family plugins' enable switches and configuration forms.",
+      "displayName": {
+        "zh": "工作台插件设置",
+        "en": "Workbench Plugin Settings"
+      },
+      "description": {
+        "zh": "在 DSH 设置中打开各插件的设置表单和功能开关。",
+        "en": "Open each workbench plugin’s settings and controls from DSH Settings."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
@@ -145,7 +236,14 @@
       "role": "desktop",
       "license": "Apache-2.0",
       "desktopIds": [],
-      "description": "Safe, versioned Desktop Contract client for DSH web plugins without Electron or DSH runtime internals.",
+      "displayName": {
+        "zh": "桌面插件接口",
+        "en": "Desktop Plugin Interface"
+      },
+      "description": {
+        "zh": "为网页插件提供桌面应用公开的接口，供插件调用原生功能。",
+        "en": "Connects web plugins to supported native features through the Desktop API."
+      },
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
     {
@@ -153,7 +251,14 @@
       "role": "desktop",
       "license": "Apache-2.0",
       "desktopIds": [],
-      "description": "Bounded asynchronous bundle watching and authenticated client graph events for Desktop."
+      "displayName": {
+        "zh": "插件热重载",
+        "en": "Plugin Hot Reload"
+      },
+      "description": {
+        "zh": "在开发时检测插件构建更新，并通知已连接的桌面客户端。",
+        "en": "Detects rebuilt plugins during development and notifies connected desktop clients."
+      }
     },
     {
       "name": "@linxin666/dsh-desktop-compat",
@@ -163,7 +268,14 @@
         "session-persistence-recovery",
         "desktop-compat"
       ],
-      "description": "Desktop-only compatibility fixes for DeepSeek Harness queue continuation and cancellation presentation.",
+      "displayName": {
+        "zh": "桌面运行时适配",
+        "en": "Desktop Runtime Support"
+      },
+      "description": {
+        "zh": "为桌面会话提供消息排队、取消状态与浏览器和电脑操控的运行时适配。",
+        "en": "Adapts queued messages, cancellation feedback and browser and computer controls to Desktop."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
@@ -174,7 +286,14 @@
       "desktopIds": [
         "web-ui-desktop-launcher"
       ],
-      "description": "Desktop launcher + one-click shutdown for dsh: create a double-click desktop icon that starts dsh web and opens the Web GUI, plus a floating power button that exits the host process gracefully. Hot-pluggable — mounted via ~/.dsh/cordis.patch.yml + a profile node_modules symlink, no dsh source changes.",
+      "displayName": {
+        "zh": "桌面启动器",
+        "en": "Desktop Launcher"
+      },
+      "description": {
+        "zh": "创建用于打开 DSH 网页界面的桌面快捷方式，也可从界面退出服务。",
+        "en": "Create a desktop shortcut for the DSH web interface and shut down the service from the interface."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -182,7 +301,14 @@
       "role": "desktop",
       "license": "Apache-2.0",
       "desktopIds": [],
-      "description": "Desktop-only carrier adapter for verified WebRoute APIs without a TCP listener."
+      "displayName": {
+        "zh": "桌面本地通信",
+        "en": "Desktop Local Transport"
+      },
+      "description": {
+        "zh": "通过本地管道连接桌面界面和主机，无需监听 TCP 端口。",
+        "en": "Connects the desktop interface to its host over a local pipe without opening a TCP port."
+      }
     },
     {
       "name": "@linxin666/dsh-desktop-repair",
@@ -191,7 +317,14 @@
       "desktopIds": [
         "desktop-repair"
       ],
-      "description": "Host-only bounded repair agent used by DeepSeek Harness Desktop to fix staged plugin candidates with the user's configured model.",
+      "displayName": {
+        "zh": "插件修复",
+        "en": "Plugin Repair"
+      },
+      "description": {
+        "zh": "使用已配置的模型修复暂存的插件候选版本，供桌面端复查。",
+        "en": "Uses the configured model to repair staged plugin candidates for review."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
@@ -202,7 +335,14 @@
       "desktopIds": [
         "web-ui-i18n"
       ],
-      "description": "DSH web GUI language pack plugin: registers the Русский language into the locale catalog and centrally carries the ru dictionaries for every family plugin namespace (missing keys fall back to English through the SDK chain)."
+      "displayName": {
+        "zh": "俄语语言包",
+        "en": "Russian Language Pack"
+      },
+      "description": {
+        "zh": "为 DSH 网页界面及配套插件添加俄语翻译。",
+        "en": "Adds Russian translations for the DSH web interface and its companion plugins."
+      }
     },
     {
       "name": "@linxin666/dsh-liangshen",
@@ -211,7 +351,14 @@
       "desktopIds": [
         "web-ui-liangshen"
       ],
-      "description": "LiangShen (梁神) agent preset plus its composer lever for the dsh web GUI. The host half declares the bundled preset to the harness's agent-preset registry at activation (declare = enabled), so the preset is selectable for new sessions without writing anything into the harness home; the preset keeps a minimal persona with standing working discipline while the harness's own user-role agent-instructions injection delivers the workspace instructions (the optional `instructionSource: system-prompt` mode lifts them into the prompt instead), and declares one tool presentation for the session's whole lifetime (default `presentation: 'both'`, where the wire collapses to the `run_code` transport and every other tool is reached through the generated SDK; `native` keeps the assembled roster, `ptc` keeps only the transport). High-fan-out tool families (default `mcp__*`) stay paged out of the wire until the preset's own `tool_activate` tool loads their namespace (LRU cap three, state replayed from the durable session event stream), and the tool catalog — exactly the on-wire tools plus paged-out namespace summaries — and a one-line working-context projection travel as durable user messages republished only on change. The browser half adds a slot-machine lever left of the model selector on the new-session screen to toggle the mode. Hot-pluggable via cordis.patch.yml + profile symlink, no dsh source changes.",
+      "displayName": {
+        "zh": "梁神 Agent 预设",
+        "en": "LiangShen Agent Preset"
+      },
+      "description": {
+        "zh": "注册梁神预设，并在会话输入框旁提供切换入口。",
+        "en": "Adds the LiangShen Agent preset and a switch beside the message composer."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -221,7 +368,14 @@
       "desktopIds": [
         "live-stats"
       ],
-      "description": "Live token estimates and generation throughput for DSH Web",
+      "displayName": {
+        "zh": "实时用量统计",
+        "en": "Live Statistics"
+      },
+      "description": {
+        "zh": "查看会话的实时 Token 估算值和生成速度。",
+        "en": "Live token estimates and generation throughput for DSH Web"
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
@@ -233,7 +387,14 @@
         "pet",
         "web-ui-pet"
       ],
-      "description": "Multi-pet companion plugin for the dsh web GUI: a registry-driven floating pet that reacts to model activity, with per-pet naming, petting/feeding interactions and an affinity score",
+      "displayName": {
+        "zh": "互动桌宠",
+        "en": "Desktop Pet"
+      },
+      "description": {
+        "zh": "桌宠随 Agent 的工作状态变化，可起名、抚摸或喂食。",
+        "en": "Choose and name a companion that reacts to Agent activity, petting and feeding."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-pet"
     },
     {
@@ -243,7 +404,14 @@
       "desktopIds": [
         "release-plugin-adapter"
       ],
-      "description": "Original plugin settings navigation and independent Dafeiyu companion visibility, with a read-only support route."
+      "displayName": {
+        "zh": "桌面扩展设置",
+        "en": "Desktop Extension Settings"
+      },
+      "description": {
+        "zh": "打开扩展的原生设置，并单独控制大肥鱼挂件的显示。",
+        "en": "Opens native extension settings and controls the visibility of the Dafeiyu companion."
+      }
     },
     {
       "name": "@linxin666/dsh-remote-web-ui",
@@ -252,7 +420,14 @@
       "desktopIds": [
         "web-ui-remote-web-ui"
       ],
-      "description": "Mobile remote control for the dsh web GUI: scan-to-pair QR entry beside the settings button, one-time pairing tokens, live device status, and revocable mobile sessions",
+      "displayName": {
+        "zh": "移动设备配对",
+        "en": "Mobile Pairing"
+      },
+      "description": {
+        "zh": "用手机扫码配对，查看设备连接状态，并可撤销移动会话。",
+        "en": "Pair a phone by QR code, check connected devices and revoke mobile sessions."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
@@ -264,7 +439,14 @@
         "web-ui-session-archive",
         "session-archive"
       ],
-      "description": "Session archive management for DSH Web: centralized inventory, batch archive/restore, physical delete with family cascade, and optional auto-archive / auto-cleanup policies."
+      "displayName": {
+        "zh": "会话归档",
+        "en": "Session Archive"
+      },
+      "description": {
+        "zh": "批量归档或恢复会话，并设置自动归档和清理策略。",
+        "en": "Archive or restore sessions in batches and configure automatic archiving and cleanup."
+      }
     },
     {
       "name": "@linxin666/dsh-ssh",
@@ -274,7 +456,14 @@
         "ssh",
         "web-ui-ssh"
       ],
-      "description": "Remote SSH operations for the dsh web GUI: host config store (~/.dsh/dsh-ssh.json, import from ~/.ssh/config), a persistent ssh2 connection pool with jump-host support, exec / PTY web terminal / SFTP transfer / local port-forward tunnels / cluster execution, plus agent tools (ssh_list, ssh_exec, ssh_upload, ssh_download, ssh_tunnel, ssh_cluster). Hot-pluggable — mounted via ~/.dsh/cordis.patch.yml + a profile node_modules symlink, no dsh source changes.",
+      "displayName": {
+        "zh": "SSH 远程主机",
+        "en": "SSH Hosts"
+      },
+      "description": {
+        "zh": "导入 OpenSSH 主机配置，通过 SSH 连接远程终端，支持跳板机。",
+        "en": "Import OpenSSH hosts and connect to remote terminals, including through a jump host."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
@@ -284,7 +473,14 @@
       "desktopIds": [
         "web-ui-describe-image"
       ],
-      "description": "Model-facing describe_image tool for the dsh web GUI: gives a text-only model image understanding by asking a vision-language model at an OpenAI-compatible endpoint to describe one image (local path, http(s) URL, or attachment reference). Hot-pluggable — mounted via ~/.dsh/cordis.patch.yml + a profile node_modules symlink, no dsh source changes.",
+      "displayName": {
+        "zh": "图像描述",
+        "en": "Image Description"
+      },
+      "description": {
+        "zh": "调用已配置的视觉模型描述图片，让文本模型也能使用图片内容。",
+        "en": "Use a configured vision model to describe an image for a text-only model."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
@@ -294,7 +490,14 @@
       "desktopIds": [
         "web-ui-update"
       ],
-      "description": "Self-update plugin for the dsh web GUI: probes npm for newer family releases and runs the owning profile's pnpm update in place, from a sidebar trigger beside the settings seat with a release-notes panel",
+      "displayName": {
+        "zh": "工作台更新",
+        "en": "Workbench Updates"
+      },
+      "description": {
+        "zh": "检查配套插件的新版本，并更新当前配置使用的插件。",
+        "en": "Check for new workbench plugin versions and update the active profile."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -305,7 +508,14 @@
         "web-ui-usage",
         "usage"
       ],
-      "description": "Usage statistics plugin for the dsh web GUI: per-provider balance and coding-plan quota detection plus a live token usage ledger, with a compact price glance card above the sidebar's Settings row",
+      "displayName": {
+        "zh": "用量与额度",
+        "en": "Usage and Quotas"
+      },
+      "description": {
+        "zh": "查看服务商的可用余额、套餐额度与 Token 使用记录。",
+        "en": "Review supported provider balances, plan quotas and the token usage ledger."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -315,7 +525,14 @@
       "desktopIds": [
         "ui-value-mode"
       ],
-      "description": "Value Mode (性价比模式) plugin for DeepSeek Harness: uses an expert controller for top-level work and routes delegated subagent tasks to a configured executor model.",
+      "displayName": {
+        "zh": "性价比模式",
+        "en": "Value Mode"
+      },
+      "description": {
+        "zh": "由主模型负责复杂决策，将子任务交给指定的执行模型。",
+        "en": "Keep an expert model in charge and delegate subtasks to your chosen executor model."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -326,7 +543,14 @@
       "desktopIds": [
         "web-ui-compat"
       ],
-      "description": "DSH Web UI 全家桶聚合插件：一键安装全部功能插件（task-board / git-graph / pet / remote-web-ui / web-ui-settings / skin-center / community-plugins / compat shim）。compat 桥接层已并入本包（src/client），无需独立 compat npm 包。",
+      "displayName": {
+        "zh": "网页插件兼容包",
+        "en": "Web Plugin Compatibility Bundle"
+      },
+      "description": {
+        "zh": "为使用原版网页套件的配置提供已有插件入口。",
+        "en": "Keeps the original public web bundle and its plugin entry points available to existing profiles."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
     },
     {
@@ -336,7 +560,14 @@
       "desktopIds": [
         "ui-web-ui-compat"
       ],
-      "description": "DSH Web UI 全家桶聚合插件：一键安装全部功能插件（task-board / git-graph / pet / remote-web-ui / live-stats / web-ui-settings / compat shim）+ 皮肤全家桶（dsh-skins，皮肤资产内置）。compat 桥接层已并入本包（src/client），无需独立 compat npm 包。",
+      "displayName": {
+        "zh": "社区界面兼容包",
+        "en": "Community UI Compatibility Bundle"
+      },
+      "description": {
+        "zh": "为既有配置提供社区插件、皮肤和网页界面挂载位置。",
+        "en": "Preserves the community UI bundle, skin support and plugin mount points for existing profiles."
+      },
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
     {
@@ -346,7 +577,14 @@
       "desktopIds": [
         "agent-inbox"
       ],
-      "description": "Review cross-session approvals and workspace Git changes.",
+      "displayName": {
+        "zh": "Agent 收件箱",
+        "en": "Agent Inbox"
+      },
+      "description": {
+        "zh": "集中查看跨会话审批和工作区 Git 变更。",
+        "en": "Review cross-session approvals and workspace Git changes."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -357,7 +595,14 @@
       "desktopIds": [
         "chat-artifacts"
       ],
-      "description": "Chat Artifact plugin for DSH: renders safe HTML/CSS/SVG visualizations inline in conversation tool results.",
+      "displayName": {
+        "zh": "会话内容预览",
+        "en": "Chat Artifacts"
+      },
+      "description": {
+        "zh": "在聊天中预览 HTML、SVG 和图表等工具结果。",
+        "en": "Preview HTML, SVG and diagrams returned by tools inside a conversation."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -368,7 +613,14 @@
       "desktopIds": [
         "checkpoints"
       ],
-      "description": "Private Shadow Git checkpoint history and scoped workspace restoration for DeepSeek Harness Desktop.",
+      "displayName": {
+        "zh": "工作区检查点",
+        "en": "Workspace Checkpoints"
+      },
+      "description": {
+        "zh": "查看工作区的检查点和差异，选择要恢复的改动。",
+        "en": "Inspect workspace checkpoints and differences, then choose which changes to restore."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -379,7 +631,14 @@
       "desktopIds": [
         "data-location"
       ],
-      "description": "Move the Desktop data directory with rollback.",
+      "displayName": {
+        "zh": "数据存储位置",
+        "en": "Data Location"
+      },
+      "description": {
+        "zh": "迁移桌面应用的数据目录，支持回滚。",
+        "en": "Move the Desktop data directory with rollback."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -390,7 +649,14 @@
       "desktopIds": [
         "doc-ingest"
       ],
-      "description": "Read local office documents, PDFs, and approved public webpages as structured Markdown for DeepSeek Harness Desktop.",
+      "displayName": {
+        "zh": "文档读取",
+        "en": "Document Reader"
+      },
+      "description": {
+        "zh": "将本地办公文档、PDF 和获准访问的网页读取为 Markdown。",
+        "en": "Read local office documents, PDFs and approved web pages as structured Markdown."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -401,7 +667,14 @@
       "desktopIds": [
         "im-hub"
       ],
-      "description": "Lightweight 4-channel domestic IM Hub (Feishu WS, DingTalk Stream, WeCom, Generic Webhook) with unified semantic core and dual-side tool approval for DeepSeek Harness.",
+      "displayName": {
+        "zh": "消息通知中心",
+        "en": "Messaging Hub"
+      },
+      "description": {
+        "zh": "连接飞书、钉钉、企业微信或 Webhook，接收 Agent 通知并处理审批。",
+        "en": "Connect Feishu, DingTalk, WeCom or a webhook to receive Agent notifications and handle approvals."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -412,7 +685,14 @@
       "desktopIds": [
         "llm-antigravity"
       ],
-      "description": "Local multi-engine ACP workbench with the Antigravity CLI integration.",
+      "displayName": {
+        "zh": "ACP 引擎工作台",
+        "en": "ACP Engine Workbench"
+      },
+      "description": {
+        "zh": "在本地工作台中连接 ACP 引擎，包括 Antigravity CLI。",
+        "en": "Connect local ACP engines, including the Antigravity CLI, from one workbench."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -423,7 +703,14 @@
       "desktopIds": [
         "local-search"
       ],
-      "description": "Owner-isolated local hybrid search for memory, conversation history and workspace documents.",
+      "displayName": {
+        "zh": "本地搜索",
+        "en": "Local Search"
+      },
+      "description": {
+        "zh": "在当前用户的记忆、会话历史和工作区文档中搜索。",
+        "en": "Search your local memories, conversation history and workspace documents."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -434,7 +721,14 @@
       "desktopIds": [
         "memory"
       ],
-      "description": "Owner-isolated, local-only memory with explicit confirmation and bounded SystemPrompt injection.",
+      "displayName": {
+        "zh": "本地记忆",
+        "en": "Local Memory"
+      },
+      "description": {
+        "zh": "审核、保存和删除本地记忆，让 Agent 在相关会话中使用。",
+        "en": "Review, save and delete local memories for use in relevant conversations."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -445,7 +739,14 @@
       "desktopIds": [
         "personal-prompt"
       ],
-      "description": "Owner-safe Personal Prompt profiles for DeepSeek Harness using the official SystemPrompt section and variable contracts.",
+      "displayName": {
+        "zh": "回复偏好",
+        "en": "Response Preferences"
+      },
+      "description": {
+        "zh": "管理个人提示词，让 Agent 按你的习惯回复。",
+        "en": "Manage personal instructions that guide how the Agent responds."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -456,7 +757,14 @@
       "desktopIds": [
         "privacy-shield"
       ],
-      "description": "Manage local privacy controls, process isolation and outbound audit in DeepSeek Harness Desktop.",
+      "displayName": {
+        "zh": "隐私与安全",
+        "en": "Privacy and Security"
+      },
+      "description": {
+        "zh": "管理本地隐私设置，查看子进程隔离状态和出站记录。",
+        "en": "Manage local privacy controls, process isolation and outbound audit in DeepSeek Harness Desktop."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -467,7 +775,14 @@
       "desktopIds": [
         "user-scope"
       ],
-      "description": "Shared user identity, workspace/session ownership, and device-scoped authorization for DeepSeek Harness plugins",
+      "displayName": {
+        "zh": "用户和工作区隔离",
+        "en": "User and Workspace Isolation"
+      },
+      "description": {
+        "zh": "为插件提供用户身份、会话和工作区归属，以及设备授权信息。",
+        "en": "Provides user identity, session and workspace ownership, and device-scoped authorization for plugins."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
     },
@@ -479,7 +794,14 @@
         "win-control",
         "windows-mcp-bridge"
       ],
-      "description": "Windows native UI Automation MCP control center with domestic PyPI mirror installer, per-session authorization pill, lazy tool reveal, and live UIA/DPI diagnostics.",
+      "displayName": {
+        "zh": "Windows 电脑操控",
+        "en": "Windows Computer Control"
+      },
+      "description": {
+        "zh": "管理 Windows UI 自动化驱动，按会话授权并检查界面识别状态。",
+        "en": "Manage the Windows UI Automation driver, grant access per session and inspect UI recognition diagnostics."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     },
@@ -490,8 +812,14 @@
       "desktopIds": [
         "fast-ops"
       ],
-      "displayName": "nbfast",
-      "description": "nbfast provides token-efficient workspace tools with AST-aware search and CAS edits, compact terminal output, and scoped result paging for DeepSeek Harness.",
+      "displayName": {
+        "zh": "nbfast",
+        "en": "nbfast"
+      },
+      "description": {
+        "zh": "搜索代码、批量读取文件、分段展开结果，并在编辑前核验文件版本。",
+        "en": "Search code, batch file reads and page through results, with file version checks before editing."
+      },
       "originalAuthor": "ningbainb",
       "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
     }

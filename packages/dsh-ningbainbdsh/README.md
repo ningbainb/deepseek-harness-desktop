@@ -17,3 +17,5 @@ From a checkout with installed and built workspace dependencies, add `link:<abso
 ## Maintenance
 
 Add shared workbench modules once to the `children` list in `packages/dsh-web-ui-all/aggregate.yml`. Regenerate that bundle with `node scripts/aggregate.mjs`, then run `node scripts/ningbainbdsh.mjs`. The suite also reads the locked public aggregate and Desktop manifests. `pnpm aggregate:check` detects drift in the mounts, dependencies and catalog.
+
+Catalog names and summaries are available in Chinese and English. The generator reads localized package metadata and Workshop listings matched by exact npm identity. Supply missing product copy in `scripts/ningbainbdsh-copy.mjs`.

@@ -17,3 +17,5 @@
 ## 维护
 
 共享工作台模块只需在 `packages/dsh-web-ui-all/aggregate.yml` 的 `children` 列表中添加一次。运行 `node scripts/aggregate.mjs` 生成兼容包，再运行 `node scripts/ningbainbdsh.mjs`。套件也读取锁定的上游聚合与桌面依赖清单。`pnpm aggregate:check` 校验挂载、依赖和目录是否同步。
+
+目录提供每个组件的中英文名称和简介。生成时优先读取包声明的本地化信息及 npm 身份完全匹配的工坊条目。缺少的产品文案统一维护在 `scripts/ningbainbdsh-copy.mjs`。

@@ -13,6 +13,21 @@ const suite = '@ningbainb/ningbainbdsh'
 const ids = patch => patch.flatMap(row => row.insert ?? []).map(row => row.id)
 const read = path => readFileSync(desktop.resolve(suite + '/' + path), 'utf8')
 
+test('every shipped feature, desktop service and compatibility entry has a localized product label and summary', () => {
+  const { members } = JSON.parse(read('catalog.json'))
+  for (const { name, displayName, description } of members) {
+    for (const locale of ['zh', 'en']) {
+      const title = displayName?.[locale]
+      const summary = description?.[locale]
+      assert.ok(title?.trim() && summary?.trim(), name + ' is missing ' + locale + ' copy')
+      assert.doesNotMatch(title, /(?:@\w+\/|^dsh-)/iu, name)
+      assert.match(summary, locale === 'zh' ? /\p{Script=Han}/u : /[a-z]{2}/iu, name)
+      if (locale === 'en') assert.doesNotMatch(title + summary, /\p{Script=Han}/u, name)
+      else if (title !== 'nbfast') assert.match(title, /\p{Script=Han}/u, name)
+    }
+  }
+})
+
 test('the standalone suite composes functional packages once without a skin or an Electron bootstrap', () => {
   const { integrationAuthor, members } = JSON.parse(read('catalog.json'))
   assert.equal(integrationAuthor, 'ningbainb')

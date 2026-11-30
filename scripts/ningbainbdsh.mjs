@@ -4,6 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BUILTIN_BUNDLES } from '../apps/dsh-desktop/src/profile-bundle-catalog.mjs'
+import { suiteCopy } from './ningbainbdsh-copy.mjs'
 
 const desktop = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))
 const { parse, stringify } = desktop('yaml')
@@ -15,6 +16,8 @@ const suite = JSON.parse(read(join(output, 'package.json')))
 const desktopDeps = desktop('./package.json').dependencies
 const family = legacy('./package.json')
 const publicFamily = upstream('./package.json')
+const workshop = new Map(JSON.parse(read(new URL('../packages/dsh-web-ui-settings/community.json', import.meta.url)))
+  .filter(item => item.npm).map(item => [item.npm, item]))
 const visual = name => name.includes('/dsh-client-ui-skin-') || name.endsWith('/dsh-skins') || name.endsWith('/dsh-particle-theme')
 const readPatch = (manifest, directory) => manifest.dsh?.bundle?.patch
   ? parse(read(join(directory, manifest.dsh.bundle.patch))) : []
@@ -61,6 +64,26 @@ function sourceRepository(repository) {
   return url.origin + url.pathname.replace(/\.git\/?$/u, '')
 }
 
+function productCopy(manifest) {
+  const listing = workshop.get(manifest.name)
+  const [zhName, enName, zhSummary, enSummary] = suiteCopy[manifest.name] ?? []
+  const declaredName = manifest.displayName
+  const plainName = typeof declaredName === 'string' ? declaredName : undefined
+  const declaredSummary = manifest.description
+  const displayName = {
+    zh: declaredName?.zh ?? declaredName?.['zh-CN'] ?? listing?.name ?? zhName ?? plainName,
+    en: declaredName?.en ?? declaredName?.['en-US'] ?? listing?.nameEn ?? enName ?? plainName,
+  }
+  const description = {
+    zh: declaredSummary?.zh ?? declaredSummary?.['zh-CN'] ?? listing?.description ?? zhSummary,
+    en: declaredSummary?.en ?? declaredSummary?.['en-US'] ?? listing?.descriptionEn ?? enSummary ?? declaredSummary,
+  }
+  for (const text of [displayName.zh, displayName.en, description.zh, description.en]) {
+    if (typeof text !== 'string' || !text.trim()) throw new Error('Missing bilingual suite copy for ' + manifest.name)
+  }
+  return { displayName, description }
+}
+
 const members = []
 const dependencies = {}
 const standalone = []
@@ -89,11 +112,11 @@ for (const name of names) {
     desktopIds.push(...insertions(patch).map(row => row.id))
   }
   if (name === '@ningbainb/dsh-win-control') desktopIds.push('windows-mcp-bridge')
-  const { license, description, displayName } = manifest
+  const { license } = manifest
   if (!license) throw new Error('Missing component license for ' + name)
   const author = typeof manifest.author === 'string' ? manifest.author : manifest.author?.name
   const originalAuthor = author?.split(/[<(]/u)[0].trim()
-  members.push({ name, role, license, desktopIds: [...new Set(desktopIds)], displayName, description,
+  members.push({ name, role, license, desktopIds: [...new Set(desktopIds)], ...productCopy(manifest),
     originalAuthor: originalAuthor && !originalAuthor.includes('@') ? originalAuthor : undefined,
     sourceRepository: sourceRepository(manifest.repository) })
 }
