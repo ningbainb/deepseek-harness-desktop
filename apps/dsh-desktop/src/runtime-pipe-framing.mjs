@@ -24,7 +24,8 @@ function invalidFragment() {
 export function createFrameReader(socket) {
   const frames = []
   const waiters = []
-  let buffered = Buffer.alloc(0)
+  let partial
+  let partialBytes = 0
   let failure
   let ended = false
   let fragmentsAllowed = false
@@ -58,7 +59,8 @@ export function createFrameReader(socket) {
   const fail = error => {
     failure = error
     clearMessage()
-    buffered = Buffer.alloc(0)
+    partial = undefined
+    partialBytes = 0
     frames.length = 0
     queuedBytes = 0
     socket.destroy(error)
@@ -106,27 +108,48 @@ export function createFrameReader(socket) {
     clearMessage()
     enqueue(decoded, bytes.length)
   }
+  // Most lines arrive in one read. Only a split physical frame needs storage.
+  // Grow it geometrically so splitting one line into many reads stays linear.
+  const appendPartial = (chunk, start, end, length) => {
+    if (partial === undefined || partial.length < length) {
+      const capacity = Math.min(MAX_FRAME_BYTES, Math.max(length, (partial?.length ?? 128) * 2))
+      const grown = Buffer.allocUnsafe(capacity)
+      partial?.copy(grown, 0, 0, partialBytes)
+      partial = grown
+    }
+    chunk.copy(partial, partialBytes, start, end)
+    partialBytes = length
+  }
   socket.on('data', chunk => {
     if (failure || ended) return
-    buffered = Buffer.concat([buffered, chunk])
     try {
-      for (;;) {
-        const newline = buffered.indexOf(10)
-        if (newline === -1) break
-        const line = buffered.subarray(0, newline)
-        buffered = buffered.subarray(newline + 1)
-        if (line.length === 0) continue
-        if (line.length + 1 > MAX_FRAME_BYTES) {
-          throw new RuntimePipeTransportError('transport/frame-too-large', line.length + 1, MAX_FRAME_BYTES)
+      for (let start = 0; start < chunk.length;) {
+        const newline = chunk.indexOf(10, start)
+        const end = newline === -1 ? chunk.length : newline
+        const length = partialBytes + end - start
+        if (length + 1 > MAX_FRAME_BYTES) {
+          throw new RuntimePipeTransportError('transport/frame-too-large', length + 1, MAX_FRAME_BYTES)
         }
-        let frame
-        try { frame = JSON.parse(line.toString('utf8')) } catch {
-          throw new RuntimePipeTransportError('transport/invalid-json')
+        if (newline === -1) {
+          appendPartial(chunk, start, end, length)
+          break
         }
-        accept(frame, line.length)
-      }
-      if (buffered.length >= MAX_FRAME_BYTES) {
-        throw new RuntimePipeTransportError('transport/frame-too-large', buffered.length + 1, MAX_FRAME_BYTES)
+        if (length > 0) {
+          let json
+          if (partial === undefined) json = chunk.toString('utf8', start, end)
+          else {
+            appendPartial(chunk, start, end, length)
+            json = partial.toString('utf8', 0, length)
+            partial = undefined
+            partialBytes = 0
+          }
+          let frame
+          try { frame = JSON.parse(json) } catch {
+            throw new RuntimePipeTransportError('transport/invalid-json')
+          }
+          accept(frame, length)
+        }
+        start = newline + 1
       }
     } catch (error) {
       fail(error)
@@ -137,20 +160,22 @@ export function createFrameReader(socket) {
   socket.once('error', error => {
     failure = error
     clearMessage()
-    buffered = Buffer.alloc(0)
+    partial = undefined
+    partialBytes = 0
     frames.length = 0
     queuedBytes = 0
     settle()
   })
   const end = () => {
     ended = true
-    if (!failure && (message !== undefined || buffered.length > 0)) {
+    if (!failure && (message !== undefined || partialBytes > 0)) {
       failure = new RuntimePipeTransportError('transport/message-truncated')
     }
     if (!failure && !socket.readableEnded) failure = new RuntimePipeTransportError('transport/closed')
     clearMessage()
     if (failure) {
-      buffered = Buffer.alloc(0)
+      partial = undefined
+      partialBytes = 0
       frames.length = 0
       queuedBytes = 0
     }
@@ -169,8 +194,8 @@ export function createFrameReader(socket) {
   return readFrame
 }
 
-async function writePhysicalFrame(socket, frame) {
-  const bytes = Buffer.from(`${JSON.stringify(frame)}\n`)
+async function writePhysicalFrame(socket, frame, json = JSON.stringify(frame)) {
+  const bytes = Buffer.from(json + '\n')
   if (bytes.length > MAX_FRAME_BYTES) {
     throw new RuntimePipeTransportError('transport/frame-too-large', bytes.length, MAX_FRAME_BYTES)
   }
@@ -193,14 +218,16 @@ async function writePhysicalFrame(socket, frame) {
 
 export function writeFrame(socket, frame) {
   const pending = (writeQueues.get(socket) ?? Promise.resolve()).catch(() => {}).then(async () => {
-    const bytes = Buffer.from(JSON.stringify(frame))
-    if (bytes.length + 1 <= MAX_FRAME_BYTES) return writePhysicalFrame(socket, frame)
+    const json = JSON.stringify(frame)
+    const length = Buffer.byteLength(json)
+    if (length + 1 <= MAX_FRAME_BYTES) return writePhysicalFrame(socket, frame, json)
     if (!MESSAGE_TYPES.has(frame.type)) {
-      throw new RuntimePipeTransportError('transport/frame-too-large', bytes.length + 1, MAX_FRAME_BYTES)
+      throw new RuntimePipeTransportError('transport/frame-too-large', length + 1, MAX_FRAME_BYTES)
     }
-    if (bytes.length > MAX_MESSAGE_BYTES) {
-      throw new RuntimePipeTransportError('transport/message-too-large', bytes.length, MAX_MESSAGE_BYTES)
+    if (length > MAX_MESSAGE_BYTES) {
+      throw new RuntimePipeTransportError('transport/message-too-large', length, MAX_MESSAGE_BYTES)
     }
+    const bytes = Buffer.from(json)
     const id = randomBytes(16).toString('hex')
     try {
       await writePhysicalFrame(socket, {

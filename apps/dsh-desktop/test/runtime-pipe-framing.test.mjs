@@ -29,6 +29,28 @@ function fixture(context, authenticated = true) {
 
 const snapshot = { type: 'duplex-output', value: { type: 'snapshot', content: '历史'.repeat(200_000) } }
 
+test('a physical frame writes the same serialization it measured', async context => {
+  const { socket, reader } = fixture(context)
+  let serializations = 0
+  await writeFrame(socket, { type: 'stream-item', value: { toJSON: () => ++serializations } })
+  assert.deepEqual(await reader(), { type: 'stream-item', value: 1 })
+  assert.equal(serializations, 1)
+})
+
+test('physical lines preserve split UTF-8, adjacent frames, and the exact byte limit', async context => {
+  const { socket, reader } = fixture(context)
+  const value = { type: 'item', value: '次'.repeat(37) }
+  const data = Buffer.from('\n' + JSON.stringify(value) + '\n\n{"type":"second"}\n')
+  for (let offset = 0; offset < data.length; offset += 2) socket.write(data.subarray(offset, offset + 2))
+  const frame = { type: 'item', value: '' }
+  frame.value = 'x'.repeat(MAX_FRAME_BYTES - Buffer.byteLength(JSON.stringify(frame)) - 1)
+  const exact = Buffer.from(JSON.stringify(frame) + '\n')
+  for (let offset = 0; offset < exact.length; offset += 8191) socket.write(exact.subarray(offset, offset + 8191))
+  assert.deepEqual(await reader(), value)
+  assert.deepEqual(await reader(), { type: 'second' })
+  assert.deepEqual(await reader(), frame)
+})
+
 test('fragmented frames preserve unicode and each physical frame remains bounded', async context => {
   const { socket, reader } = fixture(context)
   const physicalLines = []

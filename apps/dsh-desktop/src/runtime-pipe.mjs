@@ -95,12 +95,19 @@ async function connect(identity, signal) {
   }
 }
 
-function appendChunk(chunks, encoded, state) {
+function decodeBodyChunk(encoded, state) {
   if (typeof encoded !== 'string') throw new Error('runtime pipe body chunk is invalid')
   const chunk = Buffer.from(encoded, 'base64')
   state.bytes += chunk.length
   if (state.bytes > MAX_BODY_BYTES) throw new Error('runtime pipe body exceeded the limit')
-  chunks.push(chunk)
+  return chunk
+}
+
+async function writeBodyFrames(socket, type, value) {
+  const bytes = Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+  for (let offset = 0; offset < bytes.length; offset += CHUNK_BYTES) {
+    await writeFrame(socket, { type, body: bytes.toString('base64', offset, offset + CHUNK_BYTES) })
+  }
 }
 
 function createValueQueue() {
@@ -192,12 +199,7 @@ export class RuntimePipeClient {
           if (done) break
           total += value.byteLength
           if (total > MAX_BODY_BYTES) throw new Error('runtime pipe request body exceeded the limit')
-          for (let offset = 0; offset < value.byteLength; offset += CHUNK_BYTES) {
-            await writeFrame(connection.socket, {
-              type: 'request-chunk',
-              body: Buffer.from(value.subarray(offset, offset + CHUNK_BYTES)).toString('base64'),
-            })
-          }
+          await writeBodyFrames(connection.socket, 'request-chunk', value)
         }
       }
       await writeFrame(connection.socket, { type: 'request-end' })
@@ -223,9 +225,7 @@ export class RuntimePipeClient {
                 const next = await connection.readFrame()
                 if (next === undefined) throw new Error('runtime pipe closed before the response completed')
                 if (next.type === 'response-chunk') {
-                  const chunks = []
-                  appendChunk(chunks, next.body, bodyState)
-                  controller.enqueue(chunks[0])
+                  controller.enqueue(decodeBodyChunk(next.body, bodyState))
                   return
                 }
                 if (next.type === 'response-end') {
@@ -364,12 +364,7 @@ async function sendResponse(socket, response) {
       if (done) break
       total += value.byteLength
       if (total > MAX_BODY_BYTES) throw new Error('runtime pipe response body exceeded the limit')
-      for (let offset = 0; offset < value.byteLength; offset += CHUNK_BYTES) {
-        await writeFrame(socket, {
-          type: 'response-chunk',
-          body: Buffer.from(value.subarray(offset, offset + CHUNK_BYTES)).toString('base64'),
-        })
-      }
+      await writeBodyFrames(socket, 'response-chunk', value)
     }
   }
   await writeFrame(socket, { type: 'response-end' })
@@ -430,9 +425,7 @@ export async function createRuntimePipeServer({ identity, runtimeVersion, profil
                 const frame = await readFrame()
                 if (frame === undefined) throw new Error('runtime pipe request ended early')
                 if (frame.type === 'request-chunk') {
-                  const chunks = []
-                  appendChunk(chunks, frame.body, bodyState)
-                  controller.enqueue(chunks[0])
+                  controller.enqueue(decodeBodyChunk(frame.body, bodyState))
                   return
                 }
                 if (frame.type === 'request-end') {
