@@ -10,7 +10,7 @@ import { validateArchitectureInventories } from './verify-architecture-inventori
 test('4.0 architecture inventories are complete and point to executable evidence', () => {
   const result = validateArchitectureInventories()
   assert.equal(result.transports >= 13, true)
-  assert.equal(result.dataDomains, 17)
+  assert.equal(result.dataDomains, 19)
   assert.equal(result.nativeDependencies >= 7, true)
 })
 
@@ -33,14 +33,17 @@ test('a transport owner must point to existing local source', t => {
   assert.throws(() => validateArchitectureInventories(root), /transport source is missing or invalid for release-plugin-adapter/)
 })
 
-test('a count-preserving rename cannot erase checkpoint ownership', t => {
-  const root = inventoryFixture(t)
-  const path = join(root, 'docs/architecture/data-ownership.json')
-  const data = JSON.parse(readFileSync(path, 'utf8'))
-  data.domains.find(row => row.domain === 'workspace-checkpoints').domain = 'unknown-store'
-  writeFileSync(path, JSON.stringify(data))
-  assert.throws(() => validateArchitectureInventories(root), /data ownership domain is missing: workspace-checkpoints/)
-})
+for (const domain of ['workspace-checkpoints', 'nbfast-settings', 'windows-control-settings']) {
+  test('a count-preserving rename cannot erase ownership of ' + domain, t => {
+    const root = inventoryFixture(t)
+    const path = join(root, 'docs/architecture/data-ownership.json')
+    const data = JSON.parse(readFileSync(path, 'utf8'))
+    data.domains.find(row => row.domain === domain).domain = 'unknown-store'
+    writeFileSync(path, JSON.stringify(data))
+    assert.throws(() => validateArchitectureInventories(root), error =>
+      error.message.includes('data ownership domain is missing: ' + domain))
+  })
+}
 
 test('the paired gateway cannot stand in for local Host and aside routes', t => {
   const root = inventoryFixture(t)
