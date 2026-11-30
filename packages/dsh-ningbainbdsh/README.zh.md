@@ -1,0 +1,19 @@
+# ningbainbdsh
+
+[English](README.md) | 中文
+
+社区工作台通过一个 Cordis 插件包安装功能模块。目录列出各组件的原始包名和许可证。皮肤和粒子效果继续使用已有的外观设置。
+
+**ningbainb** 原创设计并维护套件的装配与目录。各组件的作者与许可信息可在目录及对应原始包中查阅。
+
+## 桌面版
+
+桌面通过套件的 `desktop.patch.yml` 在原有工作台配置层装配模块。保存的设置、插件 ID 和各功能的权限检查保持原有优先级。桌面修复与平台服务仍在各自的环境中运行。套件目录只提供数据，无须轮询、后台服务或 Agent 工具。
+
+## 独立配置
+
+在已安装依赖并构建工作区的仓库中，通过 DSH 配置的插件管理器添加 `link:<packages/dsh-ningbainbdsh 的绝对路径>`。套件使用各模块的原生 Cordis patch。在 hoisted 安装布局中，请确保 profile 能解析各组件依赖。同一个 profile 使用一个工作台套件即可，避免两个聚合包插入相同 ID。已安装 `@linxin666/dsh-web-ui-all` 的用户可继续使用原入口。
+
+## 维护
+
+共享工作台模块只需在 `packages/dsh-web-ui-all/aggregate.yml` 的 `children` 列表中添加一次。运行 `node scripts/aggregate.mjs` 生成兼容包，再运行 `node scripts/ningbainbdsh.mjs`。套件也读取锁定的上游聚合与桌面依赖清单。`pnpm aggregate:check` 校验挂载、依赖和目录是否同步。

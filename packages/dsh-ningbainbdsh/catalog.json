@@ -1,0 +1,499 @@
+{
+  "schemaVersion": 1,
+  "name": "@ningbainb/ningbainbdsh",
+  "integrationAuthor": "ningbainb",
+  "members": [
+    {
+      "name": "@linxin666/dsh-chat-recovery",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "web-ui-chat-recovery"
+      ],
+      "description": "Chat recovery for the dsh web GUI: fork-based editing and explicit retry of the last failed turn while preserving the original session",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-aionui-panel",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-dsh-aionui-panel"
+      ],
+      "description": "DSH web GUI right-panel system: a pixel-faithful re-implementation of AionUi's Explorer + Preview columns (file tree, filename search, git changes, multi-tab preview of 10+ formats) driven by real host-side fs/git services, hot-pluggable via a profile bundle without any dsh source changes",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-community-plugins",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "web-ui-community-plugins"
+      ],
+      "description": "Community plugin index data source for the dsh web ecosystem: community.json is the single source of the Workshop store plugin list and the dsh-market.com plugin manifest.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-community-plugins"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-git-graph",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "ui-git-graph",
+        "web-ui-git-graph"
+      ],
+      "description": "External dsh web GUI plugin: a compact Git branch selector and Git graph in the native conversation toolbar, with real host-side git operations (switch/create) and guards, as a dsh profile bundle",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-market",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "web-ui-market"
+      ],
+      "description": "Workshop browser card: browse skins, pets and community plugins from dsh-market.com and install them in the GUI (assets into the DSH home directories, plugins through the optional plugin manager).",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-mode-switcher",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "web-ui-mode-switcher"
+      ],
+      "description": "A session-header agent mode switcher that applies in place for blank sessions and starts a safe same-workspace session after conversation history exists.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-model-capabilities",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-model-capabilities",
+        "ui-model-capabilities"
+      ],
+      "description": "Per-model capability declarations (image input and reasoning efforts) for custom pi-ai providers, edited in place on the Models settings cards; writes the official llm-pi-ai settings namespace, no DSH source changes.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-model-preferences",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "ui-model-preferences"
+      ],
+      "description": "Persisted model pinning and provider ordering for the official DeepSeek Harness model selector.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-plugin-manager",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "web-ui-plugin-manager"
+      ],
+      "description": "Update checking for the dsh web GUI's official Plugins page: compares installed plugins against the version their registry source serves, gates the update on the DSH runtime minimum the release declares, and drives the update through the official installer channel or this package's loopback CLI gateway."
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-preset-center",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "web-ui-preset-center"
+      ],
+      "description": "Community agent-preset manager: the Workshop's Presets panel and the host library that installs, declares, disables and uninstalls presets downloaded from dsh-market.com, keeping a downloaded composition inert until the plugin declares it to the agent-preset registry.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-presets"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-skill-explorer",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "web-ui-skill-explorer",
+        "ui-skill-explorer"
+      ],
+      "description": "DSH skill center: browse loaded skills by source (bundled / project / user / custom / runtime), enable or disable, create and delete, in a web GUI panel.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-task-board",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "ui-task-board",
+        "web-ui-task-board"
+      ],
+      "description": "Task board for the DSH web GUI with profile-isolated Host-file persistence, a multi-column kanban view, browser scheduling, and real execution through DSH sessions.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-client-ui-web-ui-settings",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "desktop-web-ui-settings",
+        "web-ui-settings"
+      ],
+      "description": "Web UI plugin group for the dsh settings page: one first-level settings section that hosts the dsh-web-ui family plugins' enable switches and configuration forms.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-desktop-client",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [],
+      "description": "Safe, versioned Desktop Contract client for DSH web plugins without Electron or DSH runtime internals.",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@linxin666/dsh-desktop-client-hmr",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [],
+      "description": "Bounded asynchronous bundle watching and authenticated client graph events for Desktop."
+    },
+    {
+      "name": "@linxin666/dsh-desktop-compat",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "session-persistence-recovery",
+        "desktop-compat"
+      ],
+      "description": "Desktop-only compatibility fixes for DeepSeek Harness queue continuation and cancellation presentation.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-desktop-launcher",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-desktop-launcher"
+      ],
+      "description": "Desktop launcher + one-click shutdown for dsh: create a double-click desktop icon that starts dsh web and opens the Web GUI, plus a floating power button that exits the host process gracefully. Hot-pluggable — mounted via ~/.dsh/cordis.patch.yml + a profile node_modules symlink, no dsh source changes.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-desktop-pipe-webserver",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [],
+      "description": "Desktop-only carrier adapter for verified WebRoute APIs without a TCP listener."
+    },
+    {
+      "name": "@linxin666/dsh-desktop-repair",
+      "role": "desktop",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "desktop-repair"
+      ],
+      "description": "Host-only bounded repair agent used by DeepSeek Harness Desktop to fix staged plugin candidates with the user's configured model.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-i18n",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-i18n"
+      ],
+      "description": "DSH web GUI language pack plugin: registers the Русский language into the locale catalog and centrally carries the ru dictionaries for every family plugin namespace (missing keys fall back to English through the SDK chain)."
+    },
+    {
+      "name": "@linxin666/dsh-liangshen",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-liangshen"
+      ],
+      "description": "LiangShen (梁神) agent preset plus its composer lever for the dsh web GUI. The host half declares the bundled preset to the harness's agent-preset registry at activation (declare = enabled), so the preset is selectable for new sessions without writing anything into the harness home; the preset keeps a minimal persona with standing working discipline while the harness's own user-role agent-instructions injection delivers the workspace instructions (the optional `instructionSource: system-prompt` mode lifts them into the prompt instead), and declares one tool presentation for the session's whole lifetime (default `presentation: 'both'`, where the wire collapses to the `run_code` transport and every other tool is reached through the generated SDK; `native` keeps the assembled roster, `ptc` keeps only the transport). High-fan-out tool families (default `mcp__*`) stay paged out of the wire until the preset's own `tool_activate` tool loads their namespace (LRU cap three, state replayed from the durable session event stream), and the tool catalog — exactly the on-wire tools plus paged-out namespace summaries — and a one-line working-context projection travel as durable user messages republished only on change. The browser half adds a slot-machine lever left of the model selector on the new-session screen to toggle the mode. Hot-pluggable via cordis.patch.yml + profile symlink, no dsh source changes.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-live-stats",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "live-stats"
+      ],
+      "description": "Live token estimates and generation throughput for DSH Web",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-pet",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "pet",
+        "web-ui-pet"
+      ],
+      "description": "Multi-pet companion plugin for the dsh web GUI: a registry-driven floating pet that reacts to model activity, with per-pet naming, petting/feeding interactions and an affinity score",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-pet"
+    },
+    {
+      "name": "@linxin666/dsh-release-plugin-adapter",
+      "role": "desktop",
+      "license": "MIT",
+      "desktopIds": [
+        "release-plugin-adapter"
+      ],
+      "description": "Original plugin settings navigation and independent Dafeiyu companion visibility, with a read-only support route."
+    },
+    {
+      "name": "@linxin666/dsh-remote-web-ui",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-remote-web-ui"
+      ],
+      "description": "Mobile remote control for the dsh web GUI: scan-to-pair QR entry beside the settings button, one-time pairing tokens, live device status, and revocable mobile sessions",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-session-archive",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-session-archive",
+        "session-archive"
+      ],
+      "description": "Session archive management for DSH Web: centralized inventory, batch archive/restore, physical delete with family cascade, and optional auto-archive / auto-cleanup policies."
+    },
+    {
+      "name": "@linxin666/dsh-ssh",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "ssh",
+        "web-ui-ssh"
+      ],
+      "description": "Remote SSH operations for the dsh web GUI: host config store (~/.dsh/dsh-ssh.json, import from ~/.ssh/config), a persistent ssh2 connection pool with jump-host support, exec / PTY web terminal / SFTP transfer / local port-forward tunnels / cluster execution, plus agent tools (ssh_list, ssh_exec, ssh_upload, ssh_download, ssh_tunnel, ssh_cluster). Hot-pluggable — mounted via ~/.dsh/cordis.patch.yml + a profile node_modules symlink, no dsh source changes.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-tool-describe-image",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-describe-image"
+      ],
+      "description": "Model-facing describe_image tool for the dsh web GUI: gives a text-only model image understanding by asking a vision-language model at an OpenAI-compatible endpoint to describe one image (local path, http(s) URL, or attachment reference). Hot-pluggable — mounted via ~/.dsh/cordis.patch.yml + a profile node_modules symlink, no dsh source changes.",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@linxin666/dsh-update",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-update"
+      ],
+      "description": "Self-update plugin for the dsh web GUI: probes npm for newer family releases and runs the owning profile's pnpm update in place, from a sidebar trigger beside the settings seat with a release-notes panel",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-usage",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-usage",
+        "usage"
+      ],
+      "description": "Usage statistics plugin for the dsh web GUI: per-provider balance and coding-plan quota detection plus a live token usage ledger, with a compact price glance card above the sidebar's Settings row",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-value-mode",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "ui-value-mode"
+      ],
+      "description": "Value Mode (性价比模式) plugin for DeepSeek Harness: uses an expert controller for top-level work and routes delegated subagent tasks to a configured executor model.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@linxin666/dsh-web-all",
+      "role": "compatibility",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "web-ui-compat"
+      ],
+      "description": "DSH Web UI 全家桶聚合插件：一键安装全部功能插件（task-board / git-graph / pet / remote-web-ui / web-ui-settings / skin-center / community-plugins / compat shim）。compat 桥接层已并入本包（src/client），无需独立 compat npm 包。",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web"
+    },
+    {
+      "name": "@linxin666/dsh-web-ui-all",
+      "role": "compatibility",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "ui-web-ui-compat"
+      ],
+      "description": "DSH Web UI 全家桶聚合插件：一键安装全部功能插件（task-board / git-graph / pet / remote-web-ui / live-stats / web-ui-settings / compat shim）+ 皮肤全家桶（dsh-skins，皮肤资产内置）。compat 桥接层已并入本包（src/client），无需独立 compat npm 包。",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-agent-inbox",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "agent-inbox"
+      ],
+      "description": "Review cross-session approvals and workspace Git changes.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-chat-artifacts",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "chat-artifacts"
+      ],
+      "description": "Chat Artifact plugin for DSH: renders safe HTML/CSS/SVG visualizations inline in conversation tool results.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-checkpoints",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "checkpoints"
+      ],
+      "description": "Private Shadow Git checkpoint history and scoped workspace restoration for DeepSeek Harness Desktop.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-data-location",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "data-location"
+      ],
+      "description": "Move the Desktop data directory with rollback.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-doc-ingest",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "doc-ingest"
+      ],
+      "description": "Read local office documents, PDFs, and approved public webpages as structured Markdown for DeepSeek Harness Desktop.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-im-hub",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "im-hub"
+      ],
+      "description": "Lightweight 4-channel domestic IM Hub (Feishu WS, DingTalk Stream, WeCom, Generic Webhook) with unified semantic core and dual-side tool approval for DeepSeek Harness.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-llm-antigravity",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "llm-antigravity"
+      ],
+      "description": "Local multi-engine ACP workbench with the Antigravity CLI integration.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-local-search",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "local-search"
+      ],
+      "description": "Owner-isolated local hybrid search for memory, conversation history and workspace documents.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-memory",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "memory"
+      ],
+      "description": "Owner-isolated, local-only memory with explicit confirmation and bounded SystemPrompt injection.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-personal-prompt",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "personal-prompt"
+      ],
+      "description": "Owner-safe Personal Prompt profiles for DeepSeek Harness using the official SystemPrompt section and variable contracts.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-privacy-shield",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "privacy-shield"
+      ],
+      "description": "Manage local privacy controls, process isolation and outbound audit in DeepSeek Harness Desktop.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/dsh-user-scope",
+      "role": "feature",
+      "license": "Apache-2.0",
+      "desktopIds": [
+        "user-scope"
+      ],
+      "description": "Shared user identity, workspace/session ownership, and device-scoped authorization for DeepSeek Harness plugins",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/zhu1090093659/dsh-web-ui"
+    },
+    {
+      "name": "@ningbainb/dsh-win-control",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "win-control",
+        "windows-mcp-bridge"
+      ],
+      "description": "Windows native UI Automation MCP control center with domestic PyPI mirror installer, per-session authorization pill, lazy tool reveal, and live UIA/DPI diagnostics.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    },
+    {
+      "name": "@ningbainb/nbfast",
+      "role": "feature",
+      "license": "BSD-3-Clause",
+      "desktopIds": [
+        "fast-ops"
+      ],
+      "displayName": "nbfast",
+      "description": "nbfast provides token-efficient workspace tools with AST-aware search and CAS edits, compact terminal output, and scoped result paging for DeepSeek Harness.",
+      "originalAuthor": "ningbainb",
+      "sourceRepository": "https://github.com/ningbainb/deepseek-harness-desktop"
+    }
+  ]
+}

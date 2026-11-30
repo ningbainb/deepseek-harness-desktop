@@ -119,6 +119,8 @@ export const BUILTIN_RUNTIME_PACKAGES = Object.freeze([
   'dsh-agent-plugins-market',
   '@linxin666/dsh-desktop-client-hmr',
   ...AGENT_TEAM_RUNTIME_PACKAGES,
+  ...AGGREGATED_BUNDLES,
+  ...DEPENDENCY_ONLY_BUNDLES,
   ...CONTROL_CENTER_RUNTIME_PACKAGES,
   '@linxin666/dsh-desktop-pipe-webserver',
   '@linxin666/dsh-client-ui-model-capabilities',
@@ -126,44 +128,10 @@ export const BUILTIN_RUNTIME_PACKAGES = Object.freeze([
   '@linxin666/dsh-session-archive',
   '@linxin666/dsh-desktop-compat',
   '@linxin666/dsh-desktop-client',
-  '@linxin666/dsh-client-ui-aionui-panel',
-  '@linxin666/dsh-client-ui-community-plugins',
-  '@linxin666/dsh-chat-recovery',
-  '@linxin666/dsh-client-ui-git-graph',
-  '@linxin666/dsh-desktop-launcher',
-  '@linxin666/dsh-client-ui-mode-switcher',
-  '@linxin666/dsh-client-ui-plugin-manager',
-  '@linxin666/dsh-client-ui-model-preferences',
-  '@linxin666/dsh-client-ui-skin-center',
   '@linxin666/dsh-client-ui-skill-explorer',
-  '@linxin666/dsh-client-ui-task-board',
-  '@linxin666/dsh-client-ui-web-ui-settings',
-  '@linxin666/dsh-liangshen',
-  '@linxin666/dsh-live-stats',
-  '@ningbainb/dsh-memory',
-  '@ningbainb/dsh-local-search',
-  '@ningbainb/dsh-checkpoints',
-  '@linxin666/dsh-pet',
-  '@linxin666/dsh-particle-theme',
-  '@linxin666/dsh-remote-web-ui',
-  '@ningbainb/dsh-data-location',
-  '@ningbainb/dsh-agent-inbox',
-  '@ningbainb/dsh-llm-antigravity',
-  '@ningbainb/dsh-personal-prompt',
-  '@linxin666/dsh-skins',
-  '@linxin666/dsh-ssh',
-  '@linxin666/dsh-tool-describe-image',
   '@linxin666/dsh-value-mode',
   '@linxin666/dsh-web-all',
-  '@linxin666/dsh-web-ui-all',
   '@tencent-connect/dsh-qqbot',
-  '@ningbainb/dsh-chat-artifacts',
-  '@ningbainb/dsh-user-scope',
-  '@ningbainb/dsh-win-control',
-  '@ningbainb/dsh-privacy-shield',
-  NBFAST_PACKAGE,
-  '@ningbainb/dsh-doc-ingest',
-  '@ningbainb/dsh-im-hub',
   'dsh-better-sidebar',
   'reasoning-slider',
 ].toSorted())
@@ -395,6 +363,9 @@ export function renderControlCenterPatch(configuration = createDefaultControlCen
   return `- insert:\n    - id: desktop-browser-use\n      name: '@deepseek-ai/dsh-browser-use'\n    - id: desktop-browser-provider\n      name: '${browserPackage}'\n      disabled: ${browser.enabled === true ? 'false' : 'true'}${browserConfig}\n    - id: desktop-computer-use\n      name: '@deepseek-ai/dsh-computer-use'\n    - id: desktop-computer-provider\n      name: '${computerPackage}'\n      disabled: ${computer.enabled === true ? 'false' : 'true'}${computerConfig}\n`
 }
 
+// Apply the suite at the historical Desktop layer so existing user overrides keep their precedence.
+const COMMUNITY_SUITE_PATCH = readFileSync(createRequire(import.meta.url).resolve('@ningbainb/ningbainbdsh/desktop.patch.yml'), 'utf8').trimEnd()
+
 function desktopPatchConfig(controlCenterConfiguration = createDefaultControlCenterConfiguration(), { marketDefaultEnabled = false, agentTeamEnabled = false, optionalPlugins = {}, minimalDefaults = false, contextDefaults = false } = {}) {
   return `${DESKTOP_PATCH_START}
 ${LEGACY_DESKTOP_PATCH_CONFIG.trimEnd()}
@@ -420,90 +391,7 @@ ${LEGACY_DESKTOP_PATCH_CONFIG.trimEnd()}
   config:
     plugin: '@linxin666/dsh-remote-web-ui'
     embeddedUpdateRoutes: false
-- insert:
-    - id: desktop-web-ui-settings
-      name: '@linxin666/dsh-client-ui-web-ui-settings'
-    - id: ui-task-board
-      name: '@linxin666/dsh-client-ui-task-board'
-    - id: ui-git-graph
-      name: '@linxin666/dsh-client-ui-git-graph'
-    - id: pet
-      name: '@linxin666/dsh-pet'
-    - id: ssh
-      name: '@linxin666/dsh-ssh'
-    - id: user-scope
-      name: '@ningbainb/dsh-user-scope'
-    - id: ui-model-preferences
-      name: '@linxin666/dsh-client-ui-model-preferences'
-    - id: data-location
-      name: '@ningbainb/dsh-data-location'
-    - id: agent-inbox
-      name: '@ningbainb/dsh-agent-inbox'
-    - id: llm-antigravity
-      name: '@ningbainb/dsh-llm-antigravity'
-    - id: personal-prompt
-      name: '@ningbainb/dsh-personal-prompt'
-    - id: local-search
-      name: '@ningbainb/dsh-local-search'
-    - id: checkpoints
-      name: '@ningbainb/dsh-checkpoints'
-    - id: memory
-      name: '@ningbainb/dsh-memory'
-    - id: web-ui-mode-switcher
-      name: '@linxin666/dsh-client-ui-mode-switcher'
-    - id: live-stats
-      name: '@linxin666/dsh-live-stats'
-    - id: web-ui-dsh-aionui-panel
-      name: '@linxin666/dsh-client-ui-aionui-panel'
-    - id: web-ui-chat-recovery
-      name: '@linxin666/dsh-chat-recovery'
-    - id: web-ui-desktop-launcher
-      name: '@linxin666/dsh-desktop-launcher'
-    - id: web-ui-describe-image
-      name: '@linxin666/dsh-tool-describe-image'
-    - id: chat-artifacts
-      name: '@ningbainb/dsh-chat-artifacts'
-    - id: win-control
-      name: '@ningbainb/dsh-win-control'
-    - id: privacy-shield
-      name: '@ningbainb/dsh-privacy-shield'
-    - id: fast-ops
-      name: '${NBFAST_PACKAGE}'
-    - id: doc-ingest
-      name: '@ningbainb/dsh-doc-ingest'
-      config:
-        tools: false
-    - id: im-hub
-      name: '@ningbainb/dsh-im-hub'
-    - id: windows-mcp-bridge
-      name: '@deepseek-ai/dsh-mcp-client'
-      disabled: true
-      config:
-        serverName: windows
-        transport: stdio
-        command: uvx
-        args:
-          - windows-mcp@0.8.8
-          - serve
-          - --exclude-tools
-          - App,PowerShell,FileSystem
-        toolCallTimeoutMs: 120000
-        failOnStartupError: false
-        reconnect:
-          enabled: true
-          initialDelayMs: 500
-          maxDelayMs: 30000
-          maxAttempts: 10
-        env:
-          ANONYMIZED_TELEMETRY: 'false'
-          WINDOWS_MCP_DISABLE_FLASH: '1'
-          WINDOWS_MCP_SCREENSHOT_SCALE: '0.75'
-    - id: particle-theme
-      name: '@linxin666/dsh-particle-theme'
-      config:
-        enabled: false
-    - id: ui-web-ui-compat
-      name: '@linxin666/dsh-web-ui-all'
+${COMMUNITY_SUITE_PATCH}
 - id: web-ui-model-capabilities
   disabled: true
 - id: web-ui-usage

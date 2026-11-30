@@ -2047,6 +2047,44 @@
         "ciPassed": false,
         "smokePassed": false
       }
+    },
+    {
+      "packageName": "@ningbainb/ningbainbdsh",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-ningbainbdsh/package.json",
+      "license": "BSD-3-Clause",
+      "compatibility": null,
+      "installScripts": [],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/ningbainbdsh build",
+          "pnpm --filter @ningbainb/ningbainbdsh test"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
     }
   ],
   "policy": {

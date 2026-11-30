@@ -368,6 +368,16 @@ if (TARGET_PLATFORM.platform === 'win32') {
   await access(join(unpackedModules, 'node-pty', 'prebuilds', 'win32-x64', 'conpty', 'conpty.dll'))
 }
 const aggregateClient = await readFile(join(unpackedModules, '@linxin666', 'dsh-web-ui-all', 'lib', 'client.js'), 'utf8')
+const suiteDirectory = join(unpackedModules, '@ningbainb', 'ningbainbdsh')
+for (const file of ['catalog.json', 'desktop.patch.yml', 'cordis.patch.yml']) {
+  const [installed, source] = await Promise.all([
+    readFile(join(suiteDirectory, file), 'utf8'),
+    readFile(join(appDir, '../../packages/dsh-ningbainbdsh', file), 'utf8'),
+  ])
+  if (installed.replaceAll('\r\n', '\n') !== source.replaceAll('\r\n', '\n')) {
+    throw new Error('Packaged ningbainbdsh differs from generated ' + file)
+  }
+}
 const aggregateNavigator = aggregateClient
 if (!aggregateNavigator.includes('positionNavigator') || !aggregateNavigator.includes('[data-composer-seat]') || /bottom\s*:\s*80px/u.test(aggregateNavigator)) {
   throw new Error('packaged web UI aggregate is missing composer-aware conversation navigation')

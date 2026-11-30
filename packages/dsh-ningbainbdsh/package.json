@@ -1,0 +1,78 @@
+{
+  "name": "@ningbainb/ningbainbdsh",
+  "displayName": "ningbainbdsh",
+  "description": "Community workbench suite for DeepSeek Harness",
+  "author": "ningbainb",
+  "version": "0.1.0",
+  "license": "BSD-3-Clause",
+  "type": "module",
+  "scripts": {
+    "build": "node ../../scripts/ningbainbdsh.mjs --check",
+    "test": "node --test ../../scripts/ningbainbdsh.test.mjs"
+  },
+  "exports": {
+    "./package.json": "./package.json",
+    "./catalog.json": "./catalog.json",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./desktop.patch.yml": "./desktop.patch.yml"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "files": [
+    "catalog.json",
+    "cordis.patch.yml",
+    "desktop.patch.yml",
+    "README.zh.md",
+    "LICENSE",
+    "NOTICE.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ningbainb/deepseek-harness-desktop.git",
+    "directory": "packages/dsh-ningbainbdsh"
+  },
+  "dependencies": {
+    "@linxin666/dsh-chat-recovery": "0.3.5",
+    "@linxin666/dsh-client-ui-aionui-panel": "workspace:*",
+    "@linxin666/dsh-client-ui-community-plugins": "0.4.4",
+    "@linxin666/dsh-client-ui-git-graph": "workspace:*",
+    "@linxin666/dsh-client-ui-market": "0.4.4",
+    "@linxin666/dsh-client-ui-mode-switcher": "workspace:*",
+    "@linxin666/dsh-client-ui-model-capabilities": "0.4.4",
+    "@linxin666/dsh-client-ui-model-preferences": "workspace:*",
+    "@linxin666/dsh-client-ui-plugin-manager": "0.4.4",
+    "@linxin666/dsh-client-ui-preset-center": "0.4.4",
+    "@linxin666/dsh-client-ui-skill-explorer": "0.4.4",
+    "@linxin666/dsh-client-ui-task-board": "workspace:*",
+    "@linxin666/dsh-client-ui-web-ui-settings": "workspace:*",
+    "@linxin666/dsh-desktop-launcher": "0.3.13",
+    "@linxin666/dsh-i18n": "0.4.4",
+    "@linxin666/dsh-liangshen": "0.4.4",
+    "@linxin666/dsh-live-stats": "workspace:*",
+    "@linxin666/dsh-pet": "0.4.4",
+    "@linxin666/dsh-remote-web-ui": "workspace:*",
+    "@linxin666/dsh-session-archive": "0.4.4",
+    "@linxin666/dsh-ssh": "workspace:*",
+    "@linxin666/dsh-tool-describe-image": "workspace:*",
+    "@linxin666/dsh-update": "0.4.4",
+    "@linxin666/dsh-usage": "0.4.10",
+    "@linxin666/dsh-value-mode": "workspace:*",
+    "@ningbainb/dsh-agent-inbox": "workspace:*",
+    "@ningbainb/dsh-chat-artifacts": "workspace:*",
+    "@ningbainb/dsh-checkpoints": "workspace:*",
+    "@ningbainb/dsh-data-location": "workspace:*",
+    "@ningbainb/dsh-doc-ingest": "workspace:*",
+    "@ningbainb/dsh-im-hub": "workspace:*",
+    "@ningbainb/dsh-llm-antigravity": "workspace:*",
+    "@ningbainb/dsh-local-search": "workspace:*",
+    "@ningbainb/dsh-memory": "workspace:*",
+    "@ningbainb/dsh-personal-prompt": "workspace:*",
+    "@ningbainb/dsh-privacy-shield": "workspace:*",
+    "@ningbainb/dsh-user-scope": "workspace:*",
+    "@ningbainb/dsh-win-control": "workspace:*",
+    "@ningbainb/nbfast": "workspace:*"
+  }
+}

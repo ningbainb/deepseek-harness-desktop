@@ -207,6 +207,7 @@
     "@linxin666/dsh-usage": "0.4.10",
     "@linxin666/dsh-value-mode": "workspace:*",
     "@linxin666/dsh-web-ui-all": "workspace:*",
+    "@ningbainb/ningbainbdsh": "workspace:*",
     "@ningbainb/dsh-chat-artifacts": "workspace:*",
     "@ningbainb/dsh-checkpoints": "workspace:*",
     "@ningbainb/dsh-memory": "workspace:*",

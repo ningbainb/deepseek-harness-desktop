@@ -22,10 +22,10 @@ import { mountDockEntry } from './dock-entry.ts'
 import { needsShimPass } from './shim-observer.ts'
 
 /** Column shims: element selector → attribute to stamp. */
-const COLUMN_SHIMS: ReadonlyArray<readonly [selector: string, attribute: string]> = [
-  ['[class*="sidebarCol"]', 'data-pane="sidebar"'],
-  ['[class*="centerCol"]', 'data-pane="conversation"'],
-  ['[class*="detailsCol"]', 'data-pane="details"'],
+const COLUMN_SHIMS: ReadonlyArray<readonly [selector: string, pane: string]> = [
+  ['[class*="sidebarCol"]', 'sidebar'],
+  ['[class*="centerCol"]', 'conversation'],
+  ['[class*="detailsCol"]', 'details'],
 ]
 
 /**
@@ -35,41 +35,32 @@ const COLUMN_SHIMS: ReadonlyArray<readonly [selector: string, attribute: string]
  * `justify-content:center` behind. Clear only those known rail declarations
  * while the sidebar is wide so the shell's normal footer layout can resume.
  */
-function resetExpandedFooterActionStyles(sidebar: HTMLElement, isCollapsed: boolean): boolean {
-  if (isCollapsed) return false
-  let changed = false
+function resetExpandedFooterActionStyles(sidebar: HTMLElement, isCollapsed: boolean): void {
+  if (isCollapsed) return
   for (const action of sidebar.querySelectorAll<HTMLElement>('[data-slot="sidebar.footer.action"]')) {
     if (action.style.getPropertyValue('margin-inline') === 'auto') {
       action.style.removeProperty('margin-inline')
-      changed = true
     }
     if (action.style.getPropertyValue('justify-content') === 'center') {
       action.style.removeProperty('justify-content')
-      changed = true
     }
   }
-  return changed
 }
 
-/** One pass over the current DOM. Returns false once every stamp is already in place. */
-function applyShims(): boolean {
-  let changed = false
-  for (const [selector, attribute] of COLUMN_SHIMS) {
-    const el = document.querySelector(selector)
-    const eq = attribute.indexOf('=')
-    const name = attribute.slice(0, eq)
-    const value = attribute.slice(eq + 1).replace(/^"|"$/g, '')
-    if (el !== null && el.getAttribute(name) !== value) {
-      el.setAttribute(name, value)
-      changed = true
-    }
+/** Stamp the shell and return the same nodes for the layout observers. */
+function applyShims() {
+  const columns: Element[] = []
+  for (const [selector, pane] of COLUMN_SHIMS) {
+    const column = document.querySelector(selector)
+    if (!column) continue
+    if (column.getAttribute('data-pane') !== pane) column.setAttribute('data-pane', pane)
+    columns.push(column)
   }
 
   const sidebarEl = document.querySelector<HTMLElement>('[data-pane="sidebar"], [class*="sidebarCol"]')
   const frame = sidebarEl?.parentElement ?? null
   if (frame !== null && frame.getAttribute('data-dsh-frame') !== '') {
     frame.setAttribute('data-dsh-frame', '')
-    changed = true
   }
 
   // Current shells own the frame's collapse state, including a zero-width
@@ -83,38 +74,32 @@ function applyShims(): boolean {
   ))
 
   if (sidebarEl !== null) {
-    changed = resetExpandedFooterActionStyles(sidebarEl, isCollapsed) || changed
+    resetExpandedFooterActionStyles(sidebarEl, isCollapsed)
   }
 
   if (frame !== null && !nativeFrame) {
     if (isCollapsed && !frame.hasAttribute('data-sidebar-collapsed')) {
       frame.setAttribute('data-sidebar-collapsed', '')
-      changed = true
     } else if (!isCollapsed && frame.hasAttribute('data-sidebar-collapsed')) {
       frame.removeAttribute('data-sidebar-collapsed')
-      changed = true
     }
   }
 
   if (sidebarEl !== null) {
     if (isCollapsed && !sidebarEl.hasAttribute('data-sidebar-collapsed')) {
       sidebarEl.setAttribute('data-sidebar-collapsed', '')
-      changed = true
     } else if (!isCollapsed && sidebarEl.hasAttribute('data-sidebar-collapsed')) {
       sidebarEl.removeAttribute('data-sidebar-collapsed')
-      changed = true
     }
   }
 
   if (isCollapsed && !document.body.hasAttribute('data-sidebar-collapsed')) {
     document.body.setAttribute('data-sidebar-collapsed', '')
-    changed = true
   } else if (!isCollapsed && document.body.hasAttribute('data-sidebar-collapsed')) {
     document.body.removeAttribute('data-sidebar-collapsed')
-    changed = true
   }
 
-  return changed
+  return { sidebar: sidebarEl, columns }
 }
 
 /** Required services: none — the shim must run before any DOM mount waits. */
@@ -126,31 +111,22 @@ export const inject = [] as const
  */
 export function apply(ctx: Context): void {
   ctx.effect(() => {
-    applyShims()
+    let { sidebar, columns } = applyShims()
     let frame: number | undefined
     let disposed = false
     let sidebarWidth: number | undefined
-    let sidebar = document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')
-    let columns = COLUMN_SHIMS.flatMap(([selector]) => {
-      const column = document.querySelector(selector)
-      return column ? [column] : []
-    })
     const schedulePass = (): void => {
       if (disposed || frame !== undefined) return
       frame = requestAnimationFrame(() => {
         frame = undefined
-        applyShims()
-        const nextSidebar = document.querySelector('[data-pane="sidebar"], [class*="sidebarCol"]')
-        if (nextSidebar !== sidebar) {
+        const next = applyShims()
+        if (next.sidebar !== sidebar) {
           if (sidebar) resizeObserver?.unobserve(sidebar)
-          sidebar = nextSidebar
+          sidebar = next.sidebar
           sidebarWidth = undefined
           if (sidebar) resizeObserver?.observe(sidebar)
         }
-        columns = COLUMN_SHIMS.flatMap(([selector]) => {
-          const column = document.querySelector(selector)
-          return column ? [column] : []
-        })
+        columns = next.columns
       })
     }
     // The shell renders after boot settlement and React can re-create the

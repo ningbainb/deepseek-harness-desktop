@@ -20,7 +20,10 @@ export function parseManifest(ymlPath) {
     const entryMatch = line.match(/^-\s+(.+)$/)
     if (!entryMatch) continue
     const entry = entryMatch[1].trim().replace(/\s+#.*$/, '')
-    if (section === 'patchFrom') manifest.patchFrom.push(entry)
+    if (section === 'children') {
+      manifest.patchFrom.push(entry)
+      manifest.deps.push(entry)
+    } else if (section === 'patchFrom') manifest.patchFrom.push(entry)
     else if (section === 'deps') manifest.deps.push(entry)
     else if (section === 'externalRows') manifest.externalRows.push(entry)
     else if (section === 'self') {

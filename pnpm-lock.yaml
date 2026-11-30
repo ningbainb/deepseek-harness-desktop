@@ -531,6 +531,9 @@ importers:
       '@ningbainb/nbfast':
         specifier: workspace:*
         version: link:../../packages/nbfast
+      '@ningbainb/ningbainbdsh':
+        specifier: workspace:*
+        version: link:../../packages/dsh-ningbainbdsh
       '@tencent-connect/dsh-qqbot':
         specifier: 0.5.5
         version: 0.5.5(@deepseek-ai/cordis@4.2.0-alpha.1)(@deepseek-ai/dsh-agent@0.2.3-alpha.2(b56017794072c507b6a81b0da603b03a))(@deepseek-ai/dsh-llm@0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)(@deepseek-ai/dsh-error@0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)))(@deepseek-ai/dsh-session@0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)(@deepseek-ai/dsh-error@0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1))(@deepseek-ai/dsh-scope@0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)))(@deepseek-ai/dsh-user-approval@0.2.3-alpha.2(e533969a5ef4fe5a468035af6ded2059))(@deepseek-ai/schemastery@3.20.0-alpha.1)(@tencent-connect/qqbot-connector@1.2.0)
@@ -1761,6 +1764,126 @@ importers:
       vitest:
         specifier: ^4.1.8
         version: 4.1.10(@opentelemetry/api@1.9.1)(@types/node@24.13.3)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@26.1.0(supports-color@7.2.0))(yaml@2.9.1)
+
+  packages/dsh-ningbainbdsh:
+    dependencies:
+      '@linxin666/dsh-chat-recovery':
+        specifier: 0.3.5
+        version: 0.3.5(patch_hash=c350947daab9aa0f8069fd77e9d64b2404c55beb2730d7987e07f3f799e8ec0a)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@linxin666/dsh-client-ui-aionui-panel':
+        specifier: workspace:*
+        version: link:../dsh-aionui-panel
+      '@linxin666/dsh-client-ui-community-plugins':
+        specifier: 0.4.4
+        version: 0.4.4(patch_hash=07bf8e49cb33c31c41d5d114ee5f30b8ecf785385457a1c9a69ca4046e48357f)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
+      '@linxin666/dsh-client-ui-git-graph':
+        specifier: workspace:*
+        version: link:../dsh-git-graph
+      '@linxin666/dsh-client-ui-market':
+        specifier: 0.4.4
+        version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
+      '@linxin666/dsh-client-ui-mode-switcher':
+        specifier: workspace:*
+        version: link:../dsh-mode-switcher
+      '@linxin666/dsh-client-ui-model-capabilities':
+        specifier: 0.4.4
+        version: 0.4.4(patch_hash=2eadf7794ca78e064a7d1a67ab1811a0d5daaf8cebfa9e2d2a7b07da8279cf3d)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
+      '@linxin666/dsh-client-ui-model-preferences':
+        specifier: workspace:*
+        version: link:../dsh-model-preferences
+      '@linxin666/dsh-client-ui-plugin-manager':
+        specifier: 0.4.4
+        version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
+      '@linxin666/dsh-client-ui-preset-center':
+        specifier: 0.4.4
+        version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
+      '@linxin666/dsh-client-ui-skill-explorer':
+        specifier: 0.4.4
+        version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
+      '@linxin666/dsh-client-ui-task-board':
+        specifier: workspace:*
+        version: link:../dsh-task-board
+      '@linxin666/dsh-client-ui-web-ui-settings':
+        specifier: workspace:*
+        version: link:../dsh-web-ui-settings
+      '@linxin666/dsh-desktop-launcher':
+        specifier: 0.3.13
+        version: 0.3.13(patch_hash=a2d8080ff8fd7e9480adbfbcd25f967db526048a3e9d8cdcae82faf3d483d3c0)(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@linxin666/dsh-i18n':
+        specifier: 0.4.4
+        version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))
+      '@linxin666/dsh-liangshen':
+        specifier: 0.4.4
+        version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))
+      '@linxin666/dsh-live-stats':
+        specifier: workspace:*
+        version: link:../dsh-live-stats
+      '@linxin666/dsh-pet':
+        specifier: 0.4.4
+        version: 0.4.4(patch_hash=1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@linxin666/dsh-remote-web-ui':
+        specifier: workspace:*
+        version: link:../dsh-remote-web-ui
+      '@linxin666/dsh-session-archive':
+        specifier: 0.4.4
+        version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
+      '@linxin666/dsh-ssh':
+        specifier: workspace:*
+        version: link:../dsh-ssh
+      '@linxin666/dsh-tool-describe-image':
+        specifier: workspace:*
+        version: link:../dsh-tool-describe-image
+      '@linxin666/dsh-update':
+        specifier: 0.4.4
+        version: 0.4.4(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react-dom@18.3.1(react@18.3.1))(react@18.3.1)
+      '@linxin666/dsh-usage':
+        specifier: 0.4.10
+        version: 0.4.10(patch_hash=d3227af845d85c781a0be4028906e13ffb1ef77ca71abc46ef1ab78a931c0f46)(@deepseek-ai/dsh@0.2.3-alpha.2(03f0d4bab2f351da397453fa2ed9d563))(react@18.3.1)
+      '@linxin666/dsh-value-mode':
+        specifier: workspace:*
+        version: link:../dsh-value-mode
+      '@ningbainb/dsh-agent-inbox':
+        specifier: workspace:*
+        version: link:../dsh-agent-inbox
+      '@ningbainb/dsh-chat-artifacts':
+        specifier: workspace:*
+        version: link:../dsh-chat-artifacts
+      '@ningbainb/dsh-checkpoints':
+        specifier: workspace:*
+        version: link:../dsh-checkpoints
+      '@ningbainb/dsh-data-location':
+        specifier: workspace:*
+        version: link:../dsh-data-location
+      '@ningbainb/dsh-doc-ingest':
+        specifier: workspace:*
+        version: link:../dsh-doc-ingest
+      '@ningbainb/dsh-im-hub':
+        specifier: workspace:*
+        version: link:../dsh-im-hub
+      '@ningbainb/dsh-llm-antigravity':
+        specifier: workspace:*
+        version: link:../dsh-llm-antigravity
+      '@ningbainb/dsh-local-search':
+        specifier: workspace:*
+        version: link:../dsh-local-search
+      '@ningbainb/dsh-memory':
+        specifier: workspace:*
+        version: link:../dsh-memory
+      '@ningbainb/dsh-personal-prompt':
+        specifier: workspace:*
+        version: link:../dsh-personal-prompt
+      '@ningbainb/dsh-privacy-shield':
+        specifier: workspace:*
+        version: link:../dsh-privacy-shield
+      '@ningbainb/dsh-user-scope':
+        specifier: workspace:*
+        version: link:../dsh-user-scope
+      '@ningbainb/dsh-win-control':
+        specifier: workspace:*
+        version: link:../dsh-win-control
+      '@ningbainb/nbfast':
+        specifier: workspace:*
+        version: link:../nbfast
 
   packages/dsh-particle-theme:
     dependencies:

@@ -7,12 +7,11 @@
 
 - `cordis.patch.yml` 是各 child 的 insert 行拼接（含每源注释头）；package.json
   dependencies 以 `workspace:*` 拉全部子包。安装单包即全部就位。
-- `aggregate.yml` 是唯一手写清单：`patchFrom` 贡献 insert 行（嵌套聚合递归展开、
-  按顺序、带源注释），`deps` 解析各子包 name 写入 dependencies。
+- `aggregate.yml` 是唯一手写清单。`children` 贡献 insert 行、按顺序递归展开嵌套聚合，并成为 package 依赖。`deps` 仅用于额外依赖。
 
 ## 新增 / 改动插件
 
-- 往全家桶加插件，必须**同步改 `aggregate.yml`**（`patchFrom` + `deps` 各加一行）
+- 往全家桶加插件，必须**同步改 `aggregate.yml`**的 `children`
   并重跑生成，否则子包不被拉入/不展开。
 - 生成脚本在仓库根 `scripts/aggregate.mjs`（不在包内），只写本包与它拥有的
   aggregate 缓存，幂等可重跑；`--check` 模式只校验、有漂移退出 1，是 CI 门禁。

@@ -1,0 +1,19 @@
+# ningbainbdsh
+
+English | [中文](README.zh.md)
+
+The community workbench suite installs functional plugins through one Cordis bundle. The catalog identifies the original package and license of each component. Skins and particle effects stay in the existing appearance settings.
+
+**ningbainb** designed and maintains this suite's composition and catalog. Component authors and licenses are listed in the catalog and in the original packages.
+
+## Desktop
+
+Desktop applies the suite's `desktop.patch.yml` at the same position in the profile as the original workbench entries. Saved settings, plugin IDs and per-feature permission checks retain their precedence. Desktop repair and platform services run in their original contexts. The catalog is data only and registers no polling, background service or Agent tool.
+
+## Standalone profiles
+
+From a checkout with installed and built workspace dependencies, add `link:<absolute path to packages/dsh-ningbainbdsh>` using the DSH profile's plugin manager. This bundle uses the child plugins' native Cordis patches. Keep its dependencies resolvable from the profile in a hoisted installation. Use one workbench bundle per profile so two standalone carriers do not insert the same IDs. Existing installations of `@linxin666/dsh-web-ui-all` can keep using their original bundle.
+
+## Maintenance
+
+Add shared workbench modules once to the `children` list in `packages/dsh-web-ui-all/aggregate.yml`. Regenerate that bundle with `node scripts/aggregate.mjs`, then run `node scripts/ningbainbdsh.mjs`. The suite also reads the locked public aggregate and Desktop manifests. `pnpm aggregate:check` detects drift in the mounts, dependencies and catalog.
