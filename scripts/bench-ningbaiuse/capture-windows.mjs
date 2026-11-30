@@ -30,7 +30,8 @@ try {
   assert.ok(schema)
   await writeFile(resolve(directory, 'window-schema.json'), JSON.stringify(schema, null, 2) + '\n')
   const native = { name: 'cua_driver_native__get_window_state', parameters: schema.inputSchema, description: schema.description }
-  const view = modelView([native])
+  const goal = 'Click the button labeled "Apply changes".'
+  const view = modelView([native], { goal })
   async function call(name, args) {
     const response = JSON.parse((await driver.callTool(name, JSON.stringify({ ...target, ...args }))).rawJson)
     assert.notEqual(response.isError, true, JSON.stringify(response.content))
@@ -51,11 +52,30 @@ try {
   assert.ok(targetWindow && index && snapshot, 'All action fields must be obtainable from the model-visible projection')
   const addressed = { pid: Number(targetWindow[2]), window_id: Number(targetWindow[1]) }
   assert.deepEqual(addressed, target, 'Action must target the exact fixture HWND')
-  await call('click', { ...addressed, element_index: Number(index[1]), snapshot_id: snapshot[1], delivery_mode: 'background' })
+  const click = { ...addressed, element_index: Number(index[1]), snapshot_id: snapshot[1], delivery_mode: 'background' }
+  const clickTool = 'cua_driver_native__click'
+  let calls = 0
+  const deliver = args => { calls++; return call('click', args) }
+  const action = await view.act(clickTool, click, () => deliver(click))
+  assert.equal(action.dispatched, true, 'The native driver should receive the exact grounded click')
   const after = await capture('window-after.json')
   const result = await view.render(native, after, { ...target, include_screenshot: false })
   assert.match(result.text, /Text "Changes applied"/, 'Verify the effect in a fresh visible observation')
   assert.ok(!result.text.includes(snapshot[0]), 'The fresh tree must carry a new snapshot identity')
+  const absent = modelView([native], { goal: 'Click the button labeled "Archive project".' })
+  const missing = await absent.render(native, after, { ...target, include_screenshot: false })
+  assert.match(missing.text, /No matching control/)
+  const currentIndex = /^\s*(?:-\s+)?\[(\d+)\] Button "Apply changes"/m.exec(result.text)
+  const currentSnapshot = /^snapshot_id=(s[\da-f]{8})$/m.exec(result.text)
+  assert.ok(currentIndex && currentSnapshot)
+  const guessed = { ...click, element_index: Number(currentIndex[1]), snapshot_id: currentSnapshot[1] }
+  const rejected = await absent.act(clickTool, guessed, () => deliver(guessed))
+  assert.equal(rejected.dispatched, false, 'An existing native target outside the requested scope must not execute')
+  assert.equal(calls, 1)
+  await writeFile(resolve(directory, 'window-click-acceptance.json'), JSON.stringify({
+    goal, matched: visible.text, dispatched: action.dispatched, status: 'Changes applied',
+    missing: missing.text, guessedClickDispatched: rejected.dispatched, nativeClicks: calls,
+  }, null, 2) + '\n')
   await capture('window-filtered.json', { query: 'Save' })
   console.log('Captured the real Windows driver response and verified the button changed the fixture label.')
 } finally {

@@ -46,7 +46,10 @@ function sendObservationStep(res, body) {
     if (!result('prepare-view')) return call('prepare-view', 'ningbaiuse', { surface: 'browser', query: 'Ningbai target 12' })
     assert.match(JSON.stringify(result('prepare-view').content), /mcp__playwright-mcp__browser_snapshot/)
   }
-  if (!result('read-view')) return call('read-view', snapshotTool, {})
+  if (!result('read-view')) {
+    if (attempt >= 4) assert.ok(!body.tools.some(tool => tool.function?.name === 'ningbaiuse'), 'a direct first observation must omit the manual helper schema')
+    return call('read-view', snapshotTool, {})
+  }
   const view = JSON.stringify(result('read-view').content)
   if (attempt === 5) {
     assert.match(view, /No matching control/i)
@@ -58,7 +61,7 @@ function sendObservationStep(res, body) {
   if (attempt === 3) assert.match(view, /ningbaiuse: 1\/1 matching rows/)
   assert.doesNotMatch(view, /Unrelated control/)
   assert.doesNotMatch(view, /Ningbai target 120/)
-  const ref = view.match(/\[ref=(e\d+)\]/u)?.[1]
+  const ref = view.match(/\[ref=((?:f\d+)?e\d+)\]/u)?.[1]
   assert.ok(ref, 'the focused view must carry the actual Playwright target')
   previousTarget = ref
   if (!result('activate-target')) return call('activate-target', clickTool, { target: ref, element: 'Ningbai target 12' })
