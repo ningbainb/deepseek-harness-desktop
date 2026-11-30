@@ -1,6 +1,7 @@
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 //#region src/core/get-host-service.ts
@@ -114,59 +115,94 @@ function normalizeSettings(input) {
 	};
 }
 //#endregion
-//#region src/host/settings-store.ts
-function resolveDshHome(env = process.env) {
-	const fromEnv = String(env.DSH_HOME ?? "").trim();
-	return fromEnv === "" ? join(homedir(), ".dsh") : fromEnv;
+//#region src/host/private-settings-file.ts
+const pending = /* @__PURE__ */ new Map();
+const windowsReplaceErrors = /* @__PURE__ */ new Set([
+	"EEXIST",
+	"EPERM",
+	"EACCES",
+	"EBUSY"
+]);
+/** These settings APIs preserve a literal DSH_HOME override, including relative and tilde paths. */
+function resolveSettingsHome(env = process.env) {
+	return String(env.DSH_HOME ?? "").trim() || join(homedir(), ".dsh");
 }
-function settingsFilePath(home = resolveDshHome()) {
+/** Include the caller's read/normalize step in the same process-local lane as its write. */
+function withSettingsFile(filename, operation) {
+	const target = resolve(filename);
+	const key = process.platform === "win32" ? target.toLowerCase() : target;
+	const result = (pending.get(key) ?? Promise.resolve()).then(() => operation(target));
+	const tail = result.then(() => {}, () => {});
+	pending.set(key, tail);
+	return result.finally(() => {
+		if (pending.get(key) === tail) pending.delete(key);
+	});
+}
+function updatePrivateSettings(filename, platform, prepare) {
+	return withSettingsFile(filename, async (target) => {
+		const update = await prepare(target);
+		await replacePrivateJson(target, update.settings, platform);
+		return update;
+	});
+}
+/** Replace a settings file; a Windows filesystem can require moving the previous file aside. */
+async function replacePrivateJson(target, value, platform, move = rename) {
+	const content = JSON.stringify(value, null, 2) + "\n";
+	const suffix = randomUUID();
+	const temporary = target + ".tmp-" + suffix;
+	const backup = target + ".backup-" + suffix;
+	await mkdir(dirname(target), { recursive: true });
+	const file = await open(temporary, "wx", 384);
+	try {
+		try {
+			await file.writeFile(content, "utf8");
+		} finally {
+			await file.close();
+		}
+		try {
+			await move(temporary, target);
+			return;
+		} catch (error) {
+			if (platform !== "win32" || !windowsReplaceErrors.has(error.code ?? "")) throw error;
+			const existing = await lstat(target).catch((statError) => {
+				if (statError.code === "ENOENT") throw error;
+				throw statError;
+			});
+			if (!existing.isFile() && !existing.isSymbolicLink()) throw error;
+		}
+		await move(target, backup);
+		try {
+			await move(temporary, target);
+			await rm(backup);
+		} catch (replacementError) {
+			try {
+				await move(backup, target);
+			} catch (recoveryError) {
+				throw new AggregateError([replacementError, recoveryError], "Could not restore settings from " + backup);
+			}
+			throw replacementError;
+		}
+	} finally {
+		await rm(temporary, { force: true });
+	}
+}
+//#endregion
+//#region src/host/settings-store.ts
+function settingsFilePath(home = resolveSettingsHome()) {
 	return join(home, SETTINGS_FILE);
 }
-async function readSettings(home = resolveDshHome()) {
+async function readSettings(home = resolveSettingsHome()) {
 	try {
-		const raw = await readFile(settingsFilePath(home), "utf8");
-		return normalizeSettings(JSON.parse(raw)).settings;
+		return await withSettingsFile(settingsFilePath(home), async (target) => {
+			const raw = await readFile(target, "utf8");
+			return normalizeSettings(JSON.parse(raw)).settings;
+		});
 	} catch {
 		return defaultSettings();
 	}
 }
-async function writeSettingsAtomic(input, home = resolveDshHome(), platform = process.platform) {
-	const normalized = normalizeSettings(input);
-	const target = settingsFilePath(home);
-	await mkdir(dirname(target), { recursive: true });
-	const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-	const tmpPath = `${target}.tmp-${suffix}`;
-	const backupPath = `${target}.backup-${suffix}`;
-	await writeFile(tmpPath, `${JSON.stringify(normalized.settings, null, 2)}\n`, {
-		encoding: "utf8",
-		mode: 384,
-		flag: "wx"
-	});
-	let backedUp = false;
-	try {
-		try {
-			await rename(target, backupPath);
-			backedUp = true;
-		} catch (error) {
-			if (error?.code !== "ENOENT") {
-				if (platform !== "win32") throw error;
-			}
-		}
-		await rename(tmpPath, target).catch(async (error) => {
-			if (platform !== "win32" || error?.code !== "EEXIST") throw error;
-			if (!backedUp) {
-				await rename(target, backupPath);
-				backedUp = true;
-			}
-			await rename(tmpPath, target);
-		});
-		if (backedUp) await rm(backupPath, { force: true });
-	} catch (error) {
-		await rm(tmpPath, { force: true }).catch(() => {});
-		if (backedUp) await rename(backupPath, target).catch(() => {});
-		throw error;
-	}
-	return normalized;
+async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform = process.platform) {
+	return updatePrivateSettings(settingsFilePath(home), platform, () => normalizeSettings(input));
 }
 //#endregion
 //#region src/host/mirrors.ts
@@ -353,7 +389,7 @@ const PROFILE_BLOCK_END = "# <<< dsh-win-control <<<";
 const VERSION_PATTERN = /^[0-9]+(?:\.[0-9]+)+(?:[abrc0-9.+_-]*)?$/u;
 const PROCESS_SCAN_TIMEOUT_MS = 5e3;
 const SCAN_SCRIPT = "$ErrorActionPreference='SilentlyContinue'; Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath } | ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)\" }";
-function managedToolchainRoot(home = resolveDshHome()) {
+function managedToolchainRoot(home = resolveSettingsHome()) {
 	return join(home, "win-control", "toolchain");
 }
 function versionToolRoot(root, version) {
@@ -571,7 +607,7 @@ function writeBridgeOverrideFile(profileDir, executable, settings, version = PIN
 	}
 	return patchPath;
 }
-function resolveActiveProfileDirectory(home = resolveDshHome()) {
+function resolveActiveProfileDirectory(home = resolveSettingsHome()) {
 	const desktopProfile = join(home, "profiles", "desktop");
 	if (existsSync(join(desktopProfile, "package.json"))) return desktopProfile;
 	const profilesDir = join(home, "profiles");
@@ -586,7 +622,7 @@ function appendLog(logs, line) {
 	if (logs.length > 80) logs.splice(0, logs.length - 80);
 }
 function createToolchainInstaller(options = {}) {
-	const home = options.home ?? resolveDshHome();
+	const home = options.home ?? resolveSettingsHome();
 	const toolchainRoot = managedToolchainRoot(home);
 	const spawnImpl = options.spawnImpl ?? spawn;
 	const probeMirrorsImpl = options.probeMirrorsImpl ?? probeMirrors;
@@ -1338,7 +1374,7 @@ function isAuthorizedRequest(ctx, request, peer) {
 	return true;
 }
 function apply(ctx) {
-	const home = resolveDshHome();
+	const home = resolveSettingsHome();
 	let cachedSettings = defaultSettings();
 	let lastMirrors = [];
 	readSettings(home).then((loaded) => {
@@ -1459,4 +1495,4 @@ function apply(ctx) {
 	});
 }
 //#endregion
-export { BRIDGE_ROW_ID, BRIDGE_TOOL_PREFIX, DOCTOR_TOOL_NAME, EXCLUDABLE_TOOLS, MIRROR_CANDIDATES, MIRROR_IDS, PACKAGE_ID, PINNED_WINDOWS_MCP_VERSION, PROBE_TIMEOUT_MS, PROFILE_BLOCK_BEGIN, PROFILE_BLOCK_END, REVEAL_TOOL_NAME, ROUTE_PREFIX, SCREENSHOT_BACKENDS, SCREENSHOT_SCALES, UPSTREAM_UIA_ISSUE, WinControlGate, apply, buildBridgeOverrideBlock, collectBridgedCatalog, createToolchainInstaller, defaultSettings, describeProbe, executableIn, isBridgedToolName, listManagedVersions, managedExecutable, managedToolchainRoot, normalizeSettings, parseProbeOutput, parseProcessLines, parseSimpleIndex, pickWheelEntry, probeDesktop, probeMirrors, processesUnder, readSettings, resolveDshHome, upsertBridgeOverride, writeSettingsAtomic };
+export { BRIDGE_ROW_ID, BRIDGE_TOOL_PREFIX, DOCTOR_TOOL_NAME, EXCLUDABLE_TOOLS, MIRROR_CANDIDATES, MIRROR_IDS, PACKAGE_ID, PINNED_WINDOWS_MCP_VERSION, PROBE_TIMEOUT_MS, PROFILE_BLOCK_BEGIN, PROFILE_BLOCK_END, REVEAL_TOOL_NAME, ROUTE_PREFIX, SCREENSHOT_BACKENDS, SCREENSHOT_SCALES, UPSTREAM_UIA_ISSUE, WinControlGate, apply, buildBridgeOverrideBlock, collectBridgedCatalog, createToolchainInstaller, defaultSettings, describeProbe, executableIn, isBridgedToolName, listManagedVersions, managedExecutable, managedToolchainRoot, normalizeSettings, parseProbeOutput, parseProcessLines, parseSimpleIndex, pickWheelEntry, probeDesktop, probeMirrors, processesUnder, readSettings, resolveSettingsHome as resolveDshHome, upsertBridgeOverride, writeSettingsAtomic };

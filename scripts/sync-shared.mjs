@@ -55,6 +55,11 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'private-settings-file.ts',
+    source: 'shared/host/private-settings-file.ts',
+    targets: ['dsh-fast-ops', 'dsh-im-hub', 'dsh-win-control'].map(pkg => `packages/${pkg}/src/host/private-settings-file.ts`),
+  },
+  {
     file: 'get-host-service.ts',
     source: 'shared/host/get-host-service.ts',
     targets: ['dsh-fast-ops', 'dsh-im-hub', 'dsh-win-control'].map(pkg => `packages/${pkg}/src/core/get-host-service.ts`),

@@ -1,7 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -2490,21 +2490,83 @@ var ImHubManager = class {
 	}
 };
 //#endregion
-//#region src/host/settings-store.ts
-const settingsOperations = new ConversationQueue(Number.POSITIVE_INFINITY);
-function withSettingsFile(home, operation) {
-	const target = resolve(settingsFilePath(home));
+//#region src/host/private-settings-file.ts
+const pending = /* @__PURE__ */ new Map();
+const windowsReplaceErrors = /* @__PURE__ */ new Set([
+	"EEXIST",
+	"EPERM",
+	"EACCES",
+	"EBUSY"
+]);
+/** These settings APIs preserve a literal DSH_HOME override, including relative and tilde paths. */
+function resolveSettingsHome(env = process.env) {
+	return String(env.DSH_HOME ?? "").trim() || join(homedir(), ".dsh");
+}
+/** Include the caller's read/normalize step in the same process-local lane as its write. */
+function withSettingsFile(filename, operation) {
+	const target = resolve(filename);
 	const key = process.platform === "win32" ? target.toLowerCase() : target;
-	return settingsOperations.enqueue(key, () => operation(target));
+	const result = (pending.get(key) ?? Promise.resolve()).then(() => operation(target));
+	const tail = result.then(() => {}, () => {});
+	pending.set(key, tail);
+	return result.finally(() => {
+		if (pending.get(key) === tail) pending.delete(key);
+	});
 }
-function resolveDshHome(env = process.env) {
-	const fromEnv = String(env.DSH_HOME ?? "").trim();
-	return fromEnv === "" ? join(homedir(), ".dsh") : fromEnv;
+function updatePrivateSettings(filename, platform, prepare) {
+	return withSettingsFile(filename, async (target) => {
+		const update = await prepare(target);
+		await replacePrivateJson(target, update.settings, platform);
+		return update;
+	});
 }
-function settingsFilePath(home = resolveDshHome()) {
+/** Replace a settings file; a Windows filesystem can require moving the previous file aside. */
+async function replacePrivateJson(target, value, platform, move = rename) {
+	const content = JSON.stringify(value, null, 2) + "\n";
+	const suffix = randomUUID();
+	const temporary = target + ".tmp-" + suffix;
+	const backup = target + ".backup-" + suffix;
+	await mkdir(dirname(target), { recursive: true });
+	const file = await open(temporary, "wx", 384);
+	try {
+		try {
+			await file.writeFile(content, "utf8");
+		} finally {
+			await file.close();
+		}
+		try {
+			await move(temporary, target);
+			return;
+		} catch (error) {
+			if (platform !== "win32" || !windowsReplaceErrors.has(error.code ?? "")) throw error;
+			const existing = await lstat(target).catch((statError) => {
+				if (statError.code === "ENOENT") throw error;
+				throw statError;
+			});
+			if (!existing.isFile() && !existing.isSymbolicLink()) throw error;
+		}
+		await move(target, backup);
+		try {
+			await move(temporary, target);
+			await rm(backup);
+		} catch (replacementError) {
+			try {
+				await move(backup, target);
+			} catch (recoveryError) {
+				throw new AggregateError([replacementError, recoveryError], "Could not restore settings from " + backup);
+			}
+			throw replacementError;
+		}
+	} finally {
+		await rm(temporary, { force: true });
+	}
+}
+//#endregion
+//#region src/host/settings-store.ts
+function settingsFilePath(home = resolveSettingsHome()) {
 	return join(home, SETTINGS_FILE);
 }
-async function readSettings(home = resolveDshHome()) {
+async function readSettings(home = resolveSettingsHome()) {
 	try {
 		return await loadSettings(home);
 	} catch {
@@ -2512,7 +2574,7 @@ async function readSettings(home = resolveDshHome()) {
 	}
 }
 function loadSettings(home) {
-	return withSettingsFile(home, readStoredSettings);
+	return withSettingsFile(settingsFilePath(home), readStoredSettings);
 }
 async function readStoredSettings(target) {
 	let raw;
@@ -2531,43 +2593,8 @@ async function readStoredSettings(target) {
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid IM Hub settings file");
 	return normalizeSettings(parsed).settings;
 }
-async function writeSettingsAtomic(input, home = resolveDshHome(), platform = process.platform) {
-	return withSettingsFile(home, (target) => writeStoredSettings(input, target, platform));
-}
-async function writeStoredSettings(input, target, platform) {
-	const normalized = normalizeSettings(input, await readStoredSettings(target));
-	await mkdir(dirname(target), { recursive: true });
-	const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-	const tmpPath = `${target}.tmp-${suffix}`;
-	const backupPath = `${target}.backup-${suffix}`;
-	await writeFile(tmpPath, `${JSON.stringify(normalized.settings, null, 2)}\n`, {
-		encoding: "utf8",
-		mode: 384,
-		flag: "wx"
-	});
-	let backedUp = false;
-	try {
-		try {
-			await rename(target, backupPath);
-			backedUp = true;
-		} catch (error) {
-			if (error?.code !== "ENOENT" && platform !== "win32") throw error;
-		}
-		await rename(tmpPath, target).catch(async (error) => {
-			if (platform !== "win32" || error?.code !== "EEXIST") throw error;
-			if (!backedUp) {
-				await rename(target, backupPath);
-				backedUp = true;
-			}
-			await rename(tmpPath, target);
-		});
-		if (backedUp) await rm(backupPath, { force: true });
-	} catch (error) {
-		await rm(tmpPath, { force: true }).catch(() => {});
-		if (backedUp) await rename(backupPath, target).catch(() => {});
-		throw error;
-	}
-	return normalized;
+async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform = process.platform) {
+	return updatePrivateSettings(settingsFilePath(home), platform, async (target) => normalizeSettings(input, await readStoredSettings(target)));
 }
 //#endregion
 //#region src/index.ts
@@ -2612,7 +2639,7 @@ function isChannelId(value) {
 	return typeof value === "string" && CHANNEL_IDS.includes(value);
 }
 function apply(ctx, options = {}) {
-	const home = options.home ?? resolveDshHome();
+	const home = options.home ?? resolveSettingsHome();
 	const hub = new ImHubManager({
 		ctx,
 		initialSettings: options.initialSettings ?? defaultSettings(),
@@ -2765,4 +2792,4 @@ function apply(ctx, options = {}) {
 	return hub;
 }
 //#endregion
-export { ApprovalBridge, CHANNEL_IDS, ConversationQueue, DingTalkAdapter, FeishuAdapter, GenericWebhookAdapter, HarnessBridge, ImHubManager, PACKAGE_ID, ROUTE_PREFIX, SECRET_MASK, SETTINGS_FILE, WeComAdapter, apply, buildConversationKey, computeWeComSignature, decryptWeComPayload, defaultAccessPolicy, defaultSettings, encryptWeComPayload, evaluateAccess, extractFeishuTextContent, extractXmlTag, formatHelpMessage, isApprovalAuthorized, normalizeSettings, parseControlCommand, readSettings, redactSettingsForClient, resolveDshHome, resolveFeishuBaseUrl, signWebhookPayload, splitMessageChunks, summarizeToolRequest, verifyWeComSignature, verifyWebhookSignature, writeSettingsAtomic };
+export { ApprovalBridge, CHANNEL_IDS, ConversationQueue, DingTalkAdapter, FeishuAdapter, GenericWebhookAdapter, HarnessBridge, ImHubManager, PACKAGE_ID, ROUTE_PREFIX, SECRET_MASK, SETTINGS_FILE, WeComAdapter, apply, buildConversationKey, computeWeComSignature, decryptWeComPayload, defaultAccessPolicy, defaultSettings, encryptWeComPayload, evaluateAccess, extractFeishuTextContent, extractXmlTag, formatHelpMessage, isApprovalAuthorized, normalizeSettings, parseControlCommand, readSettings, redactSettingsForClient, resolveSettingsHome as resolveDshHome, resolveFeishuBaseUrl, signWebhookPayload, splitMessageChunks, summarizeToolRequest, verifyWeComSignature, verifyWebhookSignature, writeSettingsAtomic };

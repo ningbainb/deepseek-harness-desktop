@@ -1,15 +1,40 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { defaultSettings, normalizeSettings } from '../src/core/settings.ts'
-import { readSettings, writeSettingsAtomic } from '../src/host/settings-store.ts'
+import { readSettings, resolveDshHome, settingsFilePath, writeSettingsAtomic } from '../src/host/settings-store.ts'
 
 describe('dsh-fast-ops settings', () => {
   const dirs: string[] = []
 
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('supports literal home overrides and full replacement on concurrent saves', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'settings-replace-'))
+    dirs.push(home)
+    expect(resolveDshHome({ DSH_HOME: '  ~/custom  ' })).toBe('~/custom')
+    expect(resolveDshHome({ DSH_HOME: '  relative  ' })).toBe('relative')
+    const changes = [{ enabled: false }, { maxInlineBytes: 32768 }]
+    const outcomes = await Promise.allSettled(changes.map(update => writeSettingsAtomic(update, home)))
+    expect(outcomes.map(outcome => outcome.status)).toEqual(['fulfilled', 'fulfilled'])
+    const final = normalizeSettings(changes[1])
+    expect(await readSettings(home)).toEqual(final.settings)
+    expect(readFileSync(settingsFilePath(home), 'utf8')).toBe(JSON.stringify(final.settings, null, 2) + '\n')
+    expect(readdirSync(home)).toHaveLength(1)
+  })
+
+  it('preserves a directory that occupies the settings filename', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'settings-target-'))
+    dirs.push(home)
+    const target = settingsFilePath(home)
+    mkdirSync(target)
+    writeFileSync(join(target, 'sentinel'), 'keep')
+    await expect(writeSettingsAtomic({}, home)).rejects.toThrow()
+    expect(readFileSync(join(target, 'sentinel'), 'utf8')).toBe('keep')
+    expect(readdirSync(home)).toHaveLength(1)
   })
 
   it('clamps numeric bounds and validates booleans', () => {
