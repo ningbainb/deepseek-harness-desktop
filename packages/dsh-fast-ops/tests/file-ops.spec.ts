@@ -46,6 +46,20 @@ describe('dsh-fast-ops file-ops', () => {
     expect(after.items[0].revision).not.toBe(items[0].revision)
   })
 
+  it('preserves mixed newlines and UTF-8 when reading ranges far into a file', async () => {
+    const root = makeWorkspace()
+    writeFileSync(join(root, 'mixed.txt'), 'prefix\n'.repeat(255) + '中文\r\n\r\nA\rB\nfin\r')
+    const { items } = await readFilesBatch(root, [
+      { path: 'mixed.txt', offset: 258, limit: 2 },
+      { path: 'mixed.txt', offset: 256, limit: 3 },
+      { path: 'mixed.txt', offset: 257, limit: 1 },
+      { path: 'mixed.txt', offset: 300, limit: 1 },
+    ])
+    expect(items.map(item => item.content)).toEqual(['A\rB\nfin\r', '中文\n\nA\rB', '', ''])
+    expect(items.every(item => item.totalLines === 259 && item.revision === items[0].revision)).toBe(true)
+    expect(items.map(item => item.truncated)).toEqual([false, true, true, false])
+  })
+
   it('blocks workspace path traversal and performs partial-safe batch reads with cache spill', async () => {
     const ws = makeWorkspace()
     expect(resolveSafeWorkspacePath(ws, '../escape.txt')).toEqual({ ok: false, error: 'path-outside-workspace' })
@@ -67,6 +81,17 @@ describe('dsh-fast-ops file-ops', () => {
     })
     expect(spilled.spilled).toBe(true)
     expect(spilled.ref?.refId).toContain('ref://sess-1/fast_read_files/')
+  })
+
+  it('reports an oversized batch without returning a dead spill reference', async () => {
+    const ws = makeWorkspace()
+    writeFileSync(join(ws, 'large.txt'), 'x'.repeat(1024 * 1024))
+    const result = await readFilesBatch(ws, Array.from({ length: 16 }, () => ({ path: 'large.txt' })), {
+      sessionId: 's', maxInlineBytes: 8192, cache: new ResultCache(),
+    })
+    expect(result).toMatchObject({ error: 'result-exceeds-cache-capacity', spilled: false })
+    expect(result.ref).toBeUndefined()
+    expect(result.items.every(item => item.content === undefined)).toBe(true)
   })
 
   it('allows one writer to consume a SHA-256 revision across overlapping workspace roots', async () => {
@@ -163,6 +188,25 @@ describe('dsh-fast-ops file-ops', () => {
     if (!refId) throw new Error('expected a context reference')
     expect(cache.page({ sessionId: 'other', refId }).ok).toBe(false)
     expect(cache.page({ sessionId: 'source', refId })).toMatchObject({ items: [{ matchLines: [2], truncated: true }] })
+  })
+
+  it('publishes both grep references together or keeps existing cache entries', async () => {
+    const ws = makeWorkspace()
+    for (const slots of [1, 2]) {
+      const cache = new ResultCache({ getMaxRefs: () => slots })
+      const retained = cache.put({ sessionId: 'other', producerTool: 'read', items: [{ keep: true }], ttlMs: 0 })
+      const search = await searchWorkspace(ws, { mode: 'grep', pattern: 'alpha', contextLines: 1 },
+        { cache, sessionId: 's', maxInlineBytes: 8 })
+      if (slots === 1) {
+        expect(search).toMatchObject({ ok: false, error: 'result-exceeds-cache-capacity' })
+        expect(cache.page({ sessionId: 'other', refId: retained.refId }).items).toEqual([{ keep: true }])
+        expect(cache.stats().totalRefs).toBe(1)
+      } else {
+        if (!('ref' in search && search.ref && 'contextRef' in search && search.contextRef)) throw new Error('missing search references')
+        expect(cache.page({ sessionId: 's', refId: search.ref.refId }).items?.[0]).toMatchObject({ path: 'src/a.ts', line: 1 })
+        expect(cache.page({ sessionId: 's', refId: search.contextRef.refId }).items?.[0]).toMatchObject({ matchLines: [1] })
+      }
+    }
   })
 
   it('enforces SHA-256 CAS and supports dryRun preview on editFilesBatch, replace, diff, stat, and CSV', async () => {

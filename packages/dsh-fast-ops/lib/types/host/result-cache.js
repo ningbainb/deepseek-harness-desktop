@@ -26,7 +26,7 @@ export class ResultCache {
         this.totalBytes = Math.max(0, this.totalBytes - entry.ref.totalBytes);
         return true;
     }
-    prune(now) {
+    prune(now, maxRefs = Math.max(1, this.getMaxRefs())) {
         if (now > this.earliestExpiry) {
             this.earliestExpiry = Infinity;
             for (const [id, entry] of this.entries) {
@@ -38,11 +38,10 @@ export class ResultCache {
                     this.earliestExpiry = Math.min(this.earliestExpiry, entry.ref.createdAt + entry.ref.ttlMs);
             }
         }
-        const maxRefs = Math.max(1, this.getMaxRefs());
         if (this.entries.size <= maxRefs && this.totalBytes <= MAX_TOTAL_BYTES)
             return;
-        const byAccess = Array.from(this.entries.entries()).sort((a, b) => a[1].lastAccessedAt - b[1].lastAccessedAt);
-        for (const [id] of byAccess) {
+        // Successful lookups move their entry to the end, even within one clock tick.
+        for (const id of this.entries.keys()) {
             if (this.entries.size <= maxRefs && this.totalBytes <= MAX_TOTAL_BYTES)
                 break;
             this.deleteEntry(id);
@@ -50,8 +49,31 @@ export class ResultCache {
         }
     }
     put(params) {
+        return this.store(params, Buffer.byteLength(JSON.stringify(params.items), 'utf8'));
+    }
+    /** Spill producers must only advertise references that fit the cache. */
+    tryPut(params) {
+        const ref = this.put(params);
+        return this.entries.has(ref.refId) ? ref : undefined;
+    }
+    /** Publish related references together so one cannot evict the other before either is returned. */
+    tryPutPair(first, second) {
+        const firstBytes = Buffer.byteLength(JSON.stringify(first.items), 'utf8');
+        const secondBytes = Buffer.byteLength(JSON.stringify(second.items), 'utf8');
+        const maxRefs = Math.max(1, this.getMaxRefs());
+        if (maxRefs < 2 || firstBytes + secondBytes > MAX_TOTAL_BYTES) {
+            this.capacityEvictions += 2;
+            return undefined;
+        }
         const now = this.now();
-        const totalBytes = Buffer.byteLength(JSON.stringify(params.items), 'utf8');
+        const a = this.createEntry(first, firstBytes, now);
+        const b = this.createEntry(second, secondBytes, now);
+        this.retain(a);
+        this.retain(b);
+        this.prune(now, maxRefs);
+        return [a.ref, b.ref];
+    }
+    createEntry(params, totalBytes, now) {
         const id = randomUUID();
         const refId = `ref://${encodeURIComponent(params.sessionId)}/${encodeURIComponent(params.producerTool)}/${id}`;
         const ref = {
@@ -63,18 +85,24 @@ export class ResultCache {
             totalBytes,
             preview: params.preview ?? `${params.producerTool}: ${params.items.length} items (${totalBytes} bytes)`,
         };
-        this.entries.set(refId, {
-            ref,
-            sessionId: params.sessionId,
-            principalId: params.principalId,
-            items: params.items,
-            lastAccessedAt: now,
-        });
+        return { ref, sessionId: params.sessionId, principalId: params.principalId, items: params.items };
+    }
+    retain(entry) {
+        const { ref } = entry;
+        this.entries.set(ref.refId, entry);
         if (ref.ttlMs > 0)
             this.earliestExpiry = Math.min(this.earliestExpiry, ref.createdAt + ref.ttlMs);
-        this.totalBytes += totalBytes;
+        this.totalBytes += ref.totalBytes;
+    }
+    store(params, totalBytes) {
+        const now = this.now();
+        const entry = this.createEntry(params, totalBytes, now);
+        if (totalBytes > MAX_TOTAL_BYTES)
+            this.capacityEvictions++;
+        else
+            this.retain(entry);
         this.prune(now);
-        return ref;
+        return entry.ref;
     }
     /** Preserve exact content while keeping every row within the smallest supported page. */
     putText(params) {
@@ -105,8 +133,7 @@ export class ResultCache {
         }
         if (!append(params.text.length))
             return undefined;
-        const ref = this.put({ ...params, items });
-        return this.entries.has(ref.refId) ? ref : undefined;
+        return this.store({ ...params, items }, accounted);
     }
     page(params) {
         const now = this.now();
@@ -117,7 +144,8 @@ export class ResultCache {
             return { ok: false, refId: params.refId, error: 'reference-not-found' };
         }
         this.hits++;
-        entry.lastAccessedAt = now;
+        this.entries.delete(params.refId);
+        this.entries.set(params.refId, entry);
         let filtered = entry.items;
         if (params.equals && typeof params.equals === 'object') {
             const filters = Object.entries(params.equals).slice(0, 16);

@@ -19,6 +19,10 @@ type SearchMatch = {
   revision: string
 }
 
+type MatchPoint = { line: number; column: number }
+type MatchExcerpt = { start: MatchPoint; end: MatchPoint; text: () => string }
+type MatchPage = { matches: MatchExcerpt[]; total: number }
+
 export async function searchAst(
   root: string,
   params: PatternSelection & { contextLines?: number; offset?: number; limit?: number },
@@ -52,29 +56,40 @@ export async function searchAst(
       bounded = true
       break
     }
-    const lines = file.text.split(/\r?\n/u)
-    let matches: Iterable<{ start: { line: number; column: number }; end: { line: number; column: number }; text: () => string }>
+    const fileOffset = Math.max(0, offset - count)
+    const remaining = limit - items.length
+    let lines: string[] | undefined
+    let page: MatchPage
     try {
-      matches = native
-        ? api.parse(languageFor(path)!, file.text).root().findAll(params.pattern).map(node => ({ ...node.range(), text: () => node.text() }))
-        : literalMatches(lines, params.pattern)
+      if (native) {
+        const nodes = api.parse(languageFor(path)!, file.text).root().findAll(params.pattern)
+        page = {
+          total: nodes.length,
+          matches: nodes.slice(fileOffset, fileOffset + remaining).map(node => ({ ...node.range(), text: () => node.text() })),
+        }
+      } else {
+        lines = file.text.split(/\r?\n/u)
+        page = literalMatchPage(lines, params.pattern, fileOffset, remaining)
+      }
     } catch {
       continue
     }
     parsedFiles++
+    count += page.total
     const indexedLines = new Set<number>()
-    for (const match of matches) {
-      if (++count <= offset || items.length >= limit) continue
+    for (const match of page.matches) {
       const { start, end } = match
-      const endLine = Math.max(start.line + 1, end.line + (end.column ? 1 : 0))
+      const firstLine = start.line + 1
+      const endLine = end.line + 1
       items.push({
-        path, line: start.line + 1, endLine, startColumn: start.column + 1, endColumn: end.column + 1,
+        path, line: firstLine, endLine, startColumn: start.column + 1, endColumn: end.column + 1,
         text: match.text().slice(0, 360).replace(/[\uD800-\uDBFF]$/u, ''), revision: file.revision,
       })
-      indexedLines.add(start.line + 1)
-      indexedLines.add(endLine)
+      indexedLines.add(firstLine)
+      indexedLines.add(end.column === 0 ? Math.max(firstLine, endLine - 1) : endLine)
     }
     if (radius > 0 && indexedLines.size > 0) {
+      lines ??= file.text.split(/\r?\n/u)
       context.push(...collectSearchContext(path, file.revision, lines, [...indexedLines].sort((a, b) => a - b), radius))
     }
     if (count > 20_000) {
@@ -90,11 +105,21 @@ export async function searchAst(
   }
 }
 
-function* literalMatches(lines: readonly string[], query: string) {
-  for (let i = 0; i < lines.length; i++) {
-    const column = lines[i].indexOf(query)
-    if (column >= 0) yield { start: { line: i, column }, end: { line: i, column: column + query.length }, text: () => query }
+function literalMatchPage(lines: readonly string[], query: string, offset: number, limit: number): MatchPage {
+  const matches: MatchExcerpt[] = []
+  let total = 0
+  for (const [line, text] of lines.entries()) {
+    let column = text.indexOf(query)
+    while (column >= 0) {
+      const endColumn = column + query.length
+      if (total >= offset && matches.length < limit) {
+        matches.push({ start: { line, column }, end: { line, column: endColumn }, text: () => query })
+      }
+      total++
+      column = text.indexOf(query, endColumn)
+    }
   }
+  return { total, matches }
 }
 
 interface RewriteParams extends PatternSelection {

@@ -30,11 +30,14 @@ describe('dsh-fast-ops ResultCache', () => {
     const store = (value: string) => cache.put({ sessionId: 's', producerTool: 'read', ttlMs: 0, items: [{ value }] }).refId
     const released = store('released')
     expect(cache.release('s', released)).toBe(true)
+    const retained = store('still available')
     const large = store('a'.repeat(16 * 1024 * 1024))
     expect(cache.page({ sessionId: 's', refId: large }).error).toBe('reference-not-found')
+    expect(cache.page({ sessionId: 's', refId: retained }).items).toEqual([{ value: 'still available' }])
+    expect(cache.release('s', retained)).toBe(true)
     store('cleared')
     expect(cache.clearSession('s')).toBe(1)
-    expect(cache.stats()).toMatchObject({ hits: 0, misses: 1, hitRate: 0, ttlEvictions: 0, capacityEvictions: 1 })
+    expect(cache.stats()).toMatchObject({ hits: 1, misses: 1, hitRate: 0.5, ttlEvictions: 0, capacityEvictions: 1 })
   })
 
   it('keeps inclusive TTL boundaries when earlier references are released or inserted later', () => {
@@ -110,6 +113,26 @@ describe('dsh-fast-ops ResultCache', () => {
     // TTL expiry removes stale references.
     now += 6000
     expect(cache.page({ sessionId: 'sess-a', refId: ref.refId }).ok).toBe(false)
+  })
+
+  it('keeps a freshly read reference when several tools run in the same millisecond', () => {
+    const cache = new ResultCache({ getMaxRefs: () => 2, now: () => 42 })
+    const store = () => cache.put({ sessionId: 's', producerTool: 'read', items: [], ttlMs: 0 }).refId
+    const recent = store()
+    const idle = store()
+    expect(cache.page({ sessionId: 's', refId: recent }).ok).toBe(true)
+    store()
+    expect(cache.page({ sessionId: 's', refId: recent }).ok).toBe(true)
+    expect(cache.page({ sessionId: 's', refId: idle }).ok).toBe(false)
+  })
+
+  it('keeps earlier results when two individually admissible payloads exceed the shared byte budget', () => {
+    const cache = new ResultCache()
+    const retained = cache.put({ sessionId: 'other', producerTool: 'read', ttlMs: 0, items: [{ value: 'previous' }] })
+    const input = { sessionId: 'search', producerTool: 'fast_search', ttlMs: 0, items: [{ text: 'a'.repeat(8 * 1024 * 1024) }] }
+    expect(cache.tryPutPair(input, input)).toBeUndefined()
+    expect(cache.stats()).toMatchObject({ totalRefs: 1, totalBytes: retained.totalBytes })
+    expect(cache.page({ sessionId: 'other', refId: retained.refId }).items).toEqual([{ value: 'previous' }])
   })
 
   it('evicts least-recently-accessed references when exceeding maxCachedRefs', () => {

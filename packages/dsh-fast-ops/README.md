@@ -8,6 +8,10 @@ nbfast (`@ningbainb/dsh-fast-ops`) provides token-efficient batch file reading (
 
 Pass `contextLines` to a grep search to get merged, line-numbered excerpts around the current page of matches. Each excerpt includes the revision of the file read by the search. Use it for a follow-up edit when the excerpt is sufficient. Results too large for the inline budget can be read from the returned `contextRef` using `fast_result`.
 
+A batch reads and hashes each distinct file once. Only the requested line ranges are decoded. AST search returns source coordinates for the current page. When the native parser is unavailable, literal search counts each non-overlapping occurrence, including multiple occurrences on one line.
+
+Spill references follow access order when the cache fills. If a structured result exceeds the 16 MiB cache capacity, the tool reports `result-exceeds-cache-capacity`. Request a narrower file range, table selection or search. Previously cached results remain available under the usual expiry and eviction rules.
+
 ## Syntax-aware tools
 
 Use `fast_discover` with `select:<tool>` to activate tools as needed.

@@ -7,6 +7,14 @@ export interface StorageReference {
     readonly totalBytes: number;
     readonly preview: string;
 }
+interface CacheInput {
+    sessionId: string;
+    principalId?: string;
+    producerTool: string;
+    items: readonly Record<string, unknown>[];
+    ttlMs: number;
+    preview?: string;
+}
 export interface PageResult {
     readonly ok: boolean;
     readonly refId: string;
@@ -34,14 +42,14 @@ export declare class ResultCache {
     private isExpired;
     private deleteEntry;
     private prune;
-    put(params: {
-        sessionId: string;
-        principalId?: string;
-        producerTool: string;
-        items: readonly Record<string, unknown>[];
-        ttlMs: number;
-        preview?: string;
-    }): StorageReference;
+    put(params: CacheInput): StorageReference;
+    /** Spill producers must only advertise references that fit the cache. */
+    tryPut(params: CacheInput): StorageReference | undefined;
+    /** Publish related references together so one cannot evict the other before either is returned. */
+    tryPutPair(first: CacheInput, second: CacheInput): [StorageReference, StorageReference] | undefined;
+    private createEntry;
+    private retain;
+    private store;
     /** Preserve exact content while keeping every row within the smallest supported page. */
     putText(params: {
         sessionId: string;
@@ -75,4 +83,5 @@ export declare class ResultCache {
         capacityEvictions: number;
     };
 }
+export {};
 //# sourceMappingURL=result-cache.d.ts.map

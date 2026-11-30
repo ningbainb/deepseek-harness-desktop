@@ -316,6 +316,11 @@
       "features": [
         "bounded-reference-pages-check-earliest-expiry-without-sweeping-fresh-cache",
         "same-file-batch-ranges-share-one-content-digest",
+        "batch-read-ranges-preserve-line-endings-with-a-sparse-line-index",
+        "reference-eviction-uses-access-order-within-the-same-clock-tick",
+        "oversized-spills-preserve-existing-references-and-report-capacity",
+        "search-match-and-context-references-can-be-paged-together",
+        "ast-search-pages-count-each-nonoverlapping-literal-and-preserve-source-coordinates",
         "nbfast-display-name-and-legacy-search",
         "fast-discover-preserves-existing-tools",
         "ast-outline-search-and-fallback",

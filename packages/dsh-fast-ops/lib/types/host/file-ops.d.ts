@@ -25,6 +25,7 @@ export declare function readFilesBatch(rootDir: string, files: readonly ReadRang
     items: ReadBatchItemResult[];
     ref?: StorageReference;
     spilled: boolean;
+    error?: string;
 }>;
 export interface SearchWorkspaceParams {
     mode: 'glob' | 'grep';
@@ -362,6 +363,16 @@ export declare function readTableFile(rootDir: string, params: {
     totalRows: number;
     rows: never[];
     error?: undefined;
+    ref?: undefined;
+    spilled?: undefined;
+    nextOffset?: undefined;
+} | {
+    ok: boolean;
+    error: string;
+    rows: never[];
+    totalRows: number;
+    path?: undefined;
+    headers?: undefined;
     ref?: undefined;
     spilled?: undefined;
     nextOffset?: undefined;

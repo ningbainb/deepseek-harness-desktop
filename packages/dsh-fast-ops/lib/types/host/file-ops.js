@@ -4,38 +4,70 @@ import { dirname, join } from 'node:path';
 import { isLikelyBinary, resolveSafeWorkspacePath, sha256Hex } from "./workspace-path.js";
 import { withWorkspaceWrite } from "./workspace-writes.js";
 const DEFAULT_IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'lib', '.next', 'target']);
+const LINE_INDEX_STRIDE = 256;
+function indexReadSnapshot(bytes) {
+    const checkpoints = [0];
+    let totalLines = 1;
+    for (let offset = 0; offset < bytes.length; offset++) {
+        if (bytes[offset] !== 10)
+            continue;
+        if (totalLines % LINE_INDEX_STRIDE === 0)
+            checkpoints.push(offset + 1);
+        totalLines++;
+    }
+    return { bytes, checkpoints, totalLines, revision: sha256Hex(bytes) };
+}
+/** Seek from the closest indexed line, without allocating strings for unrequested lines. */
+function lineByteOffset(file, lineIndex) {
+    if (lineIndex >= file.totalLines)
+        return file.bytes.length;
+    const block = Math.floor(lineIndex / LINE_INDEX_STRIDE);
+    let offset = file.checkpoints[block] ?? 0;
+    for (let line = block * LINE_INDEX_STRIDE; line < lineIndex; line++) {
+        offset = file.bytes.indexOf(10, offset) + 1;
+    }
+    return offset;
+}
 export async function readFilesBatch(rootDir, files, options = {}) {
     const capped = files.slice(0, 32);
+    const resolvedPaths = new Map();
     const snapshots = new Map();
     const results = await Promise.all(capped.map(async (item) => {
-        const resolved = resolveSafeWorkspacePath(rootDir, item.path);
+        let resolved = resolvedPaths.get(item.path);
+        if (!resolved) {
+            resolved = resolveSafeWorkspacePath(rootDir, item.path);
+            resolvedPaths.set(item.path, resolved);
+        }
         if (!resolved.ok)
             return { path: item.path, error: resolved.error };
         try {
             let snapshot = snapshots.get(resolved.absolutePath);
             if (!snapshot) {
-                snapshot = readFile(resolved.absolutePath).then(bytes => isLikelyBinary(bytes) ? undefined : {
-                    lines: bytes.toString('utf8').split(/\r?\n/u), revision: sha256Hex(bytes),
-                });
+                snapshot = readFile(resolved.absolutePath).then(bytes => isLikelyBinary(bytes) ? undefined : indexReadSnapshot(bytes));
                 snapshots.set(resolved.absolutePath, snapshot);
             }
             const file = await snapshot;
             if (!file)
                 return { path: resolved.relativePath, error: 'binary-file' };
-            const { lines, revision } = file;
             const offset = Math.max(1, Math.floor(item.offset ?? 1));
             const limit = Math.max(1, Math.min(2000, Math.floor(item.limit ?? 200)));
-            const startIdx = Math.min(lines.length, offset - 1);
-            const endIdx = Math.min(lines.length, startIdx + limit);
-            const slice = lines.slice(startIdx, endIdx).join('\n');
+            const startIdx = Math.min(file.totalLines, offset - 1);
+            const endIdx = Math.min(file.totalLines, startIdx + limit);
+            let endByte = lineByteOffset(file, endIdx);
+            if (endIdx < file.totalLines) {
+                endByte--; // Exclude the last selected line's terminator from the returned range.
+                if (file.bytes[endByte - 1] === 13)
+                    endByte--;
+            }
+            const content = file.bytes.toString('utf8', lineByteOffset(file, startIdx), endByte).replaceAll('\r\n', '\n');
             return {
                 path: resolved.relativePath,
-                revision,
-                totalLines: lines.length,
-                startLine: lines.length === 0 ? 0 : startIdx + 1,
+                revision: file.revision,
+                totalLines: file.totalLines,
+                startLine: startIdx + 1,
                 endLine: endIdx,
-                truncated: endIdx < lines.length,
-                content: slice,
+                truncated: endIdx < file.totalLines,
+                content,
             };
         }
         catch (error) {
@@ -48,7 +80,7 @@ export async function readFilesBatch(rootDir, files, options = {}) {
     const maxInlineBytes = options.maxInlineBytes ?? 16384;
     const serializedBytes = Buffer.byteLength(JSON.stringify(results), 'utf8');
     if (serializedBytes > maxInlineBytes && options.cache && options.sessionId) {
-        const ref = options.cache.put({
+        const ref = options.cache.tryPut({
             sessionId: options.sessionId,
             principalId: options.principalId,
             producerTool: 'fast_read_files',
@@ -61,8 +93,7 @@ export async function readFilesBatch(rootDir, files, options = {}) {
                 ...summary,
                 truncated: true,
             })),
-            ref,
-            spilled: true,
+            ...(ref ? { ref, spilled: true } : { error: 'result-exceeds-cache-capacity', spilled: false }),
         };
     }
     return { items: results, spilled: false };
@@ -254,26 +285,33 @@ export async function searchWorkspace(rootDir, params, options = {}) {
     const paged = matches.slice(offset, offset + limit);
     const serializedBytes = Buffer.byteLength(JSON.stringify(paged), 'utf8');
     const maxInlineBytes = options.maxInlineBytes ?? 16384;
-    const contextRef = context.length > 0 && options.cache && options.sessionId
-        && serializedBytes + Buffer.byteLength(JSON.stringify(context), 'utf8') > maxInlineBytes
-        ? options.cache.put({
-            sessionId: options.sessionId,
-            principalId: options.principalId,
-            producerTool: 'fast_search',
-            items: context,
-            ttlMs: options.ttlMs ?? 3600000,
-            preview: `fast_search: ${context.length} context excerpts for the requested match page`,
-        }) : undefined;
+    let ref;
+    let contextRef;
+    if (options.cache && options.sessionId) {
+        const scope = { sessionId: options.sessionId, principalId: options.principalId, producerTool: 'fast_search', ttlMs: options.ttlMs ?? 3600000 };
+        const spillContext = context.length > 0 && (serializedBytes > maxInlineBytes ||
+            serializedBytes + Buffer.byteLength(JSON.stringify(context), 'utf8') > maxInlineBytes);
+        const contextInput = spillContext ? {
+            ...scope, items: context, preview: `fast_search: ${context.length} context excerpts for the requested match page`,
+        } : undefined;
+        if (serializedBytes > maxInlineBytes) {
+            const matchInput = {
+                ...scope, items: matches, preview: `fast_search: ${matches.length} matches across ${matchedFiles.size} files`,
+            };
+            const stored = contextInput ? options.cache.tryPutPair(matchInput, contextInput) : [options.cache.tryPut(matchInput)];
+            if (!stored?.[0])
+                return { ok: false, error: 'result-exceeds-cache-capacity', items: [] };
+            ref = stored[0];
+            contextRef = stored[1];
+        }
+        else if (contextInput) {
+            contextRef = options.cache.tryPut(contextInput);
+            if (!contextRef)
+                return { ok: false, error: 'result-exceeds-cache-capacity', items: [] };
+        }
+    }
     const contextOutput = radius === 0 ? {} : contextRef ? { contextRef } : { context };
-    if (serializedBytes > maxInlineBytes && options.cache && options.sessionId) {
-        const ref = options.cache.put({
-            sessionId: options.sessionId,
-            principalId: options.principalId,
-            producerTool: 'fast_search',
-            items: matches,
-            ttlMs: options.ttlMs ?? 3600000,
-            preview: `fast_search: ${matches.length} matches across ${matchedFiles.size} files`,
-        });
+    if (ref) {
         return {
             ok: true,
             mode: 'grep',
@@ -652,7 +690,7 @@ export async function readTableFile(rootDir, params, options = {}) {
     const maxInlineBytes = options.maxInlineBytes ?? 16384;
     const bytes = Buffer.byteLength(JSON.stringify(sliced), 'utf8');
     if (bytes > maxInlineBytes && options.cache && options.sessionId) {
-        const ref = options.cache.put({
+        const ref = options.cache.tryPut({
             sessionId: options.sessionId,
             principalId: options.principalId,
             producerTool: 'fast_read_table',
@@ -660,6 +698,8 @@ export async function readTableFile(rootDir, params, options = {}) {
             ttlMs: options.ttlMs ?? 3600000,
             preview: `${resolved.relativePath}: ${dataRows.length} rows (${wantedCols.length} cols)`,
         });
+        if (!ref)
+            return { ok: false, error: 'result-exceeds-cache-capacity', rows: [], totalRows: dataRows.length };
         return {
             ok: true,
             path: resolved.relativePath,
