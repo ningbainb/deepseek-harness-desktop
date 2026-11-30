@@ -1052,6 +1052,7 @@
         "official-full-session-migration-validation",
         "original-session-backup-preserved",
         "update-failure-stage-and-code-diagnostics",
+        "update-failure-prefers-structured-status-and-machine-code-over-message",
         "update-attempt-receipt-correlation",
         "update-telemetry-remains-active-until-exit",
         "reversible-installer-launch-failure-recovery",

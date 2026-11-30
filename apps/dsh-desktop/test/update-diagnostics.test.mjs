@@ -36,6 +36,22 @@ test('failure categories use bounded codes and never copy error contents', () =>
   assert.equal(validUpdateDiagnostic({ ...value, error_code: 'user supplied message' }), false)
 })
 
+test('update failure classification keeps structured evidence ahead of message fragments', () => {
+  const text = 'prior request: HTTP 429, checksum mismatch'
+  assert.deepEqual(classifyUpdateError({ code: 'EACCES', message: text }), {
+    error_type: 'permission', error_code: 'EACCES',
+  })
+  assert.deepEqual(classifyUpdateError({ statusCode: 503, code: 'ECONNRESET', message: text }), {
+    error_type: 'http', error_code: 'HTTP_503',
+  })
+  assert.deepEqual(classifyUpdateError({ code: 'HTTP_429', message: 'socket hang up' }), {
+    error_type: 'rate_limit', error_code: 'HTTP_429',
+  })
+  assert.deepEqual(classifyUpdateError({ code: 'vendor-unknown', message: 'HTTP error 429' }), {
+    error_type: 'rate_limit', error_code: 'HTTP_429',
+  })
+})
+
 test('controller preserves attempt identity across download, verification and terminal error without progress log spam', async () => {
   const updater = new EventEmitter(), logs = [], events = []
   updater.checkForUpdates = async () => {}
