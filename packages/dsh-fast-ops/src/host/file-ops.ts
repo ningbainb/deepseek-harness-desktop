@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isUtf8 } from 'node:buffer'
-import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { constants } from 'node:fs'
+import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { dirname, join, relative } from 'node:path'
+import { selectCodeFiles } from './code-files.ts'
 import type { ResultCache, StorageReference } from './result-cache.ts'
 import { isLikelyBinary, resolveSafeWorkspacePath, sha256Hex } from './workspace-path.ts'
 import { withWorkspaceWrite, type WorkspaceWriteCheck } from './workspace-writes.ts'
@@ -48,8 +50,9 @@ function indexReadSnapshot(bytes: Buffer) {
 
 type ReadSnapshot = ReturnType<typeof indexReadSnapshot>
 
-async function readRangeSnapshot(path: string) {
-  const bytes = await readFile(path)
+async function readRangeSnapshot(path: string, maxFileBytes?: number, signal?: AbortSignal) {
+  const bytes = maxFileBytes === undefined ? await readFile(path, { signal }) : await readBoundedFile(path, maxFileBytes, signal, true)
+  if (!Buffer.isBuffer(bytes)) return bytes
   const error = isLikelyBinary(bytes) ? 'binary-file' : !isUtf8(bytes) ? 'invalid-utf8' : undefined
   if (!error) return indexReadSnapshot(bytes)
   // A guarded read can still identify a changed binary file. An ordinary text read needs no digest here.
@@ -75,6 +78,8 @@ export async function readFilesBatch(
     sessionId?: string
     principalId?: string
     maxInlineBytes?: number
+    maxFileBytes?: number
+    signal?: AbortSignal
     ttlMs?: number
     cache?: ResultCache
   } = {},
@@ -96,10 +101,11 @@ export async function readFilesBatch(
       try {
         let snapshot = snapshots.get(resolved.absolutePath)
         if (!snapshot) {
-          snapshot = readRangeSnapshot(resolved.absolutePath)
+          snapshot = readRangeSnapshot(resolved.absolutePath, options.maxFileBytes, options.signal)
           snapshots.set(resolved.absolutePath, snapshot)
         }
         const file = await snapshot
+        if (!('revision' in file)) return { path: resolved.relativePath, error: file.error }
         if (item.expectedRevision !== undefined && item.expectedRevision !== file.revision) {
           return { path: resolved.relativePath, error: 'revision-mismatch', currentRevision: file.revision }
         }
@@ -125,6 +131,7 @@ export async function readFilesBatch(
           content: item.preserveLineEndings ? text : text.replaceAll('\r\n', '\n'),
         }
       } catch (error) {
+        options.signal?.throwIfAborted()
         return {
           path: resolved.relativePath,
           error: (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? 'not-found' : 'read-failed',
@@ -133,9 +140,10 @@ export async function readFilesBatch(
     }),
   )
 
+  if (!options.cache || !options.sessionId) return { items: results, spilled: false }
   const maxInlineBytes = options.maxInlineBytes ?? 16384
   const serializedBytes = Buffer.byteLength(JSON.stringify(results), 'utf8')
-  if (serializedBytes > maxInlineBytes && options.cache && options.sessionId) {
+  if (serializedBytes > maxInlineBytes) {
     const ref = options.cache.tryPut({
       sessionId: options.sessionId,
       principalId: options.principalId,
@@ -215,9 +223,10 @@ class ScanCoverage {
     if (this.skippedPaths.length < 16) this.skippedPaths.push({ path, reason })
   }
 
-  summary() {
+  summary(maxExampleBytes?: number) {
     return this.reasons.size === 0 ? { complete: true } : {
-      complete: false, truncationReasons: [...this.reasons], skippedCount: this.skippedCount, skippedPaths: this.skippedPaths,
+      complete: false, truncationReasons: [...this.reasons], skippedCount: this.skippedCount,
+      skippedPaths: maxExampleBytes === undefined ? this.skippedPaths : rowsWithinBudget(this.skippedPaths, maxExampleBytes),
     }
   }
 }
@@ -260,42 +269,61 @@ async function discoverFiles(
   return { files, coverage }
 }
 
-const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024
+export const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024
 
-async function readScanFile(absolute: string, path: string, coverage: ScanCoverage): Promise<Buffer | undefined> {
+async function readBoundedFile(absolute: string, maxBytes: number, signal?: AbortSignal, strictPath = false) {
+  signal?.throwIfAborted()
+  const flags = constants.O_RDONLY | (strictPath && process.platform !== 'win32' ? constants.O_NOFOLLOW | constants.O_NONBLOCK : 0)
+  const handle = await open(absolute, flags)
   try {
-    const handle = await open(absolute, 'r')
-    try {
-      const { size } = await handle.stat()
-      if (size > MAX_SCAN_FILE_BYTES) { coverage.skip(path, 'file-size-limit'); return }
-      // The extra byte detects growth since stat without reading an unbounded file.
-      const bytes = Buffer.allocUnsafe(size + 1)
-      let used = 0
-      while (used < bytes.length) {
-        const { bytesRead } = await handle.read(bytes, used, bytes.length - used, null)
-        if (bytesRead === 0) break
-        used += bytesRead
-        if (used >= size) break
-      }
-      if (used !== size) { coverage.skip(path, 'file-changed'); return }
-      const snapshot = bytes.subarray(0, used)
-      if (isLikelyBinary(snapshot)) return
-      if (!isUtf8(snapshot)) { coverage.skip(path, 'invalid-utf8'); return }
-      return snapshot
-    } finally { await handle.close() }
-  } catch { coverage.skip(path, 'read-failed'); return }
+    const info = await handle.stat({ bigint: true })
+    if (!info.isFile()) return { error: 'unsupported-file-type' } as const
+    if (info.size > maxBytes) return { error: 'file-size-limit' } as const
+    if (strictPath) {
+      // Discovery excluded symlinks below its canonical root. Recheck the path against the opened descriptor.
+      if (relative(absolute, await realpath(absolute)) !== '') return { error: 'file-changed' } as const
+      const named = await lstat(absolute, { bigint: true })
+      if (!named.isFile() || named.dev !== info.dev || named.ino !== info.ino) return { error: 'file-changed' } as const
+    }
+    const size = Number(info.size)
+    // Read one extra byte so a file growing during the snapshot cannot pass the size guard.
+    const bytes = Buffer.allocUnsafe(size + 1)
+    let used = 0
+    while (used < bytes.length) {
+      signal?.throwIfAborted()
+      const { bytesRead } = await handle.read(bytes, used, bytes.length - used, null)
+      if (bytesRead === 0) break
+      used += bytesRead
+    }
+    if (used !== size) return { error: 'file-changed' } as const
+    return bytes.subarray(0, used)
+  } finally { await handle.close() }
 }
 
-function previewWithinBudget<T>(rows: readonly T[], maxRows: number, maxBytes: number): T[] {
+async function readScanFile(absolute: string, path: string, coverage: ScanCoverage, signal?: AbortSignal, strictPath = false): Promise<Buffer | undefined> {
+  try {
+    const snapshot = await readBoundedFile(absolute, MAX_SCAN_FILE_BYTES, signal, strictPath)
+    if (!Buffer.isBuffer(snapshot)) { coverage.skip(path, snapshot.error); return }
+    if (isLikelyBinary(snapshot)) return
+    if (!isUtf8(snapshot)) { coverage.skip(path, 'invalid-utf8'); return }
+    return snapshot
+  } catch { signal?.throwIfAborted(); coverage.skip(path, 'read-failed'); return }
+}
+
+export function rowsWithinBudget<T>(rows: readonly T[], budget: number): T[] {
   let bytes = 2 // JSON array brackets
-  const budget = Math.max(512, maxBytes) // Keep the legacy small preview for low spill thresholds.
   const preview: T[] = []
-  for (const row of rows.slice(0, maxRows)) {
+  for (const row of rows) {
     bytes += Buffer.byteLength(JSON.stringify(row)) + (preview.length > 0 ? 1 : 0)
     if (bytes > budget) break
     preview.push(row)
   }
   return preview
+}
+
+function previewWithinBudget<T>(rows: readonly T[], maxRows: number, maxBytes: number): T[] {
+  // Legacy spill thresholds still allow a small inline preview.
+  return rowsWithinBudget(rows.slice(0, maxRows), Math.max(512, maxBytes))
 }
 
 export interface SearchWorkspaceParams {
@@ -380,6 +408,8 @@ export function collectSearchContext(
 }
 
 interface SearchOptions {
+  // A scoped follow-up only needs one page and a lookahead; ordinary search can spill its full window.
+  matchPageOnly?: boolean
   sessionId?: string
   principalId?: string
   maxInlineBytes?: number
@@ -391,6 +421,8 @@ interface SearchOptions {
 // Keep line boundaries identical to grep's split(/\r?\n/), including its final empty line.
 function countMatchingLines(source: string, regex: RegExp) {
   let firstLine = 0
+  let firstStart = 0
+  let firstEnd = 0
   let matchingLines = 0
   let start = 0
   for (let line = 1; ; line++) {
@@ -398,35 +430,54 @@ function countMatchingLines(source: string, regex: RegExp) {
     let end = newline < 0 ? source.length : newline
     if (newline >= 0 && source.charCodeAt(end - 1) === 13) end--
     if (regex.test(source.slice(start, end))) {
-      if (matchingLines === 0) firstLine = line
+      if (matchingLines === 0) {
+        firstLine = line
+        firstStart = start
+        firstEnd = end
+      }
       matchingLines++
     }
-    if (newline < 0) return { firstLine, matchingLines }
+    if (newline < 0) return { firstLine, matchingLines, firstStart, firstEnd }
     start = newline + 1
   }
+}
+
+async function scanFileOverview(
+  rootDir: string, files: string[], regex: RegExp, coverage: ScanCoverage,
+  page: { offset: number; limit: number }, options: SearchOptions, findPage = false,
+) {
+  const items: Array<{ path: string; matchingLines: number; firstLine: number; revision: string }> = []
+  let hit: ({ path: string; line: number; revision: string } & ReturnType<typeof matchExcerpt>) | undefined
+  let filesMatched = 0
+  let totalMatches = 0
+  for (const path of files.sort()) {
+    options.signal?.throwIfAborted()
+    const snapshot = await readScanFile(join(rootDir, path), path, coverage, options.signal, findPage)
+    options.signal?.throwIfAborted()
+    if (!snapshot) continue
+    const source = snapshot.toString('utf8')
+    const { firstLine, matchingLines, firstStart, firstEnd } = countMatchingLines(source, regex)
+    if (!matchingLines) continue
+    if (filesMatched >= page.offset && items.length < page.limit) {
+      const revision = sha256Hex(snapshot)
+      items.push({ path, firstLine, matchingLines, revision })
+      if (findPage && page.offset === 0 && totalMatches === 0 && matchingLines === 1) {
+        const line = source.slice(firstStart, firstEnd)
+        const match = regex.exec(line)
+        if (match) hit = { path, line: firstLine, revision, ...matchExcerpt(line, match) }
+      }
+    }
+    filesMatched++
+    totalMatches += matchingLines
+  }
+  return { items, filesMatched, totalMatches, hit: totalMatches === 1 ? hit : undefined }
 }
 
 async function searchFileOverview(
   rootDir: string, files: string[], regex: RegExp, coverage: ScanCoverage,
   page: { offset: number; limit: number }, options: SearchOptions,
 ) {
-  const items: Array<{ path: string; matchingLines: number; firstLine: number; revision: string }> = []
-  let filesMatched = 0
-  let totalMatches = 0
-  for (const path of files.sort()) {
-    options.signal?.throwIfAborted()
-    const snapshot = await readScanFile(join(rootDir, path), path, coverage)
-    options.signal?.throwIfAborted()
-    if (!snapshot) continue
-    const { firstLine, matchingLines } = countMatchingLines(snapshot.toString('utf8'), regex)
-    if (!matchingLines) continue
-    if (filesMatched >= page.offset && items.length < page.limit) {
-      items.push({ path, firstLine, matchingLines, revision: sha256Hex(snapshot) })
-    }
-    filesMatched++
-    totalMatches += matchingLines
-  }
-
+  const { items, filesMatched, totalMatches } = await scanFileOverview(rootDir, files, regex, coverage, page, options)
   const next = page.offset + items.length
   const result = {
     ok: true, mode: 'grep' as const, view: 'files' as const, filesMatched, totalMatches, ...coverage.summary(),
@@ -446,6 +497,72 @@ async function searchFileOverview(
   if (!preview.length) return { ok: false, error: 'row-exceeds-max-bytes', items: [] }
   const nextOffset = page.offset + preview.length
   return { ...result, items: preview, nextOffset: nextOffset < filesMatched ? nextOffset : null }
+}
+
+function compileSearchPattern(query: string, literal: boolean | undefined, caseSensitive: boolean | undefined) {
+  if (!query) return { error: 'pattern-required' } as const
+  try {
+    const escaped = literal ? query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') : query
+    return { regex: new RegExp(escaped, caseSensitive ? 'u' : 'iu') }
+  } catch {
+    return { error: 'invalid-regex' } as const
+  }
+}
+
+export type FindWorkspaceParams = Pick<SearchWorkspaceParams,
+  'path' | 'include' | 'includeHidden' | 'literal' | 'caseSensitive' | 'offset' | 'limit'> & { pattern: string }
+
+export const MAX_FIND_PATTERN_LENGTH = 1000
+
+/** A unique line answers the query directly. Broader queries disclose files and retain only their page for follow-up. */
+export async function findWorkspace(rootDir: string, params: FindWorkspaceParams, options: SearchOptions = {}) {
+  options.signal?.throwIfAborted()
+  if (typeof params.pattern !== 'string' || !params.pattern.length) return { ok: false, error: 'pattern-required' } as const
+  if (params.pattern.length > MAX_FIND_PATTERN_LENGTH) return { ok: false, error: 'pattern-too-long' } as const
+  const literal = params.literal ?? true
+  const caseSensitive = params.caseSensitive === true
+  const compiled = compileSearchPattern(params.pattern, literal, caseSensitive)
+  if ('error' in compiled) return { ok: false, error: compiled.error } as const
+  if ((params.offset !== undefined && (!Number.isSafeInteger(params.offset) || params.offset < 0)) ||
+      (params.limit !== undefined && (!Number.isSafeInteger(params.limit) || params.limit < 1))) {
+    return { ok: false, error: 'invalid-search-page' } as const
+  }
+  const offset = params.offset ?? 0
+  const limit = Math.min(48, params.limit ?? 48)
+
+  // Pin the root before the scan: a later change of workspace or junction cannot redirect a retained page.
+  let workspace: string
+  try { workspace = await realpath(rootDir) }
+  catch (error) { return { ok: false, error: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'not-found' : 'read-failed' } as const }
+  const scanCoverage = new ScanCoverage()
+  const scan = await selectCodeFiles(workspace, params, 8000, options.signal, {
+    literalPath: true, includeHidden: params.includeHidden === true,
+    onSkip: (path, reason) => scanCoverage.skip(path, reason),
+  })
+  options.signal?.throwIfAborted()
+  if (scan.error) return { ok: false, error: scan.error } as const
+  const { items, filesMatched, totalMatches, hit } = await scanFileOverview(
+    workspace, scan.paths, compiled.regex, scanCoverage, { offset, limit }, options, true,
+  )
+  const budget = Math.min(8192, options.maxInlineBytes ?? 4096)
+  const coverage = scanCoverage.summary(Math.min(512, budget))
+  if (coverage.complete && hit) {
+    const direct = { ok: true, hit } as const
+    if (Buffer.byteLength(JSON.stringify(direct)) <= budget) return direct
+  }
+  const tuples = items.map(({ path, matchingLines, firstLine }): [string, number, number] => [path, matchingLines, firstLine])
+  const files = rowsWithinBudget(tuples, budget)
+  const next = offset + files.length
+  const page = { ok: true, files, filesMatched, totalMatches, nextOffset: next < filesMatched ? next : null, ...coverage } as const
+  if (!items.length) return page
+  if (!files.length) return { ok: false, error: 'row-exceeds-max-bytes' } as const
+  if (!options.cache || !options.sessionId) return { ok: false, error: 'search-reference-unavailable' } as const
+  const ref = options.cache.tryPutFind({
+    sessionId: options.sessionId, principalId: options.principalId, ttlMs: options.ttlMs ?? 3600000,
+    rootDir: workspace, pattern: params.pattern, literal, caseSensitive, items: items.slice(0, files.length),
+  })
+  if (!ref) return { ok: false, error: 'result-exceeds-cache-capacity' } as const
+  return { ...page, refId: ref.refId }
 }
 
 export async function searchWorkspace(rootDir: string, params: SearchWorkspaceParams, options: SearchOptions = {}) {
@@ -489,15 +606,9 @@ export async function searchWorkspace(rootDir: string, params: SearchWorkspacePa
     }
   }
 
-  const query = params.pattern ?? ''
-  if (!query) return { ok: false, error: 'pattern-required', items: [] }
-  let regex: RegExp
-  try {
-    const escaped = params.literal ? query.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&') : query
-    regex = new RegExp(escaped, params.caseSensitive ? 'u' : 'iu')
-  } catch {
-    return { ok: false, error: 'invalid-regex', items: [] }
-  }
+  const compiled = compileSearchPattern(params.pattern ?? '', params.literal, params.caseSensitive)
+  if ('error' in compiled) return { ok: false, error: compiled.error, items: [] }
+  const { regex } = compiled
   if (params.view === 'files') return searchFileOverview(rootDir, eligible, regex, coverage, { offset, limit }, options)
 
   const matches: Array<{ path: string; line: number; text: string; column?: number; endColumn?: number; textStartColumn?: number; truncated?: boolean }> = []
@@ -505,13 +616,13 @@ export async function searchWorkspace(rootDir: string, params: SearchWorkspacePa
   const requestedContext = params.contextLines ?? 0
   const radius = Number.isFinite(requestedContext) ? Math.max(0, Math.min(MAX_CONTEXT_LINES_AROUND_MATCH, Math.floor(requestedContext))) : 0
   const matchedFiles = new Set<string>()
-  const windowSize = 2000
-  const windowStart = Math.floor(offset / windowSize) * windowSize
+  const windowSize = options.matchPageOnly ? limit : 2000
+  const windowStart = options.matchPageOnly ? offset : Math.floor(offset / windowSize) * windowSize
   let totalMatches = 0
   let moreMatches = false
   for (const relPath of eligible) {
     options.signal?.throwIfAborted()
-    const buf = await readScanFile(join(rootDir, relPath), relPath, coverage)
+    const buf = await readScanFile(join(rootDir, relPath), relPath, coverage, options.signal, options.matchPageOnly)
     options.signal?.throwIfAborted()
     if (!buf) {
       if (pin !== undefined) return { ok: false, path: relPath, error: coverage.skippedPaths[0]?.reason ?? 'binary-file', items: [] }

@@ -10,6 +10,7 @@ import {
   type UserScopeServiceLike,
 } from '../core/host-types.ts'
 import type { FastOpsSettings } from '../core/settings.ts'
+import { ALL_FAST_OPS_TOOLS, SPECIALIZED_TOOLS } from '../core/tool-names.ts'
 import { isNativeAstAvailable, outlineWorkspace } from './ast-outline.ts'
 import { rewriteAst, searchAst } from './ast-tools.ts'
 import { resolveCodeWorkspace, withEditWorkspace } from './edit-workspace.ts'
@@ -17,6 +18,7 @@ import { denoiseCommandOutput } from './command-output.ts'
 import {
   diffPreview,
   editFilesBatch,
+  findWorkspace,
   readFilesBatch,
   readTableFile,
   replaceAcrossFiles,
@@ -24,16 +26,20 @@ import {
   statFile,
 } from './file-ops.ts'
 import { mapRepository } from './repo-map.ts'
+import { followSearch } from './search-follow.ts'
 import { ResultCache, type StorageReference } from './result-cache.ts'
 
-export const RESIDENT_TOOLS = ['fast_read_files', 'fast_search', 'fast_edit_batch', 'fast_discover'] as const
-export const SPECIALIZED_TOOLS = [
-  'fast_stat', 'fast_diff', 'fast_replace', 'fast_read_table', 'fast_result',
-  'fast_outline', 'fast_ast_search', 'fast_ast_rewrite', 'fast_repo_map',
-] as const
-export const ALL_FAST_OPS_TOOLS = [...RESIDENT_TOOLS, ...SPECIALIZED_TOOLS] as const
+export { ALL_FAST_OPS_TOOLS, RESIDENT_TOOLS, SPECIALIZED_TOOLS } from '../core/tool-names.ts'
 
 const SPECIALIZED_CATALOG: Record<(typeof SPECIALIZED_TOOLS)[number], { description: string; keywords: string }> = {
+  fast_find: {
+    description: 'Find text. One matching line returns an excerpt. Otherwise files are [path, matchingLines, firstLine]; follow by refId and zero-based page index.',
+    keywords: 'search grep locate preview 查找 检索 定位 概览',
+  },
+  fast_follow: {
+    description: 'Read a selected file at its observed revision. Default: first hit and optional surrounding lines. Use matches to search within it.',
+    keywords: 'search detail narrow excerpt context 跟进 下钻 缩小 上下文',
+  },
   fast_stat: {
     description: 'Inspect file/directory metadata, size, line count, binary status, and SHA-256 revision.',
     keywords: 'metadata checksum 文件属性 元数据 大小 哈希 行数',
@@ -149,10 +155,14 @@ export class FastOpsController implements FastOpsResultsService {
 
   private recordSpill(agent?: AgentLike): void {
     this.counters.cacheSpills++
+    this.revealTool('fast_result', agent)
+  }
+
+  private revealTool(name: (typeof SPECIALIZED_TOOLS)[number], agent?: AgentLike): void {
     if (!agent) return
     const activated = this.activatedSetFor(agent)
-    if (!activated.has('fast_result')) {
-      activated.add('fast_result')
+    if (!activated.has(name)) {
+      activated.add(name)
       this.counters.toolsActivated++
       try { this.reapply(agent) } catch { /* The explicit discover tool remains available. */ }
     }
@@ -295,10 +305,8 @@ export class FastOpsController implements FastOpsResultsService {
           const settings = this.getSettings()
           if (!settings.enabled || !settings.batchingGuidance) return ''
           return [
-            '## nbfast Token-Efficiency Tips',
-            '- Prefer `fast_read_files` to inspect multiple files/ranges in a single turn and obtain SHA-256 `revision` tokens.',
-            '- For broad grep, use fast_search view:"files" to get counts, firstLine and revision. Narrow to one path with view:"matches" for centered hits and contextLines:2 for surrounding lines. Pass expectedRevision to check follow-up grep or fast_read_files against the selected version. Page spilled refs with fast_result.',
-            '- Use `fast_outline` for declaration signatures and `fast_ast_search` for source patterns. Run `fast_ast_rewrite` in preview mode before supplying its file revisions to apply a rewrite.',
+            'nbfast: known lines: fast_read_files. Broad grep: fast_search view:"find", then fast_follow by page index. Narrow grep: view:"matches".',
+            'Discover fast_outline for declarations or fast_ast_search for syntax. Preview fast_ast_rewrite before applying with revisions.',
           ].join('\n')
         },
       })
@@ -328,14 +336,15 @@ export class FastOpsController implements FastOpsResultsService {
         description: string
         parameters: unknown
         execute: ToolRegistrationSpec['execute']
-      }) => {
+      }, compact: boolean | ((args: unknown) => boolean) = false) => {
         const stop = tools.register!({
           ...spec,
           output: {
             schema: { type: 'object', additionalProperties: true },
-            render: (_args: unknown, value: unknown) => [{
+            render: (args: unknown, value: unknown) => [{
               type: 'text',
-              text: typeof value === 'string' ? value : JSON.stringify(value, null, 2),
+              text: typeof value === 'string' ? value : JSON.stringify(value, null,
+                (typeof compact === 'function' ? compact(args) : compact) ? undefined : 2),
             }],
           },
         })
@@ -348,6 +357,47 @@ export class FastOpsController implements FastOpsResultsService {
       }
       const pattern = { type: 'string', minLength: 1, maxLength: 1000, description: 'ast-grep pattern such as ctx.on($EVENT, $HANDLER).' }
       const noWorkspace = { ok: false, error: 'workspace-unavailable' }
+
+      const inSearchSession = (
+        execute: (root: string, args: Record<string, unknown>, options: Parameters<typeof followSearch>[2], agent?: AgentLike) => Promise<unknown>,
+      ): ToolRegistrationSpec['execute'] => async (args, exec) => {
+        this.counters.batchCalls++
+        const scope = this.cacheScope(exec?.agent, true)
+        if (!scope) return { ok: false, error: 'session-unavailable' }
+        const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal)
+        if (!root) return noWorkspace
+        const settings = this.getSettings()
+        return execute(root, args ?? {}, { ...scope, cache: this.cache, maxInlineBytes: settings.maxInlineBytes,
+          ttlMs: settings.resultCacheTtlMs, signal: exec?.signal }, exec?.agent)
+      }
+
+      const searchPattern = { type: 'string', minLength: 1, maxLength: 1000 }
+      const offset = { type: 'integer', minimum: 0 }
+      const find = inSearchSession(async (root, args, options, agent) => {
+        const result = await findWorkspace(root, args as Parameters<typeof findWorkspace>[1], options)
+        if ('refId' in result && result.refId) this.revealTool('fast_follow', agent)
+        return result
+      })
+      const searchTool = (name: 'fast_find' | 'fast_follow', required: string[], properties: Record<string, unknown>,
+        execute: ToolRegistrationSpec['execute'],
+      ) => reg({ name, description: SPECIALIZED_CATALOG[name].description,
+        parameters: { type: 'object', additionalProperties: false, required, properties }, execute }, true)
+      searchTool('fast_find', ['pattern'], {
+        pattern: searchPattern, path: { type: 'string' }, include: codeSelection.include,
+        literal: { type: 'boolean', default: true }, caseSensitive: { type: 'boolean' },
+        includeHidden: { type: 'boolean' }, offset, limit: { type: 'integer', minimum: 1, maximum: 48 },
+      }, find)
+      searchTool('fast_follow', ['refId', 'index'], {
+        refId: { type: 'string' }, index: offset, view: { type: 'string', enum: ['lines', 'matches'] },
+        line: { type: 'integer', minimum: 1 }, before: { type: 'integer', minimum: 0, maximum: 20 },
+        after: { type: 'integer', minimum: 0, maximum: 20 },
+        pattern: { ...searchPattern, description: 'Optional literal in matches view.' }, offset,
+        limit: { type: 'integer', minimum: 1, maximum: 20 },
+      }, inSearchSession(async (root, args, options, agent) => {
+        const result = await followSearch(root, args as Parameters<typeof followSearch>[1], options)
+        if ('refId' in result && result.refId) this.recordSpill(agent)
+        return result
+      }))
 
       reg({
         name: 'fast_read_files',
@@ -404,7 +454,7 @@ export class FastOpsController implements FastOpsResultsService {
           required: ['mode'],
           properties: {
             mode: { type: 'string', enum: ['glob', 'grep'] },
-            view: { type: 'string', enum: ['files', 'matches'], description: 'Grep: files pages matching files without content. Matches centers a 240-unit excerpt around the first hit and gives 1-based UTF-16 column, exclusive endColumn and textStartColumn. Omit for legacy line previews.' },
+            view: { type: 'string', enum: ['files', 'matches', 'find'], description: 'Grep: find returns a single hit or [path,count,firstLine] tuples for fast_follow (literal by default). Files lists revisions. Matches centers a 240-unit excerpt with 1-based UTF-16 columns and exclusive endColumn. Omit for line previews.' },
             expectedRevision: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'For matches view on an explicit file: require its previous SHA-256.' },
             path: { type: 'string', description: 'Relative workspace file or directory; default ".".' },
             include: { type: 'array', items: { type: 'string' } },
@@ -419,6 +469,11 @@ export class FastOpsController implements FastOpsResultsService {
           },
         },
         execute: async (args, exec) => {
+          if (args?.view === 'find') {
+            if (args.mode !== 'grep') return { ok: false, error: 'view-requires-grep' }
+            if (args.expectedRevision !== undefined || args.contextLines !== undefined) return { ok: false, error: 'use-matches-for-revision-or-context' }
+            return find(args, exec)
+          }
           this.counters.batchCalls++
           const settings = this.getSettings()
           const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal)
@@ -442,7 +497,7 @@ export class FastOpsController implements FastOpsResultsService {
           }
           return res
         },
-      })
+      }, args => !!args && typeof args === 'object' && 'view' in args && args.view === 'find')
 
       reg({
         name: 'fast_edit_batch',

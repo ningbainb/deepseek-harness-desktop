@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { relative } from 'node:path';
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_TEXT_ROW_BYTES = 480;
 const FILTER_STRIDE = 64;
@@ -119,6 +120,15 @@ export class ResultCache {
             blocks.push(pending.join(','));
         return this.store(params, { snapshot: '[' + blocks.join(',') + ']', totalItems, totalBytes });
     }
+    tryPutFind(params) {
+        const { sessionId, principalId, ttlMs = 3600000, items, rootDir, pattern, literal, caseSensitive } = params;
+        const ref = this.tryPutRows({ sessionId, principalId, ttlMs, items, producerTool: 'fast_find' });
+        const entry = ref && this.entries.get(ref.refId);
+        if (!entry)
+            return undefined;
+        entry.find = { rootDir, pattern, literal, caseSensitive };
+        return ref;
+    }
     /** Publish related references together so one cannot evict the other before either is returned. */
     tryPutPair(first, second) {
         const firstPayload = encodeRows(first.items);
@@ -210,6 +220,21 @@ export class ResultCache {
         this.entries.delete(params.refId);
         this.entries.set(params.refId, entry);
         return entry;
+    }
+    readFindFile(params) {
+        const entry = this.lookup(params);
+        if (!entry)
+            return { ok: false, error: 'reference-not-found' };
+        if (!entry.find || entry.ref.producerTool !== 'fast_find')
+            return { ok: false, error: 'find-reference-required' };
+        if (relative(entry.find.rootDir, params.rootDir) !== '')
+            return { ok: false, error: 'workspace-mismatch' };
+        if (!Number.isSafeInteger(params.index) || params.index < 0 || params.index >= entry.ref.totalItems) {
+            return { ok: false, error: 'invalid-row-index' };
+        }
+        // Only tryPutFind attaches this metadata; page callers never get the underlying row object.
+        const file = snapshotRows(entry)[params.index];
+        return { ok: true, file: { ...file }, query: { ...entry.find } };
     }
     readField(params) {
         const entry = this.lookup(params);

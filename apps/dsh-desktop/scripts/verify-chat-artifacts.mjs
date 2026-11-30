@@ -51,6 +51,7 @@ const followUpFinish = 'The existing diagram now includes the empty-result path.
 const fastOpsPrompt = 'Run the syntax and terminal output verification in this project.'
 const fastOpsFinish = 'Syntax and lossless terminal verification complete.'
 const searchMarker = 'nbfastFollowupProbe'
+const pageMarker = 'nbfastCandidate'
 const searchLine = 'x'.repeat(340) + searchMarker + '(17)'
 const searchPath = 'search-followup.txt'
 const fastOpsSource = 'export function installRoute() {\n  // ctx.on("ignored", handle)\n  ctx.on(\n    "ready",\n    handle\n  );\n}\n'
@@ -98,6 +99,7 @@ const server = createServer(async (req, res) => {
       if (!responseFor('call_fast_catalog')) {
         writeCall('fast_discover', 'call_fast_catalog', JSON.stringify({ action: 'list', query: '表格' }))
         writeCall('fast_search', 'call_search_files', JSON.stringify({ mode: 'grep', view: 'files', pattern: searchMarker }), 1)
+        writeCall('fast_search', 'call_resident_find', JSON.stringify({ mode:'grep', view:'find', pattern:pageMarker }), 2)
         write({}, 'tool_calls')
       } else if (!responseFor('call_fast_discover')) {
         const listing = JSON.parse(textOf(responseFor('call_fast_catalog')))
@@ -106,6 +108,11 @@ const server = createServer(async (req, res) => {
         assert.equal(toolNames.has('fast_read_table'), false)
         assert.ok(toolNames.has('fast_discover'))
         assert.equal(toolNames.has('fast_outline'), false, 'specialized syntax tools remain lazy')
+        assert.equal(toolNames.has('fast_find'), false)
+        assert.equal(toolNames.has('fast_follow'), true)
+        const residentPage = textOf(responseFor('call_resident_find'))
+        assert.equal(residentPage, JSON.stringify(JSON.parse(residentPage)))
+        assert.equal(JSON.parse(residentPage).filesMatched, 2)
         const overview = JSON.parse(textOf(responseFor('call_search_files')))
         assert.equal(overview.view, 'files')
         assert.equal(overview.filesMatched, 1)
@@ -136,6 +143,8 @@ const server = createServer(async (req, res) => {
         writeCall('fast_ast_search', 'call_fast_search', JSON.stringify({
           path: 'sample.ts', pattern: 'ctx.on($EVENT, $HANDLER)', contextLines: 1,
         }), 1)
+        writeCall('fast_find', 'call_find_page', JSON.stringify({pattern: pageMarker}), 2)
+        writeCall('fast_find', 'call_find_one', JSON.stringify({pattern: searchMarker}), 3)
         write({}, 'tool_calls')
       } else if (!responseFor('call_fast_shell')) {
         const outline = JSON.parse(textOf(responseFor('call_fast_outline')))
@@ -148,14 +157,32 @@ const server = createServer(async (req, res) => {
         assert.equal(matches.items[0].line, 3)
         assert.match(matches.items[0].revision, /^[a-f0-9]{64}$/u)
         assert.equal(matches.context[0].startLine, 2)
+        const page = JSON.parse(textOf(responseFor('call_find_page')))
+        const direct = JSON.parse(textOf(responseFor('call_find_one')))
+        assert.equal(direct.hit.path, searchPath)
+        assert.equal(direct.hit.column, 341)
+        assert.equal(direct.refId, undefined)
+        assert.equal(page.filesMatched, 2)
+        const index = page.files.findIndex(([path]) => path === searchPath)
+        assert.deepEqual(page.files[index], [searchPath, 1, 1])
         const shell = toolNames.has('pwsh') ? 'pwsh' : 'bash'
         assert.ok(toolNames.has(shell))
         writeCall(shell, 'call_fast_shell', JSON.stringify({
           description: 'Read deterministic terminal-output fixture',
           command: 'node terminal-output.cjs',
         }))
+        writeCall('fast_follow', 'call_follow_lines', JSON.stringify({refId:page.refId, index, after:1}), 1)
+        writeCall('fast_follow', 'call_follow_match', JSON.stringify({
+          refId:page.refId, index, view:'matches', pattern:searchMarker,
+        }), 2)
         write({}, 'tool_calls')
       } else if (!responseFor('call_fast_result')) {
+        const lines = JSON.parse(textOf(responseFor('call_follow_lines')))
+        assert.equal(lines.content, pageMarker + '\r\n' + searchLine)
+        const narrowed = JSON.parse(textOf(responseFor('call_follow_match')))
+        assert.equal(narrowed.revision, lines.revision)
+        assert.equal(narrowed.items[0].line, 2)
+        assert.equal(narrowed.items[0].column, 341)
         const compact = textOf(responseFor('call_fast_shell'))
         assert.match(compact, /\[repeated 96 times\]/u)
         assert.ok(compact.length < rawTerminalOutput.length * 0.45)
@@ -392,7 +419,8 @@ async function verifyExpandedStaticArtifact(artifact, timeout) {
 try {
   await Promise.all([mkdir(home), mkdir(userData), mkdir(fastOpsWorkspace), mkdir(documentsDir, { recursive: true }), mkdir(artifactWorkspace)])
   await writeFile(join(fastOpsWorkspace, 'sample.ts'), fastOpsSource)
-  await writeFile(join(fastOpsWorkspace, searchPath), 'title\r\n' + searchLine + '\r\n')
+  await writeFile(join(fastOpsWorkspace, searchPath), pageMarker + '\r\n' + searchLine + '\r\n')
+  await writeFile(join(fastOpsWorkspace, 'second-candidate.txt'), pageMarker)
   await writeFile(join(fastOpsWorkspace, wideField.path), wideField.text)
   await writeFile(join(fastOpsWorkspace, 'terminal-output.cjs'), 'process.stdout.write(' + JSON.stringify(rawTerminalOutput) + ')\n')
   await new Promise((resolve, reject) => {
@@ -617,6 +645,7 @@ try {
   assert.deepEqual(fixtureErrors, [])
   console.log('PASS Artifact streaming, inline sizing, natural follow-up patch, sandboxed actions, versions, themes, fullscreen, fences and legacy replay')
   console.log('PASS grep file overview, match-centered excerpt and revision-checked follow-up through the composer')
+  console.log('PASS nbfast compact find and automatic follow recover original CRLF text and a narrower match')
   console.log('PASS browsing the bilingual nbfast catalog leaves schemas unchanged')
   console.log('PASS nbfast lazy discovery, native AST, scoped terminal reference paging and metrics')
   console.log('PASS nbfast legacy projection and complete multi-page recovery of a structured field over 64 KiB')

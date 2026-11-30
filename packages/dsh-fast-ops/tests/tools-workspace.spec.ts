@@ -75,6 +75,45 @@ it('keeps distant changes separate and shows a CRLF-only edit', () => {
   expect(buildCompactDiff('a\r\n','a\r\n','test.txt')).toContain('(no changes)')
 })
 
+it('reveals follow only to the agent that receives a selectable page', async () => {
+  const root = fixture()
+  writeFileSync(join(root, 'one.txt'), 'needle\nunique evidence')
+  writeFileSync(join(root, 'two.txt'), 'needle\nother evidence')
+  const { registered, controller } = mount(root)
+  function reader(id: string) {
+    const hidden = new Set<string>()
+    const agent = { session: {id}, ctx: {tools: {restrict: ({deny}: {deny: string[]}) => {
+      deny.forEach(name => hidden.add(name))
+      return () => hidden.clear()
+    }}} }
+    controller.applyToAgent(agent)
+    return {agent, hidden}
+  }
+  const owner = reader('owner')
+  const other = reader('other')
+  expect(owner.hidden.has('fast_find')).toBe(true)
+  registered.get('fast_discover')!({ query: 'select:fast_find' }, owner)
+  expect(owner.hidden.has('fast_find')).toBe(false)
+  const find = registered.get('fast_find')!
+  const follow = registered.get('fast_follow')!
+  expect(await find({pattern:'unique evidence'}, owner)).toMatchObject({hit:{path:'one.txt', line:2}})
+  expect(owner.hidden.has('fast_follow')).toBe(true)
+  const page = await find({pattern:'needle'}, owner)
+  expect(page.files).toContainEqual(['two.txt', 1, 1])
+  expect(owner.hidden.has('fast_follow')).toBe(false)
+  expect(other.hidden.has('fast_follow')).toBe(true)
+  const resident = registered.get('fast_search')!
+  const parameters = {mode:'grep', view:'find', pattern:'needle'}
+  expect(await resident(parameters, other)).toMatchObject({files:page.files})
+  expect(other.hidden.has('fast_find')).toBe(true)
+  expect(other.hidden.has('fast_follow')).toBe(false)
+  expect(await resident({...parameters, expectedRevision:'0'.repeat(64)}, other)).toMatchObject({ok:false})
+  const args = {refId:page.refId, index:page.files.findIndex(([path]: string[]) => path === 'two.txt'), line:2}
+  expect(await follow(args, other)).toMatchObject({ok:false})
+  expect(await follow(args, owner)).toMatchObject({ok:true, content:'other evidence'})
+  expect(controller.counters.spillTokensSaved).toBe(0)
+})
+
 it('returns the exact byte revision and legacy line count over stream boundaries', async () => {
   const root = fixture()
   const path = join(root, 'data.txt')

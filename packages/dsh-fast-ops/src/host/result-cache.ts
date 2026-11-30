@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { relative } from 'node:path'
 
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024
 const MAX_TEXT_ROW_BYTES = 480
@@ -26,6 +27,15 @@ interface CacheInput extends CacheOwner {
   items: readonly Record<string, unknown>[]
 }
 
+export type FindFileRow = { path: string; revision: string; matchingLines: number; firstLine: number }
+
+interface FindQuery {
+  rootDir: string
+  pattern: string
+  literal: boolean
+  caseSensitive: boolean
+}
+
 interface Payload {
   snapshot: string | CacheInput['items']
   totalBytes: number
@@ -44,6 +54,8 @@ interface CacheEntry {
   // Structured producers hand off serialized snapshots. Decode only on the first read.
   snapshot: Payload['snapshot']
   lastFilter?: FilterIndex
+  // The canonical workspace and query belong to the search, not to a pageable row.
+  find?: FindQuery
   // Only multi-page JSON values are memoized. References own and release their encodings.
   jsonFields?: WeakMap<object, string>
 }
@@ -195,6 +207,15 @@ export class ResultCache {
     return this.store(params, { snapshot: '[' + blocks.join(',') + ']', totalItems, totalBytes })
   }
 
+  tryPutFind(params: FindQuery & { sessionId: string; principalId?: string; ttlMs?: number; items: Iterable<FindFileRow> }) {
+    const { sessionId, principalId, ttlMs = 3600000, items, rootDir, pattern, literal, caseSensitive } = params
+    const ref = this.tryPutRows({ sessionId, principalId, ttlMs, items, producerTool: 'fast_find' })
+    const entry = ref && this.entries.get(ref.refId)
+    if (!entry) return undefined
+    entry.find = { rootDir, pattern, literal, caseSensitive }
+    return ref
+  }
+
   /** Publish related references together so one cannot evict the other before either is returned. */
   tryPutPair(first: CacheInput, second: CacheInput): [StorageReference, StorageReference] | undefined {
     const firstPayload = encodeRows(first.items)
@@ -284,6 +305,19 @@ export class ResultCache {
     this.entries.delete(params.refId)
     this.entries.set(params.refId, entry)
     return entry
+  }
+
+  readFindFile(params: ReferenceScope & { rootDir: string; index: number }) {
+    const entry = this.lookup(params)
+    if (!entry) return { ok: false, error: 'reference-not-found' } as const
+    if (!entry.find || entry.ref.producerTool !== 'fast_find') return { ok: false, error: 'find-reference-required' } as const
+    if (relative(entry.find.rootDir, params.rootDir) !== '') return { ok: false, error: 'workspace-mismatch' } as const
+    if (!Number.isSafeInteger(params.index) || params.index < 0 || params.index >= entry.ref.totalItems) {
+      return { ok: false, error: 'invalid-row-index' } as const
+    }
+    // Only tryPutFind attaches this metadata; page callers never get the underlying row object.
+    const file = snapshotRows(entry)[params.index] as FindFileRow
+    return { ok: true, file: { ...file }, query: { ...entry.find } } as const
   }
 
   readField(params: ReferenceScope & { rowIndex?: unknown; field?: unknown; start?: unknown; maxBytes?: unknown }): FieldResult {

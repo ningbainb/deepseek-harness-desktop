@@ -2,9 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { type AgentLike } from '../core/host-types.ts';
 import type { FastOpsSettings } from '../core/settings.ts';
 import { ResultCache, type StorageReference } from './result-cache.ts';
-export declare const RESIDENT_TOOLS: readonly ["fast_read_files", "fast_search", "fast_edit_batch", "fast_discover"];
-export declare const SPECIALIZED_TOOLS: readonly ["fast_stat", "fast_diff", "fast_replace", "fast_read_table", "fast_result", "fast_outline", "fast_ast_search", "fast_ast_rewrite", "fast_repo_map"];
-export declare const ALL_FAST_OPS_TOOLS: readonly ["fast_read_files", "fast_search", "fast_edit_batch", "fast_discover", "fast_stat", "fast_diff", "fast_replace", "fast_read_table", "fast_result", "fast_outline", "fast_ast_search", "fast_ast_rewrite", "fast_repo_map"];
+export { ALL_FAST_OPS_TOOLS, RESIDENT_TOOLS, SPECIALIZED_TOOLS } from '../core/tool-names.ts';
 export interface FastOpsCounters {
     batchCalls: number;
     filesReadInBatches: number;
@@ -40,6 +38,7 @@ export declare class FastOpsController implements FastOpsResultsService {
     isAstAvailable(): Promise<boolean>;
     putText(input: Parameters<FastOpsResultsService['putText']>[0]): StorageReference | undefined;
     private recordSpill;
+    private revealTool;
     private projectCommandResult;
     private recordSpillSavings;
     private activatedSetFor;

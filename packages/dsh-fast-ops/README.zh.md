@@ -16,7 +16,9 @@ nbfast（`@ningbainb/dsh-fast-ops`）为 DeepSeek Harness 社区桌面版提供�
 
 | **工具** | **用法与返回值** |
 | --- | --- |
-| `fast_discover` | 用 `{"action":"list","query":"表格"}` 查询候选工具。省略 `query` 可浏览全部九个按需工具。关键字、`select:<名称>`、`all` 或 `*` 会为当前 Agent 启用匹配项，支持中英文检索。 |
+| `fast_discover` | 用 `{"action":"list","query":"表格"}` 查询候选工具。省略 `query` 可浏览全部按需工具。关键字、`select:<名称>`、`all` 或 `*` 会为当前 Agent 启用匹配项，支持中英文检索。 |
+| `fast_find` | 按字面量搜索。只有一个命中行且检索完整时直接返回定位片段。多处命中返回紧凑文件列表和页引用，`nextOffset` 继续下一页。 |
+| `fast_follow` | 传页引用和从零起算的本页序号，读取选定文件的命中行、前后文，或在同一版本内继续查找。 |
 | `fast_read_files` | 每批最多读 32 个范围。每项分别给出版本、错误或从 1 开始的续读行 `nextOffset`。准备多行精确编辑时，在该范围传 `preserveLineEndings: true` 保留行间的原始换行。默认将 CRLF 显示为 LF。 |
 | `fast_search` | 按相对文件或目录做 glob 或 grep。grep 每个结果窗口最多容纳 2,000 个命中。`nextOffset` 用于继续全局检索。溢出窗口从全局 `refOffset` 开始，对应引用的第 0 行。核对 `complete` 和 `truncationReasons` 再判断命中总数。 |
 | `fast_edit_batch` | 传入刚读到的 `expectedRevision`，对一个 UTF-8 文件应用 1 至 100 段唯一且互不重叠的编辑。`dryRun: true` 可预览。编码无效或版本冲突时停止写入。 |
@@ -28,7 +30,11 @@ nbfast（`@ningbainb/dsh-fast-ops`）为 DeepSeek Harness 社区桌面版提供�
 
 ## 从仓库概览追到一行代码
 
-想知道哪些文件用到了 `registerRoute`，先向 `fast_search` 传以下参数。每个命中文件给出路径、命中行数、第一条命中的行号和本次读取的 SHA-256 版本。
+探索宽泛的符号时，直接调用常驻的 `fast_search({"mode":"grep","view":"find","pattern":"registerRoute"})` 即可取得候选文件页。也可以通过 `fast_discover({"query":"select:fast_find"})` 启用查找，然后调用 `fast_find({"pattern":"registerRoute"})`。每个元组依次表示路径、命中行数、第一处命中的行号。在响应预算内，一页默认最多展示 48 个文件。选中本页第二项时，把 `refId` 和 `index:1` 传给自动启用的 `fast_follow`。可以加 `after:2` 查看原始上下文，或加 `view:"matches",pattern:"invoice"` 在此文件里定位更具体的字面量。同一页的序号可复用，切到另一页后使用新引用。引用绑定会话、主体、工作区和文件版本。引用过期或版本冲突时重新搜索。超长原文用返回的 `refId`、`rowIndex`、`field` 交给 `fast_result` 分段读取。
+
+文件筛选遵循各级 `.gitignore`，跳过凭据路径和符号链接。扫描目录时默认略过隐藏项，显式路径可以选取普通隐藏文件。每个引用对应一页搜索结果。遇到扫描上限或无法读取的文件时，检查 `complete` 和 `truncationReasons`，此时计数只涵盖已扫描范围。宽查询的省量来自缩短首屏和跟进请求；已知文件和行号时直接用 `fast_read_files`，一次窄查询直接用常驻的 `fast_search`。
+
+想显式取得每个文件的版本，可向 `fast_search` 传以下参数。每个命中文件给出路径、命中行数、第一条命中的行号和本次读取的 SHA-256 版本。
 
 ```json
 {"mode":"grep","view":"files","pattern":"registerRoute","literal":true,"limit":30}

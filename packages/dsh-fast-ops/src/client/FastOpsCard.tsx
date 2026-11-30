@@ -12,17 +12,13 @@ import {
   type FastOpsStateResponse,
 } from './api.ts'
 import type { FastOpsLocaleKey } from './locales.ts'
+import { RESIDENT_TOOLS, SPECIALIZED_TOOLS } from '../core/tool-names.ts'
 import css from './FastOps.module.css'
 
 export interface FastOpsCardProps {
   t: (key: FastOpsLocaleKey) => string
 }
 
-const RESIDENT_TOOL_NAMES = ['fast_read_files', 'fast_search', 'fast_edit_batch', 'fast_discover'] as const
-const SPECIALIZED_TOOL_NAMES = [
-  'fast_stat', 'fast_diff', 'fast_replace', 'fast_read_table', 'fast_result',
-  'fast_outline', 'fast_ast_search', 'fast_ast_rewrite', 'fast_repo_map',
-] as const
 const DENOISE_RULES = { enabled: 'denoiseEnabled', git: 'denoiseGit', test: 'denoiseTest', build: 'denoiseBuild' } as const
 
 function formatBytes(bytes: number): string {
@@ -212,14 +208,14 @@ export function FastOpsCard({ t }: FastOpsCardProps) {
 
       <div className={css.legendPanel}>
         <div className={css.legendRow}>
-          <span className={css.legendGroupLabel}>{t('residentLabel')}</span>
-          {RESIDENT_TOOL_NAMES.map(name => (
+          <span className={css.legendGroupLabel}>{t('residentLabel')} ({RESIDENT_TOOLS.length})</span>
+          {RESIDENT_TOOLS.map(name => (
             <code key={name} className={`${css.toolTag} ${css.toolTagPrimary}`}>{name}</code>
           ))}
         </div>
         <div className={css.legendRow}>
-          <span className={css.legendGroupLabel}>{t('specializedLabel')}</span>
-          {SPECIALIZED_TOOL_NAMES.map(name => (
+          <span className={css.legendGroupLabel}>{t('specializedLabel')} ({SPECIALIZED_TOOLS.length})</span>
+          {SPECIALIZED_TOOLS.map(name => (
             <code key={name} className={css.toolTag}>{name}</code>
           ))}
         </div>

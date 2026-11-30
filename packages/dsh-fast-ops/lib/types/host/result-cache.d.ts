@@ -17,6 +17,18 @@ interface CacheOwner {
 interface CacheInput extends CacheOwner {
     items: readonly Record<string, unknown>[];
 }
+export type FindFileRow = {
+    path: string;
+    revision: string;
+    matchingLines: number;
+    firstLine: number;
+};
+interface FindQuery {
+    rootDir: string;
+    pattern: string;
+    literal: boolean;
+    caseSensitive: boolean;
+}
 interface ReferenceScope {
     sessionId: string;
     principalId?: string;
@@ -71,6 +83,12 @@ export declare class ResultCache {
     tryPutRows(params: CacheOwner & {
         items: Iterable<Record<string, unknown>>;
     }): StorageReference | undefined;
+    tryPutFind(params: FindQuery & {
+        sessionId: string;
+        principalId?: string;
+        ttlMs?: number;
+        items: Iterable<FindFileRow>;
+    }): StorageReference | undefined;
     /** Publish related references together so one cannot evict the other before either is returned. */
     tryPutPair(first: CacheInput, second: CacheInput): [StorageReference, StorageReference] | undefined;
     private createEntry;
@@ -81,6 +99,45 @@ export declare class ResultCache {
         text: string;
     }): StorageReference | undefined;
     private lookup;
+    readFindFile(params: ReferenceScope & {
+        rootDir: string;
+        index: number;
+    }): {
+        readonly ok: false;
+        readonly error: "reference-not-found";
+        readonly file?: undefined;
+        readonly query?: undefined;
+    } | {
+        readonly ok: false;
+        readonly error: "find-reference-required";
+        readonly file?: undefined;
+        readonly query?: undefined;
+    } | {
+        readonly ok: false;
+        readonly error: "workspace-mismatch";
+        readonly file?: undefined;
+        readonly query?: undefined;
+    } | {
+        readonly ok: false;
+        readonly error: "invalid-row-index";
+        readonly file?: undefined;
+        readonly query?: undefined;
+    } | {
+        readonly ok: true;
+        readonly file: {
+            readonly path: string;
+            readonly revision: string;
+            readonly matchingLines: number;
+            readonly firstLine: number;
+        };
+        readonly query: {
+            readonly rootDir: string;
+            readonly pattern: string;
+            readonly literal: boolean;
+            readonly caseSensitive: boolean;
+        };
+        error?: undefined;
+    };
     readField(params: ReferenceScope & {
         rowIndex?: unknown;
         field?: unknown;

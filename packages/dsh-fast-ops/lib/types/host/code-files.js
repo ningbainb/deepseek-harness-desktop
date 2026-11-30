@@ -19,7 +19,7 @@ export function protectedPath(path) {
             || /^(?:credentials|secrets|service[-_]account)(?:[._-]|$)/u.test(name);
     });
 }
-async function ignoreScope(root, path) {
+async function ignoreScope(root, path, onSkip) {
     const name = path === '.' ? '.gitignore' : `${path}/.gitignore`;
     const prefix = path === '.' ? '' : `${path}/`;
     const matcher = ignore({ ignorecase: process.platform === 'win32' });
@@ -35,6 +35,7 @@ async function ignoreScope(root, path) {
         if (error.code === 'ENOENT')
             return undefined;
     }
+    onSkip?.(name, 'unreadable-ignore');
     return { prefix, matcher: matcher.add('*') };
 }
 function isIgnored(path, scopes) {
@@ -48,16 +49,16 @@ function isIgnored(path, scopes) {
     }
     return ignored;
 }
-export async function selectCodeFiles(root, selection, maxFiles, signal) {
+export async function selectCodeFiles(root, selection, maxFiles, signal, options = {}) {
     const input = selection.path ?? '.';
     const globs = selection.include ?? [];
-    const isGlob = /[*?[\]{}]/u.test(input);
+    const isGlob = !options.literalPath && /[*?[\]{}]/u.test(input);
     const base = resolveSafeWorkspacePath(root, isGlob ? '.' : input);
     if (!base.ok)
         return { paths: [], bounded: false, error: base.error };
     if (protectedPath(base.relativePath))
         return { paths: [], bounded: false, error: 'protected-path' };
-    if (globs.some(glob => typeof glob !== 'string' || glob.length > 200) || input.length > 512 || globs.length > 32) {
+    if (globs.some(glob => typeof glob !== 'string' || glob.length > 200) || (!options.literalPath && input.length > 512) || globs.length > 32) {
         return { paths: [], bounded: false, error: 'invalid-glob' };
     }
     const patterns = globs.map(glob => glob.replaceAll('\\', '/').replace(/^\.\//u, ''));
@@ -73,20 +74,26 @@ export async function selectCodeFiles(root, selection, maxFiles, signal) {
     async function walk(path, parents, depth) {
         signal?.throwIfAborted();
         if (depth > MAX_SCAN_DEPTH) {
+            options.onSkip?.(path, 'depth-limit');
             bounded = true;
             return;
         }
-        const local = await ignoreScope(root, path);
+        const local = await ignoreScope(root, path, options.onSkip);
         const rules = local ? [...parents, local] : parents;
-        const children = await readdir(join(root, path), { withFileTypes: true }).catch(() => []);
+        const children = await readdir(join(root, path), { withFileTypes: true }).catch(() => {
+            options.onSkip?.(path, 'read-failed');
+            return [];
+        });
         children.sort((a, b) => a.name.localeCompare(b.name));
         for (const child of children) {
             if (++visited > MAX_SCAN_ENTRIES || paths.length >= maxFiles) {
+                options.onSkip?.(path, paths.length >= maxFiles ? 'file-limit' : 'entry-limit');
                 bounded = true;
                 return;
             }
             const relative = path === '.' ? child.name : `${path}/${child.name}`;
-            if (child.isSymbolicLink() || protectedPath(relative) || child.name === '.gitignore')
+            if (child.isSymbolicLink() || protectedPath(relative) || child.name === '.gitignore' ||
+                (options.includeHidden === false && child.name.startsWith('.')))
                 continue;
             const directory = child.isDirectory();
             if (isIgnored(directory ? `${relative}/` : relative, rules))
@@ -100,13 +107,22 @@ export async function selectCodeFiles(root, selection, maxFiles, signal) {
     const entry = await lstat(base.absolutePath).catch(() => undefined);
     if (!entry || entry.isSymbolicLink())
         return { paths, bounded, error: 'not-found' };
+    if (options.requireFile && !entry.isFile())
+        return { paths, bounded, error: 'not-a-file' };
+    if (options.literalPath && !entry.isFile() && !entry.isDirectory())
+        return { paths, bounded, error: 'unsupported-file-type' };
     const pieces = base.relativePath === '.' ? [] : base.relativePath.split('/');
     for (let i = 0; i < pieces.length; i++) {
         const parent = pieces.slice(0, i).join('/') || '.';
-        const local = await ignoreScope(root, parent);
+        const local = await ignoreScope(root, parent, options.onSkip);
         if (local)
             scopes.push(local);
         const path = pieces.slice(0, i + 1).join('/');
+        if (options.literalPath && i < pieces.length - 1) {
+            const ancestor = await lstat(join(root, path)).catch(() => undefined);
+            if (!ancestor?.isDirectory() || ancestor.isSymbolicLink())
+                return { paths, bounded, error: 'not-found' };
+        }
         const directory = i < pieces.length - 1 || entry.isDirectory();
         if (isIgnored(directory ? `${path}/` : path, scopes))
             return { paths, bounded, error: 'ignored-path' };

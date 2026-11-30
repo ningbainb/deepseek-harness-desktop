@@ -333,6 +333,8 @@
         "grep-file-overview-counts-lines-and-pages-matching-paths-without-source-text",
         "opt-in-matching-line-excerpts-retain-first-hit-coordinates-on-long-unicode-lines",
         "revision-pinned-search-followups-check-current-bytes-in-the-live-workspace",
+        "nbfast-find-returns-one-hit-or-a-bounded-selectable-file-page",
+        "nbfast-follow-checks-principal-session-workspace-and-revision-before-returning-evidence",
         "utf8-edits-preserve-file-bytes-and-table-reads-handle-bom-and-empty-final-record",
         "stat-streams-revisions-and-distant-aligned-diff-hunks-omit-unchanged-lines",
         "result-snapshots-and-filtered-pages-preserve-original-row-and-field-cursors",

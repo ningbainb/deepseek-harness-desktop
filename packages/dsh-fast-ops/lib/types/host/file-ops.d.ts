@@ -23,6 +23,8 @@ export declare function readFilesBatch(rootDir: string, files: readonly ReadRang
     sessionId?: string;
     principalId?: string;
     maxInlineBytes?: number;
+    maxFileBytes?: number;
+    signal?: AbortSignal;
     ttlMs?: number;
     cache?: ResultCache;
 }): Promise<{
@@ -31,6 +33,8 @@ export declare function readFilesBatch(rootDir: string, files: readonly ReadRang
     spilled: boolean;
     error?: string;
 }>;
+export declare const MAX_SCAN_FILE_BYTES: number;
+export declare function rowsWithinBudget<T>(rows: readonly T[], budget: number): T[];
 export interface SearchWorkspaceParams {
     mode: 'glob' | 'grep';
     expectedRevision?: string;
@@ -56,6 +60,7 @@ type SearchContext = {
 };
 export declare function collectSearchContext(path: string, revision: string, lines: readonly string[], matchLines: readonly number[], radius: number): SearchContext[];
 interface SearchOptions {
+    matchPageOnly?: boolean;
     sessionId?: string;
     principalId?: string;
     maxInlineBytes?: number;
@@ -63,6 +68,81 @@ interface SearchOptions {
     cache?: ResultCache;
     signal?: AbortSignal;
 }
+export type FindWorkspaceParams = Pick<SearchWorkspaceParams, 'path' | 'include' | 'includeHidden' | 'literal' | 'caseSensitive' | 'offset' | 'limit'> & {
+    pattern: string;
+};
+export declare const MAX_FIND_PATTERN_LENGTH = 1000;
+/** A unique line answers the query directly. Broader queries disclose files and retain only their page for follow-up. */
+export declare function findWorkspace(rootDir: string, params: FindWorkspaceParams, options?: SearchOptions): Promise<{
+    readonly ok: true;
+    readonly hit: {
+        path: string;
+        line: number;
+        revision: string;
+    } & {
+        text: string;
+        column: number;
+        endColumn: number;
+        textStartColumn: number;
+        truncated: boolean;
+    };
+} | {
+    readonly complete: boolean;
+    readonly truncationReasons?: undefined;
+    readonly skippedCount?: undefined;
+    readonly skippedPaths?: undefined;
+    readonly ok: true;
+    readonly files: [string, number, number][];
+    readonly filesMatched: number;
+    readonly totalMatches: number;
+    readonly nextOffset: number | null;
+} | {
+    readonly complete: boolean;
+    readonly truncationReasons: string[];
+    readonly skippedCount: number;
+    readonly skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    readonly ok: true;
+    readonly files: [string, number, number][];
+    readonly filesMatched: number;
+    readonly totalMatches: number;
+    readonly nextOffset: number | null;
+} | {
+    readonly ok: false;
+    readonly error: "pattern-required" | "invalid-regex" | undefined;
+} | {
+    readonly ok: false;
+    readonly error: string;
+} | {
+    refId: string;
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: true;
+    files: [string, number, number][];
+    filesMatched: number;
+    totalMatches: number;
+    nextOffset: number | null;
+    error?: undefined;
+} | {
+    refId: string;
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: true;
+    files: [string, number, number][];
+    filesMatched: number;
+    totalMatches: number;
+    nextOffset: number | null;
+    error?: undefined;
+}>;
 export declare function searchWorkspace(rootDir: string, params: SearchWorkspaceParams, options?: SearchOptions): Promise<{
     items: {
         path: string;
@@ -108,7 +188,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     items: never[];
 } | {
     ok: boolean;
-    error: "not-found" | "read-failed" | "revision-requires-single-file" | "unsupported-file-type" | undefined;
+    error: "not-found" | "unsupported-file-type" | "read-failed" | "revision-requires-single-file" | undefined;
     items: never[];
     path?: undefined;
     currentRevision?: undefined;
@@ -147,6 +227,12 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     totalMatches: number;
     filesMatched: number;
     error?: undefined;
+    path?: undefined;
+    currentRevision?: undefined;
+} | {
+    ok: boolean;
+    error: "pattern-required" | "invalid-regex" | undefined;
+    items: never[];
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -984,7 +1070,7 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
     error: string;
 } | {
     ok: boolean;
-    error: "not-found" | "read-failed" | "revision-requires-single-file" | "unsupported-file-type" | undefined;
+    error: "not-found" | "unsupported-file-type" | "read-failed" | "revision-requires-single-file" | undefined;
 } | {
     complete: boolean;
     path: string;

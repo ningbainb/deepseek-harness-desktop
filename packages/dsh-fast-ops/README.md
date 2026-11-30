@@ -16,7 +16,9 @@ Spill references follow access order when the cache fills. If a structured resul
 
 | **Tool** | **Usage and result contract** |
 | --- | --- |
-| `fast_discover` | Use `{"action":"list","query":"table"}` to browse without loading schemas. List with no query to see all nine specialized tools. A keyword, `select:<name>`, `all` or `*` activates matches for the requesting agent. English and Chinese keywords work. |
+| `fast_discover` | Use `{"action":"list","query":"table"}` to browse without loading schemas. List with no query to see all specialized tools. A keyword, `select:<name>`, `all` or `*` activates matches for the requesting agent. English and Chinese keywords work. |
+| `fast_find` | Find literal text. A complete scan with one matching line returns its located excerpt. Multiple matches return a compact file page and a reference. Continue with `nextOffset`. |
+| `fast_follow` | Pass the page reference and zero-based index to read the selected hit, surrounding source lines, or narrower matches at the same revision. |
 | `fast_read_files` | Request up to 32 ranges. Each returns its own revision, error or 1-based `nextOffset`. Set `preserveLineEndings: true` on a range when passing multiline text to an exact edit. The default view normalizes CRLF to LF. |
 | `fast_search` | Glob or grep a relative file or directory. A grep window holds up to 2,000 matches. `nextOffset` resumes the search globally. A spilled window starts at `refOffset` and its reference starts at row zero. Check `complete` and `truncationReasons` before treating counts as final. |
 | `fast_edit_batch` | Supply the observed `expectedRevision` and 1–100 unique, non-overlapping edits for one UTF-8 file. `dryRun: true` previews the changes. Invalid UTF-8 or a changed revision stops the write. |
@@ -28,7 +30,11 @@ Spill references follow access order when the cache fills. If a structured resul
 
 ## From repository overview to a line of code
 
-To find which files use `registerRoute`, pass the following arguments to `fast_search`. Each matching file contributes its path, count of matching lines, first matching line number and SHA-256 revision from that read.
+For a broad search, call the resident `fast_search({"mode":"grep","view":"find","pattern":"registerRoute"})` to get the file page immediately. Alternatively activate `fast_discover({"query":"select:fast_find"})`, then call `fast_find({"pattern":"registerRoute"})`. Each tuple contains the path, matching line count and first matching line number. A default page holds up to 48 files within the response budget. To select its second file, pass its `refId` and `index:1` to the automatically available `fast_follow`. Add `after:2` for original context or `view:"matches",pattern:"invoice"` to locate a narrower literal in the file. An index stays valid within its page. Use the new reference when switching pages. References are scoped to the session, principal, workspace and file revision. Repeat the search after expiry or a revision conflict. For oversized source, pass the returned `refId`, `rowIndex` and `field` to `fast_result` for exact chunked reading.
+
+File selection respects root and nested `.gitignore` rules. It skips credential paths and symlinks. Hidden files are skipped in a directory scan by default. An explicit path can select an ordinary hidden file. Each reference identifies one result page. Check `complete` and `truncationReasons` when a limit or unreadable file affects coverage. Broad queries save tokens through smaller first pages and follow-up requests. Use `fast_read_files` directly for known paths and line ranges and the resident `fast_search` for a narrow one-off lookup.
+
+For explicit revisions across the matching files, pass the following arguments to `fast_search`. Each matching file contributes its path, count of matching lines, first matching line number and SHA-256 revision from that read.
 
 ```json
 {"mode":"grep","view":"files","pattern":"registerRoute","literal":true,"limit":30}

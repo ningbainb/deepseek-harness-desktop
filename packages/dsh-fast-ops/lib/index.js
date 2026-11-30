@@ -201,6 +201,28 @@ async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform
 	return updatePrivateSettings(settingsFilePath(home), platform, () => normalizeSettings(input));
 }
 //#endregion
+//#region src/core/tool-names.ts
+const RESIDENT_TOOLS = [
+	"fast_read_files",
+	"fast_search",
+	"fast_edit_batch",
+	"fast_discover"
+];
+const SPECIALIZED_TOOLS = [
+	"fast_stat",
+	"fast_diff",
+	"fast_replace",
+	"fast_read_table",
+	"fast_result",
+	"fast_outline",
+	"fast_ast_search",
+	"fast_ast_rewrite",
+	"fast_repo_map",
+	"fast_find",
+	"fast_follow"
+];
+const ALL_FAST_OPS_TOOLS = [...RESIDENT_TOOLS, ...SPECIALIZED_TOOLS];
+//#endregion
 //#region src/host/workspace-path.ts
 function isInside(baseDir, candidate) {
 	const rel = relative(baseDir, candidate);
@@ -274,7 +296,7 @@ function protectedPath(path) {
 		return OMIT_DIRECTORIES.has(name) || process.platform === "win32" && name.includes(":") || /^(?:\.env(?:\.|$)|\.npmrc$|\.netrc$|\.pypirc$|\.git-credentials$|id_(?:rsa|dsa|ecdsa|ed25519)(?:\.|$))/u.test(name) || /\.(?:pem|key|pfx|p12|jks|kdbx)$/u.test(name) || /^(?:credentials|secrets|service[-_]account)(?:[._-]|$)/u.test(name);
 	});
 }
-async function ignoreScope(root, path) {
+async function ignoreScope(root, path, onSkip) {
 	const name = path === "." ? ".gitignore" : `${path}/.gitignore`;
 	const prefix = path === "." ? "" : `${path}/`;
 	const matcher = ignore({ ignorecase: process.platform === "win32" });
@@ -288,6 +310,7 @@ async function ignoreScope(root, path) {
 	} catch (error) {
 		if (error.code === "ENOENT") return void 0;
 	}
+	onSkip?.(name, "unreadable-ignore");
 	return {
 		prefix,
 		matcher: matcher.add("*")
@@ -302,10 +325,10 @@ function isIgnored(path, scopes) {
 	}
 	return ignored;
 }
-async function selectCodeFiles(root, selection, maxFiles, signal) {
+async function selectCodeFiles(root, selection, maxFiles, signal, options = {}) {
 	const input = selection.path ?? ".";
 	const globs = selection.include ?? [];
-	const isGlob = /[*?[\]{}]/u.test(input);
+	const isGlob = !options.literalPath && /[*?[\]{}]/u.test(input);
 	const base = resolveSafeWorkspacePath(root, isGlob ? "." : input);
 	if (!base.ok) return {
 		paths: [],
@@ -317,7 +340,7 @@ async function selectCodeFiles(root, selection, maxFiles, signal) {
 		bounded: false,
 		error: "protected-path"
 	};
-	if (globs.some((glob) => typeof glob !== "string" || glob.length > 200) || input.length > 512 || globs.length > 32) return {
+	if (globs.some((glob) => typeof glob !== "string" || glob.length > 200) || !options.literalPath && input.length > 512 || globs.length > 32) return {
 		paths: [],
 		bounded: false,
 		error: "invalid-glob"
@@ -333,20 +356,25 @@ async function selectCodeFiles(root, selection, maxFiles, signal) {
 	async function walk(path, parents, depth) {
 		signal?.throwIfAborted();
 		if (depth > MAX_SCAN_DEPTH) {
+			options.onSkip?.(path, "depth-limit");
 			bounded = true;
 			return;
 		}
-		const local = await ignoreScope(root, path);
+		const local = await ignoreScope(root, path, options.onSkip);
 		const rules = local ? [...parents, local] : parents;
-		const children = await readdir(join(root, path), { withFileTypes: true }).catch(() => []);
+		const children = await readdir(join(root, path), { withFileTypes: true }).catch(() => {
+			options.onSkip?.(path, "read-failed");
+			return [];
+		});
 		children.sort((a, b) => a.name.localeCompare(b.name));
 		for (const child of children) {
 			if (++visited > MAX_SCAN_ENTRIES || paths.length >= maxFiles) {
+				options.onSkip?.(path, paths.length >= maxFiles ? "file-limit" : "entry-limit");
 				bounded = true;
 				return;
 			}
 			const relative = path === "." ? child.name : `${path}/${child.name}`;
-			if (child.isSymbolicLink() || protectedPath(relative) || child.name === ".gitignore") continue;
+			if (child.isSymbolicLink() || protectedPath(relative) || child.name === ".gitignore" || options.includeHidden === false && child.name.startsWith(".")) continue;
 			const directory = child.isDirectory();
 			if (isIgnored(directory ? `${relative}/` : relative, rules)) continue;
 			if (directory) await walk(relative, rules, depth + 1);
@@ -359,11 +387,29 @@ async function selectCodeFiles(root, selection, maxFiles, signal) {
 		bounded,
 		error: "not-found"
 	};
+	if (options.requireFile && !entry.isFile()) return {
+		paths,
+		bounded,
+		error: "not-a-file"
+	};
+	if (options.literalPath && !entry.isFile() && !entry.isDirectory()) return {
+		paths,
+		bounded,
+		error: "unsupported-file-type"
+	};
 	const pieces = base.relativePath === "." ? [] : base.relativePath.split("/");
 	for (let i = 0; i < pieces.length; i++) {
-		const local = await ignoreScope(root, pieces.slice(0, i).join("/") || ".");
+		const local = await ignoreScope(root, pieces.slice(0, i).join("/") || ".", options.onSkip);
 		if (local) scopes.push(local);
 		const path = pieces.slice(0, i + 1).join("/");
+		if (options.literalPath && i < pieces.length - 1) {
+			const ancestor = await lstat(join(root, path)).catch(() => void 0);
+			if (!ancestor?.isDirectory() || ancestor.isSymbolicLink()) return {
+				paths,
+				bounded,
+				error: "not-found"
+			};
+		}
 		if (isIgnored(i < pieces.length - 1 || entry.isDirectory() ? `${path}/` : path, scopes)) return {
 			paths,
 			bounded,
@@ -761,8 +807,9 @@ function indexReadSnapshot(bytes) {
 		revision: sha256Hex(bytes)
 	};
 }
-async function readRangeSnapshot(path) {
-	const bytes = await readFile(path);
+async function readRangeSnapshot(path, maxFileBytes, signal) {
+	const bytes = maxFileBytes === void 0 ? await readFile(path, { signal }) : await readBoundedFile(path, maxFileBytes, signal, true);
+	if (!Buffer.isBuffer(bytes)) return bytes;
 	const error = isLikelyBinary(bytes) ? "binary-file" : !isUtf8(bytes) ? "invalid-utf8" : void 0;
 	if (!error) return indexReadSnapshot(bytes);
 	let revision;
@@ -802,10 +849,14 @@ async function readFilesBatch(rootDir, files, options = {}) {
 		try {
 			let snapshot = snapshots.get(resolved.absolutePath);
 			if (!snapshot) {
-				snapshot = readRangeSnapshot(resolved.absolutePath);
+				snapshot = readRangeSnapshot(resolved.absolutePath, options.maxFileBytes, options.signal);
 				snapshots.set(resolved.absolutePath, snapshot);
 			}
 			const file = await snapshot;
+			if (!("revision" in file)) return {
+				path: resolved.relativePath,
+				error: file.error
+			};
 			if (item.expectedRevision !== void 0 && item.expectedRevision !== file.revision) return {
 				path: resolved.relativePath,
 				error: "revision-mismatch",
@@ -836,15 +887,20 @@ async function readFilesBatch(rootDir, files, options = {}) {
 				content: item.preserveLineEndings ? text : text.replaceAll("\r\n", "\n")
 			};
 		} catch (error) {
+			options.signal?.throwIfAborted();
 			return {
 				path: resolved.relativePath,
 				error: error?.code === "ENOENT" ? "not-found" : "read-failed"
 			};
 		}
 	}));
+	if (!options.cache || !options.sessionId) return {
+		items: results,
+		spilled: false
+	};
 	const maxInlineBytes = options.maxInlineBytes ?? 16384;
 	const serializedBytes = Buffer.byteLength(JSON.stringify(results), "utf8");
-	if (serializedBytes > maxInlineBytes && options.cache && options.sessionId) {
+	if (serializedBytes > maxInlineBytes) {
 		const ref = options.cache.tryPut({
 			sessionId: options.sessionId,
 			principalId: options.principalId,
@@ -931,12 +987,12 @@ var ScanCoverage = class {
 			reason
 		});
 	}
-	summary() {
+	summary(maxExampleBytes) {
 		return this.reasons.size === 0 ? { complete: true } : {
 			complete: false,
 			truncationReasons: [...this.reasons],
 			skippedCount: this.skippedCount,
-			skippedPaths: this.skippedPaths
+			skippedPaths: maxExampleBytes === void 0 ? this.skippedPaths : rowsWithinBudget(this.skippedPaths, maxExampleBytes)
 		};
 	}
 };
@@ -984,52 +1040,64 @@ async function discoverFiles(rootDir, base, includeHidden, maxFiles, requireSing
 	};
 }
 const MAX_SCAN_FILE_BYTES = 2 * 1024 * 1024;
-async function readScanFile(absolute, path, coverage) {
+async function readBoundedFile(absolute, maxBytes, signal, strictPath = false) {
+	signal?.throwIfAborted();
+	const handle = await open(absolute, constants.O_RDONLY | (strictPath && process.platform !== "win32" ? constants.O_NOFOLLOW | constants.O_NONBLOCK : 0));
 	try {
-		const handle = await open(absolute, "r");
-		try {
-			const { size } = await handle.stat();
-			if (size > MAX_SCAN_FILE_BYTES) {
-				coverage.skip(path, "file-size-limit");
-				return;
-			}
-			const bytes = Buffer.allocUnsafe(size + 1);
-			let used = 0;
-			while (used < bytes.length) {
-				const { bytesRead } = await handle.read(bytes, used, bytes.length - used, null);
-				if (bytesRead === 0) break;
-				used += bytesRead;
-				if (used >= size) break;
-			}
-			if (used !== size) {
-				coverage.skip(path, "file-changed");
-				return;
-			}
-			const snapshot = bytes.subarray(0, used);
-			if (isLikelyBinary(snapshot)) return;
-			if (!isUtf8(snapshot)) {
-				coverage.skip(path, "invalid-utf8");
-				return;
-			}
-			return snapshot;
-		} finally {
-			await handle.close();
+		const info = await handle.stat({ bigint: true });
+		if (!info.isFile()) return { error: "unsupported-file-type" };
+		if (info.size > maxBytes) return { error: "file-size-limit" };
+		if (strictPath) {
+			if (relative(absolute, await realpath(absolute)) !== "") return { error: "file-changed" };
+			const named = await lstat(absolute, { bigint: true });
+			if (!named.isFile() || named.dev !== info.dev || named.ino !== info.ino) return { error: "file-changed" };
 		}
+		const size = Number(info.size);
+		const bytes = Buffer.allocUnsafe(size + 1);
+		let used = 0;
+		while (used < bytes.length) {
+			signal?.throwIfAborted();
+			const { bytesRead } = await handle.read(bytes, used, bytes.length - used, null);
+			if (bytesRead === 0) break;
+			used += bytesRead;
+		}
+		if (used !== size) return { error: "file-changed" };
+		return bytes.subarray(0, used);
+	} finally {
+		await handle.close();
+	}
+}
+async function readScanFile(absolute, path, coverage, signal, strictPath = false) {
+	try {
+		const snapshot = await readBoundedFile(absolute, MAX_SCAN_FILE_BYTES, signal, strictPath);
+		if (!Buffer.isBuffer(snapshot)) {
+			coverage.skip(path, snapshot.error);
+			return;
+		}
+		if (isLikelyBinary(snapshot)) return;
+		if (!isUtf8(snapshot)) {
+			coverage.skip(path, "invalid-utf8");
+			return;
+		}
+		return snapshot;
 	} catch {
+		signal?.throwIfAborted();
 		coverage.skip(path, "read-failed");
 		return;
 	}
 }
-function previewWithinBudget(rows, maxRows, maxBytes) {
+function rowsWithinBudget(rows, budget) {
 	let bytes = 2;
-	const budget = Math.max(512, maxBytes);
 	const preview = [];
-	for (const row of rows.slice(0, maxRows)) {
+	for (const row of rows) {
 		bytes += Buffer.byteLength(JSON.stringify(row)) + (preview.length > 0 ? 1 : 0);
 		if (bytes > budget) break;
 		preview.push(row);
 	}
 	return preview;
+}
+function previewWithinBudget(rows, maxRows, maxBytes) {
+	return rowsWithinBudget(rows.slice(0, maxRows), Math.max(512, maxBytes));
 }
 const MAX_CONTEXT_LINES_AROUND_MATCH = 5;
 const MAX_CONTEXT_BLOCK_LINES = 16;
@@ -1091,6 +1159,8 @@ function collectSearchContext(path, revision, lines, matchLines, radius) {
 }
 function countMatchingLines(source, regex) {
 	let firstLine = 0;
+	let firstStart = 0;
+	let firstEnd = 0;
 	let matchingLines = 0;
 	let start = 0;
 	for (let line = 1;; line++) {
@@ -1098,36 +1168,66 @@ function countMatchingLines(source, regex) {
 		let end = newline < 0 ? source.length : newline;
 		if (newline >= 0 && source.charCodeAt(end - 1) === 13) end--;
 		if (regex.test(source.slice(start, end))) {
-			if (matchingLines === 0) firstLine = line;
+			if (matchingLines === 0) {
+				firstLine = line;
+				firstStart = start;
+				firstEnd = end;
+			}
 			matchingLines++;
 		}
 		if (newline < 0) return {
 			firstLine,
-			matchingLines
+			matchingLines,
+			firstStart,
+			firstEnd
 		};
 		start = newline + 1;
 	}
 }
-async function searchFileOverview(rootDir, files, regex, coverage, page, options) {
+async function scanFileOverview(rootDir, files, regex, coverage, page, options, findPage = false) {
 	const items = [];
+	let hit;
 	let filesMatched = 0;
 	let totalMatches = 0;
 	for (const path of files.sort()) {
 		options.signal?.throwIfAborted();
-		const snapshot = await readScanFile(join(rootDir, path), path, coverage);
+		const snapshot = await readScanFile(join(rootDir, path), path, coverage, options.signal, findPage);
 		options.signal?.throwIfAborted();
 		if (!snapshot) continue;
-		const { firstLine, matchingLines } = countMatchingLines(snapshot.toString("utf8"), regex);
+		const source = snapshot.toString("utf8");
+		const { firstLine, matchingLines, firstStart, firstEnd } = countMatchingLines(source, regex);
 		if (!matchingLines) continue;
-		if (filesMatched >= page.offset && items.length < page.limit) items.push({
-			path,
-			firstLine,
-			matchingLines,
-			revision: sha256Hex(snapshot)
-		});
+		if (filesMatched >= page.offset && items.length < page.limit) {
+			const revision = sha256Hex(snapshot);
+			items.push({
+				path,
+				firstLine,
+				matchingLines,
+				revision
+			});
+			if (findPage && page.offset === 0 && totalMatches === 0 && matchingLines === 1) {
+				const line = source.slice(firstStart, firstEnd);
+				const match = regex.exec(line);
+				if (match) hit = {
+					path,
+					line: firstLine,
+					revision,
+					...matchExcerpt(line, match)
+				};
+			}
+		}
 		filesMatched++;
 		totalMatches += matchingLines;
 	}
+	return {
+		items,
+		filesMatched,
+		totalMatches,
+		hit: totalMatches === 1 ? hit : void 0
+	};
+}
+async function searchFileOverview(rootDir, files, regex, coverage, page, options) {
+	const { items, filesMatched, totalMatches } = await scanFileOverview(rootDir, files, regex, coverage, page, options);
 	const next = page.offset + items.length;
 	const result = {
 		ok: true,
@@ -1175,6 +1275,114 @@ async function searchFileOverview(rootDir, files, regex, coverage, page, options
 		...result,
 		items: preview,
 		nextOffset: nextOffset < filesMatched ? nextOffset : null
+	};
+}
+function compileSearchPattern(query, literal, caseSensitive) {
+	if (!query) return { error: "pattern-required" };
+	try {
+		const escaped = literal ? query.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&") : query;
+		return { regex: new RegExp(escaped, caseSensitive ? "u" : "iu") };
+	} catch {
+		return { error: "invalid-regex" };
+	}
+}
+/** A unique line answers the query directly. Broader queries disclose files and retain only their page for follow-up. */
+async function findWorkspace(rootDir, params, options = {}) {
+	options.signal?.throwIfAborted();
+	if (typeof params.pattern !== "string" || !params.pattern.length) return {
+		ok: false,
+		error: "pattern-required"
+	};
+	if (params.pattern.length > 1e3) return {
+		ok: false,
+		error: "pattern-too-long"
+	};
+	const literal = params.literal ?? true;
+	const caseSensitive = params.caseSensitive === true;
+	const compiled = compileSearchPattern(params.pattern, literal, caseSensitive);
+	if ("error" in compiled) return {
+		ok: false,
+		error: compiled.error
+	};
+	if (params.offset !== void 0 && (!Number.isSafeInteger(params.offset) || params.offset < 0) || params.limit !== void 0 && (!Number.isSafeInteger(params.limit) || params.limit < 1)) return {
+		ok: false,
+		error: "invalid-search-page"
+	};
+	const offset = params.offset ?? 0;
+	const limit = Math.min(48, params.limit ?? 48);
+	let workspace;
+	try {
+		workspace = await realpath(rootDir);
+	} catch (error) {
+		return {
+			ok: false,
+			error: error.code === "ENOENT" ? "not-found" : "read-failed"
+		};
+	}
+	const scanCoverage = new ScanCoverage();
+	const scan = await selectCodeFiles(workspace, params, 8e3, options.signal, {
+		literalPath: true,
+		includeHidden: params.includeHidden === true,
+		onSkip: (path, reason) => scanCoverage.skip(path, reason)
+	});
+	options.signal?.throwIfAborted();
+	if (scan.error) return {
+		ok: false,
+		error: scan.error
+	};
+	const { items, filesMatched, totalMatches, hit } = await scanFileOverview(workspace, scan.paths, compiled.regex, scanCoverage, {
+		offset,
+		limit
+	}, options, true);
+	const budget = Math.min(8192, options.maxInlineBytes ?? 4096);
+	const coverage = scanCoverage.summary(Math.min(512, budget));
+	if (coverage.complete && hit) {
+		const direct = {
+			ok: true,
+			hit
+		};
+		if (Buffer.byteLength(JSON.stringify(direct)) <= budget) return direct;
+	}
+	const files = rowsWithinBudget(items.map(({ path, matchingLines, firstLine }) => [
+		path,
+		matchingLines,
+		firstLine
+	]), budget);
+	const next = offset + files.length;
+	const page = {
+		ok: true,
+		files,
+		filesMatched,
+		totalMatches,
+		nextOffset: next < filesMatched ? next : null,
+		...coverage
+	};
+	if (!items.length) return page;
+	if (!files.length) return {
+		ok: false,
+		error: "row-exceeds-max-bytes"
+	};
+	if (!options.cache || !options.sessionId) return {
+		ok: false,
+		error: "search-reference-unavailable"
+	};
+	const ref = options.cache.tryPutFind({
+		sessionId: options.sessionId,
+		principalId: options.principalId,
+		ttlMs: options.ttlMs ?? 36e5,
+		rootDir: workspace,
+		pattern: params.pattern,
+		literal,
+		caseSensitive,
+		items: items.slice(0, files.length)
+	});
+	if (!ref) return {
+		ok: false,
+		error: "result-exceeds-cache-capacity"
+	};
+	return {
+		...page,
+		refId: ref.refId
 	};
 }
 async function searchWorkspace(rootDir, params, options = {}) {
@@ -1240,23 +1448,13 @@ async function searchWorkspace(rootDir, params, options = {}) {
 			spilled: false
 		};
 	}
-	const query = params.pattern ?? "";
-	if (!query) return {
+	const compiled = compileSearchPattern(params.pattern ?? "", params.literal, params.caseSensitive);
+	if ("error" in compiled) return {
 		ok: false,
-		error: "pattern-required",
+		error: compiled.error,
 		items: []
 	};
-	let regex;
-	try {
-		const escaped = params.literal ? query.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&") : query;
-		regex = new RegExp(escaped, params.caseSensitive ? "u" : "iu");
-	} catch {
-		return {
-			ok: false,
-			error: "invalid-regex",
-			items: []
-		};
-	}
+	const { regex } = compiled;
 	if (params.view === "files") return searchFileOverview(rootDir, eligible, regex, coverage, {
 		offset,
 		limit
@@ -1266,13 +1464,13 @@ async function searchWorkspace(rootDir, params, options = {}) {
 	const requestedContext = params.contextLines ?? 0;
 	const radius = Number.isFinite(requestedContext) ? Math.max(0, Math.min(MAX_CONTEXT_LINES_AROUND_MATCH, Math.floor(requestedContext))) : 0;
 	const matchedFiles = /* @__PURE__ */ new Set();
-	const windowSize = 2e3;
-	const windowStart = Math.floor(offset / windowSize) * windowSize;
+	const windowSize = options.matchPageOnly ? limit : 2e3;
+	const windowStart = options.matchPageOnly ? offset : Math.floor(offset / windowSize) * windowSize;
 	let totalMatches = 0;
 	let moreMatches = false;
 	for (const relPath of eligible) {
 		options.signal?.throwIfAborted();
-		const buf = await readScanFile(join(rootDir, relPath), relPath, coverage);
+		const buf = await readScanFile(join(rootDir, relPath), relPath, coverage, options.signal, options.matchPageOnly);
 		options.signal?.throwIfAborted();
 		if (!buf) {
 			if (pin !== void 0) return {
@@ -2644,6 +2842,191 @@ async function mapRepository(root, params, signal) {
 	};
 }
 //#endregion
+//#region src/host/search-follow.ts
+function within(value, min, max) {
+	return Number.isSafeInteger(value) && value >= min && value <= max;
+}
+async function followSearch(rootDir, params, options) {
+	const { cache, sessionId, principalId, signal } = options;
+	signal?.throwIfAborted();
+	let workspace;
+	try {
+		workspace = await realpath(rootDir);
+	} catch {
+		return {
+			ok: false,
+			error: "workspace-unavailable"
+		};
+	}
+	const found = cache.readFindFile({
+		rootDir: workspace,
+		refId: params.refId,
+		index: params.index,
+		sessionId,
+		principalId
+	});
+	if (!found.ok) return found;
+	const { path, firstLine, revision } = found.file;
+	const selection = await selectCodeFiles(workspace, { path }, 1, signal, {
+		literalPath: true,
+		requireFile: true
+	});
+	if (selection.error || selection.paths[0] !== path) return {
+		ok: false,
+		error: selection.error ?? "not-found"
+	};
+	const maxInlineBytes = options.maxInlineBytes ?? 16384;
+	const view = params.view ?? "lines";
+	if (view === "matches") {
+		if (params.line !== void 0 || params.before !== void 0 || params.after !== void 0) return {
+			ok: false,
+			error: "line-options-require-lines-view"
+		};
+		const offset = params.offset ?? 0;
+		const limit = params.limit ?? 5;
+		if (!within(offset, 0, Number.MAX_SAFE_INTEGER) || !within(limit, 1, 20)) return {
+			ok: false,
+			error: "invalid-match-page"
+		};
+		if (params.pattern !== void 0 && (typeof params.pattern !== "string" || !params.pattern.length)) return {
+			ok: false,
+			error: "invalid-pattern"
+		};
+		if (params.pattern !== void 0 && params.pattern.length > 1e3) return {
+			ok: false,
+			error: "pattern-too-long"
+		};
+		const hits = await searchWorkspace(workspace, {
+			mode: "grep",
+			view: "matches",
+			path,
+			expectedRevision: revision,
+			offset,
+			limit,
+			pattern: params.pattern ?? found.query.pattern,
+			caseSensitive: found.query.caseSensitive,
+			literal: params.pattern !== void 0 || found.query.literal
+		}, {
+			signal,
+			matchPageOnly: true
+		});
+		if (!("nextOffset" in hits)) return {
+			ok: false,
+			path,
+			error: hits.error
+		};
+		const rows = [];
+		for (const hit of hits.items) if ("line" in hit) rows.push({
+			line: hit.line,
+			column: hit.column,
+			endColumn: hit.endColumn,
+			text: hit.text,
+			...hit.truncated ? {
+				textStartColumn: hit.textStartColumn,
+				truncated: true
+			} : {}
+		});
+		const items = rowsWithinBudget(rows, maxInlineBytes);
+		if (rows.length && !items.length) return {
+			ok: false,
+			error: "row-exceeds-max-bytes",
+			path,
+			line: rows[0].line
+		};
+		return {
+			ok: true,
+			path,
+			revision,
+			items,
+			nextOffset: items.length < rows.length ? offset + items.length : hits.nextOffset
+		};
+	}
+	if (view !== "lines") return {
+		ok: false,
+		error: "invalid-follow-view"
+	};
+	if (params.offset !== void 0 || params.limit !== void 0 || params.pattern !== void 0) return {
+		ok: false,
+		error: "match-options-require-matches-view"
+	};
+	const line = params.line ?? firstLine;
+	const before = params.before ?? 0;
+	const after = params.after ?? 0;
+	if (!within(line, 1, Number.MAX_SAFE_INTEGER)) return {
+		ok: false,
+		error: "invalid-line"
+	};
+	if (!within(before, 0, 20) || !within(after, 0, 20)) return {
+		ok: false,
+		error: "invalid-context"
+	};
+	const start = Math.max(1, line - before);
+	signal?.throwIfAborted();
+	const result = await readFilesBatch(workspace, [{
+		path,
+		offset: start,
+		limit: line - start + after + 1,
+		expectedRevision: revision,
+		preserveLineEndings: true
+	}], {
+		maxFileBytes: MAX_SCAN_FILE_BYTES,
+		signal
+	});
+	signal?.throwIfAborted();
+	const row = result.items[0];
+	if (row.error) return {
+		ok: false,
+		path,
+		error: row.error,
+		...row.currentRevision ? { currentRevision: row.currentRevision } : {}
+	};
+	if (row.totalLines === void 0 || row.startLine === void 0 || row.endLine === void 0 || row.content === void 0) return {
+		ok: false,
+		path,
+		error: "read-failed"
+	};
+	if (line > row.totalLines) return {
+		ok: false,
+		path,
+		error: "line-out-of-range",
+		totalLines: row.totalLines
+	};
+	const range = {
+		path,
+		revision,
+		startLine: row.startLine,
+		endLine: row.endLine
+	};
+	const exact = {
+		ok: true,
+		...range,
+		content: row.content
+	};
+	if (Buffer.byteLength(JSON.stringify(exact)) <= maxInlineBytes) return exact;
+	const ref = cache.tryPut({
+		sessionId,
+		principalId,
+		producerTool: "fast_follow",
+		ttlMs: options.ttlMs ?? 36e5,
+		items: [{
+			...range,
+			content: row.content
+		}]
+	});
+	if (!ref) return {
+		ok: false,
+		path,
+		error: "result-exceeds-cache-capacity"
+	};
+	return {
+		ok: true,
+		...range,
+		refId: ref.refId,
+		rowIndex: 0,
+		field: "content"
+	};
+}
+//#endregion
 //#region src/host/result-cache.ts
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_TEXT_ROW_BYTES = 480;
@@ -2756,6 +3139,25 @@ var ResultCache = class {
 			totalBytes
 		});
 	}
+	tryPutFind(params) {
+		const { sessionId, principalId, ttlMs = 36e5, items, rootDir, pattern, literal, caseSensitive } = params;
+		const ref = this.tryPutRows({
+			sessionId,
+			principalId,
+			ttlMs,
+			items,
+			producerTool: "fast_find"
+		});
+		const entry = ref && this.entries.get(ref.refId);
+		if (!entry) return void 0;
+		entry.find = {
+			rootDir,
+			pattern,
+			literal,
+			caseSensitive
+		};
+		return ref;
+	}
 	/** Publish related references together so one cannot evict the other before either is returned. */
 	tryPutPair(first, second) {
 		const firstPayload = encodeRows(first.items);
@@ -2847,6 +3249,30 @@ var ResultCache = class {
 		this.entries.delete(params.refId);
 		this.entries.set(params.refId, entry);
 		return entry;
+	}
+	readFindFile(params) {
+		const entry = this.lookup(params);
+		if (!entry) return {
+			ok: false,
+			error: "reference-not-found"
+		};
+		if (!entry.find || entry.ref.producerTool !== "fast_find") return {
+			ok: false,
+			error: "find-reference-required"
+		};
+		if (relative(entry.find.rootDir, params.rootDir) !== "") return {
+			ok: false,
+			error: "workspace-mismatch"
+		};
+		if (!Number.isSafeInteger(params.index) || params.index < 0 || params.index >= entry.ref.totalItems) return {
+			ok: false,
+			error: "invalid-row-index"
+		};
+		return {
+			ok: true,
+			file: { ...snapshotRows(entry)[params.index] },
+			query: { ...entry.find }
+		};
 	}
 	readField(params) {
 		const entry = this.lookup(params);
@@ -3036,25 +3462,15 @@ function jsonCodePointBytes(value) {
 }
 //#endregion
 //#region src/host/tool-registry.ts
-const RESIDENT_TOOLS = [
-	"fast_read_files",
-	"fast_search",
-	"fast_edit_batch",
-	"fast_discover"
-];
-const SPECIALIZED_TOOLS = [
-	"fast_stat",
-	"fast_diff",
-	"fast_replace",
-	"fast_read_table",
-	"fast_result",
-	"fast_outline",
-	"fast_ast_search",
-	"fast_ast_rewrite",
-	"fast_repo_map"
-];
-const ALL_FAST_OPS_TOOLS = [...RESIDENT_TOOLS, ...SPECIALIZED_TOOLS];
 const SPECIALIZED_CATALOG = {
+	fast_find: {
+		description: "Find text. One matching line returns an excerpt. Otherwise files are [path, matchingLines, firstLine]; follow by refId and zero-based page index.",
+		keywords: "search grep locate preview 查找 检索 定位 概览"
+	},
+	fast_follow: {
+		description: "Read a selected file at its observed revision. Default: first hit and optional surrounding lines. Use matches to search within it.",
+		keywords: "search detail narrow excerpt context 跟进 下钻 缩小 上下文"
+	},
 	fast_stat: {
 		description: "Inspect file/directory metadata, size, line count, binary status, and SHA-256 revision.",
 		keywords: "metadata checksum 文件属性 元数据 大小 哈希 行数"
@@ -3153,10 +3569,13 @@ var FastOpsController = class {
 	}
 	recordSpill(agent) {
 		this.counters.cacheSpills++;
+		this.revealTool("fast_result", agent);
+	}
+	revealTool(name, agent) {
 		if (!agent) return;
 		const activated = this.activatedSetFor(agent);
-		if (!activated.has("fast_result")) {
-			activated.add("fast_result");
+		if (!activated.has(name)) {
+			activated.add(name);
 			this.counters.toolsActivated++;
 			try {
 				this.reapply(agent);
@@ -3290,12 +3709,7 @@ var FastOpsController = class {
 				text: () => {
 					const settings = this.getSettings();
 					if (!settings.enabled || !settings.batchingGuidance) return "";
-					return [
-						"## nbfast Token-Efficiency Tips",
-						"- Prefer `fast_read_files` to inspect multiple files/ranges in a single turn and obtain SHA-256 `revision` tokens.",
-						"- For broad grep, use fast_search view:\"files\" to get counts, firstLine and revision. Narrow to one path with view:\"matches\" for centered hits and contextLines:2 for surrounding lines. Pass expectedRevision to check follow-up grep or fast_read_files against the selected version. Page spilled refs with fast_result.",
-						"- Use `fast_outline` for declaration signatures and `fast_ast_search` for source patterns. Run `fast_ast_rewrite` in preview mode before supplying its file revisions to apply a rewrite."
-					].join("\n");
+					return ["nbfast: known lines: fast_read_files. Broad grep: fast_search view:\"find\", then fast_follow by page index. Narrow grep: view:\"matches\".", "Discover fast_outline for declarations or fast_ast_search for syntax. Preview fast_ast_rewrite before applying with revisions."].join("\n");
 				}
 			});
 			if (typeof stopPrompt === "function") disposers.push(stopPrompt);
@@ -3311,7 +3725,7 @@ var FastOpsController = class {
 		} catch {}
 		const mountTools = (tools) => {
 			if (!tools.register) return;
-			const reg = (spec) => {
+			const reg = (spec, compact = false) => {
 				const stop = tools.register({
 					...spec,
 					output: {
@@ -3319,9 +3733,9 @@ var FastOpsController = class {
 							type: "object",
 							additionalProperties: true
 						},
-						render: (_args, value) => [{
+						render: (args, value) => [{
 							type: "text",
-							text: typeof value === "string" ? value : JSON.stringify(value, null, 2)
+							text: typeof value === "string" ? value : JSON.stringify(value, null, (typeof compact === "function" ? compact(args) : compact) ? void 0 : 2)
 						}]
 					}
 				});
@@ -3348,6 +3762,102 @@ var FastOpsController = class {
 				ok: false,
 				error: "workspace-unavailable"
 			};
+			const inSearchSession = (execute) => async (args, exec) => {
+				this.counters.batchCalls++;
+				const scope = this.cacheScope(exec?.agent, true);
+				if (!scope) return {
+					ok: false,
+					error: "session-unavailable"
+				};
+				const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
+				if (!root) return noWorkspace;
+				const settings = this.getSettings();
+				return execute(root, args ?? {}, {
+					...scope,
+					cache: this.cache,
+					maxInlineBytes: settings.maxInlineBytes,
+					ttlMs: settings.resultCacheTtlMs,
+					signal: exec?.signal
+				}, exec?.agent);
+			};
+			const searchPattern = {
+				type: "string",
+				minLength: 1,
+				maxLength: 1e3
+			};
+			const offset = {
+				type: "integer",
+				minimum: 0
+			};
+			const find = inSearchSession(async (root, args, options, agent) => {
+				const result = await findWorkspace(root, args, options);
+				if ("refId" in result && result.refId) this.revealTool("fast_follow", agent);
+				return result;
+			});
+			const searchTool = (name, required, properties, execute) => reg({
+				name,
+				description: SPECIALIZED_CATALOG[name].description,
+				parameters: {
+					type: "object",
+					additionalProperties: false,
+					required,
+					properties
+				},
+				execute
+			}, true);
+			searchTool("fast_find", ["pattern"], {
+				pattern: searchPattern,
+				path: { type: "string" },
+				include: codeSelection.include,
+				literal: {
+					type: "boolean",
+					default: true
+				},
+				caseSensitive: { type: "boolean" },
+				includeHidden: { type: "boolean" },
+				offset,
+				limit: {
+					type: "integer",
+					minimum: 1,
+					maximum: 48
+				}
+			}, find);
+			searchTool("fast_follow", ["refId", "index"], {
+				refId: { type: "string" },
+				index: offset,
+				view: {
+					type: "string",
+					enum: ["lines", "matches"]
+				},
+				line: {
+					type: "integer",
+					minimum: 1
+				},
+				before: {
+					type: "integer",
+					minimum: 0,
+					maximum: 20
+				},
+				after: {
+					type: "integer",
+					minimum: 0,
+					maximum: 20
+				},
+				pattern: {
+					...searchPattern,
+					description: "Optional literal in matches view."
+				},
+				offset,
+				limit: {
+					type: "integer",
+					minimum: 1,
+					maximum: 20
+				}
+			}, inSearchSession(async (root, args, options, agent) => {
+				const result = await followSearch(root, args, options);
+				if ("refId" in result && result.refId) this.recordSpill(agent);
+				return result;
+			}));
 			reg({
 				name: "fast_read_files",
 				description: "Read 1-32 UTF-8 workspace file line ranges in one call, returning per-file SHA-256 revision and content (or ref:// cache handle when oversized).",
@@ -3420,8 +3930,12 @@ var FastOpsController = class {
 						},
 						view: {
 							type: "string",
-							enum: ["files", "matches"],
-							description: "Grep: files pages matching files without content. Matches centers a 240-unit excerpt around the first hit and gives 1-based UTF-16 column, exclusive endColumn and textStartColumn. Omit for legacy line previews."
+							enum: [
+								"files",
+								"matches",
+								"find"
+							],
+							description: "Grep: find returns a single hit or [path,count,firstLine] tuples for fast_follow (literal by default). Files lists revisions. Matches centers a 240-unit excerpt with 1-based UTF-16 columns and exclusive endColumn. Omit for line previews."
 						},
 						expectedRevision: {
 							type: "string",
@@ -3454,6 +3968,17 @@ var FastOpsController = class {
 					}
 				},
 				execute: async (args, exec) => {
+					if (args?.view === "find") {
+						if (args.mode !== "grep") return {
+							ok: false,
+							error: "view-requires-grep"
+						};
+						if (args.expectedRevision !== void 0 || args.contextLines !== void 0) return {
+							ok: false,
+							error: "use-matches-for-revision-or-context"
+						};
+						return find(args, exec);
+					}
 					this.counters.batchCalls++;
 					const settings = this.getSettings();
 					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
@@ -3473,7 +3998,7 @@ var FastOpsController = class {
 					}
 					return res;
 				}
-			});
+			}, (args) => !!args && typeof args === "object" && "view" in args && args.view === "find");
 			reg({
 				name: "fast_edit_batch",
 				description: "Apply 1-100 non-overlapping unique text replacements atomically with required SHA-256 expectedRevision CAS check.",
