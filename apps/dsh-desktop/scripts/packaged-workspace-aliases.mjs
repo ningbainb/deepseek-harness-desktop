@@ -117,7 +117,14 @@ export default async function beforePack(context) {
     process.once('exit', () => rmSync(stage, { recursive: true, force: true }))
     await materializeWorkspaceAliases(join(appDir, 'node_modules'), desktopPackageAliases, stage)
     const exclusions = Object.keys(desktopPackageAliases).map(name => '!node_modules/' + name + '/**/*')
-    config.files = [...(config.files ?? []), ...exclusions, { from: stage, to: 'node_modules', filter: ['**/*'] }]
+    // electron-builder has already normalized the YAML globs into FileSets.
+    // Loose negative globs would create a second, exclusion-only app-root
+    // matcher to which the builder implicitly adds **/*.
+    const fileSets = config.files ?? [{ filter: ['**/*'] }]
+    config.files = fileSets.map(set => set.from == null && set.to == null
+      ? { ...set, filter: [...(set.filter ?? ['**/*']), ...exclusions] }
+      : set)
+    config.files.push({ from: stage, to: 'node_modules', filter: ['**/*'] })
     config.asarUnpack = [...(config.asarUnpack ?? []), relative(appDir, stage).split(sep).join('/') + '/**/*']
   })()
   prepared.set(config, preparing)

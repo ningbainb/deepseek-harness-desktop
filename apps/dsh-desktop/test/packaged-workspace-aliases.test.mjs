@@ -20,7 +20,9 @@ test('electron-builder archives all workspace implementations and aliases even w
   const { getNodeModuleFileMatcher, getFileMatchers, getMainFileMatchers } = builder('app-builder-lib/out/fileMatcher')
   const { computeFileSets } = builder('app-builder-lib/out/util/appFileCopier')
   const { AsarPackager } = builder('app-builder-lib/out/asar/asarUtil')
-  const config = app('yaml').parse(await readFile(join(appDir, 'electron-builder.yml'), 'utf8'))
+  const { getConfig } = builder('app-builder-lib/out/util/config/config')
+  // beforePack sees normalized FileSets, unlike the strings in the YAML.
+  const config = await getConfig(appDir, join(appDir, 'electron-builder.yml'), null)
   const packager = { config, info: {
     appDir, projectDir: appDir, buildResourcesDir: 'build', config, debugLogger: { isEnabled: false }, getWorkspaceRoot: () => appDir,
   } }
@@ -55,11 +57,16 @@ test('electron-builder archives all workspace implementations and aliases even w
   const matchers = getMainFileMatchers(appDir, destination, expand, {}, packager, join(appDir, 'dist'), false)
   // Deliberately omit pnpm's node-module sets. Production has seen 13 of 18
   // canonical workspace links omitted by the collector after hoisting aliases.
-  const sets = await computeFileSets(matchers.filter(matcher => matcher.from === stage.from), null, packager, false)
+  const sets = await computeFileSets(matchers, null, packager, false)
   await new AsarPackager(packager, { resourcePath: resources, defaultDestination: destination,
     options: { smartUnpack: false }, unpackPattern: unpack }).pack(sets)
   const archived = builder('@electron/asar')
   const archive = join(resources, 'app.asar')
+  const rootFiles = archived.listPackage(archive).map(name => name.replaceAll('\\', '/').replace(/^\//, ''))
+    .filter(name => !name.startsWith('node_modules/') && !archived.statFile(archive, join(...name.split('/'))).files)
+  for (const required of ['package.json', 'src/main.mjs', 'runtime-support/browser-component.json']) assert.ok(rootFiles.includes(required), required)
+  const unexpected = rootFiles.filter(name => name !== 'package.json' && !name.startsWith('src/') && !name.startsWith('runtime-support/'))
+  assert.deepEqual(unexpected.slice(0, 5), [], 'App-root test files, build scripts and preview images must stay outside the archive')
   for (const current of Object.values(desktopPackageAliases)) {
     const root = join(stage.from, current)
     for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {

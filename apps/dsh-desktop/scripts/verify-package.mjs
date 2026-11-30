@@ -58,6 +58,7 @@ if (!communityQr || communityQr !== await createCommunityQrImage()) {
 }
 const desktopManifest = JSON.parse(await readFile(join(appDir, 'package.json'), 'utf8'))
 const unpackedModules = join(resources, 'app.asar.unpacked', 'node_modules')
+const packagingConfig = YAML.parse(await readFile(join(appDir, 'electron-builder.yml'), 'utf8'))
 const { packageSupportsPlatform, verifyWindowsOfficePayload } = afterPack
 const ELECTRON_LOCALES = Object.freeze(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak'])
 const requiredPackages = [
@@ -539,6 +540,7 @@ const packagedSdkIdentity = await verifyPackagedRuntimeSdkIdentity(resources, {
 })
 console.log(`verified ${packagedSdkIdentity.runtimeFiles.length} physical unpacked Runtime files and ${packagedSdkIdentity.consumers.length} SDK consumers sharing ${packagedSdkIdentity.canonicalURL}`)
 console.log(`verified SHA256 integrity for ${verifyAsarIntegrity(join(resources, 'app.asar'), {
+  applicationFiles: packagingConfig.files,
   requiredFiles: ['runtime-support/community-plugin-known-issues.json', 'runtime-support/context-model-prices.NOTICE.txt'],
 })} packed ASAR files`)
 await access(join(resources, 'app-icon.png'))
@@ -594,7 +596,6 @@ if (!allowMissingUpdateMetadata) await assertPackagedUpdateIdentity(join(resourc
 // electron-builder only refreshes builder-effective-config.yaml when stdout is a
 // TTY, so that file is commonly stale in CI. Validate the same config file the
 // successful package command consumed instead of trusting a leftover artifact.
-const packagingConfig = YAML.parse(await readFile(join(appDir, 'electron-builder.yml'), 'utf8'))
 if (packagingConfig.compression !== 'normal') {
   throw new Error('packaging config must use normal compression for bounded install latency')
 }
