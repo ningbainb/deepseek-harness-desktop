@@ -50,6 +50,9 @@ const followUpPrompt = 'What changes when that filter has no matching rows?'
 const followUpFinish = 'The existing diagram now includes the empty-result path.'
 const fastOpsPrompt = 'Run the syntax and terminal output verification in this project.'
 const fastOpsFinish = 'Syntax and lossless terminal verification complete.'
+const searchMarker = 'nbfastFollowupProbe'
+const searchLine = 'x'.repeat(340) + searchMarker + '(17)'
+const searchPath = 'search-followup.txt'
 const fastOpsSource = 'export function installRoute() {\n  // ctx.on("ignored", handle)\n  ctx.on(\n    "ready",\n    handle\n  );\n}\n'
 const rawTerminalOutput = 'fast-ops:start\n'
   + 'WARN repeated verification output retained in the raw terminal result\n'.repeat(96)
@@ -94,6 +97,7 @@ const server = createServer(async (req, res) => {
       const textOf = content => typeof content === 'string' ? content : content.map(item => item.text).join('')
       if (!responseFor('call_fast_catalog')) {
         writeCall('fast_discover', 'call_fast_catalog', JSON.stringify({ action: 'list', query: '表格' }))
+        writeCall('fast_search', 'call_search_files', JSON.stringify({ mode: 'grep', view: 'files', pattern: searchMarker }), 1)
         write({}, 'tool_calls')
       } else if (!responseFor('call_fast_discover')) {
         const listing = JSON.parse(textOf(responseFor('call_fast_catalog')))
@@ -102,9 +106,31 @@ const server = createServer(async (req, res) => {
         assert.equal(toolNames.has('fast_read_table'), false)
         assert.ok(toolNames.has('fast_discover'))
         assert.equal(toolNames.has('fast_outline'), false, 'specialized syntax tools remain lazy')
+        const overview = JSON.parse(textOf(responseFor('call_search_files')))
+        assert.equal(overview.view, 'files')
+        assert.equal(overview.filesMatched, 1)
+        assert.equal(overview.totalMatches, 1)
+        const [file] = overview.items
+        assert.equal(file.path, searchPath)
+        assert.equal(file.firstLine, 2)
+        assert.equal(file.matchingLines, 1)
+        assert.equal('text' in file, false)
+        assert.match(file.revision, /^[a-f0-9]{64}$/u)
         writeCall('fast_discover', 'call_fast_discover', JSON.stringify({ query: 'all' }))
+        writeCall('fast_search', 'call_search_hit', JSON.stringify({ mode: 'grep', view: 'matches',
+          path: file.path, expectedRevision: file.revision, pattern: searchMarker }), 1)
+        writeCall('fast_read_files', 'call_search_read', JSON.stringify({ files: [{
+          path: file.path, expectedRevision: file.revision, offset: file.firstLine, limit: 1,
+        }] }), 2)
         write({}, 'tool_calls')
       } else if (!responseFor('call_fast_outline')) {
+        const hit = JSON.parse(textOf(responseFor('call_search_hit'))).items[0]
+        const original = JSON.parse(textOf(responseFor('call_search_read'))).items[0]
+        assert.equal(original.content, searchLine)
+        assert.equal(hit.line, 2)
+        assert.equal(hit.column, 341)
+        assert.equal(hit.endColumn, hit.column + searchMarker.length)
+        assert.equal(hit.text.slice(hit.column - hit.textStartColumn, hit.endColumn - hit.textStartColumn), searchMarker)
         assert.ok(toolNames.has('fast_outline') && toolNames.has('fast_ast_search'))
         writeCall('fast_outline', 'call_fast_outline', JSON.stringify({ path: 'sample.ts' }))
         writeCall('fast_ast_search', 'call_fast_search', JSON.stringify({
@@ -366,6 +392,7 @@ async function verifyExpandedStaticArtifact(artifact, timeout) {
 try {
   await Promise.all([mkdir(home), mkdir(userData), mkdir(fastOpsWorkspace), mkdir(documentsDir, { recursive: true }), mkdir(artifactWorkspace)])
   await writeFile(join(fastOpsWorkspace, 'sample.ts'), fastOpsSource)
+  await writeFile(join(fastOpsWorkspace, searchPath), 'title\r\n' + searchLine + '\r\n')
   await writeFile(join(fastOpsWorkspace, wideField.path), wideField.text)
   await writeFile(join(fastOpsWorkspace, 'terminal-output.cjs'), 'process.stdout.write(' + JSON.stringify(rawTerminalOutput) + ')\n')
   await new Promise((resolve, reject) => {
@@ -589,6 +616,7 @@ try {
   await verifyFastOps()
   assert.deepEqual(fixtureErrors, [])
   console.log('PASS Artifact streaming, inline sizing, natural follow-up patch, sandboxed actions, versions, themes, fullscreen, fences and legacy replay')
+  console.log('PASS grep file overview, match-centered excerpt and revision-checked follow-up through the composer')
   console.log('PASS browsing the bilingual nbfast catalog leaves schemas unchanged')
   console.log('PASS nbfast lazy discovery, native AST, scoped terminal reference paging and metrics')
   console.log('PASS nbfast legacy projection and complete multi-page recovery of a structured field over 64 KiB')

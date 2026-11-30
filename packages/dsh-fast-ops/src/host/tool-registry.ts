@@ -297,7 +297,7 @@ export class FastOpsController implements FastOpsResultsService {
           return [
             '## nbfast Token-Efficiency Tips',
             '- Prefer `fast_read_files` to inspect multiple files/ranges in a single turn and obtain SHA-256 `revision` tokens.',
-            '- Use `fast_search` for workspace glob/grep. For an unfamiliar symbol or call site, request `contextLines: 2` to get merged excerpts and their file revisions in one call. Reuse the revision for `fast_edit_batch` when the excerpt is sufficient. Read larger excerpts from `contextRef` via `fast_result`; call `fast_discover` when a specialized tool is needed.',
+            '- For broad grep, use fast_search view:"files" to get counts, firstLine and revision. Narrow to one path with view:"matches" for centered hits and contextLines:2 for surrounding lines. Pass expectedRevision to check follow-up grep or fast_read_files against the selected version. Page spilled refs with fast_result.',
             '- Use `fast_outline` for declaration signatures and `fast_ast_search` for source patterns. Run `fast_ast_rewrite` in preview mode before supplying its file revisions to apply a rewrite.',
           ].join('\n')
         },
@@ -365,6 +365,7 @@ export class FastOpsController implements FastOpsResultsService {
                 required: ['path'],
                 properties: {
                   path: { type: 'string' },
+                  expectedRevision: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Only return text from this observed file revision.' },
                   preserveLineEndings: { type: 'boolean', description: 'Keep original line endings in the range for exact edits.' },
                   offset: { type: 'integer', description: '1-based start line; default 1.' },
                   limit: { type: 'integer', description: '1-2000 lines; default 200.' },
@@ -403,6 +404,8 @@ export class FastOpsController implements FastOpsResultsService {
           required: ['mode'],
           properties: {
             mode: { type: 'string', enum: ['glob', 'grep'] },
+            view: { type: 'string', enum: ['files', 'matches'], description: 'Grep: files pages matching files without content. Matches centers a 240-unit excerpt around the first hit and gives 1-based UTF-16 column, exclusive endColumn and textStartColumn. Omit for legacy line previews.' },
+            expectedRevision: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'For matches view on an explicit file: require its previous SHA-256.' },
             path: { type: 'string', description: 'Relative workspace file or directory; default ".".' },
             include: { type: 'array', items: { type: 'string' } },
             pattern: { type: 'string', description: 'Required for grep.' },
@@ -428,6 +431,7 @@ export class FastOpsController implements FastOpsResultsService {
               maxInlineBytes: settings.maxInlineBytes,
               ttlMs: settings.resultCacheTtlMs,
               cache: this.cache,
+              signal: exec?.signal,
             },
           )
           if ('spilled' in res && res.spilled) {

@@ -742,6 +742,9 @@ const DEFAULT_IGNORED_DIRS = /* @__PURE__ */ new Set([
 	".next",
 	"target"
 ]);
+function isFileRevision(value) {
+	return typeof value === "string" && /^[a-f0-9]{64}$/u.test(value);
+}
 const LINE_INDEX_STRIDE = 256;
 function indexReadSnapshot(bytes) {
 	const checkpoints = [0];
@@ -756,6 +759,18 @@ function indexReadSnapshot(bytes) {
 		checkpoints,
 		totalLines,
 		revision: sha256Hex(bytes)
+	};
+}
+async function readRangeSnapshot(path) {
+	const bytes = await readFile(path);
+	const error = isLikelyBinary(bytes) ? "binary-file" : !isUtf8(bytes) ? "invalid-utf8" : void 0;
+	if (!error) return indexReadSnapshot(bytes);
+	let revision;
+	return {
+		error,
+		get revision() {
+			return revision ??= sha256Hex(bytes);
+		}
 	};
 }
 /** Seek from the closest indexed line, without allocating strings for unrequested lines. */
@@ -780,20 +795,25 @@ async function readFilesBatch(rootDir, files, options = {}) {
 			path: item.path,
 			error: resolved.error
 		};
+		if (item.expectedRevision !== void 0 && !isFileRevision(item.expectedRevision)) return {
+			path: resolved.relativePath,
+			error: "invalid-expected-revision"
+		};
 		try {
 			let snapshot = snapshots.get(resolved.absolutePath);
 			if (!snapshot) {
-				snapshot = readFile(resolved.absolutePath).then((bytes) => {
-					if (isLikelyBinary(bytes)) return "binary-file";
-					if (!isUtf8(bytes)) return "invalid-utf8";
-					return indexReadSnapshot(bytes);
-				});
+				snapshot = readRangeSnapshot(resolved.absolutePath);
 				snapshots.set(resolved.absolutePath, snapshot);
 			}
 			const file = await snapshot;
-			if (typeof file === "string") return {
+			if (item.expectedRevision !== void 0 && item.expectedRevision !== file.revision) return {
 				path: resolved.relativePath,
-				error: file
+				error: "revision-mismatch",
+				currentRevision: file.revision
+			};
+			if ("error" in file) return {
+				path: resolved.relativePath,
+				error: file.error
 			};
 			const offset = Math.max(1, Math.floor(item.offset ?? 1));
 			const limit = Math.max(1, Math.min(2e3, Math.floor(item.limit ?? 200)));
@@ -920,10 +940,11 @@ var ScanCoverage = class {
 		};
 	}
 };
-async function discoverFiles(rootDir, base, includeHidden, maxFiles) {
+async function discoverFiles(rootDir, base, includeHidden, maxFiles, requireSingleFile = false, signal) {
 	const files = [];
 	const coverage = new ScanCoverage();
 	async function walk(directory) {
+		signal?.throwIfAborted();
 		let entries;
 		try {
 			entries = await readdir(join(rootDir, directory), { withFileTypes: true });
@@ -931,6 +952,7 @@ async function discoverFiles(rootDir, base, includeHidden, maxFiles) {
 			coverage.skip(directory, "read-failed");
 			return;
 		}
+		signal?.throwIfAborted();
 		entries.sort((a, b) => a.name.localeCompare(b.name));
 		for (const entry of entries) {
 			if (coverage.reasons.has("file-limit")) return;
@@ -948,10 +970,12 @@ async function discoverFiles(rootDir, base, includeHidden, maxFiles) {
 	}
 	try {
 		const info = await stat(join(rootDir, base));
+		if (requireSingleFile && !info.isFile()) return { error: "revision-requires-single-file" };
 		if (info.isDirectory()) await walk(base);
 		else if (info.isFile()) files.push(base);
 		else return { error: "unsupported-file-type" };
 	} catch (error) {
+		signal?.throwIfAborted();
 		return { error: error.code === "ENOENT" ? "not-found" : "read-failed" };
 	}
 	return {
@@ -1010,6 +1034,24 @@ function previewWithinBudget(rows, maxRows, maxBytes) {
 const MAX_CONTEXT_LINES_AROUND_MATCH = 5;
 const MAX_CONTEXT_BLOCK_LINES = 16;
 const MAX_CONTEXT_LINE_LENGTH = 240;
+/** Keep the selected hit in view while reporting offsets in the original line. */
+function matchExcerpt(line, hit) {
+	const width = MAX_CONTEXT_LINE_LENGTH;
+	const column = hit.index + 1;
+	const endColumn = column + hit[0].length;
+	const padding = Math.max(0, Math.floor((width - hit[0].length) / 2));
+	let start = Math.max(0, Math.min(hit.index - padding, line.length - width));
+	let end = Math.min(line.length, start + width);
+	if (start > 0 && line.codePointAt(start - 1) > 65535) start++;
+	if (end < line.length && line.codePointAt(end - 1) > 65535) end--;
+	return {
+		text: line.slice(start, end),
+		column,
+		endColumn,
+		textStartColumn: start + 1,
+		truncated: start !== 0 || end !== line.length
+	};
+}
 function collectSearchContext(path, revision, lines, matchLines, radius) {
 	const ranges = [];
 	for (const line of matchLines) {
@@ -1047,22 +1089,142 @@ function collectSearchContext(path, revision, lines, matchLines, radius) {
 	}
 	return context;
 }
+function countMatchingLines(source, regex) {
+	let firstLine = 0;
+	let matchingLines = 0;
+	let start = 0;
+	for (let line = 1;; line++) {
+		const newline = source.indexOf("\n", start);
+		let end = newline < 0 ? source.length : newline;
+		if (newline >= 0 && source.charCodeAt(end - 1) === 13) end--;
+		if (regex.test(source.slice(start, end))) {
+			if (matchingLines === 0) firstLine = line;
+			matchingLines++;
+		}
+		if (newline < 0) return {
+			firstLine,
+			matchingLines
+		};
+		start = newline + 1;
+	}
+}
+async function searchFileOverview(rootDir, files, regex, coverage, page, options) {
+	const items = [];
+	let filesMatched = 0;
+	let totalMatches = 0;
+	for (const path of files.sort()) {
+		options.signal?.throwIfAborted();
+		const snapshot = await readScanFile(join(rootDir, path), path, coverage);
+		options.signal?.throwIfAborted();
+		if (!snapshot) continue;
+		const { firstLine, matchingLines } = countMatchingLines(snapshot.toString("utf8"), regex);
+		if (!matchingLines) continue;
+		if (filesMatched >= page.offset && items.length < page.limit) items.push({
+			path,
+			firstLine,
+			matchingLines,
+			revision: sha256Hex(snapshot)
+		});
+		filesMatched++;
+		totalMatches += matchingLines;
+	}
+	const next = page.offset + items.length;
+	const result = {
+		ok: true,
+		mode: "grep",
+		view: "files",
+		filesMatched,
+		totalMatches,
+		...coverage.summary(),
+		items,
+		nextOffset: next < filesMatched ? next : null,
+		spilled: false
+	};
+	const maxInlineBytes = options.maxInlineBytes ?? 16384;
+	if (Buffer.byteLength(JSON.stringify(items)) <= maxInlineBytes || !items.length) return result;
+	if (options.cache && options.sessionId) {
+		const ref = options.cache.tryPut({
+			sessionId: options.sessionId,
+			principalId: options.principalId,
+			ttlMs: options.ttlMs ?? 36e5,
+			producerTool: "fast_search",
+			items,
+			preview: `fast_search: ${items.length} files from offset ${page.offset}`
+		});
+		if (!ref) return {
+			ok: false,
+			error: "result-exceeds-cache-capacity",
+			items: []
+		};
+		return {
+			...result,
+			items: previewWithinBudget(items, 15, maxInlineBytes),
+			ref,
+			refOffset: page.offset,
+			spilled: true
+		};
+	}
+	const preview = previewWithinBudget(items, items.length, maxInlineBytes);
+	if (!preview.length) return {
+		ok: false,
+		error: "row-exceeds-max-bytes",
+		items: []
+	};
+	const nextOffset = page.offset + preview.length;
+	return {
+		...result,
+		items: preview,
+		nextOffset: nextOffset < filesMatched ? nextOffset : null
+	};
+}
 async function searchWorkspace(rootDir, params, options = {}) {
+	options.signal?.throwIfAborted();
+	if (params.view !== void 0) {
+		if (params.view !== "files" && params.view !== "matches") return {
+			ok: false,
+			error: "invalid-search-view",
+			items: []
+		};
+		if (params.mode !== "grep") return {
+			ok: false,
+			error: "view-requires-grep",
+			items: []
+		};
+	}
 	const base = resolveSafeWorkspacePath(rootDir, params.path ?? ".");
 	if (!base.ok) return {
 		ok: false,
 		error: base.error,
 		items: []
 	};
+	const pin = params.expectedRevision;
+	if (pin !== void 0) {
+		if (!isFileRevision(pin)) return {
+			ok: false,
+			error: "invalid-expected-revision",
+			items: []
+		};
+		if (params.mode !== "grep" || !params.path || params.view !== void 0 && params.view !== "matches") return {
+			ok: false,
+			error: "revision-requires-single-file",
+			items: []
+		};
+	}
 	const matcher = compileGlobMatcher(params.include);
-	const scan = await discoverFiles(rootDir, base.relativePath, params.includeHidden === true, 8e3);
+	const scan = await discoverFiles(rootDir, base.relativePath, params.includeHidden === true, 8e3, pin !== void 0, options.signal);
 	if ("error" in scan) return {
 		ok: false,
 		error: scan.error,
 		items: []
 	};
+	options.signal?.throwIfAborted();
 	const { files, coverage } = scan;
 	const eligible = files.filter(matcher);
+	if (pin !== void 0 && !eligible.length) return {
+		ok: false,
+		error: "revision-path-excluded",
+		items: []
+	};
 	const offset = Math.max(0, Math.floor(params.offset ?? 0));
 	const limit = Math.max(1, Math.min(500, Math.floor(params.limit ?? 80)));
 	if (params.mode === "glob") {
@@ -1095,6 +1257,10 @@ async function searchWorkspace(rootDir, params, options = {}) {
 			items: []
 		};
 	}
+	if (params.view === "files") return searchFileOverview(rootDir, eligible, regex, coverage, {
+		offset,
+		limit
+	}, options);
 	const matches = [];
 	const context = [];
 	const requestedContext = params.contextLines ?? 0;
@@ -1105,12 +1271,34 @@ async function searchWorkspace(rootDir, params, options = {}) {
 	let totalMatches = 0;
 	let moreMatches = false;
 	for (const relPath of eligible) {
+		options.signal?.throwIfAborted();
 		const buf = await readScanFile(join(rootDir, relPath), relPath, coverage);
-		if (!buf) continue;
+		options.signal?.throwIfAborted();
+		if (!buf) {
+			if (pin !== void 0) return {
+				ok: false,
+				path: relPath,
+				error: coverage.skippedPaths[0]?.reason ?? "binary-file",
+				items: []
+			};
+			continue;
+		}
+		if (pin !== void 0) {
+			const currentRevision = sha256Hex(buf);
+			if (currentRevision !== pin) return {
+				ok: false,
+				path: relPath,
+				error: "revision-mismatch",
+				currentRevision,
+				items: []
+			};
+		}
 		const lines = buf.toString("utf8").split(/\r?\n/u);
 		const pagedMatchLines = [];
 		for (let idx = 0; idx < lines.length; idx++) {
-			if (!regex.test(lines[idx])) continue;
+			const line = lines[idx];
+			const hit = params.view === "matches" ? regex.exec(line) : null;
+			if (params.view === "matches" ? !hit : !regex.test(line)) continue;
 			if (matches.length === windowSize) {
 				moreMatches = true;
 				coverage.reasons.add("match-limit");
@@ -1120,14 +1308,21 @@ async function searchWorkspace(rootDir, params, options = {}) {
 			const index = totalMatches++;
 			if (index < windowStart) continue;
 			if (radius > 0 && index >= offset && index < offset + limit) pagedMatchLines.push(idx + 1);
-			const snippet = lines[idx].length > 240 ? lines[idx].slice(0, 240).replace(/[\uD800-\uDBFF]$/u, "") + "..." : lines[idx];
-			matches.push({
+			if (hit) matches.push({
 				path: relPath,
 				line: idx + 1,
-				text: snippet
+				...matchExcerpt(line, hit)
 			});
+			else {
+				const text = line.length > 240 ? line.slice(0, 240).replace(/[\uD800-\uDBFF]$/u, "") + "..." : line;
+				matches.push({
+					path: relPath,
+					line: idx + 1,
+					text
+				});
+			}
 		}
-		if (pagedMatchLines.length > 0) context.push(...collectSearchContext(relPath, sha256Hex(buf), lines, pagedMatchLines, radius));
+		if (pagedMatchLines.length > 0) context.push(...collectSearchContext(relPath, pin ?? sha256Hex(buf), lines, pagedMatchLines, radius));
 		if (moreMatches) break;
 	}
 	const pageStart = offset - windowStart;
@@ -1172,6 +1367,7 @@ async function searchWorkspace(rootDir, params, options = {}) {
 		}
 	}
 	const contextOutput = radius === 0 ? {} : contextRef ? { contextRef } : { context };
+	const matchView = params.view === "matches" ? { view: "matches" } : {};
 	if (ref) return {
 		ok: true,
 		mode: "grep",
@@ -1182,6 +1378,7 @@ async function searchWorkspace(rootDir, params, options = {}) {
 		nextOffset: moreMatches ? totalMatches : null,
 		refOffset: windowStart,
 		ref,
+		...matchView,
 		...contextOutput,
 		spilled: true
 	};
@@ -1193,6 +1390,7 @@ async function searchWorkspace(rootDir, params, options = {}) {
 		...coverage.summary(),
 		items: paged,
 		nextOffset: moreMatches || offset + paged.length < totalMatches ? offset + paged.length : null,
+		...matchView,
 		...contextOutput,
 		spilled: contextRef !== void 0
 	};
@@ -3095,7 +3293,7 @@ var FastOpsController = class {
 					return [
 						"## nbfast Token-Efficiency Tips",
 						"- Prefer `fast_read_files` to inspect multiple files/ranges in a single turn and obtain SHA-256 `revision` tokens.",
-						"- Use `fast_search` for workspace glob/grep. For an unfamiliar symbol or call site, request `contextLines: 2` to get merged excerpts and their file revisions in one call. Reuse the revision for `fast_edit_batch` when the excerpt is sufficient. Read larger excerpts from `contextRef` via `fast_result`; call `fast_discover` when a specialized tool is needed.",
+						"- For broad grep, use fast_search view:\"files\" to get counts, firstLine and revision. Narrow to one path with view:\"matches\" for centered hits and contextLines:2 for surrounding lines. Pass expectedRevision to check follow-up grep or fast_read_files against the selected version. Page spilled refs with fast_result.",
 						"- Use `fast_outline` for declaration signatures and `fast_ast_search` for source patterns. Run `fast_ast_rewrite` in preview mode before supplying its file revisions to apply a rewrite."
 					].join("\n");
 				}
@@ -3167,6 +3365,11 @@ var FastOpsController = class {
 							required: ["path"],
 							properties: {
 								path: { type: "string" },
+								expectedRevision: {
+									type: "string",
+									pattern: "^[a-f0-9]{64}$",
+									description: "Only return text from this observed file revision."
+								},
 								preserveLineEndings: {
 									type: "boolean",
 									description: "Keep original line endings in the range for exact edits."
@@ -3215,6 +3418,16 @@ var FastOpsController = class {
 							type: "string",
 							enum: ["glob", "grep"]
 						},
+						view: {
+							type: "string",
+							enum: ["files", "matches"],
+							description: "Grep: files pages matching files without content. Matches centers a 240-unit excerpt around the first hit and gives 1-based UTF-16 column, exclusive endColumn and textStartColumn. Omit for legacy line previews."
+						},
+						expectedRevision: {
+							type: "string",
+							pattern: "^[a-f0-9]{64}$",
+							description: "For matches view on an explicit file: require its previous SHA-256."
+						},
 						path: {
 							type: "string",
 							description: "Relative workspace file or directory; default \".\"."
@@ -3249,7 +3462,8 @@ var FastOpsController = class {
 						...this.cacheScope(exec?.agent),
 						maxInlineBytes: settings.maxInlineBytes,
 						ttlMs: settings.resultCacheTtlMs,
-						cache: this.cache
+						cache: this.cache,
+						signal: exec?.signal
 					});
 					if ("spilled" in res && res.spilled) {
 						this.recordSpill(exec?.agent);

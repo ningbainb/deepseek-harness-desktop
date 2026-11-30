@@ -26,6 +26,20 @@ nbfast（`@ningbainb/dsh-fast-ops`）为 DeepSeek Harness 社区桌面版提供�
 | `fast_read_table` | 按列选择、按零基行号读取 CSV 或 TSV。支持 UTF-8 BOM、引号内换行与文件末尾的空引号记录。溢出时，在缓存配额内保留有序的完整列投影。 |
 | `fast_result` | 在原会话读取、筛选或投影固定快照。`equals` 最多接受 16 个键，`fields` 最多接受 32 个字段名。字段超出单页预算时使用返回的原始行号，分段示例见下文。 |
 
+## 从仓库概览追到一行代码
+
+想知道哪些文件用到了 `registerRoute`，先向 `fast_search` 传以下参数。每个命中文件给出路径、命中行数、第一条命中的行号和本次读取的 SHA-256 版本。
+
+```json
+{"mode":"grep","view":"files","pattern":"registerRoute","literal":true,"limit":30}
+```
+
+概览按文件分页。`offset` 从 0 开始，`nextOffset` 给出下一批文件的位置，溢出引用从局部第 0 行开始。`totalMatches` 按行计数，同一行出现三次只计一行。`complete: false` 时只统计已扫描的范围。计算概览总数需要扫描符合条件的文件，每次翻页会重新扫描。已知文件路径或只需要一个命中时可直接做行搜索。
+
+选定一个文件后，将它的路径和版本传给 `fast_search` 的 `view: "matches"`，版本参数叫 `expectedRevision`。每个命中行返回首处匹配附近最多 240 个 UTF-16 单元的原文。行号和列号从 1 开始，`endColumn` 指向匹配结束后的第一列，`textStartColumn` 指明片段起始列。省略 `view` 继续使用原有的行首预览。
+
+要看原文，向 `fast_read_files` 传入 `files: [{ path, offset: firstLine, limit: 8, expectedRevision: revision }]`，变量来自选定的概览条目。源文件变化时会报告版本冲突或读取错误，可重新检索再定位。结构性问题可把选定路径交给 `fast_ast_search` 核对语法模式。
+
 ## 分段读取大字段
 
 使用 `fast_result` 的 `page` 操作按行分页，可通过 `equals` 筛选、通过 `fields` 选择列。若一行超过字节预算，响应会给出从零开始的原始行号 `rowIndex` 及建议字段名。继续用同一引用读取所需字段。例如，响应给出的行号为 3，字段为 `content`，可使用以下请求。

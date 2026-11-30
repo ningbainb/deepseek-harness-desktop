@@ -26,6 +26,20 @@ Spill references follow access order when the cache fills. If a structured resul
 | `fast_read_table` | Read CSV or TSV with column selection and zero-based row paging. UTF-8 BOMs, multiline quoted values and a final quoted empty record are supported. A spill retains the full ordered projection within the reference quota. |
 | `fast_result` | Read, filter or project an immutable snapshot in its originating session. `equals` accepts up to 16 keys, `fields` up to 32 names. Use the returned raw row index for a field larger than the page budget. See the cursor example below. |
 
+## From repository overview to a line of code
+
+To find which files use `registerRoute`, pass the following arguments to `fast_search`. Each matching file contributes its path, count of matching lines, first matching line number and SHA-256 revision from that read.
+
+```json
+{"mode":"grep","view":"files","pattern":"registerRoute","literal":true,"limit":30}
+```
+
+The overview pages by file. The zero-based `offset` and `nextOffset` address file groups, and a spilled page reference starts at local row zero. `totalMatches` counts matching lines. Three occurrences on one line count once. When `complete: false`, totals cover the observed scope. Each overview page scans eligible files to compute totals. A direct line search takes fewer steps when the file is already known or one match suffices.
+
+For a selected file, pass its path and revision to `fast_search` with `view: "matches"`, using the `expectedRevision` argument. Each matching line yields up to 240 UTF-16 units of source around its first match. Line and column positions start at one. `endColumn` is exclusive and `textStartColumn` locates the excerpt within the original line. Omitting `view` keeps the original line-prefix preview.
+
+For source text, pass `files: [{ path, offset: firstLine, limit: 8, expectedRevision: revision }]` to `fast_read_files` using values from the selected overview row. A changed source returns a revision conflict or read error so the caller can search again. For structural questions, pass the selected path to `fast_ast_search` to check a syntax pattern.
+
 ## Reading large fields
 
 Use the usual `fast_result` action `page` to page rows, including `equals` filters and `fields` projections. If a row exceeds the byte budget, the response includes its original zero-based `rowIndex` and field name suggestions. Request one field from that same reference. For example, if the response reports row 3 and the field is `content`, send this request.
