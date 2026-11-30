@@ -1521,7 +1521,10 @@
       "features": [
         "bilingual-current-version-cards",
         "shown-once-per-version",
-        "reopen-from-help-menu"
+        "reopen-from-help-menu",
+        "native-single-column-highlights-with-responsive-actions",
+        "keyboard-dismiss-returns-to-opener-without-stealing-action-focus",
+        "accessible-unread-indicator-clears-on-display"
       ]
     },
     {
@@ -1655,6 +1658,7 @@
         "real-sdk-hmr-module-owner-and-poll-interval-survive-settings-reload-restart-and-profile-repair",
         "client-hmr-poll-interval-is-sdk-live-editable-and-sampled-after-each-completed-scan",
         "pipe-http-responses-propagate-real-writable-backpressure-and-consumer-driven-drain",
+        "pipe-reads-split-utf8-frames-in-linear-time-and-serializes-each-physical-frame-once",
         "retained-sidebar-host-uses-sdk-connection-auth-instead-of-removed-web-runtime",
         "mobile-gateway-keeps-pairing-resource-isolation-with-explicit-noninteractive-sdk-peer",
         "official-surface-context-advertises-real-desktop-url-without-tcp-listener",

@@ -12,7 +12,7 @@
       "status": "supported",
       "upstreamVersion": "0.2.3-alpha.2",
       "providerId": "dsh-cli-provider-v1",
-      "desktopRange": "=5.7.0",
+      "desktopRange": "=6.0.0",
       "capabilities": [
         {
           "id": "host-service.register",
@@ -55,12 +55,12 @@
           "status": "unsupported"
         }
       ],
-      "verifiedAt": "2026-11-29",
+      "verifiedAt": "2026-12-01",
       "matrixArtifact": "docs/launch/release-notes.md",
       "knownIssues": [
-        "Desktop 5.7.0 uses the public DSH 0.2.3-alpha.2 SDK cohort. Package, session and native acceptance each require executed evidence.",
         "Optional M2/P2 combination, legacy team history and actual installed upgrade/rollback remain subject to executed acceptance.",
-        "The 5.7 privacy shield targets the 0.2.3-alpha.2 service and composer contracts. The optional subprocess HTTP proxy covers clients that honor proxy settings.",
+        "The desktop uses the public DSH 0.2.3-alpha.2 SDK cohort. Package, session and native acceptance each require executed evidence.",
+        "The privacy shield targets the 0.2.3-alpha.2 service and composer contracts. The optional subprocess HTTP proxy covers clients that honor proxy settings.",
         "Windows results do not certify macOS/Linux; preview acceptance requires matching native workflow SHA and uploaded artifacts."
       ],
       "evidence": {

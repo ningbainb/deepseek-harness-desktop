@@ -1,6 +1,6 @@
 # Desktop 2.5 DSH coupling audit
 
-Authoritative Desktop version: 5.7.0.
+Authoritative Desktop version: 6.0.0.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
@@ -986,7 +986,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-terminal.mjs | 105 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-update-shutdown.mjs | 80 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-update-shutdown.mjs | 143 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-window-chrome.mjs | 69 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-window-chrome.mjs | 96 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workshop-lifecycle.mjs | 79 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workspace-checkpoints.mjs | 130 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 38 | profileDir |

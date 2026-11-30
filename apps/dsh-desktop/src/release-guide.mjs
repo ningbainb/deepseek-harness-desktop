@@ -11,6 +11,46 @@ export const RELEASE_GUIDE_VERSION = DESKTOP_MANIFEST_VERSION
 export const RELEASE_GUIDE_SURFACE_ID = 'dsh-desktop-release-guide'
 
 export const RELEASE_GUIDES = Object.freeze({
+  '6.0.0': Object.freeze({
+    zh: Object.freeze({
+      badge: '版本新功能',
+      title: '在对话里操作网页和窗口',
+      subtitle: '告诉 ningbaiuse 要完成什么，也可以指定哪些内容要保持原样。',
+      hint: '可在帮助菜单中再次打开「本版本新功能」',
+      done: '开始使用',
+      closeLabel: '关闭版本新功能引导',
+      items: Object.freeze([
+        Object.freeze({ id: 'browser-workflow', icon: 'layout', title: '填写网页表单并核对结果',
+          description: '试试说“把 Production 的通知频率改成每周，保存后告诉我结果，保留 Staging”。',
+          actionLabel: '选择模型', actionKind: 'models' }),
+        Object.freeze({ id: 'window-controls', icon: 'inbox', title: '点对同名按钮',
+          description: '可以说“保存项目分组，个人设置保持原样”。找不到目标或有多个相同候选时，ningbaiuse 会拦下点击。' }),
+        Object.freeze({ id: 'visual-preview', icon: 'layout', title: '按需看一眼画面',
+          description: '用支持图像输入的模型要求预览当前网页或窗口。日常操作使用控件文本，点击前会重新定位。' }),
+        Object.freeze({ id: 'nbfast-follow', icon: 'terminal', title: '只读需要的搜索结果',
+          description: '用 nbfast 搜索代码，选中命中项再读上下文。长字段可以分段读完，原有按行分页仍可用。' }),
+      ]),
+    }),
+    en: Object.freeze({
+      badge: "What's New",
+      title: 'Work with pages and windows from chat',
+      subtitle: 'Tell ningbaiuse what to do and which settings to leave alone.',
+      hint: "Reopen What's New from the Help menu",
+      done: 'Get started',
+      closeLabel: "Close What's New guide",
+      items: Object.freeze([
+        Object.freeze({ id: 'browser-workflow', icon: 'layout', title: 'Fill a web form and check the result',
+          description: 'Try “Set Production notifications to Weekly, save, and tell me what changed. Leave Staging untouched.”',
+          actionLabel: 'Choose a model', actionKind: 'models' }),
+        Object.freeze({ id: 'window-controls', icon: 'inbox', title: 'Choose the right Save button',
+          description: 'Ask to save Project and leave Personal untouched. ningbaiuse blocks the click if the target is missing or multiple controls match.' }),
+        Object.freeze({ id: 'visual-preview', icon: 'layout', title: 'Request a visual preview',
+          description: 'Ask an image-capable model to preview the current page or window. Routine actions use control text and locate the target again before clicking.' }),
+        Object.freeze({ id: 'nbfast-follow', icon: 'terminal', title: 'Read the search results you need',
+          description: 'Search with nbfast, then open a match for context. Read long fields in chunks or use the existing row-based pagination.' }),
+      ]),
+    }),
+  }),
   '5.7.0': Object.freeze({
     zh: Object.freeze({
       badge: '版本新功能',
@@ -412,274 +452,192 @@ export class ReleaseGuideStore {
 
 export const RELEASE_GUIDE_CSS = `
 #${RELEASE_GUIDE_SURFACE_ID} {
+  --rg-paper: #fff;
+  --rg-ink: #15171b;
+  --rg-subtle: #59606b;
+  --rg-rule: #e1e3e7;
+  --rg-brand: #416bd4;
+  --rg-mask: rgb(15 20 30 / 24%);
+  --rg-pad: clamp(14px, 4vw, 24px);
+  --rg-text: var(--dsw-alias-label-primary, var(--rg-ink));
+  --rg-secondary: var(--dsw-alias-label-secondary, var(--rg-subtle));
+  --rg-border: var(--dsw-alias-border-l2, var(--rg-rule));
+  --rg-accent: var(--dsw-alias-state-business-primary, var(--rg-brand));
   position: fixed;
   z-index: 2147483640;
   inset: var(--dsh-desktop-window-chrome-height, 32px) 0 0;
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
-  padding: 20px;
-  --dsh-rg-fg: #10131a;
-  --dsh-rg-muted: #5d6472;
-  --dsh-rg-surface: #ffffff;
-  --dsh-rg-card: #f7f8fb;
-  --dsh-rg-border: #e4e7ef;
-  --dsh-rg-accent: #3370ff;
-  --dsh-rg-mask: rgb(15 23 42 / 34%);
-  --dsh-rg-shadow: 0 24px 60px -12px rgb(15 23 42 / 22%), 0 2px 10px rgb(15 23 42 / 8%);
-  color: var(--dsw-alias-label-primary, var(--dsh-rg-fg));
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  box-sizing: border-box;
+  padding: clamp(8px, 3vw, 20px);
+  color: var(--rg-text);
+  font-family: var(--dsw-font-family, inherit);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 200ms ease;
-}
+  transition: opacity 120ms ease;
 
-#${RELEASE_GUIDE_SURFACE_ID}[hidden] { display: none; }
-#${RELEASE_GUIDE_SURFACE_ID}[data-open="true"] { opacity: 1; pointer-events: auto; }
+  &[hidden] { display: none; }
+  &[data-open="true"] { opacity: 1; pointer-events: auto; }
+
+  & .dsh-rg-mask {
+    position: absolute;
+    inset: 0;
+    background: var(--rg-mask);
+  }
+
+  & .dsh-rg-panel {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: min(100%, 560px);
+    max-height: 100%;
+    overflow: hidden;
+    border: 1px solid var(--rg-border);
+    border-radius: 12px;
+    outline: none;
+    background: var(--dsw-alias-bg-overlay, var(--rg-paper));
+    box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+    text-align: start;
+    overflow-wrap: anywhere;
+  }
+
+  & .dsh-rg-header,
+  & .dsh-rg-footer {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    padding-inline: var(--rg-pad);
+  }
+
+  & .dsh-rg-header {
+    align-items: flex-start;
+    padding-block: 18px 14px;
+    border-bottom: 1px solid var(--rg-border);
+  }
+
+  & .dsh-rg-badge {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin: 0 0 5px;
+    color: var(--rg-secondary);
+    font-size: 12px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+  }
+
+  & .dsh-rg-badge-dot {
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    background: var(--rg-accent);
+  }
+
+  & .dsh-rg-title {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  & .dsh-rg-subtitle,
+  & .dsh-rg-card p,
+  & .dsh-rg-hint {
+    color: var(--rg-secondary);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  & .dsh-rg-subtitle { margin: 5px 0 0; }
+
+  & .dsh-rg-grid {
+    min-height: 0;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding-inline: var(--rg-pad);
+  }
+
+  & .dsh-rg-card {
+    display: grid;
+    grid-template-columns: 20px minmax(0, 1fr) auto;
+    align-items: start;
+    column-gap: 10px;
+    padding-block: 12px;
+  }
+
+  & .dsh-rg-card + .dsh-rg-card { border-top: 1px solid var(--rg-border); }
+  & .dsh-rg-icon {
+    display: flex;
+    justify-content: center;
+    margin-top: 2px;
+    color: var(--rg-secondary);
+  }
+
+  & .dsh-rg-card h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+  & .dsh-rg-card p { margin: 3px 0 0; }
+  & .dsh-rg-copy:last-child { grid-column: 2 / -1; }
+  & button {
+    border: 0;
+    border-radius: 5px;
+    padding: 4px 6px;
+    font: inherit;
+    font-size: 13px;
+    line-height: 1.4;
+    cursor: pointer;
+  }
+  & button:focus-visible { outline: 2px solid var(--rg-accent); outline-offset: 2px; }
+
+  & .dsh-rg-close,
+  & .dsh-rg-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+  }
+  & .dsh-rg-close { flex: none; width: 28px; height: 28px; color: var(--rg-secondary); }
+  & .dsh-rg-action { align-self: center; gap: 4px; color: var(--rg-accent); }
+  & .dsh-rg-action svg { flex: none; }
+  & .dsh-rg-close:hover,
+  & .dsh-rg-action:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+
+  & .dsh-rg-footer {
+    align-items: center;
+    padding-block: 11px;
+    border-top: 1px solid var(--rg-border);
+  }
+  & .dsh-rg-hint { margin: 0; font-size: 12px; }
+  & .dsh-rg-primary {
+    flex: none;
+    padding: 6px 14px;
+    color: var(--dsw-alias-button-primary-label, white);
+    background: var(--dsw-alias-button-primary-fill, #385fc4);
+    font-weight: 500;
+  }
+  & .dsh-rg-primary:hover { background: var(--dsw-alias-button-primary-hover, #3053ae); }
+}
 
 html[data-dsh-desktop-chrome-theme="dark"] #${RELEASE_GUIDE_SURFACE_ID} {
-  --dsh-rg-fg: #e8eef5;
-  --dsh-rg-muted: #9aa7b8;
-  --dsh-rg-surface: #151b26;
-  --dsh-rg-card: #1c2432;
-  --dsh-rg-border: #283244;
-  --dsh-rg-accent: #6390ff;
-  --dsh-rg-mask: rgb(3 7 15 / 56%);
-  --dsh-rg-shadow: 0 28px 68px -12px rgb(0 0 0 / 56%), 0 0 0 1px rgb(255 255 255 / 4%) inset;
+  --rg-paper: #1b1d22;
+  --rg-ink: #eceef1;
+  --rg-subtle: #b2b7c1;
+  --rg-rule: #393d45;
+  --rg-brand: #83a3ff;
+  --rg-mask: rgb(0 0 0 / 45%);
 }
 
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-mask {
-  position: absolute;
-  inset: 0;
-  background: var(--dsh-rg-mask);
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
+@media (max-width: 520px) {
+  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-card { grid-template-columns: 18px minmax(0, 1fr); }
+  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-action { grid-column: 2; justify-self: start; margin: 4px 0 0 -6px; }
 }
 
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-panel {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  width: min(676px, calc(100vw - 40px));
-  max-height: calc(100vh - 64px);
-  overflow: hidden;
-  border: 1px solid var(--dsw-alias-border-l2, var(--dsh-rg-border));
-  border-radius: 18px;
-  outline: none;
-  background: var(--dsw-alias-bg-layer-1, var(--dsh-rg-surface));
-  box-shadow: var(--dsh-rg-shadow);
-  transform: translateY(10px) scale(0.985);
-  opacity: 0;
-  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID}[data-open="true"] .dsh-rg-panel {
-  transform: translateY(0) scale(1);
-  opacity: 1;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 22px 24px 16px;
-  border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-border-l2, var(--dsh-rg-border)) 65%, transparent);
-  background: radial-gradient(ellipse 80% 120% at 12% 0%, color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsh-rg-accent)) 9%, transparent), transparent 72%);
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  margin: 0 0 10px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsh-rg-accent)) 22%, transparent);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsh-rg-accent)) 10%, transparent);
-  color: var(--dsw-alias-state-business-primary, var(--dsh-rg-accent));
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  line-height: 1.4;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-badge-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 999px;
-  background: currentColor;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-title {
-  margin: 0;
-  color: var(--dsw-alias-label-primary, var(--dsh-rg-fg));
-  font-size: 19px;
-  font-weight: 650;
-  letter-spacing: -0.015em;
-  line-height: 1.35;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-subtitle {
-  margin: 6px 0 0;
-  color: var(--dsw-alias-label-tertiary, var(--dsh-rg-muted));
-  font-size: 13px;
-  line-height: 1.55;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-close {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  color: var(--dsw-alias-label-tertiary, var(--dsh-rg-muted));
-  background: transparent;
-  cursor: pointer;
-  transition: color 140ms ease, background-color 140ms ease;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-close:hover {
-  color: var(--dsw-alias-label-primary, var(--dsh-rg-fg));
-  background: color-mix(in srgb, var(--dsh-rg-muted) 14%, transparent);
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  min-height: 0;
-  overflow: auto;
-  padding: 16px 24px 20px;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 17px;
-  border: 1px solid var(--dsw-alias-border-l2, var(--dsh-rg-border));
-  border-radius: 14px;
-  background: var(--dsw-alias-bg-layer-2, var(--dsh-rg-card));
-  transition: border-color 160ms ease, transform 160ms ease, box-shadow 160ms ease;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-card:hover {
-  border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsh-rg-accent)) 34%, var(--dsw-alias-border-l2, var(--dsh-rg-border)));
-  box-shadow: 0 6px 18px -6px rgb(15 23 42 / 10%);
-  transform: translateY(-1px);
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-card-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-icon {
-  display: grid;
-  place-items: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsh-rg-accent)) 18%, transparent);
-  border-radius: 9px;
-  color: var(--dsw-alias-state-business-primary, var(--dsh-rg-accent));
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsh-rg-accent)) 10%, transparent);
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-card h3 {
-  margin: 0;
-  color: var(--dsw-alias-label-primary, var(--dsh-rg-fg));
-  font-size: 13.5px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-card p {
-  margin: 0;
-  flex: 1;
-  color: var(--dsw-alias-label-secondary, var(--dsh-rg-muted));
-  font-size: 12.25px;
-  line-height: 1.58;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-action {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  align-self: flex-start;
-  padding: 4px 10px;
-  margin-top: 2px;
-  border: 0;
-  border-radius: 7px;
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsh-rg-accent)) 10%, transparent);
-  color: var(--dsw-alias-state-business-primary, var(--dsh-rg-accent));
-  cursor: pointer;
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  transition: background-color 140ms ease;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-action:hover {
-  background: color-mix(in srgb, var(--dsw-alias-state-business-primary, var(--dsh-rg-accent)) 16%, transparent);
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 14px 24px 18px;
-  border-top: 1px solid var(--dsw-alias-border-l2, var(--dsh-rg-border));
-  background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, var(--dsh-rg-card)) 55%, transparent);
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-hint {
-  margin: 0;
-  color: var(--dsw-alias-label-tertiary, var(--dsh-rg-muted));
-  font-size: 11.5px;
-  line-height: 1.45;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-primary {
-  height: 36px;
-  padding: 0 22px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--dsw-alias-button-primary-fill, var(--dsh-rg-accent));
-  box-shadow: 0 1px 2px rgb(0 0 0 / 12%);
-  color: var(--dsw-alias-label-primary-foreground, #ffffff);
-  font: inherit;
-  font-size: 13px;
-  font-weight: 550;
-  cursor: pointer;
-  transition: background-color 140ms ease, filter 140ms ease;
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-primary:hover {
-  background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill, var(--dsh-rg-accent)));
-  filter: brightness(1.04);
-}
-
-#${RELEASE_GUIDE_SURFACE_ID} button:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary, var(--dsh-rg-accent));
-  outline-offset: 2px;
+@media (max-height: 400px) {
+  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-panel { display: block; overflow-y: auto; overscroll-behavior: contain; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  #${RELEASE_GUIDE_SURFACE_ID},
-  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-panel,
-  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-card { transition: none !important; transform: none !important; }
-}
-
-@media (max-width: 580px) {
-  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-grid { grid-template-columns: 1fr; }
-  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-footer { flex-direction: column; align-items: stretch; }
-  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-primary { width: 100%; }
+  #${RELEASE_GUIDE_SURFACE_ID} { transition: none; }
 }
 `
 
@@ -709,7 +667,6 @@ export function createReleaseGuideSurfaceScript({
   })
   return `(() => {
     const id = '${RELEASE_GUIDE_SURFACE_ID}';
-    document.getElementById(id)?.remove();
     const api = window.dshDesktop;
     const options = ${payload};
     const english = document.documentElement.lang.toLowerCase().startsWith('en');
@@ -717,8 +674,16 @@ export function createReleaseGuideSurfaceScript({
     if (!options.forceVisible && (!isHarnessPage || typeof api?.claimReleaseGuide !== 'function')) return false;
 
     const copy = english ? options.guide.en : options.guide.zh;
+    const existing = document.getElementById(id);
+    if (existing) {
+      if (existing.dataset.open === 'true' && existing.dataset.version === options.version && existing.lang === (english ? 'en' : 'zh')) return true;
+      existing.dispatchEvent(new window.Event('dsh-release-guide-dispose'));
+      existing.remove();
+    }
     const root = document.createElement('div');
     root.id = id;
+    root.lang = english ? 'en' : 'zh';
+    root.dataset.version = options.version;
     root.hidden = true;
     const mask = document.createElement('div');
     mask.className = 'dsh-rg-mask';
@@ -728,6 +693,7 @@ export function createReleaseGuideSurfaceScript({
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-labelledby', 'dsh-rg-title');
+    panel.setAttribute('aria-describedby', 'dsh-rg-subtitle');
 
     const header = document.createElement('header');
     header.className = 'dsh-rg-header';
@@ -743,6 +709,7 @@ export function createReleaseGuideSurfaceScript({
     title.className = 'dsh-rg-title';
     title.textContent = copy.title;
     const subtitle = document.createElement('p');
+    subtitle.id = 'dsh-rg-subtitle';
     subtitle.className = 'dsh-rg-subtitle';
     subtitle.textContent = copy.subtitle;
     headingGroup.append(badge, title, subtitle);
@@ -788,28 +755,30 @@ export function createReleaseGuideSurfaceScript({
       }
     };
 
-    for (const item of copy.items) {
+    for (const [index, item] of copy.items.entries()) {
       const card = document.createElement('article');
       card.className = 'dsh-rg-card';
-      const head = document.createElement('div');
-      head.className = 'dsh-rg-card-head';
+      const text = document.createElement('div');
+      text.className = 'dsh-rg-copy';
       const iconBox = document.createElement('span');
       iconBox.className = 'dsh-rg-icon';
       iconBox.setAttribute('aria-hidden', 'true');
       iconBox.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + (options.icons[item.icon] || options.icons.sparkles) + '</svg>';
       const h3 = document.createElement('h3');
+      h3.id = 'dsh-rg-item-' + index;
       h3.textContent = item.title;
-      head.append(iconBox, h3);
-
       const desc = document.createElement('p');
       desc.textContent = item.description;
-
-      card.append(head, desc);
+      text.append(h3, desc);
+      card.setAttribute('aria-labelledby', h3.id);
+      card.append(iconBox, text);
       if (item.actionKind) {
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'dsh-rg-action';
-        btn.textContent = item.actionLabel + ' →';
+        btn.textContent = item.actionLabel;
+        btn.setAttribute('aria-describedby', h3.id);
+        btn.insertAdjacentHTML('beforeend', '<svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m4.5 2.75 3.25 3.25L4.5 9.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>');
         btn.addEventListener('click', () => runAction(item.actionKind));
         actionButtons.push(btn);
         card.append(btn);
@@ -834,38 +803,36 @@ export function createReleaseGuideSurfaceScript({
 
     let previousFocus;
     let hideTimer;
+    let cancelReveal;
     const hide = () => {
+      if (root.dataset.open !== 'true') return;
       root.dataset.open = 'false';
-      if (hideTimer !== undefined) clearTimeout(hideTimer);
+      root.inert = true;
+      document.removeEventListener('keydown', handleKey);
+      if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus({ preventScroll: true });
       hideTimer = setTimeout(() => {
-        hideTimer = undefined;
         root.hidden = true;
-        if (previousFocus instanceof HTMLElement && previousFocus.isConnected) previousFocus.focus();
-      }, 220);
+      }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 120);
     };
     const show = () => {
-      if (hideTimer !== undefined) {
-        clearTimeout(hideTimer);
-        hideTimer = undefined;
-      }
+      if (!root.isConnected || root.dataset.open === 'true') return;
       previousFocus = document.activeElement;
       root.hidden = false;
+      root.inert = false;
+      root.dataset.open = 'true';
+      document.addEventListener('keydown', handleKey);
+      panel.focus({ preventScroll: true });
       if (typeof window.CustomEvent === 'function') {
         window.dispatchEvent(new window.CustomEvent('dsh-release-guide-seen', {
           detail: { version: options.version },
         }));
       }
-      requestAnimationFrame(() => {
-        root.dataset.open = 'true';
-        panel.focus({ preventScroll: true });
-      });
     };
 
     close.addEventListener('click', hide);
     mask.addEventListener('click', hide);
     primary.addEventListener('click', hide);
-    document.addEventListener('keydown', (event) => {
-      if (root.hidden) return;
+    function handleKey(event) {
       if (event.key === 'Escape') {
         event.preventDefault();
         hide();
@@ -880,11 +847,18 @@ export function createReleaseGuideSurfaceScript({
         event.preventDefault();
         focusable[next].focus();
       }
-    });
+    }
 
     const delayMs = Math.max(0, Number(options.showDelayMs) || 0);
-    if (options.forceVisible) setTimeout(show, delayMs);
-    else (${deferModalReveal.toString()})({
+    root.addEventListener('dsh-release-guide-dispose', () => {
+      cancelReveal?.();
+      hide();
+      clearTimeout(hideTimer);
+    }, { once: true });
+    if (options.forceVisible) {
+      const timer = setTimeout(show, delayMs);
+      cancelReveal = () => clearTimeout(timer);
+    } else cancelReveal = (${deferModalReveal.toString()})({
       root,
       document,
       window,

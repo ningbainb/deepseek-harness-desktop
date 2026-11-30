@@ -57,6 +57,33 @@ function attachRendererDiagnostics(window) {
   })
 }
 
+async function assertReleaseGuideLayout(guide) {
+  const layout = await guide.evaluate((root) => {
+    const panel = root.querySelector('[role="dialog"]')
+    const list = root.querySelector('.dsh-rg-grid')
+    const cards = [...list.querySelectorAll('article')]
+    const rects = cards.map((el) => el.getBoundingClientRect())
+    const bounds = panel.getBoundingClientRect()
+    const action = list.querySelector('button')
+    const actionBounds = action.getBoundingClientRect()
+    const copyBounds = action.closest('article').querySelector('.dsh-rg-copy').getBoundingClientRect()
+    return {
+      vertical: rects.every((r, i) => i === 0 || r.top >= rects[i - 1].bottom - 1),
+      insideWindow: bounds.top >= 0 && bounds.bottom <= innerHeight + 1 &&
+        bounds.left >= 0 && bounds.right <= innerWidth + 1,
+      horizontalOverflow: list.scrollWidth - list.clientWidth,
+      narrow: matchMedia('(max-width: 520px)').matches,
+      actionBelowCopy: actionBounds.top >= copyBounds.bottom - 1,
+      background: getComputedStyle(panel).backgroundColor,
+    }
+  })
+  assert.equal(layout.vertical, true, JSON.stringify(layout))
+  assert.equal(layout.insideWindow, true, JSON.stringify(layout))
+  assert.ok(layout.horizontalOverflow <= 1, JSON.stringify(layout))
+  assert.equal(layout.actionBelowCopy, layout.narrow, JSON.stringify(layout))
+  assert.notEqual(layout.background, 'rgba(0, 0, 0, 0)')
+}
+
 try {
   await seedPrimaryRuntimePermissionForTest({ userData })
   const launchOptions = {
@@ -491,6 +518,8 @@ try {
     return getComputedStyle(el).display !== 'none' && rect.width >= 5 && rect.height >= 5
   })
   assert.equal(whatsNewDotVisible, true, 'unread corner badge must be visible before viewing release guide')
+  assert.equal(await whatsNewButton.getAttribute('aria-haspopup'), 'dialog')
+  assert.match(await whatsNewButton.getAttribute('aria-label'), /未读|unread/iu)
   if (releaseGuideScreenshotDir) {
     await mkdir(releaseGuideScreenshotDir, { recursive: true })
     await page.screenshot({ path: resolve(releaseGuideScreenshotDir, 'topbar-badge-light.png') })
@@ -499,14 +528,33 @@ try {
   const releaseGuide = page.locator('#dsh-desktop-release-guide')
   await page.locator('#dsh-desktop-release-guide[data-open="true"]').waitFor({ state: 'visible', timeout: 5_000 })
   assert.equal(await releaseGuide.locator('.dsh-rg-card').count(), 4)
+  await assertReleaseGuideLayout(releaseGuide)
   assert.equal(await whatsNewButton.getAttribute('data-unread'), 'false')
+  assert.doesNotMatch(await whatsNewButton.getAttribute('aria-label'), /未读|unread/iu)
   assert.equal(await whatsNewButton.locator('.dsh-window-chrome-unread-dot').isVisible(), false)
   if (releaseGuideScreenshotDir) {
     await page.waitForTimeout(300)
     await page.screenshot({ path: resolve(releaseGuideScreenshotDir, 'release-guide-light.png') })
   }
+  // Keep the same window and dialog while exercising the narrow responsive layout.
+  const viewportSession = await page.context().newCDPSession(page)
+  try {
+    await viewportSession.send('Emulation.setDeviceMetricsOverride', { width: 375, height: 480, deviceScaleFactor: 1, mobile: false })
+    await page.waitForFunction(() => innerWidth === 375)
+    await assertReleaseGuideLayout(releaseGuide)
+    if (releaseGuideScreenshotDir) await page.screenshot({ path: resolve(releaseGuideScreenshotDir, 'release-guide-narrow.png') })
+  } finally {
+    await viewportSession.send('Emulation.clearDeviceMetricsOverride')
+    await viewportSession.detach()
+  }
+  await releaseGuide.getByRole('dialog').focus()
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await releaseGuide.locator('.dsh-rg-primary').evaluate(el => el === document.activeElement), true)
+  await page.keyboard.press('Tab')
+  assert.equal(await releaseGuide.locator('.dsh-rg-close').evaluate(el => el === document.activeElement), true)
   await page.keyboard.press('Escape')
   await releaseGuide.waitFor({ state: 'hidden', timeout: 5_000 })
+  assert.equal(await whatsNewButton.evaluate(el => el === document.activeElement), true)
   const toolsButton = page.getByRole('button', { name: '工具', exact: true })
   await toolsButton.click()
   assert.equal(await toolsButton.getAttribute('aria-expanded'), 'true')
@@ -609,15 +657,16 @@ try {
   })
   await page.waitForFunction(() => document.documentElement.dataset.dshDesktopChromeTheme === 'dark')
   assert.equal(await page.locator('#dsh-desktop-window-chrome').evaluate((element) => getComputedStyle(element).backgroundColor), 'rgb(7, 17, 23)')
+  await page.keyboard.press('Escape')
+  await page.evaluate(() => window.dshDesktop.helpAction('release-guide'))
+  await page.locator('#dsh-desktop-release-guide[data-open="true"]').waitFor({ state: 'visible', timeout: 5_000 })
+  await assertReleaseGuideLayout(releaseGuide)
   if (releaseGuideScreenshotDir) {
-    await page.keyboard.press('Escape')
-    await page.evaluate(() => window.dshDesktop.helpAction('release-guide'))
-    await page.locator('#dsh-desktop-release-guide[data-open="true"]').waitFor({ state: 'visible', timeout: 5_000 })
     await page.waitForTimeout(300)
     await page.screenshot({ path: resolve(releaseGuideScreenshotDir, 'release-guide-dark.png') })
-    await page.keyboard.press('Escape')
-    await page.locator('#dsh-desktop-release-guide').waitFor({ state: 'hidden', timeout: 5_000 })
   }
+  await page.keyboard.press('Escape')
+  await releaseGuide.waitFor({ state: 'hidden', timeout: 5_000 })
   async function assertDialogUsesSafeViewport(dialog) {
     await dialog.waitFor({ state: 'visible' })
     const handle = await dialog.elementHandle()

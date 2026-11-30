@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "desktopVersion": "5.7.0",
+  "desktopVersion": "6.0.0",
   "upstreamVersion": "0.2.3-alpha.2",
   "lockfileSha256": "e856f52c19d3468cdfe6eedfeb53583ad9db6b0e85f6d188e462e53e36b697dd",
   "policy": {
@@ -7999,7 +7999,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-window-chrome.mjs",
-      "line": 69,
+      "line": 96,
       "operation": "DSH_HOME"
     },
     {

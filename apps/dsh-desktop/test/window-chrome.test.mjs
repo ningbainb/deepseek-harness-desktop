@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import test from 'node:test'
 
 import {
@@ -17,6 +18,45 @@ import {
   setWindowChromeTheme,
   windowChromeBrowserOptions,
 } from '../src/window-chrome.mjs'
+
+const require = createRequire(new URL('../../../packages/dsh-web-ui-settings/package.json', import.meta.url))
+const { JSDOM } = require('jsdom')
+
+test('What’s New keeps unread state on failed launch and ignores a stale response after the guide opens', async (t) => {
+  for (const lang of ['zh', 'en']) {
+    const dom = new JSDOM('<html lang="' + lang + '"><body></body></html>', {
+      url: 'https://desktop.invalid', runScripts: 'outside-only', pretendToBeVisual: true,
+    })
+    t.after(() => dom.window.close())
+    const { window } = dom
+    let resolveState
+    let attempts = 0
+    window.dshDesktop = {
+      helpAction: async () => { attempts++; throw new Error('unavailable') },
+      getReleaseGuideState: () => new Promise(resolve => { resolveState = resolve }),
+    }
+    window.eval(createWindowChromeScript({ showHelpMenu: true }))
+    const button = window.document.querySelector('[data-dsh-whats-new-button]')
+    const seen = () => window.dispatchEvent(new window.CustomEvent('dsh-release-guide-seen'))
+    assert.equal(button.getAttribute('aria-controls'), 'dsh-desktop-release-guide')
+    assert.equal(button.getAttribute('aria-haspopup'), 'dialog')
+    if (lang === 'en') seen()
+    resolveState({ available: true, version: '6.0.0', unread: true })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(button.dataset.unread, String(lang === 'zh'))
+    if (lang === 'zh') {
+      assert.match(button.getAttribute('aria-label'), /未读/u)
+      button.click()
+      await new Promise(resolve => setImmediate(resolve))
+      assert.equal(attempts, 1)
+      assert.equal(button.dataset.unread, 'true')
+      seen()
+    }
+    assert.equal(button.dataset.unread, 'false')
+    assert.match(button.getAttribute('aria-label'), /6\.0\.0/u)
+    assert.doesNotMatch(button.getAttribute('aria-label'), /未读|unread/iu)
+  }
+})
 
 function viewportRootFixture(position, authoredTop = 0) {
   const classes = new Set()

@@ -648,8 +648,15 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
         whatsNewButton.type = 'button';
         whatsNewButton.className = 'dsh-window-chrome-menu-button dsh-window-chrome-whats-new-button';
         whatsNewButton.dataset.dshWhatsNewButton = 'true';
-        whatsNewButton.dataset.unread = 'false';
         whatsNewButton.title = englishChrome ? "What's New" : '新功能介绍';
+        whatsNewButton.setAttribute('aria-haspopup', 'dialog');
+        whatsNewButton.setAttribute('aria-controls', 'dsh-desktop-release-guide');
+        const setUnread = (unread) => {
+          whatsNewButton.dataset.unread = String(unread);
+          const unreadLabel = englishChrome ? ', unread' : '，未读';
+          whatsNewButton.setAttribute('aria-label', whatsNewButton.title + (unread ? unreadLabel : ''));
+        };
+        setUnread(false);
         const whatsNewLabel = document.createElement('span');
         whatsNewLabel.className = 'dsh-window-chrome-whats-new-label';
         whatsNewLabel.textContent = englishChrome ? "What's New" : '新功能';
@@ -659,12 +666,13 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
         whatsNewButton.append(whatsNewLabel, unreadDot);
         whatsNewButton.addEventListener('click', () => {
           closeMenus();
-          whatsNewButton.dataset.unread = 'false';
           void Promise.resolve(window.dshDesktop?.helpAction?.('release-guide')).catch(() => {});
         });
+        let seen = false;
         window.addEventListener('dsh-release-guide-seen', () => {
-          if (whatsNewButton.isConnected) whatsNewButton.dataset.unread = 'false';
-        });
+          seen = true;
+          if (whatsNewButton.isConnected) setUnread(false);
+        }, { once: true });
         if (typeof window.dshDesktop?.getReleaseGuideState === 'function') {
           Promise.resolve(window.dshDesktop.getReleaseGuideState())
             .then((state) => {
@@ -678,7 +686,7 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
                   ? "What's New in v" + state.version
                   : 'v' + state.version + ' 新功能介绍';
               }
-              whatsNewButton.dataset.unread = state.unread ? 'true' : 'false';
+              setUnread(Boolean(state.unread) && !seen);
             })
             .catch(() => {});
         }

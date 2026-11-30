@@ -1308,8 +1308,9 @@ export async function startElectronApp(metadata) {
   let starPromptClaimedThisSession = false
   const openReleaseGuideSurface = async () => {
     productMetrics.recordSurface('help')
-    await releaseGuideStore.markSeen(RELEASE_GUIDE_VERSION).catch(() => {})
-    return applyReleaseGuideSurface({ webContents: mainWindow?.webContents, forceVisible: true, showDelayMs: 0 })
+    const opened = await applyReleaseGuideSurface({ webContents: mainWindow?.webContents, forceVisible: true, showDelayMs: 0 })
+    if (opened) await releaseGuideStore.markSeen(RELEASE_GUIDE_VERSION).catch(() => {})
+    return opened
   }
   const closePreferencesStore = new DesktopClosePreferencesStore(desktopPreferencesPath)
   const updateChannelStore = new DesktopUpdateChannelStore(updateChannelPreferencesPath)

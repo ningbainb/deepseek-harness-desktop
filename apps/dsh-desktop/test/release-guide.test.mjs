@@ -153,6 +153,67 @@ test('release guide surface script renders 4 cards, triggers dock actions, and c
   dom.window.close()
 })
 
+test('guide keeps focus through repeated opens and yields it to the destination once an action runs', (t) => {
+  const dom = new JSDOM('<html lang="en"><body><button id="opener">Updates</button><button id="destination">Models</button></body></html>', {
+    url: 'https://desktop.invalid', runScripts: 'outside-only', pretendToBeVisual: true,
+  })
+  t.after(() => dom.window.close())
+  const { window } = dom
+  const { document } = window
+  const pending = new Map()
+  let timer = 0
+  window.setTimeout = (callback, delay) => {
+    pending.set(++timer, { callback, delay })
+    return timer
+  }
+  window.clearTimeout = id => pending.delete(id)
+  function advance(maxDelay = Infinity) {
+    for (const [id, { callback, delay }] of [...pending]) {
+      if (delay > maxDelay) continue
+      pending.delete(id)
+      callback()
+    }
+  }
+  const key = (key, shiftKey = false) => {
+    const event = new window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
+    document.activeElement.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  const opener = document.querySelector('#opener')
+  const destination = document.querySelector('#destination')
+  window.dshDesktop = { openExtensionDock: async () => destination.focus() }
+  const script = createReleaseGuideSurfaceScript({ forceVisible: true, showDelayMs: 0 })
+  const open = () => { window.eval(script); advance(0); return document.getElementById(RELEASE_GUIDE_SURFACE_ID) }
+
+  opener.focus()
+  const root = open()
+  const panel = root.querySelector('[role="dialog"]')
+  assert.equal(document.activeElement, panel)
+  assert.equal(document.getElementById(panel.getAttribute('aria-describedby')).textContent, getReleaseGuide(RELEASE_GUIDE_VERSION).en.subtitle)
+  for (const article of panel.querySelectorAll('article')) {
+    assert.equal(article.querySelector('h3'), document.getElementById(article.getAttribute('aria-labelledby')))
+  }
+  assert.equal(open(), root, 'opening a visible guide retains the original opener')
+  assert.equal(key('Tab', true), true)
+  assert.equal(document.activeElement, root.querySelector('.dsh-rg-primary'))
+  assert.equal(key('Tab'), true)
+  assert.equal(document.activeElement, root.querySelector('.dsh-rg-close'))
+  assert.equal(key('Escape'), true)
+  assert.equal(document.activeElement, opener)
+  assert.equal(key('Tab'), false, 'keyboard navigation resumes during the closing transition')
+
+  const reopened = open()
+  const button = reopened.querySelector('.dsh-rg-action')
+  assert.equal(button.textContent, getReleaseGuide(RELEASE_GUIDE_VERSION).en.items[0].actionLabel)
+  assert.ok(button.querySelector('svg[aria-hidden="true"]'))
+  button.click()
+  assert.equal(document.activeElement, destination)
+  advance()
+  assert.equal(document.activeElement, destination, 'closing animation must not steal focus back')
+  assert.equal(reopened.hidden, true)
+  assert.equal(document.querySelectorAll('#' + RELEASE_GUIDE_SURFACE_ID).length, 1)
+})
+
 test('applyReleaseGuideSurface and installReleaseGuideSurface inject CSS and execute script safely', async () => {
   const inserted = []
   const executed = []

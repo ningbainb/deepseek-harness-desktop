@@ -3,16 +3,26 @@ import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { createDesktopProfileManifest, isAgentTeamProfileEnabled, AGENT_TEAM_PROFILE_BUNDLE, BUILTIN_BUNDLES, mergeDesktopPatch } from '../src/profile.mjs'
 import { parse } from 'yaml'
+import { getReleaseGuide } from '../src/release-guide.mjs'
 
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
 test('next Desktop has an unambiguous candidate version and exact official Alpha.2 core', () => {
-  assert.equal(manifest.version, '5.7.0')
+  assert.equal(manifest.version, '6.0.0')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/cordis'], '4.2.0-alpha.1')
+})
+
+test('the 6.0 upgrade guide pairs its topics by locale and retains the 5.7 privacy guide', () => {
+  const current = getReleaseGuide(manifest.version)
+  const topics = ['browser-workflow', 'window-controls', 'visual-preview', 'nbfast-follow']
+  for (const locale of ['zh', 'en']) {
+    assert.deepEqual(current[locale].items.map(item => item.id), topics)
+    assert.ok(getReleaseGuide('5.7.0')[locale].items.some(item => item.id === 'privacy-audit'))
+  }
 })
 
 test('retired team profile migrates its switch and never returns on repeated composition', () => {
