@@ -1,14 +1,48 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, writeFile, readFile, rename, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, rename, rm, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { materializeWorkspaceAliases } from '../scripts/packaged-workspace-aliases.mjs'
+import beforePack, { materializeWorkspaceAliases } from '../scripts/packaged-workspace-aliases.mjs'
+import { desktopPackageAliases } from '../src/desktop-package-identity.mjs'
 
 const resolver = new URL('../src/packaged-workspace-resolution.mjs', import.meta.url)
 const legacy = '@linxin666/dsh-example'
 const canonical = '@ningbainb/dsh-example'
+
+test('electron-builder collects only the canonical implementation and archives each generated alias as unpacked', async () => {
+  const app = createRequire(import.meta.url)
+  const appDir = dirname(app.resolve('../package.json'))
+  const builder = createRequire(app.resolve('electron-builder/package.json'))
+  const { getNodeModuleFileMatcher, getFileMatchers } = builder('app-builder-lib/out/fileMatcher')
+  const config = app('yaml').parse(await readFile(join(appDir, 'electron-builder.yml'), 'utf8'))
+  await beforePack({ packager: { config, info: { appDir } } })
+  const stage = config.files.at(-1)
+  const expand = value => value
+  const collector = getNodeModuleFileMatcher(appDir, appDir, expand, {}, { config, debugLogger: { isEnabled: false } }).createFilter()
+  const unpack = getFileMatchers(config, 'asarUnpack', appDir, {
+    customBuildOptions: {}, macroExpander: expand, defaultSrc: appDir, globalOutDir: join(appDir, 'dist'),
+  })[0].createFilter()
+  for (const [old, current] of Object.entries(desktopPackageAliases)) {
+    const m = JSON.parse(await readFile(join(stage.from, old, 'package.json'), 'utf8'))
+    for (const [entry, branch] of Object.entries(m.exports)) {
+      if (entry.includes('*')) continue
+      const target = typeof branch === 'string' ? branch : branch.default
+      const generated = join(stage.from, old, target)
+      const info = await stat(generated)
+      assert.equal(unpack(generated, info), true, generated)
+      const original = join(appDir, 'node_modules', current, target)
+      info.moduleFullFilePath = join('node_modules', old, target)
+      assert.equal(collector(original, info), false, old + target)
+      info.moduleFullFilePath = join('node_modules', current, target)
+      assert.equal(collector(original, info), true, current + target)
+      if (entry === './client' || entry === './package.json') assert.deepEqual(await readFile(generated), await readFile(original))
+      else assert.match(await readFile(generated, 'utf8'), /^(export \* from|module\.exports = require\()/, old + target)
+    }
+  }
+})
 
 test('workspace aliases survive relocation, share Host state and keep raw resources and external profiles independent', async t => {
   const temp = await mkdtemp(join(tmpdir(), 'dsh-moved-alias-'))
