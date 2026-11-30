@@ -575,6 +575,33 @@ async function verifyWindowsOfficePayload(nodeModulesRoot) {
   throw new Error('packaged Windows Runtime retains the secondary Office WASM engine')
 }
 
+// These grammar releases use setup-lang's platform-specific parser.so at runtime.
+// parser.c is used only during installation when no prebuild is available.
+async function windowsAstGrammarBuildFiles(nodeModulesRoot, target) {
+  const files = new Map()
+  if (target.platform !== 'win32' || target.arch !== 'x64') return files
+  const reviewed = { c: '0.0.6', cpp: '0.0.6', csharp: '0.0.6', go: '0.0.6',
+    java: '0.0.7', json: '0.0.7', python: '0.0.6', rust: '0.0.7' }
+  for (const [language, version] of Object.entries(reviewed)) {
+    const name = '@ast-grep/lang-' + language
+    const root = join(nodeModulesRoot, name)
+    try {
+      const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+      if (manifest.name !== name || manifest.version !== version) continue
+      const native = await lstat(join(root, 'prebuilds', 'prebuild-Windows-X64', 'parser.so'))
+      if (!native.isFile() || !native.size) continue
+    } catch (error) {
+      if (error.code === 'ENOENT' || error instanceof SyntaxError) continue
+      throw error
+    }
+    files.set(join(root, 'src', 'parser.c'), 'ast-grammar-build-input')
+    for (const platform of ['Linux-X64', 'Linux-ARM64', 'macOS-X64', 'macOS-ARM64']) {
+      files.set(join(root, 'prebuilds', 'prebuild-' + platform, 'parser.so'), 'foreign-native-binary')
+    }
+  }
+  return files
+}
+
 async function prunePackagedRuntime(nodeModulesRoot, target = { platform: 'win32', arch: 'x64' }) {
   const report = {
     removedBytes: 0,
@@ -591,10 +618,11 @@ async function prunePackagedRuntime(nodeModulesRoot, target = { platform: 'win32
   await pruneForeignPlatformPackages(nodeModulesRoot, report, target)
   await pruneWindowsOfficeFallback(nodeModulesRoot, report, normalizePackingTarget(target))
   const files = await listFiles(nodeModulesRoot)
+  const grammarBuildFiles = await windowsAstGrammarBuildFiles(nodeModulesRoot, normalizePackingTarget(target))
 
   for (const path of files) {
     const relativePath = relative(nodeModulesRoot, path)
-    const category = classifyPrunableFile(relativePath, target)
+    const category = grammarBuildFiles.get(path) ?? classifyPrunableFile(relativePath, target)
     if (category === undefined) continue
     const metadata = await stat(path)
     await rm(path, { force: true })

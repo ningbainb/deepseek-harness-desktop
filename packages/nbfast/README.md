@@ -85,6 +85,8 @@ Git status keeps separate staged and unstaged examples. Test summaries retain TA
 
 Architectural design creatively adapted from [`T-Auto/dsh-ops`](https://github.com/T-Auto/dsh-ops) (MIT License) for native integration in DeepSeek Harness Community Desktop without shipping redundant shell payloads.
 
+Windows x64 Desktop ships the built-in AST languages and native parsers for C, C++, C#, Go, Java, JSON, Python and Rust. The packager trims foreign parser binaries and generated C build inputs only for reviewed grammar versions with a Windows prebuild present. It retains the full contents of unfamiliar grammar versions for compatibility.
+
 Versioned upstream references and license details for ast-grep, node-ignore, Repomix, RTK, and Aider are in [NOTICE.md](NOTICE.md).
 
 ## Agent workbench

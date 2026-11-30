@@ -85,6 +85,8 @@ Git 状态分别保留暂存区和工作区的示例。测试摘要保留 TAP �
 
 架构思路借鉴并创造性转化自 [`T-Auto/dsh-ops`](https://github.com/T-Auto/dsh-ops)（MIT 协议），移除冗余 `niubash` 荷载，原生融入桌面端并兼容最新内核。
 
+Windows x64 桌面版随附内置 AST 语言，以及 C、C++、C#、Go、Java、JSON、Python 和 Rust 的原生解析器。对于已核对版本且具备 Windows 预编译件的语法包，打包时裁去其他平台的解析器和生成的 C 编译输入。遇到新版本时保留完整语法包，便于升级后验证兼容性。
+
 [NOTICE.md](NOTICE.md) 记录 ast-grep、node-ignore、Repomix、RTK 和 Aider 的核查版本、许可证及采用方式。
 
 ## Agent 工作台

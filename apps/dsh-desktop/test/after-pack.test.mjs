@@ -23,6 +23,38 @@ const {
 
 const execFileAsync = promisify(execFile)
 
+test('Windows prunes only reviewed grammar build inputs with an installed Windows parser', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-ast-grammar-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const checked = join(root, '@ast-grep', 'lang-c')
+  const incomplete = join(root, '@ast-grep', 'lang-go')
+  const updated = join(root, '@ast-grep', 'lang-java')
+  const files = ['src/parser.c', 'src/scanner.c', 'src/grammar.json', 'src/node-types.json',
+    'LICENSE', 'index.js', 'parser.so', 'prebuilds/prebuild-Linux-X64/parser.so',
+    'prebuilds/prebuild-Windows-X64/parser.so', 'prebuilds/prebuild-macOS-ARM64/NOTICE']
+  for (const [directory, name, version] of [[checked, 'lang-c', '0.0.6'], [incomplete, 'lang-go', '0.0.6'], [updated, 'lang-java', '9.9.9']]) {
+    for (const file of files) {
+      if (directory === incomplete && file === 'prebuilds/prebuild-Windows-X64/parser.so') continue
+      await mkdir(dirname(join(directory, file)), { recursive: true })
+      await writeFile(join(directory, file), file)
+    }
+    await writeFile(join(directory, 'package.json'), JSON.stringify({ name: '@ast-grep/' + name, version }))
+  }
+  const report = await prunePackagedRuntime(root, { platform: 'win32', arch: 'x64' })
+  assert.equal(report.removedFiles, 2)
+  assert.equal(report.removedBytes, Buffer.byteLength('src/parser.cprebuilds/prebuild-Linux-X64/parser.so'))
+  for (const file of files) {
+    if (['src/parser.c', 'prebuilds/prebuild-Linux-X64/parser.so'].includes(file)) {
+      await assert.rejects(access(join(checked, file)), { code: 'ENOENT' })
+    } else await access(join(checked, file))
+  }
+  for (const directory of [incomplete, updated]) {
+    await access(join(directory, 'src/parser.c'))
+    await access(join(directory, 'prebuilds/prebuild-Linux-X64/parser.so'))
+  }
+  assert.equal((await prunePackagedRuntime(root)).removedFiles, 0)
+})
+
 test('release package constraints retain only the target operating system and architecture', () => {
   const target = { platform: 'win32', arch: 'x64' }
   assert.equal(packageSupportsPlatform({}, target), true)
