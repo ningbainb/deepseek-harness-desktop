@@ -334,6 +334,9 @@
         "opt-in-matching-line-excerpts-retain-first-hit-coordinates-on-long-unicode-lines",
         "revision-pinned-search-followups-check-current-bytes-in-the-live-workspace",
         "nbfast-find-returns-one-hit-or-a-bounded-selectable-file-page",
+        "glob-pages-preserve-file-order-and-cursors-across-cache-and-inline-delivery",
+        "spill-estimates-count-only-requested-search-and-table-pages",
+        "cached-json-filters-match-values-and-field-replay-keeps-original-row-index",
         "nbfast-follow-checks-principal-session-workspace-and-revision-before-returning-evidence",
         "utf8-edits-preserve-file-bytes-and-table-reads-handle-bom-and-empty-final-record",
         "stat-streams-revisions-and-distant-aligned-diff-hunks-omit-unchanged-lines",
@@ -1561,6 +1564,7 @@
         "acp-engine-selection-via-native-command-menu-preserves-the-editor",
         "office-conversation-dock-shows-native-token-statistics-after-first-send",
         "nbfast-keeps-existing-dock-route-and-supports-legacy-search",
+        "nbfast-profile-rename-preserves-yaml-anchor-and-alias-order",
         "nbfast-core-tools-enabled-by-default",
         "nbfast-grep-can-return-merged-context-and-file-revisions",
         "remote-access-opens-exact-plugin-configuration"

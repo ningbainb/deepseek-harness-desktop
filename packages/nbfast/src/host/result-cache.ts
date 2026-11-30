@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024
 const MAX_TEXT_ROW_BYTES = 480
@@ -72,7 +73,9 @@ function snapshotRows(entry: CacheEntry): CacheInput['items'] {
 }
 
 function matches(row: Record<string, unknown>, filters: [string, unknown][]): boolean {
-  return filters.every(([key, value]) => Object.hasOwn(row, key) && row[key] === value)
+  return filters.every(([key, value]) => Object.hasOwn(row, key) && (
+    row[key] === value || (value !== null && typeof value === 'object' && isDeepStrictEqual(row[key], value))
+  ))
 }
 
 // JSON Schema maxLength counts Unicode code points. Most keys fit without scanning.
@@ -449,6 +452,7 @@ export class ResultCache {
   }
 
   clearSession(sessionId: string): number {
+    this.prune(this.now())
     let removed = 0
     for (const [id, entry] of this.entries) {
       if (entry.sessionId === sessionId && this.deleteEntry(id)) removed++
@@ -457,9 +461,11 @@ export class ResultCache {
   }
 
   reclaimAll(): number {
+    this.prune(this.now())
     const count = this.entries.size
     this.entries.clear()
     this.totalBytes = 0
+    this.earliestExpiry = Infinity
     return count
   }
 

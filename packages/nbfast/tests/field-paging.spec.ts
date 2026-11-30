@@ -110,4 +110,36 @@ describe('fast_result field paging', () => {
       stop()
     }
   })
+
+  it('filters cached JSON by value and keeps the raw row cursor for an oversized structured match', () => {
+    const ctx = new Context() as Context & Record<string, any>
+    const tools = new Map<string, any>()
+    ctx.tools = { register: (spec: any) => { tools.set(spec.name, spec) } }
+    const controller = new FastOpsController({ ctx, getSettings: defaultSettings })
+    const stop = controller.mount()
+    try {
+      const tag = { path: 'source.ts', lines: [2, 4] }
+      const long = 'detail'.repeat(12_000)
+      const { refId } = controller.cache.put({ ...input, principalId: undefined, items: [
+        { id: 0, tag: { ...tag, lines: [4, 2] }, kind: ['excerpt'], text: 'different order' },
+        { id: 1, tag, kind: ['excerpt'], text: 'fits' },
+        { id: 2, tag, kind: ['excerpt'], text: long },
+        { id: 3, tag: { ...tag, extra: true }, kind: ['excerpt'], text: 'different keys' },
+      ] })
+      const tool = tools.get('fast_result')
+      const read = (args: Record<string, unknown>) =>
+        tool.execute({ refId, ...args }, { agent: { session: { id: 's' } } })
+      const request = { action: 'page', equals: { kind: ['excerpt'], tag: { lines: [2, 4], path: 'source.ts' } } }
+      expect(read({ ...request, fields: ['id'], limit: 1 })).toMatchObject({
+        ok: true, totalFiltered: 2, items: [{ id: 1 }], nextOffset: 1,
+      })
+      expect(read({ ...request, fields: ['text'], offset: 1 })).toMatchObject({
+        ok: false, error: 'row-exceeds-max-bytes', rowIndex: 2, fieldNames: ['text'],
+      })
+      expect(read({ action: 'field', rowIndex: 2, field: 'text', start: long.length - 6 }))
+        .toMatchObject({ ok: true, text: 'detail', complete: true })
+    } finally {
+      stop()
+    }
+  })
 })

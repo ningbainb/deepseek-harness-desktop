@@ -60,6 +60,8 @@ type SearchContext = {
 };
 export declare function collectSearchContext(path: string, revision: string, lines: readonly string[], matchLines: readonly number[], radius: number): SearchContext[];
 interface SearchOptions {
+    /** Unabridged JSON bytes for the requested page, excluding rows cached for later pages. */
+    onPageSpill?: (requestedBytes: number) => void;
     matchPageOnly?: boolean;
     sessionId?: string;
     principalId?: string;
@@ -144,48 +146,11 @@ export declare function findWorkspace(rootDir: string, params: FindWorkspacePara
     error?: undefined;
 }>;
 export declare function searchWorkspace(rootDir: string, params: SearchWorkspaceParams, options?: SearchOptions): Promise<{
-    items: {
-        path: string;
-        matchingLines: number;
-        firstLine: number;
-        revision: string;
-    }[];
-    nextOffset: number | null;
-    spilled: boolean;
-    complete: boolean;
-    truncationReasons?: undefined;
-    skippedCount?: undefined;
-    skippedPaths?: undefined;
-    ok: boolean;
-    mode: "grep";
-    view: "files";
-    filesMatched: number;
-    totalMatches: number;
-} | {
-    items: {
-        path: string;
-        matchingLines: number;
-        firstLine: number;
-        revision: string;
-    }[];
-    nextOffset: number | null;
-    spilled: boolean;
-    complete: boolean;
-    truncationReasons: string[];
-    skippedCount: number;
-    skippedPaths: {
-        path: string;
-        reason: string;
-    }[];
-    ok: boolean;
-    mode: "grep";
-    view: "files";
-    filesMatched: number;
-    totalMatches: number;
-} | {
     ok: boolean;
     error: string;
     items: never[];
+    path?: undefined;
+    currentRevision?: undefined;
 } | {
     ok: boolean;
     error: "not-found" | "unsupported-file-type" | "read-failed" | "revision-requires-single-file" | undefined;
@@ -193,28 +158,23 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     path?: undefined;
     currentRevision?: undefined;
 } | {
-    items: {
-        path: string;
-    }[];
-    nextOffset: number | null;
-    spilled: boolean;
     complete: boolean;
     truncationReasons?: undefined;
     skippedCount?: undefined;
     skippedPaths?: undefined;
-    ok: boolean;
     mode: "glob";
     totalMatches: number;
     filesMatched: number;
-    error?: undefined;
-    path?: undefined;
-    currentRevision?: undefined;
-} | {
+    ok: true;
     items: {
         path: string;
     }[];
     nextOffset: number | null;
     spilled: boolean;
+    error?: undefined;
+    path?: undefined;
+    currentRevision?: undefined;
+} | {
     complete: boolean;
     truncationReasons: string[];
     skippedCount: number;
@@ -222,10 +182,56 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
         path: string;
         reason: string;
     }[];
-    ok: boolean;
     mode: "glob";
     totalMatches: number;
     filesMatched: number;
+    ok: true;
+    items: {
+        path: string;
+    }[];
+    nextOffset: number | null;
+    spilled: boolean;
+    error?: undefined;
+    path?: undefined;
+    currentRevision?: undefined;
+} | {
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    mode: "glob";
+    totalMatches: number;
+    filesMatched: number;
+    items: {
+        path: string;
+    }[];
+    ref: StorageReference;
+    refOffset: number;
+    spilled: boolean;
+    ok: true;
+    nextOffset: number | null;
+    error?: undefined;
+    path?: undefined;
+    currentRevision?: undefined;
+} | {
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    mode: "glob";
+    totalMatches: number;
+    filesMatched: number;
+    items: {
+        path: string;
+    }[];
+    ref: StorageReference;
+    refOffset: number;
+    spilled: boolean;
+    ok: true;
+    nextOffset: number | null;
     error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
@@ -233,6 +239,100 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     ok: boolean;
     error: "pattern-required" | "invalid-regex" | undefined;
     items: never[];
+    path?: undefined;
+    currentRevision?: undefined;
+} | {
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    mode: "grep";
+    view: "files";
+    filesMatched: number;
+    totalMatches: number;
+    ok: true;
+    items: {
+        path: string;
+        matchingLines: number;
+        firstLine: number;
+        revision: string;
+    }[];
+    nextOffset: number | null;
+    spilled: boolean;
+    error?: undefined;
+    path?: undefined;
+    currentRevision?: undefined;
+} | {
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    mode: "grep";
+    view: "files";
+    filesMatched: number;
+    totalMatches: number;
+    ok: true;
+    items: {
+        path: string;
+        matchingLines: number;
+        firstLine: number;
+        revision: string;
+    }[];
+    nextOffset: number | null;
+    spilled: boolean;
+    error?: undefined;
+    path?: undefined;
+    currentRevision?: undefined;
+} | {
+    complete: boolean;
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    mode: "grep";
+    view: "files";
+    filesMatched: number;
+    totalMatches: number;
+    items: {
+        path: string;
+        matchingLines: number;
+        firstLine: number;
+        revision: string;
+    }[];
+    ref: StorageReference;
+    refOffset: number;
+    spilled: boolean;
+    ok: true;
+    nextOffset: number | null;
+    error?: undefined;
+    path?: undefined;
+    currentRevision?: undefined;
+} | {
+    complete: boolean;
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    mode: "grep";
+    view: "files";
+    filesMatched: number;
+    totalMatches: number;
+    items: {
+        path: string;
+        matchingLines: number;
+        firstLine: number;
+        revision: string;
+    }[];
+    ref: StorageReference;
+    refOffset: number;
+    spilled: boolean;
+    ok: true;
+    nextOffset: number | null;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -1147,6 +1247,7 @@ export declare function readTableFile(rootDir: string, params: {
     limit?: number;
     columns?: readonly string[];
 }, options?: {
+    onPageSpill?: (requestedBytes: number) => void;
     sessionId?: string;
     principalId?: string;
     maxInlineBytes?: number;

@@ -1,10 +1,39 @@
-import { isMap, isSeq, parseDocument } from 'yaml'
+import { isAlias, isMap, isScalar, isSeq, parseDocument, visit as visitYaml } from 'yaml'
 
 export const NBFAST_PACKAGE = '@ningbainb/nbfast'
 export const LEGACY_NBFAST_PACKAGES = Object.freeze(['@ningbainb/dsh-fast-ops', '@linxin666/dsh-fast-ops'])
 
 function nbfastName(name) {
   return name === NBFAST_PACKAGE || LEGACY_NBFAST_PACKAGES.includes(name)
+}
+
+function renameLoaderName(doc, row) {
+  const field = row.get('name', true)
+  const value = isAlias(field) ? field.resolve(doc) : field
+  if (!isScalar(value) || !nbfastName(value.value)) return false
+  if (isAlias(field)) {
+    const replacement = doc.createNode(NBFAST_PACKAGE)
+    replacement.comment = field.comment
+    replacement.commentBefore = field.commentBefore
+    row.set('name', replacement)
+    return true
+  }
+  if (value.value === NBFAST_PACKAGE) return false
+  // If another field shares this scalar, move its original value and anchor
+  // to the first alias. Later aliases then continue to resolve to that value.
+  if (value.anchor) {
+    visitYaml(doc, { Alias(_, alias) {
+      if (alias.resolve(doc) !== value) return
+      const original = doc.createNode(value.value)
+      original.anchor = value.anchor
+      original.comment = alias.comment
+      original.commentBefore = alias.commentBefore
+      delete value.anchor
+      return original
+    } })
+  }
+  row.set('name', NBFAST_PACKAGE)
+  return true
 }
 
 // Patch IDs can be assigned by users; an override in the home layer may reference
@@ -17,20 +46,17 @@ export function migrateNbfastPatches(profile, home, managedBounds) {
   const aliases = new Set()
   const other = new Set()
   const groups = new Map()
-  const nestedChanges = new Set()
+  const renamed = new Set()
   // A group's config contains loader entries. An ordinary plugin's config is
   // application data even when it contains objects with "id" or "name".
   function visit(doc, row, nested, declaration) {
     if (!isMap(row)) return
+    if (renameLoaderName(doc, row)) renamed.add(doc)
     const id = row.get('id')
     const name = row.get('name')
     if (declaration && typeof id === 'string' && typeof name === 'string') {
       const owners = !nested && nbfastName(name) ? aliases : other
       owners.add(id)
-    }
-    if (nested && LEGACY_NBFAST_PACKAGES.includes(name)) {
-      row.set('name', NBFAST_PACKAGE)
-      nestedChanges.add(doc)
     }
     const insert = row.get('insert', true)
     if (isSeq(insert)) {
@@ -51,8 +77,8 @@ export function migrateNbfastPatches(profile, home, managedBounds) {
     for (const operation of doc.contents.items) visit(doc, operation, false, false)
   }
   return {
-    profile: migrateNbfastPatch(profile, documents[0], aliases, other, nestedChanges.has(documents[0]), managedBounds),
-    home: migrateNbfastPatch(home, documents[1], aliases, other, nestedChanges.has(documents[1])),
+    profile: migrateNbfastPatch(profile, documents[0], aliases, other, renamed.has(documents[0]), managedBounds),
+    home: migrateNbfastPatch(home, documents[1], aliases, other, renamed.has(documents[1])),
   }
 }
 
@@ -69,10 +95,6 @@ function migrateNbfastPatch(source, doc, aliases, other, changed, managedBounds)
     }
     const entries = operation.get('insert', true)
     if (!isSeq(entries)) {
-      if (LEGACY_NBFAST_PACKAGES.includes(operation.get('name'))) {
-        operation.set('name', NBFAST_PACKAGE)
-        changed = true
-      }
       if (aliases.has(operation.get('id')) && operation.get('id') !== 'fast-ops'
         && (nbfastName(operation.get('name')) || (!operation.has('name') && !other.has(operation.get('id'))))) {
         operation.set('id', 'fast-ops')
@@ -86,31 +108,33 @@ function migrateNbfastPatch(source, doc, aliases, other, changed, managedBounds)
       continue
     }
     const insideManaged = managedBounds?.complete && operation.range[0] >= managedBounds.start && operation.range[0] < managedBounds.end
-    const retained = []
-    const overrides = []
-    for (const row of entries.items) {
-      if (!isMap(row) || !nbfastName(row.get('name'))) {
-        retained.push(row)
-        continue
-      }
-      if (insideManaged && !installed) {
-        installed = true
-        if (row.get('name') !== NBFAST_PACKAGE || row.get('id') !== 'fast-ops') {
-          row.set('name', NBFAST_PACKAGE)
+    // Keep declarations in source order: later entries can use YAML anchors
+    // defined by a plugin that becomes a top-level override.
+    const rows = entries.items
+    entries.items = []
+    operations.push(operation)
+    let insert = entries
+    for (const row of rows) {
+      if (isMap(row) && nbfastName(row.get('name'))) {
+        if (row.get('id') !== 'fast-ops') {
           row.set('id', 'fast-ops')
           changed = true
         }
-        retained.push(row)
-        continue
+        if (!insideManaged || installed) {
+          operations.push(row)
+          insert = undefined
+          changed = true
+          continue
+        }
+        installed = true
       }
-      row.set('name', NBFAST_PACKAGE)
-      row.set('id', 'fast-ops')
-      overrides.push(row)
-      changed = true
+      if (!insert) {
+        const continuation = doc.createNode({ insert: [] })
+        operations.push(continuation)
+        insert = continuation.get('insert', true)
+      }
+      insert.items.push(row)
     }
-    entries.items = retained
-    // Keep even empty insert operations so comments/placement directives survive the migration.
-    operations.push(operation, ...overrides)
   }
   if (!changed) return source
   doc.contents.items = operations

@@ -8,7 +8,7 @@ import { constants, existsSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import ignore from "ignore";
 import { isUtf8 } from "node:buffer";
-import { promisify, stripVTControlCharacters } from "node:util";
+import { isDeepStrictEqual, promisify, stripVTControlCharacters } from "node:util";
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -1227,22 +1227,17 @@ async function scanFileOverview(rootDir, files, regex, coverage, page, options, 
 		hit: totalMatches === 1 ? hit : void 0
 	};
 }
-async function searchFileOverview(rootDir, files, regex, coverage, page, options) {
-	const { items, filesMatched, totalMatches } = await scanFileOverview(rootDir, files, regex, coverage, page, options);
-	const next = page.offset + items.length;
+function searchFilePage(items, offset, totalFiles, options) {
+	const next = offset + items.length;
 	const result = {
 		ok: true,
-		mode: "grep",
-		view: "files",
-		filesMatched,
-		totalMatches,
-		...coverage.summary(),
 		items,
-		nextOffset: next < filesMatched ? next : null,
+		nextOffset: next < totalFiles ? next : null,
 		spilled: false
 	};
 	const maxInlineBytes = options.maxInlineBytes ?? 16384;
-	if (Buffer.byteLength(JSON.stringify(items)) <= maxInlineBytes || !items.length) return result;
+	const serializedBytes = Buffer.byteLength(JSON.stringify(items));
+	if (serializedBytes <= maxInlineBytes || !items.length) return result;
 	if (options.cache && options.sessionId) {
 		const ref = options.cache.tryPut({
 			sessionId: options.sessionId,
@@ -1250,18 +1245,19 @@ async function searchFileOverview(rootDir, files, regex, coverage, page, options
 			ttlMs: options.ttlMs ?? 36e5,
 			producerTool: "fast_search",
 			items,
-			preview: `fast_search: ${items.length} files from offset ${page.offset}`
+			preview: `fast_search: ${items.length} files from offset ${offset}`
 		});
 		if (!ref) return {
 			ok: false,
 			error: "result-exceeds-cache-capacity",
 			items: []
 		};
+		options.onPageSpill?.(serializedBytes);
 		return {
 			...result,
 			items: previewWithinBudget(items, 15, maxInlineBytes),
 			ref,
-			refOffset: page.offset,
+			refOffset: offset,
 			spilled: true
 		};
 	}
@@ -1271,11 +1267,11 @@ async function searchFileOverview(rootDir, files, regex, coverage, page, options
 		error: "row-exceeds-max-bytes",
 		items: []
 	};
-	const nextOffset = page.offset + preview.length;
+	const nextOffset = offset + preview.length;
 	return {
 		...result,
 		items: preview,
-		nextOffset: nextOffset < filesMatched ? nextOffset : null
+		nextOffset: nextOffset < totalFiles ? nextOffset : null
 	};
 }
 function compileSearchPattern(query, literal, caseSensitive) {
@@ -1437,16 +1433,14 @@ async function searchWorkspace(rootDir, params, options = {}) {
 	const offset = Math.max(0, Math.floor(params.offset ?? 0));
 	const limit = Math.max(1, Math.min(500, Math.floor(params.limit ?? 80)));
 	if (params.mode === "glob") {
-		const sliced = eligible.slice(offset, offset + limit).map((path) => ({ path }));
+		const page = searchFilePage(eligible.slice(offset, offset + limit).map((path) => ({ path })), offset, eligible.length, options);
+		if (!page.ok) return page;
 		return {
-			ok: true,
+			...page,
 			mode: "glob",
 			totalMatches: eligible.length,
 			filesMatched: eligible.length,
-			...coverage.summary(),
-			items: sliced,
-			nextOffset: offset + sliced.length < eligible.length ? offset + sliced.length : null,
-			spilled: false
+			...coverage.summary()
 		};
 	}
 	const compiled = compileSearchPattern(params.pattern ?? "", params.literal, params.caseSensitive);
@@ -1456,10 +1450,22 @@ async function searchWorkspace(rootDir, params, options = {}) {
 		items: []
 	};
 	const { regex } = compiled;
-	if (params.view === "files") return searchFileOverview(rootDir, eligible, regex, coverage, {
-		offset,
-		limit
-	}, options);
+	if (params.view === "files") {
+		const scan = await scanFileOverview(rootDir, eligible, regex, coverage, {
+			offset,
+			limit
+		}, options);
+		const page = searchFilePage(scan.items, offset, scan.filesMatched, options);
+		if (!page.ok) return page;
+		return {
+			...page,
+			mode: "grep",
+			view: "files",
+			filesMatched: scan.filesMatched,
+			totalMatches: scan.totalMatches,
+			...coverage.summary()
+		};
+	}
 	const matches = [];
 	const context = [];
 	const requestedContext = params.contextLines ?? 0;
@@ -1564,6 +1570,7 @@ async function searchWorkspace(rootDir, params, options = {}) {
 				items: []
 			};
 		}
+		if (ref || contextRef) options.onPageSpill?.(serializedBytes + (contextRef?.totalBytes ?? 0));
 	}
 	const contextOutput = radius === 0 ? {} : contextRef ? { contextRef } : { context };
 	const matchView = params.view === "matches" ? { view: "matches" } : {};
@@ -2102,7 +2109,8 @@ async function readTableFile(rootDir, params, options = {}) {
 		totalRows++;
 	}
 	const maxInlineBytes = options.maxInlineBytes ?? 16384;
-	if (Buffer.byteLength(JSON.stringify(sliced), "utf8") > maxInlineBytes && options.cache && options.sessionId) {
+	const bytes = Buffer.byteLength(JSON.stringify(sliced), "utf8");
+	if (bytes > maxInlineBytes && options.cache && options.sessionId) {
 		function* projectedRows() {
 			const allRecords = delimitedRows(syntax, delimiter, () => selected, decode);
 			allRecords.next();
@@ -2122,6 +2130,7 @@ async function readTableFile(rootDir, params, options = {}) {
 			rows: [],
 			totalRows
 		};
+		options.onPageSpill?.(bytes);
 		return {
 			ok: true,
 			path: resolved.relativePath,
@@ -3045,7 +3054,7 @@ function snapshotRows(entry) {
 	return entry.snapshot;
 }
 function matches(row, filters) {
-	return filters.every(([key, value]) => Object.hasOwn(row, key) && row[key] === value);
+	return filters.every(([key, value]) => Object.hasOwn(row, key) && (row[key] === value || value !== null && typeof value === "object" && isDeepStrictEqual(row[key], value)));
 }
 function isProjectionKey(key) {
 	return typeof key === "string" && (key.length <= 128 || key.length <= 256 && Array.from(key).length <= 128);
@@ -3424,14 +3433,17 @@ var ResultCache = class {
 		return this.deleteEntry(refId);
 	}
 	clearSession(sessionId) {
+		this.prune(this.now());
 		let removed = 0;
 		for (const [id, entry] of this.entries) if (entry.sessionId === sessionId && this.deleteEntry(id)) removed++;
 		return removed;
 	}
 	reclaimAll() {
+		this.prune(this.now());
 		const count = this.entries.size;
 		this.entries.clear();
 		this.totalBytes = 0;
+		this.earliestExpiry = Infinity;
 		return count;
 	}
 	stats() {
@@ -3610,11 +3622,11 @@ var FastOpsController = class {
 			}]
 		};
 	}
-	recordSpillSavings(spilledBytes, inlinePayload) {
-		if (spilledBytes <= 0) return;
+	recordSpillSavings(requestedBytes, inlinePayload) {
+		if (requestedBytes <= 0) return;
 		const serialized = typeof inlinePayload === "string" ? inlinePayload : JSON.stringify(inlinePayload);
 		const inlineBytes = Buffer.byteLength(serialized ?? "", "utf8");
-		this.counters.spillTokensSaved += Math.floor(Math.max(0, spilledBytes - inlineBytes) / 4);
+		this.counters.spillTokensSaved += Math.floor(Math.max(0, requestedBytes - inlineBytes) / 4);
 	}
 	activatedSetFor(agent) {
 		if (!agent || typeof agent !== "object") return /* @__PURE__ */ new Set();
@@ -3984,18 +3996,20 @@ var FastOpsController = class {
 					const settings = this.getSettings();
 					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
 					if (!root) return noWorkspace;
+					let requestedBytes = 0;
 					const res = await searchWorkspace(root, args, {
 						...this.cacheScope(exec?.agent),
 						maxInlineBytes: settings.maxInlineBytes,
 						ttlMs: settings.resultCacheTtlMs,
 						cache: this.cache,
-						signal: exec?.signal
+						signal: exec?.signal,
+						onPageSpill: (bytes) => {
+							requestedBytes = bytes;
+						}
 					});
 					if ("spilled" in res && res.spilled) {
 						this.recordSpill(exec?.agent);
-						const refBytes = "ref" in res ? res.ref?.totalBytes ?? 0 : 0;
-						const contextRefBytes = "contextRef" in res ? res.contextRef?.totalBytes ?? 0 : 0;
-						this.recordSpillSavings(refBytes + contextRefBytes, res);
+						this.recordSpillSavings(requestedBytes, res);
 					}
 					return res;
 				}
@@ -4178,16 +4192,19 @@ var FastOpsController = class {
 					const settings = this.getSettings();
 					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
 					if (!root) return noWorkspace;
+					let requestedBytes = 0;
 					const res = await readTableFile(root, args, {
 						...this.cacheScope(exec?.agent),
 						maxInlineBytes: settings.maxInlineBytes,
 						ttlMs: settings.resultCacheTtlMs,
-						cache: this.cache
+						cache: this.cache,
+						onPageSpill: (bytes) => {
+							requestedBytes = bytes;
+						}
 					});
 					if ("spilled" in res && res.spilled) {
 						this.recordSpill(exec?.agent);
-						const refBytes = "ref" in res ? res.ref?.totalBytes ?? 0 : 0;
-						this.recordSpillSavings(refBytes, res);
+						this.recordSpillSavings(requestedBytes, res);
 					}
 					return res;
 				}

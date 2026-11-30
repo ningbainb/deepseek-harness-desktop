@@ -321,6 +321,33 @@ describe('nbfast controller & routes', () => {
     }
   })
 
+  it.each(['fast_search', 'fast_read_table'])('only credits the requested page when %s caches additional rows', async name => {
+    const ws = mkdtempSync(join(tmpdir(), 'nbfast-page-savings-'))
+    dirs.push(ws)
+    const ctx = new Context() as Context & Record<string, any>
+    const registered = new Map<string, (args: any, exec: any) => any>()
+    ctx.tools = { register: (spec: any) => { registered.set(spec.name, spec.execute) } }
+    const controller = new FastOpsController({ ctx, getSettings: () => ({ ...defaultSettings(), maxInlineBytes: 4096 }) })
+    const stop = controller.mount()
+    try {
+      const exec = { agent: { session: { id: 'paged' }, workspace: { path: ws } } }
+      const count = 400
+      const text = 'needle ' + 'x'.repeat(193)
+      writeFileSync(join(ws, 'data.csv'), 'value\n' + (text + '\n').repeat(count))
+      const path = 'data.csv'
+      const limit = 32
+      const args = name === 'fast_search' ? {mode: 'grep', pattern: 'needle', path, limit} : {path, limit}
+      const result = await registered.get(name)!(args, exec)
+      expect(result.spilled).toBe(true)
+      expect(result.ref.totalItems).toBe(count)
+      const rows = Array.from({length: limit}, (_, index) => name === 'fast_search'
+        ? {path, line: index + 2, text} : {value: text})
+      const requestedBytes = Buffer.byteLength(JSON.stringify(rows))
+      expect(controller.counters.spillTokensSaved).toBeGreaterThan(0)
+      expect(controller.counters.spillTokensSaved).toBeLessThanOrEqual(Math.floor(requestedBytes / 4))
+    } finally { stop() }
+  })
+
   it('tracks spillTokensSaved when fast_read_files overflows into ref:// cache', async () => {
     const ws = mkdtempSync(join(tmpdir(), 'nbfast-spill-save-'))
     dirs.push(ws)

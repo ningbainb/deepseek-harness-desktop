@@ -198,11 +198,11 @@ export class FastOpsController implements FastOpsResultsService {
     return { ...decision, content: [{ ...original, text }] }
   }
 
-  private recordSpillSavings(spilledBytes: number, inlinePayload: unknown): void {
-    if (spilledBytes <= 0) return
+  private recordSpillSavings(requestedBytes: number, inlinePayload: unknown): void {
+    if (requestedBytes <= 0) return
     const serialized = typeof inlinePayload === 'string' ? inlinePayload : JSON.stringify(inlinePayload)
     const inlineBytes = Buffer.byteLength(serialized ?? '', 'utf8')
-    this.counters.spillTokensSaved += Math.floor(Math.max(0, spilledBytes - inlineBytes) / 4)
+    this.counters.spillTokensSaved += Math.floor(Math.max(0, requestedBytes - inlineBytes) / 4)
   }
 
   private activatedSetFor(agent: AgentLike | undefined): Set<string> {
@@ -478,6 +478,7 @@ export class FastOpsController implements FastOpsResultsService {
           const settings = this.getSettings()
           const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal)
           if (!root) return noWorkspace
+          let requestedBytes = 0
           const res = await searchWorkspace(
             root,
             args as unknown as Parameters<typeof searchWorkspace>[1],
@@ -487,13 +488,12 @@ export class FastOpsController implements FastOpsResultsService {
               ttlMs: settings.resultCacheTtlMs,
               cache: this.cache,
               signal: exec?.signal,
+              onPageSpill: bytes => { requestedBytes = bytes },
             },
           )
           if ('spilled' in res && res.spilled) {
             this.recordSpill(exec?.agent)
-            const refBytes = 'ref' in res ? (res.ref?.totalBytes ?? 0) : 0
-            const contextRefBytes = 'contextRef' in res ? (res.contextRef?.totalBytes ?? 0) : 0
-            this.recordSpillSavings(refBytes + contextRefBytes, res)
+            this.recordSpillSavings(requestedBytes, res)
           }
           return res
         },
@@ -645,6 +645,7 @@ export class FastOpsController implements FastOpsResultsService {
           const settings = this.getSettings()
           const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal)
           if (!root) return noWorkspace
+          let requestedBytes = 0
           const res = await readTableFile(
             root,
             args as unknown as Parameters<typeof readTableFile>[1],
@@ -653,12 +654,12 @@ export class FastOpsController implements FastOpsResultsService {
               maxInlineBytes: settings.maxInlineBytes,
               ttlMs: settings.resultCacheTtlMs,
               cache: this.cache,
+              onPageSpill: bytes => { requestedBytes = bytes },
             },
           )
           if ('spilled' in res && res.spilled) {
             this.recordSpill(exec?.agent)
-            const refBytes = 'ref' in res ? (res.ref?.totalBytes ?? 0) : 0
-            this.recordSpillSavings(refBytes, res)
+            this.recordSpillSavings(requestedBytes, res)
           }
           return res
         },

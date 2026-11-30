@@ -408,6 +408,8 @@ export function collectSearchContext(
 }
 
 interface SearchOptions {
+  /** Unabridged JSON bytes for the requested page, excluding rows cached for later pages. */
+  onPageSpill?: (requestedBytes: number) => void
   // A scoped follow-up only needs one page and a lookahead; ordinary search can spill its full window.
   matchPageOnly?: boolean
   sessionId?: string
@@ -473,30 +475,25 @@ async function scanFileOverview(
   return { items, filesMatched, totalMatches, hit: totalMatches === 1 ? hit : undefined }
 }
 
-async function searchFileOverview(
-  rootDir: string, files: string[], regex: RegExp, coverage: ScanCoverage,
-  page: { offset: number; limit: number }, options: SearchOptions,
-) {
-  const { items, filesMatched, totalMatches } = await scanFileOverview(rootDir, files, regex, coverage, page, options)
-  const next = page.offset + items.length
-  const result = {
-    ok: true, mode: 'grep' as const, view: 'files' as const, filesMatched, totalMatches, ...coverage.summary(),
-    items, nextOffset: next < filesMatched ? next : null, spilled: false,
-  }
+function searchFilePage<T extends { path: string }>(items: T[], offset: number, totalFiles: number, options: SearchOptions) {
+  const next = offset + items.length
+  const result = { ok: true as const, items, nextOffset: next < totalFiles ? next : null, spilled: false }
   const maxInlineBytes = options.maxInlineBytes ?? 16384
-  if (Buffer.byteLength(JSON.stringify(items)) <= maxInlineBytes || !items.length) return result
+  const serializedBytes = Buffer.byteLength(JSON.stringify(items))
+  if (serializedBytes <= maxInlineBytes || !items.length) return result
   if (options.cache && options.sessionId) {
     const ref = options.cache.tryPut({
       sessionId: options.sessionId, principalId: options.principalId, ttlMs: options.ttlMs ?? 3600000,
-      producerTool: 'fast_search', items, preview: `fast_search: ${items.length} files from offset ${page.offset}`,
+      producerTool: 'fast_search', items, preview: `fast_search: ${items.length} files from offset ${offset}`,
     })
-    if (!ref) return { ok: false, error: 'result-exceeds-cache-capacity', items: [] }
-    return { ...result, items: previewWithinBudget(items, 15, maxInlineBytes), ref, refOffset: page.offset, spilled: true }
+    if (!ref) return { ok: false as const, error: 'result-exceeds-cache-capacity', items: [] }
+    options.onPageSpill?.(serializedBytes)
+    return { ...result, items: previewWithinBudget(items, 15, maxInlineBytes), ref, refOffset: offset, spilled: true }
   }
   const preview = previewWithinBudget(items, items.length, maxInlineBytes)
-  if (!preview.length) return { ok: false, error: 'row-exceeds-max-bytes', items: [] }
-  const nextOffset = page.offset + preview.length
-  return { ...result, items: preview, nextOffset: nextOffset < filesMatched ? nextOffset : null }
+  if (!preview.length) return { ok: false as const, error: 'row-exceeds-max-bytes', items: [] }
+  const nextOffset = offset + preview.length
+  return { ...result, items: preview, nextOffset: nextOffset < totalFiles ? nextOffset : null }
 }
 
 function compileSearchPattern(query: string, literal: boolean | undefined, caseSensitive: boolean | undefined) {
@@ -594,22 +591,21 @@ export async function searchWorkspace(rootDir: string, params: SearchWorkspacePa
 
   if (params.mode === 'glob') {
     const sliced = eligible.slice(offset, offset + limit).map(path => ({ path }))
-    return {
-      ok: true,
-      mode: 'glob' as const,
-      totalMatches: eligible.length,
-      filesMatched: eligible.length,
-      ...coverage.summary(),
-      items: sliced,
-      nextOffset: offset + sliced.length < eligible.length ? offset + sliced.length : null,
-      spilled: false,
-    }
+    const page = searchFilePage(sliced, offset, eligible.length, options)
+    if (!page.ok) return page
+    return { ...page, mode: 'glob' as const, totalMatches: eligible.length, filesMatched: eligible.length, ...coverage.summary() }
   }
 
   const compiled = compileSearchPattern(params.pattern ?? '', params.literal, params.caseSensitive)
   if ('error' in compiled) return { ok: false, error: compiled.error, items: [] }
   const { regex } = compiled
-  if (params.view === 'files') return searchFileOverview(rootDir, eligible, regex, coverage, { offset, limit }, options)
+  if (params.view === 'files') {
+    const scan = await scanFileOverview(rootDir, eligible, regex, coverage, { offset, limit }, options)
+    const page = searchFilePage(scan.items, offset, scan.filesMatched, options)
+    if (!page.ok) return page
+    return { ...page, mode: 'grep' as const, view: 'files' as const, filesMatched: scan.filesMatched,
+      totalMatches: scan.totalMatches, ...coverage.summary() }
+  }
 
   const matches: Array<{ path: string; line: number; text: string; column?: number; endColumn?: number; textStartColumn?: number; truncated?: boolean }> = []
   const context: SearchContext[] = []
@@ -683,6 +679,7 @@ export async function searchWorkspace(rootDir: string, params: SearchWorkspacePa
       contextRef = options.cache.tryPut(contextInput)
       if (!contextRef) return { ok: false, error: 'result-exceeds-cache-capacity', items: [] }
     }
+    if (ref || contextRef) options.onPageSpill?.(serializedBytes + (contextRef?.totalBytes ?? 0))
   }
   const contextOutput = radius === 0 ? {} : contextRef ? { contextRef } : { context }
   const matchView = params.view === 'matches' ? { view: 'matches' as const } : {}
@@ -1121,6 +1118,7 @@ export async function readTableFile(
     columns?: readonly string[]
   },
   options: {
+    onPageSpill?: (requestedBytes: number) => void
     sessionId?: string
     principalId?: string
     maxInlineBytes?: number
@@ -1197,6 +1195,7 @@ export async function readTableFile(
       preview: `${resolved.relativePath}: ${totalRows} rows (${wantedCols.length} cols)`,
     })
     if (!ref) return { ok: false, error: 'result-exceeds-cache-capacity', rows: [], totalRows }
+    options.onPageSpill?.(bytes)
     return {
       ok: true,
       path: resolved.relativePath,

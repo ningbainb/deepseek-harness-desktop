@@ -14,6 +14,8 @@ A batch reads and hashes each distinct file once. Only the requested line ranges
 
 Spill references follow access order when the cache fills. If a structured result exceeds the 16 MiB cache capacity, the tool reports `result-exceeds-cache-capacity`. Request a narrower file range, table selection or search. Previously cached results remain available under the usual expiry and eviction rules.
 
+A large glob page returns a path preview and a reference to the complete page. Read the reference with `fast_result` and use `nextOffset` for the following file page. Without a session cache, `nextOffset` resumes at the first undisclosed file. Search and table savings estimates count only the requested page, even if the cache retains more rows. In `fast_result`, an `equals` filter such as `{"matchLines":[5]}` compares JSON contents. Array order matters and object key order may differ.
+
 ## File tools and discovery
 
 | **Tool** | **Usage and result contract** |

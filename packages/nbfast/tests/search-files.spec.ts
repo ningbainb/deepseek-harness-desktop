@@ -99,6 +99,34 @@ it('can continue a byte-bounded overview when there is no session cache', async 
   expect(result).toEqual(paths)
 })
 
+it('bounds glob pages, keeping all paths reachable with and without a session reference', async () => {
+  const paths = Array.from({length: 52}, (_, i) => String(i).padStart(2, '0') + '-nested-component'.repeat(6) + '.ts')
+  await Promise.all(paths.map(path => writeFile(join(root, path), '')))
+  const query = { mode: 'glob' as const, offset: 1, limit: 48 }
+  const budget = 4096
+  const cache = new ResultCache()
+  const onPageSpill = vi.fn()
+  const page = await searchWorkspace(root, query, { cache, sessionId: 's', maxInlineBytes: budget, onPageSpill })
+  expect(page).toMatchObject({ok: true, spilled: true, refOffset: 1, nextOffset: 49, filesMatched: paths.length})
+  expect(Buffer.byteLength(JSON.stringify(page.items))).toBeLessThanOrEqual(budget)
+  expect(onPageSpill).toHaveBeenCalledExactlyOnceWith(Buffer.byteLength(JSON.stringify(paths.slice(1, 49).map(path => ({path})))))
+  if (!('ref' in page && page.ref)) throw new Error('missing glob page reference')
+  expect(cache.page({refId:page.ref.refId, sessionId:'s', limit:48, maxBytes:16384}).items?.map(row => row.path))
+    .toEqual(paths.slice(1, 49))
+  expect(cache.page({refId:page.ref.refId, sessionId:'other'})).toMatchObject({ok:false})
+  const all: string[] = []
+  let offset: number | null = 0
+  while (offset !== null) {
+    const part = await searchWorkspace(root, { ...query, offset }, { maxInlineBytes: budget })
+    if (!('nextOffset' in part) || !part.items.length) throw new Error('missing glob continuation')
+    expect(Buffer.byteLength(JSON.stringify(part.items))).toBeLessThanOrEqual(budget)
+    all.push(...part.items.map(row => row.path))
+    expect(part.nextOffset === null || part.nextOffset > offset).toBe(true)
+    offset = part.nextOffset
+  }
+  expect(all).toEqual(paths)
+})
+
 it('reports invalid view choices and supports cancellation before scanning', async () => {
   expect(await search({ mode: 'glob' })).toMatchObject({ ok: false, error: 'view-requires-grep' })
   expect(await search({ view: 'unknown' as 'matches' })).toMatchObject({ ok: false, error: 'invalid-search-view' })

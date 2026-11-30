@@ -54,6 +54,9 @@ const searchMarker = 'nbfastFollowupProbe'
 const pageMarker = 'nbfastCandidate'
 const searchLine = 'x'.repeat(340) + searchMarker + '(17)'
 const searchPath = 'search-followup.txt'
+const contextPath = 'paged-context.txt'
+const padding = 'x'.repeat(200)
+const contextSource = Array(60).fill(['context-probe ' + padding, padding, padding, padding].join('\n')).join('\n')
 const fastOpsSource = 'export function installRoute() {\n  // ctx.on("ignored", handle)\n  ctx.on(\n    "ready",\n    handle\n  );\n}\n'
 const rawTerminalOutput = 'fast-ops:start\n'
   + 'WARN repeated verification output retained in the raw terminal result\n'.repeat(96)
@@ -145,6 +148,9 @@ const server = createServer(async (req, res) => {
         }), 1)
         writeCall('fast_find', 'call_find_page', JSON.stringify({pattern: pageMarker}), 2)
         writeCall('fast_find', 'call_find_one', JSON.stringify({pattern: searchMarker}), 3)
+        writeCall('fast_search', 'call_search_context', JSON.stringify({
+          mode: 'grep', path: contextPath, pattern: 'context-probe', contextLines: 1,
+        }), 4)
         write({}, 'tool_calls')
       } else if (!responseFor('call_fast_shell')) {
         const outline = JSON.parse(textOf(responseFor('call_fast_outline')))
@@ -175,8 +181,19 @@ const server = createServer(async (req, res) => {
         writeCall('fast_follow', 'call_follow_match', JSON.stringify({
           refId:page.refId, index, view:'matches', pattern:searchMarker,
         }), 2)
+        const context = JSON.parse(textOf(responseFor('call_search_context')))
+        assert.ok(context.contextRef?.refId, 'large context is available for a filtered read')
+        writeCall('fast_result', 'call_filter_context', JSON.stringify({
+          action: 'page', refId: context.contextRef.refId, equals: { matchLines: [5] },
+          fields: ['path', 'startLine', 'endLine', 'lines'],
+        }), 3)
         write({}, 'tool_calls')
       } else if (!responseFor('call_fast_result')) {
+        const filtered = JSON.parse(textOf(responseFor('call_filter_context')))
+        assert.equal(filtered.totalFiltered, 1)
+        assert.deepEqual(filtered.items, [{
+          path:contextPath, startLine:4, endLine:6, lines:[padding, 'context-probe ' + padding, padding],
+        }])
         const lines = JSON.parse(textOf(responseFor('call_follow_lines')))
         assert.equal(lines.content, pageMarker + '\r\n' + searchLine)
         const narrowed = JSON.parse(textOf(responseFor('call_follow_match')))
@@ -428,6 +445,7 @@ try {
   await writeFile(join(fastOpsWorkspace, searchPath), pageMarker + '\r\n' + searchLine + '\r\n')
   await writeFile(join(fastOpsWorkspace, 'second-candidate.txt'), pageMarker)
   await writeFile(join(fastOpsWorkspace, wideField.path), wideField.text)
+  await writeFile(join(fastOpsWorkspace, contextPath), contextSource)
   await writeFile(join(fastOpsWorkspace, 'terminal-output.cjs'), 'process.stdout.write(' + JSON.stringify(rawTerminalOutput) + ')\n')
   await new Promise((resolve, reject) => {
     server.once('error', reject)

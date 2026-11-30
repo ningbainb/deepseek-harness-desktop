@@ -40,6 +40,21 @@ describe('nbfast ResultCache', () => {
     expect(cache.stats()).toMatchObject({ hits: 1, misses: 1, hitRate: 0.5, ttlEvictions: 0, capacityEvictions: 1 })
   })
 
+  it('counts only live references as manually cleared after idle TTL expiry', () => {
+    let now = 100
+    const cache = new ResultCache({ now: () => now })
+    const put = (sessionId: string, ttlMs: number) => cache.put({ sessionId, ttlMs, producerTool: 'read', items: [] })
+    put('a', 10)
+    put('a', 0)
+    put('b', 30)
+    put('b', 0)
+    now = 111
+    expect(cache.clearSession('a')).toBe(1)
+    now = 131
+    expect(cache.reclaimAll()).toBe(1)
+    expect(cache.stats()).toMatchObject({ totalRefs: 0, totalBytes: 0, ttlEvictions: 2, capacityEvictions: 0 })
+  })
+
   it('keeps inclusive TTL boundaries when earlier references are released or inserted later', () => {
     let now = 1000
     const cache = new ResultCache({ now: () => now })

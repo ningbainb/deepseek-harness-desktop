@@ -237,6 +237,48 @@ test('nbfast preserves group-scoped mounts and unrelated settings when loader ID
   assert.equal(mergeDesktopPatch(merged), merged)
 })
 
+test('nbfast migration keeps shared YAML settings before plugins that reference them', async () => {
+  const { composeEntries } = await import('@deepseek-ai/dsh-app-boot')
+  const saved = `- insert:
+    - id: before
+      name: before-plugin
+    - id: personal-fast
+      name: '@ningbainb/dsh-fast-ops'
+      config: &shared { maxCachedRefs: 19 }
+    - id: companion
+      name: other-plugin
+      config: *shared
+- id: personal-fast
+  disabled: true
+`
+  const before = composeEntries(parse(saved))
+  const migrated = mergeDesktopPatch(saved)
+  const after = composeEntries(parse(migrated))
+  const fast = after.filter(row => row.name === '@ningbainb/nbfast')
+  assert.equal(fast.length, 1)
+  assert.deepEqual(fast[0].config, before.find(row => row.id === 'personal-fast').config)
+  assert.equal(fast[0].disabled, true)
+  assert.deepEqual(after.find(row => row.id === 'companion'), before.find(row => row.id === 'companion'))
+  assert.equal(mergeDesktopPatch(migrated), migrated)
+})
+
+test('nbfast migrates aliased package names while preserving scalar values shared with other plugins', async () => {
+  const { composeEntries } = await import('@deepseek-ai/dsh-app-boot')
+  const legacy = '@ningbainb/dsh-fast-ops'
+  for (const definition of ['name', 'config']) {
+    const rows = definition === 'name'
+      ? `[{id: local, name: &pkg '${legacy}'}, {id: other, name: other-plugin, config: {label: *pkg, original: *pkg}}]`
+      : `[{id: other, name: other-plugin, config: {label: &pkg '${legacy}', original: *pkg}}, {id: local, name: *pkg}]`
+    const source = `- insert: ${rows}\n- id: local\n  disabled: true\n`
+    const merged = mergeDesktopPatch(source)
+    const all = composeEntries(parse(merged))
+    assert.deepEqual(all.find(row => row.id === 'other').config, { label: legacy, original: legacy })
+    assert.equal(all.filter(row => [legacy, '@ningbainb/nbfast'].includes(row.name)).length, 1)
+    assert.equal(all.find(row => row.id === 'fast-ops').disabled, true)
+    assert.equal(mergeDesktopPatch(merged), merged)
+  }
+})
+
 test('4.4 loader aliases preserve saved config and disable choices across repeated refreshes', () => {
   for (const [previous, current] of [
     ['ui-web-ui-settings', 'desktop-web-ui-settings'],
