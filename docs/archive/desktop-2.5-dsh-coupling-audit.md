@@ -2351,10 +2351,13 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-remote-web-ui/tests/update.spec.ts | 493 | profileDir |
 | profile-home | packages/dsh-remote-web-ui/tests/update.spec.ts | 511 | profileDir |
 | profile-home | packages/dsh-remote-web-ui/tests/update.spec.ts | 529 | profileDir |
+| profile-home | packages/dsh-task-board/scripts/dsh-task-board.js | 30 | DSH_HOME |
 | profile-home | packages/dsh-task-board/src/index.ts | 80 | DSH_PROFILE |
 | profile-home | packages/dsh-task-board/src/index.ts | 87 | DSH_PROFILE |
 | profile-home | packages/dsh-task-board/src/index.ts | 110 | DSH_PROFILE |
 | profile-home | packages/dsh-task-board/src/index.ts | 111 | DSH_HOME |
+| profile-home | packages/dsh-task-board/tests/cli.spec.ts | 35 | DSH_HOME |
+| profile-home | packages/dsh-task-board/tests/cli.spec.ts | 36 | DSH_HOME |
 | profile-home | packages/dsh-value-mode/src/dsh-home.ts | 3 | DSH_HOME |
 | profile-home | packages/dsh-value-mode/src/dsh-home.ts | 20 | DSH_HOME |
 | profile-home | packages/dsh-value-mode/src/dsh-home.ts | 25 | DSH_HOME |

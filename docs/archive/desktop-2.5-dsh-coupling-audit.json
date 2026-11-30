@@ -16182,6 +16182,12 @@
     },
     {
       "category": "profile-home",
+      "path": "packages/dsh-task-board/scripts/dsh-task-board.js",
+      "line": 30,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
       "line": 80,
       "operation": "DSH_PROFILE"
@@ -16202,6 +16208,18 @@
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
       "line": 111,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "packages/dsh-task-board/tests/cli.spec.ts",
+      "line": 35,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "packages/dsh-task-board/tests/cli.spec.ts",
+      "line": 36,
       "operation": "DSH_HOME"
     },
     {

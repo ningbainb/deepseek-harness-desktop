@@ -22,14 +22,17 @@
  */
 
 import fs from 'node:fs'
+import { homedir } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 
-const HOME = process.env.HOME
-const PROFILE_DIR = path.join(HOME, '.dsh', 'profiles', 'web')
+const dshHome = process.env.DSH_HOME || path.join(process.env.HOME || homedir(), '.dsh')
+const PROFILE_DIR = path.join(dshHome, 'profiles', 'web')
 const PROFILE_MANIFEST = path.join(PROFILE_DIR, 'package.json')
-const PKG = '@ningbainb/dsh-client-ui-task-board'
-const REPO = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..')
+const REPO = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const currentName = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).name
+const packageNames = [...new Set([currentName, '@linxin666/dsh-client-ui-task-board'])]
 
 function readManifest() {
   return JSON.parse(fs.readFileSync(PROFILE_MANIFEST, 'utf8'))
@@ -59,29 +62,26 @@ function installProfile() {
 }
 
 function mount() {
-  if (!fs.existsSync(path.join(REPO, 'package.json'))) {
-    throw new Error(`仓库缺少 package.json：${REPO}`)
-  }
   checkBuilt()
   ensureProfile()
 
   const manifest = readManifest()
-  const deps = manifest.dependencies ?? (manifest.dependencies = {})
-  const bundles = manifest.dsh?.profile?.bundles ?? (manifest.dsh = { profile: { bundles: [] } }).profile.bundles
-  const spec = `link:${REPO}`
-
-  if (deps[PKG] !== undefined) {
-    console.log(`[ok] ${PKG} 已在 dependencies（跳过）`)
-  } else {
-    deps[PKG] = spec
-    console.log(`[ok] dependencies += ${PKG}: ${spec}`)
+  const deps = manifest.dependencies ??= {}
+  const profile = (manifest.dsh ??= {}).profile ??= {}
+  const bundles = profile.bundles ??= []
+  // Keep an installed registry or file dependency at its original locator.
+  const name = packageNames.find(id => Object.hasOwn(deps, id))
+    ?? packageNames.find(id => bundles.includes(id)) ?? currentName
+  if (!Object.hasOwn(deps, name)) deps[name] = `link:${REPO}`
+  for (const id of packageNames) if (id !== name) delete deps[id]
+  const first = bundles.findIndex(id => packageNames.includes(id))
+  if (first === -1) bundles.push(name)
+  else {
+    // Keep the original mount position even when a partially migrated profile has both names.
+    bundles[first] = name
+    profile.bundles = bundles.filter((id, index) => index === first || !packageNames.includes(id))
   }
-  if (bundles.includes(PKG)) {
-    console.log(`[ok] ${PKG} 已在 dsh.profile.bundles（跳过）`)
-  } else {
-    bundles.push(PKG)
-    console.log(`[ok] dsh.profile.bundles += ${PKG}`)
-  }
+  console.log(`[ok] ${name} (${deps[name]})`)
   writeManifest(manifest)
   installProfile()
 
@@ -93,22 +93,10 @@ function unmount() {
   const manifest = readManifest()
   const deps = manifest.dependencies ?? {}
   const bundles = manifest.dsh?.profile?.bundles ?? []
-  const changed = deps[PKG] !== undefined || bundles.includes(PKG)
-
-  if (deps[PKG] !== undefined) {
-    delete deps[PKG]
-    console.log(`[ok] dependencies -= ${PKG}`)
-  } else {
-    console.log(`· dependencies 无 ${PKG}（跳过）`)
-  }
-  const idx = bundles.indexOf(PKG)
-  if (idx !== -1) {
-    bundles.splice(idx, 1)
-    console.log(`[ok] dsh.profile.bundles -= ${PKG}`)
-  } else {
-    console.log(`· dsh.profile.bundles 无 ${PKG}（跳过）`)
-  }
+  const changed = packageNames.some(id => Object.hasOwn(deps, id) || bundles.includes(id))
   if (changed) {
+    for (const id of packageNames) delete deps[id]
+    if (manifest.dsh?.profile?.bundles) manifest.dsh.profile.bundles = bundles.filter(id => !packageNames.includes(id))
     writeManifest(manifest)
     installProfile()
   }
@@ -121,12 +109,15 @@ function status() {
   const manifest = readManifest()
   const deps = manifest.dependencies ?? {}
   const bundles = manifest.dsh?.profile?.bundles ?? []
-  const installed = fs.existsSync(path.join(PROFILE_DIR, 'node_modules', PKG))
-  console.log(`插件 id    : ${PKG}`)
+  const installedPath = id => path.join(PROFILE_DIR, 'node_modules', id)
+  const present = packageNames.filter(id => Object.hasOwn(deps, id) || bundles.includes(id) || fs.existsSync(installedPath(id)))
   console.log(`仓库       : ${REPO}`)
-  console.log(`dependencies: ${deps[PKG] !== undefined ? `已声明 (${deps[PKG]})` : '未声明'}`)
-  console.log(`bundles     : ${bundles.includes(PKG) ? '已列入 dsh.profile.bundles' : '未列入'}`)
-  console.log(`node_modules: ${installed ? '已安装' : '未安装'} (${path.join(PROFILE_DIR, 'node_modules', PKG)})`)
+  for (const id of present.length ? present : [currentName]) {
+    console.log(`插件 id    : ${id}`)
+    console.log(`dependencies: ${Object.hasOwn(deps, id) ? `已声明 (${deps[id]})` : '未声明'}`)
+    console.log(`bundles     : ${bundles.includes(id) ? '已列入 dsh.profile.bundles' : '未列入'}`)
+    console.log(`node_modules: ${fs.existsSync(installedPath(id)) ? '已安装' : '未安装'} (${installedPath(id)})`)
+  }
   console.log(`lib/client.js: ${fs.existsSync(path.join(REPO, 'lib', 'client.js')) ? '已构建' : '未构建'}`)
 }
 
