@@ -1,27 +1,33 @@
-import { useRef, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconQueueOutlineRegular, Menu, type PropsRuntime,
 } from './settings-sdk-adapter.ts'
 import type { WebUIPluginsKey } from './locales.ts'
 import css from './composer-delivery.module.css'
-import { SessionAside, useAsideRequest, type AsideLine } from './SessionAside.tsx'
+import { openSessionAside, SessionAside, useAsideRequest, type AsideLine } from './SessionAside.tsx'
+import { AskAboutSelection } from './AskAboutSelection.tsx'
 
 type Delivery = 'queue' | 'steer'
 
 export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.input.right'>, 'useSession' | 'sessionId'> & {
   t(key: WebUIPluginsKey): string
-  history(): AsideLine[]
-  remember(lines: AsideLine[]): void
   send(mode: Delivery): void
+  notifyUnavailable(): void
 }) {
   const running = props.useSession(view => view.running)
   const { sessionId } = props
-  const [aside, setAside] = useAsideRequest(sessionId)
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const label = props.t('sendMode')
+  function openQuestion(mode: 'side' | 'btw', quote?: string) {
+    const accepted = openSessionAside(sessionId, { mode, question: '', quote })
+    if (!accepted) props.notifyUnavailable()
+    return accepted
+  }
   return <>
+    <AskAboutSelection sessionId={sessionId} label={props.t('aside.askSelection')}
+      onAsk={quote => openQuestion('side', quote)} />
     <Menu open={open} align="end" side="top" portal compact autoFocus
       anchor={<Button type="button" ref={trigger} size="sm" variant="ghost" className={css.trigger}
         data-dsh-delivery-menu="" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open}
@@ -48,14 +54,31 @@ export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.inpu
         setOpen(false)
         if (mode === 'queue' || mode === 'steer') props.send(mode)
         if (mode === 'side' || mode === 'btw') {
-          // Native <dialog> restores focus to the element active at showModal().
-          trigger.current?.focus({ preventScroll: true })
-          setAside({ sessionId, mode, question: '' })
+          openQuestion(mode)
         }
       }} />
-    {aside && <SessionAside className={css.aside} closeIcon={<IconCloseOutlineRegular size={16} />}
-      sessionId={sessionId} mode={aside.mode} question={aside.question} copy={props.t} initial={props.history()}
-      remember={props.remember} close={() => setAside(undefined)}
+  </>
+}
+
+export function ComposerAsideDock(props: Pick<PropsRuntime<'conversation.input.dock'>, 'sessionId'> & {
+  t(key: WebUIPluginsKey): string
+  history(): AsideLine[]
+  remember(lines: AsideLine[]): void
+  focusComposer(): void
+}) {
+  const { sessionId } = props
+  const seat = useRef<HTMLDivElement>(null)
+  // A composer takeover can keep the SDK fallback mounted behind display:none.
+  const canOpen = useCallback(() => {
+    const node = seat.current
+    return !!node && !node.closest('[hidden], [inert]') && (node.checkVisibility?.({ visibilityProperty: true }) ?? true)
+  }, [])
+  const [aside, setAside, setEditing] = useAsideRequest(sessionId, canOpen)
+  return <div ref={seat} aria-hidden={aside ? undefined : true} className={aside ? css.frame : css.seat}>
+    {aside && <SessionAside key={aside.id} inline className={css.aside} closeIcon={<IconCloseOutlineRegular size={16} />}
+      sessionId={sessionId} mode={aside.mode} question={aside.question} quote={aside.quote} copy={props.t} initial={props.history()}
+      focusRequest={aside.focusRequest} conflict={aside.conflict} onEditingChange={setEditing}
+      remember={props.remember} close={() => { setAside(undefined); props.focusComposer() }}
       answer={async (payload, signal) => {
         const response = await fetch('/api/remote/session-aside', {
           method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal,
@@ -66,20 +89,19 @@ export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.inpu
         }
         return await response.json()
       }} />}
-  </>
+  </div>
 }
 
 export function registerComposerDelivery(ctx: Context) {
   // Each Host composition owns its own short-lived side histories.
   const histories = new Map<string, AsideLine[]>()
-  return ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
+  const copy = ctx.locale.bind('web-ui-plugins')
+  const menu = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
     name: 'conversation.input.right', id: 'workbench-delivery', order: 90, locale: 'web-ui-plugins',
     inject: sessionId => ({
-      history: () => histories.get(sessionId) ?? [],
-      remember(lines: AsideLine[]) {
-        histories.delete(sessionId)
-        if (histories.size >= 8) histories.delete(histories.keys().next().value!)
-        histories.set(sessionId, lines)
+      notifyUnavailable() {
+        const scope = ctx.sessions.scope(sessionId)
+        if (scope) ctx.conversation.input.for(scope).notify('error', copy('asideNeedsSession'))
       },
       send(mode: Delivery) {
         const scope = ctx.sessions.scope(sessionId)
@@ -87,4 +109,20 @@ export function registerComposerDelivery(ctx: Context) {
       },
     }),
   }, ComposerDeliveryMenu))
+  const dock = ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'workbench-aside', order: 90, locale: 'web-ui-plugins',
+    inject: sessionId => ({
+      history: () => histories.get(sessionId) ?? [],
+      remember(lines: AsideLine[]) {
+        histories.delete(sessionId)
+        if (histories.size >= 8) histories.delete(histories.keys().next().value!)
+        histories.set(sessionId, lines)
+      },
+      focusComposer() {
+        const scope = ctx.sessions.scope(sessionId)
+        if (scope) ctx.conversation.input.for(scope).focus()
+      },
+    }),
+  }, ComposerAsideDock))
+  return () => { dock(); menu() }
 }

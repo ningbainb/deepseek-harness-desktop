@@ -8,6 +8,33 @@ import { openSessionAside, parseAsideCommand } from '../src/client/SessionAside.
 import type { MobileApiProxy } from '../src/mobile-contract.ts'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+it.each([false, true])('honors the mobile Enter-to-send preference (%s) inside the native aside sheet', async enterToSend => {
+  HTMLDialogElement.prototype.showModal = function () { this.open = true }
+  HTMLDialogElement.prototype.close = function () { this.open = false }
+  const questions: string[] = []
+  vi.stubGlobal('fetch', async (_url: string, opts: RequestInit) => {
+    const req = JSON.parse(String(opts.body))
+    if (req.method === 'session.aside') questions.push(req.payload.question)
+    const value = req.method === 'session.queue' ? { running: false, total: 0, items: [] } : { text: 'phone reply' }
+    return Response.json({ type: 'server-response', rpcId: req.rpcId, result: { ok: true, value } })
+  })
+  render(<DeliveryControls sessionId="phone" mode="queue" onChange={() => {}} enterToSend={enterToSend} />)
+  await act(async () => { openSessionAside('phone', { mode: 'side', question: 'first draft' }) })
+  const input = await screen.findByRole('textbox') as HTMLTextAreaElement
+  expect(screen.getByRole('dialog').hasAttribute('open')).toBe(true)
+  fireEvent.change(input, { target: { value: 'edited draft' } })
+  await act(async () => { expect(openSessionAside('phone', { mode: 'btw', question: 'replacement' })).toBe(false) })
+  expect(input.value).toBe('edited draft')
+  fireEvent.keyDown(input, { key: 'Enter', shiftKey: true })
+  expect(questions).toEqual([])
+  fireEvent.keyDown(input, { key: 'Enter' })
+  if (!enterToSend) {
+    expect(questions).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: /^(Ask|提问)$/ }))
+  }
+  await screen.findByText('phone reply')
+  expect(questions).toEqual(['edited draft'])
+})
 it('opens a typed phone command only in its own session and retains the question on a provider refusal', async () => {
   HTMLDialogElement.prototype.showModal = function () { this.open = true }
   HTMLDialogElement.prototype.close = function () { this.open = false }

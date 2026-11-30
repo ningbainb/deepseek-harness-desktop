@@ -387,7 +387,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
         setInput('')
         setError(undefined)
       } else {
-        setError(t.asideNoSession)
+        setError(t.asideUnavailable)
       }
       return
     }
@@ -440,7 +440,7 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
         {!loading && messages.length === 0 && <p className="chat-typing">{t.emptyChat}</p>}
       </div>
       <div className="chat-tools">
-        <DeliveryControls key={session.sessionId} sessionId={session.sessionId} mux={mux} mode={deliveryMode} onChange={setDeliveryMode} />
+        <DeliveryControls key={session.sessionId} sessionId={session.sessionId} mux={mux} mode={deliveryMode} onChange={setDeliveryMode} enterToSend={mobileEnterToSend} />
         <button type="button" className="chat-chip" onClick={() => { setSheet('model') }} aria-haspopup="dialog">
           <span className="chat-chip-label">{t.model}</span>
           <span className="chat-chip-value">{modelLabel}</span>

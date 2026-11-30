@@ -34,7 +34,9 @@ In 5.6.0, **Send options** beside the composer sends the current draft through t
 
 **Side conversation** opens a separate short thread for this session. **Quick read-only question** uses a fresh snapshot for each question. Both leave the main draft and history intact. The Host uses the session's supported direct inference provider with tools disabled. The local Host route is provided by the remote-web-ui plugin. The paired phone uses its own scoped route and reconciles an unconfirmed ordinary submission against recent Host history before reusing its original request ID.
 
-Type `/side` or `/btw` in an open chat, optionally followed by a question, then press Send. The question opens in the side panel for review. Press Ask there to contact the model. Questions are text-only and accept up to 2,400 characters. If the selected model cannot answer, the question stays available to edit.
+Type `/side` or `/btw` in an open chat, optionally followed by a question, then press Send. A compact panel opens above the desktop composer. You can still scroll the conversation and edit the main draft while the answer arrives. Enter sends a question, Shift+Enter adds a line, and Escape in the panel returns focus to the main draft. Questions accept up to 2,400 characters and stay editable if the request fails.
+
+To ask about a passage, select up to 800 characters within one user message or assistant answer and choose **Ask about selection**. Review or remove the quote before sending. The Host checks it under the same privacy policy as the question. After a privacy hold, **Use only my current question** excludes both the quote and earlier context.
 
 Plugin Options prefers registered native sections and row pages. For enabled package rows with an explicitly auto-generated Host schema, it can render non-secret boolean fields and save edits against the revision shown. Unsupported fields stay with the plugin's own interface.
 

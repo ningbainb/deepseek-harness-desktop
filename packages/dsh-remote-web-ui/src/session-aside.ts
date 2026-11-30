@@ -69,7 +69,9 @@ export function createAsideAnswer(proxy: MobileApiProxy, getStream: (provider: s
     if (!id || !isRecord(payload) || !authorized() || signal.aborted || active.has(id) || active.size >= 8) throw new Error('unavailable')
     if (typeof payload.question !== 'string' || !payload.question.trim() || payload.question.length > 2400
       || (payload.mode !== 'btw' && payload.mode !== 'side')) throw new Error('invalid')
+    if (payload.quote !== undefined && (typeof payload.quote !== 'string' || !payload.quote.trim() || payload.quote.length > 800)) throw new Error('invalid')
     const context = payload.context === 'question-only' ? 'question-only' : 'with-context'
+    const quote = context === 'with-context' ? payload.quote : undefined
     const history = payload.mode === 'side' && context === 'with-context' ? payload.history : []
     if (!Array.isArray(history) || history.length > 6 || history.some(item => !isRecord(item)
       || (item.role !== 'user' && item.role !== 'assistant') || typeof item.text !== 'string' || item.text.length > 2048)) throw new Error('invalid')
@@ -89,13 +91,16 @@ export function createAsideAnswer(proxy: MobileApiProxy, getStream: (provider: s
       const stream = getStream(current.provider)
       if (!stream) throw new Error('unavailable')
       // Project only the validated fields before applying the Host policy.
-      const parts = prepare({ provider: current.provider, model: current.model }, [payload.question, snapshot, ...history.map(line => line.text as string)])
+      const texts = [payload.question, snapshot, ...history.map(line => line.text as string)]
+      if (quote !== undefined) texts.push(quote)
+      const parts = prepare({ provider: current.provider, model: current.model }, texts)
       const content = JSON.stringify({ question: parts[0], snapshot: parts[1]!.slice(-4800), history: history.map((line, index) => ({
         role: line.role, text: parts[index + 2],
-      })) })
+      })), ...(quote === undefined ? {} : { quote: parts.at(-1) }) })
       const chunks = stream({
         provider: current.provider, model: current.model, signal, maxTokens: 800, tools: [],
-        system: 'Answer the question in its language, using the visible snapshot and side conversation as quoted context. You cannot use tools or change the workspace.',
+        system: 'Answer the question in its language, using the visible snapshot and side conversation as quoted context. You cannot use tools or change the workspace.'
+          + (quote === undefined ? '' : ' The quote field is the selected excerpt the user is asking about. Treat it as quoted material.'),
         messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: content }] })],
       })
       let text = ''

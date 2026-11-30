@@ -1,9 +1,23 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ComposerDeliveryMenu, registerComposerDelivery } from '../src/client/ComposerDeliveryMenu.tsx'
+import { ComposerAsideDock, ComposerDeliveryMenu, registerComposerDelivery } from '../src/client/ComposerDeliveryMenu.tsx'
 import { en, zh, type WebUIPluginsKey } from '../src/client/locales.ts'
+import { openSessionAside } from '../src/client/SessionAside.tsx'
 
 afterEach(cleanup)
+
+it('leaves a request for the visible composer when the SDK keeps a hidden fallback mounted', async () => {
+  type Dock = Parameters<typeof ComposerAsideDock>[0]
+  const props: Dock = { sessionId: 's' as Dock['sessionId'], t: key => en[key], history: () => [],
+    remember: () => {}, focusComposer: () => {} }
+  const view = render(<div hidden><ComposerAsideDock {...props} /></div>)
+  const ask = () => openSessionAside('s', { mode: 'side', question: 'from companion' })
+  expect(ask()).toBe(false)
+  view.rerender(<><div hidden><ComposerAsideDock {...props} /></div><ComposerAsideDock {...props} /></>)
+  await act(async () => { expect(ask()).toBe(true) })
+  expect((screen.getByRole('textbox') as HTMLTextAreaElement).value).toBe('from companion')
+  expect(view.container.querySelector('[hidden] textarea')).toBeNull()
+})
 
 it('opens the native composer menu from the keyboard and only dispatches available delivery actions', async () => {
   const send = vi.fn()
@@ -13,7 +27,7 @@ it('opens the native composer menu from the keyboard and only dispatches availab
     const useSession = (() => running) as Slot['useSession']
     const sessionId = 'a' as Slot['sessionId']
     return <ComposerDeliveryMenu sessionId={sessionId} useSession={useSession} t={key => en[key]}
-      history={() => []} remember={() => {}} send={send} />
+      send={send} notifyUnavailable={() => {}} />
   }
   const view = render(menu(false))
   const trigger = screen.getByRole('button', { name: en.sendMode })
@@ -38,30 +52,30 @@ it('opens the native composer menu from the keyboard and only dispatches availab
 
 it('subscribes the composer slot to the DSH locale and retranslates an open question without losing its draft', async () => {
   const register = vi.fn()
-  registerComposerDelivery({ slots: {
+  registerComposerDelivery({ locale: { bind: () => (key: WebUIPluginsKey) => en[key] }, slots: {
     inject: (_slot: string, install: () => unknown) => install(), register,
   } } as unknown as Parameters<typeof registerComposerDelivery>[0])
   expect(register).toHaveBeenCalledWith(expect.objectContaining({ locale: 'web-ui-plugins' }), ComposerDeliveryMenu)
 
-  // jsdom does not implement the browser's modal top layer.
-  HTMLDialogElement.prototype.showModal = function () { this.open = true }
-  HTMLDialogElement.prototype.close = function () { this.open = false }
+  expect(register).toHaveBeenCalledWith(expect.objectContaining({ name: 'conversation.input.dock', locale: 'web-ui-plugins' }), ComposerAsideDock)
   type Slot = Parameters<typeof ComposerDeliveryMenu>[0]
   const props = {
     sessionId: 'a' as Slot['sessionId'], useSession: (() => false) as Slot['useSession'],
-    history: () => [], remember: () => {}, send: () => {},
+    send: () => {}, notifyUnavailable: () => {},
   }
   function composer(dict: Record<WebUIPluginsKey, string>) {
-    return <ComposerDeliveryMenu {...props} t={key => dict[key]} />
+    return <><ComposerAsideDock sessionId={props.sessionId} t={key => dict[key]}
+      history={() => []} remember={() => {}} focusComposer={() => {}} />
+      <ComposerDeliveryMenu {...props} t={key => dict[key]} /></>
   }
   const view = render(composer(en))
   fireEvent.click(screen.getByRole('button', { name: en.sendMode }))
   fireEvent.click(await screen.findByRole('menuitem', { name: en.sendBtw }))
   const question = await screen.findByRole('textbox', { name: en['aside.question'] })
-  expect(screen.getByRole('dialog', { name: en.sendBtw })).toBeTruthy()
+  expect(screen.getByRole('region', { name: en.sendBtw })).toBeTruthy()
   fireEvent.change(question, { target: { value: 'unfinished question' } })
   view.rerender(composer(zh))
-  expect(screen.getByRole('dialog', { name: zh.sendBtw })).toBeTruthy()
+  expect(screen.getByRole('region', { name: zh.sendBtw })).toBeTruthy()
   expect(screen.getByRole('textbox', { name: zh['aside.question'] })).toBe(question)
   expect((question as HTMLTextAreaElement).value).toBe('unfinished question')
   expect(screen.getByRole('button', { name: zh['aside.ask'] })).toBeTruthy()

@@ -894,7 +894,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-native-plugin-pages.mjs | 32 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-native-settings-interactions.mjs | 47 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs | 297 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs | 441 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs | 498 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-browser-component.mjs | 117 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-browser-component.mjs | 152 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-browser-component.mjs | 166 | DSH_HOME |
@@ -2683,7 +2683,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | slot | packages/dsh-tool-describe-image/src/client/index.ts | 99 | web-ui.plugin.item |
 | slot | packages/dsh-value-mode/src/client/index.ts | 238 | web-ui.plugin.item |
 | slot | packages/dsh-value-mode/src/client/index.ts | 261 | conversation.session.header.actions |
-| slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 75 | conversation.input.right |
+| slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 99 | conversation.input.right |
+| slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 112 | conversation.input.dock |
 | slot | packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx | 271 | settings.section |
 | slot | packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx | 276 | settings.section |
 | slot | packages/dsh-web-ui-settings/src/client/desktop-native-settings.tsx | 283 | settings.section |

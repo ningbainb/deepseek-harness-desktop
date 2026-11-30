@@ -7429,7 +7429,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-packaged-agent-work.mjs",
-      "line": 441,
+      "line": 498,
       "operation": "DSH_HOME"
     },
     {
@@ -18163,8 +18163,14 @@
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx",
-      "line": 75,
+      "line": 99,
       "operation": "conversation.input.right"
+    },
+    {
+      "category": "slot",
+      "path": "packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx",
+      "line": 112,
+      "operation": "conversation.input.dock"
     },
     {
       "category": "slot",

@@ -29,7 +29,8 @@ export function petRailOffset(surface, viewport) {
 
 export function installPetControlClearance(resolveOffset, resolveRailOffset) {
   globalThis.dshPetControlClearance?.dispose()
-  const selector = 'button[data-dsh-relay-model-entry], [data-pane="conversation"] button[aria-haspopup="menu"], [data-pane="conversation"] button[aria-label="回到底部"], [data-pane="conversation"] button[aria-label="Scroll to bottom"], [data-pane="conversation"] textarea, [data-pane="conversation"] [contenteditable="true"], [data-dsh-dock-settings] :is(button, input, textarea, select, summary, [role="button"], [role="switch"]), [data-sidebar-right-panel] :is(button, input, textarea, select, summary, [role="button"], [role="switch"], [role="tab"], a[href], [contenteditable="true"])'
+  const asideSelector = '[data-dsh-session-aside][role="region"]'
+  const selector = asideSelector + ', button[data-dsh-relay-model-entry], [data-pane="conversation"] button[aria-haspopup="menu"], [data-pane="conversation"] button[aria-label="回到底部"], [data-pane="conversation"] button[aria-label="Scroll to bottom"], [data-pane="conversation"] textarea, [data-pane="conversation"] [contenteditable="true"], [data-dsh-dock-settings] :is(button, input, textarea, select, summary, [role="button"], [role="switch"]), [data-sidebar-right-panel] :is(button, input, textarea, select, summary, [role="button"], [role="switch"], [role="tab"], a[href], [contenteditable="true"])'
   let sprite, floating, previousTranslate, offset = { x: 0, y: 0 }, frame, dragging = false, disposed = false
   let settingsPage, previousRailWidth, previousRailPriority
   const watched = new Set()
@@ -91,15 +92,16 @@ export function installPetControlClearance(resolveOffset, resolveRailOffset) {
     const controls = [...document.querySelectorAll(selector)].filter(control => !control.closest('[data-dsh-pet-root]')
       && (!settings || settings.contains(control)))
       .map(control => control.getBoundingClientRect()).filter(control => control.width > 0 && control.height > 0)
+    // Replies and quoted text can resize the aside without resizing the window.
+    const surfaces = settingsPage ? [floating, ...floating.querySelectorAll('*')] : [...document.querySelectorAll(asideSelector)]
+    if (surfaces.length !== watched.size || surfaces.some(surface => !watched.has(surface))) {
+      sizeObserver?.disconnect()
+      watched.clear()
+      for (const surface of surfaces) { watched.add(surface); sizeObserver?.observe(surface) }
+    }
     let nextOffset
     if (settingsPage) {
       const root = floating.closest('[data-dsh-pet-root]')
-      const surfaces = [floating, ...floating.querySelectorAll('*')]
-      if (surfaces.length !== watched.size || surfaces.some(surface => !watched.has(surface))) {
-        sizeObserver?.disconnect()
-        watched.clear()
-        for (const surface of surfaces) { watched.add(surface); sizeObserver?.observe(surface) }
-      }
       const rectangles = surfaces.map(surface => surface.getBoundingClientRect()).filter(rect => rect.width > 0 && rect.height > 0)
       const left = Math.min(...rectangles.map(rect => rect.left)) - offset.x + (root?.scrollLeft || 0)
       const top = Math.min(...rectangles.map(rect => rect.top)) - offset.y + (root?.scrollTop || 0)

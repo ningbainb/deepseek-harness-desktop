@@ -1,3 +1,10 @@
+.seat {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  pointer-events: none;
+}
+.frame { padding-inline: var(--dsh-composer-side-clearance, 16px); }
 .trigger.trigger {
   gap: 2px;
   padding-inline: 5px;
@@ -14,24 +21,26 @@
 
 .aside {
   box-sizing: border-box;
-  inline-size: min(26rem, calc(100vw - 32px));
-  max-block-size: calc(100dvh - 48px);
-  margin: auto;
-  padding: 20px;
+  inline-size: 100%;
+  max-inline-size: var(--dsh-composer-card-max-width, 50rem);
+  max-block-size: min(43dvh, 24rem);
+  margin: 0 auto;
+  padding: 8px 12px;
   overflow: auto;
-  border: 0;
-  border-radius: var(--dsw-radius-panel);
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: var(--dsw-radius-md);
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-layer-2);
-  box-shadow: var(--dsw-elevation-prominent);
   font-family: inherit;
   font-size: 14px;
   line-height: 1.55;
 }
-.aside::backdrop { background: var(--dsw-alias-bg-mask-1); }
-.aside header { display: flex; align-items: center; justify-content: space-between; }
-.aside h2 { margin: 0; font-size: 16px; font-weight: 500; line-height: 24px; }
-.aside header button {
+.aside header { display: flex; align-items: center; gap: 8px; }
+.aside h2 { margin: 0; font-size: 13px; font-weight: 600; line-height: 20px; }
+.aside header small { font-size: 11px; color: var(--dsw-alias-label-secondary); }
+.aside header button, .aside blockquote button {
+  margin-inline-start: auto;
+  flex-shrink: 0;
   display: grid;
   place-items: center;
   inline-size: 28px;
@@ -43,15 +52,15 @@
   color: var(--dsw-alias-label-secondary);
   cursor: pointer;
 }
-.aside header button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.aside :is(header, blockquote) button:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .aside > p { margin: 4px 0 0; font-size: 13px; color: var(--dsw-alias-label-secondary); }
 .aside section {
-  max-block-size: min(34dvh, 16rem);
+  max-block-size: min(23dvh, 12rem);
   overflow: auto;
   overscroll-behavior: contain;
 }
 .aside section:not(:empty) {
-  margin-block-start: 14px;
+  margin-block-start: 4px;
   border-block-start: var(--dsh-hairline-width, 1px) solid var(--dsw-alias-border-l1);
 }
 .aside section p {
@@ -69,25 +78,36 @@
   font-size: 13px;
 }
 .aside input { accent-color: var(--dsw-alias-button-primary-fill); }
-.aside form {
-  display: grid;
-  gap: 6px;
-  margin-block-start: 14px;
-  padding: 9px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: var(--dsw-radius-md);
+.aside blockquote {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 4px 0 6px;
+  padding-inline-start: 9px;
+  border-inline-start: 2px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
 }
-.aside form:has(textarea:focus-visible) { border-color: var(--dsw-alias-button-info-fill); }
+.aside blockquote span { max-height: 4.5em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aside form {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  margin-block-start: 3px;
+  padding-block-start: 4px;
+}
+.aside:focus-within { border-color: var(--dsw-alias-border-l2); }
 .aside textarea {
   box-sizing: border-box;
   display: block;
-  inline-size: 100%;
-  min-block-size: 54px;
-  max-block-size: 20dvh;
+  flex: 1 1 0%;
+  min-inline-size: 0;
+  min-block-size: 28px;
+  max-block-size: 12dvh;
   field-sizing: content;
   resize: none;
   overflow-y: auto;
-  padding: 1px 2px;
+  padding: 3px 2px;
   border: 0;
   outline: none;
   background: transparent;
@@ -96,7 +116,8 @@
 }
 .aside textarea::placeholder { color: var(--dsw-alias-label-tertiary); }
 .aside button[type="submit"] {
-  justify-self: end;
+  flex: none;
+  white-space: nowrap;
   min-height: 28px;
   padding: 0 12px;
   border: 0;

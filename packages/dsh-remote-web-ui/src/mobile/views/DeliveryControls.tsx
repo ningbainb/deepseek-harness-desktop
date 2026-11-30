@@ -19,13 +19,13 @@ const en: Record<keyof typeof zh, string> = {
 
 export type DeliveryMode = 'queue' | 'steer'
 
-export function DeliveryControls({ sessionId, mux, mode, onChange }: {
-  sessionId: string; mux?: MuxClient | undefined; mode: DeliveryMode; onChange(mode: DeliveryMode): void
+export function DeliveryControls({ sessionId, mux, mode, onChange, enterToSend = true }: {
+  sessionId: string; mux?: MuxClient | undefined; mode: DeliveryMode; onChange(mode: DeliveryMode): void; enterToSend?: boolean
 }) {
   const language = mobileLanguage()
   const t = language === 'en' ? en : zh
   const [queue, setQueue] = useState<MobileQueue>()
-  const [aside, setAside] = useAsideRequest(sessionId)
+  const [aside, setAside, setEditing] = useAsideRequest(sessionId)
   const [history, remember] = useState<AsideLine[]>([])
   const [failed, setFailed] = useState(false)
   const [mutating, setMutating] = useState(false)
@@ -91,7 +91,9 @@ export function DeliveryControls({ sessionId, mux, mode, onChange }: {
       <option value="side">{t.side}</option>
       <option value="btw">{t.btw}</option>
     </select>
-    {aside && <SessionAside mode={aside.mode} question={aside.question} sessionId={sessionId} initial={history} remember={remember} copy={key => asideMessages[language][key]}
+    {aside && <SessionAside key={aside.id} mode={aside.mode} question={aside.question} quote={aside.quote}
+      focusRequest={aside.focusRequest} conflict={aside.conflict} onEditingChange={setEditing} enterToSend={enterToSend}
+      sessionId={sessionId} initial={history} remember={remember} copy={key => asideMessages[language][key]}
       answer={async (payload, signal) => {
         try { return await callUnary<{ text: string }>('session.aside', payload, signal) }
         catch (error) { if (error instanceof RpcCallError) throw new Error(error.error.code); throw error }

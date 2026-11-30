@@ -59,6 +59,8 @@ The benchmark covers local parsing, reference paging and file reads. Each batch 
 ## 操作入口 / Entry points
 
 - 在桌面 Composer 或手机输入框输入 `/side`、`/btw`，可在命令后直接附上问题。独立面板让用户确认问题，再向支持的模型发送。桌宠的旁问按钮进入同一面板。Side retains a short conversation scoped to this session. BTW answers a single question against a progress snapshot.
+- 桌面旁问使用官方 `conversation.input.dock`。选中同一条用户消息或回答中的文字，点「问这段」可带入一段最多 800 字符的可移除引用。主输入框仍可使用。The Host applies the existing privacy policy to the explicit quote before model dispatch. On phones, the bottom sheet follows the current Enter-to-send preference.
+- 交互参考了选文追问与无蒙层旁聊。桌面沿用本项目的会话级只读请求和 SDK 输入槽，未引入外部插件依赖。[dsh-side-chat](https://github.com/AHGGG/dsh-side-chat) · [omdsh-sidechat](https://github.com/omdsh-plugins/omdsh-sidechat)
 - 在 SSH 主机设置中导入 OpenSSH 配置，首次连接时核对 SHA-256 指纹；同一主机密钥变化或被撤销时拒绝连接。The SSH manager verifies each jump and target host. The DSH host selector keeps separate local and remote DSH identities.
 - 在手机工作区打开任务动态后可查看权限范围内的执行记录；审批需要先打开完整参数，Host 接受决定后所有设备重新对账。Paired devices follow the same Host decision. Existing IM routes and task notifications retain their owning plugins.
 

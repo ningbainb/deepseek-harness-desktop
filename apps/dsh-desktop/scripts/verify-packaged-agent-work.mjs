@@ -336,10 +336,12 @@ try {
     'the official blank-session reentry must select the original empty session')
 
   const composer = page.locator(
-    '[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])',
+    '[data-composer-card] textarea:visible:not([disabled], [data-dsh-session-aside] textarea), [data-composer-card] [data-composer-input][contenteditable="true"]:visible:not([aria-disabled="true"])',
   ).first()
   await composer.waitFor({ state: 'visible', timeout: 30_000 })
-  const aside = page.locator('dialog[data-dsh-session-aside][open]')
+  const aside = page.getByRole('region').and(page.locator('[data-dsh-session-aside]'))
+  const questionInput = aside.getByRole('textbox')
+  const sideQuestion = '为什么要先验证工作区？'
   const mainPromptsDuringSlash = []
   const watchMainPrompt = req => {
     if (new URL(req.url()).pathname === '/api/session/prompt') mainPromptsDuringSlash.push(req)
@@ -350,13 +352,39 @@ try {
       await composer.fill(line)
       await page.getByRole('button', { name: '发送消息', exact: true }).click()
       await aside.waitFor({ timeout: 15_000 })
-      assert.equal(await aside.getByRole('textbox').inputValue(), question)
-      await aside.getByRole('button', { name: /^(关闭|Close)$/ }).click()
+      assert.equal(await questionInput.inputValue(), question)
+      if (line === '/side') {
+        await composer.click()
+        assert.equal(await composer.evaluate(element => element === document.activeElement), true,
+          'the main composer must stay interactive while the aside is open')
+        await questionInput.fill(sideQuestion)
+        if (process.env.DSH_DESKTOP_EVIDENCE_DIR) {
+          await mkdir(process.env.DSH_DESKTOP_EVIDENCE_DIR, { recursive: true })
+          await aside.screenshot({ path: join(process.env.DSH_DESKTOP_EVIDENCE_DIR, 'side-question-zh.png'), animations: 'disabled' })
+        }
+        await questionInput.press('Shift+Enter')
+        assert.equal(await questionInput.inputValue(), sideQuestion + '\n')
+        await page.keyboard.insertText('Explain briefly.')
+        await questionInput.press('Enter')
+        await aside.getByText('Agent workspace verification', { exact: true }).waitFor({ timeout: 60_000 })
+        const answers = requests.filter(body => JSON.stringify(body.messages).includes(sideQuestion))
+        assert.equal(answers.length, 1, 'a single Enter must submit the multiline side question once')
+        assert.ok(!answers[0].tools?.length)
+        assert.ok(answers[0].messages.some(message => JSON.stringify(message).includes('Explain briefly.')),
+          'the same read-only request must include the second line')
+      } else {
+        assert.equal(await aside.getByText('Agent workspace verification', { exact: true }).count(), 0,
+          'a BTW question must open without the Side conversation')
+      }
+      await questionInput.press('Escape')
+      await aside.waitFor({ state: 'hidden' })
+      assert.equal(await composer.evaluate(element => element === document.activeElement), true,
+        'Escape must return focus to the same main composer')
     }
     assert.equal(mainPromptsDuringSlash.length, 0, 'slash questions must not reach the main session')
   } finally { page.off('request', watchMainPrompt) }
   await composer.fill(`Create ${markerPath} and report completion.`)
-  const deliveryMenu = page.locator('[data-dsh-delivery-menu]').first()
+  const deliveryMenu = page.locator('[data-dsh-delivery-menu]:visible').first()
   await deliveryMenu.click()
   const deliveryPopup = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: '快速只读提问', exact: true }) })
   await deliveryPopup.waitFor()
@@ -373,6 +401,29 @@ try {
   await aside.getByRole('button', { name: /^(关闭|Close)$/ }).click()
   assert.equal(await composer.evaluate(element => element.value ?? element.innerText), `Create ${markerPath} and report completion.`,
     'the read-only question must preserve the main composer draft')
+  async function openSideConversation() {
+    await deliveryMenu.click()
+    await page.getByRole('menuitem', { name: /^(独立旁问|Side conversation)$/ }).click()
+    await aside.waitFor()
+  }
+  await openSideConversation()
+  await aside.getByText(sideQuestion, { exact: false }).waitFor()
+  await aside.getByText('Agent workspace verification', { exact: true }).waitFor()
+  assert.equal(await aside.getByText('Is the workspace ready?', { exact: true }).count(), 0,
+    'reopening Side must recall its own transcript without the one-off BTW')
+  const followUpQuestion = 'Which verification should come first?'
+  await questionInput.fill(followUpQuestion)
+  await questionInput.press('Enter')
+  await aside.getByText('Agent workspace verification', { exact: true }).nth(1).waitFor()
+  const followUps = requests.filter(body => JSON.stringify(body.messages).includes(followUpQuestion))
+  assert.equal(followUps.length, 1)
+  assert.ok(!followUps[0].tools?.length)
+  const followUpContext = JSON.stringify(followUps[0].messages)
+  assert.ok(followUpContext.includes(sideQuestion) && followUpContext.includes('Agent workspace verification'),
+    'the model must receive the original question and answer for a Side follow-up')
+  assert.ok(!followUpContext.includes('Is the workspace ready?'), 'BTW must stay out of Side follow-ups')
+  await questionInput.press('Escape')
+  await aside.waitFor({ state: 'hidden' })
   await verifyPetComposerClearance({ app, page, sessionId })
   const requestCountBeforePrompt = requests.length
   // Attach both rejection handlers immediately so a failed click still reaches
@@ -390,6 +441,8 @@ try {
   await page.getByRole('paragraph').filter({ hasText: finalText }).last().waitFor({ state: 'visible', timeout: 60_000 })
   await assertLargeHistory(page)
   const agentRequests = requests.filter(request => Array.isArray(request.tools) && request.tools.length > 0)
+  assert.ok(agentRequests.every(body => !JSON.stringify(body.messages).includes(sideQuestion)),
+    'side messages must stay out of the main model context')
   const titleRequests = requests.filter(request => !Array.isArray(request.tools) || request.tools.length === 0)
   assert.equal(agentRequests.length, 2, `expected one tool-call round, got ${agentRequests.length} agent requests`)
   assert.ok(titleRequests.length >= 1, 'automatic title generation request was not observed')
@@ -405,6 +458,10 @@ try {
   await observeHistorySnapshots(page)
   const alternateSessionId = await createFixtureFreshSession(page, workspaceId, canonicalWorkspacePath)
   assert.notEqual(alternateSessionId, sessionId)
+  await openSideConversation()
+  assert.equal(await aside.getByText(sideQuestion, { exact: false }).count(), 0,
+    'another session must not see the original Side transcript')
+  await aside.getByRole('button', { name: /^(关闭|Close)$/ }).click()
   let previousAlternateWorkspaceSessionId = blankAlternateSessionId
   for (let iteration = 0; iteration < 2; iteration += 1) {
     const freshAlternateWorkspaceSessionId = await createFixtureFreshSession(page, alternateWorkspaceId, canonicalAlternateWorkspacePath)

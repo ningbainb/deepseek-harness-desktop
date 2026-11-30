@@ -50,6 +50,53 @@ test('pet clearance does not hide or shrink a pet when the viewport has no safe 
     [{ left: 0, top: 0, right: 200, bottom: 200 }], { width: 200, height: 200 }), { x: 0, y: 0 })
 })
 
+test('the original pet yields to a side question as it opens, grows, and closes', async t => {
+  const { window } = new JSDOM('<div data-dsh-pet-root><div style="position:fixed;right:24px;bottom:20px"><div role="button">Pet</div></div></div>', { runScripts: 'outside-only' })
+  t.after(() => { window.dshPetControlClearance?.dispose(); window.close() })
+  const { document } = window
+  const floating = document.querySelector('[data-dsh-pet-root] > div')
+  const frames = new Set()
+  window.requestAnimationFrame = fn => { frames.add(fn); return fn }
+  window.cancelAnimationFrame = fn => frames.delete(fn)
+  let resize
+  const observed = new Set()
+  window.ResizeObserver = class {
+    constructor(fn) { resize = fn }
+    observe(element) { observed.add(element) }
+    disconnect() { observed.clear() }
+  }
+  Object.defineProperties(window, { innerWidth: { value: 800 }, innerHeight: { value: 600 } })
+  floating.getBoundingClientRect = () => {
+    const [x, y] = (floating.style.translate || '0px 0px').split(' ').map(Number.parseFloat)
+    return { left: 680 + x, top: 420 + y, width: 96, height: 160 }
+  }
+  const flush = async () => {
+    await new Promise(resolve => setImmediate(resolve))
+    for (const fn of [...frames]) { frames.delete(fn); fn() }
+  }
+  window.eval(PET_CONTROL_CLEARANCE_SCRIPT)
+  assert.equal(floating.style.translate, '')
+  const aside = document.createElement('section')
+  aside.dataset.dshSessionAside = ''
+  aside.setAttribute('role', 'region')
+  let top = 530
+  aside.getBoundingClientRect = () => ({ left: 10, right: 790, top, bottom: 590, width: 780, height: 590 - top })
+  document.body.append(aside)
+  await flush()
+  assert.ok(observed.has(aside))
+  const petBottom = () => floating.getBoundingClientRect().top + floating.getBoundingClientRect().height
+  assert.ok(petBottom() <= top - 8)
+  top = 410
+  resize()
+  await flush()
+  assert.ok(petBottom() <= top - 8)
+  aside.remove()
+  await flush()
+  assert.equal(floating.style.translate, '')
+  assert.equal(observed.has(aside), false)
+  assert.deepEqual([floating.style.right, floating.style.bottom], ['24px', '20px'])
+})
+
 for (const initiallyOpen of [true, false]) {
   test(initiallyOpen ? 'pet clearance preserves native right-panel guide pointer access'
     : 'opening a retained native right panel refreshes pet clearance without resizing', async () => {

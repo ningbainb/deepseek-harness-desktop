@@ -44,7 +44,7 @@ const zh = {
   confirmEnable: "确认开启",
   submitting: "提交中…",
   asideTooLong: "旁问限 2400 个文字字符，请先移除附件。",
-  asideNoSession: "请先打开会话，再发起旁问。",
+  asideUnavailable: "暂时无法打开新的旁问，草稿已保留。",
   countTools: (n: number) => `${n} 次`,
   expand: (n: number) => `展开全文（${n} 字）`,
 }
@@ -93,7 +93,7 @@ const en: typeof zh = {
   confirmEnable: "Enable full access",
   submitting: "Submitting…",
   asideTooLong: "Side questions accept up to 2,400 characters of text. Remove attachments to continue.",
-  asideNoSession: "Open a session to ask a side question.",
+  asideUnavailable: "Another side question can’t open right now. Your draft is saved here.",
   countTools: (n: number) => n === 1 ? '1 call' : `${n} calls`,
   expand: (n: number) => `Show full text (${n} characters)`,
 }

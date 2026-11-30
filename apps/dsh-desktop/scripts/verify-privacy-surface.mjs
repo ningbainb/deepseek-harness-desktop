@@ -341,7 +341,7 @@ try {
   await questionItem.waitFor()
   await page.getByRole('menu').filter({ has: questionItem }).screenshot({ path: join(dir, 'delivery-menu.png'), animations: 'disabled' })
   await questionItem.click()
-  const aside = page.locator('dialog[data-dsh-session-aside][open]')
+  const aside = page.getByRole('region').and(page.locator('[data-dsh-session-aside]'))
   const question = aside.getByRole('textbox')
   await aside.getByRole('button', { name: 'Ask', exact: true }).waitFor()
   await aside.screenshot({ path: join(dir, 'readonly-question.png'), animations: 'disabled' })
@@ -379,6 +379,51 @@ try {
   await flow.getByText(responseText,{exact:true}).nth(2).waitFor()
   await flow.getByText(/^Completed in /).nth(2).waitFor()
   activeSend = undefined
+  const responseToQuote = flow.getByText(responseText, { exact: true }).nth(2)
+  const quoteAction = page.getByRole('button', { name: 'Ask about selection', exact: true })
+  async function selectResponseText() {
+    await responseToQuote.scrollIntoViewIfNeeded()
+    const word = await responseToQuote.evaluate(element => {
+      const textNode = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()
+      const offset = textNode.textContent.indexOf('fixture')
+      const range = document.createRange()
+      range.setStart(textNode, offset)
+      range.setEnd(textNode, offset + 'fixture'.length)
+      const rect = range.getBoundingClientRect()
+      return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 }
+    })
+    await page.mouse.dblclick(word.x, word.y)
+    const selected = await page.evaluate(() => document.getSelection()?.toString().trim())
+    assert.ok(selected && responseText.includes(selected), 'select a real word in the assistant answer')
+    await quoteAction.click()
+    await aside.locator('[data-dsh-aside-quote]').getByText(selected, { exact: true }).waitFor()
+    return selected
+  }
+  const quotedWord = await selectResponseText()
+  const quoteQuestion = 'What does this selected word refer to?'
+  await question.fill(quoteQuestion)
+  const [panelBox, cardBox] = await Promise.all([aside.boundingBox(), input.evaluate(node => {
+    const bounds = node.closest('[data-composer-card]').getBoundingClientRect()
+    return { x: bounds.x, width: bounds.width }
+  })])
+  assert.ok(panelBox && Math.abs(panelBox.x - cardBox.x) <= 1 && Math.abs(panelBox.width - cardBox.width) <= 1,
+    'the side question should share the native composer width and alignment')
+  await page.screenshot({ path: join(dir, 'quoted-aside-in-chat.png'), animations: 'disabled' })
+  const [askRequest] = await Promise.all([
+    page.waitForRequest(req => new URL(req.url()).pathname === '/api/remote/session-aside'),
+    question.press('Enter'),
+  ])
+  assert.equal(askRequest.postDataJSON().quote, quotedWord)
+  assert.equal(askRequest.postDataJSON().question, quoteQuestion)
+  await aside.getByText(responseText, { exact: true }).last().waitFor()
+  await question.press('Escape')
+  await aside.waitFor({ state: 'hidden' })
+  await selectResponseText()
+  await aside.getByRole('button', { name: 'Remove quote', exact: true }).click()
+  assert.equal(await aside.locator('[data-dsh-aside-quote]').count(), 0)
+  await question.press('Escape')
+  await aside.waitFor({ state: 'hidden' })
+  check('selected reply text is explicitly attached, delivered and removable in the aside')
   const promptKeys = new Set()
   for (const [i, allowed] of [false, true, false].entries()) {
     const number = i + 1

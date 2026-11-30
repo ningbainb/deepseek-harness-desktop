@@ -68,6 +68,26 @@ function documentFixture() {
 }
 
 describe('Dafeiyu observer lease', () => {
+  it('reserves the side question above the composer and returns when it closes', async () => {
+    const f = documentFixture()
+    await f.measure()
+    const original = f.w.__dshDafeiyuProjectPosition!(raw)
+    const aside = f.w.document.createElement('section')
+    aside.dataset.dshSessionAside = ''
+    aside.setAttribute('role', 'region')
+    let top = 348
+    aside.getBoundingClientRect = () => ({ left: composer.left, right: composer.left + composer.width,
+      width: composer.width, top, bottom: composer.top, height: composer.top - top }) as DOMRect
+    aside.getClientRects = () => [aside.getBoundingClientRect()] as unknown as DOMRectList
+    f.card.before(aside)
+    await f.measure()
+    expect(f.w.__dshDafeiyuProjectPosition!(raw).top + raw.height).toBeLessThanOrEqual(top - 12)
+    top = 308
+    f.resize(); await f.measure()
+    expect(f.w.__dshDafeiyuProjectPosition!(raw).top + raw.height).toBeLessThanOrEqual(top - 12)
+    aside.remove(); await f.measure()
+    expect(f.w.__dshDafeiyuProjectPosition!(raw)).toEqual(original)
+  })
   it('projects cached visible geometry and coalesces resize/mutation work without an idle scan', async () => {
     const f = documentFixture()
     await f.measure()

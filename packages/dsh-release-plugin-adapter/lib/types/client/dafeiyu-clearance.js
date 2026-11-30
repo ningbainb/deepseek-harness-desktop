@@ -33,7 +33,7 @@ export function projectDafeiyuPosition(position, viewport, obstacles) {
         }
     return best ? { left: best.left, top: best.top } : origin;
 }
-const OBSTACLE = '[data-composer-card], [data-pane="conversation"] nav[aria-label], '
+const OBSTACLE = '[data-composer-card], [data-dsh-session-aside][role="region"], [data-pane="conversation"] nav[aria-label], '
     + '[data-pane="conversation"] button[aria-label="回到底部"], '
     + '[data-pane="conversation"] button[aria-label="Back to bottom"], '
     + '[data-pane="conversation"] button[aria-label="Scroll to bottom"]';

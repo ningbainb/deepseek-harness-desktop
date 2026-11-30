@@ -1,0 +1,17 @@
+.inline.inline {
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+}
+
+.floating.floating {
+  margin-inline-start: 3px;
+  border-radius: var(--dsw-radius-sm);
+  background: var(--dsw-alias-button-floating-fill);
+  box-shadow: var(--dsw-elevation-panel);
+  color: var(--dsw-alias-label-primary);
+  white-space: nowrap;
+}
+
+.floating.floating:hover {
+  background: var(--dsw-alias-button-floating-hover);
+}

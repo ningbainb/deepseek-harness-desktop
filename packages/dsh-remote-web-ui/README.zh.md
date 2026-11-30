@@ -215,7 +215,7 @@ pnpm run build
 - **Quick-tunnel hostname 每次运行变化**：`trycloudflare.com` URL 每次 `cloudflared` 启动随机，所以隧道重启时 `--trusted-host` 与 `publicBaseUrl` 必须一起更新。named tunnel（固定 hostname）避免这种抖动。
 - **开发 HMR**：`dsh web --dev` 按路径轮询每个 roster bundle，因此重建本包（其自己的 `tsdown --watch`）会热重载 client bundle；无 harness 侧 watcher。
 
-在桌面 Host 上，旁问和快速提问在模型调用前执行隐私防护。请求暂缓发送时，可编辑问题或勾选「仅使用当前问题」再试；Host 仍会检查当前问题。
+在桌面 Host 上，旁问和快速提问在模型调用前执行隐私防护。针对选中文字提问时，Host 会单独检查引文，最多接受 800 个字符。请求暂缓发送时，可编辑问题或勾选「仅使用当前问题」再试。该选项会排除引文、会话快照和旁问历史，Host 仍会检查当前问题。手机旁问与主聊天使用同一个「回车发送」偏好。
 
 ## 依赖理由
 

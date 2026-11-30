@@ -451,7 +451,7 @@ panel still opens at `http://127.0.0.1`.
   rebuilding this package (its own `tsdown --watch`) hot-reloads the client
   bundle; no harness-side watcher is involved.
 
-On Desktop, Side and BTW apply Privacy Shield immediately before model inference. When the Host holds a request, you can edit it or select **Use only my current question** and retry. The Host still checks that question.
+On Desktop, Side and BTW apply Privacy Shield immediately before model inference. When you ask about selected text, the Host checks the excerpt separately from the question and accepts up to 800 characters. If a request is held, you can edit it or select **Use only my current question** and retry. That option omits the excerpt, session snapshot and side conversation history. The Host still checks the question. The phone's side panel uses the same Enter-to-send preference as the main chat.
 
 ## Dependency rationale
 

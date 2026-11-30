@@ -56,6 +56,37 @@ function proxy() {
 
 describe('read-only aside', () => {
   const standalone = asidePrivacy(() => undefined, () => false)
+  it('sends the selected excerpt as a separate screened field and drops it on a question-only retry', async () => {
+    const p = proxy()
+    const inputs: unknown[] = []
+    const raw = 'q'.repeat(800)
+    const prepare = vi.fn((_selection, texts: readonly string[]) => texts.map(text => text === raw ? '[screened]' : text))
+    const answer = createAsideAnswer(p as unknown as MobileApiProxy, () => async function* (options) {
+      const part = options.messages[0]?.content[0]
+      if (part?.type === 'text') inputs.push(JSON.parse(part.text))
+      yield { type: 'text-delta', index: 0, text: 'ok' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }, prepare)
+    const ask = (extra: Record<string, unknown>) => answer({ sessionId: 's', mode: 'btw', question: 'explain', ...extra },
+      new AbortController().signal, () => true)
+    await ask({ quote: raw })
+    expect(prepare.mock.lastCall?.[1]).toContain(raw)
+    expect(inputs[0]).toMatchObject({ question: 'explain', quote: '[screened]' })
+    expect(JSON.stringify(inputs[0])).not.toContain(raw)
+    p.sessions.history.mockClear()
+    await ask({ quote: raw, context: 'question-only' })
+    expect(prepare.mock.lastCall?.[1]).not.toContain(raw)
+    expect(inputs[1]).toEqual({ question: 'explain', history: [], snapshot: '' })
+    expect(p.sessions.history).not.toHaveBeenCalled()
+  })
+  it.each(['', '  ', 11, null, 'x'.repeat(801)])('rejects an invalid excerpt before reading a snapshot', async quote => {
+    const p = proxy()
+    const stream = vi.fn()
+    const answer = createAsideAnswer(p as unknown as MobileApiProxy, stream, standalone)
+    await expect(answer({ sessionId: 's', mode: 'btw', question: 'why?', quote }, new AbortController().signal, () => true)).rejects.toThrow('invalid')
+    expect(p.sessions.history).not.toHaveBeenCalled()
+    expect(stream).not.toHaveBeenCalled()
+  })
   it('uses the configured session model with bounded visible text, isolates Side history, and omits it from BTW', async () => {
     const p = proxy()
     const calls: GenerateOptions[] = []
