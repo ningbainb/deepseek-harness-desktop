@@ -5,8 +5,10 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { parse } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
 import { boot, composeEntries, prepareProfilePatches, recomposeProfile } from '@deepseek-ai/dsh-app-boot'
+import { mergeDesktopPatch } from '../src/profile.mjs'
 import { adaptDesktopClientHmrPatches } from '../src/runtime-client-hmr.mjs'
 
 const composition = () => import('../src/runtime-profile-composition.mjs')
@@ -175,5 +177,45 @@ test('a real SDK Root Include uses transaction patches at boot and fresh caller 
   } finally {
     await ctx?.fiber.dispose()
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('nbfast migration keeps shared YAML settings before plugins that reference them', () => {
+  const saved = `- insert:
+    - id: before
+      name: before-plugin
+    - id: personal-fast
+      name: '@ningbainb/dsh-fast-ops'
+      config: &shared { maxCachedRefs: 19 }
+    - id: companion
+      name: other-plugin
+      config: *shared
+- id: personal-fast
+  disabled: true
+`
+  const before = composeEntries(parse(saved))
+  const migrated = mergeDesktopPatch(saved)
+  const after = composeEntries(parse(migrated))
+  const fast = after.filter(row => row.name === '@ningbainb/nbfast')
+  assert.equal(fast.length, 1)
+  assert.deepEqual(fast[0].config, before.find(row => row.id === 'personal-fast').config)
+  assert.equal(fast[0].disabled, true)
+  assert.deepEqual(after.find(row => row.id === 'companion'), before.find(row => row.id === 'companion'))
+  assert.equal(mergeDesktopPatch(migrated), migrated)
+})
+
+test('nbfast migrates aliased package names while preserving scalar values shared with other plugins', () => {
+  const legacy = '@ningbainb/dsh-fast-ops'
+  for (const definition of ['name', 'config']) {
+    const rows = definition === 'name'
+      ? `[{id: local, name: &pkg '${legacy}'}, {id: other, name: other-plugin, config: {label: *pkg, original: *pkg}}]`
+      : `[{id: other, name: other-plugin, config: {label: &pkg '${legacy}', original: *pkg}}, {id: local, name: *pkg}]`
+    const source = `- insert: ${rows}\n- id: local\n  disabled: true\n`
+    const merged = mergeDesktopPatch(source)
+    const all = composeEntries(parse(merged))
+    assert.deepEqual(all.find(row => row.id === 'other').config, { label: legacy, original: legacy })
+    assert.equal(all.filter(row => [legacy, '@ningbainb/nbfast'].includes(row.name)).length, 1)
+    assert.equal(all.find(row => row.id === 'fast-ops').disabled, true)
+    assert.equal(mergeDesktopPatch(merged), merged)
   }
 })
