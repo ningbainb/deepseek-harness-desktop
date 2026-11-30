@@ -10,6 +10,7 @@ import { Embeddings, type EmbeddingConfig } from './embeddings.ts'
 import { digest, PrincipalIndex } from './index-store.ts'
 import { buildKnowledgeSource, currentKnowledgeRevision, deleteSource, KnowledgeSources, resolveSource, sourceKey, type KnowledgeSource } from './knowledge.ts'
 import { sessionDocuments } from './session-content.ts'
+import { indexSessionTitle } from './sdk-adapter.ts'
 
 export interface SessionSearchRequest {
   query: string
@@ -30,7 +31,7 @@ interface MemoryFilter {
 type MemorySource = (scope: AccessScope) => Promise<{ revision: string; docs: SearchDocument[] }>
 type Agent = NonNullable<ToolRunContext['agent']>
 type Authority = Pick<UserScopeService, 'desktopScope' | 'currentScope' | 'canAccess' | 'snapshot' | 'ready'>
-type Query = Pick<SessionQueryEngine, 'listSessions' | 'readSession' | 'readTitle'>
+type Query = Pick<SessionQueryEngine, 'listSessions' | 'readSession'>
 type Workspaces = Pick<WorkspaceRegistry, 'list'>
 
 interface ScopeIndex {
@@ -242,7 +243,7 @@ export class LocalSearchService {
       const final = events.at(-1)
       const revision = [this.embeddings.revision, workspaceId, final?.seq, final?.time, events.length].join(':')
       if (index.revision('sessions', sessionId) === revision) return
-      const title = (await this.sessions.readTitle(sessionId, this.abort.signal).catch(() => undefined))?.title ?? ''
+      const title = indexSessionTitle(events)
       if (!allowed()) return
       const docs = await this.embeddings.documents(sessionDocuments(sessionId, title, workspaceId, events), allowed)
       if (allowed()) index.replace('sessions', sessionId, revision, docs)

@@ -7,6 +7,7 @@ import { expect, test, vi } from 'vitest'
 import { PrincipalIndex } from '../src/host/index-store.ts'
 import { KnowledgeSources } from '../src/host/knowledge.ts'
 import { LocalSearchService, SearchAccessError } from '../src/host/service.ts'
+import { indexSessionTitle } from '../src/host/sdk-adapter.ts'
 
 test('isolates index and knowledge source catalogs even when two principals share a workspace', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-owner-'))
@@ -95,20 +96,26 @@ test('rechecks session ownership after reading the title and before sending inde
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-revoked-'))
   const scope = { principalId: 'alpha', source: 'desktop' } as AccessScope
   let sessionAllowed = true
+  let titleReads = 0
   const service = new LocalSearchService(root, {
     desktopScope: () => scope,
     canAccess: (_scope: AccessScope, resource: { kind: string }) => ({ allowed: resource.kind !== 'session' || sessionAllowed }),
     ready: async () => {}, snapshot: () => ({ sessions: [{ sessionId: 'session', createdByPrincipalId: 'alpha' }] }),
   } as never, {
     readSession: async () => ({ session: {}, events: [{ type: 'user/message', seq: 1, time: 1,
-      data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'unpublished history' }] } }] }),
-    readTitle: async () => { sessionAllowed = false; return { title: 'Original title' } },
+      data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'unpublished history' }] } },
+    { type: 'session/title', seq: 2, time: 2, get data() {
+      titleReads++
+      sessionAllowed = false
+      return { title: 'Original title', messageSeqs: [], source: { kind: 'user' } }
+    } }] }),
   } as never, { list: () => [] } as never,
   { mode: 'api', baseUrl: 'https://embedding.example/v1', model: 'fixture' })
   const requests = vi.fn()
   vi.stubGlobal('fetch', requests)
   try {
     await service.updateSession(scope, 'session' as never)
+    expect(titleReads).toBeGreaterThan(0)
     expect(requests).not.toHaveBeenCalled()
     expect((await service.status(scope)).status.counts.sessions).toBe(0)
   } finally {
@@ -116,4 +123,42 @@ test('rechecks session ownership after reading the title and before sending inde
     service.dispose()
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('indexes the latest title from the same log, including renames after the first index', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-title-'))
+  const scope = { principalId: 'alpha', source: 'desktop' } as AccessScope
+  const title = (value: string, seq: number) => ({ type: 'session/title', seq, time: seq,
+    data: { title: value, messageSeqs: [], source: { kind: 'user' } } })
+  const events = [{ type: 'user/message', seq: 0, time: 1,
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'The sample contains a durable marker.' }] } },
+  title('Initial caption', 1)]
+  const query = { listSessions: async () => [{ header: { id: 'one' } }],
+    readSession: vi.fn(async () => ({ session: { id: 'one' }, events })), readTitle: vi.fn() }
+  const service = new LocalSearchService(root, {
+    desktopScope: () => scope, ready: async () => {}, canAccess: () => ({ allowed: true }),
+    snapshot: () => ({ sessions: [{ sessionId: 'one', createdByPrincipalId: 'alpha' }] }),
+  } as never, query as never, { list: () => [] } as never)
+  try {
+    await service.updateSession(scope, 'one' as never)
+    const lookup = async () => {
+      const request = { query: 'durable marker' }
+      await service.searchSessions(scope, request)
+      await vi.waitFor(async () => expect((await service.status(scope)).indexing).toBe(false))
+      return (await service.searchSessions(scope, request)).hits[0]?.title
+    }
+    expect(await lookup()).toBe('Initial caption')
+    events.push(title('Second caption', 2), title('Renamed by owner', 3))
+    await service.updateSession(scope, 'one' as never)
+    expect(await lookup()).toBe('Renamed by owner')
+    expect(query.readTitle).not.toHaveBeenCalled()
+  } finally {
+    service.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('missing and unreadable optional titles keep the empty display fallback', () => {
+  expect(indexSessionTitle([])).toBe('')
+  expect(indexSessionTitle([{ type: 'session/title', data: { title: 'Damaged metadata' } }] as never)).toBe('')
 })
