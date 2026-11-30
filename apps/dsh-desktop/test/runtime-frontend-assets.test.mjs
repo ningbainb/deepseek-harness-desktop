@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
@@ -88,6 +89,14 @@ test('actual pipe runtime serves its authenticated index, plugin bundle and brow
     assert.match(response.headers.get('content-type'), /text\/html/u)
     const html = await response.text()
     assert.match(html, /"owner":true/u)
+    const entry = html.match(/<script[^>]+src="\.?\/(assets\/[^"]+\.js)"/u)?.[1]
+    assert.ok(entry, 'the rendered index must load its actual frontend entry')
+    const desktop = createRequire(new URL('../package.json', import.meta.url))
+    const webApp = createRequire(desktop.resolve('@deepseek-ai/dsh-web-app/package.json'))
+    const frontend = dirname(webApp.resolve('@deepseek-ai/dsh-web-frontend/package.json'))
+    const entryResponse = await controller.fetch(new URL(entry, 'http://dsh.internal/'))
+    assert.equal(entryResponse.status, 200)
+    assert.deepEqual(Buffer.from(await entryResponse.arrayBuffer()), await readFile(join(frontend, 'dist', entry)))
     const plugin = html.match(/(?:src|href)="(\/?plugins\/[^"]+)"/u)?.[1]
     assert.ok(plugin, 'authenticated index must advertise a plugin resource')
     const bundle = await controller.fetch(new URL(plugin.replaceAll('&amp;', '&'), 'http://dsh.internal/'))
@@ -175,17 +184,19 @@ test('case variants of the index file cannot bypass index authorization', async 
 
 test('slow frontend I/O yields and does not serialize independent assets', async context => {
   let finishRead
+  let startRead
+  const started = new Promise(resolve => { startRead = resolve })
   const pending = new Promise(resolve => { finishRead = resolve })
   let slowStarted = false
   const { request } = await fixture(context, {
     readAsset: async path => {
-      if (path.endsWith('app.js')) { slowStarted = true; await pending }
+      if (path.endsWith('app.js')) { slowStarted = true; startRead(); await pending }
       return readFile(path)
     },
   })
   let slowFinished = false
   const slow = request('/assets/app.js').then(response => { slowFinished = true; return response })
-  await new Promise(resolve => setImmediate(resolve))
+  await started
   assert.equal(slowStarted, true)
   const independent = await request('/')
   assert.equal(independent.status, 200)
@@ -196,14 +207,16 @@ test('slow frontend I/O yields and does not serialize independent assets', async
 
 test('concurrent windows share in-flight reads but subsequent requests see updated files', async context => {
   let reads = 0
+  let startRead
+  const started = new Promise(resolve => { startRead = resolve })
   let finishRead
   const pending = new Promise(resolve => { finishRead = resolve })
   const { request, dist } = await fixture(context, {
-    readAsset: async path => { reads += 1; await pending; return readFile(path) },
+    readAsset: async path => { reads += 1; startRead(); await pending; return readFile(path) },
   })
   const first = request('/assets/app.js')
   const second = request('/assets/app.js')
-  await new Promise(resolve => setImmediate(resolve))
+  await started
   assert.equal(reads, 1)
   finishRead()
   assert.deepEqual(await Promise.all([first, second].map(async response => (await response).text())), [
@@ -220,6 +233,36 @@ test('failed reads are evicted and missing file extensions never return the SPA'
   await writeFile(join(dist, 'assets', 'missing.js'), 'recovered')
   assert.equal(await (await request('/assets/missing.js')).text(), 'recovered')
   assert.equal((await request('/assets/app.js', { method: 'POST' })).status, 405)
+})
+
+test('large bundles stream independently in bounded chunks and HEAD does not read any file body', async context => {
+  let wholeReads = 0
+  const { request, dist } = await fixture(context, { readAsset: async path => { wholeReads++; return readFile(path) } })
+  const source = Buffer.alloc(512 * 1024 + 19)
+  for (let i = 0; i < source.length; i++) source[i] = i % 251
+  await writeFile(join(dist, 'assets', 'large.js'), source)
+  for (const path of ['/assets/large.js', '/assets/app.js']) {
+    const head = await request(path, { method: 'HEAD' })
+    assert.equal(head.status, 200)
+    assert.equal(head.body, null)
+  }
+  assert.equal((await request('/assets/missing.js', { method: 'HEAD' })).status, 404)
+  const [cancelled, complete] = await Promise.all([request('/assets/large.js'), request('/assets/large.js')])
+  await cancelled.body.cancel()
+  const chunks = []
+  for await (const chunk of complete.body) {
+    assert.ok(chunk.byteLength <= 128 * 1024)
+    chunks.push(chunk)
+  }
+  assert.deepEqual(Buffer.concat(chunks), source)
+  assert.equal(wholeReads, 0)
+  const abort = new AbortController()
+  const reader = (await request('/assets/large.js', { signal: abort.signal })).body.getReader()
+  assert.equal((await reader.read()).done, false)
+  abort.abort()
+  await assert.rejects(async () => { while (!(await reader.read()).done) {} }, {name:'AbortError'})
+  await writeFile(join(dist, 'assets', 'large.js'), 'replaced')
+  assert.equal(await (await request('/assets/large.js')).text(), 'replaced')
 })
 
 test('malformed encoding, NUL and traversal requests do not read outside frontend dist', async context => {
