@@ -1,17 +1,31 @@
 import { installNingbaiuse } from '../../packages/dsh-desktop-compat/src/ningbaiuse-tool.ts'
 
 /** Only supply the Host registration and already accepted native tool result. */
-export function modelView(nativeTools) {
+export function modelView(nativeTools, { goal, install = installNingbaiuse } = {}) {
   const tools = new Map(nativeTools.map(tool => [tool.name, tool]))
   const hooks = new Map()
-  installNingbaiuse({
-    tools: { register: tool => tools.set(tool.name, tool), definitions: () => [...tools.values()] },
+  const guards = []
+  const activation = new Map()
+  const session = { id: 'local-ui-fixture' }
+  const agent = { session }
+  install({
+    tools: { register(tool, options) { tools.set(tool.name, tool); activation.set(tool.name, options?.when) },
+      definitions: () => [...tools.values()],
+      guard: fn => { guards.push(fn); return () => guards.splice(guards.indexOf(fn), 1) } },
     on: (event, hook) => hooks.set(event, hook),
   })
+  const admission = { agent, signal: new AbortController().signal }
+  const visibleTools = () => [...tools.keys()].filter(name => activation.get(name)?.(admission) ?? true)
+  const message = { source: { kind: 'user' }, content: [{ type: 'text', text: goal ?? '' }] }
+  if (goal) hooks.get('agent/inbox/claimed')?.({ agent, message, turn: 1 })
+  const initialTools = visibleTools()
+  if (goal) hooks.get('session/event')?.(session, { type: 'user/message', seq: 1, turn: 1, data: message })
   const helper = tools.get('ningbaiuse')
+  function invocationFor(name, args) {
+    return { name, token: {}, agent, arguments: args, signal: admission.signal }
+  }
   async function render(native, payload, nativeArgs, options) {
-    const agent = {}
-    const invocation = { name: native.name, token: {}, agent, args: nativeArgs, signal: AbortSignal.timeout(5000) }
+    const invocation = invocationFor(native.name, nativeArgs)
     const hint = options && await helper.execute(options, { ...invocation, name: 'ningbaiuse' })
     await hooks.get('tools/execute')(invocation, async () => {})
     const result = { content: payload.content, value: payload, isError: false }
@@ -21,5 +35,19 @@ export function modelView(nativeTools) {
     if (content.length !== 1 || content[0].type !== 'text') throw Error('Expected a tree-only observation')
     return { hint, text: content[0].text }
   }
-  return { helper, render }
+  async function act(name, args, nativeDispatch) {
+    const invocation = invocationFor(name, args)
+    for (const guard of guards) {
+      const denied = guard(invocation)
+      if (denied) return { dispatched: false, reason: typeof denied === 'string' ? denied : denied.reason }
+    }
+    let dispatched = false
+    const result = await hooks.get('tools/execute')(invocation, async () => {
+      const value = await nativeDispatch()
+      dispatched = true
+      return value
+    })
+    return { dispatched, result }
+  }
+  return { helper, render, act, initialTools, visibleTools }
 }

@@ -19,7 +19,49 @@ python -B -X utf8 scripts/bench-ningbaiuse/count.py $measure $assets
 node scripts/bench-ningbaiuse/memory.mjs $measure
 ```
 
-## Windows sample
+## Automatic controls versus 24b305ce
+
+The paired Windows run used Qwen2.5-0.5B-Instruct Q4_K_M on CPU, llama.cpp b12864, temperature 0, seed 42, 8,192 context and no prompt caching. The eight task texts, expected native IDs, selection prompt and missing-control score are fixed in the harness. The model receives the real Host-rendered observation. A dispatch refusal does not count as a correct model answer.
+
+| Route | Exact answers | Local inference tokens | Median inference time |
+| --- | ---: | ---: | ---: |
+| 24b305ce, direct native observation | 1/8 | 19,394 | 10.80 s |
+| 24b305ce, preview and model-chosen search term | 4/8 | 5,248 | 2.52 s |
+| Current, direct observation with the admitted user request | 7/8 | 1,472 | 0.70 s |
+
+The new route answered all seven present controls correctly. On the missing Archive task it guessed 8. In a separate real Playwright MCP fixture the two versions received the same two Save buttons, instructions and model prompt. The old model output selected the root and its click happened to activate Personal. The new response selected the actual Personal Save button. For a missing Archive the old response triggered an unrelated click and the new response returned NONE. When the harness deliberately submitted an existing Save ref after a zero-match search, only the old version dispatched it. Each click was checked against a new native snapshot.
+
+For the **same two-control page** the uncached DeepSeek V3.2 whole tool trajectory, including actual admitted schemas and one native call, went from 1,348 to 966 tokens for the English overview and from 1,354 to 931 for the Chinese selection. The native-only costs were 966 and 972 respectively. The Host harness evaluates admission after the inbox claim and before the durable user message, then evaluates it again before the next model request.
+
+| Memory workload, Windows Node 24.19, five fresh workers per route | Old | Current |
+| --- | ---: | ---: |
+| Hold only 32 model-facing observations from separately allocated ~1 MiB browser pages, retained JS heap | 31.17 MiB | 0.22 MiB |
+| Same retained observations, process RSS growth after GC | 32.99 MiB | 0.27 MiB |
+| Discard 2,000 pages after the same exact query, process RSS growth after GC | 4.52 MiB | 1.48 MiB |
+| Same exact query, peak RSS growth sampled every 32 pages | 4.91 MiB | 1.88 MiB |
+| Same exact query, median time to construct, project and discard one observation | 0.179 ms | 0.075 ms |
+| Discard 2,000 pages, native Host observation with a real user goal, RSS growth after GC | 4.25 MiB | 4.67 MiB |
+| Same Host route, median time per observation | 0.053 ms | 0.116 ms |
+
+The old native Host route forwarded the full page. The current one searches for the requested control. Both exact-query implementations returned 334,890 bytes over 2,000 distinct frames. These memory figures cover the adapter and its returned text. Electron, native driver buffers, persisted tool values and model inference memory are outside the measurements.
+
+To reproduce, pass the capture directory from above, an optional baseline Host module from an installed checkout at `24b305ce`, the pinned Qwen weights and a local `llama-server` binary. The model runtime uses only loopback. All reports go to the capture directory.
+
+```powershell
+$priorSrc = Join-Path $priorCheckout 'packages/dsh-desktop-compat/src'
+$priorHost = Join-Path $priorSrc 'ningbaiuse-tool.ts'
+node scripts/bench-ningbaiuse/grounding.mjs $measure "$measure/before.json" $priorHost
+node scripts/bench-ningbaiuse/grounding.mjs $measure "$measure/after.json"
+python -B -X utf8 scripts/bench-ningbaiuse/small-model.py "$measure/before.json" $weights $llamaServer "$measure/before-scores.json" --preview $measure --installer $priorHost
+python -B -X utf8 scripts/bench-ningbaiuse/small-model.py "$measure/after.json" $weights $llamaServer "$measure/after-scores.json"
+python -B -X utf8 scripts/bench-ningbaiuse/count.py $measure $assets --grounding "$measure/before.json"
+python -B -X utf8 scripts/bench-ningbaiuse/count.py $measure $assets --grounding "$measure/after.json"
+node scripts/bench-ningbaiuse/memory.mjs $measure --compare $priorSrc
+node --expose-gc scripts/bench-ningbaiuse/retained-results.mjs $priorHost
+node --expose-gc scripts/bench-ningbaiuse/retained-results.mjs
+```
+
+## Windows sample at 24b305ce
 
 The **result** columns count the model-facing direct and compact text using the pinned DeepSeek V3.2 tokenizer. Both include the actionable snapshot ID for Windows. The **trajectory** columns include the tool declarations, each input round, generated calls, the helper hint and the final input containing the result. Both trajectories expose the same two tools. Final natural-language output, other conversation context, thinking tokens and provider prompt caching are outside the measurement. User-specific billing and performance of a low-cost model need a separate provider run.
 
@@ -41,7 +83,7 @@ The large browser text fell from 10,717 to 157 UTF-8 bytes for the target query.
 
 The memory stress test runs five isolated Node processes per route. Each processes and discards 2,000 distinct snapshots after 200 warmups. Both routes consumed 24,776,400 input bytes per worker. Compact rendering returned 334,890 bytes in total. With explicit GC before and after the workload, retained JS heap grew by 42,432 bytes for the compact route and 36,368–36,392 bytes for the pass-through. Windows process RSS after GC grew **4.35–4.73 MiB** for the compact route and **0.20–0.30 MiB** for the pass-through. RSS includes allocator and JIT overhead. This benchmark shows smaller returned text and higher process RSS on this workload. Electron, the browser engine, capture latency, screenshot tokens and remote inference are outside this test.
 
-## Local small-model check
+## Prior local small-model check at 24b305ce
 
 Qwen2.5-0.5B-Instruct Q4_K_M ran on a Ryzen 7 6800H CPU with llama.cpp b12864, temperature 0, seed 42 and prompt caching disabled. Eight tasks covered two Chinese long-page requests, a missing control, duplicate Windows Save buttons, Apply changes, a short Chinese toolbar and a held-out Team 29 billing request. The exact native reference or the missing-target sentinel determined success. Each route used the same selection prompt.
 

@@ -11,6 +11,7 @@ from tokenizers import Tokenizer, __version__
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("directory", type=Path, help="capture and trace directory")
 parser.add_argument("assets", type=Path, help="verified public assets from bench-nbfast-search")
+parser.add_argument("--grounding", type=Path, help="goal observations written by grounding.mjs")
 args = parser.parse_args()
 if __version__ != "0.22.1":
     raise ValueError("Use tokenizers==0.22.1")
@@ -42,18 +43,40 @@ def native_call(name, parameters):
     return f'\n\n<{dsml}function_calls>\n<{dsml}invoke name="{name}">\n{body}\n</{dsml}invoke>\n</{dsml}function_calls><｜end▁of▁sentence｜>'
 
 
-def trajectory(prompt, names, steps):
+def tool_prefix(names):
     schemas = "\n".join(json.dumps(trace["schemas"][name], ensure_ascii=False) for name in names)
     system = header.format(tool_schemas=schemas, dsml_token=dsml,
                            thinking_start_token="<think>", thinking_end_token="</think>")
-    context = "<｜begin▁of▁sentence｜>" + system + f"<｜User｜>{prompt}<｜Assistant｜></think>"
-    inputs, outputs = [tokens(context)], []
-    for name, params, result in steps:
+    return "<｜begin▁of▁sentence｜>" + system
+
+
+def trajectory(prompt, names, steps, final_names=None):
+    prefix = tool_prefix(names)
+    context = f"<｜User｜>{prompt}<｜Assistant｜></think>"
+    inputs, outputs = [tokens(prefix + context)], []
+    for index, (name, params, result) in enumerate(steps):
         call = native_call(name, params)
         outputs.append(tokens(call))
         context += call + "\n\n<function_results>\n<result>" + result + "</result>\n</function_results>\n\n</think>"
-        inputs.append(tokens(context))
+        if index == len(steps) - 1 and final_names is not None:
+            prefix = tool_prefix(final_names)
+        inputs.append(tokens(prefix + context))
     return {"inputs": inputs, "generatedCalls": outputs, "total": sum(inputs + outputs)}
+
+
+if args.grounding:
+    counts = []
+    for sample in json.loads(args.grounding.read_text(encoding="utf-8")):
+        name = sample["native"]
+        full = trajectory(sample["goal"], [name], [(name, sample["args"], sample["full"])])
+        actual = trajectory(sample["goal"], sample["initialTools"], [(name, sample["args"], sample["view"])],
+                            final_names=sample["finalTools"])
+        counts.append({"id": sample["id"], "nativeOnly": full, "actual": actual,
+                       "initialTools": sample["initialTools"], "finalTools": sample["finalTools"]})
+    output = args.grounding.with_name(args.grounding.stem + "-tokens.json")
+    output.write_text(json.dumps(counts, indent=2) + "\n", encoding="utf-8")
+    print([(r["id"], r["nativeOnly"]["total"], r["actual"]["total"]) for r in counts])
+    raise SystemExit(0)
 
 
 results = []
