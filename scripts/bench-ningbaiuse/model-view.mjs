@@ -39,15 +39,23 @@ export function modelView(nativeTools, { goal, install = installNingbaiuse } = {
     const invocation = invocationFor(name, args)
     for (const guard of guards) {
       const denied = guard(invocation)
-      if (denied) return { dispatched: false, reason: typeof denied === 'string' ? denied : denied.reason }
+      if (denied) {
+        hooks.get('tools/result')?.(invocation, { isError: true })
+        return { dispatched: false, reason: typeof denied === 'string' ? denied : denied.reason }
+      }
     }
     let dispatched = false
-    const result = await hooks.get('tools/execute')(invocation, async () => {
-      const value = await nativeDispatch()
-      dispatched = true
-      return value
-    })
-    return { dispatched, result }
+    try {
+      const result = await hooks.get('tools/execute')(invocation, async () => {
+        dispatched = true
+        return nativeDispatch()
+      })
+      hooks.get('tools/result')?.(invocation, result ?? { isError: false })
+      return { dispatched, result }
+    } catch (error) {
+      hooks.get('tools/result')?.(invocation, { isError: true })
+      throw error
+    }
   }
   return { helper, render, act, initialTools, visibleTools }
 }

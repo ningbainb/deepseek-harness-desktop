@@ -1,8 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { UserMessage } from '@deepseek-ai/dsh-llm/types'
 import { defineTool, type ToolDefinition, type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import { detachObservationText, hasNativeNotice, MAX_OBSERVATION_ROWS, NO_SELECTION, projectObservation, type ObservationOptions, type TargetView } from './ningbaiuse-observation.ts'
+import { detachObservationText, hasNativeNotice, MAX_OBSERVATION_ROWS, NO_SELECTION, projectObservation, projectPlannedObservation, type ObservationOptions, type TargetView } from './ningbaiuse-observation.ts'
 import { isTargetRequest } from './ningbaiuse-intent.ts'
+import { planGoal, type GoalPlan } from './ningbaiuse-sequence.ts'
 import { targetEvidence } from './ningbaiuse-targets.ts'
 import { verifiedWindowText } from './ningbaiuse-window.ts'
 import { nativeStatusChecks } from './ningbaiuse-verification.ts'
@@ -57,38 +58,54 @@ function nativeCallHint(tool: ToolDefinition, options: ObservationOptions, match
 export function installNingbaiuse(ctx: Context): void {
   const requests = new WeakMap<NonNullable<ToolExecution['agent']>, Request>()
   const goals = new WeakMap<object, string>()
+  const plans = new WeakMap<object, GoalPlan>()
+  const inFlight = new WeakMap<object, ToolExecutionToken>()
   const automaticOnly = new WeakSet<object>()
   const reading = new WeakMap<NonNullable<ToolExecution['agent']>, { token: ToolExecutionToken; goal: string }>()
   const targets = targetEvidence()
   const status = nativeStatusChecks()
+  function guardMode(exec: ToolExecution) {
+    if (!exec.agent) return
+    const session = exec.agent.session
+    const plan = plans.get(session)
+    if (!plan) return
+    return inFlight.has(session) ? 'blocked' : plan.kind
+  }
   // The SDK resolves tool schemas after claim, before it commits the eventual admitted user message.
   // This early signal controls only the optional helper advertisement; matching needs durable admission below.
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
     if (message.source.kind !== 'user') return
-    if (nativeRequest(message)) automaticOnly.add(agent.session)
+    const goal = nativeRequest(message)
+    if (goal && planGoal(goal)?.kind !== 'planned') automaticOnly.add(agent.session)
     else automaticOnly.delete(agent.session)
   })
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/start' || event.type === 'turn/end') {
+    if (event.type === 'turn/start' || event.type === 'turn/end' || (event.type === 'user/message' && event.data.source.kind === 'user')) {
       goals.delete(session)
+      plans.delete(session)
+      inFlight.delete(session)
       automaticOnly.delete(session)
       targets.revoke(session)
       status.clear(session)
     }
     if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
-    goals.delete(session)
-    automaticOnly.delete(session)
-    targets.revoke(session)
-    status.clear(session)
     const goal = nativeRequest(event.data)
     if (goal) {
-      automaticOnly.add(session)
-      if (isTargetRequest(goal)) goals.set(session, detachObservationText(goal))
+      const plan = planGoal(goal)
+      if (plan) plans.set(session, plan)
+      if (plan?.kind !== 'planned') automaticOnly.add(session)
+      if (plan?.kind === 'ordered') {
+        plan.steps = plan.steps.map(detachObservationText)
+        goals.set(session, plan.steps[0]!)
+      } else if (plan?.kind === 'planned') {
+        plan.goal = detachObservationText(plan.goal)
+        goals.set(session, plan.goal)
+      } else if (!plan && isTargetRequest(goal)) goals.set(session, detachObservationText(goal))
     }
   })
-  ctx.tools.guard(exec => targets.check(exec))
+  ctx.tools.guard(exec => targets.check(exec, false, guardMode(exec)))
   ctx.on('tools/pre-execute', async (exec, next) => {
-    const reason = targets.check(exec)
+    const reason = targets.check(exec, false, guardMode(exec))
     return reason ? { kind: 'deny', reason } : next()
   }, { prepend: true })
 
@@ -143,11 +160,24 @@ export function installNingbaiuse(ctx: Context): void {
       if (goal && agent) reading.set(agent, { goal, token: exec.token })
       targets.start(exec, !!goal || !!(prepared && request.options.query))
     } else {
-      const reason = targets.check(exec, true)
+      const reason = targets.check(exec, true, guardMode(exec))
       if (reason) return { isError: true, content: [{ type: 'text', text: reason }], error: { message: reason } }
       if (agent && agent.session && targets.consumed(exec)) {
-        status.arm(exec, goals.get(agent.session))
-        goals.delete(agent.session)
+        const session = agent.session
+        const goal = goals.get(session)
+        if (goal) {
+          const plan = plans.get(session)
+          if (!plan) status.arm(exec, goal)
+          if (plan?.kind === 'ordered' && plan.index === plan.steps.length - 1 && plan.verification) {
+            const then = /^(?:确认|验证|检查|确保)/u.test(plan.verification) ? '，然后' : ' then '
+            status.arm(exec, goal + then + plan.verification)
+          }
+          // Single-action requests need no extra plan until an action actually starts.
+          if (!plan) plans.set(session, { kind: 'ordered', steps: [goal], index: 0 })
+          inFlight.set(session, exec.token)
+          targets.revoke(session)
+          goals.delete(session)
+        }
       }
     }
     return next()
@@ -196,7 +226,10 @@ export function installNingbaiuse(ctx: Context): void {
       if (native === undefined) return block
       const capture = result.content.length === 1 && (goal || options?.query)
         ? (view: TargetView) => { selection = view; source = native } : undefined
-      const text = options || goal ? projectObservation(native, options, capture, goal) : native
+      const planned = plans.get(agent.session)?.kind === 'planned'
+      const text = planned && goal
+        ? capture ? projectPlannedObservation(native, options, capture, goal) : native
+        : options || goal ? projectObservation(native, options, capture, goal) : native
       if (text === block.text) return block
       changed = true
       return { ...block, text }
@@ -210,6 +243,18 @@ export function installNingbaiuse(ctx: Context): void {
   ctx.on('tools/result', (exec, result) => {
     status.finish(exec, result.isError === true)
     const agent = exec.agent
+    const session = agent?.session
+    if (session && inFlight.get(session) === exec.token) {
+      inFlight.delete(session)
+      targets.revoke(session)
+      const plan = plans.get(session)
+      if (plan?.kind === 'ordered') {
+        if (result.isError === false && !exec.signal.aborted) plan.index++
+        const next = plan.steps[plan.index]
+        if (next) goals.set(session, next)
+        else plans.set(session, { kind: 'blocked' })
+      } else if (plan?.kind === 'planned') goals.set(session, plan.goal)
+    }
     const request = agent && requests.get(agent)
     // Pre-dispatch refusals and policy short circuits can skip either waterfall above.
     if (agent && request?.name === exec.name && (request.token === exec.token || (!request.token && result.isError))) requests.delete(agent)

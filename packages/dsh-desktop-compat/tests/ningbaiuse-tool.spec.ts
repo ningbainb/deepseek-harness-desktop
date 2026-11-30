@@ -39,6 +39,102 @@ function fixture() {
   return { ctx, agent, sibling, invocation, arm, run, post, activation, definition, definitions, signal, user, action, check }
 }
 
+it.each([
+  'Click "Open", then type "Ada" into "Name", then click "Apply".',
+  '先点击“Open”，然后在“Name”输入框中输入“Ada”，最后点击“Apply”。',
+])('binds each ordered action to its latest native observation and successful result: %s', async goal => {
+  const f = fixture()
+  const tree = '### Snapshot\n- button "Open" [ref=e1]\n- textbox "Name" [ref=e2]\n- button "Apply" [ref=e3]'
+  const result = { isError: false, content: [{ type: 'text', text: tree }] }
+  const observe = async () => { const read = f.invocation(); await f.run(read); return f.post(read, result) }
+  const click = (ref: string) => f.action('mcp__playwright-mcp__browser_click', { target: ref })
+  const finish = (call: ReturnType<typeof click>, failed = false) => f.ctx.emit(f.ctx, 'tools/result', call as never, { isError: failed } as never)
+  f.user(goal)
+  expect(f.check(click('e1'))).toBeTruthy()
+  expect((await observe()).content[0].text).toContain('[ref=e1]')
+  const first = click('e1')
+  expect(f.check(first)).toBeUndefined()
+  expect(f.check(f.action('mcp__playwright-mcp__browser_type', { target: 'e1', text: 'other' }))).toBeTruthy()
+  await f.run(first)
+  await observe()
+  expect(f.check(click('e1'))).toBeTruthy()
+  finish(first, true)
+  expect((await observe()).content[0].text).toContain('[ref=e1]')
+  const retry = click('e1')
+  await f.run(retry)
+  finish(first)
+  expect(f.check(click('e1'))).toBeTruthy()
+  finish(retry)
+  expect((await observe()).content[0].text).toContain('[ref=e2]')
+  const type = f.action('mcp__playwright-mcp__browser_type', { target: 'e2', text: 'Ada' })
+  expect(f.check(type)).toBeUndefined()
+  expect(f.check(f.action(type.name, { target: 'e2', text: 'other' }))).toBeTruthy()
+  await f.run(type)
+  finish(type)
+  expect((await observe()).content[0].text).toContain('[ref=e3]')
+  const last = click('e3')
+  await f.run(last)
+  finish(last)
+  await observe()
+  expect(f.check(click('e3'))).toBeTruthy()
+  expect(f.check(click('e999'))).toBeTruthy()
+})
+
+it('treats a requested checkbox as a mutation and a conditional missing-target stop as a guard', async () => {
+  const f = fixture()
+  const result = { isError: false, content: [{ type: 'text', text: '### Snapshot\n- button "Open" [ref=e1]' }] }
+  const observe = async () => { const read = f.invocation(); await f.run(read); return f.post(read, result) }
+  f.user('Click "Open", then check the "Remember me" checkbox. If it is missing, do not click anything.')
+  expect((await observe()).content[0].text).toContain('[ref=e1]')
+  const click = f.action('mcp__playwright-mcp__browser_click', { target: 'e1' })
+  await f.run(click)
+  f.ctx.emit(f.ctx, 'tools/result', click as never, { isError: false } as never)
+  expect((await observe()).content[0].text).toContain('ref=NONE')
+  expect(f.check(f.action(click.name, { target: 'e999' }))).toBeTruthy()
+})
+
+it('ignores aborted, incomplete and late receipts, and invalidates sibling evidence during an ordered step', async () => {
+  const f = fixture()
+  const other = { ...f.sibling, session: f.agent.session }
+  const observe = async (owner = f.agent) => { const read = f.invocation(browser, owner); await f.run(read); return f.post(read) }
+  const click = (ref: string) => f.action('mcp__playwright-mcp__browser_click', { target: ref })
+  const finish = (call: ReturnType<typeof click>, result: object) => f.ctx.emit(f.ctx, 'tools/result', call as never, result as never)
+  f.user('Click "Action 2", then click "Action 3".')
+  await observe()
+  await observe(other)
+  const abort = new AbortController()
+  const action = { ...click('e2'), signal: abort.signal }
+  await f.run(action)
+  expect(f.check({ ...click('e2'), agent: other })).toBeTruthy()
+  abort.abort()
+  finish(action, { isError: false })
+  expect((await observe()).content[0].text).toContain('[ref=e2]')
+  const retry = click('e2')
+  await f.run(retry)
+  finish(retry, {})
+  expect((await observe()).content[0].text).toContain('[ref=e2]')
+  const late = click('e2')
+  await f.run(late)
+  f.user('Click "Action 5", then click "Action 6".')
+  finish(late, { isError: false })
+  expect((await observe()).content[0].text).toContain('[ref=e5]')
+})
+
+it.each([
+  'Click "Action 2". Never click "Action 2".',
+  'Only click "Action 2" if "Ready" is visible.',
+  'Click "Action 2", but only if "Ready" is visible.',
+  'Click "Action 2" or "Action 3", whichever is available.',
+])('keeps conflicting or unverified explicit prerequisites read-only: %s', async goal => {
+  const f = fixture()
+  f.user(goal)
+  const read = f.invocation()
+  await f.run(read)
+  await f.post(read)
+  expect(f.check(f.action('mcp__playwright-mcp__browser_click', { target: 'e2' }))).toBeTruthy()
+  expect(f.check(f.action('mcp__playwright-mcp__browser_click', { target: 'e24' }))).toBeTruthy()
+})
+
 it('checks explicitly requested visible status in the next authorized snapshot after a successful action', async () => {
   const f = fixture()
   f.user('Click "Action 12", then verify "Changes saved" is visible.')

@@ -1,6 +1,7 @@
 import type { ToolExecution, ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { detachObservationText, type TargetView } from './ningbaiuse-observation.ts'
 import { permitsField } from './ningbaiuse-form.ts'
+import { allowsPlannedAction } from './ningbaiuse-planned-controls.ts'
 
 type Surface = 'browser' | 'computer'
 type Agent = NonNullable<ToolExecution['agent']>
@@ -23,7 +24,7 @@ type Cursor =
   | { kind: 'none'; epoch: number; expires: number }
   | { kind: 'spent'; token?: ToolExecutionToken }
   | { kind: 'ready'; epoch: number; expires: number; provider: string; locators: Locators;
-      field?: TargetView['field']; checked?: boolean; window?: readonly string[]; page?: unknown; session?: unknown }
+      field?: TargetView['field']; checked?: boolean; plannedGoal?: string; window?: readonly string[]; page?: unknown; session?: unknown }
 const expired: Cursor = { kind: 'spent' }
 
 // The common one-control view needs one string. Only manual multi-row views need an array.
@@ -68,6 +69,14 @@ export function targetEvidence() {
     const window = nativeText && /^window_id=(\d+) pid=(\d+) elements=\d+\r?\nsnapshot_id=(s[\da-f]{8})\b/m.exec(nativeText)
     const args = record(exec.arguments)
     let checked = view.checked
+    let refs = view.refs
+    if (window && view.plannedGoal) {
+      const elements = record(record(resultValue).structuredContent).elements
+      if (Array.isArray(elements)) {
+        const disabled = new Set(elements.filter(item => item?.enabled === false).map(item => String(item.element_index)))
+        if (disabled.size) refs = refs.filter(ref => !disabled.has(ref))
+      }
+    }
     if (window && view.field) {
       const elements = record(record(resultValue).structuredContent).elements
       const id = view.refs[0]
@@ -81,22 +90,26 @@ export function targetEvidence() {
     // Each driver accepts one locator family. End the read here so duplicate completions
     // cannot re-arm a spent cursor, and release the invocation token immediately.
     scope.set(exec.agent, { kind: 'ready', epoch: cursor.epoch, expires, provider: family[0],
-      locators: retainLocators(family[0] === 'dsh_browser_' ? view.selectors : view.refs),
+      locators: retainLocators(family[0] === 'dsh_browser_' ? view.selectors : refs),
+      ...(view.plannedGoal ? { plannedGoal: view.plannedGoal } : {}),
       field: view.field, checked, window: window ? window.slice(1).map(detachObservationText) : undefined,
       page: args.pageId, session: args.session })
   }
-  function check(exec: ToolExecution, dispatch = false): string | undefined {
+  function check(exec: ToolExecution, dispatch = false, plan?: 'ordered' | 'planned' | 'blocked'): string | undefined {
     const family = families.find(([prefix]) => exec.name.startsWith(prefix))
     if (!family || !exec.agent) return
     const scope = scopes[family[1]]
     const cursor = scope.get(exec.agent)
-    if (!cursor) return
     const method = exec.name.slice(family[0].length)
+    if (!cursor && !plan) return
+    if (observation.test(method)) return
+    if (plan === 'blocked') return none
+    if (!cursor) return stale
     if (navigates.test(method)) {
+      if (plan) return outside
       if (dispatch) scope.set(exec.agent, expired)
       return
     }
-    if (observation.test(method)) return
     if (!mutation.test(method)) return outside
     if (cursor.kind === 'reading' || cursor.kind === 'spent') return stale
     if (cursor.epoch !== (epochs.get(exec.agent.session) ?? 0) || Date.now() >= cursor.expires) return stale
@@ -105,6 +118,12 @@ export function targetEvidence() {
     if (focus.provider !== family[0]) return outside
     const args = record(exec.arguments)
     if (args.pageId !== focus.page) return outside
+    if (plan === 'planned' && (!focus.plannedGoal || !allowsPlannedAction(focus.plannedGoal, method.toLowerCase(), args, family[0]))) return outside
+    if (plan === 'ordered' && !focus.field && (!/^(?:browser_)?click$/u.test(method)
+      || (args.button !== undefined && args.button !== 'left') || args.doubleClick === true
+      || (args.count !== undefined && args.count !== 1) || args.modifier !== undefined
+      || (args.modifiers !== undefined && (!Array.isArray(args.modifiers) || args.modifiers.length !== 0))
+      || args.x !== undefined || args.y !== undefined)) return outside
     if (focus.field && !permitsField(focus.field, method.toLowerCase(), args)) return outside
     if ((method === 'click' || method === 'browser_click') && focus.field?.kind === 'checkbox' && focus.field.value !== undefined) {
       if (focus.checked === undefined) return 'Checkbox state unavailable. Use a native checked-state setter or read its state before toggling.'

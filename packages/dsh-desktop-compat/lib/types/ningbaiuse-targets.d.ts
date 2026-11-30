@@ -4,7 +4,7 @@ import { type TargetView } from './ningbaiuse-observation.ts';
 export declare function targetEvidence(): {
     start: (exec: ToolExecution, focused: boolean) => void;
     finish: (exec: ToolExecution, view?: TargetView, nativeText?: string, resultValue?: unknown) => void;
-    check: (exec: ToolExecution, dispatch?: boolean) => string | undefined;
+    check: (exec: ToolExecution, dispatch?: boolean, plan?: "ordered" | "planned" | "blocked") => string | undefined;
     consumed: (exec: ToolExecution) => boolean;
     revoke: (session: object) => void;
 };

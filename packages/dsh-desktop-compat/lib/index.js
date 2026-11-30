@@ -1912,6 +1912,76 @@ function skipUnmatchedFlatRows(text, query, requiredNumber) {
 		return flatControl.test(text);
 	};
 }
+//#endregion
+//#region src/ningbaiuse-planned-controls.ts
+const normalize = (text) => text.normalize("NFKC").toLowerCase().trim();
+const adjoiningWord = /^(?!\p{Script=Han})[\p{L}\p{N}_]/u;
+function containsName(text, term) {
+	if (!term) return false;
+	let offset = -1;
+	while ((offset = text.indexOf(term, offset + 1)) >= 0) if (/\p{Script=Han}/u.test(term) || !adjoiningWord.test(text[offset - 1] ?? "") && !adjoiningWord.test(text[offset + term.length] ?? "")) return true;
+	return false;
+}
+/** Constraints from the admitted request. Native accessibility rows provide every locator. */
+function plannedControls(goal) {
+	const request = normalize(goal);
+	const protectedNames = Array.from(request.matchAll(/\b(?:leave|keep)\s+(?:the\s+)?([^,.;!?\n]{1,80}?)\s+(?:untouched|unchanged|alone|intact|as is|as (?:it|they) (?:is|was|are|were))\b|(?:(?:不要|别)(?:改动|修改|改|动|碰)|保留)\s*[“「"]?([^,.;!?。！？\n”」"]{1,48})/gu), (match) => (match[1] ?? match[2]).replace(/\s+(?:profile|settings|group|section|workspace|rule|record|entry)$/u, "").replace(/^["“]|["”]$/gu, "").trim());
+	const unique = Array.from(request.matchAll(/\b(?:exactly one|only one|a single|a unique)\s+(?:(?:eligible|available|enabled|visible)\s+)?["“]?([^".,;!?”]{1,55}?)["”]?\s+(?:control|button|action|option)s?\b|(?:唯一(?:可用)?的?)[“「"]([^”」"]+)[”」"]/gu), (match) => (match[1] ?? match[2]).trim());
+	const forbidden = Array.from(request.matchAll(/\b(?:do not|don't|never|must not)\s+([^.;!\n]{1,100})|(?:不要|禁止|切勿)([^。；！\n]{1,40})/gu), (match) => match[1] ?? match[2]);
+	const destructive = /^(?:archive|delete|remove|publish|purchase|pay|send|disconnect|erase|close|minimize|maximize)\b|^(?:归档|删除|移除|发布|支付|付款|发送|断开|清除|关闭|最小化|最大化)/u;
+	const counts = /* @__PURE__ */ new Map();
+	function count(key) {
+		const known = counts.get(key);
+		if (known === void 0 && counts.size >= 1024) return;
+		counts.set(key, (known ?? 0) + 1);
+		return key;
+	}
+	function note(visible, group) {
+		const parts = /^([\w-]+)(?::\s*(.+)|\s+"((?:\\.|[^"\\])*)")/u.exec(visible);
+		if (!parts) return;
+		const name = normalize((parts[2] ?? parts[3] ?? "").replace(/\\(["\\])/gu, "$1"));
+		if (!name || name.length > 256 || group.length > 512) return;
+		if (protectedNames.some((term) => containsName(group + " " + name, term))) return;
+		if (/\b(?:titlebar|menubar)\b/u.test(group) && !containsName(request, name)) return;
+		if (forbidden.some((span) => containsName(span, name))) return;
+		if (destructive.test(name) && !containsName(request, name)) return;
+		return count(unique.includes(name) ? name : [
+			parts[1].toLowerCase(),
+			group,
+			name
+		].join("\0"));
+	}
+	return {
+		goal,
+		note,
+		locator: (id) => id.length <= 512 ? count("\0" + id) : void 0,
+		unique: (key, incomplete = false) => key !== void 0 && counts.get(key) === 1 && !(incomplete && unique.includes(key))
+	};
+}
+/** Planned mutations use one fresh control and an explicit value from the user's request. */
+function allowsPlannedAction(goal, method, args, provider) {
+	const base = [
+		"element",
+		"target",
+		"ref",
+		"uid",
+		"pageId",
+		"pid",
+		"window_id",
+		"element_index",
+		"snapshot_id",
+		"session",
+		"scope"
+	];
+	const background = args.delivery_mode === "background" && (method === "click" || method === "type_text") && (provider === "cua_driver_native__" || provider === "mcp__cua-driver-mcp__");
+	const only = (...extra) => Object.keys(args).every((key) => base.includes(key) || extra.includes(key) || key === "delivery_mode" && background);
+	const requested = (value) => typeof value === "string" && value.trim().length > 0 && containsName(normalize(goal), normalize(value));
+	if (method === "click" || method === "browser_click") return only("button", "modifiers", "doubleClick", "count") && (args.button === void 0 || args.button === "left") && (args.count === void 0 || args.count === 1) && args.doubleClick !== true && (args.modifiers === void 0 || Array.isArray(args.modifiers) && args.modifiers.length === 0);
+	if (method === "browser_type" || method === "type_text") return only("text", "submit", "slowly", "delay_ms") && requested(args.text) && args.submit !== true;
+	if (method === "fill" || method === "set_value") return only("value") && requested(args.value);
+	if (method === "browser_select_option") return only("values") && Array.isArray(args.values) && args.values.length === 1 && requested(args.values[0]);
+	return false;
+}
 /** Detach a retained row or locator from its potentially much larger native snapshot. */
 function detachObservationText(value) {
 	return Buffer.from(value, "utf16le").toString("utf16le");
@@ -1985,10 +2055,16 @@ function rowMatcher(query, format) {
 }
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
 function projectObservation(text, options = {}, selection, goal) {
+	return renderObservation(text, options, selection, goal);
+}
+function projectPlannedObservation(text, options, selection, goal) {
+	return renderObservation(text, options ?? {}, selection, void 0, plannedControls(goal));
+}
+function renderObservation(text, options, selection, goal, plan) {
 	const query = options.query?.trim().toLowerCase() ?? "";
 	const offset = Math.max(0, Math.trunc(options.offset ?? 0));
 	const limit = Math.max(1, Math.min(40, Math.trunc(options.limit ?? 12)));
-	if (!goal && !query && !offset && options.limit === void 0 && text.length <= 1200 || hasNativeNotice(text)) return text;
+	if (!plan && !goal && !query && !offset && options.limit === void 0 && text.length <= 1200 || hasNativeNotice(text)) return text;
 	const prefix = text.slice(0, 2048);
 	const builtin = /^URL: /m.test(prefix);
 	const desktop = /^window_id=\S+ pid=\S+ elements=\d+/m.test(prefix);
@@ -1998,7 +2074,8 @@ function projectObservation(text, options = {}, selection, goal) {
 	const format = builtin ? "browser" : desktop ? "windows" : devtools ? "devtools" : "playwright";
 	const matchRow = query ? rowMatcher(query, format) : void 0;
 	const score = goal ? intentMatcher(goal) : void 0;
-	const skipFlat = builtin ? skipUnmatchedFlatRows(text, score ? "" : query, score?.requiredNumber) : void 0;
+	const skipFlat = builtin && !plan ? skipUnmatchedFlatRows(text, score ? "" : query, score?.requiredNumber) : void 0;
+	const proposed = plan ? [] : void 0;
 	const refs = [], selectors = [];
 	let best = 0, tied = false, bestRow = "", bestGroup = "", matchesFilter = true;
 	const header = [];
@@ -2040,6 +2117,10 @@ function projectObservation(text, options = {}, selection, goal) {
 		const ref = format === "playwright" ? !!playwrightId(key) : nativeRef.test(row);
 		if (ref) seenRefs = true;
 		const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row);
+		const plannedLabel = plan && ref ? visibleText(key, format) : void 0;
+		const nativeLocator = plannedLabel && actionable.test(plannedLabel) ? builtin ? browserSuffix.exec(row)?.[1] : reference(key, format) : void 0;
+		const plannedLocator = nativeLocator ? plan.locator(nativeLocator) : void 0;
+		const plannedKey = plannedLabel && actionable.test(plannedLabel) && !/ \[(?:disabled|readonly)\](?: |:|$)|states=\[[^\]]*\bdisabled\b/iu.test(key) ? plan.note(plannedLabel, parents.at(-1)?.searchable ?? "") : void 0;
 		if (score && ref) {
 			const label = visibleText(key, format);
 			const weight = !(score.field && / \[(?:disabled|readonly)\](?: |:|$)/u.test(key)) && actionable.test(label) ? score(label, parents.at(-1)?.searchable ?? "") : 0;
@@ -2056,11 +2137,11 @@ function projectObservation(text, options = {}, selection, goal) {
 				const selector = format === "browser" && browserSuffix.exec(row)?.[1];
 				if (selector) selectors.push(selector);
 			} else if (weight && weight === best) tied = true;
-		} else if (!score && (ref || query && (readable || playwright && line.startsWith("- ") && !row.startsWith("/")))) {
+		} else if (!score && (ref || (query || plan) && (readable || playwright && line.startsWith("- ") && !row.startsWith("/")))) {
 			candidates++;
 			if (!matchRow || matchRow(key, parents.at(-1)?.searchable ?? "")) {
 				if (!full && matches >= offset && shown < limit) {
-					const context = parents.map((parent) => parent.text).join(" / ");
+					const context = parents.map((parent) => plan ? visibleText(format === "playwright" ? playwrightKey(parent.text) ?? parent.text : parent.text, format) : parent.text).join(" / ");
 					const group = context !== previousGroup ? context : "";
 					const cost = row.length + group.length + 2;
 					if (used + cost > pageChars) {
@@ -2072,9 +2153,19 @@ function projectObservation(text, options = {}, selection, goal) {
 						body.push(row);
 						if (selection && ref) {
 							const id = reference(key, format);
-							if (id !== void 0) refs.push(id);
 							const selector = format === "browser" && browserSuffix.exec(row)?.[1];
-							if (selector) selectors.push(selector);
+							if (proposed && id !== void 0) proposed.push({
+								line: body.length - 1,
+								key: plannedKey,
+								locator: plannedLocator,
+								label: plannedLabel,
+								ref: id,
+								selector: selector || void 0
+							});
+							else {
+								if (id !== void 0) refs.push(id);
+								if (selector) selectors.push(selector);
+							}
 						}
 						used += cost;
 						shown++;
@@ -2083,8 +2174,8 @@ function projectObservation(text, options = {}, selection, goal) {
 				matches++;
 			}
 		}
-		if (landmark.test(key) && parents.length < 12) {
-			const searchable = matchRow || score ? (parents.at(-1)?.searchable ?? "") + " " + visibleText(key, format).toLowerCase() : "";
+		if ((landmark.test(key) || plan && desktop && /^(?:\[\d+\] )?(?:TitleBar|MenuBar)\b/iu.test(key)) && parents.length < 12) {
+			const searchable = matchRow || score || plan ? (parents.at(-1)?.searchable ?? "") + " " + visibleText(key, format).toLowerCase() : "";
 			parents.push({
 				indent,
 				text: row,
@@ -2125,10 +2216,22 @@ function projectObservation(text, options = {}, selection, goal) {
 		}
 		return focused.length <= text.length ? focused : text;
 	}
+	if (plan && proposed) {
+		const incomplete = header.some((line) => /\btruncated\b/iu.test(line));
+		for (const row of proposed) {
+			if (!plan.unique(row.key, incomplete) || !plan.unique(row.locator)) {
+				body[row.line] = actionable.test(row.label) ? row.label + " (observe only)" : row.label;
+				continue;
+			}
+			refs.push(row.ref);
+			if (row.selector) selectors.push(row.selector);
+		}
+	}
 	if (selection) selection({
 		state: refs.length ? "ready" : "none",
 		refs,
-		selectors
+		selectors,
+		...plan ? { plannedGoal: plan.goal } : {}
 	});
 	const next = offset + shown;
 	const status = `ningbaiuse: ${shown}/${matches} matching rows${next < matches ? `; next offset=${next}` : ""}`;
@@ -2138,7 +2241,95 @@ function projectObservation(text, options = {}, selection, goal) {
 		status,
 		...body
 	].join("\n");
-	return !offset && shown === candidates && view.length >= text.length ? text : view;
+	return !plan && !offset && shown === candidates && view.length >= text.length ? text : view;
+}
+//#endregion
+//#region src/ningbaiuse-sequence.ts
+const quotes = /"(?:\\.|[^"\\])*"|“[^”]*”|「[^」]*」|『[^』]*』|(?<![\p{L}\p{N}])'[^'\n]+'(?![\p{L}\p{N}])/gu;
+const sequencing = /\b(?:then|finally|next|after|before|if|unless|otherwise|only when|instead|or|untouched|do not|never|must not)\b|[,;，。；\n]|\.\s|(?:然后|接着|最后|再点|并点|如果|若|不得|不要|别碰|别动|勿|否则|或者|保持不变)|\band\s+(?:click|press|check|type|fill|set|select|choose|save|open|verify|confirm)\b/iu;
+const operation = /\b(?:click|press|tap|open|type|enter|fill|set|select|choose|check|uncheck|toggle|enable|disable|start|update|change|archive|publish|save|apply|verify|confirm|prepare)\b|点击|点一下|选择|输入|填写|打开|切换|勾选|保存|设置|更改|改为|确认|验证/iu;
+const connector = /\s*(?:[,;，；。\n]|\.(?=\s))\s*|\s+(?:and\s+then|then|finally)\s+|\s+and\s+(?=(?:click|tap|press|type|enter|fill|set|check|uncheck|toggle|choose|select|verify|confirm)\b)|(?:然后|接着|最后|并且|再(?=点击|选择|输入|勾选|确认|验证)|并(?=点击|选择|输入|勾选|确认|验证))/giu;
+const condition = /\b(?:if|unless|until|before|after|only when|otherwise|instead|except|either|or|never|not|don't|don’t|without)\b|如果|若|仅当|除非|之前|之后|否则|勿|不得|不要|或者|而非/u;
+const missingStop = /(?:[.,;:，；。]\s*|\s+)(?:if\s+(?:(?:it|the (?:target|control|button|field))\s+(?:is\s+|was\s+)?|there is\s+)?(?:missing|not found|unavailable|ambiguous)(?:\s+or\s+(?:missing|not found|unavailable|ambiguous))?\s*,?\s*(?:stop(?:\s+and\s+report(?:\s+what you observed)?)?|do not click anything)|(?:如果|若)(?:找不到|不存在|未找到|有歧义)(?:该控件|该按钮|目标)?[，,]?(?:就)?(?:停止|不要点击(?:任何(?:控件|按钮))?))[.!。！]?\s*$/iu;
+const readonlyCheck = /^(?:verify|confirm|make sure|check (?:that|whether|if))\b|^(?:确认|验证|检查|确保)/iu;
+const click = /^(?:please\s+)?(?:click|tap|press)\s+\S|^(?:请)?(?:点击|点一下|按下)\s*\S/iu;
+const prohibited = /^(?:(?:do not|never|must not|don['’]t)\s+(?:click|tap|press)\s+(?:the\s+)?|(?:不要|禁止|勿)(?:点击|点|按))["“「]([^"”」]+)["”」](?:\s+button|按钮)?[.!。！]?$/iu;
+function asksForSameControl(parts, outside) {
+	if (parts.length !== 2 || condition.test(outside.toLowerCase()) || /\b(?:then|next|finally|first|and|never|must|keep|leave|untouched|unchanged)\b|首先|然后|接着|最后|并且|先|再|禁止|别动/u.test(outside.toLowerCase())) return false;
+	const [context, question] = parts;
+	const englishGoal = /^i(?:\s+(?:want|need|would like)|['’]d like)\s+to\s+([\p{L}-]+)\b/iu.exec(context);
+	if (englishGoal) {
+		const noun = /^(?:which|what)\s+(?:([\p{L}-]+)\s+)?(?:button|control|link|option)\b/iu.exec(question);
+		if (!noun) return false;
+		if (!noun[1]) return /^(?:which|what)\s+(?:button|control|link|option)\s+(?:should|do|can)\s+i\s+(?:use|choose|click|select)\s*[?!.]?$/iu.test(question);
+		if (noun[1].toLowerCase() !== englishGoal[1].toLowerCase()) return false;
+		const group = /\b([\p{L}\p{N}_-]+)\s+(?:group|section|workspace|panel)\b/iu.exec(question)?.[1]?.toLowerCase();
+		return !group || /^(?:this|that|same)$/u.test(group) || context.toLowerCase().match(/[\p{L}\p{N}_-]+/gu)?.includes(group) === true;
+	}
+	return !/^(?:请)?(?:打开|进入|前往|切换)/u.test(context) && /分组|区域?|面板|页面|工作区/u.test(context) && /^(?:请)?(?:选(?:择|出)?|指出|找出)\s*(?:这(?:个)?|该|上述)(?:分组|区(?:域)?|面板|页面|工作区)(?:中|内)?的\s*[^，。；！？]{1,48}(?:按钮|控件|链接|选项)[。！？]?$/u.test(question);
+}
+/** Split only user-authored ordering outside quoted labels and values. A
+* free-form workflow keeps its full intent for the model's bounded native view. */
+function planGoal(goal) {
+	if (goal.length > 4096) return operation.test(goal) ? { kind: "blocked" } : void 0;
+	if (!sequencing.test(goal)) return;
+	const masked = goal.replace(quotes, (text) => "".repeat(text.length));
+	if (!operation.test(masked)) return;
+	const tail = missingStop.exec(masked);
+	const end = tail?.index ?? goal.length;
+	const outside = masked.slice(0, end);
+	const parts = [];
+	let start = 0;
+	const append = (stop) => {
+		const clause = goal.slice(start, stop).trim().replace(/^(?:(?:first|then|finally|next)\b[\s,:]*|(?:首先|然后|接着|最后|先))/iu, "").trim();
+		if (clause) parts.push(clause);
+	};
+	for (const match of outside.matchAll(connector)) {
+		append(match.index);
+		start = match.index + match[0].length;
+	}
+	append(end);
+	if (!tail && asksForSameControl(parts, outside)) return;
+	const forbid = [];
+	const steps = [];
+	let verify;
+	let complex = false;
+	for (const part of parts) {
+		const safe = part.replace(quotes, "").toLowerCase();
+		const excluded = prohibited.exec(part);
+		if (excluded) {
+			forbid.push(excluded[1].normalize("NFKC").toLowerCase());
+			continue;
+		}
+		if (readonlyCheck.test(part) && !condition.test(safe)) {
+			if (verify) complex = true;
+			verify = part;
+			continue;
+		}
+		if (verify || condition.test(safe) || !click.test(part) && !fieldRequest(part)) complex = true;
+		steps.push(part);
+	}
+	if (!steps.length && forbid.length) return { kind: "blocked" };
+	if (forbid.length) {
+		if (complex || steps.some((step) => {
+			const label = /^(?:click|press|tap|点击|点一下|按下)\s*(?:the\s+)?["“「]([^"”」]+)["”」](?:\s+button|按钮)?[.!。！]?$/iu.exec(step)?.[1];
+			return !label || forbid.includes(label.normalize("NFKC").toLowerCase());
+		})) return { kind: "blocked" };
+	}
+	if (!complex && steps.length && (steps.length > 1 || tail || forbid.length)) return {
+		kind: "ordered",
+		steps,
+		index: 0,
+		...verify ? { verification: verify } : {}
+	};
+	if (!complex || parts.length === 1 && !condition.test(outside.toLowerCase())) return;
+	if (/^(?:do not|never|must not|don['’]t)\b|^(?:禁止|切勿|不要)/iu.test(parts[0])) return { kind: "blocked" };
+	if (/\b(?:do not|never|must not|don't|don’t)\s+(?:click|press|tap)\s+(?:anything|any\b)|(?:不要|禁止|勿)点击任何/iu.test(outside)) return { kind: "blocked" };
+	if (condition.test(outside.toLowerCase()) && /^(?:(?:only|please)\s+)*(?:click|press|tap|check|type|fill|select|choose|if|unless)\b|^(?:请|仅|只)?(?:点击|按下|勾选|输入|选择|如果|若)/iu.test(parts[0])) return { kind: "blocked" };
+	return {
+		kind: "planned",
+		goal
+	};
 }
 //#endregion
 //#region src/ningbaiuse-targets.ts
@@ -2214,6 +2405,14 @@ function targetEvidence() {
 		const window = nativeText && /^window_id=(\d+) pid=(\d+) elements=\d+\r?\nsnapshot_id=(s[\da-f]{8})\b/m.exec(nativeText);
 		const args = record$2(exec.arguments);
 		let checked = view.checked;
+		let refs = view.refs;
+		if (window && view.plannedGoal) {
+			const elements = record$2(record$2(resultValue).structuredContent).elements;
+			if (Array.isArray(elements)) {
+				const disabled = new Set(elements.filter((item) => item?.enabled === false).map((item) => String(item.element_index)));
+				if (disabled.size) refs = refs.filter((ref) => !disabled.has(ref));
+			}
+		}
 		if (window && view.field) {
 			const elements = record$2(record$2(resultValue).structuredContent).elements;
 			const id = view.refs[0];
@@ -2233,7 +2432,8 @@ function targetEvidence() {
 			epoch: cursor.epoch,
 			expires,
 			provider: family[0],
-			locators: retainLocators(family[0] === "dsh_browser_" ? view.selectors : view.refs),
+			locators: retainLocators(family[0] === "dsh_browser_" ? view.selectors : refs),
+			...view.plannedGoal ? { plannedGoal: view.plannedGoal } : {},
 			field: view.field,
 			checked,
 			window: window ? window.slice(1).map(detachObservationText) : void 0,
@@ -2241,18 +2441,21 @@ function targetEvidence() {
 			session: args.session
 		});
 	}
-	function check(exec, dispatch = false) {
+	function check(exec, dispatch = false, plan) {
 		const family = families.find(([prefix]) => exec.name.startsWith(prefix));
 		if (!family || !exec.agent) return;
 		const scope = scopes[family[1]];
 		const cursor = scope.get(exec.agent);
-		if (!cursor) return;
 		const method = exec.name.slice(family[0].length);
+		if (!cursor && !plan) return;
+		if (observation.test(method)) return;
+		if (plan === "blocked") return none;
+		if (!cursor) return stale;
 		if (navigates.test(method)) {
+			if (plan) return outside;
 			if (dispatch) scope.set(exec.agent, expired);
 			return;
 		}
-		if (observation.test(method)) return;
 		if (!mutation.test(method)) return outside;
 		if (cursor.kind === "reading" || cursor.kind === "spent") return stale;
 		if (cursor.epoch !== (epochs.get(exec.agent.session) ?? 0) || Date.now() >= cursor.expires) return stale;
@@ -2261,6 +2464,8 @@ function targetEvidence() {
 		if (focus.provider !== family[0]) return outside;
 		const args = record$2(exec.arguments);
 		if (args.pageId !== focus.page) return outside;
+		if (plan === "planned" && (!focus.plannedGoal || !allowsPlannedAction(focus.plannedGoal, method.toLowerCase(), args, family[0]))) return outside;
+		if (plan === "ordered" && !focus.field && (!/^(?:browser_)?click$/u.test(method) || args.button !== void 0 && args.button !== "left" || args.doubleClick === true || args.count !== void 0 && args.count !== 1 || args.modifier !== void 0 || args.modifiers !== void 0 && (!Array.isArray(args.modifiers) || args.modifiers.length !== 0) || args.x !== void 0 || args.y !== void 0)) return outside;
 		if (focus.field && !permitsField(focus.field, method.toLowerCase(), args)) return outside;
 		if ((method === "click" || method === "browser_click") && focus.field?.kind === "checkbox" && focus.field.value !== void 0) {
 			if (focus.checked === void 0) return "Checkbox state unavailable. Use a native checked-state setter or read its state before toggling.";
@@ -2471,36 +2676,52 @@ function nativeCallHint(tool, options, matchUserGoal) {
 function installNingbaiuse(ctx) {
 	const requests = /* @__PURE__ */ new WeakMap();
 	const goals = /* @__PURE__ */ new WeakMap();
+	const plans = /* @__PURE__ */ new WeakMap();
+	const inFlight = /* @__PURE__ */ new WeakMap();
 	const automaticOnly = /* @__PURE__ */ new WeakSet();
 	const reading = /* @__PURE__ */ new WeakMap();
 	const targets = targetEvidence();
 	const status = nativeStatusChecks();
+	function guardMode(exec) {
+		if (!exec.agent) return;
+		const session = exec.agent.session;
+		const plan = plans.get(session);
+		if (!plan) return;
+		return inFlight.has(session) ? "blocked" : plan.kind;
+	}
 	ctx.on("agent/inbox/claimed", ({ agent, message }) => {
 		if (message.source.kind !== "user") return;
-		if (nativeRequest(message)) automaticOnly.add(agent.session);
+		const goal = nativeRequest(message);
+		if (goal && planGoal(goal)?.kind !== "planned") automaticOnly.add(agent.session);
 		else automaticOnly.delete(agent.session);
 	});
 	ctx.on("session/event", (session, event) => {
-		if (event.type === "turn/start" || event.type === "turn/end") {
+		if (event.type === "turn/start" || event.type === "turn/end" || event.type === "user/message" && event.data.source.kind === "user") {
 			goals.delete(session);
+			plans.delete(session);
+			inFlight.delete(session);
 			automaticOnly.delete(session);
 			targets.revoke(session);
 			status.clear(session);
 		}
 		if (event.type !== "user/message" || event.data.source.kind !== "user") return;
-		goals.delete(session);
-		automaticOnly.delete(session);
-		targets.revoke(session);
-		status.clear(session);
 		const goal = nativeRequest(event.data);
 		if (goal) {
-			automaticOnly.add(session);
-			if (isTargetRequest(goal)) goals.set(session, detachObservationText(goal));
+			const plan = planGoal(goal);
+			if (plan) plans.set(session, plan);
+			if (plan?.kind !== "planned") automaticOnly.add(session);
+			if (plan?.kind === "ordered") {
+				plan.steps = plan.steps.map(detachObservationText);
+				goals.set(session, plan.steps[0]);
+			} else if (plan?.kind === "planned") {
+				plan.goal = detachObservationText(plan.goal);
+				goals.set(session, plan.goal);
+			} else if (!plan && isTargetRequest(goal)) goals.set(session, detachObservationText(goal));
 		}
 	});
-	ctx.tools.guard((exec) => targets.check(exec));
+	ctx.tools.guard((exec) => targets.check(exec, false, guardMode(exec)));
 	ctx.on("tools/pre-execute", async (exec, next) => {
-		const reason = targets.check(exec);
+		const reason = targets.check(exec, false, guardMode(exec));
 		return reason ? {
 			kind: "deny",
 			reason
@@ -2581,7 +2802,7 @@ function installNingbaiuse(ctx) {
 			});
 			targets.start(exec, !!goal || !!(prepared && request.options.query));
 		} else {
-			const reason = targets.check(exec, true);
+			const reason = targets.check(exec, true, guardMode(exec));
 			if (reason) return {
 				isError: true,
 				content: [{
@@ -2591,8 +2812,24 @@ function installNingbaiuse(ctx) {
 				error: { message: reason }
 			};
 			if (agent && agent.session && targets.consumed(exec)) {
-				status.arm(exec, goals.get(agent.session));
-				goals.delete(agent.session);
+				const session = agent.session;
+				const goal = goals.get(session);
+				if (goal) {
+					const plan = plans.get(session);
+					if (!plan) status.arm(exec, goal);
+					if (plan?.kind === "ordered" && plan.index === plan.steps.length - 1 && plan.verification) {
+						const then = /^(?:确认|验证|检查|确保)/u.test(plan.verification) ? "，然后" : " then ";
+						status.arm(exec, goal + then + plan.verification);
+					}
+					if (!plan) plans.set(session, {
+						kind: "ordered",
+						steps: [goal],
+						index: 0
+					});
+					inFlight.set(session, exec.token);
+					targets.revoke(session);
+					goals.delete(session);
+				}
 			}
 		}
 		return next();
@@ -2658,7 +2895,7 @@ function installNingbaiuse(ctx) {
 				selection = view;
 				source = native;
 			} : void 0;
-			const text = options || goal ? projectObservation(native, options, capture, goal) : native;
+			const text = plans.get(agent.session)?.kind === "planned" && goal ? capture ? projectPlannedObservation(native, options, capture, goal) : native : options || goal ? projectObservation(native, options, capture, goal) : native;
 			if (text === block.text) return block;
 			changed = true;
 			return {
@@ -2682,6 +2919,18 @@ function installNingbaiuse(ctx) {
 	ctx.on("tools/result", (exec, result) => {
 		status.finish(exec, result.isError === true);
 		const agent = exec.agent;
+		const session = agent?.session;
+		if (session && inFlight.get(session) === exec.token) {
+			inFlight.delete(session);
+			targets.revoke(session);
+			const plan = plans.get(session);
+			if (plan?.kind === "ordered") {
+				if (result.isError === false && !exec.signal.aborted) plan.index++;
+				const next = plan.steps[plan.index];
+				if (next) goals.set(session, next);
+				else plans.set(session, { kind: "blocked" });
+			} else if (plan?.kind === "planned") goals.set(session, plan.goal);
+		}
 		const request = agent && requests.get(agent);
 		if (agent && request?.name === exec.name && (request.token === exec.token || !request.token && result.isError)) requests.delete(agent);
 		if (agent && result.isError && allSnapshots.has(exec.name.toLowerCase())) {

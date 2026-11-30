@@ -26,6 +26,8 @@ For form input, name the field and its value, such as `Type "Ada" into the "Disp
 
 In a numbered snapshot, `Row number: -1` means there is no confirmed control to act on. A small browser toolbar can show the confirmed row number below its locator to distinguish it from numbers in the label or CSS selector. A follow-up filter can narrow the current user's target. When several controls match, supply a group or a more specific label.
 
+You can give the workflow in one message. For example, “Update the rule in Production only, save it and verify the result. Leave Staging untouched.” For explicit sequences such as two named clicks, the Host advances after each successful native action. For a broader workflow, the model reads a bounded page or window view and chooses among its current controls. Read-only rows keep their visible names. Every write consumes its locator and requires a fresh observation for the next write. Text and selection values on this path must appear in the request.
+
 To search manually, mention `ningbaiuse`. The Agent can call `ningbaiuse({surface:"browser",query:"Save"})`, then the named native snapshot tool. The focused text keeps original target IDs and group labels. `offset` and `limit` page through matches in a fresh observation. The optional search tool is also available after a long general observation or an unsuccessful automatic search. A general short-page read uses the native tool directly.
 
 Use the words shown on screen. For example, `Team 12` finds controls in that group even when an unrelated button has the native reference `[12]`. To look up that exact reference, enter `[12]`. When a search has no target, try a shorter visible name or take a fresh snapshot.

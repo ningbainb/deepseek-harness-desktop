@@ -15,7 +15,9 @@ export interface TargetView {
     selectors: string[];
     field?: FieldRequest;
     checked?: boolean;
+    plannedGoal?: string;
 }
 export declare const hasNativeNotice: (text: string) => boolean;
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
 export declare function projectObservation(text: string, options?: ObservationOptions, selection?: (view: TargetView) => void, goal?: string): string;
+export declare function projectPlannedObservation(text: string, options: ObservationOptions | undefined, selection: (view: TargetView) => void, goal: string): string;
