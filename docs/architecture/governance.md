@@ -15,7 +15,7 @@
 | 数据访问与缓存 | 移动 api.ts 负责 RPC，mux.ts 管理事件连接，messages.ts 折叠事件；模型目录由提供方查询和刷新 | 移动 API、mux、消息折叠及模型目录测试 |
 | 配置与环境 | package.json、锁文件、aggregate.yml、profile 组合分别负责声明、解析、挂载与启动配置；Windows 缓存和临时路径从 use-build-env.ps1 设置 | aggregate:check、runtime-support:check、runtime-graph:check |
 | 错误与重试 | api-retry-policy.mjs 负责缺省 API 重试；移动 rpc.ts 区分传输与服务异常，views/presentation.ts 提供显示文案 | 重试策略单测、移动端错误及取消测试 |
-| 日志与可观测性 | log-store.mjs 负责桌面日志，telemetry-config.mjs 和 telemetry-client.mjs 负责遥测配置与传送，启动计时单独采集 | desktop/test 下的日志、遥测和启动测试 |
+| 日志与可观测性 | log-store.mjs 负责桌面日志队列与滚动，log-redaction.mjs 负责日志和诊断共用的凭据遮盖，telemetry-config.mjs 和 telemetry-client.mjs 负责遥测配置与传送，启动计时单独采集 | desktop/test 下的日志、遥测和启动测试 |
 | 权限与身份 | 主 runtime 权限、renderer 权限、OS 凭据、远程配对和插件资源所有权分别在各自信任边界执行 | transport 中的 authPrincipal、远程 gate 和 isolation 测试 |
 | 名称与目录 | npm name 是包标识，目录和安装位置由 pnpm 提供；新插件和宿主/客户端半区遵循 packages/AGENTS.md | 导出的 packages 图、包级类型检查、dsh-imports:check |
 | 公共基础设施 | shared/tsdown.client.ts 管构建预设，family-package-manifests.mjs 管插件家族清单发现 | 发布、文档、链接、质量和运行时图测试 |
@@ -39,6 +39,16 @@
 11. Profile 文件读取与补丁参数映射由 `profile-files.mjs` 和 `profile.mjs` 管理。启动、提示定制和技能市场各自负责激活提交与回滚。托管 Git 与预设共用 `zip-central-directory.mjs` 读取经典 ZIP 目录，各读取器分别执行自己的文件名、目录、文件头、限额和写入规则。
 12. 架构图与 SDK 导入门禁共用 TypeScript 语法树识别类型、值和动态引用。SDK 审计报告与 CI 门禁读取同一份受控路径清单。手写且无需构建的桌面管道入口也计入扫描。
 13. 独立手机页面由 `mobile/locale.ts` 按浏览器语言首选顺序匹配，采用 SDK 的英文回退。页面标题、辅助标签和交互文案跟随语言变化，模型名称、会话名和用户内容保持来源提供的文本。
+
+14. 手机任务页持有用户当前选择的工作区查询。回退、再次选择及页面卸载都会取消该查询。MuxClient 持有当前会话的事件源和后备历史读取，实时流恢复或会话切换时回收旧查询的结果，历史分页仍由 Host 授权。
+15. nbfast 的文本编辑、批量替换和 AST 改写按目标文件的真实路径协调 Host 内的写入。在发布临时文件之前重新检查内容摘要。AST 模块继续拥有多文件预览与失败回滚，替换工具按原契约报告已经完成的文件。其他进程在最后一次摘要检查和系统重命名之间仍可修改目标。
+16. SDK 导入门禁在每个历史引用位置分别限制引用总数与运行时引用数。减少依赖或改为只导入类型在限额内可直接进行。适配器文件按完整路径匹配，目录按路径段匹配。架构图沿已解析的运行时引用检查插件 core、Host 与 Client，包括经过共享模块的动态加载与 require。报错列出从入口到违规目标的完整路径。
+17. 更新器、日志分析与遥测 Worker 使用同一份更新错误码分类。按结构化 HTTP 状态、机器错误码和旧错误文本依次取证。日志写入、读回和启动诊断共用 log-redaction.mjs 的凭据遮盖规则，启动诊断另外处理路径、敏感结构和内容排除。
+18. IM 设置文件的读取、规范化及原子替换由插件按文件路径串行处理。管理请求遇到损坏文件时保留原始数据和已加载配置，公开的容错读取仍供已有调用方使用。nbfast、Win Control 与 IM 的文件事务位于 shared/host/private-settings-file.ts，由同步清单发到三个独立 npm 包。前两个插件全量保存设置，IM 在同一队列中读取原值并合并。普通保存直接替换，Windows 拒绝覆盖已有文件时才移出旧文件并支持恢复。
+19. 飞书和钉钉的 StreamConnection 统一管理端点发现、套接字、心跳和重试。各适配器保留自己的鉴权、数据包与业务事件。插件卸载和通道重启使上一代回调失效。
+20. Profile 的五组运行清单归 profile-bundle-catalog.mjs 所有，profile.mjs 保留原导入路径。补丁生成和功能基线共用 aggregate-manifest.mjs 读取目录与 Cordis 行。声明为内建、团队运行时、聚合子包和皮肤的条目须在对应的运行位置验证。
+21. nbfast 写入的工作区由当前会话确定。工具在等待文件队列和检查点后，重新核对会话、目录、设备、Host 沙箱与取消状态。只读预览沿用原接口，旧 Host 的权限查询继续由同一入口适配。
+22. 聚合来源拥有各自 Cordis 行的完整内容。生成器保留配置、顺序与禁用标志，检查器按实际 SDK 的包名守卫解释行覆盖。Win Control 设置文件持有用户偏好，Profile 中的受管块提供桥接配置，运行时的显式会话授权属于 WinControlGate。独立安装器消费调用方提供的设置，Host 安装器在发布前读取当前值。偏好已保存而桥同步失败时，Host 返回含已保存值的部分成功回执，界面用同一入口重试。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

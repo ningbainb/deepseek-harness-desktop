@@ -4,7 +4,7 @@
 
 以 `1df4efba` 复扫，63 个独立分组中已关闭 24 个，保留 38 个，还有 1 个须原生平台复验。第 60 组已统一 Remote 包内的两个调用位置，SSH 和设置桥仍独立发布，因此该组计入保留项。
 
-在集成工作台快照 `f454747f` 上复核的 39 组独立候选与当前台账吻合。工作台状态通过 `shared/workbench` 同步到独立发布的插件。审批回执、插件激活及 ZIP 格式从调用方语义核对，属于同名同体扫描之外的治理项。提交与验收见[本地治理记录](../archive/architecture-governance-5.7.md)。
+在集成工作台快照 `f454747f` 上复核了 39 组独立候选。以 `d9916eb8` 的文件集合再比较，`478fb730` 关闭了 3 个插件间的 `readSettings` 分组。其余 38 组的函数与独立文件集合均能对应旧记录，其中 37 组保留发布、权限或生命周期边界，1 组等待原生平台验收。工作台状态通过 `shared/workbench` 同步到独立发布的插件。审批回执、插件激活及 ZIP 格式从调用方语义核对，属于同名同体扫描之外的治理项。提交与验收见[本地治理记录](../archive/architecture-governance-5.7.md)。
 
 ## 桌面与验收工具
 
@@ -29,7 +29,7 @@
 | desktop-compat 的 `isLoopbackRequest`、`readJsonBody`、`writeJson`、`sendJson` | 会话导入、工作区打开在一个包内使用同一本地请求约束、带 nosniff 的响应及桌面 capability。请求体上限分别是 32 MiB 和 1 MiB，业务解码与 token 策略归各端点。ACP 与办公连接器共用同包 src/json-response.ts，按原顺序先写 no-store 响应头再序列化。ACP 仍校验签名原文和真实手势，办公连接器仍校验 owner 与专用请求头。 |
 | Remote UI 与设置代理桥的 `isLoopbackHostname` | 两者都将 127/8、localhost、[::1] 归类为回环主机。Remote UI 另判 socket、配对和 API 暴露模式；设置桥检查规范 authority、同源、代理白名单和 token。此谓词不能替代严格限制 127.0.0.1 的请求级守卫。 |
 | 多个独立发布插件的 `writeJson`、`sendJson`、`requireMethod`、`isPlainObject` | 实时统计、记忆、任务与 relay 的输出有 no-store 和 no-referrer；Remote、SSH、设置桥的另一组仅加 no-referrer，先序列化再写状态头。nbfast、IM Hub 与 Win Control 的设置接口使用 no-store。Pet/皮肤的 405 使用自己的 JSON 错误体；归档和导入对普通对象的原型检查后还各有校验。Remote 配对和更新路由已迁到本包 src/json-response.ts。移动安全接口先写响应头再序列化，出错时机有别，保留原处理。SSH 与设置桥各自独立发布，同一分组继续记录三个发布位置。 |
-| nbfast、IM Hub 和 Win Control 的 `getHostService`、`getService`、`readSettings`，其他三个插件的 `fieldValue` | 四个运行时服务查询共用 shared/host/get-host-service.ts，按 ctx.get、属性回退、捕获异常的原顺序执行，保留旧导出。设置读取分别绑定不同文件、规范化函数、默认值和类型。`fieldValue` 只处理直接值或动态 getter，各插件决定何时读取及回退值。 |
+| nbfast、IM Hub 和 Win Control 的 `getHostService`、`getService`、`readSettings`，其他三个插件的 `fieldValue` | 四个运行时服务查询共用 shared/host/get-host-service.ts，按 ctx.get、属性回退、捕获异常的原顺序执行，保留旧导出。nbfast 与 Win Control 的公开读取以各自的文件和 schema 调用 shared/host/private-settings-file.ts 的 readPrivateSettingsOrDefault。IM 管理读取必须区分缺失与损坏，将原值带入事务内合并；其公开容错入口继续转调自身的严格读取。`fieldValue` 只处理直接值或动态 getter，各插件决定何时读取及回退值。 |
 | 客户端翻译的 `t`、`dictionary` 与会话的 `mainViewSessionId` | AionUI、图片描述以及 Pet、任务板分别用各自的键集合、词典及语言状态。Remote UI 与任务板各用 mainView 的保留计数读取当前会话。为这些短表达式增加跨包依赖的收益低。 |
 | Live Stats、Dock、SSH 和任务板的 `sidebarRoot`、`newSessionButton` | shared/client/sidebar-entry-anchor.ts 定位侧栏列与新会话整行，为旧版直接子按钮保留回退。四个插件各自负责放置、清理与点击。测试覆盖空侧栏延迟挂载和新布局下的入口顺序。 |
 
