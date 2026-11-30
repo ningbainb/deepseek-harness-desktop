@@ -1,8 +1,17 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { rmSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
+
+// Bundled by Desktop before migration, in addition to npm's files lists.
+const desktopAssets = {
+  '@ningbainb/dsh-client-ui-task-board': ['scripts'],
+  '@ningbainb/dsh-client-ui-web-ui-settings': ['community.json'],
+  '@ningbainb/dsh-release-plugin-adapter': ['compat'],
+  '@ningbainb/dsh-web-ui-all': ['aggregate.yml'],
+}
+export const isWorkspaceNotice = name => /^(?:licen[cs]e|notice|copying)/i.test(name)
 
 async function materialDirectory(path) {
   await mkdir(path, { recursive: true })
@@ -23,10 +32,11 @@ function forwarder(source, file, target, type) {
     || (ts.isExportDeclaration(stmt) && stmt.exportClause && ts.isNamedExports(stmt.exportClause)
       && stmt.exportClause.elements.some(item => item.name.text === 'default')))
   const from = ' from ' + JSON.stringify(target) + '\n'
-  return 'export *' + from + (hasDefault ? 'export { default }' + from : '')
+  const shebang = source[0] === 35 ? source.toString('utf8').match(/^#![^\r\n]*[\r\n]+/)?.[0] : ''
+  return (shebang ?? '') + 'export *' + from + (hasDefault ? 'export { default }' + from : '')
 }
 
-async function replaceFile(path, bytes) {
+async function replaceFile(path, bytes, mode) {
   const previous = await lstat(path).catch(error => { if (error.code !== 'ENOENT') throw error })
   if (previous && !previous.isFile()) throw new Error('Unexpected packaged alias entry: ' + path)
   if (previous && Buffer.from(bytes).equals(await readFile(path))) return
@@ -34,7 +44,7 @@ async function replaceFile(path, bytes) {
   // instead of modifying another package's file through its existing inode.
   const scratch = path + '.' + randomUUID() + '.tmp'
   try {
-    await writeFile(scratch, bytes, { flag: 'wx' })
+    await writeFile(scratch, bytes, { flag: 'wx', mode })
     await rename(scratch, path)
   } finally { await rm(scratch, { force: true }) }
 }
@@ -42,6 +52,7 @@ async function replaceFile(path, bytes) {
 /** Replace duplicate Host implementations with movable forwarders. Preserve raw scripts and static resources. */
 export async function materializeWorkspaceAliases(modulesRoot, aliases, outputRoot = modulesRoot) {
   const root = await realpath(modulesRoot)
+  const stageOriginals = relative(root, await realpath(outputRoot)) !== ''
   let forwarded = 0
   for (const [legacy, canonical] of Object.entries(aliases)) {
     if (!/^@linxin666\/[a-z0-9-]+$/.test(legacy) || !/^@ningbainb\/[a-z0-9-]+$/.test(canonical)) {
@@ -55,26 +66,34 @@ export async function materializeWorkspaceAliases(modulesRoot, aliases, outputRo
     const rawClient = resolve(source, (typeof client === 'string' ? client : client?.default) || './lib/client.js')
     // Only shipped code and declared resources enter the staging area.
     // The package manifest is preserved for Cordis loaders reading it as data.
-    const roots = new Set(['package.json', 'lib', ...((manifest.files ?? []).map(name => name.replace(/^\.\//, '').split('/')[0]))])
+    const roots = new Set(['package.json', 'lib', ...(desktopAssets[canonical] ?? []),
+      ...((manifest.files ?? []).map(name => name.replace(/^\.\//, '').split('/')[0]))])
     if (manifest.dsh?.bundle?.patch) roots.add(manifest.dsh.bundle.patch.replace(/^\.\//, '').split('/')[0])
     for (const target of Object.values(manifest.exports ?? {})) {
       if (typeof target === 'string') roots.add(target.replace(/^\.\//, '').split('/')[0])
     }
     async function copy(from, to) {
       await materialDirectory(to)
+      const originalOutput = join(outputRoot, canonical, relative(source, from))
+      if (stageOriginals) await materialDirectory(originalOutput)
       for (const entry of await readdir(from, { withFileTypes: true })) {
-        if (entry.name === 'node_modules' || (from === source && (!roots.has(entry.name) || entry.name === 'src'))) continue
+        if (entry.name === 'node_modules' || (from === source && ((!isWorkspaceNotice(entry.name) && !roots.has(entry.name)) || entry.name === 'src'))) continue
         if (entry.name.endsWith('.map') || /\.d\.[cm]?ts$|\.tsbuildinfo$/.test(entry.name)) continue
         const original = join(from, entry.name)
         const target = join(to, entry.name)
         if (entry.isDirectory()) { await copy(original, target); continue }
         if (!entry.isFile()) throw new Error('Unexpected canonical package entry: ' + original)
         const bytes = await readFile(original)
+        const mode = bytes[0] === 35 && bytes[1] === 33 ? (await stat(original)).mode : undefined
+        // With pnpm 11, hoisting a workspace alias can omit the canonical
+        // link from electron-builder's production graph. Pin its exact built
+        // bytes in this ASAR input alongside the legacy forwarders.
+        if (stageOriginals) await replaceFile(join(originalOutput, entry.name), bytes, mode)
         const publicFile = relative(source, original)
         const specifier = relative(dirname(join(legacy, publicFile)), join(canonical, publicFile)).split(sep).join('/')
         const stub = original !== rawClient && forwarder(bytes, original, specifier, manifest.type)
         if (typeof stub === 'string') forwarded++
-        await replaceFile(target, typeof stub === 'string' ? stub : bytes)
+        await replaceFile(target, typeof stub === 'string' ? stub : bytes, mode)
       }
     }
     await copy(source, dest)

@@ -1,24 +1,30 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, writeFile, readFile, rename, rm, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import test from 'node:test'
 import beforePack, { materializeWorkspaceAliases } from '../scripts/packaged-workspace-aliases.mjs'
 import { desktopPackageAliases } from '../src/desktop-package-identity.mjs'
+import { verifyPackagedWorkspaceAliases } from '../scripts/verify-packaged-workspace-aliases.mjs'
 
 const resolver = new URL('../src/packaged-workspace-resolution.mjs', import.meta.url)
 const legacy = '@linxin666/dsh-example'
 const canonical = '@ningbainb/dsh-example'
 
-test('electron-builder collects only the canonical implementation and archives each generated alias as unpacked', async () => {
+test('electron-builder archives all workspace implementations and aliases even when its pnpm collector omits link entries', async t => {
   const app = createRequire(import.meta.url)
   const appDir = dirname(app.resolve('../package.json'))
   const builder = createRequire(app.resolve('electron-builder/package.json'))
-  const { getNodeModuleFileMatcher, getFileMatchers } = builder('app-builder-lib/out/fileMatcher')
+  const { getNodeModuleFileMatcher, getFileMatchers, getMainFileMatchers } = builder('app-builder-lib/out/fileMatcher')
+  const { computeFileSets } = builder('app-builder-lib/out/util/appFileCopier')
+  const { AsarPackager } = builder('app-builder-lib/out/asar/asarUtil')
   const config = app('yaml').parse(await readFile(join(appDir, 'electron-builder.yml'), 'utf8'))
-  await beforePack({ packager: { config, info: { appDir } } })
+  const packager = { config, info: {
+    appDir, projectDir: appDir, buildResourcesDir: 'build', config, debugLogger: { isEnabled: false }, getWorkspaceRoot: () => appDir,
+  } }
+  await beforePack({ packager })
   const stage = config.files.at(-1)
   const expand = value => value
   const collector = getNodeModuleFileMatcher(appDir, appDir, expand, {}, { config, debugLogger: { isEnabled: false } }).createFilter()
@@ -34,6 +40,7 @@ test('electron-builder collects only the canonical implementation and archives e
       const info = await stat(generated)
       assert.equal(unpack(generated, info), true, generated)
       const original = join(appDir, 'node_modules', current, target)
+      assert.deepEqual(await readFile(join(stage.from, current, target)), await readFile(original))
       info.moduleFullFilePath = join('node_modules', old, target)
       assert.equal(collector(original, info), false, old + target)
       info.moduleFullFilePath = join('node_modules', current, target)
@@ -42,6 +49,33 @@ test('electron-builder collects only the canonical implementation and archives e
       else assert.match(await readFile(generated, 'utf8'), /^(export \* from|module\.exports = require\()/, old + target)
     }
   }
+  const resources = await mkdtemp(join(tmpdir(), 'dsh-workspace-archive-'))
+  t.after(() => rm(resources, { recursive: true, force: true }))
+  const destination = join(resources, 'app')
+  const matchers = getMainFileMatchers(appDir, destination, expand, {}, packager, join(appDir, 'dist'), false)
+  // Deliberately omit pnpm's node-module sets. Production has seen 13 of 18
+  // canonical workspace links omitted by the collector after hoisting aliases.
+  const sets = await computeFileSets(matchers.filter(matcher => matcher.from === stage.from), null, packager, false)
+  await new AsarPackager(packager, { resourcePath: resources, defaultDestination: destination,
+    options: { smartUnpack: false }, unpackPattern: unpack }).pack(sets)
+  const archived = builder('@electron/asar')
+  const archive = join(resources, 'app.asar')
+  for (const current of Object.values(desktopPackageAliases)) {
+    const root = join(stage.from, current)
+    for (const entry of await readdir(root, { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue
+      const target = relative(root, join(entry.parentPath, entry.name))
+      assert.deepEqual(archived.extractFile(archive, join('node_modules', current, target)),
+        await readFile(join(appDir, 'node_modules', current, target)), current + '/' + target)
+    }
+  }
+  for (const [name, file] of [
+    ['dsh-client-ui-task-board', 'scripts/dsh-task-board.js'], ['dsh-client-ui-web-ui-settings', 'community.json'],
+    ['dsh-release-plugin-adapter', 'compat/prompt-pilot/README.md'], ['dsh-web-ui-all', 'aggregate.yml'],
+  ]) {
+    for (const scope of ['@ningbainb', '@linxin666']) assert.equal(archived.statFile(archive, join('node_modules', scope, name, file)).unpacked, true)
+  }
+  assert.ok(await verifyPackagedWorkspaceAliases(resources) > Object.keys(desktopPackageAliases).length)
 })
 
 test('workspace aliases survive relocation, share Host state and keep raw resources and external profiles independent', async t => {
