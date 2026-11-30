@@ -7,9 +7,80 @@ export interface ObservationOptions {
 export const MAX_OBSERVATION_ROWS = 40
 
 const nativeRef = /^(?:\[\d+\]\s|uid=[\w.-]+\s)|\[ref=[\w.-]+\]/
-const landmark = /^(?:uid=[\w.-]+\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i
+const landmark = /^(?:(?:uid=[\w.-]+|\[\d+\])\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i
 const metadata = /^(?:URL:|Title:|- Page (?:URL|Title):|uid=[\w.-]+ RootWebArea\b|window_id=|snapshot_id=|\(.*truncated\))/
 const safetyNotice = /^[ \t]*(?:CHALLENGE:|### (?:Error|Modal state|Open tabs)|(?:- )?(?:alert|alertdialog)(?:\s|:|$))/im
+
+type Format = 'browser' | 'windows' | 'devtools' | 'playwright'
+
+// Searchable text and actionable output have different contracts. Keep the original row for output.
+const numberedRef = /^\[\d+\]\s+/
+const devtoolsRef = /^uid=[\w.-]+\s+/
+// Playwright serializes role, quoted name, annotations and optional inline text in this order.
+const playwrightRow = /^([\w-]+(?: "(?:\\.|[^"\\])*")?)((?: \[[^\]]+\])*)(:.*)?$/u
+function playwrightId(row: string): string | undefined {
+  return /\[ref=([\w.-]+)\]/.exec(playwrightRow.exec(row)?.[2] ?? '')?.[1]
+}
+function playwrightKey(row: string): string | undefined {
+  if (!row.startsWith("'")) return row
+  // Only a single-quoted YAML key is decoded. The original serialized row remains the output.
+  const parts = /^'((?:[^']|'')*)'(:.*)?$/u.exec(row)
+  return parts ? parts[1]!.replace(/''/g, "'") + (parts[2] ?? '') : undefined
+}
+const browserSuffix = /(?: \{([^{}]*)\})?(?: \(iframe\))?(?: \(-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?\))?$/
+function visibleText(row: string, format: Format): string {
+  switch (format) {
+    case 'browser': {
+      const text = row.replace(numberedRef, '').replace(browserSuffix, '')
+      // The accessibility renderer places coordinates and states after its quoted name.
+      return /^(\S+ ".*?")(?= value="| \(-?\d| states=\[|$)/u.exec(text)?.[1] ?? text
+    }
+    case 'windows': return row.replace(numberedRef, '').replace(/ \[(?:id=|value=|actions=).*\]$/, '')
+    case 'devtools': {
+      const text = row.replace(devtoolsRef, '')
+      return /^([\w-]+(?: "(?:\\.|[^"\\])*")?)(?:\s|$)/u.exec(text)?.[1] ?? text
+    }
+    case 'playwright': {
+      const parts = playwrightRow.exec(row)
+      return parts ? parts[1] + (parts[3] ?? '') : row
+    }
+  }
+}
+
+function termMatcher(term: string): (text: string) => boolean {
+  const startsWithNumber = /^\p{Nd}/u.test(term)
+  const endsWithNumber = /\p{Nd}$/u.test(term)
+  if (!startsWithNumber && !endsWithNumber) return text => text.includes(term)
+  const literal = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const pattern = new RegExp((startsWithNumber ? '(?<!\\p{Nd})' : '') + literal + (endsWithNumber ? '(?!\\p{Nd})' : ''), 'u')
+  return text => pattern.test(text)
+}
+
+function rowMatcher(query: string, format: Format): (row: string, group: string) => boolean {
+  if (/^\[\d+\]$/.test(query)) return row => row.startsWith(query + ' ')
+  if (format === 'devtools' && /^uid=[\w.-]+$/.test(query)) {
+    return row => row.toLowerCase().startsWith(query + ' ')
+  }
+  if (format === 'playwright' && /^(?:ref=[\w.-]+|\[ref=[\w.-]+\])$/.test(query)) {
+    const expected = query.replace(/^\[?ref=|\]$/g, '')
+    return row => playwrightId(row)?.toLowerCase() === expected
+  }
+  if (format === 'windows' && /^id=[^\s\[\]]+$/u.test(query)) {
+    return row => / \[(id=[^\s\]]+)/i.exec(row)?.[1]?.toLowerCase() === query
+  }
+  const words = query.split(/\s+/u).map(termMatcher)
+  // CSS syntax explicitly opts in to searching the browser renderer's selector field.
+  if (format === 'browser' && /(?:^[#.{]|\[[^\]]+\]|\s[>+~]\s|:[\w-]+\()/u.test(query)) {
+    const selector = query.replace(/^\{(.*)\}$/u, '$1')
+    const matchSelector = termMatcher(selector)
+    return row => (selector.length > 0 && matchSelector((browserSuffix.exec(row)?.[1] ?? '').toLowerCase())) ||
+      words.every(match => match(visibleText(row, format).toLowerCase()))
+  }
+  return (row, group) => {
+    const text = group + ' ' + visibleText(row, format).toLowerCase()
+    return words.every(match => match(text))
+  }
+}
 
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
 export function projectObservation(text: string, options: ObservationOptions = {}): string {
@@ -25,11 +96,12 @@ export function projectObservation(text: string, options: ObservationOptions = {
   const playwright = /(?:^### Snapshot\b|^\s*- [^\n]{1,240}\[ref=[\w.-]+\])/m.test(prefix)
   if (!(builtin || desktop || devtools || playwright)) return text
 
-  const words = query.split(/\s+/u).filter(Boolean)
+  const format = builtin ? 'browser' : desktop ? 'windows' : devtools ? 'devtools' : 'playwright'
+  const matchRow = query ? rowMatcher(query, format) : undefined
   const header: string[] = []
   const body: string[] = []
   const pageChars = 16_384
-  const parents: { indent: number; text: string }[] = []
+  const parents: { indent: number; text: string; searchable: string }[] = []
   let previousGroup = ''
   let matches = 0
   let candidates = 0
@@ -55,18 +127,18 @@ export function projectObservation(text: string, options: ObservationOptions = {
     if (line.startsWith('#') || line.startsWith('```')) continue
     const indent = source.length - line.length
     const row = line.replace(/^-\s+/, '')
+    const key = format === 'playwright' ? playwrightKey(row) : row
+    if (key === undefined) return text
     while (parents.length && parents[parents.length - 1]!.indent >= indent) parents.pop()
-    const ref = nativeRef.test(row)
+    const ref = format === 'playwright' ? !!playwrightId(key) : nativeRef.test(row)
     if (ref) seenRefs = true
     // Native UIA also reports visible text (for example a confirmation) without an action index.
     const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row)
-    if (ref || (query && (readable || (playwright && line.startsWith('- '))))) {
+    if (ref || (query && (readable || (playwright && line.startsWith('- ') && !row.startsWith('/'))))) {
       candidates++
-      const needsGroup = query || (!full && matches >= offset && shown < limit)
-      const context = needsGroup ? parents.map(parent => parent.text).join(' / ') : ''
-      const haystack = query ? (context + ' ' + row).toLowerCase() : ''
-      if (words.every(word => haystack.includes(word))) {
+      if (!matchRow || matchRow(key, parents.at(-1)?.searchable ?? '')) {
         if (!full && matches >= offset && shown < limit) {
+          const context = parents.map(parent => parent.text).join(' / ')
           const group = context !== previousGroup ? context : ''
           const cost = row.length + group.length + 2
           if (used + cost > pageChars) {
@@ -83,11 +155,15 @@ export function projectObservation(text: string, options: ObservationOptions = {
         matches++
       }
     }
-    if (landmark.test(row) && parents.length < 12) parents.push({ indent, text: row })
+    if (landmark.test(key) && parents.length < 12) {
+      const searchable = matchRow ? (parents.at(-1)?.searchable ?? '') + ' ' + visibleText(key, format).toLowerCase() : ''
+      parents.push({ indent, text: row, searchable })
+    }
   }
   if (!seenRefs) return text
   const next = offset + shown
   const status = `ningbaiuse: ${shown}/${matches} matching rows${next < matches ? `; next offset=${next}` : ''}`
+  if (!matches && query) body.push('No matching target. Try a shorter visible label or refresh the observation.')
   const view = [...header, status, ...body].join('\n')
   return !offset && shown === candidates && view.length >= text.length ? text : view
 }

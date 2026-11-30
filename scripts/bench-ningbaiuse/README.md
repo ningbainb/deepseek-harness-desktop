@@ -27,7 +27,8 @@ The **result** columns count the model-facing direct and compact text using the 
 | --- | ---: | ---: | ---: | ---: |
 | Browser, first 12 controls | 3,897 | 325 | 5,182 | 2,407 |
 | Browser, find Team 37's export control | 3,897 | 54 | 5,186 | 2,202 |
-| Browser, absent control | 3,897 | 28 | 5,180 | 2,156 |
+| Browser, all four controls for Team 12 | 3,897 | 126 | 5,186 | 2,268 |
+| Browser, absent control | 3,897 | 43 | 5,180 | 2,170 |
 | Browser, two controls | 65 | 65 | 1,348 | 2,144 |
 | Windows, 24 indexed controls | 618 | 355 | 4,788 | 6,814 |
 | Windows, native search already found both Save buttons | 85 | 85 | 4,289 | 6,635 |
@@ -36,8 +37,20 @@ For the browser target query, preparing a view added 859 tokens of overhead and 
 
 For the same two Save buttons, calling `get_window_state` directly with `query: "Save"` and `include_screenshot: false` consumed 4,289 trajectory tokens versus 4,790 for tree-only whole-window capture. Both calls included the new helper's schema and used an actionable snapshot ID. The previous native-only route consumed 3,899 and 4,400 respectively. The additional declaration and snapshot ID cost 390 tokens across the initial and final modeled requests.
 
-The large browser text fell from 10,717 to 157 UTF-8 bytes for the target query. The projection-only median was about 0.25 ms in this sample with 50 warmups and 200 measurements. For the Windows fixture, using the driver's own filter also reduced its serialized `structuredContent` from 7,138 to 1,115 UTF-8 bytes (local JSON serialization p50 about 0.018 and 0.007 ms). Compact rendering preserves the original provider value and only changes the model-facing text.
+The large browser text fell from 10,717 to 157 UTF-8 bytes for the target query. The projection-only median was about 0.27 ms in this sample with 50 warmups and 200 measurements. The Team 12 query returned the four visible controls with refs 45–48. The collector checks each original ref against the fixture. For Windows, the driver's own filter reduced its serialized `structuredContent` from 7,138 to 1,115 UTF-8 bytes (local JSON serialization p50 about 0.019 and 0.003 ms). Compact rendering preserves the original provider value and only changes the model-facing text.
 
-The memory stress test runs five isolated Node processes per route. Each processes and discards 2,000 distinct snapshots after 200 warmups. Both routes consumed 24,776,400 input bytes per worker; compact rendering returned 370,179 bytes in total. With explicit GC before and after the workload, retained JS heap grew by 3,056–29,352 bytes for the compact route and 36,368–36,416 bytes for the pass-through. Windows process RSS after GC grew **3.00–4.44 MiB** for the compact route and **0.08–0.41 MiB** for the pass-through. RSS includes allocator and JIT overhead. This benchmark shows smaller returned text and higher process RSS on this workload. Electron, the browser engine, capture latency, screenshot tokens and remote inference are outside this test.
+The memory stress test runs five isolated Node processes per route. Each processes and discards 2,000 distinct snapshots after 200 warmups. Both routes consumed 24,776,400 input bytes per worker. Compact rendering returned 334,890 bytes in total. With explicit GC before and after the workload, retained JS heap grew by 42,432 bytes for the compact route and 36,368–36,392 bytes for the pass-through. Windows process RSS after GC grew **4.35–4.73 MiB** for the compact route and **0.20–0.30 MiB** for the pass-through. RSS includes allocator and JIT overhead. This benchmark shows smaller returned text and higher process RSS on this workload. Electron, the browser engine, capture latency, screenshot tokens and remote inference are outside this test.
+
+## Local small-model check
+
+Qwen2.5-0.5B-Instruct Q4_K_M ran on a Ryzen 7 6800H CPU with llama.cpp b12864, temperature 0, seed 42 and prompt caching disabled. Eight tasks covered two Chinese long-page requests, a missing control, duplicate Windows Save buttons, Apply changes, a short Chinese toolbar and a held-out Team 29 billing request. The exact native reference or the missing-target sentinel determined success. Each route used the same selection prompt.
+
+| Route | Correct | Total inference tokens | Median inference time per task |
+| --- | ---: | ---: | ---: |
+| Full observation | 1/8 | 19,394 | 13.95 s |
+| Model chooses its own search term | 2/8 | 2,818 | 1.71 s |
+| Model sees an overview, then chooses its search term | 4/8 | 5,248 | 3.07 s |
+
+These timings cover local model inference on captured observations. The model still guessed an index for the missing Archive control. A separate live Playwright MCP check supplied a fresh observation with two Save buttons, requested Personal, and accepted only a visible Save reference. The model selected the Personal button and the next native snapshot confirmed that Personal had been saved while Project was still pending.
 
 HWND, PID, native control IDs and wall-clock timings will vary. The machine-readable `token-results.json` includes per-round counts, p50/p95 measurements and prepared-route overhead. `observation-traces.json` retains both model-facing texts for inspection. The counter fails if a large browser workload no longer beats the native-only single-tool baseline.

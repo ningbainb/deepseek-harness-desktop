@@ -41,15 +41,16 @@ function sendTool(res, id, name, args) {
 function sendObservationStep(res, body) {
   const result = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
   assert.ok(body.tools.some(tool => tool.function?.name === 'ningbaiuse'), 'active browser provider must expose ningbaiuse')
-  if (!result('prepare-view')) return sendTool(res, 'prepare-view', 'ningbaiuse', { surface: 'browser', query: 'Ningbai target' })
+  if (!result('prepare-view')) return sendTool(res, 'prepare-view', 'ningbaiuse', { surface: 'browser', query: 'Ningbai target 12' })
   assert.match(JSON.stringify(result('prepare-view').content), /mcp__playwright-mcp__browser_snapshot/)
   if (!result('read-view')) return sendTool(res, 'read-view', snapshotTool, {})
   const view = JSON.stringify(result('read-view').content)
   assert.match(view, /ningbaiuse: 1\/1 matching rows/)
   assert.doesNotMatch(view, /Unrelated control/)
+  assert.doesNotMatch(view, /Ningbai target 120/)
   const ref = view.match(/\[ref=(e\d+)\]/u)?.[1]
   assert.ok(ref, 'the focused view must carry the actual Playwright target')
-  if (!result('activate-target')) return sendTool(res, 'activate-target', clickTool, { target: ref, element: 'Ningbai target' })
+  if (!result('activate-target')) return sendTool(res, 'activate-target', clickTool, { target: ref, element: 'Ningbai target 12' })
   if (!result('verify-view')) return sendTool(res, 'verify-view', snapshotTool, {})
   const full = JSON.stringify(result('verify-view').content)
   assert.match(full, /Ningbai saved/)
@@ -67,7 +68,7 @@ const server = createServer(async (req, res) => {
       hits.push(req.url)
       const controls = Array.from({ length: 34 }, (_, i) => `<button>Unrelated control ${i}</button>`).join('')
       res.writeHead(200, { 'content-type': 'text/html' }).end('<!doctype html><title>Control fixture</title><p>Local browser approval target</p>' + controls
-        + '<button id="target">Ningbai target</button><p id="result"></p><script>document.querySelector("#target").onclick=async()=>{await fetch("/confirmed",{method:"POST"});document.querySelector("#result").textContent="Ningbai saved"}</script>')
+        + '<button>Ningbai target 120</button><button id="target">Ningbai target 12</button><p id="result"></p><script>document.querySelector("#target").onclick=async()=>{await fetch("/confirmed",{method:"POST"});document.querySelector("#result").textContent="Ningbai saved"}</script>')
       return
     }
     if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return }
@@ -173,7 +174,7 @@ try {
   }
   attempt = 3
   const composer = page.locator('[data-composer-card] textarea:not([disabled]), [data-composer-card] [contenteditable="true"]:not([aria-disabled="true"])').first()
-  await composer.fill('Find the Ningbai target, click it once, and verify the saved message.')
+  await composer.fill('Find Ningbai target 12, click it once, and verify the saved message.')
   await page.getByRole('button', { name: '发送消息', exact: true }).click()
   const pendingClick = page.locator('[data-approval-key]')
   await pendingClick.waitFor({ state: 'visible', timeout: 60_000 })

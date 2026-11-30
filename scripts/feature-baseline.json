@@ -685,7 +685,7 @@
     {
       "id": "desktop-session-activity",
       "name": "Agent workbench task activity",
-      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click"],
+      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number"],
       "e2eScript": "scripts/verify-control-approval.mjs"
     },
     {

@@ -22,6 +22,8 @@ Windows CUA 的纯文本观察会在可核验时补上 `snapshot_id`。Agent 可
 
 在长网页上，Agent 可以先调用 `ningbaiuse({surface:"browser",query:"保存"})`，再调用返回的原生观察工具。精简结果保留原始控件编号和分组。`offset` 和 `limit` 可以对新观察中的匹配项分页。筛选只对当前 Agent 接下来的一次对应观察生效，五分钟后过期。直接再取快照可读到原生输出。点击、输入及高级操作沿用原驱动和会话权限。
 
+按界面上的名称搜索。例如，`Team 12` 能找到该组的控件，即使别组的按钮碰巧编号为 `[12]`。要直接找这个编号，可以输入 `[12]`。搜索没有命中时，试试更短的界面名称，或重新读取快照。
+
 短页面直接读取原生快照更省。Windows CUA 按名称找控件时可直接调用 `get_window_state`，指定窗口、`query` 和 `include_screenshot:false`。操作后读取新状态，使用新的控件编号。适配层仅保留筛选参数，不缓存截图或整棵控件树。[可复现实测](../../scripts/bench-ningbaiuse/README.md)
 
 ## Agent 终端选择

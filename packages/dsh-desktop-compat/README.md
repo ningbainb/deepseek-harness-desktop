@@ -22,6 +22,8 @@ Open **More tools → ningbaiuse** to enable your browser or computer provider. 
 
 On a large page the Agent can call `ningbaiuse({surface:"browser",query:"Save"})`, then the native snapshot tool named in the reply. The focused text retains original target IDs and group labels. `offset` and `limit` page through matches in a fresh observation. The plan belongs to the live Agent, applies once and expires after five minutes. An unprepared snapshot returns the native output. Clicks, typing and advanced actions use the enabled provider and its permissions.
 
+Use the words shown on screen. For example, `Team 12` finds controls in that group even when an unrelated button has the native reference `[12]`. To look up that exact reference, enter `[12]`. When a search has no target, try a shorter visible name or take a fresh snapshot.
+
 On a short page, call the native snapshot directly. For a simple Windows CUA lookup, use `get_window_state` with the selected window, `query` and `include_screenshot:false`. Refresh state after acting and use the new references. The adapter stores query options and holds no screenshot or snapshot cache. [Reproducible measurements](../../scripts/bench-ningbaiuse/README.md)
 
 ## Agent terminal choice

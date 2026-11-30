@@ -1668,9 +1668,65 @@ function installAgentWslTool(ctx) {
 	}));
 }
 const nativeRef = /^(?:\[\d+\]\s|uid=[\w.-]+\s)|\[ref=[\w.-]+\]/;
-const landmark = /^(?:uid=[\w.-]+\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i;
+const landmark = /^(?:(?:uid=[\w.-]+|\[\d+\])\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i;
 const metadata = /^(?:URL:|Title:|- Page (?:URL|Title):|uid=[\w.-]+ RootWebArea\b|window_id=|snapshot_id=|\(.*truncated\))/;
 const safetyNotice = /^[ \t]*(?:CHALLENGE:|### (?:Error|Modal state|Open tabs)|(?:- )?(?:alert|alertdialog)(?:\s|:|$))/im;
+const numberedRef = /^\[\d+\]\s+/;
+const devtoolsRef = /^uid=[\w.-]+\s+/;
+const playwrightRow = /^([\w-]+(?: "(?:\\.|[^"\\])*")?)((?: \[[^\]]+\])*)(:.*)?$/u;
+function playwrightId(row) {
+	return /\[ref=([\w.-]+)\]/.exec(playwrightRow.exec(row)?.[2] ?? "")?.[1];
+}
+function playwrightKey(row) {
+	if (!row.startsWith("'")) return row;
+	const parts = /^'((?:[^']|'')*)'(:.*)?$/u.exec(row);
+	return parts ? parts[1].replace(/''/g, "'") + (parts[2] ?? "") : void 0;
+}
+const browserSuffix = /(?: \{([^{}]*)\})?(?: \(iframe\))?(?: \(-?\d+(?:\.\d+)?,-?\d+(?:\.\d+)?\))?$/;
+function visibleText(row, format) {
+	switch (format) {
+		case "browser": {
+			const text = row.replace(numberedRef, "").replace(browserSuffix, "");
+			return /^(\S+ ".*?")(?= value="| \(-?\d| states=\[|$)/u.exec(text)?.[1] ?? text;
+		}
+		case "windows": return row.replace(numberedRef, "").replace(/ \[(?:id=|value=|actions=).*\]$/, "");
+		case "devtools": {
+			const text = row.replace(devtoolsRef, "");
+			return /^([\w-]+(?: "(?:\\.|[^"\\])*")?)(?:\s|$)/u.exec(text)?.[1] ?? text;
+		}
+		case "playwright": {
+			const parts = playwrightRow.exec(row);
+			return parts ? parts[1] + (parts[3] ?? "") : row;
+		}
+	}
+}
+function termMatcher(term) {
+	const startsWithNumber = /^\p{Nd}/u.test(term);
+	const endsWithNumber = /\p{Nd}$/u.test(term);
+	if (!startsWithNumber && !endsWithNumber) return (text) => text.includes(term);
+	const literal = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+	const pattern = new RegExp((startsWithNumber ? "(?<!\\p{Nd})" : "") + literal + (endsWithNumber ? "(?!\\p{Nd})" : ""), "u");
+	return (text) => pattern.test(text);
+}
+function rowMatcher(query, format) {
+	if (/^\[\d+\]$/.test(query)) return (row) => row.startsWith(query + " ");
+	if (format === "devtools" && /^uid=[\w.-]+$/.test(query)) return (row) => row.toLowerCase().startsWith(query + " ");
+	if (format === "playwright" && /^(?:ref=[\w.-]+|\[ref=[\w.-]+\])$/.test(query)) {
+		const expected = query.replace(/^\[?ref=|\]$/g, "");
+		return (row) => playwrightId(row)?.toLowerCase() === expected;
+	}
+	if (format === "windows" && /^id=[^\s\[\]]+$/u.test(query)) return (row) => / \[(id=[^\s\]]+)/i.exec(row)?.[1]?.toLowerCase() === query;
+	const words = query.split(/\s+/u).map(termMatcher);
+	if (format === "browser" && /(?:^[#.{]|\[[^\]]+\]|\s[>+~]\s|:[\w-]+\()/u.test(query)) {
+		const selector = query.replace(/^\{(.*)\}$/u, "$1");
+		const matchSelector = termMatcher(selector);
+		return (row) => selector.length > 0 && matchSelector((browserSuffix.exec(row)?.[1] ?? "").toLowerCase()) || words.every((match) => match(visibleText(row, format).toLowerCase()));
+	}
+	return (row, group) => {
+		const text = group + " " + visibleText(row, format).toLowerCase();
+		return words.every((match) => match(text));
+	};
+}
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
 function projectObservation(text, options = {}) {
 	const query = options.query?.trim().toLowerCase() ?? "";
@@ -1683,7 +1739,8 @@ function projectObservation(text, options = {}) {
 	const devtools = /^(?:uid=\S+ RootWebArea|\s*uid=\S+ (?:button|link|textbox))\b/im.test(prefix);
 	const playwright = /(?:^### Snapshot\b|^\s*- [^\n]{1,240}\[ref=[\w.-]+\])/m.test(prefix);
 	if (!(builtin || desktop || devtools || playwright)) return text;
-	const words = query.split(/\s+/u).filter(Boolean);
+	const format = builtin ? "browser" : desktop ? "windows" : devtools ? "devtools" : "playwright";
+	const matchRow = query ? rowMatcher(query, format) : void 0;
 	const header = [];
 	const body = [];
 	const pageChars = 16384;
@@ -1711,16 +1768,17 @@ function projectObservation(text, options = {}) {
 		if (line.startsWith("#") || line.startsWith("```")) continue;
 		const indent = source.length - line.length;
 		const row = line.replace(/^-\s+/, "");
+		const key = format === "playwright" ? playwrightKey(row) : row;
+		if (key === void 0) return text;
 		while (parents.length && parents[parents.length - 1].indent >= indent) parents.pop();
-		const ref = nativeRef.test(row);
+		const ref = format === "playwright" ? !!playwrightId(key) : nativeRef.test(row);
 		if (ref) seenRefs = true;
 		const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row);
-		if (ref || query && (readable || playwright && line.startsWith("- "))) {
+		if (ref || query && (readable || playwright && line.startsWith("- ") && !row.startsWith("/"))) {
 			candidates++;
-			const context = query || !full && matches >= offset && shown < limit ? parents.map((parent) => parent.text).join(" / ") : "";
-			const haystack = query ? (context + " " + row).toLowerCase() : "";
-			if (words.every((word) => haystack.includes(word))) {
+			if (!matchRow || matchRow(key, parents.at(-1)?.searchable ?? "")) {
 				if (!full && matches >= offset && shown < limit) {
+					const context = parents.map((parent) => parent.text).join(" / ");
 					const group = context !== previousGroup ? context : "";
 					const cost = row.length + group.length + 2;
 					if (used + cost > pageChars) {
@@ -1737,14 +1795,19 @@ function projectObservation(text, options = {}) {
 				matches++;
 			}
 		}
-		if (landmark.test(row) && parents.length < 12) parents.push({
-			indent,
-			text: row
-		});
+		if (landmark.test(key) && parents.length < 12) {
+			const searchable = matchRow ? (parents.at(-1)?.searchable ?? "") + " " + visibleText(key, format).toLowerCase() : "";
+			parents.push({
+				indent,
+				text: row,
+				searchable
+			});
+		}
 	}
 	if (!seenRefs) return text;
 	const next = offset + shown;
 	const status = `ningbaiuse: ${shown}/${matches} matching rows${next < matches ? `; next offset=${next}` : ""}`;
+	if (!matches && query) body.push("No matching target. Try a shorter visible label or refresh the observation.");
 	const view = [
 		...header,
 		status,

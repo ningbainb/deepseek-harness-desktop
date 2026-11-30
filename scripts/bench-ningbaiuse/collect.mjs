@@ -72,6 +72,8 @@ await measure('browser-overview', 'Show the first twelve available controls.', '
   text => assert.deepEqual(refs(text), large.slice(0, 12).map(row => row.ref)))
 await measure('browser-target', 'Find the export control for Team 37.', 'browser', largeBrowser, { query: '导出报告 Team 37' }, {},
   text => { assert.deepEqual(refs(text), [148]); assert.ok(text.includes(large[147].selector)) })
+await measure('browser-team', 'Find all four controls for Team 12.', 'browser', largeBrowser, { query: 'Team 12' }, {},
+  text => assert.deepEqual(refs(text), [45, 46, 47, 48]))
 await measure('browser-missing', 'Find the archiving control.', 'browser', largeBrowser, { query: 'Archive' }, {},
   text => { assert.deepEqual(refs(text), []); assert.match(text, /0\/0/) })
 await measure('browser-short', 'What does this toolbar offer?', 'browser', smallBrowser, {}, {},
