@@ -17,66 +17,91 @@ const none = 'No confirmed target. Stop and refine the search before acting.'
 function record(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
 }
-type Focus = TargetView & { provider: string; expires: number; window?: readonly string[]; page?: unknown; session?: unknown }
-type Cursor = { token: ToolExecutionToken; epoch?: symbol; focus?: Focus; restricted: boolean; lastAction?: ToolExecutionToken }
+type Locators = string | readonly string[] | undefined
+type Cursor =
+  | { kind: 'reading'; token: ToolExecutionToken; epoch: number }
+  | { kind: 'none'; epoch: number; expires: number }
+  | { kind: 'spent'; token?: ToolExecutionToken }
+  | { kind: 'ready'; epoch: number; expires: number; provider: string; locators: Locators;
+      field?: TargetView['field']; checked?: boolean; window?: readonly string[]; page?: unknown; session?: unknown }
+const expired: Cursor = { kind: 'spent' }
+
+// The common one-control view needs one string. Only manual multi-row views need an array.
+function retainLocators(values: readonly string[]): Locators {
+  if (values.length > 1) return values.map(detachObservationText)
+  if (values.length === 1) return detachObservationText(values[0]!)
+}
+function wasShown(locators: Locators, value: string): boolean {
+  return typeof locators === 'string' ? locators === value : locators?.includes(value) === true
+}
 
 /** Scoped, one-action authority. Retain only the displayed native locators, never page contents. */
 export function targetEvidence() {
-  const scopes = new WeakMap<Agent, Partial<Record<Surface, Cursor>>>()
-  const epochs = new WeakMap<object, symbol>()
+  const scopes = { browser: new WeakMap<Agent, Cursor>(), computer: new WeakMap<Agent, Cursor>() }
+  const epochs = new WeakMap<object, number>()
   function revoke(session: object) {
-    if (epochs.has(session)) epochs.set(session, Symbol())
+    const epoch = epochs.get(session)
+    if (epoch !== undefined) epochs.set(session, epoch + 1)
   }
   function start(exec: ToolExecution, focused: boolean) {
     const family = families.find(([prefix]) => exec.name.startsWith(prefix))
     if (!exec.agent || !family) return
-    const previous = scopes.get(exec.agent)
-    if (!focused && !previous?.[family[1]]?.restricted) return
-    const cursors = previous ?? {}
+    const scope = scopes[family[1]]
+    if (!focused && !scope.has(exec.agent)) return
     const session = exec.agent.session
-    const epoch = session ? epochs.get(session) ?? Symbol() : undefined
-    if (session && epoch) epochs.set(session, epoch)
-    cursors[family[1]] = { token: exec.token, epoch, restricted: focused || !!cursors[family[1]]?.restricted }
-    scopes.set(exec.agent, cursors)
+    const epoch = epochs.get(session) ?? 0
+    if (session && !epochs.has(session)) epochs.set(session, epoch)
+    scope.set(exec.agent, { kind: 'reading', token: exec.token, epoch })
   }
   function finish(exec: ToolExecution, view?: TargetView, nativeText?: string, resultValue?: unknown) {
     const family = families.find(([prefix]) => exec.name.startsWith(prefix))
     if (!exec.agent || !family) return
-    const cursor = scopes.get(exec.agent)?.[family[1]]
-    if (cursor?.token !== exec.token || cursor.epoch !== epochs.get(exec.agent.session)) return
-    if (!view) { cursor.restricted = false; return }
+    const scope = scopes[family[1]]
+    const cursor = scope.get(exec.agent)
+    if (cursor?.kind !== 'reading' || cursor.token !== exec.token || cursor.epoch !== (epochs.get(exec.agent.session) ?? 0)) return
+    if (!view) { scope.delete(exec.agent); return }
+    const expires = Date.now() + 300_000
+    if (view.state !== 'ready') {
+      scope.set(exec.agent, { kind: 'none', epoch: cursor.epoch, expires })
+      return
+    }
     const window = nativeText && /^window_id=(\d+) pid=(\d+) elements=\d+\r?\nsnapshot_id=(s[\da-f]{8})\b/m.exec(nativeText)
-    cursor.restricted = true
-    // Copy long sliced-string locators so a retained selector cannot pin the backing native snapshot.
     const args = record(exec.arguments)
     let checked = view.checked
     if (window && view.field) {
       const elements = record(record(resultValue).structuredContent).elements
       const id = view.refs[0]
       const control = Array.isArray(elements) && elements.find(item => String(item?.element_index) === id)
-      if (control?.enabled === false) view = { state: 'none', refs: [], selectors: [] }
+      if (control?.enabled === false) {
+        scope.set(exec.agent, { kind: 'none', epoch: cursor.epoch, expires })
+        return
+      }
       if (typeof control?.selected === 'boolean' && /^(?:checkbox|radiobutton)$/iu.test(control.role)) checked = control.selected
     }
-    cursor.focus = { state: view.state, refs: view.refs.map(detachObservationText), selectors: view.selectors.map(detachObservationText), field: view.field, checked,
-      provider: family[0], expires: Date.now() + 300_000,
-      window: window ? window.slice(1) : undefined, page: args.pageId, session: args.session }
+    // Each driver accepts one locator family. End the read here so duplicate completions
+    // cannot re-arm a spent cursor, and release the invocation token immediately.
+    scope.set(exec.agent, { kind: 'ready', epoch: cursor.epoch, expires, provider: family[0],
+      locators: retainLocators(family[0] === 'dsh_browser_' ? view.selectors : view.refs),
+      field: view.field, checked, window: window ? window.slice(1).map(detachObservationText) : undefined,
+      page: args.pageId, session: args.session })
   }
   function check(exec: ToolExecution, dispatch = false): string | undefined {
     const family = families.find(([prefix]) => exec.name.startsWith(prefix))
     if (!family || !exec.agent) return
-    const cursor = scopes.get(exec.agent)?.[family[1]]
-    if (!cursor?.restricted) return
+    const scope = scopes[family[1]]
+    const cursor = scope.get(exec.agent)
+    if (!cursor) return
     const method = exec.name.slice(family[0].length)
     if (navigates.test(method)) {
-      if (dispatch) cursor.focus = undefined
+      if (dispatch) scope.set(exec.agent, expired)
       return
     }
     if (observation.test(method)) return
     if (!mutation.test(method)) return outside
-    if (cursor.epoch !== epochs.get(exec.agent.session)) return stale
-    const focus = cursor.focus
-    if (!focus || Date.now() >= focus.expires) return stale
-    if (focus.state !== 'ready') return none
+    if (cursor.kind === 'reading' || cursor.kind === 'spent') return stale
+    if (cursor.epoch !== (epochs.get(exec.agent.session) ?? 0) || Date.now() >= cursor.expires) return stale
+    if (cursor.kind === 'none') return none
+    const focus = cursor
     if (focus.provider !== family[0]) return outside
     const args = record(exec.arguments)
     if (args.pageId !== focus.page) return outside
@@ -89,13 +114,13 @@ export function targetEvidence() {
       const explicit = args.target === undefined ? undefined : record(args.target)
       if (!focus.window || String(args.window_id) !== focus.window[0] || String(args.pid) !== focus.window[1]
         || args.snapshot_id !== focus.window[2] || !Number.isSafeInteger(args.element_index)
-        || !focus.refs.includes(String(args.element_index)) || args.element_token !== undefined
+        || !wasShown(focus.locators, String(args.element_index)) || args.element_token !== undefined
         || args.x !== undefined || args.y !== undefined || args.from_zoom !== undefined || args.session !== focus.session
         || (args.scope !== undefined && args.scope !== 'window')
         || (explicit && (explicit.kind !== 'window' || explicit.window_id !== args.window_id || explicit.pid !== args.pid))) return outside
     } else if (family[0] === 'dsh_browser_') {
       const locator = record(args.target)
-      if ((locator.by ?? 'css') !== 'css' || typeof locator.value !== 'string' || !focus.selectors.includes(locator.value)
+      if ((locator.by ?? 'css') !== 'css' || typeof locator.value !== 'string' || !wasShown(focus.locators, locator.value)
         || (locator.index !== undefined && locator.index !== 0) || args.x !== undefined || args.y !== undefined) return outside
     } else {
       // Check every endpoint of a drag or form fill, including the secondary endpoint.
@@ -105,13 +130,14 @@ export function targetEvidence() {
         const item = record(field)
         ids.push(item.target ?? item.ref ?? item.uid)
       }
-      if (ids.length === 0 || ids.some(id => typeof id !== 'string' || !focus.refs.includes(id))) return outside
+      if (ids.length === 0 || ids.some(id => typeof id !== 'string' || !wasShown(focus.locators, id))) return outside
     }
-    if (dispatch) { cursor.focus = undefined; cursor.lastAction = exec.token }
+    if (dispatch) scope.set(exec.agent, { kind: 'spent', token: exec.token })
   }
   function consumed(exec: ToolExecution): boolean {
-    const cursors = exec.agent && scopes.get(exec.agent)
-    return cursors?.browser?.lastAction === exec.token || cursors?.computer?.lastAction === exec.token
+    const family = families.find(([prefix]) => exec.name.startsWith(prefix))
+    const cursor = family && exec.agent && scopes[family[1]].get(exec.agent)
+    return cursor?.kind === 'spent' && cursor.token === exec.token
   }
   return { start, finish, check, consumed, revoke }
 }
