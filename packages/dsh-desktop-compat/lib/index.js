@@ -1667,6 +1667,116 @@ function installAgentWslTool(ctx) {
 		}
 	}));
 }
+//#endregion
+//#region src/ningbaiuse-intent.ts
+const uiRequest = /\b(?:buttons?|controls?|links?|fields?|checkbox|option|click|press|tap|choose|select)\b|按钮|控件|选项|链接|点击|点一下|输入框/iu;
+const filler = new Set("a an the to for of in on is are at as be by has have i want which what where lets let me this that it its my our can could please from and or do how would should show find choose select click press tap control button link checkbox field option group section setting settings label labeled labelled named called".split(" "));
+const han = /\p{Script=Han}/u;
+const commonHan = /* @__PURE__ */ new Set([
+	"这个",
+	"哪个",
+	"按钮",
+	"控件",
+	"分组",
+	"设置",
+	"一下",
+	"点击",
+	"选择",
+	"请选",
+	"我想",
+	"可以",
+	"需要",
+	"选项"
+]);
+const words = /[\p{L}\p{Nd}]+/gu;
+const nonHanWords = /[\p{Script=Latin}\p{Nd}]+/gu;
+const effects = [
+	/\bsav(?:e[ds]?|ing)\b|保存/u,
+	/\b(?:delete[ds]?|deleting)\b|删除/u,
+	/\bpublish(?:ed|es|ing)?\b|发布/u,
+	/\b(?:send(?:s|ing)?|sent)\b|发送/u,
+	/\b(?:remov(?:e[ds]?|ing))\b|移除/u,
+	/\brenam(?:e[ds]?|ing)\b|重命名/u,
+	/\barchiv(?:e[ds]?|ing)\b|归档/u,
+	/\bdisconnect(?:s|ed|ing)?\b|断开/u
+];
+function stem(word) {
+	return word.length > 3 ? word.replace(/ies$/, "y").replace(/s$/, "") : word;
+}
+/** Recognize target-seeking requests only. Other tasks retain the provider's complete observation. */
+function isTargetRequest(text) {
+	return text.length <= 640 && uiRequest.test(text);
+}
+function intentMatcher(goal) {
+	const normalized = goal.normalize("NFKC").toLowerCase().split(/\s+(?:(?:and|then)\s+)+(?:check|verify|confirm|make sure)\b|[,，;；]\s*(?:然后)?(?:确认|检查|验证|看看)/u, 1)[0];
+	const terms = new Set((normalized.match(nonHanWords) ?? []).map(stem).filter((word) => !filler.has(word)));
+	const numbers = new Set(normalized.match(/\p{Nd}+/gu) ?? []);
+	const numberedGroups = new Set(Array.from(normalized.matchAll(/([a-z]+)[ -]+\d+/g), (match) => stem(match[1])));
+	const quoted = Array.from(normalized.matchAll(/"([^"]+)"|“([^”]+)”|「([^」]+)」|『([^』]+)』|(?:^|[\s:(])'([^']+)'/gu), (match) => ({
+		text: (match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]).trim(),
+		leaf: /(?:\b(?:labelled|labeled|named|called|click|press|tap|select|choose)(?: the)?|点击|选择|名为|标为)\s*$/u.test(normalized.slice(0, match.index))
+	}));
+	const named = quoted.length ? void 0 : /\b(?:labelled|labeled|named|called)\s+(.+?)(?=\s+(?:for|in|on|under|within)\b|[.?!;]|$)/u.exec(normalized)?.[1];
+	const imperative = /^(?:please\s+)?(?:click|tap|choose|select|press)\s+(?:the\s+)?(.+?)(?=\s+(?:for|under|within|in|to)\b|[.?!;]|$)/u.exec(normalized)?.[1];
+	const required = !quoted.length && !named && imperative ? (imperative.match(nonHanWords) ?? []).map(stem).filter((term) => !filler.has(term)) : [];
+	const denied = /\b(?:never|do not|don['’]t|must not)\s+(?:click|press|tap|select|choose)\b|(?:不要|禁止|勿)(?:点击|点|选择|按)/u.test(normalized);
+	const requestedEffects = effects.filter((effect) => effect.test(normalized));
+	const otherEffects = effects.filter((effect) => !effect.test(normalized));
+	const predicate = /\b(?:which|what)\s+(?:control|button|link|option)\s+(?:can\s+(?!i\b))?([a-z]+)\b/u.exec(normalized)?.[1];
+	const actionWord = predicate && !/^(?:lets?|allows?|is|are|can|do|does|should|would|will|belongs?|in|on|for|of|to)$/u.test(predicate) ? stem(predicate) : void 0;
+	function evidence(text, leaf) {
+		let score = 0;
+		for (const token of text.match(words) ?? []) if (han.test(token)) for (let i = 1; i < token.length; i++) {
+			const pair = token.slice(i - 1, i + 1);
+			if (!commonHan.has(pair) && normalized.includes(pair)) score += 2;
+		}
+		else {
+			const word = stem(token);
+			if (terms.has(word) && !/^\p{Nd}+$/u.test(word) && !(leaf && numberedGroups.has(word))) score += 3;
+		}
+		return score;
+	}
+	const score = (label, group) => {
+		if (denied) return 0;
+		const name = label.normalize("NFKC").toLowerCase().replace(/^[\w-]+(?::\s*|\s+)/u, "").replace(/^"|"$/gu, "");
+		const context = group.normalize("NFKC").toLowerCase();
+		if (quoted.some((term) => name !== term.text && (term.leaf || !context.includes("\"" + term.text + "\"")))) return 0;
+		if (named && name !== named) return 0;
+		if (requestedEffects.some((effect) => !effect.test(name))) return 0;
+		if (otherEffects.some((effect) => effect.test(name))) return 0;
+		if (actionWord && !(name.match(nonHanWords) ?? []).some((term) => stem(term) === actionWord)) return 0;
+		if (required.length) {
+			const inControl = ((name + " " + context).match(nonHanWords) ?? []).map(stem);
+			if (!required.every((term) => inControl.includes(term))) return 0;
+		}
+		if (numbers.size) {
+			const visible = (name + " " + group).normalize("NFKC").match(/\p{Nd}+/gu) ?? [];
+			for (const number of numbers) if (!visible.includes(number)) return 0;
+		}
+		const leaf = evidence(name, true);
+		return leaf ? leaf + evidence(group.toLowerCase(), false) : 0;
+	};
+	return Object.assign(score, { requiredNumber: numbers.values().next().value });
+}
+//#endregion
+//#region src/ningbaiuse-flat-rows.ts
+/** Skip a flat browser row only when its raw text cannot possibly satisfy the actual matcher. */
+function skipUnmatchedFlatRows(text, query, requiredNumber) {
+	const literal = requiredNumber ?? /[0-9]+/.exec(query)?.[0] ?? /\p{Script=Han}+/u.exec(query)?.[0];
+	if (!literal || requiredNumber && text.normalize("NFKC") !== text) return;
+	const flatControl = /\[\d+\] (?:button|link|checkbox|textbox|combobox|option|input|select|textarea|radio): /y;
+	let next = text.indexOf(literal);
+	return (start, stop) => {
+		if (next !== -1 && next < start) next = text.indexOf(literal, start);
+		if (next !== -1 && next < stop) return false;
+		flatControl.lastIndex = start;
+		return flatControl.test(text);
+	};
+}
+/** Detach a retained row or locator from its potentially much larger native snapshot. */
+function detachObservationText(value) {
+	return Buffer.from(value, "utf16le").toString("utf16le");
+}
 const nativeRef = /^(?:\[\d+\]\s|uid=[\w.-]+\s)|\[ref=[\w.-]+\]/;
 const landmark = /^(?:(?:uid=[\w.-]+|\[\d+\])\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i;
 const metadata = /^(?:URL:|Title:|- Page (?:URL|Title):|uid=[\w.-]+ RootWebArea\b|window_id=|snapshot_id=|\(.*truncated\))/;
@@ -1700,6 +1810,12 @@ function visibleText(row, format) {
 		}
 	}
 }
+function reference(row, format) {
+	if (format === "playwright") return playwrightId(row);
+	if (format === "devtools") return /^uid=([\w.-]+)\s/u.exec(row)?.[1];
+	return /^\[(\d+)\]\s/u.exec(row)?.[1];
+}
+const actionable = /^(?:button|pushbutton|splitbutton|hyperlink|link|input|edit|textbox|searchbox|combobox|checkbox|radio(?:button)?|option|listitem|tab(?:item)?|menuitem(?:checkbox|radio)?|slider|switch|spinbutton|treeitem|cell|select|textarea|a)(?:\b|:)/iu;
 function termMatcher(term) {
 	const startsWithNumber = /^\p{Nd}/u.test(term);
 	const endsWithNumber = /\p{Nd}$/u.test(term);
@@ -1728,11 +1844,11 @@ function rowMatcher(query, format) {
 	};
 }
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
-function projectObservation(text, options = {}) {
+function projectObservation(text, options = {}, selection, goal) {
 	const query = options.query?.trim().toLowerCase() ?? "";
 	const offset = Math.max(0, Math.trunc(options.offset ?? 0));
 	const limit = Math.max(1, Math.min(40, Math.trunc(options.limit ?? 12)));
-	if (!query && !offset && options.limit === void 0 && text.length <= 1200 || safetyNotice.test(text)) return text;
+	if (!goal && !query && !offset && options.limit === void 0 && text.length <= 1200 || safetyNotice.test(text)) return text;
 	const prefix = text.slice(0, 2048);
 	const builtin = /^URL: /m.test(prefix);
 	const desktop = /^window_id=\S+ pid=\S+ elements=\d+/m.test(prefix);
@@ -1741,6 +1857,10 @@ function projectObservation(text, options = {}) {
 	if (!(builtin || desktop || devtools || playwright)) return text;
 	const format = builtin ? "browser" : desktop ? "windows" : devtools ? "devtools" : "playwright";
 	const matchRow = query ? rowMatcher(query, format) : void 0;
+	const score = goal ? intentMatcher(goal) : void 0;
+	const skipFlat = builtin ? skipUnmatchedFlatRows(text, score ? "" : query, score?.requiredNumber) : void 0;
+	const refs = [], selectors = [];
+	let best = 0, tied = false, bestRow = "", bestGroup = "";
 	const header = [];
 	const body = [];
 	const pageChars = 16384;
@@ -1756,6 +1876,12 @@ function projectObservation(text, options = {}) {
 		const end = text.indexOf("\n", start);
 		const stop = end < 0 ? text.length : end;
 		if (stop - start > 8192) return text;
+		if (skipFlat && !parents.length && skipFlat(start, stop)) {
+			candidates++;
+			seenRefs = true;
+			start = end < 0 ? text.length : end + 1;
+			continue;
+		}
 		const source = text.slice(start, stop).trimEnd();
 		start = end < 0 ? text.length : end + 1;
 		const line = source.trimStart();
@@ -1774,7 +1900,22 @@ function projectObservation(text, options = {}) {
 		const ref = format === "playwright" ? !!playwrightId(key) : nativeRef.test(row);
 		if (ref) seenRefs = true;
 		const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row);
-		if (ref || query && (readable || playwright && line.startsWith("- ") && !row.startsWith("/"))) {
+		if (score && ref) {
+			const label = visibleText(key, format);
+			const weight = actionable.test(label) ? score(label, parents.at(-1)?.searchable ?? "") : 0;
+			if (weight > best) {
+				best = weight;
+				tied = false;
+				bestRow = row;
+				bestGroup = parents.at(-1)?.text ?? "";
+				refs.length = 0;
+				selectors.length = 0;
+				const id = reference(key, format);
+				if (id !== void 0) refs.push(id);
+				const selector = format === "browser" && browserSuffix.exec(row)?.[1];
+				if (selector) selectors.push(selector);
+			} else if (weight && weight === best) tied = true;
+		} else if (!score && (ref || query && (readable || playwright && line.startsWith("- ") && !row.startsWith("/")))) {
 			candidates++;
 			if (!matchRow || matchRow(key, parents.at(-1)?.searchable ?? "")) {
 				if (!full && matches >= offset && shown < limit) {
@@ -1788,6 +1929,12 @@ function projectObservation(text, options = {}) {
 						if (group) body.push(group);
 						previousGroup = context;
 						body.push(row);
+						if (selection && ref) {
+							const id = reference(key, format);
+							if (id !== void 0) refs.push(id);
+							const selector = format === "browser" && browserSuffix.exec(row)?.[1];
+							if (selector) selectors.push(selector);
+						}
 						used += cost;
 						shown++;
 					}
@@ -1796,7 +1943,7 @@ function projectObservation(text, options = {}) {
 			}
 		}
 		if (landmark.test(key) && parents.length < 12) {
-			const searchable = matchRow ? (parents.at(-1)?.searchable ?? "") + " " + visibleText(key, format).toLowerCase() : "";
+			const searchable = matchRow || score ? (parents.at(-1)?.searchable ?? "") + " " + visibleText(key, format).toLowerCase() : "";
 			parents.push({
 				indent,
 				text: row,
@@ -1804,7 +1951,34 @@ function projectObservation(text, options = {}) {
 			});
 		}
 	}
-	if (!seenRefs) return text;
+	if (!seenRefs && !(score && /\(no (?:interactive elements|accessible interactive nodes)\)|^window_id=\S+ pid=\S+ elements=0\b/m.test(text))) return text;
+	if (score) {
+		if (!best || tied || !refs.length) {
+			selection?.({
+				state: tied ? "ambiguous" : "none",
+				refs: [],
+				selectors: []
+			});
+			return tied ? "STOP: ambiguous controls. Ask for the group or a more specific label." : "No matching control. Stop. available_refs=[]";
+		}
+		selection?.({
+			state: "ready",
+			refs,
+			selectors
+		});
+		const identity = desktop ? header.filter((line) => /^(window_id|snapshot_id)=/.test(line)) : [];
+		const focused = !identity.length && !bestGroup ? detachObservationText(bestRow) : [
+			...identity,
+			...bestGroup ? [bestGroup] : [],
+			bestRow
+		].join("\n");
+		return focused.length <= text.length ? focused : text;
+	}
+	if (selection) selection({
+		state: refs.length ? "ready" : "none",
+		refs,
+		selectors
+	});
 	const next = offset + shown;
 	const status = `ningbaiuse: ${shown}/${matches} matching rows${next < matches ? `; next offset=${next}` : ""}`;
 	if (!matches && query) body.push("No matching target. Try a shorter visible label or refresh the observation.");
@@ -1816,18 +1990,143 @@ function projectObservation(text, options = {}) {
 	return !offset && shown === candidates && view.length >= text.length ? text : view;
 }
 //#endregion
+//#region src/ningbaiuse-targets.ts
+const families = [
+	["mcp__playwright-mcp__", "browser"],
+	["mcp__chrome-devtools-mcp__", "browser"],
+	["dsh_browser_", "browser"],
+	["cua_driver_native__", "computer"],
+	["mcp__cua-driver-mcp__", "computer"],
+	["mcp__windows__", "computer"]
+];
+const mutation = /^(?:browser_)?(?:click|double_click|right_click|hover|type|drag|fill(?:_form)?|select(?:_option)?|check|clear|set_value)$/i;
+const navigates = /^(?:browser_)?(?:navigate(?:_back)?|open|back|forward|refresh|switch_tab|close_tab|tabs|select_page|new_page|close_page|navigate_page|switch_window|focus_window|launch_app)$/i;
+const stale = "Target expired. Read the native snapshot again before acting.";
+const outside = "Target was not shown for this task. Read the native snapshot or refine the search.";
+const none = "No confirmed target. Stop and refine the search before acting.";
+function record$1(value) {
+	return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+/** Scoped, one-action authority. Retain only the displayed native locators, never page contents. */
+function targetEvidence() {
+	const scopes = /* @__PURE__ */ new WeakMap();
+	const epochs = /* @__PURE__ */ new WeakMap();
+	function revoke(session) {
+		if (epochs.has(session)) epochs.set(session, Symbol());
+	}
+	function start(exec, focused) {
+		const family = families.find(([prefix]) => exec.name.startsWith(prefix));
+		if (!exec.agent || !family) return;
+		const previous = scopes.get(exec.agent);
+		if (!focused && !previous?.[family[1]]?.restricted) return;
+		const cursors = previous ?? {};
+		const session = exec.agent.session;
+		const epoch = session ? epochs.get(session) ?? Symbol() : void 0;
+		if (session && epoch) epochs.set(session, epoch);
+		cursors[family[1]] = {
+			token: exec.token,
+			epoch,
+			restricted: focused || !!cursors[family[1]]?.restricted
+		};
+		scopes.set(exec.agent, cursors);
+	}
+	function finish(exec, view, nativeText) {
+		const family = families.find(([prefix]) => exec.name.startsWith(prefix));
+		if (!exec.agent || !family) return;
+		const cursor = scopes.get(exec.agent)?.[family[1]];
+		if (cursor?.token !== exec.token || cursor.epoch !== epochs.get(exec.agent.session)) return;
+		if (!view) {
+			cursor.restricted = false;
+			return;
+		}
+		const window = nativeText && /^window_id=(\d+) pid=(\d+) elements=\d+\r?\nsnapshot_id=(s[\da-f]{8})\b/m.exec(nativeText);
+		cursor.restricted = true;
+		cursor.focus = {
+			state: view.state,
+			refs: view.refs.map(detachObservationText),
+			selectors: view.selectors.map(detachObservationText),
+			provider: family[0],
+			expires: Date.now() + 3e5,
+			window: window ? window.slice(1) : void 0,
+			page: record$1(exec.arguments).pageId
+		};
+	}
+	function check(exec, dispatch = false) {
+		const family = families.find(([prefix]) => exec.name.startsWith(prefix));
+		if (!family || !exec.agent) return;
+		const cursor = scopes.get(exec.agent)?.[family[1]];
+		if (!cursor?.restricted) return;
+		const method = exec.name.slice(family[0].length);
+		if (navigates.test(method)) {
+			if (dispatch) cursor.focus = void 0;
+			return;
+		}
+		if (!mutation.test(method)) return;
+		if (cursor.epoch !== epochs.get(exec.agent.session)) return stale;
+		const focus = cursor.focus;
+		if (!focus || Date.now() >= focus.expires) return stale;
+		if (focus.state !== "ready") return none;
+		if (focus.provider !== family[0]) return outside;
+		const args = record$1(exec.arguments);
+		if (args.pageId !== focus.page) return outside;
+		if (family[1] === "computer") {
+			if (!focus.window || String(args.window_id) !== focus.window[0] || String(args.pid) !== focus.window[1] || args.snapshot_id !== focus.window[2] || !Number.isSafeInteger(args.element_index) || !focus.refs.includes(String(args.element_index)) || args.element_token !== void 0 || args.x !== void 0 || args.y !== void 0) return outside;
+		} else if (family[0] === "dsh_browser_") {
+			const locator = record$1(args.target);
+			if ((locator.by ?? "css") !== "css" || typeof locator.value !== "string" || !focus.selectors.includes(locator.value) || locator.index !== void 0 && locator.index !== 0 || args.x !== void 0 || args.y !== void 0) return outside;
+		} else {
+			const ids = [
+				"target",
+				"ref",
+				"uid",
+				"from_uid",
+				"to_uid",
+				"startTarget",
+				"endTarget",
+				"startRef",
+				"endRef"
+			].filter((key) => args[key] !== void 0).map((key) => args[key]);
+			if (Array.isArray(args.fields)) for (const field of args.fields) {
+				const item = record$1(field);
+				ids.push(item.target ?? item.ref ?? item.uid);
+			}
+			if (ids.length === 0 || ids.some((id) => typeof id !== "string" || !focus.refs.includes(id))) return outside;
+		}
+		if (dispatch) {
+			cursor.focus = void 0;
+			cursor.lastAction = exec.token;
+		}
+	}
+	function consumed(exec) {
+		const cursors = exec.agent && scopes.get(exec.agent);
+		return cursors?.browser?.lastAction === exec.token || cursors?.computer?.lastAction === exec.token;
+	}
+	return {
+		start,
+		finish,
+		check,
+		consumed,
+		revoke
+	};
+}
+//#endregion
 //#region src/ningbaiuse-window.ts
 function record(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-/** CUA indexes are local to one window snapshot. Copy only its verified public identifier to the native text. */
-function addWindowSnapshotId(text, value) {
+/** CUA indexes are local to one window snapshot. Validate the native text and its independently typed identity. */
+function verifiedWindowText(text, value) {
 	const header = /^window_id=([1-9]\d{0,15}) pid=([1-9]\d{0,9}) elements=\d{1,8}(\r?\n|$)/u.exec(text);
-	if (!header || /(?:^snapshot_id=|\nwindow_id=)/mu.test(text) || !record(value) || !record(value.structuredContent)) return text;
-	if (Array.isArray(value.content) && value.content.some((block) => !record(block) || block.type !== "text")) return text;
+	if (!header || /\nwindow_id=/u.test(text) || !record(value) || !record(value.structuredContent)) return;
+	if (Array.isArray(value.content) && value.content.some((block) => !record(block) || block.type !== "text")) return;
 	const { window_id, pid, snapshot_id } = value.structuredContent;
-	if (!Number.isSafeInteger(window_id) || !Number.isSafeInteger(pid) || String(window_id) !== header[1] || String(pid) !== header[2] || typeof snapshot_id !== "string" || !/^s[0-9a-f]{8}$/u.test(snapshot_id) || snapshot_id.length !== 9) return text;
+	if (!Number.isSafeInteger(window_id) || !Number.isSafeInteger(pid) || String(window_id) !== header[1] || String(pid) !== header[2] || typeof snapshot_id !== "string" || !/^s[0-9a-f]{8}$/u.test(snapshot_id) || snapshot_id.length !== 9) return;
 	const newline = header[3] || "\n";
+	const existing = text.indexOf("\nsnapshot_id=");
+	if (existing >= 0) {
+		const next = header[0].length, expected = "snapshot_id=" + snapshot_id;
+		return existing === next - 1 && (text.slice(next) === expected || text.startsWith(expected + newline, next)) && text.indexOf("\nsnapshot_id=", next) < 0 ? text : void 0;
+	}
 	const endOfHeader = header[0].length - header[3].length;
 	return text.slice(0, endOfHeader) + newline + "snapshot_id=" + snapshot_id + text.slice(endOfHeader);
 }
@@ -1852,6 +2151,12 @@ const snapshots = {
 };
 const allSnapshots = /* @__PURE__ */ new Set([...snapshots.browser, ...snapshots.computer]);
 const lifetimeMs = 5 * 6e4;
+function nativeRequest(message) {
+	const blocks = message.content;
+	if (message.source.kind !== "user" || blocks.length !== 1 || blocks[0]?.type !== "text") return;
+	const goal = blocks[0].text.trim();
+	return goal && !/ningbaiuse|手动(?:搜索|查找|筛选)|manual (?:search|filter)/i.test(goal) ? goal : void 0;
+}
 function suggestedArgs(tool, options) {
 	const properties = tool.parameters.properties;
 	const result = {};
@@ -1872,6 +2177,39 @@ function nativeCallHint(tool, options) {
 /** Prepare one rendering of a native observation. Permission, capture and actions stay with its owning tool. */
 function installNingbaiuse(ctx) {
 	const requests = /* @__PURE__ */ new WeakMap();
+	const goals = /* @__PURE__ */ new WeakMap();
+	const automaticOnly = /* @__PURE__ */ new WeakSet();
+	const reading = /* @__PURE__ */ new WeakMap();
+	const targets = targetEvidence();
+	ctx.on("agent/inbox/claimed", ({ agent, message }) => {
+		if (message.source.kind !== "user") return;
+		if (nativeRequest(message)) automaticOnly.add(agent.session);
+		else automaticOnly.delete(agent.session);
+	});
+	ctx.on("session/event", (session, event) => {
+		if (event.type === "turn/start" || event.type === "turn/end") {
+			goals.delete(session);
+			automaticOnly.delete(session);
+			targets.revoke(session);
+		}
+		if (event.type !== "user/message" || event.data.source.kind !== "user") return;
+		goals.delete(session);
+		automaticOnly.delete(session);
+		targets.revoke(session);
+		const goal = nativeRequest(event.data);
+		if (goal) {
+			automaticOnly.add(session);
+			if (isTargetRequest(goal)) goals.set(session, detachObservationText(goal));
+		}
+	});
+	ctx.tools.guard((exec) => targets.check(exec));
+	ctx.on("tools/pre-execute", async (exec, next) => {
+		const reason = targets.check(exec);
+		return reason ? {
+			kind: "deny",
+			reason
+		} : next();
+	}, { prepend: true });
 	ctx.tools.register(defineTool({
 		name: "ningbaiuse",
 		description: "Filter a large browser or desktop snapshot, then call the named native tool. For small pages use the native snapshot directly. For CUA use get_window_state with query and include_screenshot=false directly. Refresh after actions or window changes and use the new refs.",
@@ -1931,12 +2269,32 @@ function installNingbaiuse(ctx) {
 			const other = alternatives.length ? " Other available observations: " + alternatives.map((candidate) => candidate.name).join(", ") + "." : "";
 			return nativeCallHint(selected, options) + other;
 		}
-	}), { when: ({ agent, signal }) => !signal.aborted && ctx.tools.definitions(agent).some((def) => allSnapshots.has(def.name.toLowerCase())) });
+	}), { when: ({ agent, signal }) => !signal.aborted && !automaticOnly.has(agent.session) && ctx.tools.definitions(agent).some((def) => allSnapshots.has(def.name.toLowerCase())) });
 	ctx.on("tools/execute", async (exec, next) => {
 		const agent = exec.agent;
 		const request = agent && requests.get(agent);
 		if (agent && request && request.name === exec.name && request.token === void 0) if (request.expires <= Date.now() || exec.signal.aborted) requests.delete(agent);
 		else request.token = exec.token;
+		if (allSnapshots.has(exec.name.toLowerCase())) {
+			const goal = agent && goals.get(agent.session);
+			const prepared = request?.token === exec.token;
+			if (goal && agent && !prepared) reading.set(agent, {
+				goal,
+				token: exec.token
+			});
+			targets.start(exec, !!goal || !!(prepared && request.options.query));
+		} else {
+			const reason = targets.check(exec, true);
+			if (reason) return {
+				isError: true,
+				content: [{
+					type: "text",
+					text: reason
+				}],
+				error: { message: reason }
+			};
+			if (agent && agent.session && targets.consumed(exec)) goals.delete(agent.session);
+		}
 		return next();
 	});
 	ctx.on("tools/post-execute", async (exec, result, next) => {
@@ -1947,12 +2305,26 @@ function installNingbaiuse(ctx) {
 		const prepared = request?.name === exec.name && request.token === exec.token;
 		if (prepared) requests.delete(agent);
 		const options = prepared && request.expires > Date.now() ? request.options : void 0;
+		const automatic = reading.get(agent);
+		const goal = automatic?.token === exec.token && goals.get(agent.session) === automatic.goal ? automatic.goal : void 0;
+		if (automatic?.token === exec.token) reading.delete(agent);
 		const windowState = exec.name === "cua_driver_native__get_window_state" || exec.name === "mcp__cua-driver-mcp__get_window_state";
-		if (!windowState && !options || exec.signal.aborted || result.isError || decision.kind !== "accept" || decision.content !== void 0 || decision.value !== void 0 || !result.content.every((block) => block.type === "text")) return decision;
+		if (exec.signal.aborted || result.isError || decision.kind !== "accept" || decision.content !== void 0 || decision.value !== void 0 || !result.content.every((block) => block.type === "text")) return decision;
+		if (!options && !goal && allSnapshots.has(exec.name.toLowerCase()) && result.content.some((block) => block.text.length > 1200)) automaticOnly.delete(agent.session);
+		if (!options && !goal && !windowState) {
+			if (allSnapshots.has(exec.name.toLowerCase())) targets.finish(exec);
+			return decision;
+		}
 		let changed = false;
+		let selection, source;
 		const content = result.content.map((block) => {
-			const native = windowState ? addWindowSnapshotId(block.text, result.value) : block.text;
-			const text = options ? projectObservation(native, options) : native;
+			const native = windowState ? verifiedWindowText(block.text, result.value) : block.text;
+			if (native === void 0) return block;
+			const capture = result.content.length === 1 && (goal || options?.query) ? (view) => {
+				selection = view;
+				source = native;
+			} : void 0;
+			const text = options || goal ? projectObservation(native, options, capture, goal) : native;
 			if (text === block.text) return block;
 			changed = true;
 			return {
@@ -1960,6 +2332,14 @@ function installNingbaiuse(ctx) {
 				text
 			};
 		});
+		if (allSnapshots.has(exec.name.toLowerCase())) {
+			if (goal && selection?.state !== "ready") automaticOnly.delete(agent.session);
+			targets.finish(exec, selection ?? (goal || options?.query ? {
+				state: "none",
+				refs: [],
+				selectors: []
+			} : void 0), source);
+		}
 		return changed ? {
 			...decision,
 			content
@@ -1969,6 +2349,10 @@ function installNingbaiuse(ctx) {
 		const agent = exec.agent;
 		const request = agent && requests.get(agent);
 		if (agent && request?.name === exec.name && (request.token === exec.token || !request.token && result.isError)) requests.delete(agent);
+		if (agent && result.isError && allSnapshots.has(exec.name.toLowerCase())) {
+			targets.start(exec, false);
+			if (agent.session) automaticOnly.delete(agent.session);
+		}
 	});
 }
 //#endregion

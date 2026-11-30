@@ -1,3 +1,6 @@
+import { intentMatcher } from './ningbaiuse-intent.ts'
+import { skipUnmatchedFlatRows } from './ningbaiuse-flat-rows.ts'
+
 /** A view of an already rendered, authorized native observation. References belong to the driver. */
 export interface ObservationOptions {
   query?: string
@@ -5,6 +8,16 @@ export interface ObservationOptions {
   limit?: number
 }
 export const MAX_OBSERVATION_ROWS = 40
+
+/** Detach a retained row or locator from its potentially much larger native snapshot. */
+export function detachObservationText(value: string): string {
+  return Buffer.from(value, 'utf16le').toString('utf16le')
+}
+export interface TargetView {
+  state: 'ready' | 'none' | 'ambiguous'
+  refs: string[]
+  selectors: string[]
+}
 
 const nativeRef = /^(?:\[\d+\]\s|uid=[\w.-]+\s)|\[ref=[\w.-]+\]/
 const landmark = /^(?:(?:uid=[\w.-]+|\[\d+\])\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i
@@ -47,6 +60,13 @@ function visibleText(row: string, format: Format): string {
   }
 }
 
+function reference(row: string, format: Format): string | undefined {
+  if (format === 'playwright') return playwrightId(row)
+  if (format === 'devtools') return /^uid=([\w.-]+)\s/u.exec(row)?.[1]
+  return /^\[(\d+)\]\s/u.exec(row)?.[1]
+}
+const actionable = /^(?:button|pushbutton|splitbutton|hyperlink|link|input|edit|textbox|searchbox|combobox|checkbox|radio(?:button)?|option|listitem|tab(?:item)?|menuitem(?:checkbox|radio)?|slider|switch|spinbutton|treeitem|cell|select|textarea|a)(?:\b|:)/iu
+
 function termMatcher(term: string): (text: string) => boolean {
   const startsWithNumber = /^\p{Nd}/u.test(term)
   const endsWithNumber = /\p{Nd}$/u.test(term)
@@ -83,11 +103,12 @@ function rowMatcher(query: string, format: Format): (row: string, group: string)
 }
 
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
-export function projectObservation(text: string, options: ObservationOptions = {}): string {
+export function projectObservation(text: string, options: ObservationOptions = {},
+  selection?: (view: TargetView) => void, goal?: string): string {
   const query = options.query?.trim().toLowerCase() ?? ''
   const offset = Math.max(0, Math.trunc(options.offset ?? 0))
   const limit = Math.max(1, Math.min(MAX_OBSERVATION_ROWS, Math.trunc(options.limit ?? 12)))
-  if ((!query && !offset && options.limit === undefined && text.length <= 1200) || safetyNotice.test(text)) return text
+  if ((!goal && !query && !offset && options.limit === undefined && text.length <= 1200) || safetyNotice.test(text)) return text
 
   const prefix = text.slice(0, 2048)
   const builtin = /^URL: /m.test(prefix)
@@ -98,6 +119,10 @@ export function projectObservation(text: string, options: ObservationOptions = {
 
   const format = builtin ? 'browser' : desktop ? 'windows' : devtools ? 'devtools' : 'playwright'
   const matchRow = query ? rowMatcher(query, format) : undefined
+  const score = goal ? intentMatcher(goal) : undefined
+  const skipFlat = builtin ? skipUnmatchedFlatRows(text, score ? '' : query, score?.requiredNumber) : undefined
+  const refs: string[] = [], selectors: string[] = []
+  let best = 0, tied = false, bestRow = '', bestGroup = ''
   const header: string[] = []
   const body: string[] = []
   const pageChars = 16_384
@@ -115,6 +140,12 @@ export function projectObservation(text: string, options: ObservationOptions = {
     const end = text.indexOf('\n', start)
     const stop = end < 0 ? text.length : end
     if (stop - start > 8192) return text // An opaque payload or very long value cannot safely be split into targets.
+    if (skipFlat && !parents.length && skipFlat(start, stop)) {
+      candidates++
+      seenRefs = true
+      start = end < 0 ? text.length : end + 1
+      continue
+    }
     const source = text.slice(start, stop).trimEnd()
     start = end < 0 ? text.length : end + 1
     const line = source.trimStart()
@@ -134,7 +165,22 @@ export function projectObservation(text: string, options: ObservationOptions = {
     if (ref) seenRefs = true
     // Native UIA also reports visible text (for example a confirmation) without an action index.
     const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row)
-    if (ref || (query && (readable || (playwright && line.startsWith('- ') && !row.startsWith('/'))))) {
+    if (score && ref) {
+      const label = visibleText(key, format)
+      const weight = actionable.test(label) ? score(label, parents.at(-1)?.searchable ?? '') : 0
+      if (weight > best) {
+        best = weight
+        tied = false
+        bestRow = row
+        bestGroup = parents.at(-1)?.text ?? ''
+        refs.length = 0
+        selectors.length = 0
+        const id = reference(key, format)
+        if (id !== undefined) refs.push(id)
+        const selector = format === 'browser' && browserSuffix.exec(row)?.[1]
+        if (selector) selectors.push(selector)
+      } else if (weight && weight === best) tied = true
+    } else if (!score && (ref || (query && (readable || (playwright && line.startsWith('- ') && !row.startsWith('/')))))) {
       candidates++
       if (!matchRow || matchRow(key, parents.at(-1)?.searchable ?? '')) {
         if (!full && matches >= offset && shown < limit) {
@@ -148,6 +194,12 @@ export function projectObservation(text: string, options: ObservationOptions = {
             if (group) body.push(group)
             previousGroup = context
             body.push(row)
+            if (selection && ref) {
+              const id = reference(key, format)
+              if (id !== undefined) refs.push(id)
+              const selector = format === 'browser' && browserSuffix.exec(row)?.[1]
+              if (selector) selectors.push(selector)
+            }
             used += cost
             shown++
           }
@@ -156,11 +208,25 @@ export function projectObservation(text: string, options: ObservationOptions = {
       }
     }
     if (landmark.test(key) && parents.length < 12) {
-      const searchable = matchRow ? (parents.at(-1)?.searchable ?? '') + ' ' + visibleText(key, format).toLowerCase() : ''
+      const searchable = matchRow || score ? (parents.at(-1)?.searchable ?? '') + ' ' + visibleText(key, format).toLowerCase() : ''
       parents.push({ indent, text: row, searchable })
     }
   }
-  if (!seenRefs) return text
+  if (!seenRefs && !(score && /\(no (?:interactive elements|accessible interactive nodes)\)|^window_id=\S+ pid=\S+ elements=0\b/m.test(text))) return text
+  if (score) {
+    if (!best || tied || !refs.length) {
+      selection?.({ state: tied ? 'ambiguous' : 'none', refs: [], selectors: [] })
+      return tied ? 'STOP: ambiguous controls. Ask for the group or a more specific label.' : 'No matching control. Stop. available_refs=[]'
+    }
+    selection?.({ state: 'ready', refs, selectors })
+    // Windows actions require the published snapshot identity. Keep it alongside the native row.
+    const identity = desktop ? header.filter(line => /^(window_id|snapshot_id)=/.test(line)) : []
+    // A join of just one substring returns the same sliced string in V8.
+    const focused = !identity.length && !bestGroup ? detachObservationText(bestRow)
+      : [...identity, ...(bestGroup ? [bestGroup] : []), bestRow].join('\n')
+    return focused.length <= text.length ? focused : text
+  }
+  if (selection) selection({ state: refs.length ? 'ready' : 'none', refs, selectors })
   const next = offset + shown
   const status = `ningbaiuse: ${shown}/${matches} matching rows${next < matches ? `; next offset=${next}` : ''}`
   if (!matches && query) body.push('No matching target. Try a shorter visible label or refresh the observation.')

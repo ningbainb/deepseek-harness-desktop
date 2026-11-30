@@ -13,7 +13,7 @@ const snapshot = { window_id: 42, pid: 37, snapshot_id: 's00000001' }
 
 function fixture() {
   const ctx = new Context()
-  const agent = { id: 'agent' }, sibling = { id: 'sibling' }
+  const agent = { id: 'agent', session: {} }, sibling = { id: 'sibling', session: {} }
   const admitted = {}
   const signal = new AbortController().signal
   const defs = [
@@ -22,7 +22,8 @@ function fixture() {
   ]
   const register = vi.fn()
   const definitions = vi.fn((owner, step) => owner === agent && (!step || step === admitted) ? defs : [])
-  Object.assign(ctx, { tools: { register, definitions } })
+  const guard = vi.fn()
+  Object.assign(ctx, { tools: { register, definitions, guard } })
   installNingbaiuse(ctx)
   const [definition, activation] = register.mock.calls[0]!
   const invocation = (name = browser, owner = agent, live = signal) => ({ name, agent: owner, toolSet: admitted, token: Symbol(), signal: live })
@@ -30,8 +31,158 @@ function fixture() {
   const run = (exec: ReturnType<typeof invocation>) => ctx.waterfall(ctx, 'tools/execute', exec as never, async () => ({ content: [text], isError: false }) as never)
   const post = (exec: ReturnType<typeof invocation>, result: unknown = { isError: false, content: [text] }, decision: unknown = accept) =>
     ctx.waterfall(ctx, 'tools/post-execute', exec as never, result as never, async () => decision as never)
-  return { ctx, agent, sibling, invocation, arm, run, post, activation, definition, definitions, signal }
+  const user = (question: string, kind = 'user') => ctx.emit(ctx, 'session/event', agent.session as never, {
+    type: 'user/message', data: { source: { kind }, content: [{ type: 'text', text: question }] },
+  } as never)
+  const action = (name: string, args: unknown) => ({ ...invocation(name), arguments: args })
+  const check = (call: ReturnType<typeof action>) => guard.mock.calls[0]![0](call)
+  return { ctx, agent, sibling, invocation, arm, run, post, activation, definition, definitions, signal, user, action, check }
 }
+
+it('grounds the first native snapshot in the admitted user request and refuses invented or reused targets', async () => {
+  const f = fixture()
+  f.user('Which button renames the Folder 24 workspace?')
+  const fixtureText = '### Snapshot\n- region "Folder 24":\n  - button "Rename" [ref=e7]\n  - button "Duplicate" [ref=e8]\n- region "Folder 240":\n  - button "Rename" [ref=e99]'
+  const read = f.invocation()
+  await f.run(read)
+  const result = await f.post(read, { isError: false, content: [{ type: 'text', text: fixtureText }] })
+  expect(result.content[0].text).toContain('[ref=e7]')
+  expect(result.content[0].text).not.toContain('Duplicate')
+  const click = 'mcp__playwright-mcp__browser_click'
+  expect(f.check(f.action(click, { target: 'e8' }))).toBeTruthy()
+  expect(f.check(f.action('mcp__chrome-devtools-mcp__click', { uid: 'e7' }))).toBeTruthy()
+  const admitted = f.action(click, { target: 'e7' })
+  expect(f.check(admitted)).toBeUndefined()
+  await f.run(admitted)
+  expect(f.check(f.action(click, { target: 'e7' }))).toBeTruthy()
+})
+
+it('stops an absent or ambiguous goal even when the native driver could execute the guessed button', async () => {
+  for (const task of ['Choose the control labeled Disconnect for Folder 12.', 'Click the Rename button']) {
+    const f = fixture()
+    f.user(task)
+    const native = '### Snapshot\n- region "Folder 12":\n  - button "Rename" [ref=e1]\n- region "Folder 34":\n  - button "Rename" [ref=e2]'
+    const read = f.invocation()
+    await f.run(read)
+    const result = await f.post(read, { isError: false, content: [{ type: 'text', text: native }] })
+    expect(result.content[0].text).toMatch(/stop|no target/i)
+    expect(result.content[0].text).not.toMatch(/ref=e/)
+    const guessed = f.action('mcp__playwright-mcp__browser_click', { target: 'e1' })
+    expect(f.check(guessed)).toBeTruthy()
+    expect((await f.run(guessed)).isError).toBe(true)
+  }
+})
+
+it('requires the observed Windows process, window and snapshot for indexed native input', async () => {
+  const f = fixture()
+  f.user('Click the Save button')
+  const read = f.invocation(computer)
+  await f.run(read)
+  await f.post(read, { isError: false, value: { structuredContent: snapshot }, content: [{ type: 'text', text: windowText }] })
+  const args = { pid: 37, window_id: 42, snapshot_id: 's00000001', element_index: 18 }
+  const click = 'cua_driver_native__click'
+  expect(f.check(f.action(click, args))).toBeUndefined()
+  for (const patch of [{ window_id: 9 }, { snapshot_id: 's00000002' }, { pid: 1 }, { element_index: 17 }]) {
+    expect(f.check(f.action(click, { ...args, ...patch }))).toBeTruthy()
+  }
+})
+
+it('skips the manual tool declaration on the direct short-page route, and offers it after a miss or explicit request', async () => {
+  const f = fixture()
+  const available = () => f.activation.when({ agent: f.agent, signal: f.signal })
+  // The SDK resolves the tool catalog between inbox claim and durable user/message admission.
+  f.ctx.emit(f.ctx, 'agent/inbox/claimed', { agent: f.agent,
+    message: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Click the Open button' }] } } as never)
+  expect(available()).toBe(false)
+  const notAdmitted = f.invocation()
+  await f.run(notAdmitted)
+  expect(await f.post(notAdmitted)).toBe(accept)
+  f.user('Click the Open button')
+  expect(available()).toBe(false)
+  const read = f.invocation()
+  await f.run(read)
+  await f.post(read, { isError: false, content: [{ type: 'text', text: '### Snapshot\n- button "Close" [ref=e9]' }] })
+  expect(available()).toBe(true)
+  f.user('Use ningbaiuse to find the Open button')
+  expect(available()).toBe(true)
+})
+
+it('invalidates prior evidence on new human input and keeps unsuccessful observations closed', async () => {
+  const f = fixture()
+  f.user('Click the Save button')
+  const read = f.invocation()
+  await f.run(read)
+  await f.post(read, { isError: false, content: [{ type: 'text', text: '### Snapshot\n- button "Save" [ref=f2e22]' }] })
+  const click = f.action('mcp__playwright-mcp__browser_click', { target: 'f2e22' })
+  expect(f.check(click)).toBeUndefined()
+  f.user('Click the Close button')
+  expect(f.check(click)).toBeTruthy()
+  const unknown = f.invocation()
+  await f.run(unknown)
+  await f.post(unknown, { isError: false, content: [{ type: 'text', text: 'Unrecognized driver output' }] })
+  expect(f.check(click)).toBeTruthy()
+  const other = { ...click, agent: f.sibling }
+  expect(f.check(other)).toBeUndefined()
+})
+
+it('keeps the manual schema out of a general short-page question and exposes paging after a long normal read', async () => {
+  const f = fixture()
+  const available = () => f.activation.when({ agent: f.agent, signal: f.signal })
+  f.user('What does this toolbar offer?')
+  expect(available()).toBe(false)
+  const first = f.invocation()
+  await f.run(first)
+  const result = { isError: false, content: [{ type: 'text', text: '### Snapshot\n- link "Home" [ref=e1]' }] }
+  expect(await f.post(first, result)).toBe(accept)
+  expect(available()).toBe(false)
+  const large = f.invocation()
+  await f.run(large)
+  await f.post(large, { isError: false, content: [{ type: 'text', text: rows.repeat(4) }] })
+  expect(available()).toBe(true)
+})
+
+it('revokes all live Agent handles of the same session and never admits an alternative pointer target', async () => {
+  const f = fixture()
+  f.user('Click Save')
+  const other = { id: 'second handle', session: f.agent.session }
+  for (const owner of [f.agent, other]) {
+    const read = f.invocation(computer, owner)
+    await f.run(read)
+    await f.post(read, { isError: false, value: { structuredContent: snapshot }, content: [{ type: 'text', text: windowText }] })
+  }
+  const args = { pid: 37, window_id: 42, snapshot_id: 's00000001', element_index: 18 }
+  const name = 'cua_driver_native__click'
+  expect(f.check(f.action(name, { ...args, x: 27, y: 38 }))).toBeTruthy()
+  expect(f.check(f.action(name, { ...args, element_token: 'another control' }))).toBeTruthy()
+  f.user('Click Close')
+  for (const owner of [f.agent, other]) expect(f.check({ ...f.action(name, args), agent: owner })).toBeTruthy()
+})
+
+it('retires old focused evidence when an attempted refresh is refused before dispatch', async () => {
+  const f = fixture()
+  await f.arm()
+  const read = f.invocation()
+  await f.run(read)
+  await f.post(read)
+  const click = f.action('mcp__playwright-mcp__browser_click', { target: 'e12' })
+  expect(f.check(click)).toBeUndefined()
+  f.ctx.emit(f.ctx, 'tools/result', f.invocation() as never, { isError: true } as never)
+  expect(f.check(click)).toBeTruthy()
+})
+
+it('never authorizes a Windows target from a mismatched, redacted or image-backed text fallback', async () => {
+  const f = fixture()
+  f.user('Click the Save button')
+  const visible = windowText.replace('elements=1', 'elements=1\r\nsnapshot_id=s00000001')
+  for (const value of [{ structuredContent: { ...snapshot, pid: 9 } },
+    { structuredContent: snapshot, content: [{ type: 'image' }] }, undefined]) {
+    const read = f.invocation(computer)
+    await f.run(read)
+    const result = { isError: false, value, content: [{ type: 'text', text: visible }] }
+    expect(await f.post(read, result)).toBe(accept)
+    expect(f.check(f.action('cua_driver_native__click', { ...snapshot, element_index: 18 }))).toBeTruthy()
+  }
+})
 
 afterEach(() => { vi.useRealTimers() })
 

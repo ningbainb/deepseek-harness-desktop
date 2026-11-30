@@ -1,7 +1,10 @@
 import type { Context } from '@deepseek-ai/cordis'
+import type { UserMessage } from '@deepseek-ai/dsh-llm/types'
 import { defineTool, type ToolDefinition, type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import { MAX_OBSERVATION_ROWS, projectObservation, type ObservationOptions } from './ningbaiuse-observation.ts'
-import { addWindowSnapshotId } from './ningbaiuse-window.ts'
+import { detachObservationText, MAX_OBSERVATION_ROWS, projectObservation, type ObservationOptions, type TargetView } from './ningbaiuse-observation.ts'
+import { isTargetRequest } from './ningbaiuse-intent.ts'
+import { targetEvidence } from './ningbaiuse-targets.ts'
+import { verifiedWindowText } from './ningbaiuse-window.ts'
 
 const snapshots = {
   browser: ['mcp__playwright-mcp__browser_snapshot', 'mcp__chrome-devtools-mcp__take_snapshot',
@@ -14,6 +17,13 @@ const allSnapshots = new Set<string>([...snapshots.browser, ...snapshots.compute
 const lifetimeMs = 5 * 60_000
 
 type Request = { options: ObservationOptions; name: string; expires: number; token?: ToolExecutionToken }
+
+function nativeRequest(message: UserMessage): string | undefined {
+  const blocks = message.content
+  if (message.source.kind !== 'user' || blocks.length !== 1 || blocks[0]?.type !== 'text') return
+  const goal = blocks[0].text.trim()
+  return goal && !/ningbaiuse|手动(?:搜索|查找|筛选)|manual (?:search|filter)/i.test(goal) ? goal : undefined
+}
 
 function suggestedArgs(tool: ToolDefinition, options: ObservationOptions) {
   const properties = tool.parameters.properties
@@ -44,6 +54,38 @@ function nativeCallHint(tool: ToolDefinition, options: ObservationOptions) {
 /** Prepare one rendering of a native observation. Permission, capture and actions stay with its owning tool. */
 export function installNingbaiuse(ctx: Context): void {
   const requests = new WeakMap<NonNullable<ToolExecution['agent']>, Request>()
+  const goals = new WeakMap<object, string>()
+  const automaticOnly = new WeakSet<object>()
+  const reading = new WeakMap<NonNullable<ToolExecution['agent']>, { token: ToolExecutionToken; goal: string }>()
+  const targets = targetEvidence()
+  // The SDK resolves tool schemas after claim, before it commits the eventual admitted user message.
+  // This early signal controls only the optional helper advertisement; matching needs durable admission below.
+  ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    if (message.source.kind !== 'user') return
+    if (nativeRequest(message)) automaticOnly.add(agent.session)
+    else automaticOnly.delete(agent.session)
+  })
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'turn/start' || event.type === 'turn/end') {
+      goals.delete(session)
+      automaticOnly.delete(session)
+      targets.revoke(session)
+    }
+    if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
+    goals.delete(session)
+    automaticOnly.delete(session)
+    targets.revoke(session)
+    const goal = nativeRequest(event.data)
+    if (goal) {
+      automaticOnly.add(session)
+      if (isTargetRequest(goal)) goals.set(session, detachObservationText(goal))
+    }
+  })
+  ctx.tools.guard(exec => targets.check(exec))
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const reason = targets.check(exec)
+    return reason ? { kind: 'deny', reason } : next()
+  }, { prepend: true })
 
   ctx.tools.register(defineTool({
     name: 'ningbaiuse',
@@ -78,7 +120,8 @@ export function installNingbaiuse(ctx: Context): void {
       const other = alternatives.length ? ' Other available observations: ' + alternatives.map(candidate => candidate.name).join(', ') + '.' : ''
       return nativeCallHint(selected, options) + other
     },
-  }), { when: ({ agent, signal }) => !signal.aborted && ctx.tools.definitions(agent).some(def => allSnapshots.has(def.name.toLowerCase())) })
+  }), { when: ({ agent, signal }) => !signal.aborted && !automaticOnly.has(agent.session)
+    && ctx.tools.definitions(agent).some(def => allSnapshots.has(def.name.toLowerCase())) })
 
   // Claim by invocation token at dispatch, after normal approval and guards. Parallel observations cannot share a query.
   ctx.on('tools/execute', async (exec, next) => {
@@ -87,6 +130,16 @@ export function installNingbaiuse(ctx: Context): void {
     if (agent && request && request.name === exec.name && request.token === undefined) {
       if (request.expires <= Date.now() || exec.signal.aborted) requests.delete(agent)
       else request.token = exec.token
+    }
+    if (allSnapshots.has(exec.name.toLowerCase())) {
+      const goal = agent && goals.get(agent.session)
+      const prepared = request?.token === exec.token
+      if (goal && agent && !prepared) reading.set(agent, { goal, token: exec.token })
+      targets.start(exec, !!goal || !!(prepared && request.options.query))
+    } else {
+      const reason = targets.check(exec, true)
+      if (reason) return { isError: true, content: [{ type: 'text', text: reason }], error: { message: reason } }
+      if (agent && agent.session && targets.consumed(exec)) goals.delete(agent.session)
     }
     return next()
   })
@@ -98,17 +151,35 @@ export function installNingbaiuse(ctx: Context): void {
     const prepared = request?.name === exec.name && request.token === exec.token
     if (prepared) requests.delete(agent)
     const options = prepared && request.expires > Date.now() ? request.options : undefined
+    const automatic = reading.get(agent)
+    const goal = automatic?.token === exec.token && goals.get(agent.session) === automatic.goal ? automatic.goal : undefined
+    if (automatic?.token === exec.token) reading.delete(agent)
     const windowState = exec.name === 'cua_driver_native__get_window_state' || exec.name === 'mcp__cua-driver-mcp__get_window_state'
-    if ((!windowState && !options) || exec.signal.aborted || result.isError || decision.kind !== 'accept' || decision.content !== undefined
+    if (exec.signal.aborted || result.isError || decision.kind !== 'accept' || decision.content !== undefined
       || decision.value !== undefined || !result.content.every(block => block.type === 'text')) return decision
+    if (!options && !goal && allSnapshots.has(exec.name.toLowerCase()) && result.content.some(block => block.text.length > 1200)) {
+      automaticOnly.delete(agent.session)
+    }
+    if (!options && !goal && !windowState) {
+      if (allSnapshots.has(exec.name.toLowerCase())) targets.finish(exec)
+      return decision
+    }
     let changed = false
+    let selection: TargetView | undefined, source: string | undefined
     const content = result.content.map(block => {
-      const native = windowState ? addWindowSnapshotId(block.text, result.value) : block.text
-      const text = options ? projectObservation(native, options) : native
+      const native = windowState ? verifiedWindowText(block.text, result.value) : block.text
+      if (native === undefined) return block
+      const capture = result.content.length === 1 && (goal || options?.query)
+        ? (view: TargetView) => { selection = view; source = native } : undefined
+      const text = options || goal ? projectObservation(native, options, capture, goal) : native
       if (text === block.text) return block
       changed = true
       return { ...block, text }
     })
+    if (allSnapshots.has(exec.name.toLowerCase())) {
+      if (goal && selection?.state !== 'ready') automaticOnly.delete(agent.session)
+      targets.finish(exec, selection ?? (goal || options?.query ? { state: 'none', refs: [], selectors: [] } : undefined), source)
+    }
     return changed ? { ...decision, content } : decision
   }, { prepend: true })
   ctx.on('tools/result', (exec, result) => {
@@ -116,5 +187,9 @@ export function installNingbaiuse(ctx: Context): void {
     const request = agent && requests.get(agent)
     // Pre-dispatch refusals and policy short circuits can skip either waterfall above.
     if (agent && request?.name === exec.name && (request.token === exec.token || (!request.token && result.isError))) requests.delete(agent)
+    if (agent && result.isError && allSnapshots.has(exec.name.toLowerCase())) {
+      targets.start(exec, false)
+      if (agent.session) automaticOnly.delete(agent.session)
+    }
   })
 }

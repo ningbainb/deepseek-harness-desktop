@@ -25,7 +25,7 @@ let attempt = 0, port, app, page, failure
 const hits = [], requests = [], serverErrors = []
 const snapshotTool = 'mcp__playwright-mcp__browser_snapshot'
 const clickTool = 'mcp__playwright-mcp__browser_click'
-let confirmed = 0
+let confirmed = 0, previousTarget
 const report = { passed: false, temporary, checks: [], errors: [], fullBodyClearance: [], cleanupPassed: false,
   boundary: 'Native Windows Electron UI, real official Playwright MCP and isolated browser. Synthetic model on loopback; no live provider credential.' }
 function chunk(delta, finishReason = null) {
@@ -39,19 +39,30 @@ function sendTool(res, id, name, args) {
   res.end('data: [DONE]\n\n')
 }
 function sendObservationStep(res, body) {
-  const result = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
-  assert.ok(body.tools.some(tool => tool.function?.name === 'ningbaiuse'), 'active browser provider must expose ningbaiuse')
-  if (!result('prepare-view')) return sendTool(res, 'prepare-view', 'ningbaiuse', { surface: 'browser', query: 'Ningbai target 12' })
-  assert.match(JSON.stringify(result('prepare-view').content), /mcp__playwright-mcp__browser_snapshot/)
-  if (!result('read-view')) return sendTool(res, 'read-view', snapshotTool, {})
+  const result = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === `${attempt}-${id}`)
+  const call = (id, name, args) => sendTool(res, `${attempt}-${id}`, name, args)
+  if (attempt === 3) {
+    assert.ok(body.tools.some(tool => tool.function?.name === 'ningbaiuse'), 'an explicitly requested helper is discoverable')
+    if (!result('prepare-view')) return call('prepare-view', 'ningbaiuse', { surface: 'browser', query: 'Ningbai target 12' })
+    assert.match(JSON.stringify(result('prepare-view').content), /mcp__playwright-mcp__browser_snapshot/)
+  }
+  if (!result('read-view')) return call('read-view', snapshotTool, {})
   const view = JSON.stringify(result('read-view').content)
-  assert.match(view, /ningbaiuse: 1\/1 matching rows/)
+  if (attempt === 5) {
+    assert.match(view, /No matching control/i)
+    assert.ok(previousTarget, 'use a real reference seen in the previous round')
+    if (!result('guessed-click')) return call('guessed-click', clickTool, { target: previousTarget, element: 'Archive project' })
+    assert.match(JSON.stringify(result('guessed-click').content), /No confirmed target|not shown|refine the search/i)
+    return false
+  }
+  if (attempt === 3) assert.match(view, /ningbaiuse: 1\/1 matching rows/)
   assert.doesNotMatch(view, /Unrelated control/)
   assert.doesNotMatch(view, /Ningbai target 120/)
   const ref = view.match(/\[ref=(e\d+)\]/u)?.[1]
   assert.ok(ref, 'the focused view must carry the actual Playwright target')
-  if (!result('activate-target')) return sendTool(res, 'activate-target', clickTool, { target: ref, element: 'Ningbai target 12' })
-  if (!result('verify-view')) return sendTool(res, 'verify-view', snapshotTool, {})
+  previousTarget = ref
+  if (!result('activate-target')) return call('activate-target', clickTool, { target: ref, element: 'Ningbai target 12' })
+  if (!result('verify-view')) return call('verify-view', snapshotTool, {})
   const full = JSON.stringify(result('verify-view').content)
   assert.match(full, /Ningbai saved/)
   assert.match(full, /Unrelated control/, 'an unarmed native snapshot must remain complete')
@@ -80,7 +91,7 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
     if (body.tools?.length) {
       assert.ok(body.tools.some(tool => tool.function?.name === toolName), 'real Browser Use must expose navigation')
-      if (attempt === 3) {
+      if (attempt >= 3) {
         if (sendObservationStep(res, body) !== false) return
       } else if (!body.messages.some(message => message.role === 'tool' && message.tool_call_id === `browser-${attempt}`)) {
         return sendTool(res, `browser-${attempt}`, toolName, { url: `http://127.0.0.1:${port}/browser-target?attempt=${attempt}` })
@@ -91,6 +102,7 @@ const server = createServer(async (req, res) => {
     res.end('data: [DONE]\n\n')
   } catch (error) {
     serverErrors.push(error.message)
+    report.fixtureErrors = [...serverErrors]
     if (!res.headersSent) res.writeHead(500)
     res.end()
   }
@@ -174,7 +186,7 @@ try {
   }
   attempt = 3
   const composer = page.locator('[data-composer-card] textarea:not([disabled]), [data-composer-card] [contenteditable="true"]:not([aria-disabled="true"])').first()
-  await composer.fill('Find Ningbai target 12, click it once, and verify the saved message.')
+  await composer.fill('Use ningbaiuse to find Ningbai target 12, click it once, and verify the saved message.')
   await page.getByRole('button', { name: '发送消息', exact: true }).click()
   const pendingClick = page.locator('[data-approval-key]')
   await pendingClick.waitFor({ state: 'visible', timeout: 60_000 })
@@ -183,16 +195,32 @@ try {
   await page.getByText('Control attempt 3 complete.', { exact: true }).waitFor({ timeout: 60_000 })
   assert.equal(confirmed, 1, 'only the approved click should reach the fixture')
   report.checks.push({ outcome: 'ningbaiuse-focused-snapshot-approved-click-verified', passed: true })
+  attempt = 4
+  await composer.fill('Click the button labeled "Ningbai target 12".')
+  await page.getByRole('button', { name: '发送消息', exact: true }).click()
+  await pendingClick.waitFor({ state: 'visible', timeout: 60_000 })
+  assert.equal(confirmed, 1)
+  await pendingClick.getByRole('button', { name: '允许一次', exact: true }).click()
+  await page.getByText('Control attempt 4 complete.', { exact: true }).waitFor({ timeout: 60_000 })
+  assert.equal(confirmed, 2)
+  report.checks.push({ outcome: 'original-request-native-snapshot-approved-click', passed: true })
+  attempt = 5
+  await composer.fill('Click the button labeled "Archive project".')
+  await page.getByRole('button', { name: '发送消息', exact: true }).click()
+  await page.getByText('Control attempt 5 complete.', { exact: true }).waitFor({ timeout: 60_000 })
+  assert.equal(confirmed, 2, 'a guessed real button after an empty search must have no side effect')
+  assert.equal(await pendingClick.isVisible(), false)
+  report.checks.push({ outcome: 'missing-control-refused-guessed-click', passed: true })
   const log = await waitForSessionLog(join(home, 'sessions'), sessionId)
   let decisions = []
   const deadline = Date.now() + 30_000
   do {
     const events = (await readSessionLogText(log)).trim().split(/\r?\n/).map(line => JSON.parse(line))
     decisions = events.filter(event => event.type === 'approval/decided').map(event => event.data.outcome)
-    if (decisions.length >= 3) break
+    if (decisions.length >= 4) break
     await new Promise(done => setTimeout(done, 100))
   } while (Date.now() < deadline)
-  assert.deepEqual(decisions, ['rejected', 'allowed-once', 'allowed-once'])
+  assert.deepEqual(decisions, ['rejected', 'allowed-once', 'allowed-once', 'allowed-once'])
   assert.deepEqual(serverErrors, [])
   assert.deepEqual(report.errors, [])
   report.passed = true

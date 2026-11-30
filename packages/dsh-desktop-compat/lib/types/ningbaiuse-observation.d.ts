@@ -5,5 +5,12 @@ export interface ObservationOptions {
     limit?: number;
 }
 export declare const MAX_OBSERVATION_ROWS = 40;
+/** Detach a retained row or locator from its potentially much larger native snapshot. */
+export declare function detachObservationText(value: string): string;
+export interface TargetView {
+    state: 'ready' | 'none' | 'ambiguous';
+    refs: string[];
+    selectors: string[];
+}
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
-export declare function projectObservation(text: string, options?: ObservationOptions): string;
+export declare function projectObservation(text: string, options?: ObservationOptions, selection?: (view: TargetView) => void, goal?: string): string;

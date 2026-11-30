@@ -1,6 +1,30 @@
 import { expect, it } from 'vitest'
 import { projectObservation } from '../src/ningbaiuse-observation.ts'
 
+it('requires the complete requested label and a compatible action even when a noun matches', () => {
+  const browser = '### Snapshot\n- button "Save and publish" [ref=e1]\n- button "Open project" [ref=e2]\n- button "打开项目" [ref=e3]'
+  for (const goal of ['Click the button labeled "Save draft"', 'Click "Delete project"', 'Click Delete project',
+    '点击“删除项目”按钮', '点击删除项目按钮', 'Do not click the Open project button']) {
+    let allowed: string[] | undefined
+    const view = projectObservation(browser, {}, selection => { allowed = selection.refs }, goal)
+    expect(allowed, goal).toEqual([])
+    expect(view, goal).not.toMatch(/ref=e/)
+  }
+  const exact = projectObservation(browser, {}, undefined, 'Click the button labeled "Save and publish"')
+  expect(exact).toContain('[ref=e1]')
+  const sameGroupName = '### Snapshot\n- region "Save draft":\n  - button "Save final" [ref=e4]'
+  expect(projectObservation(sameGroupName, {}, undefined, 'Click the button labeled "Save draft"')).not.toContain('ref=e4')
+})
+
+it('abstains on a shared object noun when the requested UI operation is absent', () => {
+  const tree = '### Snapshot\n- button "Open picture" [ref=e1]\n- button "Previous" [ref=e2]'
+  const goal = 'Which control rotates the picture?'
+  expect(projectObservation(tree, {}, undefined, goal)).not.toContain('ref=e')
+  expect(projectObservation(tree + '\n- button "Rotate picture" [ref=e7]', {}, undefined, goal)).toContain('[ref=e7]')
+  const request = 'Click "Open picture" and verify "Changes saved" appears.'
+  expect(projectObservation(tree, {}, undefined, request)).toContain('[ref=e1]')
+})
+
 it('matches a native Windows group and control together and can read status without inventing a target', () => {
   const tree = 'window_id=42 pid=21 elements=3\n- Window "Editor"\n  - Group "Personal"\n    - [0] Button "Save"\n  - Group "Project"\n    - [1] Button "Save"\n  - Text "Changes applied"'
   expect(projectObservation(tree, { query: 'project save' })).toContain('[1] Button "Save"')
