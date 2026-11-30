@@ -24,11 +24,15 @@ The Agent can inspect the native snapshot immediately. For a single text request
 
 For form input, name the field and its value, such as `Type "Ada" into the "Display name" field`. For a dropdown use `Select "Blue" from the "Theme" dropdown`. To check a result, add `then verify "Changes saved" is visible`. The next native read checks that exact visible text. A missing control leaves the page untouched. Windows uses the capabilities reported by the selected control.
 
+In a numbered snapshot, `Row number: -1` means there is no confirmed control to act on. A small browser toolbar can show the confirmed row number below its locator to distinguish it from numbers in the label or CSS selector. A follow-up filter can narrow the current user's target. When several controls match, supply a group or a more specific label.
+
 To search manually, mention `ningbaiuse`. The Agent can call `ningbaiuse({surface:"browser",query:"Save"})`, then the named native snapshot tool. The focused text keeps original target IDs and group labels. `offset` and `limit` page through matches in a fresh observation. The optional search tool is also available after a long general observation or an unsuccessful automatic search. A general short-page read uses the native tool directly.
 
 Use the words shown on screen. For example, `Team 12` finds controls in that group even when an unrelated button has the native reference `[12]`. To look up that exact reference, enter `[12]`. When a search has no target, try a shorter visible name or take a fresh snapshot.
 
 For Windows CUA, call `get_window_state` with the selected window and `include_screenshot:false`. Use its native `query` for a known control label. After acting, read a fresh snapshot to verify the outcome. The Host retains a bounded user request and the displayed locators in memory. [Reproducible measurements](../../scripts/bench-ningbaiuse/README.md)
+
+Ask for a “visual preview” of the current browser viewport or a selected Windows window to receive one image up to 640 pixels on its longest edge and 128 KiB. Image-capable routes can use `ningbaiuse_preview` to find the matching native capture tool. Windows capture requires the PID and HWND of the same window. A successful native capture still goes through the SDK's attachment and policy checks. The SDK owns the original image and any resized attachment. Use a fresh accessibility snapshot to identify controls before clicking.
 
 ## Agent terminal choice
 

@@ -1,6 +1,7 @@
-import type { ToolExecution } from '@deepseek-ai/dsh-tools'
 import { expect, it } from 'vitest'
 import { targetEvidence } from '../src/ningbaiuse-targets.ts'
+
+type ToolExecution = Parameters<ReturnType<typeof targetEvidence>['start']>[0]
 
 function sessionCalls() {
   const agent = { session: {} }

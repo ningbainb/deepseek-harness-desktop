@@ -6,6 +6,7 @@ export interface ObservationOptions {
     limit?: number;
 }
 export declare const MAX_OBSERVATION_ROWS = 40;
+export declare const NO_SELECTION = "Stop. ref=NONE index=-1";
 /** Detach a retained row or locator from its potentially much larger native snapshot. */
 export declare function detachObservationText(value: string): string;
 export interface TargetView {

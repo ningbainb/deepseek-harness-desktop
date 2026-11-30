@@ -703,7 +703,7 @@
     {
       "id": "desktop-session-activity",
       "name": "Agent workbench task activity",
-      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets", "role-and-value-bound-form-actions", "post-action-visible-status-from-fresh-native-read"],
+      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets", "role-and-value-bound-form-actions", "post-action-visible-status-from-fresh-native-read", "no-selection-index-on-missing-or-tied-controls", "refined-search-preserves-user-target", "one-use-observation-receipt", "user-requested-bounded-native-visual-preview"],
       "e2eScript": "scripts/verify-control-approval.mjs"
     },
     {

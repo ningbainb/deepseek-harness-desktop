@@ -1713,6 +1713,24 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/ningbaiuse-visual.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-llm/types",
+      "line": 2,
+      "typeOnly": true,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/ningbaiuse-visual.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-tools",
+      "line": 3,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/recovery.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
@@ -6739,7 +6757,7 @@
     {
       "category": "host-service",
       "path": "packages/dsh-desktop-compat/src/index.ts",
-      "line": 34,
+      "line": 35,
       "operation": "sessions"
     },
     {

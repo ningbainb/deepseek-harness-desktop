@@ -14,7 +14,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | --- | ---: |
 | public-stable | 455 |
 | public-experimental | 219 |
-| compatibility-patch | 56 |
+| compatibility-patch | 58 |
 | private-high-risk | 0 |
 
 ## Direct imports, dynamic imports, and requires
@@ -207,6 +207,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/src/ningbaiuse-tool.ts | 2 | static-import | @deepseek-ai/dsh-llm/types | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-tool.ts | 3 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/ningbaiuse-verification.ts | 1 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/ningbaiuse-visual.ts | 2 | static-import | @deepseek-ai/dsh-llm/types | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/ningbaiuse-visual.ts | 3 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 1 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 2 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/recovery.ts | 3 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
@@ -777,7 +779,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | host-service | packages/dsh-data-location/src/client/Panel.tsx | 239 | data-location |
 | host-service | packages/dsh-desktop-client-hmr/src/client/index.ts | 6 | modules |
 | host-service | packages/dsh-desktop-client-hmr/src/index.ts | 13 | connection.authentication |
-| host-service | packages/dsh-desktop-compat/src/index.ts | 34 | sessions |
+| host-service | packages/dsh-desktop-compat/src/index.ts | 35 | sessions |
 | host-service | packages/dsh-git-graph/src/client/index.ts | 18 | workspace-unknown |
 | host-service | packages/dsh-git-graph/src/index.ts | 27 | subprocess |
 | host-service | packages/dsh-git-graph/src/invariant.ts | 16 | invariants |

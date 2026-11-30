@@ -20,6 +20,7 @@ import { installSessionTitleCheckpoint } from './session-title-checkpoint.ts'
 import { installControlToolApproval } from './control-tool-approval.ts'
 import { installAgentWslTool } from './agent-wsl-tool.ts'
 import { installNingbaiuse } from './ningbaiuse-tool.ts'
+import { installVisualPreview } from './ningbaiuse-visual.ts'
 import { ConnectorRegistryService } from './connectors/connector-registry-service.ts'
 import { registerConnectorRoutes } from './connectors/connector-routes.ts'
 import { registerWorkOfficePreset } from './connectors/work-office-preset.ts'
@@ -53,6 +54,7 @@ export function apply(ctx: Context): void {
   installControlToolApproval(ctx, { lookupConnectorRisk: name => connectorRegistry.matchToolRisk(name) })
   installAgentWslTool(ctx)
   installNingbaiuse(ctx)
+  ctx.inject(['attachments', 'llm'], installVisualPreview)
   ctx.effect(
     () => registerDesktopWorkspaceFileOpenRoute(ctx),
     'dsh-desktop-compat: workspace native-open authority',

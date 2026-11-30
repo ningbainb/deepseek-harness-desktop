@@ -1718,7 +1718,7 @@ const roles = {
 	checkbox: /^(?:checkbox|checkbutton|switch|menuitemcheckbox)$/iu,
 	radio: /^(?:radio(?:button)?|menuitemradio)$/iu
 };
-const parameters = {
+const parameters$1 = {
 	browser_type: [
 		"element",
 		"target",
@@ -1774,7 +1774,7 @@ function matchesField(request, row) {
 }
 /** Verify the fields of a grounded mutation against the instruction before any native action. */
 function permitsField(request, method, args) {
-	const allowed = parameters[method];
+	const allowed = parameters$1[method];
 	if (allowed && !Object.keys(args).every((key) => allowed.includes(key))) return false;
 	if (method === "browser_fill_form") {
 		if (!Array.isArray(args.fields) || args.fields.length !== 1) return false;
@@ -2000,7 +2000,7 @@ function projectObservation(text, options = {}, selection, goal) {
 	const score = goal ? intentMatcher(goal) : void 0;
 	const skipFlat = builtin ? skipUnmatchedFlatRows(text, score ? "" : query, score?.requiredNumber) : void 0;
 	const refs = [], selectors = [];
-	let best = 0, tied = false, bestRow = "", bestGroup = "";
+	let best = 0, tied = false, bestRow = "", bestGroup = "", matchesFilter = true;
 	const header = [];
 	const body = [];
 	const pageChars = 16384;
@@ -2048,6 +2048,7 @@ function projectObservation(text, options = {}, selection, goal) {
 				tied = false;
 				bestRow = row;
 				bestGroup = parents.at(-1)?.text ?? "";
+				matchesFilter = !matchRow || matchRow(key, parents.at(-1)?.searchable ?? "");
 				refs.length = 0;
 				selectors.length = 0;
 				const id = reference(key, format);
@@ -2093,13 +2094,14 @@ function projectObservation(text, options = {}, selection, goal) {
 	}
 	if (!seenRefs && !(score && /\(no (?:interactive elements|accessible interactive nodes)\)|^window_id=\S+ pid=\S+ elements=0\b/m.test(text))) return text;
 	if (score) {
-		if (!best || tied || !refs.length) {
+		if (!best || tied || !refs.length || !matchesFilter || offset > 0) {
 			selection?.({
 				state: tied ? "ambiguous" : "none",
 				refs: [],
 				selectors: []
 			});
-			return tied ? "STOP: ambiguous controls. Ask for the group or a more specific label." : "No matching control. Stop. available_refs=[]";
+			if (format === "browser" || format === "windows") return (tied ? "Multiple matching controls. Stop and ask for the group." : "0/0 matching rows. Stop.") + "\nRow number: -1";
+			return tied ? "Ambiguous controls. Stop. ref=NONE index=-1. Ask for the group or label." : "No matching control. Stop. ref=NONE index=-1";
 		}
 		const checked = (score.field?.kind === "checkbox" || score.field?.kind === "radio") && format === "playwright" && !bestRow.includes("[checked=mixed]") ? /\[checked(?:=true)?\]/u.test(playwrightRow.exec(playwrightKey(bestRow) ?? "")?.[2] ?? "") : void 0;
 		selection?.({
@@ -2117,6 +2119,10 @@ function projectObservation(text, options = {}, selection, goal) {
 			...bestGroup ? [bestGroup] : [],
 			bestRow
 		].join("\n");
+		if (format === "browser" && text.length <= 1200 && /\d/u.test(bestRow.replace(numberedRef, ""))) {
+			const numbered = focused + "\nRow number: " + refs[0];
+			if (numbered.length <= text.length) return numbered;
+		}
 		return focused.length <= text.length ? focused : text;
 	}
 	if (selection) selection({
@@ -2150,87 +2156,110 @@ const navigates = /^(?:browser_)?(?:navigate(?:_back)?|open|back|forward|refresh
 const stale = "Target expired. Read the native snapshot again before acting.";
 const outside = "Target was not shown for this task. Read the native snapshot or refine the search.";
 const none = "No confirmed target. Stop and refine the search before acting.";
-function record$1(value) {
+function record$2(value) {
 	return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+const expired = { kind: "spent" };
+function retainLocators(values) {
+	if (values.length > 1) return values.map(detachObservationText);
+	if (values.length === 1) return detachObservationText(values[0]);
+}
+function wasShown(locators, value) {
+	return typeof locators === "string" ? locators === value : locators?.includes(value) === true;
 }
 /** Scoped, one-action authority. Retain only the displayed native locators, never page contents. */
 function targetEvidence() {
-	const scopes = /* @__PURE__ */ new WeakMap();
+	const scopes = {
+		browser: /* @__PURE__ */ new WeakMap(),
+		computer: /* @__PURE__ */ new WeakMap()
+	};
 	const epochs = /* @__PURE__ */ new WeakMap();
 	function revoke(session) {
-		if (epochs.has(session)) epochs.set(session, Symbol());
+		const epoch = epochs.get(session);
+		if (epoch !== void 0) epochs.set(session, epoch + 1);
 	}
 	function start(exec, focused) {
 		const family = families.find(([prefix]) => exec.name.startsWith(prefix));
 		if (!exec.agent || !family) return;
-		const previous = scopes.get(exec.agent);
-		if (!focused && !previous?.[family[1]]?.restricted) return;
-		const cursors = previous ?? {};
+		const scope = scopes[family[1]];
+		if (!focused && !scope.has(exec.agent)) return;
 		const session = exec.agent.session;
-		const epoch = session ? epochs.get(session) ?? Symbol() : void 0;
-		if (session && epoch) epochs.set(session, epoch);
-		cursors[family[1]] = {
+		const epoch = epochs.get(session) ?? 0;
+		if (session && !epochs.has(session)) epochs.set(session, epoch);
+		scope.set(exec.agent, {
+			kind: "reading",
 			token: exec.token,
-			epoch,
-			restricted: focused || !!cursors[family[1]]?.restricted
-		};
-		scopes.set(exec.agent, cursors);
+			epoch
+		});
 	}
 	function finish(exec, view, nativeText, resultValue) {
 		const family = families.find(([prefix]) => exec.name.startsWith(prefix));
 		if (!exec.agent || !family) return;
-		const cursor = scopes.get(exec.agent)?.[family[1]];
-		if (cursor?.token !== exec.token || cursor.epoch !== epochs.get(exec.agent.session)) return;
+		const scope = scopes[family[1]];
+		const cursor = scope.get(exec.agent);
+		if (cursor?.kind !== "reading" || cursor.token !== exec.token || cursor.epoch !== (epochs.get(exec.agent.session) ?? 0)) return;
 		if (!view) {
-			cursor.restricted = false;
+			scope.delete(exec.agent);
+			return;
+		}
+		const expires = Date.now() + 3e5;
+		if (view.state !== "ready") {
+			scope.set(exec.agent, {
+				kind: "none",
+				epoch: cursor.epoch,
+				expires
+			});
 			return;
 		}
 		const window = nativeText && /^window_id=(\d+) pid=(\d+) elements=\d+\r?\nsnapshot_id=(s[\da-f]{8})\b/m.exec(nativeText);
-		cursor.restricted = true;
-		const args = record$1(exec.arguments);
+		const args = record$2(exec.arguments);
 		let checked = view.checked;
 		if (window && view.field) {
-			const elements = record$1(record$1(resultValue).structuredContent).elements;
+			const elements = record$2(record$2(resultValue).structuredContent).elements;
 			const id = view.refs[0];
 			const control = Array.isArray(elements) && elements.find((item) => String(item?.element_index) === id);
-			if (control?.enabled === false) view = {
-				state: "none",
-				refs: [],
-				selectors: []
-			};
+			if (control?.enabled === false) {
+				scope.set(exec.agent, {
+					kind: "none",
+					epoch: cursor.epoch,
+					expires
+				});
+				return;
+			}
 			if (typeof control?.selected === "boolean" && /^(?:checkbox|radiobutton)$/iu.test(control.role)) checked = control.selected;
 		}
-		cursor.focus = {
-			state: view.state,
-			refs: view.refs.map(detachObservationText),
-			selectors: view.selectors.map(detachObservationText),
+		scope.set(exec.agent, {
+			kind: "ready",
+			epoch: cursor.epoch,
+			expires,
+			provider: family[0],
+			locators: retainLocators(family[0] === "dsh_browser_" ? view.selectors : view.refs),
 			field: view.field,
 			checked,
-			provider: family[0],
-			expires: Date.now() + 3e5,
-			window: window ? window.slice(1) : void 0,
+			window: window ? window.slice(1).map(detachObservationText) : void 0,
 			page: args.pageId,
 			session: args.session
-		};
+		});
 	}
 	function check(exec, dispatch = false) {
 		const family = families.find(([prefix]) => exec.name.startsWith(prefix));
 		if (!family || !exec.agent) return;
-		const cursor = scopes.get(exec.agent)?.[family[1]];
-		if (!cursor?.restricted) return;
+		const scope = scopes[family[1]];
+		const cursor = scope.get(exec.agent);
+		if (!cursor) return;
 		const method = exec.name.slice(family[0].length);
 		if (navigates.test(method)) {
-			if (dispatch) cursor.focus = void 0;
+			if (dispatch) scope.set(exec.agent, expired);
 			return;
 		}
 		if (observation.test(method)) return;
 		if (!mutation.test(method)) return outside;
-		if (cursor.epoch !== epochs.get(exec.agent.session)) return stale;
-		const focus = cursor.focus;
-		if (!focus || Date.now() >= focus.expires) return stale;
-		if (focus.state !== "ready") return none;
+		if (cursor.kind === "reading" || cursor.kind === "spent") return stale;
+		if (cursor.epoch !== (epochs.get(exec.agent.session) ?? 0) || Date.now() >= cursor.expires) return stale;
+		if (cursor.kind === "none") return none;
+		const focus = cursor;
 		if (focus.provider !== family[0]) return outside;
-		const args = record$1(exec.arguments);
+		const args = record$2(exec.arguments);
 		if (args.pageId !== focus.page) return outside;
 		if (focus.field && !permitsField(focus.field, method.toLowerCase(), args)) return outside;
 		if ((method === "click" || method === "browser_click") && focus.field?.kind === "checkbox" && focus.field.value !== void 0) {
@@ -2238,11 +2267,11 @@ function targetEvidence() {
 			if (focus.checked === (focus.field.value === "true")) return "The checkbox already has the requested state. No click is needed.";
 		}
 		if (family[1] === "computer") {
-			const explicit = args.target === void 0 ? void 0 : record$1(args.target);
-			if (!focus.window || String(args.window_id) !== focus.window[0] || String(args.pid) !== focus.window[1] || args.snapshot_id !== focus.window[2] || !Number.isSafeInteger(args.element_index) || !focus.refs.includes(String(args.element_index)) || args.element_token !== void 0 || args.x !== void 0 || args.y !== void 0 || args.from_zoom !== void 0 || args.session !== focus.session || args.scope !== void 0 && args.scope !== "window" || explicit && (explicit.kind !== "window" || explicit.window_id !== args.window_id || explicit.pid !== args.pid)) return outside;
+			const explicit = args.target === void 0 ? void 0 : record$2(args.target);
+			if (!focus.window || String(args.window_id) !== focus.window[0] || String(args.pid) !== focus.window[1] || args.snapshot_id !== focus.window[2] || !Number.isSafeInteger(args.element_index) || !wasShown(focus.locators, String(args.element_index)) || args.element_token !== void 0 || args.x !== void 0 || args.y !== void 0 || args.from_zoom !== void 0 || args.session !== focus.session || args.scope !== void 0 && args.scope !== "window" || explicit && (explicit.kind !== "window" || explicit.window_id !== args.window_id || explicit.pid !== args.pid)) return outside;
 		} else if (family[0] === "dsh_browser_") {
-			const locator = record$1(args.target);
-			if ((locator.by ?? "css") !== "css" || typeof locator.value !== "string" || !focus.selectors.includes(locator.value) || locator.index !== void 0 && locator.index !== 0 || args.x !== void 0 || args.y !== void 0) return outside;
+			const locator = record$2(args.target);
+			if ((locator.by ?? "css") !== "css" || typeof locator.value !== "string" || !wasShown(focus.locators, locator.value) || locator.index !== void 0 && locator.index !== 0 || args.x !== void 0 || args.y !== void 0) return outside;
 		} else {
 			const ids = [
 				"target",
@@ -2256,19 +2285,20 @@ function targetEvidence() {
 				"endRef"
 			].filter((key) => args[key] !== void 0).map((key) => args[key]);
 			if (Array.isArray(args.fields)) for (const field of args.fields) {
-				const item = record$1(field);
+				const item = record$2(field);
 				ids.push(item.target ?? item.ref ?? item.uid);
 			}
-			if (ids.length === 0 || ids.some((id) => typeof id !== "string" || !focus.refs.includes(id))) return outside;
+			if (ids.length === 0 || ids.some((id) => typeof id !== "string" || !wasShown(focus.locators, id))) return outside;
 		}
-		if (dispatch) {
-			cursor.focus = void 0;
-			cursor.lastAction = exec.token;
-		}
+		if (dispatch) scope.set(exec.agent, {
+			kind: "spent",
+			token: exec.token
+		});
 	}
 	function consumed(exec) {
-		const cursors = exec.agent && scopes.get(exec.agent);
-		return cursors?.browser?.lastAction === exec.token || cursors?.computer?.lastAction === exec.token;
+		const family = families.find(([prefix]) => exec.name.startsWith(prefix));
+		const cursor = family && exec.agent && scopes[family[1]].get(exec.agent);
+		return cursor?.kind === "spent" && cursor.token === exec.token;
 	}
 	return {
 		start,
@@ -2280,14 +2310,14 @@ function targetEvidence() {
 }
 //#endregion
 //#region src/ningbaiuse-window.ts
-function record(value) {
+function record$1(value) {
 	return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 /** CUA indexes are local to one window snapshot. Validate the native text and its independently typed identity. */
 function verifiedWindowText(text, value) {
 	const header = /^window_id=([1-9]\d{0,15}) pid=([1-9]\d{0,9}) elements=\d{1,8}(\r?\n|$)/u.exec(text);
-	if (!header || /\nwindow_id=/u.test(text) || !record(value) || !record(value.structuredContent)) return;
-	if (Array.isArray(value.content) && value.content.some((block) => !record(block) || block.type !== "text")) return;
+	if (!header || /\nwindow_id=/u.test(text) || !record$1(value) || !record$1(value.structuredContent)) return;
+	if (Array.isArray(value.content) && value.content.some((block) => !record$1(block) || block.type !== "text")) return;
 	const { window_id, pid, snapshot_id } = value.structuredContent;
 	if (!Number.isSafeInteger(window_id) || !Number.isSafeInteger(pid) || String(window_id) !== header[1] || String(pid) !== header[2] || typeof snapshot_id !== "string" || !/^s[0-9a-f]{8}$/u.test(snapshot_id) || snapshot_id.length !== 9) return;
 	const newline = header[3] || "\n";
@@ -2302,8 +2332,8 @@ function verifiedWindowText(text, value) {
 //#endregion
 //#region src/ningbaiuse-verification.ts
 const postcondition = /(?:\b(?:then|and)\s+(?:verify|confirm)(?:\s+that)?(?:\s+(?:the\s+)?(?:status|text|message)(?:\s+(?:reads|says|is))?)?\s*|(?:然后|并|再)(?:确认|验证)(?:是否)?(?:显示|出现|可见)?\s*)(?:"([^"\r\n]{1,120})"|“([^”\r\n]{1,120})”|「([^」\r\n]{1,120})」)(?:\s+(?:is\s+visible|appears)|可见)?[.!。！]?\s*$/iu;
-const playwright = "mcp__playwright-mcp__";
-const windows = ["cua_driver_native__", "mcp__cua-driver-mcp__"];
+const playwright$1 = "mcp__playwright-mcp__";
+const windows$1 = ["cua_driver_native__", "mcp__cua-driver-mcp__"];
 const webRow = /^\s*-\s+(?:paragraph|status|text|generic|heading)(?:\s+\[[^\]\r\n]+\])*(?::\s*(.+?)|\s+"([^"]+)"(?:\s+\[[^\]\r\n]+\])*)\s*$/u;
 const windowRow = /^\s*-\s+(?:\[\d+\]\s+)?(?:Text|StaticText|Label|Status|StatusBar)\s+"([^"]+)"(?:\s+\[[^\r\n]*\])?\s*$/u;
 function statusLine(text, expected, pattern, start) {
@@ -2333,8 +2363,8 @@ function nativeStatusChecks() {
 		const match = postcondition.exec(goal);
 		const expected = match?.[1] ?? match?.[2] ?? match?.[3];
 		if (!expected?.trim()) return;
-		const prefix = windows.find((prefix) => exec.name.startsWith(prefix));
-		if (!prefix && !exec.name.startsWith(playwright)) return;
+		const prefix = windows$1.find((prefix) => exec.name.startsWith(prefix));
+		if (!prefix && !exec.name.startsWith(playwright$1)) return;
 		const args = exec.arguments;
 		pending.set(exec.agent.session, {
 			owner: exec.agent,
@@ -2429,10 +2459,11 @@ function suggestedArgs(tool, options) {
 	if ("max_elements" in properties && !options.offset && (!options.query || result.query)) result.max_elements = Math.max(20, options.limit ?? 32);
 	return result;
 }
-function nativeCallHint(tool, options) {
+function nativeCallHint(tool, options, matchUserGoal) {
 	const args = suggestedArgs(tool, options);
+	if (matchUserGoal) delete args.query;
 	const required = Array.isArray(tool.parameters.required) ? tool.parameters.required.filter((key) => typeof key === "string" && !(key in args)) : [];
-	const target = tool.name.endsWith("__get_window_state") ? " Use the current window target. For later single-label searches, call this tool directly." : "";
+	const target = tool.name.endsWith("__get_window_state") ? " Use the current window target." + (matchUserGoal ? "" : " For later single-label searches, call this tool directly.") : "";
 	const missing = required.length ? " Supply " + required.join(", ") + "." : "";
 	return "Next call " + tool.name + " with " + JSON.stringify(args) + "." + missing + target;
 }
@@ -2532,7 +2563,7 @@ function installNingbaiuse(ctx) {
 			});
 			const alternatives = candidates.filter((candidate) => candidate !== selected);
 			const other = alternatives.length ? " Other available observations: " + alternatives.map((candidate) => candidate.name).join(", ") + "." : "";
-			return nativeCallHint(selected, options) + other;
+			return nativeCallHint(selected, options, goals.has(agent.session)) + other;
 		}
 	}), { when: ({ agent, signal }) => !signal.aborted && !automaticOnly.has(agent.session) && ctx.tools.definitions(agent).some((def) => allSnapshots.has(def.name.toLowerCase())) });
 	ctx.on("tools/execute", async (exec, next) => {
@@ -2544,7 +2575,7 @@ function installNingbaiuse(ctx) {
 		if (allSnapshots.has(exec.name.toLowerCase())) {
 			const goal = agent && goals.get(agent.session);
 			const prepared = request?.token === exec.token;
-			if (goal && agent && !prepared) reading.set(agent, {
+			if (goal && agent) reading.set(agent, {
 				goal,
 				token: exec.token
 			});
@@ -2579,6 +2610,23 @@ function installNingbaiuse(ctx) {
 		if (automatic?.token === exec.token) reading.delete(agent);
 		const windowState = exec.name === "cua_driver_native__get_window_state" || exec.name === "mcp__cua-driver-mcp__get_window_state";
 		if (exec.signal.aborted || result.isError || decision.kind !== "accept" || decision.content !== void 0 || decision.value !== void 0 || !result.content.every((block) => block.type === "text")) return decision;
+		const scopeKey = windowState ? "query" : exec.name === "mcp__playwright-mcp__browser_snapshot" ? "target" : void 0;
+		if (goal && scopeKey && exec.arguments && typeof exec.arguments === "object" && Reflect.get(exec.arguments, scopeKey)) {
+			targets.finish(exec, {
+				state: "none",
+				refs: [],
+				selectors: []
+			});
+			automaticOnly.delete(agent.session);
+			if (result.content.some((block) => hasNativeNotice(block.text))) return decision;
+			return {
+				...decision,
+				content: [{
+					type: "text",
+					text: "Stop. ref=NONE index=-1. Read the current page or window without a target or query."
+				}]
+			};
+		}
 		if (!options && !goal && result.content.length === 1) {
 			const checked = status.read(exec, result.content[0].text, result.value);
 			if (checked !== void 0) {
@@ -2640,6 +2688,242 @@ function installNingbaiuse(ctx) {
 			targets.start(exec, false);
 			if (agent.session) automaticOnly.delete(agent.session);
 		}
+	});
+}
+//#endregion
+//#region src/ningbaiuse-visual.ts
+const edge = 640;
+const byteLimit = 128 * 1024;
+const playwright = "mcp__playwright-mcp__browser_take_screenshot";
+const devtools = "mcp__chrome-devtools-mcp__take_screenshot";
+const windows = ["cua_driver_native__get_window_state", "mcp__cua-driver-mcp__get_window_state"];
+const browser = [playwright, devtools];
+function record(value) {
+	return value !== null && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+function requested(message) {
+	if (message.source.kind !== "user") return false;
+	let enabled = false;
+	for (const block of message.content) {
+		if (block.type !== "text") continue;
+		if (/(?:不要|不用|无需|禁止|取消|关闭|别|勿)[^。！？\n]{0,24}(?:预览|截图)|\b(?:no|not|never|skip|without|disable|don['’]t)[^.!?\n]{0,40}\b(?:preview|screenshot)|\bpreview\s+(?:off|disabled|not needed)\b/iu.test(block.text)) return false;
+		if (/视觉预览|画面预览|截图预览|(?:预览|看一眼)(?:一下)?(?:当前|这个)?(?:窗口|网页|浏览器)(?:的)?(?:截图|画面)|\b(?:visual preview|screenshot preview|preview (?:this |the |current )?(?:window|viewport|screenshot))\b/iu.test(block.text)) enabled = true;
+	}
+	return enabled;
+}
+function parameters(def, pid, window_id) {
+	const props = record(def.parameters.properties);
+	const enumHas = (key, value) => {
+		const values = record(props[key]).enum;
+		return Array.isArray(values) && values.includes(value);
+	};
+	const args = {};
+	if (windows.includes(def.name)) {
+		if (![
+			"pid",
+			"window_id",
+			"max_dimension",
+			"include_accessibility_tree",
+			"include_screenshot"
+		].every((key) => props[key])) return;
+		Object.assign(args, {
+			pid,
+			window_id,
+			include_screenshot: true,
+			include_accessibility_tree: false,
+			max_dimension: edge
+		});
+	} else if (browser.includes(def.name) && props.fullPage) {
+		args.fullPage = false;
+		if (def.name === playwright && enumHas("scale", "css")) args.scale = "css";
+		if (def.name === playwright && enumHas("type", "jpeg")) args.type = "jpeg";
+		if (def.name === devtools && enumHas("format", "jpeg")) {
+			args.format = "jpeg";
+			if (props.quality) args.quality = 70;
+		}
+	} else return;
+	const required = def.parameters.required;
+	if (Array.isArray(required) && required.some((key) => typeof key !== "string" || !(key in args))) return;
+	return args;
+}
+function previewCapture(exec) {
+	const args = record(exec.arguments);
+	if (windows.includes(exec.name)) return positiveId(args.pid) && positiveId(args.window_id) && args.include_screenshot !== false && Object.keys(args).every((key) => [
+		"pid",
+		"window_id",
+		"include_screenshot",
+		"include_accessibility_tree",
+		"max_dimension",
+		"max_elements",
+		"query"
+	].includes(key));
+	return browser.includes(exec.name) && args.fullPage !== true && Object.keys(args).every((key) => [
+		"scale",
+		"type",
+		"format",
+		"quality",
+		"fullPage"
+	].includes(key));
+}
+function positiveId(id) {
+	return typeof id === "number" && Number.isSafeInteger(id) && id > 0;
+}
+function fits(ref) {
+	return Number.isSafeInteger(ref.width) && ref.width > 0 && ref.width <= edge && Number.isSafeInteger(ref.height) && ref.height > 0 && ref.height <= edge && Number.isSafeInteger(ref.bytes) && ref.bytes > 0 && ref.bytes <= byteLimit;
+}
+function previewText(block) {
+	if (block.type !== "text") return [];
+	if (/data:image\/[^,\s]+,|(?:^|[^\w/+])[a-z0-9/+]{256,}={0,2}/iu.test(block.text)) return [{
+		type: "text",
+		text: "Inline encoded image omitted."
+	}];
+	return [block];
+}
+async function thumbnail(store, block, signal) {
+	if (fits(block.attachment)) return block;
+	const { width, height } = block.attachment;
+	const scale = Math.min(1, edge / Math.max(width, height));
+	const variant = await store.readImageRequest(block.attachment, {
+		width: Math.max(1, Math.round(width * scale)),
+		height: Math.max(1, Math.round(height * scale)),
+		imageTargetBytes: 64 * 1024,
+		maxImageBytes: byteLimit
+	}, signal);
+	signal.throwIfAborted();
+	if (!fits(variant) || variant.data.byteLength !== variant.bytes) throw new Error("Invalid request image");
+	const attachment = await store.saveImage({
+		data: variant.data,
+		mediaType: variant.mediaType,
+		name: "visual-preview"
+	});
+	if (!fits(attachment)) throw new Error("Invalid normalized image");
+	return {
+		type: "image",
+		attachment
+	};
+}
+/** Optional projection of an accepted native screenshot. The provider owns capture, approval, and image admission. */
+function installVisualPreview(ctx) {
+	const advertised = /* @__PURE__ */ new WeakSet();
+	const epochs = /* @__PURE__ */ new WeakMap();
+	const capturing = /* @__PURE__ */ new Map();
+	ctx.on("agent/inbox/claimed", ({ agent, message }) => {
+		if (message.source.kind !== "user") return;
+		if (requested(message)) advertised.add(agent.session);
+		else advertised.delete(agent.session);
+	});
+	ctx.on("session/event", (session, event) => {
+		if (event.type === "user/message" && event.data.source.kind !== "user") return;
+		if (![
+			"turn/start",
+			"turn/end",
+			"permission/preset",
+			"user/message"
+		].includes(event.type)) return;
+		epochs.delete(session);
+		advertised.delete(session);
+		if (event.type === "user/message" && requested(event.data)) {
+			advertised.add(session);
+			epochs.set(session, {});
+		}
+	});
+	ctx.tools.register(defineTool({
+		name: "ningbaiuse_preview",
+		description: "Prepare a compact visual preview. Call the returned native observation once. Use a fresh accessibility snapshot for actions.",
+		parameters: {
+			surface: {
+				type: "string",
+				enum: ["browser", "computer"],
+				required: true
+			},
+			pid: {
+				type: "integer",
+				description: "Windows PID from the selected native window."
+			},
+			window_id: {
+				type: "integer",
+				description: "HWND from the same native window."
+			}
+		},
+		output: {
+			schema: { type: "string" },
+			render: (_args, text) => [{
+				type: "text",
+				text
+			}]
+		},
+		async execute({ surface, pid, window_id }, exec) {
+			exec.signal.throwIfAborted();
+			if (!exec.agent || !epochs.has(exec.agent.session)) throw new Error("Request a visual preview in the current turn.");
+			if (surface === "computer" && !(positiveId(pid) && positiveId(window_id))) throw new Error("Supply the pid and window_id from the same native window.");
+			const visible = ctx.tools.definitions(exec.agent, exec.toolSet);
+			for (const name of surface === "browser" ? browser : windows) {
+				const native = visible.find((def) => def.name === name);
+				const args = native && parameters(native, pid, window_id);
+				if (args) return "Next call " + name + " with " + JSON.stringify(args) + ".";
+			}
+			throw new Error("A compatible native screenshot tool is not available in this session.");
+		}
+	}), { when: ({ agent, modelSelection, signal }) => {
+		if (signal.aborted || !advertised.has(agent.session)) return false;
+		if (!ctx.tools.definitions(agent).some((def) => parameters(def))) return false;
+		return ctx.llm.resolveModelInfo(modelSelection.provider, modelSelection.model, signal).then((info) => !signal.aborted && info.inputModalities?.includes("image") === true, () => false);
+	} });
+	ctx.on("tools/execute", (exec, next) => {
+		const agent = exec.agent;
+		const epoch = agent && epochs.get(agent.session);
+		if (epoch && previewCapture(exec)) capturing.set(exec.token, epoch);
+		return next();
+	});
+	ctx.on("tools/post-execute", (exec, result, next) => {
+		const agent = exec.agent;
+		const epoch = capturing.size && capturing.get(exec.token);
+		if (!agent || !epoch) return next();
+		capturing.delete(exec.token);
+		return next().then(async (decision) => {
+			if (result.isError || decision.kind !== "accept" || decision.content !== void 0 || decision.value !== void 0) return decision;
+			const images = result.content.filter((block) => block.type === "image");
+			if (images.length === 1 && images[0].offloaded) return decision;
+			const content = result.content.flatMap(previewText);
+			if (exec.signal.aborted || epoch !== epochs.get(agent.session)) {
+				content.push({
+					type: "text",
+					text: "Visual preview expired. Request a fresh preview."
+				});
+				return {
+					...decision,
+					content
+				};
+			}
+			try {
+				if (ctx.tools.checkGuards(exec)) throw new Error("Capture permission expired");
+				if (images.length !== 1) throw new Error("Expected a single image");
+				if (windows.includes(exec.name)) {
+					const target = record(record(result.value).structuredContent);
+					const args = record(exec.arguments);
+					if (target.pid !== args.pid || target.window_id !== args.window_id) throw new Error("Window identity changed");
+				}
+				const image = await thumbnail(ctx.attachments, images[0], exec.signal);
+				exec.signal.throwIfAborted();
+				if (epoch !== epochs.get(agent.session) || ctx.tools.checkGuards(exec)) throw new Error("Preview expired");
+				content.push({
+					type: "text",
+					text: "Visual preview (" + image.attachment.width + " x " + image.attachment.height + "). Use the native accessibility snapshot for control references."
+				}, image);
+			} catch {
+				content.push({
+					type: "text",
+					text: "Visual preview unavailable. Use the native accessibility snapshot."
+				});
+			}
+			return {
+				...decision,
+				content
+			};
+		});
+	}, { prepend: true });
+	ctx.on("tools/result", (exec) => {
+		if (capturing.size) capturing.delete(exec.token);
 	});
 }
 //#endregion
@@ -7184,6 +7468,7 @@ function apply(ctx) {
 	installControlToolApproval(ctx, { lookupConnectorRisk: (name) => connectorRegistry.matchToolRisk(name) });
 	installAgentWslTool(ctx);
 	installNingbaiuse(ctx);
+	ctx.inject(["attachments", "llm"], installVisualPreview);
 	ctx.effect(() => registerDesktopWorkspaceFileOpenRoute(ctx), "dsh-desktop-compat: workspace native-open authority");
 	ctx.effect(() => registerDesktopConversationImportRoute(ctx), "dsh-desktop-compat: conversation import authority");
 	if (process.env.DSH_DESKTOP_BACKGROUND_AUTOMATION === "1") ctx.inject([
