@@ -69,6 +69,41 @@ const packages = workspaces.map(({ directory, manifest }) => {
   return { directory, name: manifest.name, dependencies }
 })
 
+// Follow resolved runtime imports, including lazy loads, across intermediate files.
+// Each layer traverses a module once. Parent links explain the shortest violating path.
+function checkPluginLayers() {
+  const hostEntries = new Set(workspaces.filter(({ directory, manifest }) =>
+    directory.startsWith('packages/') && manifest.dsh?.bundle,
+  ).map(({ directory }) => directory + '/src/index.ts'))
+  const layers = new Map()
+  const runtimeImports = new Map(files.map(file => [file, []]))
+  for (const file of files) {
+    const layer = /^packages\/(?:skins\/)?[^/]+\/src\/(host|client|core)\//u.exec(file)?.[1]
+    if (layer || hostEntries.has(file)) layers.set(file, layer ?? 'host')
+  }
+  for (const { file, target, kind } of localImports) {
+    if (kind !== 'type') runtimeImports.get(file).push(target)
+  }
+  for (const origin of ['core', 'host', 'client']) {
+    const queue = [...layers.keys()].filter(file => layers.get(file) === origin)
+    const parents = new Map(queue.map(file => [file, undefined]))
+    for (let index = 0; index < queue.length; index++) {
+      const file = queue[index]
+      for (const target of runtimeImports.get(file)) {
+        if (parents.has(target)) continue
+        parents.set(target, file)
+        const destination = layers.get(target)
+        if (destination && destination !== origin && destination !== 'core') {
+          const chain = [target]
+          for (let step = file; step !== undefined; step = parents.get(step)) chain.push(step)
+          throw new Error('Plugin runtime layer violation (' + origin + ' -> ' + destination + '): ' + chain.reverse().join(' -> '))
+        }
+        queue.push(target)
+      }
+    }
+  }
+}
+
 const duplicateFunctions = [...bodies.values()].filter(group => group.files.length > 1)
 if (process.argv.includes('--check')) {
   // Plugin source contracts also obey the direction of module dependencies.
@@ -94,7 +129,8 @@ if (process.argv.includes('--check')) {
     finished.add(file)
   }
   for (const file of files) check(file)
-  console.log(`Checked static imports and plugin type dependencies across ${files.length} source files, including resolved workspace links.`)
+  checkPluginLayers()
+  console.log(`Checked plugin runtime layers, static imports and plugin type dependencies across ${files.length} source files, including resolved workspace links.`)
 } else {
   const root = process.cwd()
   const mirrorOwners = new Map(copyEntries(root).map(({ target, sourceRel }) => [
