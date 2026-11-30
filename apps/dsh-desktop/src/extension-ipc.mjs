@@ -157,6 +157,7 @@ async function awaitWithTimeout(value, timeoutMs, label) {
 
 const CHANNELS = [
   'extensions:list',
+  'extensions:workbench-suite',
   'extensions:settings-select',
   'extensions:native-page-open',
   'desktop:native-plugin-mutation',
@@ -753,6 +754,10 @@ export function registerExtensionIpc({
   }
 
   handleExtension('extensions:list', scan)
+  handleExtension('extensions:workbench-suite', async () => {
+    const { default: catalog } = await import('@ningbainb/ningbainbdsh/catalog.json', { with: { type: 'json' } })
+    return catalog
+  })
   handleExtension('extensions:skill-market-status', () => skillMarket().describe())
   handleExtension('extensions:skill-market-activate', async (_event, request) => {
     if (!request || typeof request !== 'object' || Array.isArray(request)

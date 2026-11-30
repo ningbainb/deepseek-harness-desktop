@@ -71,6 +71,17 @@
       "requiredInDesktop": true
     },
     {
+      "id": "ningbainbdsh",
+      "package": "@ningbainb/ningbainbdsh",
+      "path": "packages/dsh-ningbainbdsh",
+      "description": "工作台功能套件与桌面挂载目录",
+      "features": ["single-feature-composition", "preserve-loader-ids", "lazy-suite-directory", "independent-skins"],
+      "requiredInAggregate": false,
+      "requiredInCordisPatch": false,
+      "requiredInDesktop": true,
+      "desktopMount": "composed"
+    },
+    {
       "id": "ui-web-ui-compat",
       "package": "@linxin666/dsh-web-ui-all",
       "path": "packages/dsh-web-ui-all",
@@ -670,6 +681,13 @@
   ],
   "desktopSurfaces": [
     {
+      "id": "ningbainbdsh-suite",
+      "name": "Suite membership and module settings in Extension Dock",
+      "uiSelector": "#workbench-suite",
+      "e2eScript": "scripts/verify-dock-clarity.mjs",
+      "features": ["load-members-on-first-open", "discover-included-modules", "explain-opt-in-defaults"]
+    },
+    {
       "id": "privacy-shield-surface",
       "name": "Live desktop privacy controls and local send confirmation",
       "uiSelector": "[data-dsh-privacy-dock]",
@@ -685,7 +703,7 @@
     {
       "id": "desktop-session-activity",
       "name": "Agent workbench task activity",
-      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number"],
+      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets"],
       "e2eScript": "scripts/verify-control-approval.mjs"
     },
     {

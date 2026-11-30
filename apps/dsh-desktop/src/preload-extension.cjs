@@ -26,6 +26,7 @@ const api = Object.freeze({
   openDesktopTool: (tool) => ipcRenderer.invoke('extensions:tool-open', tool),
   ...baseApi,
   listExtensions: () => ipcRenderer.invoke('extensions:list'),
+  getWorkbenchSuite: () => ipcRenderer.invoke('extensions:workbench-suite'),
   checkPluginUpdates: () => ipcRenderer.invoke('extensions:plugin-check'),
   installPlugin: (spec, allowUnknown = false, fullAccess = false, allowIncompatible = false) => ipcRenderer.invoke('extensions:plugin-install', { spec, allowUnknown, fullAccess, allowIncompatible }),
   installPluginBatch: (specs, allowUnknown = false) => ipcRenderer.invoke('extensions:plugin-install-batch', { specs, allowUnknown }),

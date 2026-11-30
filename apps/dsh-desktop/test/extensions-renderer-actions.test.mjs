@@ -14,6 +14,33 @@ const { JSDOM } = createRequire(new URL('../../../packages/dsh-web-ui-settings/p
 const source = await readFile(new URL('../src/ui/extensions.mjs', import.meta.url), 'utf8')
 const html = await readFile(new URL('../src/ui/extensions.html', import.meta.url), 'utf8')
 
+test('the closed built-in catalog allocates no card nodes and reopens with fresh installed versions', () => {
+  const dom = new JSDOM(html)
+  try {
+    const document = dom.window.document
+    const grid = document.querySelector('#native-plugin-grid')
+    const disclosure = grid.closest('details')
+    const context = vm.createContext({ document, nativePluginGrid: grid, nativeSearch: document.querySelector('#native-search'),
+      nativeTotal: document.querySelector('#native-total'), nativeCount: document.querySelector('#native-count'),
+      nativeResultState: document.querySelector('#native-result-state'), escapeHtml: String })
+    vm.runInContext(section('const NATIVE_PLUGINS =', 'function skillMarkup('), context)
+    vm.runInContext("renderNativePlugins([{ name: '@linxin666/dsh-ssh', version: '1.0' }])", context)
+    assert.equal(grid.childElementCount, 0)
+    const count = Number(document.querySelector('#native-total').textContent)
+    assert.ok(count > 10)
+    disclosure.open = true
+    vm.runInContext('renderNativePlugins()', context)
+    assert.equal(grid.children.length, count)
+    assert.match(grid.querySelector('[data-id="ssh"]').textContent, /v1\.0/)
+    disclosure.open = false
+    vm.runInContext("renderNativePlugins([{ name: '@linxin666/dsh-ssh', version: '2.0' }])", context)
+    assert.equal(grid.childElementCount, 0)
+    disclosure.open = true
+    vm.runInContext('renderNativePlugins()', context)
+    assert.match(grid.querySelector('[data-id="ssh"]').textContent, /v2\.0/)
+  } finally { dom.window.close() }
+})
+
 test('Creative Workshop renders an installable local pin during load and after network failure', async () => {
   const dom = new JSDOM(html, { url: 'https://desktop.invalid' })
   const document = dom.window.document

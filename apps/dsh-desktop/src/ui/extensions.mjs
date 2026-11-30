@@ -1,4 +1,5 @@
 import { createExtensionOperationQueue } from './extension-operation-queue.mjs'
+import { bindWorkbenchSuite } from './workbench-suite.mjs'
 import { presetExportFailureMessage } from './preset-export-view.mjs'
 import {
   communityMarketFailureMessage,
@@ -618,7 +619,7 @@ const NATIVE_PLUGINS = [
   {
     id: 'git-graph',
     name: 'Git 分支图谱',
-    packageName: '@linxin666/dsh-git-graph',
+    packageName: '@linxin666/dsh-client-ui-git-graph',
     category: 'tools',
     categoryLabel: '工具协同',
     description: '当前工作区 Git 提交历史的可视化分支树，支持分支比对与提交详情检查。',
@@ -628,7 +629,7 @@ const NATIVE_PLUGINS = [
   {
     id: 'task-board',
     name: '任务看板与工作流',
-    packageName: '@linxin666/dsh-task-board',
+    packageName: '@linxin666/dsh-client-ui-task-board',
     category: 'tools',
     categoryLabel: '工具协同',
     description: '多工作区任务泳道与进度状态卡片，支持与 Worktree 及后台自动化执行联动。',
@@ -679,7 +680,7 @@ const NATIVE_PLUGINS = [
   {
     id: 'mode-switcher',
     name: '交互模式切换器',
-    packageName: '@linxin666/dsh-mode-switcher',
+    packageName: '@linxin666/dsh-client-ui-mode-switcher',
     author: 'ningbainb',
     category: 'ui',
     categoryLabel: '界面主题',
@@ -731,13 +732,26 @@ function nativeIconSvg(icon) {
   return `<svg class="native-card-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">${content}</svg>`
 }
 
+function nativeSettings(item) {
+  if (item.id === 'prompt-customizer') return { setting: 'value-mode' }
+  if (item.settingsOwner) return { plugin: item.settingsOwner }
+  if (['agent-team', 'value-mode', 'personal-prompt', 'memory', 'particle-theme', 'describe-image', 'data-location', 'agent-inbox', 'llm-antigravity'].includes(item.id)) return { setting: item.id }
+}
+
+function openNativeSettings({ setting, plugin, tool }) {
+  if (tool) return document.getElementById(`${tool}-tool`)?.click()
+  if (plugin) return activateTab(document.getElementById('plugin-options-tab'), true, undefined, plugin)
+  const id = setting === 'memory' ? 'personal-prompt' : setting === 'relay' ? 'models' : setting
+  const tab = document.getElementById(`${id}-tab`)
+  if (tab) return activateTab(tab, true, setting, undefined, Object.hasOwn(tab.dataset, 'nativeOnly'))
+}
+
 function nativePluginMarkup(item, installedPlugin) {
   const version = installedPlugin?.version ? `v${installedPlugin.version}` : '内置'
-  const settingsLink = item.id === 'prompt-customizer'
-    ? '<button type="button" class="secondary" data-open-dock-setting="value-mode">打开高级设置</button>'
-    : item.settingsOwner
-    ? `<button type="button" class="secondary" data-open-native-plugin-options="${escapeHtml(item.settingsOwner)}">打开设置</button>`
-    : ['agent-team', 'value-mode', 'personal-prompt', 'memory', 'particle-theme', 'describe-image', 'data-location', 'agent-inbox', 'llm-antigravity'].includes(item.id) ? `<button type="button" class="secondary" data-open-dock-setting="${escapeHtml(item.id)}">打开设置</button>` : ''
+  const settings = nativeSettings(item)
+  const settingsLink = settings?.plugin
+    ? `<button type="button" class="secondary" data-open-native-plugin-options="${escapeHtml(settings.plugin)}">打开设置</button>`
+    : settings ? `<button type="button" class="secondary" data-open-dock-setting="${escapeHtml(settings.setting)}">${item.id === 'prompt-customizer' ? '打开高级设置' : '打开设置'}</button>` : ''
   const featuresHtml = item.features.map((f) => `<span class="native-feature-tag">${escapeHtml(f)}</span>`).join('')
   const subtitle = item.author
     ? `作者：${item.author}`
@@ -754,6 +768,12 @@ let cachedInstalledPlugins = []
 function renderNativePlugins(installedPlugins = cachedInstalledPlugins) {
   if (installedPlugins) cachedInstalledPlugins = installedPlugins
   if (!nativePluginGrid) return
+  if (nativeTotal) nativeTotal.textContent = NATIVE_PLUGINS.length
+  if (nativeCount) nativeCount.textContent = NATIVE_PLUGINS.length
+  if (nativePluginGrid.closest('details')?.open === false) {
+    if (nativePluginGrid.childElementCount) nativePluginGrid.replaceChildren()
+    return
+  }
   const pluginMap = new Map((cachedInstalledPlugins || []).map((p) => [p.name, p]))
   const q = (nativeSearch?.value || '').trim().toLowerCase()
 
@@ -764,8 +784,6 @@ function renderNativePlugins(installedPlugins = cachedInstalledPlugins) {
     return haystack.includes(q)
   })
 
-  if (nativeTotal) nativeTotal.textContent = NATIVE_PLUGINS.length
-  if (nativeCount) nativeCount.textContent = NATIVE_PLUGINS.length
   if (nativeResultState) {
     nativeResultState.textContent = filtered.length === NATIVE_PLUGINS.length
       ? `已加载全部 ${NATIVE_PLUGINS.length} 项原生核心能力`
@@ -1662,17 +1680,15 @@ searchItems.addEventListener('keydown', event => {
 nativePluginGrid?.addEventListener('click', event => {
   const pluginOptions = event.target.closest('[data-open-native-plugin-options]')
   if (pluginOptions) {
-    void activateTab(document.getElementById('plugin-options-tab'), true, undefined, pluginOptions.dataset.openNativePluginOptions)
+    void openNativeSettings({ plugin: pluginOptions.dataset.openNativePluginOptions })
     return
   }
   const button = event.target.closest('[data-open-dock-setting]')
   if (!button) return
-  const id = button.dataset.openDockSetting
-  const tabId = id === 'memory' ? 'personal-prompt' : id === 'relay' ? 'models' : id
-  const tab = document.getElementById(`${tabId}-tab`)
-  if (tab) activateTab(tab, true, id, undefined, Object.hasOwn(tab.dataset, 'nativeOnly'))
+  void openNativeSettings({ setting: button.dataset.openDockSetting })
 })
 
+nativePluginGrid?.closest('details')?.addEventListener('toggle', () => renderNativePlugins())
 nativeSearch?.addEventListener('input', () => {
   renderNativePlugins()
 })
@@ -2414,6 +2430,17 @@ try {
   }
 } catch { /* first visit opens plugins */ }
 renderNativePlugins()
+bindWorkbenchSuite(document.getElementById('workbench-suite'), {
+  language: navigator.language,
+  load: () => window.dshDesktop.getWorkbenchSuite(),
+  nativeEntry: member => {
+    const item = NATIVE_PLUGINS.find(entry => entry.packageName === member.name)
+    if (!item) return
+    const tool = document.getElementById(`${item.id}-tool`)?.dataset.desktopTool
+    return { name: item.name, description: item.description, settings: tool ? { tool } : nativeSettings(item) }
+  },
+  configure: openNativeSettings,
+})
 activateTab(initialTab, false, initialSetting)
 await refresh()
 void checkPluginUpdates({ silent: true })

@@ -90,7 +90,9 @@ export function validateFeatureBaseline(
   const teamPackages = baseline.runtimeMigrations?.['desktop-v5.3.0']?.replacementPackages ?? []
   const hasDesktopMount = name => {
     if (teamPackages.includes(name)) return profile.AGENT_TEAM_RUNTIME_PACKAGES.includes(name)
-    if (name === aggregatePkgJson.name) return profile.DEPENDENCY_ONLY_BUNDLES.includes(name)
+    if (name === aggregatePkgJson.name || baseline.plugins.some(plugin => plugin.package === name && plugin.desktopMount === 'composed')) {
+      return desktopDeps.has(name) && profile.DEPENDENCY_ONLY_BUNDLES.includes(name)
+    }
     return profile.BUILTIN_BUNDLES.includes(name)
   }
 

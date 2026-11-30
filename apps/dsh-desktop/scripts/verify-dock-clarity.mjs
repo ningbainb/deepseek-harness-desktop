@@ -44,6 +44,18 @@ try {
   await dock.locator('#plugins-hub-tab').click()
   await dock.waitForFunction(() => Number(document.querySelector('#native-count')?.textContent) > 0, undefined, { timeout: 120_000 })
   const nativeDock = await app.browserWindow(dock)
+  if (!baseline) {
+    assert.equal(await dock.locator('#native-plugin-grid *').count(), 0, 'the collapsed native inventory should allocate no cards')
+    const suite = dock.locator('#workbench-suite')
+    await suite.locator(':scope > summary').click()
+    await suite.locator('option[value="@linxin666/dsh-ssh"]').waitFor({ state: 'attached' })
+    await suite.locator('select').selectOption('@linxin666/dsh-ssh')
+    assert.match(await suite.locator('output').innerText(), /@linxin666\/dsh-ssh/)
+    await suite.locator('output button').waitFor({ state: 'visible' })
+    assert.equal(await suite.locator('option[value="@linxin666/dsh-skins"]').count(), 0)
+    await suite.screenshot({ path: join(output, 'ningbainbdsh.png'), animations: 'disabled' })
+    await suite.locator(':scope > summary').click()
+  }
 
   const capture = async (theme, width, height) => {
     await nativeDock.evaluate((window, size) => window.setSize(size.width, size.height), { width, height })
@@ -182,6 +194,16 @@ try {
   await dock.locator('#models-tab[aria-selected="true"]').waitFor()
   await search.focus()
   if (!baseline) assert.ok(await search.evaluate(element => Number.parseFloat(getComputedStyle(element).outlineWidth)) >= 2)
+  if (!baseline) {
+    await dock.locator('#plugins-hub-tab').click()
+    const suite = dock.locator('#workbench-suite')
+    await suite.locator(':scope > summary').click()
+    await suite.locator('select').selectOption('@linxin666/dsh-ssh')
+    const ssh = main.locator('[data-dsh-ssh-view]')
+    await ssh.waitFor({ state: 'attached', timeout: 60_000 })
+    await suite.locator('output button').click()
+    await ssh.waitFor({ state: 'visible', timeout: 45_000 })
+  }
   assert.deepEqual(errors, [])
   await writeFile(join(output, 'result.json'), JSON.stringify({ baseline, mode: 'isolated-windows-electron', samples, errors }, null, 2) + '\n')
   console.log(JSON.stringify({ passed: true, baseline, output, samples }))

@@ -35,7 +35,8 @@
     "dependencyOnly": [
       "@linxin666/dsh-client-ui-mode-switcher",
       "@linxin666/dsh-particle-theme",
-      "@linxin666/dsh-web-ui-all"
+      "@linxin666/dsh-web-ui-all",
+      "@ningbainb/ningbainbdsh"
     ],
     "repairBundle": "@linxin666/dsh-desktop-repair",
     "aggregateEntries": [
@@ -1178,6 +1179,23 @@
         "desktopAcceptance": [
           "Start fresh and existing Desktop profiles and inspect all preserved plugin surfaces."
         ],
+        "results": []
+      }
+    },
+    {
+      "name": "@ningbainb/ningbainbdsh",
+      "selection": { "version": "0.1.0", "source": "workspace", "path": "packages/dsh-ningbainbdsh" },
+      "publicSnapshot": {
+        "status": "not-found",
+        "latest": null,
+        "checkedAt": "2026-11-30T18:34:43.690Z",
+        "url": "https://registry.npmjs.org/%40ningbainb%2Fningbainbdsh"
+      },
+      "reason": "Compose the workspace suite into the desktop profile with the existing loader IDs and user preferences.",
+      "desktopContracts": ["Single mount per feature", "Skin-independent membership", "Read-only on-demand module directory"],
+      "validation": {
+        "automatedChecks": ["scripts/ningbainbdsh.test.mjs", "apps/dsh-desktop/test/workbench-suite.test.mjs"],
+        "desktopAcceptance": ["Open the suite in Extension Dock and inspect a member in the installed application."],
         "results": []
       }
     },
