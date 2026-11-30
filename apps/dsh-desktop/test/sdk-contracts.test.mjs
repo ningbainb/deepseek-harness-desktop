@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { parse } from 'yaml'
+import { desktopFamilyPackage } from '../src/desktop-package-identity.mjs'
 import { resolveRuntimePackages } from '../src/profile.mjs'
 
 const appRequire = createRequire(new URL('../package.json', import.meta.url))
@@ -36,7 +37,7 @@ test('every bundled custom persona validates against the installed official SDK'
   const runtimePackages = resolveRuntimePackages()
   for (const id of ['liangshen', 'value-mode']) {
     for (const path of [new URL(`../../../packages/dsh-${id}/presets/${id}/agent.cordis.yml`, import.meta.url),
-      join(runtimePackages.get(`@linxin666/dsh-${id}`), 'presets', id, 'agent.cordis.yml')]) {
+      join(runtimePackages.get(desktopFamilyPackage(`@ningbainb/dsh-${id}`)), 'presets', id, 'agent.cordis.yml')]) {
       const rows = parse(await readFile(path, 'utf8'), {
         customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: value => value }],
       })

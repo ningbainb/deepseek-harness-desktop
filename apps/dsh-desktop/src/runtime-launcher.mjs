@@ -51,6 +51,8 @@ import { installChildPrivacyBoundaries } from './runtime-privacy-environment.mjs
 import { adaptDesktopCommunityIndexPatches, installDesktopWorkshopIndexFetch, installDesktopWorkshopInventory } from './runtime-community-index.mjs'
 import { installDesktopContextPriceCatalogFetch } from './runtime-context-price-catalog.mjs'
 import { installDesktopSubagentListCompatibility } from './runtime-subagent-list-compat.mjs'
+import { desktopPackageAliases } from './desktop-package-identity.mjs'
+import { installPackagedWorkspaceResolution } from './packaged-workspace-resolution.mjs'
 import { installDesktopMarketTeamCompatibility } from './runtime-market-team-compat.mjs'
 import { createDesktopConfigurationGuard } from './runtime-config-identity.mjs'
 import {
@@ -198,6 +200,12 @@ function createReadySignal() {
 }
 
 async function run() {
+  // Node executes the material launcher, including during config dumps and
+  // profile preparation before the Cordis context has been constructed.
+  const appRoot = dirname(require.resolve('../package.json'))
+  if (basename(appRoot) === 'app.asar.unpacked') {
+    installPackagedWorkspaceResolution(join(appRoot, 'node_modules'), desktopPackageAliases)
+  }
   // Consume before layered environment loading so plugins and their children
   // never inherit the Desktop's private stop capability.
   const shutdownControl = consumeRuntimeShutdownControl()

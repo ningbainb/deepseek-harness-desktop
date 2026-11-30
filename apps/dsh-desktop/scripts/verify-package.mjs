@@ -29,6 +29,7 @@ import {
 } from '../src/profile.mjs'
 import { verifyPackagedRuntimeCriticalFiles, verifyWindowsSharpBinding } from './packaged-runtime-integrity.mjs'
 import { verifyPackagedRuntimeSdkIdentity } from './packaged-runtime-sdk-identity.mjs'
+import { verifyPackagedWorkspaceAliases } from './verify-packaged-workspace-aliases.mjs'
 import { assertPackagedUpdateIdentity } from '../src/update-identity.mjs'
 import { createCommunityQrImage } from '../src/community.mjs'
 import {
@@ -531,6 +532,7 @@ if (!settingsBridge.includes('"particle-theme"')) {
   throw new Error('packaged settings bridge is missing the particle-theme namespace')
 }
 await access(join(resources, 'app.asar'))
+console.log(`verified ${await verifyPackagedWorkspaceAliases(resources)} relocatable workspace package entry points`)
 const packagedSdkIdentity = await verifyPackagedRuntimeSdkIdentity(resources, {
   expectedManifest: desktopManifest,
   sourceDirectory: join(appDir, 'src'),

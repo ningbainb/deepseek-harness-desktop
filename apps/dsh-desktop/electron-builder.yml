@@ -19,6 +19,7 @@ electronLanguages:
   - en-US
   - zh-CN
   - zh-TW
+beforePack: scripts/packaged-workspace-aliases.mjs
 afterPack: scripts/after-pack.cjs
 
 extraResources:

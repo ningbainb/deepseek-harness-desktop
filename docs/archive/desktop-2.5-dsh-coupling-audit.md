@@ -1286,10 +1286,10 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/runtime-graph-validator.mjs | 271 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-integrity-audit.mjs | 22 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-integrity-audit.mjs | 29 | profileDir |
-| profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 211 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 212 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 228 | profileDir |
-| profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 235 | profileDir |
+| profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 219 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 220 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 236 | profileDir |
+| profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 243 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-provider.mjs | 224 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-provider.mjs | 228 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-provider.mjs | 229 | profileDir |
@@ -2165,9 +2165,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/runtime-provider.test.mjs | 222 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-provider.test.mjs | 236 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-settings-reload.test.mjs | 102 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/test/sdk-contracts.test.mjs | 9 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/test/sdk-contracts.test.mjs | 36 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/test/sdk-contracts.test.mjs | 59 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/test/sdk-contracts.test.mjs | 10 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/test/sdk-contracts.test.mjs | 37 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/test/sdk-contracts.test.mjs | 60 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/test/session-preservation.test.mjs | 23 | profileDir |
 | profile-home | apps/dsh-desktop/test/sidebar-terminal-routing.test.mjs | 7 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/test/sidebar-terminal-routing.test.mjs | 22 | resolveRuntimePackages |
