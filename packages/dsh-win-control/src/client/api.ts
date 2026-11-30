@@ -40,7 +40,7 @@ export interface WinControlStateResponse {
 type SavedSettings = { settings: WinControlSettings; problems: string[] }
 
 export class BridgeSyncPendingError extends Error {
-  constructor(readonly saved: SavedSettings, readonly linkedProfile: boolean) { super(BRIDGE_SYNC_PENDING) }
+  constructor(readonly saved: SavedSettings, readonly linkedProfile: boolean, readonly backupFile?: string) { super(BRIDGE_SYNC_PENDING) }
 }
 
 const HEADERS = {
@@ -61,7 +61,8 @@ async function callApi<T>(path: string, init?: RequestInit): Promise<T> {
     if (path === '/settings' && response.status === 500) {
       const receipt = await response.json().catch(() => null)
       if (receipt?.error === BRIDGE_SYNC_PENDING && receipt.settings?.bridge && receipt.settings?.plugin && Array.isArray(receipt.problems)) {
-        throw new BridgeSyncPendingError({ settings: receipt.settings, problems: receipt.problems }, receipt.reason === 'profile-link-unavailable')
+        const backupFile = receipt.reason === 'profile-backup-retained' && typeof receipt.backupFile === 'string' ? receipt.backupFile : undefined
+        throw new BridgeSyncPendingError({ settings: receipt.settings, problems: receipt.problems }, receipt.reason === 'profile-link-unavailable', backupFile)
       }
     }
     throw new Error(`win-control request failed (${response.status})`)

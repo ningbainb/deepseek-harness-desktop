@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -10,7 +10,7 @@ import { apply } from '../src/index.ts'
 
 vi.mock('node:fs', async original => {
   const fs = await original<typeof import('node:fs')>()
-  return { ...fs, renameSync: vi.fn(fs.renameSync) }
+  return { ...fs, renameSync: vi.fn(fs.renameSync), linkSync: vi.fn(fs.linkSync) }
 })
 const native = await vi.importActual<typeof import('node:fs')>('node:fs')
 let home: string
@@ -28,6 +28,7 @@ beforeEach(() => {
 })
 afterEach(() => {
   vi.mocked(renameSync).mockReset()
+  vi.mocked(linkSync).mockReset()
   vi.restoreAllMocks()
   vi.unstubAllEnvs()
   rmSync(home, { recursive: true, force: true })
@@ -35,11 +36,12 @@ afterEach(() => {
 
 function refuseFirstMoves(code: string, count: number, refuseRestore = false) {
   let attempts = 0
-  vi.mocked(renameSync).mockImplementation((from, to) => {
+  const failIfRequested = (from: import('node:fs').PathLike, to: import('node:fs').PathLike) => {
     if (to === file && String(from).includes('.tmp-') && attempts++ < count) throw Object.assign(new Error('busy profile'), { code })
     if (refuseRestore && to === file && String(from).includes('.backup-')) throw new Error('recovery destination unavailable')
-    native.renameSync(from, to)
-  })
+  }
+  vi.mocked(renameSync).mockImplementation((from, to) => { failIfRequested(from, to); native.renameSync(from, to) })
+  vi.mocked(linkSync).mockImplementation((from, to) => { failIfRequested(from, to); native.linkSync(from, to) })
 }
 
 it('preserves exact unmanaged bytes, styles the managed block to match CRLF and makes retries idempotent', () => {
@@ -89,6 +91,41 @@ it.runIf(process.platform === 'win32')('leaves the previous bytes in the backup 
   const files = readdirSync(profile)
   expect(files).toEqual([expect.stringContaining('.backup-')])
   expect(readFileSync(join(profile, files[0]), 'utf8')).toBe(otherPlugin)
+  expect(() => writeBridgeOverrideFile(profile, exe, defaultSettings())).toThrow(files[0])
+  expect(readdirSync(profile)).toEqual(files)
+})
+
+it.runIf(process.platform === 'win32')('retains both versions if another writer saves during Windows recovery', () => {
+  const newer = '- id: separately-saved\n  disabled: true\n'
+  refuseFirstMoves('EPERM', 1)
+  vi.mocked(linkSync).mockImplementation((from, to) => {
+    if (to === file && String(from).includes('.tmp-')) writeFileSync(file, newer)
+    native.linkSync(from, to)
+  })
+  expect(() => writeBridgeOverrideFile(profile, exe, defaultSettings())).toThrow()
+  expect(readFileSync(file, 'utf8')).toBe(newer)
+  const backups = readdirSync(profile).filter(path => path.includes('.backup-'))
+  expect(backups).toHaveLength(1)
+  expect(readFileSync(join(profile, backups[0]), 'utf8')).toBe(otherPlugin)
+})
+
+it('creates a new patch on filesystems without hard links and keeps a competing first save', () => {
+  rmSync(file)
+  let race = false
+  vi.mocked(linkSync).mockImplementation((from, to) => {
+    if (to === file && String(from).includes('.tmp-')) {
+      if (race) writeFileSync(file, otherPlugin)
+      throw Object.assign(new Error('hard links unavailable'), { code: 'ENOTSUP' })
+    }
+    native.linkSync(from, to)
+  })
+  expect(writeBridgeOverrideFile(profile, exe, defaultSettings())).toBe(file)
+  expect(readFileSync(file, 'utf8')).toContain(PROFILE_BLOCK_BEGIN)
+  rmSync(file)
+  race = true
+  expect(() => writeBridgeOverrideFile(profile, exe, defaultSettings())).toThrow()
+  expect(readFileSync(file, 'utf8')).toBe(otherPlugin)
+  expect(readdirSync(profile)).toEqual(['cordis.patch.yml'])
 })
 
 it('keeps comments around an empty YAML list and refuses a nonempty flow list without changing it', () => {
@@ -169,6 +206,20 @@ it('reports a committed settings save, reapplies grants and retries profile sync
   expect(await request('POST', partial.body.settings)).toEqual({ status: 200, body: { settings, problems: [] } })
   expect(readFileSync(file, 'utf8').split(PROFILE_BLOCK_BEGIN)).toHaveLength(2)
   expect(existsSync(join(profile, 'package.json'))).toBe(true)
+
+  if (process.platform === 'win32') {
+    settings.bridge.screenshotScale = 1
+    refuseFirstMoves('EPERM', 2, true)
+    const recovery = await request('POST', settings)
+    expect(recovery).toMatchObject({ status: 500, body: { error: 'bridge-profile-sync-pending', reason: 'profile-backup-retained', settings } })
+    const retained = recovery.body.backupFile
+    expect(retained).toMatch(/^cordis\.patch\.yml\.backup-[a-f0-9-]+$/u)
+    expect(readFileSync(join(profile, retained), 'utf8')).toContain(otherPlugin)
+    expect(await request('POST', settings)).toEqual(recovery)
+    native.renameSync(join(profile, retained), file)
+    vi.mocked(renameSync).mockImplementation(native.renameSync)
+    vi.mocked(linkSync).mockImplementation(native.linkSync)
+  }
 
   rmSync(file)
   const outside = join(home, 'other')

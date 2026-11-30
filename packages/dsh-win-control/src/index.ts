@@ -25,6 +25,7 @@ import { probeDesktop } from './host/desktop-probe.ts'
 import { probeMirrors, type MirrorProbeResult } from './host/mirrors.ts'
 import {
   BridgeProfileLinkError,
+  BridgeProfileRecoveryError,
   createToolchainInstaller,
   listManagedVersions,
   managedToolchainRoot,
@@ -183,8 +184,9 @@ export function apply(ctx: Context): void {
             if (!profileDir) throw new Error('No active bridge profile')
             writeBridgeOverrideFile(profileDir, installed.executable, cachedSettings, installed.version)
           } catch (error) {
-            const reason = error instanceof BridgeProfileLinkError ? 'profile-link-unavailable' : undefined
-            sendJson(response, 500, { error: BRIDGE_SYNC_PENDING, reason, ...saved })
+            const detail = error instanceof BridgeProfileRecoveryError ? { reason: 'profile-backup-retained', backupFile: error.backupFile }
+              : error instanceof BridgeProfileLinkError ? { reason: 'profile-link-unavailable' } : {}
+            sendJson(response, 500, { error: BRIDGE_SYNC_PENDING, ...detail, ...saved })
             return
           }
         }

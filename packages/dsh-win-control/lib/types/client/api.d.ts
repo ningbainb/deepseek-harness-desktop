@@ -45,7 +45,8 @@ type SavedSettings = {
 export declare class BridgeSyncPendingError extends Error {
     readonly saved: SavedSettings;
     readonly linkedProfile: boolean;
-    constructor(saved: SavedSettings, linkedProfile: boolean);
+    readonly backupFile?: string | undefined;
+    constructor(saved: SavedSettings, linkedProfile: boolean, backupFile?: string | undefined);
 }
 export declare function fetchWinControlState(sessionId?: string | null): Promise<WinControlStateResponse>;
 export declare function setSessionWinControlGrant(sessionId: string, enabled: boolean): Promise<{

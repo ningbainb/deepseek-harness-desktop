@@ -46,6 +46,10 @@ export declare function upsertBridgeOverride(existingYaml: string, block: string
 export declare class BridgeProfileLinkError extends Error {
     constructor();
 }
+export declare class BridgeProfileRecoveryError extends Error {
+    readonly backupFile: string;
+    constructor(backupFile: string, cause?: unknown);
+}
 export declare function writeBridgeOverrideFile(profileDir: string, executable: string, settings: WinControlSettings, version?: string): string;
 export declare function resolveActiveProfileDirectory(home?: string): string | null;
 export interface ToolchainInstallerOptions {

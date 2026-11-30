@@ -2,7 +2,7 @@ import { getHostService } from "./core/get-host-service.js";
 import { BRIDGE_SYNC_PENDING, PINNED_WINDOWS_MCP_VERSION, ROUTE_PREFIX, defaultSettings, } from "./core/settings.js";
 import { readSettings, resolveDshHome, writeSettingsAtomic, } from "./host/settings-store.js";
 import { probeMirrors } from "./host/mirrors.js";
-import { BridgeProfileLinkError, createToolchainInstaller, listManagedVersions, managedToolchainRoot, resolveActiveProfileDirectory, writeBridgeOverrideFile, } from "./host/toolchain.js";
+import { BridgeProfileLinkError, BridgeProfileRecoveryError, createToolchainInstaller, listManagedVersions, managedToolchainRoot, resolveActiveProfileDirectory, writeBridgeOverrideFile, } from "./host/toolchain.js";
 import { WinControlGate, collectBridgedCatalog } from "./host/tool-gate.js";
 export { BRIDGE_ROW_ID, EXCLUDABLE_TOOLS, MIRROR_IDS, PACKAGE_ID, PINNED_WINDOWS_MCP_VERSION, ROUTE_PREFIX, SCREENSHOT_BACKENDS, SCREENSHOT_SCALES, defaultSettings, normalizeSettings, } from "./core/settings.js";
 export { readSettings, resolveDshHome, writeSettingsAtomic, } from "./host/settings-store.js";
@@ -115,8 +115,9 @@ export function apply(ctx) {
                         writeBridgeOverrideFile(profileDir, installed.executable, cachedSettings, installed.version);
                     }
                     catch (error) {
-                        const reason = error instanceof BridgeProfileLinkError ? 'profile-link-unavailable' : undefined;
-                        sendJson(response, 500, { error: BRIDGE_SYNC_PENDING, reason, ...saved });
+                        const detail = error instanceof BridgeProfileRecoveryError ? { reason: 'profile-backup-retained', backupFile: error.backupFile }
+                            : error instanceof BridgeProfileLinkError ? { reason: 'profile-link-unavailable' } : {};
+                        sendJson(response, 500, { error: BRIDGE_SYNC_PENDING, ...detail, ...saved });
                         return;
                     }
                 }

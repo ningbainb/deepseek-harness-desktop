@@ -26,6 +26,7 @@ export declare const zh: {
     runDoctor: string;
     saveSettings: string;
     retryBridgeSync: string;
+    bridgeSyncRecovery: string;
     bridgeSyncLink: string;
     bridgeSyncPending: string;
     saving: string;

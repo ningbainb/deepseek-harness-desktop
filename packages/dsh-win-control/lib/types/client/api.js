@@ -2,10 +2,12 @@ import { BRIDGE_SYNC_PENDING } from "../core/settings.js";
 export class BridgeSyncPendingError extends Error {
     saved;
     linkedProfile;
-    constructor(saved, linkedProfile) {
+    backupFile;
+    constructor(saved, linkedProfile, backupFile) {
         super(BRIDGE_SYNC_PENDING);
         this.saved = saved;
         this.linkedProfile = linkedProfile;
+        this.backupFile = backupFile;
     }
 }
 const HEADERS = {
@@ -25,7 +27,8 @@ async function callApi(path, init) {
         if (path === '/settings' && response.status === 500) {
             const receipt = await response.json().catch(() => null);
             if (receipt?.error === BRIDGE_SYNC_PENDING && receipt.settings?.bridge && receipt.settings?.plugin && Array.isArray(receipt.problems)) {
-                throw new BridgeSyncPendingError({ settings: receipt.settings, problems: receipt.problems }, receipt.reason === 'profile-link-unavailable');
+                const backupFile = receipt.reason === 'profile-backup-retained' && typeof receipt.backupFile === 'string' ? receipt.backupFile : undefined;
+                throw new BridgeSyncPendingError({ settings: receipt.settings, problems: receipt.problems }, receipt.reason === 'profile-link-unavailable', backupFile);
             }
         }
         throw new Error(`win-control request failed (${response.status})`);

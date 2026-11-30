@@ -176,7 +176,10 @@ export function WinControlCard({ t }: WinControlCardProps) {
       if (error instanceof BridgeSyncPendingError) {
         acceptSaved(error.saved.settings)
         setBridgeSyncPending(true)
-        setFeedback({ kind: 'err', text: t(error.linkedProfile ? 'bridgeSyncLink' : 'bridgeSyncPending') })
+        const { backupFile } = error
+        const text = backupFile ? t('bridgeSyncRecovery').replace('{file}', () => backupFile)
+          : t(error.linkedProfile ? 'bridgeSyncLink' : 'bridgeSyncPending')
+        setFeedback({ kind: 'err', text })
       } else {
         setFeedback({ kind: 'err', text: t('saveError') })
       }

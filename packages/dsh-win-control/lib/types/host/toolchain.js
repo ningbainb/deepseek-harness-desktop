@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import { BRIDGE_ROW_ID, PINNED_WINDOWS_MCP_VERSION, } from "../core/settings.js";
 import { resolveDshHome } from "./settings-store.js";
 import { MIRROR_CANDIDATES, probeMirrors } from "./mirrors.js";
@@ -285,10 +285,46 @@ function readProfilePatch(path) {
         throw error;
     }
 }
+export class BridgeProfileRecoveryError extends Error {
+    backupFile;
+    constructor(backupFile, cause) {
+        super('Previous bridge profile retained at ' + backupFile, { cause });
+        this.backupFile = backupFile;
+    }
+}
+function retainedBackup(destination) {
+    const prefix = basename(destination) + '.backup-';
+    const suffix = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/iu;
+    try {
+        return readdirSync(dirname(destination)).find(name => name.startsWith(prefix) && suffix.test(name.slice(prefix.length)));
+    }
+    catch (error) {
+        if (error.code !== 'ENOENT')
+            throw error;
+    }
+}
+function createPatchExclusively(source, destination) {
+    try {
+        linkSync(source, destination);
+    }
+    catch (error) {
+        const code = error.code ?? '';
+        if (!['EPERM', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP'].includes(code))
+            throw error;
+        // FAT and some shares lack hard links. EXCL still protects a concurrent first save.
+        copyFileSync(source, destination, constants.COPYFILE_EXCL);
+    }
+}
 export function writeBridgeOverrideFile(profileDir, executable, settings, version = PINNED_WINDOWS_MCP_VERSION) {
     const patchPath = join(profileDir, 'cordis.patch.yml');
     const destination = profilePatchDestination(patchPath);
     const previous = readProfilePatch(destination);
+    const recoveryFile = (name) => relative(realpathSync(profileDir), join(dirname(destination), name));
+    if (!previous) {
+        const retained = retainedBackup(destination);
+        if (retained)
+            throw new BridgeProfileRecoveryError(recoveryFile(retained));
+    }
     const updated = upsertBridgeOverride(previous?.yaml ?? '', buildBridgeOverrideBlock(executable, settings, version));
     if (previous?.yaml === updated)
         return patchPath;
@@ -312,28 +348,38 @@ export function writeBridgeOverrideFile(profileDir, executable, settings, versio
                 throw new Error('Bridge profile changed during save');
         };
         ensureUnchanged();
+        if (!previous) {
+            createPatchExclusively(temporary, destination);
+            return patchPath;
+        }
         try {
             renameSync(temporary, destination);
         }
         catch (error) {
             const code = error.code ?? '';
-            if (!previous || process.platform !== 'win32' || !['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(code))
+            if (process.platform !== 'win32' || !['EEXIST', 'EPERM', 'EACCES', 'EBUSY'].includes(code))
                 throw error;
             ensureUnchanged();
             renameSync(destination, backup);
             try {
-                renameSync(temporary, destination);
+                linkSync(temporary, destination);
             }
             catch (replacementError) {
                 try {
-                    renameSync(backup, destination);
+                    linkSync(backup, destination);
+                    rmSync(backup);
                 }
                 catch (recoveryError) {
-                    throw new AggregateError([replacementError, recoveryError], 'Previous bridge profile retained at ' + backup);
+                    throw new BridgeProfileRecoveryError(recoveryFile(basename(backup)), new AggregateError([replacementError, recoveryError]));
                 }
                 throw replacementError;
             }
-            rmSync(backup);
+            try {
+                rmSync(backup);
+            }
+            catch (error) {
+                throw new BridgeProfileRecoveryError(recoveryFile(basename(backup)), error);
+            }
         }
         return patchPath;
     }

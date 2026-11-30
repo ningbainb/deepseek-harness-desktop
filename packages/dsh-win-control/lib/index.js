@@ -1,9 +1,9 @@
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -648,10 +648,45 @@ function readProfilePatch(path) {
 		throw error;
 	}
 }
+var BridgeProfileRecoveryError = class extends Error {
+	backupFile;
+	constructor(backupFile, cause) {
+		super("Previous bridge profile retained at " + backupFile, { cause });
+		this.backupFile = backupFile;
+	}
+};
+function retainedBackup(destination) {
+	const prefix = basename(destination) + ".backup-";
+	const suffix = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/iu;
+	try {
+		return readdirSync(dirname(destination)).find((name) => name.startsWith(prefix) && suffix.test(name.slice(prefix.length)));
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
+	}
+}
+function createPatchExclusively(source, destination) {
+	try {
+		linkSync(source, destination);
+	} catch (error) {
+		const code = error.code ?? "";
+		if (![
+			"EPERM",
+			"ENOSYS",
+			"ENOTSUP",
+			"EOPNOTSUPP"
+		].includes(code)) throw error;
+		copyFileSync(source, destination, constants.COPYFILE_EXCL);
+	}
+}
 function writeBridgeOverrideFile(profileDir, executable, settings, version = PINNED_WINDOWS_MCP_VERSION) {
 	const patchPath = join(profileDir, "cordis.patch.yml");
 	const destination = profilePatchDestination(patchPath);
 	const previous = readProfilePatch(destination);
+	const recoveryFile = (name) => relative(realpathSync(profileDir), join(dirname(destination), name));
+	if (!previous) {
+		const retained = retainedBackup(destination);
+		if (retained) throw new BridgeProfileRecoveryError(recoveryFile(retained));
+	}
 	const updated = upsertBridgeOverride(previous?.yaml ?? "", buildBridgeOverrideBlock(executable, settings, version));
 	if (previous?.yaml === updated) return patchPath;
 	mkdirSync(profileDir, { recursive: true });
@@ -671,11 +706,15 @@ function writeBridgeOverrideFile(profileDir, executable, settings, version = PIN
 			if (previous ? !current?.bytes.equals(previous.bytes) : current) throw new Error("Bridge profile changed during save");
 		};
 		ensureUnchanged();
+		if (!previous) {
+			createPatchExclusively(temporary, destination);
+			return patchPath;
+		}
 		try {
 			renameSync(temporary, destination);
 		} catch (error) {
 			const code = error.code ?? "";
-			if (!previous || process.platform !== "win32" || ![
+			if (process.platform !== "win32" || ![
 				"EEXIST",
 				"EPERM",
 				"EACCES",
@@ -684,16 +723,21 @@ function writeBridgeOverrideFile(profileDir, executable, settings, version = PIN
 			ensureUnchanged();
 			renameSync(destination, backup);
 			try {
-				renameSync(temporary, destination);
+				linkSync(temporary, destination);
 			} catch (replacementError) {
 				try {
-					renameSync(backup, destination);
+					linkSync(backup, destination);
+					rmSync(backup);
 				} catch (recoveryError) {
-					throw new AggregateError([replacementError, recoveryError], "Previous bridge profile retained at " + backup);
+					throw new BridgeProfileRecoveryError(recoveryFile(basename(backup)), new AggregateError([replacementError, recoveryError]));
 				}
 				throw replacementError;
 			}
-			rmSync(backup);
+			try {
+				rmSync(backup);
+			} catch (error) {
+				throw new BridgeProfileRecoveryError(recoveryFile(basename(backup)), error);
+			}
 		}
 		return patchPath;
 	} finally {
@@ -1528,7 +1572,10 @@ function apply(ctx) {
 				} catch (error) {
 					sendJson(response, 500, {
 						error: BRIDGE_SYNC_PENDING,
-						reason: error instanceof BridgeProfileLinkError ? "profile-link-unavailable" : void 0,
+						...error instanceof BridgeProfileRecoveryError ? {
+							reason: "profile-backup-retained",
+							backupFile: error.backupFile
+						} : error instanceof BridgeProfileLinkError ? { reason: "profile-link-unavailable" } : {},
 						...saved
 					});
 					return;
