@@ -86,7 +86,8 @@ export function summarizeMemorySamples(samples, { idleMs, windowMs }) {
 
 export function createMemorySample(rows, rootProcessId, elapsedMs) {
   const tree = selectProcessTree(rows, rootProcessId)
-  const runtimeRows = tree.filter(row => /@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js/iu.test(row.commandLine))
+  const runtimeRows = tree.filter(row => row.name.toLowerCase() !== 'dsh-runtime-console.exe'
+    && /@deepseek-ai[\\/]dsh[\\/]lib[\\/]bin\.js/iu.test(row.commandLine))
   return Object.freeze({
     elapsedMs: numericField(elapsedMs, 'elapsedMs'),
     totalWorkingSetBytes: tree.reduce((total, row) => total + row.workingSetBytes, 0),

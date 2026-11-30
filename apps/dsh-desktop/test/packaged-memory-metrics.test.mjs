@@ -36,6 +36,13 @@ test('memory samples total the application tree and identify the DSH host', () =
   })
 })
 
+test('console parent is included in desktop memory exactly once and excluded from Host memory', () => {
+  const parent = { ...rows[1], name: 'dsh-runtime-console.exe', commandLine: rows[2].commandLine }
+  const sample = createMemorySample([rows[0], parent, rows[2]], 10, 1)
+  assert.equal(sample.totalWorkingSetBytes, 220)
+  assert.equal(sample.runtimeWorkingSetBytes, 40)
+})
+
 test('memory summaries use only the final idle window and compute even medians', () => {
   const sample = (elapsedMs, value) => ({
     elapsedMs,

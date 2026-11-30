@@ -75,6 +75,7 @@ try {
     const userData = join(root, 'user-data')
     const dshHome = join(root, 'dsh-home')
     await seedPrimaryRuntimePermissionForTest({ userData })
+    const launchedAt = performance.now()
     activeApplication = await electron.launch({
       executablePath: appPath,
       cwd: resolve('.'),
@@ -99,6 +100,10 @@ try {
       throw new Error(`${error.message}\nRecent runtime log:\n${log.slice(-8_000)}`, { cause: error })
     }
 
+    const composer = page.locator('[data-composer-card] textarea:enabled, [data-composer-card] [contenteditable="true"]:not([aria-disabled="true"])').first()
+    await composer.waitFor({ state: 'visible', timeout: 180_000 })
+    if (!await composer.isEditable()) throw new Error('Startup measurement requires an editable composer')
+    const editableMs = Math.round(performance.now() - launchedAt)
     const rootProcessId = activeApplication.process().pid
     const startedAt = Date.now()
     const samples = []
@@ -110,6 +115,7 @@ try {
     }
     rounds.push(Object.freeze({
       iteration: iteration + 1,
+      editableMs,
       ...summarizeMemorySamples(samples, { idleMs, windowMs }),
     }))
     await activeApplication.close()

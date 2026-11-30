@@ -8,7 +8,7 @@ import { performance } from 'node:perf_hooks'
 import { setTimeout as delay } from 'node:timers/promises'
 import { _electron as electron } from 'playwright'
 import { fileSha256 } from './file-sha256-fixture.mjs'
-import { createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
+import { rpc as runtimeRpc } from './runtime-rpc-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { waitForSessionLog } from './session-log-fixture.mjs'
 import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -45,7 +45,7 @@ const evidence = {
     ? 'Native packaged Windows application compatibility on an isolated Home: official previous executable, candidate continuation, candidate restart, saved session snapshot, previous executable. No installer or product registration.'
     : 'Native packaged Windows; one small cold message followed by same-Home, same-session warm continuation',
   modelScope: 'Loopback synthetic OpenAI SSE provider. localModelResponseMs is stub service time, not real cloud LLM latency.',
-  timingScope: 'All *Ms startup measurements use parent monotonic time since electron.launch invocation, including deterministic workspace/session navigation. Window visibility is the first actual isVisible() observation after inspector attachment, an upper bound with 20 ms polling.',
+  timingScope: 'All *Ms startup measurements use parent monotonic time since electron.launch invocation, including identification of the native selected session on first run and retained-session navigation on restart. Window visibility is the first actual isVisible() observation after inspector attachment, an upper bound with 20 ms polling.',
   startupLogScope: 'Logged renderer readiness and phase durations are reported separately; they do not establish usable input or successful submission.',
   fixture: 'verify-packaged-agent-work provider settings and RPC envelope; shared native session navigation, permission and session-log helpers',
   samples: [], httpRequests: [],
@@ -123,22 +123,36 @@ const server = createServer(async (request, response) => {
   }
 })
 
-// This is the official envelope used by verify-packaged-agent-work. Its script
-// is an executable journey, so importing it would launch the heavier scenario.
 async function rpc(page, method, payload) {
-  const result = await page.evaluate(async ({ method, payload, rpcId }) => {
-    const endpoint = method.replace('.', '/')
-    const field = method === 'session.list' ? '_request' : 'request'
-    const response = await fetch(`/api/${endpoint}`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ type: 'client-request', rpcId, method: endpoint, payload: { args: { [field]: payload } } }) })
-    return { status: response.status, body: await response.json().catch(() => undefined) }
-  }, { method, payload, rpcId: randomUUID() })
-  if (result.status !== 200 || result.body?.type !== 'server-response' || result.body?.result?.ok !== true) {
-    const error = Error(`Required official ${method} interface unavailable: ${JSON.stringify(result)}`)
+  try { return await runtimeRpc(page, method, payload) }
+  catch (cause) {
+    const error = Error(`Required official ${method} interface unavailable: ${cause.message}`, { cause })
     error.code = 'SESSION_COMPARISON_INTERFACE_UNAVAILABLE'
     throw error
   }
-  return result.body.result.value
+}
+
+// A fresh packaged Home opens its own blank. Reusing it is the normal first
+// send, and the native UI may legitimately skip a second session/create RPC.
+async function identifySelectedSession(page, fixtureRoot) {
+  const row = page.locator('[role="treeitem"][aria-selected="true"][data-row-key^="session:"]')
+  await row.waitFor({ state: 'visible', timeout: modelTimeout })
+  const key = await row.getAttribute('data-row-key')
+  const id = key.slice('session:'.length)
+  assert.ok(id, 'The visible native session row must have an identity')
+  const listed = await rpc(page, 'session.list', {})
+  const summary = listed.items.find(item => (item.sessionId ?? item.id) === id)
+  assert.ok(summary?.blank === true && !summary.running && typeof summary.cwd === 'string',
+    'The selected session must be a fresh, idle draft in the official session list')
+  const rel = relative(fixtureRoot, resolve(summary.cwd))
+  assert.ok(rel && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel),
+    'Only a Workspace inside this isolated benchmark may receive the first submission')
+  // The official create endpoint also resolves a registered Workspace by path.
+  const resolved = await rpc(page, 'workspace.create', { path: summary.cwd })
+  const workspaceId = resolved.workspace?.workspaceId ?? resolved.workspaceId
+  assert.equal(resolved.created, false, 'The selected session must already belong to a registered Workspace')
+  assert.ok(typeof workspaceId === 'string' && workspaceId.length > 0)
+  return { id, workspaceId }
 }
 
 async function dismissStartup(page, sample) {
@@ -214,10 +228,8 @@ async function measure(paths, mode, session, executable = options.executable) {
     })
     const navigationStarted = performance.now()
     if (mode === 'cold') {
-      const workspace = await rpc(page, 'workspace.create', { path: paths.workspace })
-      session.workspaceId = workspace?.workspace?.workspaceId ?? workspace?.workspaceId
-      assert.equal(typeof session.workspaceId, 'string', 'Required workspace.create result is unavailable; cannot compare this version')
-      session.id = await createSessionInWorkspace(page, session.workspaceId)
+      Object.assign(session, await identifySelectedSession(page, paths.root))
+      sample.sessionSelection = 'native-selected-draft'
       const selected = await rpc(page, 'session.selectModel', { sessionId: session.id, provider: 'agent-fixture', model })
       assert.equal(selected.selected.provider, 'agent-fixture')
       assert.equal(selected.selected.model, model)
@@ -303,8 +315,8 @@ try {
   const port = server.address().port
   for (let iteration = 0; iteration < iterations; iteration++) {
     const pairRoot = join(root, `pair-${iteration}`)
-    const paths = { root: pairRoot, iteration, identity: randomUUID(), userData: join(pairRoot, 'user-data'), home: join(pairRoot, 'home'), workspace: join(pairRoot, 'workspace') }
-    await Promise.all([paths.userData, paths.home, paths.workspace, join(pairRoot, 'documents')].map(path => mkdir(path, { recursive: true })))
+    const paths = { root: pairRoot, iteration, identity: randomUUID(), userData: join(pairRoot, 'user-data'), home: join(pairRoot, 'home') }
+    await Promise.all([paths.userData, paths.home, join(pairRoot, 'documents')].map(path => mkdir(path, { recursive: true })))
     // Model setup is preconfigured, while startup retains this release's fresh
     // installation defaults. Older versions preserve but do not interpret it.
     await mkdir(join(paths.home, 'profiles', 'desktop'), { recursive: true })
