@@ -9,7 +9,7 @@
  * - packages/dsh-web-ui-all/cordis.patch.yml (active cordis patch injection)
  * - packages/dsh-web-ui-all/package.json (aggregate workspace dependencies)
  * - apps/dsh-desktop/package.json (desktop application dependencies)
- * - apps/dsh-desktop/src/profile.mjs (desktop runtime bundles & skin catalog)
+ * - apps/dsh-desktop/src/profile-bundle-catalog.mjs (desktop runtime bundles & skins)
  * - desktop surfaces and verification test files
  *
  * Usage:
@@ -20,9 +20,30 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { collectPatchBlocks, parseManifest, parsePatchRows, resolveEntries } from './aggregate-manifest.mjs'
+import * as desktopCatalog from '../apps/dsh-desktop/src/profile-bundle-catalog.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolvePath(SCRIPT_DIR, '..')
+const AGGREGATE_DIR = join(REPO_ROOT, 'packages', 'dsh-web-ui-all')
+
+function mountedRows(rows, errors) {
+  const mounts = new Map()
+  for (const row of rows) {
+    if (row.operation === 'insert') {
+      if (mounts.has(row.id)) errors.push(`[PATCH DUPLICATE] Cordis insert id "${row.id}" occurs more than once.`)
+      mounts.set(row.id, row)
+    } else if (mounts.has(row.id)) {
+      mounts.set(row.id, { ...mounts.get(row.id), ...row })
+    }
+  }
+  return mounts
+}
+
+function hasEnabledMount(mounts, plugin) {
+  const row = mounts.get(plugin.patchId)
+  return row?.name === plugin.package && !row.disabled
+}
 
 /**
  * Pure validation logic for feature baseline consistency.
@@ -32,7 +53,7 @@ const REPO_ROOT = resolvePath(SCRIPT_DIR, '..')
  * @param {string} cordisPatchContent Raw cordis.patch.yml
  * @param {object} aggregatePkgJson Parsed packages/dsh-web-ui-all/package.json
  * @param {object} desktopPackageJson Parsed apps/dsh-desktop/package.json
- * @param {string} desktopProfileContent Raw apps/dsh-desktop/src/profile.mjs
+ * @param {object} profile Desktop profile bundle and skin catalog
  * @param {(relativePath: string) => boolean} fileExistsFn Function to check file existence
  * @returns {{ errors: string[], warnings: string[] }}
  */
@@ -42,7 +63,7 @@ export function validateFeatureBaseline(
   cordisPatchContent,
   aggregatePkgJson,
   desktopPackageJson,
-  desktopProfileContent,
+  profile,
   fileExistsFn = (p) => existsSync(join(REPO_ROOT, p))
 ) {
   const errors = []
@@ -53,15 +74,20 @@ export function validateFeatureBaseline(
     return { errors, warnings }
   }
 
-  const desktopDeps = new Set([
-    ...Object.keys(desktopPackageJson.dependencies || {}),
-    ...Object.keys(desktopPackageJson.devDependencies || {}),
-  ])
+  const desktopDeps = new Set(Object.keys(desktopPackageJson.dependencies ?? {}))
+  const aggregateDeps = new Set(Object.keys(aggregatePkgJson.dependencies ?? {}))
 
-  const aggregateDeps = new Set([
-    ...Object.keys(aggregatePkgJson.dependencies || {}),
-    ...Object.keys(aggregatePkgJson.devDependencies || {}),
-  ])
+  const patchSources = new Set(aggregateManifest.patchFrom.map(entry => resolvePath(AGGREGATE_DIR, entry)))
+  const dependencies = new Set(aggregateManifest.deps.map(entry => resolvePath(AGGREGATE_DIR, entry)))
+  const sourceBlocks = new Map(aggregateManifest.blocks?.map(block => [block.directory, mountedRows(block.rows, errors)]))
+  const dependencyNames = new Map(aggregateManifest.resolvedDeps?.map(({ entry, name }) => [resolvePath(AGGREGATE_DIR, entry), name]))
+  const inserted = mountedRows(parsePatchRows(cordisPatchContent, 'cordis.patch.yml', errors), errors)
+  const teamPackages = baseline.runtimeMigrations?.['desktop-v5.3.0']?.replacementPackages ?? []
+  const hasDesktopMount = name => {
+    if (teamPackages.includes(name)) return profile.AGENT_TEAM_RUNTIME_PACKAGES.includes(name)
+    if (name === aggregatePkgJson.name) return profile.DEPENDENCY_ONLY_BUNDLES.includes(name)
+    return profile.BUILTIN_BUNDLES.includes(name)
+  }
 
   // 1. Check all baseline plugins
   for (const plugin of baseline.plugins) {
@@ -72,20 +98,18 @@ export function validateFeatureBaseline(
 
     // Check aggregate.yml inclusion
     if (plugin.requiredInAggregate) {
-      const declaredInPatchFrom = aggregateManifest.patchFrom.some((entry) => {
-        return entry.includes(plugin.path.replace('packages/', '')) ||
-          (plugin.id === 'ui-skin-center' && (entry.includes('skin-center') || entry.includes('dsh-skins')))
-      })
-      if (!declaredInPatchFrom) {
+      const target = resolvePath(REPO_ROOT, plugin.path)
+      if (!patchSources.has(target)) {
         errors.push(`[AGGREGATE DRIFT] Plugin ${plugin.id} (${plugin.package}) is missing from aggregate.yml patchFrom!`)
       }
-
-      const declaredInDeps = aggregateManifest.deps.some((entry) => {
-        return entry.includes(plugin.path.replace('packages/', '')) ||
-          (plugin.id === 'ui-skin-center' && (entry.includes('skin-center') || entry.includes('dsh-skins')))
-      })
-      if (!declaredInDeps) {
+      if (!dependencies.has(target)) {
         errors.push(`[AGGREGATE DRIFT] Plugin ${plugin.id} (${plugin.package}) is missing from aggregate.yml deps!`)
+      }
+      if (dependencyNames.has(target) && dependencyNames.get(target) !== plugin.package) {
+        errors.push(`[AGGREGATE DRIFT] ${plugin.path} declares ${dependencyNames.get(target)} instead of ${plugin.package}.`)
+      }
+      if (sourceBlocks.has(target) && plugin.requiredInCordisPatch && !hasEnabledMount(sourceBlocks.get(target), plugin)) {
+        errors.push(`[PATCH MISSING] ${plugin.path} does not contribute the enabled row ${plugin.patchId} for ${plugin.package}.`)
       }
 
       // Check package.json in dsh-web-ui-all
@@ -96,8 +120,11 @@ export function validateFeatureBaseline(
 
     // Check cordis.patch.yml patch entry
     if (plugin.requiredInCordisPatch && plugin.patchId) {
-      const patchRegex = new RegExp(`id:\\s*['"]?${plugin.patchId}['"]?`)
-      if (!patchRegex.test(cordisPatchContent)) {
+      if (resolvePath(REPO_ROOT, plugin.path) === AGGREGATE_DIR &&
+        (aggregateManifest.self !== plugin.patchId || aggregatePkgJson.name !== plugin.package)) {
+        errors.push(`[AGGREGATE DRIFT] ${plugin.package} must mount its own self row "${plugin.patchId}".`)
+      }
+      if (!hasEnabledMount(inserted, plugin)) {
         errors.push(`[PATCH MISSING] Plugin ${plugin.id} cordis patch id "${plugin.patchId}" is not present in cordis.patch.yml!`)
       }
     }
@@ -109,10 +136,10 @@ export function validateFeatureBaseline(
       }
     }
 
-    // Check Desktop profile.mjs registration (either directly or via AGGREGATED_BUNDLES)
-    const isAggregated = desktopProfileContent.includes(`'${plugin.package}'`) ||
-      desktopProfileContent.includes(`"${plugin.package}"`)
-    if (!isAggregated) {
+    const registered = plugin.requiredInAggregate
+      ? profile.AGGREGATED_BUNDLES.includes(plugin.package) || (desktopDeps.has(plugin.package) && profile.DEPENDENCY_ONLY_BUNDLES.includes(plugin.package))
+      : hasDesktopMount(plugin.package)
+    if (!registered) {
       errors.push(`[PROFILE BUNDLE MISSING] Core plugin ${plugin.package} is not registered in apps/dsh-desktop profile.mjs!`)
     }
   }
@@ -123,7 +150,7 @@ export function validateFeatureBaseline(
       if (!desktopDeps.has(bundle)) {
         errors.push(`[DESKTOP BUILTIN REMOVED] Desktop builtin bundle ${bundle} is missing from apps/dsh-desktop dependencies!`)
       }
-      if (!desktopProfileContent.includes(`'${bundle}'`) && !desktopProfileContent.includes(`"${bundle}"`)) {
+      if (!hasDesktopMount(bundle)) {
         errors.push(`[DESKTOP BUILTIN MISSING] Builtin bundle ${bundle} is missing from apps/dsh-desktop profile.mjs BUILTIN_BUNDLES!`)
       }
     }
@@ -144,7 +171,7 @@ export function validateFeatureBaseline(
   // 4. Check Skin Catalog
   if (Array.isArray(baseline.skinCatalog)) {
     for (const skinId of baseline.skinCatalog) {
-      if (!desktopProfileContent.includes(`'${skinId}'`) && !desktopProfileContent.includes(`"${skinId}"`)) {
+      if (!profile.BUILTIN_SKIN_IDS.includes(skinId)) {
         errors.push(`[THEME SKIN MISSING] Built-in theme skin "${skinId}" is missing from apps/dsh-desktop profile.mjs BUILTIN_SKIN_IDS!`)
       }
     }
@@ -153,48 +180,31 @@ export function validateFeatureBaseline(
   return { errors, warnings }
 }
 
-function parseSimpleYaml(raw) {
-  const manifest = { patchFrom: [], deps: [], self: [] }
-  let section = null
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim()
-    if (!trimmed || trimmed.startsWith('#')) continue
-    const sectionMatch = trimmed.match(/^([A-Za-z0-9_-]+):\s*$/)
-    if (sectionMatch) {
-      section = sectionMatch[1]
-      continue
-    }
-    const entryMatch = trimmed.match(/^-\s+(.+)$/)
-    if (entryMatch && section && manifest[section]) {
-      manifest[section].push(entryMatch[1].trim().replace(/\s+#.*$/, ''))
-    }
-  }
-  return manifest
-}
-
 export function runBaselineCheck() {
   const baselinePath = join(REPO_ROOT, 'scripts', 'feature-baseline.json')
   const aggregatePath = join(REPO_ROOT, 'packages', 'dsh-web-ui-all', 'aggregate.yml')
   const cordisPatchPath = join(REPO_ROOT, 'packages', 'dsh-web-ui-all', 'cordis.patch.yml')
   const aggregatePkgPath = join(REPO_ROOT, 'packages', 'dsh-web-ui-all', 'package.json')
   const desktopPkgPath = join(REPO_ROOT, 'apps', 'dsh-desktop', 'package.json')
-  const desktopProfilePath = join(REPO_ROOT, 'apps', 'dsh-desktop', 'src', 'profile.mjs')
 
   const baseline = JSON.parse(readFileSync(baselinePath, 'utf8'))
-  const aggregateManifest = parseSimpleYaml(readFileSync(aggregatePath, 'utf8'))
+  const aggregateManifest = parseManifest(aggregatePath)
+  const manifestErrors = []
+  const sources = collectPatchBlocks(AGGREGATE_DIR, aggregateManifest, manifestErrors)
+  const resolvedDeps = resolveEntries(AGGREGATE_DIR, aggregateManifest.deps, 'deps', manifestErrors)
   const cordisPatchContent = readFileSync(cordisPatchPath, 'utf8')
   const aggregatePkg = JSON.parse(readFileSync(aggregatePkgPath, 'utf8'))
   const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, 'utf8'))
-  const desktopProfileContent = readFileSync(desktopProfilePath, 'utf8')
 
   const { errors, warnings } = validateFeatureBaseline(
     baseline,
-    aggregateManifest,
+    { ...aggregateManifest, patchFrom: sources.map(block => block.directory), blocks: sources, resolvedDeps },
     cordisPatchContent,
     aggregatePkg,
     desktopPkg,
-    desktopProfileContent
+    desktopCatalog
   )
+  errors.push(...manifestErrors)
 
   for (const warning of warnings) {
     console.warn(`[WARN] ${warning}`)

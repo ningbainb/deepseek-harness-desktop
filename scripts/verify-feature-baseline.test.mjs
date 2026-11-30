@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
 import { validateFeatureBaseline } from './verify-feature-baseline.mjs'
 
 const mockBaseline = {
@@ -44,11 +45,13 @@ const mockDesktopPkg = {
     'mock-builtin-bundle': '1.0.0',
   },
 }
-const mockDesktopProfile = `
-export const BUILTIN_BUNDLES = ['@deepseek-ai/dsh-base', 'mock-builtin-bundle']
-export const AGGREGATED_BUNDLES = ['@linxin666/dsh-mock-plugin']
-export const BUILTIN_SKIN_IDS = ['mock-theme']
-`
+const mockDesktopProfile = {
+  BUILTIN_BUNDLES: ['@deepseek-ai/dsh-base', 'mock-builtin-bundle'],
+  AGGREGATED_BUNDLES: ['@linxin666/dsh-mock-plugin'],
+  DEPENDENCY_ONLY_BUNDLES: [],
+  AGENT_TEAM_RUNTIME_PACKAGES: [],
+  BUILTIN_SKIN_IDS: ['mock-theme'],
+}
 
 test('validates complete baseline successfully', () => {
   const { errors } = validateFeatureBaseline(
@@ -61,6 +64,62 @@ test('validates complete baseline successfully', () => {
     () => true
   )
   assert.equal(errors.length, 0)
+})
+
+function errorsFor({ aggregate = mockAggregate, patch = mockCordisPatch, profile = mockDesktopProfile } = {}) {
+  return validateFeatureBaseline(mockBaseline, aggregate, patch, mockAggregatePkg, mockDesktopPkg, profile, () => true).errors
+}
+
+test('requires the actual aggregate directory for both patch sources and installed children', () => {
+  for (const section of ['patchFrom', 'deps']) {
+    const errors = errorsFor({ aggregate: { ...mockAggregate, [section]: ['../retired/dsh-mock-plugin', '../dsh-mock-plugin-preview'] } })
+    assert.ok(errors.some(error => error.includes('[AGGREGATE DRIFT]') && error.includes(section)))
+  }
+})
+
+test('requires an enabled insert row containing the exact id and package together', () => {
+  for (const patch of [
+    '# - id: mock-plugin\n#   name: "@linxin666/dsh-mock-plugin"',
+    mockCordisPatch.replace('id: mock-plugin', 'id: mock-plugin-preview'),
+    mockCordisPatch.replace('name: "@linxin666/dsh-mock-plugin"', 'name: "wrong-package"'),
+    mockCordisPatch + '\n      disabled: true',
+    mockCordisPatch + '\n- id: mock-plugin\n  disabled: true',
+    mockCordisPatch + '\n- id: mock-plugin\n  name: "other-package"',
+    '- id: mock-plugin\n  name: "@linxin666/dsh-mock-plugin"',
+    '- insert:\n    - id: other\n      name: "other"\n      config:\n        rows:\n          - id: mock-plugin\n            name: "@linxin666/dsh-mock-plugin"',
+  ]) assert.ok(errorsFor({ patch }).some(error => error.includes('[PATCH MISSING]')), patch)
+  assert.deepEqual(errorsFor({ patch: mockCordisPatch.replace('id: mock-plugin', "id: 'mock-plugin'") + '\n      disabled: false' }), [])
+  assert.deepEqual(errorsFor({ patch: mockCordisPatch + '\n      config:\n        disabled: true\n- id: mock-plugin\n  disabled: false' }), [])
+})
+
+test('comments, retired registrations and other profile roles do not preserve a missing entry', () => {
+  const profile = {
+    ...mockDesktopProfile, BUILTIN_BUNDLES: [], AGGREGATED_BUNDLES: [], BUILTIN_SKIN_IDS: [],
+    RETIRED_MANAGED_PACKAGES: ['mock-builtin-bundle', '@linxin666/dsh-mock-plugin', 'mock-theme'],
+    AGENT_TEAM_RUNTIME_PACKAGES: ['mock-builtin-bundle'],
+  }
+  const errors = errorsFor({ profile })
+  for (const label of ['[PROFILE BUNDLE MISSING]', '[DESKTOP BUILTIN MISSING]', '[THEME SKIN MISSING]']) {
+    assert.ok(errors.some(error => error.includes(label)), label)
+  }
+})
+
+test('an override in the source can disable a protected row even when the generated patch is stale', () => {
+  const directory = fileURLToPath(new URL('../packages/dsh-mock-plugin', import.meta.url))
+  const rows = [
+    { id: 'mock-plugin', operation: 'insert', name: '@linxin666/dsh-mock-plugin' },
+    { id: 'mock-plugin', operation: 'override', disabled: true },
+  ]
+  const aggregate = { ...mockAggregate, blocks: [{ directory, rows }] }
+  assert.ok(errorsFor({ aggregate }).some(error => error.includes('[PATCH MISSING]')))
+})
+
+test('production dependencies cannot be replaced by development-only registrations', () => {
+  const { errors } = validateFeatureBaseline(mockBaseline, mockAggregate, mockCordisPatch,
+    { devDependencies: mockAggregatePkg.dependencies }, { devDependencies: mockDesktopPkg.dependencies },
+    mockDesktopProfile, () => true)
+  assert.ok(errors.some(error => error.includes('[AGGREGATE DEP MISSING]')))
+  assert.ok(errors.some(error => error.includes('[DESKTOP DEPENDENCY REMOVED]')))
 })
 
 test('detects missing plugin directory', () => {
@@ -132,11 +191,7 @@ test('detects removed dependency in desktop package.json', () => {
 })
 
 test('detects removed builtin bundle in profile.mjs', () => {
-  const profileWithoutBuiltin = `
-export const BUILTIN_BUNDLES = ['@deepseek-ai/dsh-base']
-export const AGGREGATED_BUNDLES = ['@linxin666/dsh-mock-plugin']
-export const BUILTIN_SKIN_IDS = ['mock-theme']
-`
+  const profileWithoutBuiltin = { ...mockDesktopProfile, BUILTIN_BUNDLES: ['@deepseek-ai/dsh-base'] }
   const { errors } = validateFeatureBaseline(
     mockBaseline,
     mockAggregate,
@@ -163,11 +218,7 @@ test('detects missing surface e2e test script', () => {
 })
 
 test('detects missing theme skin in catalog', () => {
-  const profileWithoutSkin = `
-export const BUILTIN_BUNDLES = ['@deepseek-ai/dsh-base', 'mock-builtin-bundle']
-export const AGGREGATED_BUNDLES = ['@linxin666/dsh-mock-plugin']
-export const BUILTIN_SKIN_IDS = []
-`
+  const profileWithoutSkin = { ...mockDesktopProfile, BUILTIN_SKIN_IDS: [] }
   const { errors } = validateFeatureBaseline(
     mockBaseline,
     mockAggregate,

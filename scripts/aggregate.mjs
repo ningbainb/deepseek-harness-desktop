@@ -40,6 +40,7 @@ import {
 } from 'node:fs'
 import { dirname, join, relative, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { collectPatchBlocks, parseManifest, resolveEntries } from './aggregate-manifest.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolvePath(SCRIPT_DIR, '..')
@@ -86,122 +87,6 @@ function findAggregates() {
     .map((pkgDir) => ({ pkgDir, ymlPath: join(pkgDir, 'aggregate.yml') }))
 }
 
-/**
- * Parse the hand-written manifest. YAML subset on purpose: comment lines and
- * blank lines are skipped, "<key>:" lines start a section, "- <value>" lines
- * belong to the current section.
- */
-function parseManifest(ymlPath) {
-  const manifest = { patchFrom: [], deps: [], externalRows: [], self: null }
-  let section = null
-  for (const raw of readFileSync(ymlPath, 'utf8').split(/\r?\n/)) {
-    const line = raw.trim()
-    if (!line || line.startsWith('#')) continue
-    const sectionMatch = line.match(/^[A-Za-z0-9_-]+:\s*$/)
-    if (sectionMatch) {
-      section = line.slice(0, -1)
-      continue
-    }
-    const entryMatch = line.match(/^-\s+(.+)$/)
-    if (!entryMatch) continue
-    const entry = entryMatch[1].trim().replace(/\s+#.*$/, '')
-    if (section === 'patchFrom') manifest.patchFrom.push(entry)
-    else if (section === 'deps') manifest.deps.push(entry)
-    else if (section === 'externalRows') manifest.externalRows.push(entry)
-    else if (section === 'self') {
-      if (manifest.self !== null && manifest.self !== entry) {
-        console.warn(`aggregate.yml defines several self entries (${manifest.self}, ${entry}); keeping the last one`)
-      }
-      manifest.self = entry
-    }
-  }
-  return manifest
-}
-
-/** Extract {id, name} rows from a child's cordis.patch.yml (fixed format: "- id:" immediately followed by "name:"). */
-function parsePatchRows(patchPath, errors) {
-  const significant = []
-  for (const [i, raw] of readFileSync(patchPath, 'utf8').split(/\r?\n/).entries()) {
-    const text = raw.trim()
-    if (text && !text.startsWith('#')) {
-      significant.push({
-        text,
-        line: i + 1,
-        indent: raw.length - raw.trimStart().length,
-      })
-    }
-  }
-  const rows = []
-  let insertIndent = null
-  for (let i = 0; i < significant.length; i++) {
-    const current = significant[i]
-    if (current.text === '- insert:') {
-      insertIndent = current.indent
-      continue
-    }
-    if (insertIndent !== null && current.indent <= insertIndent) insertIndent = null
-    const idMatch = current.text.match(/^-\s*id:\s*(\S+)\s*$/)
-    if (!idMatch) continue
-    const next = significant[i + 1]
-    if (!next) {
-      errors.push(`${patchPath}:${significant[i].line}: "- id:" row without a following "name:" line`)
-      continue
-    }
-    const nameMatch = next.text.match(/^name:\s*(['"])([^'"]+)\1\s*$/)
-      || next.text.match(/^name:\s*(\S+)\s*$/)
-    if (!nameMatch) {
-      errors.push(`${patchPath}:${next.line}: expected a "name:" line after "- id: ${idMatch[1]}"`)
-      continue
-    }
-    rows.push({
-      id: idMatch[1],
-      name: nameMatch[2] ?? nameMatch[1],
-      operation: insertIndent !== null && current.indent > insertIndent ? 'insert' : 'override',
-    })
-    i++ // consume the paired name line
-  }
-  return rows
-}
-
-/**
- * Collect patch rows for one patchFrom entry. Aggregates expand recursively
- * (cycle-guarded); leaf bundles contribute the rows parsed from their own
- * cordis.patch.yml. Every block remembers its leaf entry and the chain of
- * aggregate entries it was reached through, for the comment headers.
- */
-function collectRows(pkgDir, entry, via, visited, errors, blocks) {
-  const manifestPath = join(pkgDir, 'aggregate.yml')
-  if (existsSync(manifestPath)) {
-    if (visited.has(pkgDir)) {
-      errors.push(`aggregate cycle: ${[...visited, pkgDir].join(' -> ')}`)
-      return
-    }
-    visited.add(pkgDir)
-    const manifest = parseManifest(manifestPath)
-    for (const sub of manifest.patchFrom) {
-      const subDir = resolvePath(pkgDir, sub)
-      if (!existsSync(subDir)) {
-        errors.push(`patchFrom target not found: ${manifestPath} -> ${sub} (${subDir})`)
-        continue
-      }
-      collectRows(subDir, sub, [...via, entry], visited, errors, blocks)
-    }
-    visited.delete(pkgDir)
-    return
-  }
-  const patchPath = join(pkgDir, 'cordis.patch.yml')
-  if (!existsSync(patchPath)) {
-    errors.push(`patchFrom target has no cordis.patch.yml: ${pkgDir} (via ${[...via, entry].join(' -> ')})`)
-    return
-  }
-  const rows = parsePatchRows(patchPath, errors)
-  if (rows.length === 0) {
-    errors.push(`no plugin rows parsed from ${patchPath}`)
-    return
-  }
-  blocks.push({ entry, via, rows })
-}
-
 /** Render the aggregate cordis.patch.yml: overrides plus per-source insert blocks. */
 function renderPatch(blocks) {
   const lines = [...PATCH_HEADER]
@@ -210,7 +95,8 @@ function renderPatch(blocks) {
     lines.push('', `# from ${block.entry}${chain}`)
     for (const row of block.rows.filter((candidate) => candidate.operation === 'override')) {
       lines.push(`- id: ${row.id}`)
-      lines.push(`  name: '${row.name}'`)
+      if (row.name) lines.push(`  name: '${row.name}'`)
+      if (row.disabled !== undefined) lines.push(`  disabled: ${row.disabled}`)
     }
     const inserts = block.rows.filter((candidate) => candidate.operation === 'insert')
     if (inserts.length > 0) {
@@ -222,32 +108,6 @@ function renderPatch(blocks) {
     }
   }
   return lines.join('\n') + '\n'
-}
-
-/** Resolve manifest entries to their package names (read from each child's package.json). */
-function resolveEntries(pkgDir, entries, section, errors) {
-  const resolved = []
-  for (const entry of entries) {
-    const depDir = resolvePath(pkgDir, entry)
-    const pkgPath = join(depDir, 'package.json')
-    if (!existsSync(pkgPath)) {
-      errors.push(`${section} target has no package.json: ${join(pkgDir, 'aggregate.yml')} -> ${entry} (${pkgPath})`)
-      continue
-    }
-    let name
-    try {
-      name = JSON.parse(readFileSync(pkgPath, 'utf8')).name
-    } catch (e) {
-      errors.push(`cannot read ${pkgPath}: ${e.message}`)
-      continue
-    }
-    if (!name) {
-      errors.push(`no "name" field in ${pkgPath}`)
-      continue
-    }
-    resolved.push({ name, entry })
-  }
-  return resolved
 }
 
 /**
@@ -282,16 +142,7 @@ const results = []
 for (const { pkgDir, ymlPath } of aggregates) {
   const rel = relative(REPO_ROOT, pkgDir)
   const manifest = parseManifest(ymlPath)
-  const blocks = []
-  const visited = new Set()
-  for (const entry of manifest.patchFrom) {
-    const target = resolvePath(pkgDir, entry)
-    if (!existsSync(target)) {
-      errors.push(`patchFrom target not found: ${ymlPath} -> ${entry} (${target})`)
-      continue
-    }
-    collectRows(target, entry, [], visited, errors, blocks)
-  }
+  const blocks = collectPatchBlocks(pkgDir, manifest, errors)
   const externalDeps = []
   for (const entry of manifest.externalRows) {
     const parts = entry.split(/\s+/)
