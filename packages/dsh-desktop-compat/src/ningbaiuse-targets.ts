@@ -27,13 +27,19 @@ type Cursor =
       field?: TargetView['field']; checked?: boolean; plannedGoal?: string; window?: readonly string[]; page?: unknown; session?: unknown }
 const expired: Cursor = { kind: 'spent' }
 
-// The common one-control view needs one string. Only manual multi-row views need an array.
+// Most native refs are small. Keep a multi-control view in one detached string
+// with exact boundaries; retain arbitrary native selectors verbatim on collision.
+const boundary = '\0'
 function retainLocators(values: readonly string[]): Locators {
-  if (values.length > 1) return values.map(detachObservationText)
-  if (values.length === 1) return detachObservationText(values[0]!)
+  if (values.length === 0) return
+  if (values.length === 1 && !values[0]!.startsWith(boundary)) return detachObservationText(values[0]!)
+  if (values.some(value => value.includes(boundary))) return values.map(detachObservationText)
+  return detachObservationText(boundary + values.join(boundary) + boundary)
 }
 function wasShown(locators: Locators, value: string): boolean {
-  return typeof locators === 'string' ? locators === value : locators?.includes(value) === true
+  if (typeof locators !== 'string') return locators?.includes(value) === true
+  if (!locators.startsWith(boundary)) return locators === value
+  return !value.includes(boundary) && locators.includes(boundary + value + boundary)
 }
 
 /** Scoped, one-action authority. Retain only the displayed native locators, never page contents. */
@@ -73,8 +79,11 @@ export function targetEvidence() {
     if (window && view.plannedGoal) {
       const elements = record(record(resultValue).structuredContent).elements
       if (Array.isArray(elements)) {
-        const disabled = new Set(elements.filter(item => item?.enabled === false).map(item => String(item.element_index)))
-        if (disabled.size) refs = refs.filter(ref => !disabled.has(ref))
+        let disabled: Set<string> | undefined
+        for (const item of elements) {
+          if (item?.enabled === false) (disabled ??= new Set()).add(String(item.element_index))
+        }
+        if (disabled) refs = refs.filter(ref => !disabled.has(ref))
       }
     }
     if (window && view.field) {

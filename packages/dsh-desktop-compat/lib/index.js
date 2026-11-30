@@ -1994,8 +1994,9 @@ const hasNativeNotice = (text) => safetyNotice.test(text);
 const numberedRef = /^\[\d+\]\s+/;
 const devtoolsRef = /^uid=[\w.-]+\s+/;
 const playwrightRow = /^([\w-]+(?: "(?:\\.|[^"\\])*")?)((?: \[[^\]]+\])*)(:.*)?$/u;
+const playwrightRef = /\[ref=([\w.-]+)\]/;
 function playwrightId(row) {
-	return /\[ref=([\w.-]+)\]/.exec(playwrightRow.exec(row)?.[2] ?? "")?.[1];
+	return playwrightRef.exec(playwrightRow.exec(row)?.[2] ?? "")?.[1];
 }
 function playwrightKey(row) {
 	if (!row.startsWith("'")) return row;
@@ -2021,7 +2022,6 @@ function visibleText(row, format) {
 	}
 }
 function reference(row, format) {
-	if (format === "playwright") return playwrightId(row);
 	if (format === "devtools") return /^uid=([\w.-]+)\s/u.exec(row)?.[1];
 	return /^\[(\d+)\]\s/u.exec(row)?.[1];
 }
@@ -2082,6 +2082,7 @@ function renderObservation(text, options, selection, goal, plan) {
 	const body = [];
 	const pageChars = 16384;
 	const parents = [];
+	let groupContext;
 	let previousGroup = "";
 	let matches = 0;
 	let candidates = 0;
@@ -2113,16 +2114,22 @@ function renderObservation(text, options, selection, goal, plan) {
 		const row = line.replace(/^-\s+/, "");
 		const key = format === "playwright" ? playwrightKey(row) : row;
 		if (key === void 0) return text;
-		while (parents.length && parents[parents.length - 1].indent >= indent) parents.pop();
-		const ref = format === "playwright" ? !!playwrightId(key) : nativeRef.test(row);
+		while (parents.length && parents[parents.length - 1].indent >= indent) {
+			parents.pop();
+			groupContext = void 0;
+		}
+		const parts = format === "playwright" ? playwrightRow.exec(key) : null;
+		const playwrightRefId = parts ? playwrightRef.exec(parts[2])?.[1] : void 0;
+		const ref = format === "playwright" ? !!playwrightRefId : nativeRef.test(row);
 		if (ref) seenRefs = true;
 		const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row);
-		const plannedLabel = plan && ref ? visibleText(key, format) : void 0;
-		const nativeLocator = plannedLabel && actionable.test(plannedLabel) ? builtin ? browserSuffix.exec(row)?.[1] : reference(key, format) : void 0;
+		const plannedLabel = plan && ref ? parts ? parts[1] + (parts[3] ?? "") : visibleText(key, format) : void 0;
+		const plannedActionable = plannedLabel !== void 0 && actionable.test(plannedLabel);
+		const nativeLocator = plannedActionable ? builtin ? browserSuffix.exec(row)?.[1] : format === "playwright" ? playwrightRefId : reference(key, format) : void 0;
 		const plannedLocator = nativeLocator ? plan.locator(nativeLocator) : void 0;
-		const plannedKey = plannedLabel && actionable.test(plannedLabel) && !/ \[(?:disabled|readonly)\](?: |:|$)|states=\[[^\]]*\bdisabled\b/iu.test(key) ? plan.note(plannedLabel, parents.at(-1)?.searchable ?? "") : void 0;
+		const plannedKey = plannedActionable && !/ \[(?:disabled|readonly)\](?: |:|$)|states=\[[^\]]*\bdisabled\b/iu.test(key) ? plan.note(plannedLabel, parents.at(-1)?.searchable ?? "") : void 0;
 		if (score && ref) {
-			const label = visibleText(key, format);
+			const label = parts ? parts[1] + (parts[3] ?? "") : visibleText(key, format);
 			const weight = !(score.field && / \[(?:disabled|readonly)\](?: |:|$)/u.test(key)) && actionable.test(label) ? score(label, parents.at(-1)?.searchable ?? "") : 0;
 			if (weight > best) {
 				best = weight;
@@ -2132,7 +2139,7 @@ function renderObservation(text, options, selection, goal, plan) {
 				matchesFilter = !matchRow || matchRow(key, parents.at(-1)?.searchable ?? "");
 				refs.length = 0;
 				selectors.length = 0;
-				const id = reference(key, format);
+				const id = format === "playwright" ? playwrightRefId : reference(key, format);
 				if (id !== void 0) refs.push(id);
 				const selector = format === "browser" && browserSuffix.exec(row)?.[1];
 				if (selector) selectors.push(selector);
@@ -2141,7 +2148,7 @@ function renderObservation(text, options, selection, goal, plan) {
 			candidates++;
 			if (!matchRow || matchRow(key, parents.at(-1)?.searchable ?? "")) {
 				if (!full && matches >= offset && shown < limit) {
-					const context = parents.map((parent) => plan ? visibleText(format === "playwright" ? playwrightKey(parent.text) ?? parent.text : parent.text, format) : parent.text).join(" / ");
+					const context = groupContext ??= parents.length ? parents.map((parent) => plan ? visibleText(format === "playwright" ? playwrightKey(parent.text) ?? parent.text : parent.text, format) : parent.text).join(" / ") : "";
 					const group = context !== previousGroup ? context : "";
 					const cost = row.length + group.length + 2;
 					if (used + cost > pageChars) {
@@ -2152,7 +2159,7 @@ function renderObservation(text, options, selection, goal, plan) {
 						previousGroup = context;
 						body.push(row);
 						if (selection && ref) {
-							const id = reference(key, format);
+							const id = format === "playwright" ? playwrightRefId : reference(key, format);
 							const selector = format === "browser" && browserSuffix.exec(row)?.[1];
 							if (proposed && id !== void 0) proposed.push({
 								line: body.length - 1,
@@ -2181,6 +2188,7 @@ function renderObservation(text, options, selection, goal, plan) {
 				text: row,
 				searchable
 			});
+			groupContext = void 0;
 		}
 	}
 	if (!seenRefs && !(score && /\(no (?:interactive elements|accessible interactive nodes)\)|^window_id=\S+ pid=\S+ elements=0\b/m.test(text))) return text;
@@ -2351,12 +2359,17 @@ function record$2(value) {
 	return value && typeof value === "object" && !Array.isArray(value) ? value : {};
 }
 const expired = { kind: "spent" };
+const boundary = "\0";
 function retainLocators(values) {
-	if (values.length > 1) return values.map(detachObservationText);
-	if (values.length === 1) return detachObservationText(values[0]);
+	if (values.length === 0) return;
+	if (values.length === 1 && !values[0].startsWith(boundary)) return detachObservationText(values[0]);
+	if (values.some((value) => value.includes(boundary))) return values.map(detachObservationText);
+	return detachObservationText(boundary + values.join(boundary) + boundary);
 }
 function wasShown(locators, value) {
-	return typeof locators === "string" ? locators === value : locators?.includes(value) === true;
+	if (typeof locators !== "string") return locators?.includes(value) === true;
+	if (!locators.startsWith(boundary)) return locators === value;
+	return !value.includes(boundary) && locators.includes(boundary + value + boundary);
 }
 /** Scoped, one-action authority. Retain only the displayed native locators, never page contents. */
 function targetEvidence() {
@@ -2409,8 +2422,9 @@ function targetEvidence() {
 		if (window && view.plannedGoal) {
 			const elements = record$2(record$2(resultValue).structuredContent).elements;
 			if (Array.isArray(elements)) {
-				const disabled = new Set(elements.filter((item) => item?.enabled === false).map((item) => String(item.element_index)));
-				if (disabled.size) refs = refs.filter((ref) => !disabled.has(ref));
+				let disabled;
+				for (const item of elements) if (item?.enabled === false) (disabled ??= /* @__PURE__ */ new Set()).add(String(item.element_index));
+				if (disabled) refs = refs.filter((ref) => !disabled.has(ref));
 			}
 		}
 		if (window && view.field) {
@@ -2648,11 +2662,18 @@ const snapshots = {
 };
 const allSnapshots = /* @__PURE__ */ new Set([...snapshots.browser, ...snapshots.computer]);
 const lifetimeMs = 5 * 6e4;
+function currentGoal(intent) {
+	if (typeof intent === "string") return intent;
+	if (!intent || intent.pending !== void 0) return;
+	if (intent.kind === "planned") return intent.goal;
+	if (intent.kind === "ordered") return intent.steps[intent.index];
+}
 function nativeRequest(message) {
 	const blocks = message.content;
 	if (message.source.kind !== "user" || blocks.length !== 1 || blocks[0]?.type !== "text") return;
 	const goal = blocks[0].text.trim();
-	return goal && !/ningbaiuse|手动(?:搜索|查找|筛选)|manual (?:search|filter)/i.test(goal) ? goal : void 0;
+	if (!goal || /ningbaiuse|手动(?:搜索|查找|筛选)|manual (?:search|filter)/i.test(goal)) return;
+	return blocks[0].text.length > 4096 && goal.length <= 4096 ? detachObservationText(goal) : goal;
 }
 function suggestedArgs(tool, options) {
 	const properties = tool.parameters.properties;
@@ -2675,48 +2696,47 @@ function nativeCallHint(tool, options, matchUserGoal) {
 /** Prepare one rendering of a native observation. Permission, capture and actions stay with its owning tool. */
 function installNingbaiuse(ctx) {
 	const requests = /* @__PURE__ */ new WeakMap();
-	const goals = /* @__PURE__ */ new WeakMap();
-	const plans = /* @__PURE__ */ new WeakMap();
-	const inFlight = /* @__PURE__ */ new WeakMap();
+	const intents = /* @__PURE__ */ new WeakMap();
+	const claims = /* @__PURE__ */ new WeakMap();
 	const automaticOnly = /* @__PURE__ */ new WeakSet();
 	const reading = /* @__PURE__ */ new WeakMap();
 	const targets = targetEvidence();
 	const status = nativeStatusChecks();
 	function guardMode(exec) {
 		if (!exec.agent) return;
-		const session = exec.agent.session;
-		const plan = plans.get(session);
-		if (!plan) return;
-		return inFlight.has(session) ? "blocked" : plan.kind;
+		const intent = intents.get(exec.agent.session);
+		if (intent && typeof intent !== "string") return intent.pending === void 0 ? intent.kind : "blocked";
 	}
 	ctx.on("agent/inbox/claimed", ({ agent, message }) => {
 		if (message.source.kind !== "user") return;
 		const goal = nativeRequest(message);
-		if (goal && planGoal(goal)?.kind !== "planned") automaticOnly.add(agent.session);
+		const plan = goal && planGoal(goal);
+		if (goal && plan && plan.kind !== "blocked") claims.set(agent.session, {
+			goal,
+			plan
+		});
+		else claims.delete(agent.session);
+		if (goal && (!plan || plan.kind !== "planned")) automaticOnly.add(agent.session);
 		else automaticOnly.delete(agent.session);
 	});
 	ctx.on("session/event", (session, event) => {
-		if (event.type === "turn/start" || event.type === "turn/end" || event.type === "user/message" && event.data.source.kind === "user") {
-			goals.delete(session);
-			plans.delete(session);
-			inFlight.delete(session);
-			automaticOnly.delete(session);
-			targets.revoke(session);
-			status.clear(session);
-		}
-		if (event.type !== "user/message" || event.data.source.kind !== "user") return;
+		if (event.type !== "turn/start" && event.type !== "turn/end" && (event.type !== "user/message" || event.data.source.kind !== "user")) return;
+		const claim = claims.get(session);
+		intents.delete(session);
+		if (claim) claims.delete(session);
+		automaticOnly.delete(session);
+		targets.revoke(session);
+		status.clear(session);
+		if (event.type !== "user/message") return;
 		const goal = nativeRequest(event.data);
 		if (goal) {
-			const plan = planGoal(goal);
-			if (plan) plans.set(session, plan);
+			const plan = claim?.goal === goal ? claim.plan : planGoal(goal);
 			if (plan?.kind !== "planned") automaticOnly.add(session);
-			if (plan?.kind === "ordered") {
-				plan.steps = plan.steps.map(detachObservationText);
-				goals.set(session, plan.steps[0]);
-			} else if (plan?.kind === "planned") {
-				plan.goal = detachObservationText(plan.goal);
-				goals.set(session, plan.goal);
-			} else if (!plan && isTargetRequest(goal)) goals.set(session, detachObservationText(goal));
+			if (plan) {
+				if (plan.kind === "ordered") plan.steps = plan.steps.map(detachObservationText);
+				else if (plan.kind === "planned") plan.goal = detachObservationText(plan.goal);
+				intents.set(session, plan);
+			} else if (isTargetRequest(goal)) intents.set(session, detachObservationText(goal));
 		}
 	});
 	ctx.tools.guard((exec) => targets.check(exec, false, guardMode(exec)));
@@ -2784,7 +2804,7 @@ function installNingbaiuse(ctx) {
 			});
 			const alternatives = candidates.filter((candidate) => candidate !== selected);
 			const other = alternatives.length ? " Other available observations: " + alternatives.map((candidate) => candidate.name).join(", ") + "." : "";
-			return nativeCallHint(selected, options, goals.has(agent.session)) + other;
+			return nativeCallHint(selected, options, !!currentGoal(intents.get(agent.session))) + other;
 		}
 	}), { when: ({ agent, signal }) => !signal.aborted && !automaticOnly.has(agent.session) && ctx.tools.definitions(agent).some((def) => allSnapshots.has(def.name.toLowerCase())) });
 	ctx.on("tools/execute", async (exec, next) => {
@@ -2794,7 +2814,7 @@ function installNingbaiuse(ctx) {
 		if (agent && request && request.name === exec.name && request.token === void 0) if (request.expires <= Date.now() || exec.signal.aborted) requests.delete(agent);
 		else request.token = exec.token;
 		if (allSnapshots.has(exec.name.toLowerCase())) {
-			const goal = agent && goals.get(agent.session);
+			const goal = agent && currentGoal(intents.get(agent.session));
 			const prepared = request?.token === exec.token;
 			if (goal && agent) reading.set(agent, {
 				goal,
@@ -2813,22 +2833,23 @@ function installNingbaiuse(ctx) {
 			};
 			if (agent && agent.session && targets.consumed(exec)) {
 				const session = agent.session;
-				const goal = goals.get(session);
-				if (goal) {
-					const plan = plans.get(session);
+				const intent = intents.get(session);
+				const goal = currentGoal(intent);
+				if (intent && goal) {
+					const plan = typeof intent === "string" ? void 0 : intent;
 					if (!plan) status.arm(exec, goal);
 					if (plan?.kind === "ordered" && plan.index === plan.steps.length - 1 && plan.verification) {
 						const then = /^(?:确认|验证|检查|确保)/u.test(plan.verification) ? "，然后" : " then ";
 						status.arm(exec, goal + then + plan.verification);
 					}
-					if (!plan) plans.set(session, {
+					if (plan) plan.pending = exec.token;
+					else intents.set(session, {
 						kind: "ordered",
 						steps: [goal],
-						index: 0
+						index: 0,
+						pending: exec.token
 					});
-					inFlight.set(session, exec.token);
 					targets.revoke(session);
-					goals.delete(session);
 				}
 			}
 		}
@@ -2843,7 +2864,8 @@ function installNingbaiuse(ctx) {
 		if (prepared) requests.delete(agent);
 		const options = prepared && request.expires > Date.now() ? request.options : void 0;
 		const automatic = reading.get(agent);
-		const goal = automatic?.token === exec.token && goals.get(agent.session) === automatic.goal ? automatic.goal : void 0;
+		const intent = automatic?.token === exec.token ? intents.get(agent.session) : void 0;
+		const goal = automatic && currentGoal(intent) === automatic.goal ? automatic.goal : void 0;
 		if (automatic?.token === exec.token) reading.delete(agent);
 		const windowState = exec.name === "cua_driver_native__get_window_state" || exec.name === "mcp__cua-driver-mcp__get_window_state";
 		if (exec.signal.aborted || result.isError || decision.kind !== "accept" || decision.content !== void 0 || decision.value !== void 0 || !result.content.every((block) => block.type === "text")) return decision;
@@ -2895,7 +2917,7 @@ function installNingbaiuse(ctx) {
 				selection = view;
 				source = native;
 			} : void 0;
-			const text = plans.get(agent.session)?.kind === "planned" && goal ? capture ? projectPlannedObservation(native, options, capture, goal) : native : options || goal ? projectObservation(native, options, capture, goal) : native;
+			const text = typeof intent !== "string" && intent?.kind === "planned" && goal ? capture ? projectPlannedObservation(native, options, capture, goal) : native : options || goal ? projectObservation(native, options, capture, goal) : native;
 			if (text === block.text) return block;
 			changed = true;
 			return {
@@ -2920,16 +2942,14 @@ function installNingbaiuse(ctx) {
 		status.finish(exec, result.isError === true);
 		const agent = exec.agent;
 		const session = agent?.session;
-		if (session && inFlight.get(session) === exec.token) {
-			inFlight.delete(session);
+		const intent = session && intents.get(session);
+		if (session && intent && typeof intent !== "string" && intent.pending === exec.token) {
+			intent.pending = void 0;
 			targets.revoke(session);
-			const plan = plans.get(session);
-			if (plan?.kind === "ordered") {
-				if (result.isError === false && !exec.signal.aborted) plan.index++;
-				const next = plan.steps[plan.index];
-				if (next) goals.set(session, next);
-				else plans.set(session, { kind: "blocked" });
-			} else if (plan?.kind === "planned") goals.set(session, plan.goal);
+			if (intent.kind === "ordered") {
+				if (result.isError === false && !exec.signal.aborted) intent.index++;
+				if (intent.index === intent.steps.length) intents.set(session, { kind: "blocked" });
+			}
 		}
 		const request = agent && requests.get(agent);
 		if (agent && request?.name === exec.name && (request.token === exec.token || !request.token && result.isError)) requests.delete(agent);

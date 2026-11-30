@@ -38,8 +38,9 @@ const numberedRef = /^\[\d+\]\s+/
 const devtoolsRef = /^uid=[\w.-]+\s+/
 // Playwright serializes role, quoted name, annotations and optional inline text in this order.
 const playwrightRow = /^([\w-]+(?: "(?:\\.|[^"\\])*")?)((?: \[[^\]]+\])*)(:.*)?$/u
+const playwrightRef = /\[ref=([\w.-]+)\]/
 function playwrightId(row: string): string | undefined {
-  return /\[ref=([\w.-]+)\]/.exec(playwrightRow.exec(row)?.[2] ?? '')?.[1]
+  return playwrightRef.exec(playwrightRow.exec(row)?.[2] ?? '')?.[1]
 }
 function playwrightKey(row: string): string | undefined {
   if (!row.startsWith("'")) return row
@@ -67,8 +68,7 @@ function visibleText(row: string, format: Format): string {
   }
 }
 
-function reference(row: string, format: Format): string | undefined {
-  if (format === 'playwright') return playwrightId(row)
+function reference(row: string, format: Exclude<Format, 'playwright'>): string | undefined {
   if (format === 'devtools') return /^uid=([\w.-]+)\s/u.exec(row)?.[1]
   return /^\[(\d+)\]\s/u.exec(row)?.[1]
 }
@@ -145,6 +145,7 @@ function renderObservation(text: string, options: ObservationOptions, selection?
   const body: string[] = []
   const pageChars = 16_384
   const parents: { indent: number; text: string; searchable: string }[] = []
+  let groupContext: string | undefined
   let previousGroup = ''
   let matches = 0
   let candidates = 0
@@ -178,19 +179,25 @@ function renderObservation(text: string, options: ObservationOptions, selection?
     const row = line.replace(/^-\s+/, '')
     const key = format === 'playwright' ? playwrightKey(row) : row
     if (key === undefined) return text
-    while (parents.length && parents[parents.length - 1]!.indent >= indent) parents.pop()
-    const ref = format === 'playwright' ? !!playwrightId(key) : nativeRef.test(row)
+    while (parents.length && parents[parents.length - 1]!.indent >= indent) {
+      parents.pop()
+      groupContext = undefined
+    }
+    const parts = format === 'playwright' ? playwrightRow.exec(key) : null
+    const playwrightRefId = parts ? playwrightRef.exec(parts[2]!)?.[1] : undefined
+    const ref = format === 'playwright' ? !!playwrightRefId : nativeRef.test(row)
     if (ref) seenRefs = true
     // Native UIA also reports visible text (for example a confirmation) without an action index.
     const readable = desktop && /^(?:Text|StaticText|Label|Status|StatusBar)\b/i.test(row)
-    const plannedLabel = plan && ref ? visibleText(key, format) : undefined
-    const nativeLocator = plannedLabel && actionable.test(plannedLabel)
-      ? (builtin ? browserSuffix.exec(row)?.[1] : reference(key, format)) : undefined
+    const plannedLabel = plan && ref ? (parts ? parts[1]! + (parts[3] ?? '') : visibleText(key, format)) : undefined
+    const plannedActionable = plannedLabel !== undefined && actionable.test(plannedLabel)
+    const nativeLocator = plannedActionable
+      ? (builtin ? browserSuffix.exec(row)?.[1] : format === 'playwright' ? playwrightRefId : reference(key, format)) : undefined
     const plannedLocator = nativeLocator ? plan!.locator(nativeLocator) : undefined
-    const plannedKey = plannedLabel && actionable.test(plannedLabel) && !/ \[(?:disabled|readonly)\](?: |:|$)|states=\[[^\]]*\bdisabled\b/iu.test(key)
+    const plannedKey = plannedActionable && !/ \[(?:disabled|readonly)\](?: |:|$)|states=\[[^\]]*\bdisabled\b/iu.test(key)
       ? plan!.note(plannedLabel, parents.at(-1)?.searchable ?? '') : undefined
     if (score && ref) {
-      const label = visibleText(key, format)
+      const label = parts ? parts[1]! + (parts[3] ?? '') : visibleText(key, format)
       const disabled = score.field && / \[(?:disabled|readonly)\](?: |:|$)/u.test(key)
       const weight = !disabled && actionable.test(label) ? score(label, parents.at(-1)?.searchable ?? '') : 0
       if (weight > best) {
@@ -203,7 +210,7 @@ function renderObservation(text: string, options: ObservationOptions, selection?
         matchesFilter = !matchRow || matchRow(key, parents.at(-1)?.searchable ?? '')
         refs.length = 0
         selectors.length = 0
-        const id = reference(key, format)
+        const id = format === 'playwright' ? playwrightRefId : reference(key, format)
         if (id !== undefined) refs.push(id)
         const selector = format === 'browser' && browserSuffix.exec(row)?.[1]
         if (selector) selectors.push(selector)
@@ -212,8 +219,8 @@ function renderObservation(text: string, options: ObservationOptions, selection?
       candidates++
       if (!matchRow || matchRow(key, parents.at(-1)?.searchable ?? '')) {
         if (!full && matches >= offset && shown < limit) {
-          const context = parents.map(parent => plan ? visibleText(
-            format === 'playwright' ? playwrightKey(parent.text) ?? parent.text : parent.text, format) : parent.text).join(' / ')
+          const context = groupContext ??= parents.length ? parents.map(parent => plan ? visibleText(
+            format === 'playwright' ? playwrightKey(parent.text) ?? parent.text : parent.text, format) : parent.text).join(' / ') : ''
           const group = context !== previousGroup ? context : ''
           const cost = row.length + group.length + 2
           if (used + cost > pageChars) {
@@ -224,7 +231,7 @@ function renderObservation(text: string, options: ObservationOptions, selection?
             previousGroup = context
             body.push(row)
             if (selection && ref) {
-              const id = reference(key, format)
+              const id = format === 'playwright' ? playwrightRefId : reference(key, format)
               const selector = format === 'browser' && browserSuffix.exec(row)?.[1]
               if (proposed && id !== undefined) {
                 proposed.push({ line: body.length - 1, key: plannedKey, locator: plannedLocator, label: plannedLabel!, ref: id, selector: selector || undefined })
@@ -243,6 +250,7 @@ function renderObservation(text: string, options: ObservationOptions, selection?
     if ((landmark.test(key) || (plan && desktop && /^(?:\[\d+\] )?(?:TitleBar|MenuBar)\b/iu.test(key))) && parents.length < 12) {
       const searchable = matchRow || score || plan ? (parents.at(-1)?.searchable ?? '') + ' ' + visibleText(key, format).toLowerCase() : ''
       parents.push({ indent, text: row, searchable })
+      groupContext = undefined
     }
   }
   if (!seenRefs && !(score && /\(no (?:interactive elements|accessible interactive nodes)\)|^window_id=\S+ pid=\S+ elements=0\b/m.test(text))) return text

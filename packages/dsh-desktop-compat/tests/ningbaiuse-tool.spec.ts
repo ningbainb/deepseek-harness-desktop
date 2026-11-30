@@ -80,6 +80,30 @@ it.each([
   expect(f.check(click('e999'))).toBeTruthy()
 })
 
+it('resolves authority from admission when the claimed request changes or arrives again', async () => {
+  const f = fixture()
+  const initial = 'Click "Action 2", then click "Action 3".'
+  const replacement = 'Click "Action 6", then click "Action 7".'
+  const claim = () => f.ctx.emit(f.ctx, 'agent/inbox/claimed', { agent: f.agent,
+    message: { source: { kind: 'user' }, content: [{ type: 'text', text: initial }] } } as never)
+  const observe = async () => { const read = f.invocation(); await f.run(read); return (await f.post(read)).content[0].text }
+  const click = (target: string) => f.action('mcp__playwright-mcp__browser_click', { target })
+  claim()
+  f.user(replacement)
+  expect(await observe()).toContain('[ref=e6]')
+  expect(f.check(click('e2'))).toBeTruthy()
+  claim()
+  f.user(initial)
+  expect(await observe()).toContain('[ref=e2]')
+  const first = click('e2')
+  await f.run(first)
+  f.ctx.emit(f.ctx, 'tools/result', first as never, { isError: false } as never)
+  expect(await observe()).toContain('[ref=e3]')
+  f.user(initial)
+  expect(await observe()).toContain('[ref=e2]')
+  expect(f.check(click('e3'))).toBeTruthy()
+})
+
 it('treats a requested checkbox as a mutation and a conditional missing-target stop as a guard', async () => {
   const f = fixture()
   const result = { isError: false, content: [{ type: 'text', text: '### Snapshot\n- button "Open" [ref=e1]' }] }

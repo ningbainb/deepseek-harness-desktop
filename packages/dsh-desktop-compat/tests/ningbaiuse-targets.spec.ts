@@ -31,3 +31,17 @@ it.each([['e123'], ['e123', 'e456']])('matches only complete displayed locators'
   expect(targets.check(click('e12'))).toMatch(/not shown/i)
   expect(targets.check(click('e9'))).toMatch(/not shown/i)
 })
+
+it.each([
+  { refs: ['e1', 'e2'], absent: ['e1\0e2', '1', ''] },
+  { refs: ['\0e1'], absent: ['e1', '', '\0'] },
+  { refs: ['e1\0e2', 'e3'], absent: ['e1', 'e2', 'e2\0e3'] },
+])('preserves literal locator identity even across control characters', ({ refs, absent }) => {
+  const targets = targetEvidence(), call = sessionCalls()
+  const snapshot = call('mcp__playwright-mcp__browser_snapshot')
+  const click = (target: string) => call('mcp__playwright-mcp__browser_click', { target })
+  targets.start(snapshot, true)
+  targets.finish(snapshot, { state: 'ready', refs, selectors: [] })
+  for (const ref of refs) expect(targets.check(click(ref))).toBeUndefined()
+  for (const ref of absent) expect(targets.check(click(ref))).toMatch(/not shown/i)
+})
