@@ -585,6 +585,21 @@
       "requiredInDesktop": true
     },
     {
+      "id": "win-control",
+      "package": "@ningbainb/dsh-win-control",
+      "path": "packages/dsh-win-control",
+      "description": "Windows 原生控制设置与按会话授权的 MCP 工具",
+      "patchId": "win-control",
+      "features": [
+        "native-settings-card-and-per-session-authorization",
+        "aggregate-and-standalone-bridge-disabled-by-default",
+        "explicit-bridge-enable-preserves-transport-and-user-settings"
+      ],
+      "requiredInAggregate": true,
+      "requiredInCordisPatch": true,
+      "requiredInDesktop": true
+    },
+    {
       "id": "privacy-shield",
       "package": "@ningbainb/dsh-privacy-shield",
       "path": "packages/dsh-privacy-shield",

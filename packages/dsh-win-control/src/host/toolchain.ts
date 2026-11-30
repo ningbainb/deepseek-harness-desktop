@@ -232,12 +232,21 @@ export function buildBridgeOverrideBlock(
     PROFILE_BLOCK_BEGIN,
     `- id: ${BRIDGE_ROW_ID}`,
     '  disabled: false',
+    // The SDK replaces config as one field. Supply the managed stdio bridge's
+    // routing and reconnect settings together with the user's executable.
     '  config:',
+    '    serverName: windows',
+    '    transport: stdio',
     `    command: ${yamlScalar(executable)}`,
     '    args:',
     argsYaml,
     `    toolCallTimeoutMs: ${settings.bridge.toolCallTimeoutMs}`,
     '    failOnStartupError: false',
+    '    reconnect:',
+    '      enabled: true',
+    '      initialDelayMs: 500',
+    '      maxDelayMs: 30000',
+    '      maxAttempts: 10',
     '    env:',
     envYaml,
     PROFILE_BLOCK_END,
@@ -254,7 +263,8 @@ export function upsertBridgeOverride(existingYaml: string, block: string, eol: s
     const afterEnd = endIdx + PROFILE_BLOCK_END.length
     const before = normalized.slice(0, startIdx).replace(/\s+$/u, '')
     const after = normalized.slice(afterEnd).replace(/^\s+/u, '')
-    next = [before, block, after].filter(Boolean).join('\n\n') + '\n'
+    next = [before, block, after].filter(Boolean).join('\n\n')
+    if (!next.endsWith('\n')) next += '\n'
   } else {
     const trimmed = normalized.trim()
     const prefix = trimmed === '' || trimmed === '[]' ? '' : `${trimmed}\n\n`

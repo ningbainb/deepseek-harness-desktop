@@ -93,15 +93,12 @@ function renderPatch(blocks) {
   for (const block of blocks) {
     const chain = block.via.length ? ` (via ${block.via.join(' -> ')})` : ''
     lines.push('', `# from ${block.entry}${chain}`)
-    for (const row of block.rows.filter((candidate) => candidate.operation === 'override')) {
-      lines.push(`- id: ${row.id}`)
-      if (row.name) lines.push(`  name: '${row.name}'`)
-      if (row.disabled !== undefined) lines.push(`  disabled: ${row.disabled}`)
-    }
-    const inserts = block.rows.filter((candidate) => candidate.operation === 'insert')
-    if (inserts.length > 0) {
+    if (block.patch !== undefined) {
+      lines.push(block.patch)
+    } else {
+      // Self and external manifest entries contain only an id and a package.
       lines.push('- insert:')
-      for (const row of inserts) {
+      for (const row of block.rows) {
         lines.push(`    - id: ${row.id}`)
         lines.push(`      name: '${row.name}'`)
       }

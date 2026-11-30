@@ -84,12 +84,12 @@ test('requires an enabled insert row containing the exact id and package togethe
     mockCordisPatch.replace('name: "@linxin666/dsh-mock-plugin"', 'name: "wrong-package"'),
     mockCordisPatch + '\n      disabled: true',
     mockCordisPatch + '\n- id: mock-plugin\n  disabled: true',
-    mockCordisPatch + '\n- id: mock-plugin\n  name: "other-package"',
     '- id: mock-plugin\n  name: "@linxin666/dsh-mock-plugin"',
     '- insert:\n    - id: other\n      name: "other"\n      config:\n        rows:\n          - id: mock-plugin\n            name: "@linxin666/dsh-mock-plugin"',
   ]) assert.ok(errorsFor({ patch }).some(error => error.includes('[PATCH MISSING]')), patch)
   assert.deepEqual(errorsFor({ patch: mockCordisPatch.replace('id: mock-plugin', "id: 'mock-plugin'") + '\n      disabled: false' }), [])
   assert.deepEqual(errorsFor({ patch: mockCordisPatch + '\n      config:\n        disabled: true\n- id: mock-plugin\n  disabled: false' }), [])
+  assert.deepEqual(errorsFor({ patch: mockCordisPatch + '\n- id: mock-plugin\n  name: "other-package"\n  disabled: true' }), [])
 })
 
 test('comments, retired registrations and other profile roles do not preserve a missing entry', () => {
@@ -112,6 +112,19 @@ test('an override in the source can disable a protected row even when the genera
   ]
   const aggregate = { ...mockAggregate, blocks: [{ directory, rows }] }
   assert.ok(errorsFor({ aggregate }).some(error => error.includes('[PATCH MISSING]')))
+})
+
+test('a later sibling override may enable a protected insert, but cannot supply a missing source insert', () => {
+  const directory = fileURLToPath(new URL('../packages/dsh-mock-plugin', import.meta.url))
+  const row = { id: 'mock-plugin', name: '@linxin666/dsh-mock-plugin', operation: 'insert', disabled: true }
+  const owner = { directory, rows: [row] }
+  const sibling = { directory: directory + '-sibling', rows: [{ id: row.id, operation: 'override', disabled: false }] }
+  const patch = mockCordisPatch + '\n      disabled: true\n- id: mock-plugin\n  disabled: false'
+  const check = blocks => errorsFor({ aggregate: { ...mockAggregate, blocks }, patch })
+  assert.deepEqual(check([owner, sibling]), [])
+  assert.ok(check([sibling, owner]).some(error => error.includes('[PATCH MISSING]')))
+  assert.ok(check([{ ...owner, rows: [] }, { ...sibling, rows: [{ ...row, disabled: false }] }])
+    .some(error => error.includes('[PATCH MISSING]')))
 })
 
 test('production dependencies cannot be replaced by development-only registrations', () => {

@@ -567,11 +567,18 @@ function buildBridgeOverrideBlock(executable, settings, version = PINNED_WINDOWS
 		`- id: ${BRIDGE_ROW_ID}`,
 		"  disabled: false",
 		"  config:",
+		"    serverName: windows",
+		"    transport: stdio",
 		`    command: ${yamlScalar(executable)}`,
 		"    args:",
 		argsYaml,
 		`    toolCallTimeoutMs: ${settings.bridge.toolCallTimeoutMs}`,
 		"    failOnStartupError: false",
+		"    reconnect:",
+		"      enabled: true",
+		"      initialDelayMs: 500",
+		"      maxDelayMs: 30000",
+		"      maxAttempts: 10",
 		"    env:",
 		envYaml,
 		PROFILE_BLOCK_END
@@ -589,7 +596,8 @@ function upsertBridgeOverride(existingYaml, block, eol = "\n") {
 			normalized.slice(0, startIdx).replace(/\s+$/u, ""),
 			block,
 			normalized.slice(afterEnd).replace(/^\s+/u, "")
-		].filter(Boolean).join("\n\n") + "\n";
+		].filter(Boolean).join("\n\n");
+		if (!next.endsWith("\n")) next += "\n";
 	} else {
 		const trimmed = normalized.trim();
 		next = `${trimmed === "" || trimmed === "[]" ? "" : `${trimmed}\n\n`}${block}\n`;

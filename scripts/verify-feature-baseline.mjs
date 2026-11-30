@@ -33,8 +33,12 @@ function mountedRows(rows, errors) {
     if (row.operation === 'insert') {
       if (mounts.has(row.id)) errors.push(`[PATCH DUPLICATE] Cordis insert id "${row.id}" occurs more than once.`)
       mounts.set(row.id, row)
-    } else if (mounts.has(row.id)) {
-      mounts.set(row.id, { ...mounts.get(row.id), ...row })
+    } else {
+      const target = mounts.get(row.id)
+      // Cordis treats an override name as a guard on the existing package.
+      if (target && (!row.name || row.name === target.name) && row.disabled !== undefined) {
+        mounts.set(row.id, { ...target, disabled: row.disabled })
+      }
     }
   }
   return mounts
@@ -79,7 +83,8 @@ export function validateFeatureBaseline(
 
   const patchSources = new Set(aggregateManifest.patchFrom.map(entry => resolvePath(AGGREGATE_DIR, entry)))
   const dependencies = new Set(aggregateManifest.deps.map(entry => resolvePath(AGGREGATE_DIR, entry)))
-  const sourceBlocks = new Map(aggregateManifest.blocks?.map(block => [block.directory, mountedRows(block.rows, errors)]))
+  const sources = aggregateManifest.blocks && mountedRows(aggregateManifest.blocks.flatMap(
+    block => block.rows.map(row => ({ ...row, directory: block.directory }))), errors)
   const dependencyNames = new Map(aggregateManifest.resolvedDeps?.map(({ entry, name }) => [resolvePath(AGGREGATE_DIR, entry), name]))
   const inserted = mountedRows(parsePatchRows(cordisPatchContent, 'cordis.patch.yml', errors), errors)
   const teamPackages = baseline.runtimeMigrations?.['desktop-v5.3.0']?.replacementPackages ?? []
@@ -108,7 +113,8 @@ export function validateFeatureBaseline(
       if (dependencyNames.has(target) && dependencyNames.get(target) !== plugin.package) {
         errors.push(`[AGGREGATE DRIFT] ${plugin.path} declares ${dependencyNames.get(target)} instead of ${plugin.package}.`)
       }
-      if (sourceBlocks.has(target) && plugin.requiredInCordisPatch && !hasEnabledMount(sourceBlocks.get(target), plugin)) {
+      if (sources && plugin.requiredInCordisPatch &&
+        (sources.get(plugin.patchId)?.directory !== target || !hasEnabledMount(sources, plugin))) {
         errors.push(`[PATCH MISSING] ${plugin.path} does not contribute the enabled row ${plugin.patchId} for ${plugin.package}.`)
       }
 

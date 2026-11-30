@@ -59,14 +59,16 @@ export function parsePatchRows(source, patchPath, errors) {
     const idMatch = current.text.match(/^-\s+id:\s*(['"]?)([\w.-]+)\1$/u)
     if (!idMatch) continue
     const row = { id: idMatch[2], operation: current.indent === 0 ? 'override' : 'insert' }
+    let hasProperties = false
     while (significant[i + 1]?.indent > current.indent) {
       const property = significant[++i]
       if (property.indent !== current.indent + 2) continue
+      hasProperties = true
       const name = property.text.match(/^name:\s*(['"]?)([^'"\s]+)\1$/u)
       if (name) row.name = name[2]
       if (/^disabled:/u.test(property.text)) row.disabled = !/^disabled:\s*false$/u.test(property.text)
     }
-    if (!row.name && (row.operation === 'insert' || row.disabled === undefined)) {
+    if (!row.name && (row.operation === 'insert' || !hasProperties)) {
       errors.push(`${patchPath}:${current.line}: missing name for Cordis row "${row.id}"`)
     }
     rows.push(row)
@@ -105,12 +107,17 @@ function collectRows(pkgDir, entry, via, visited, errors, blocks) {
     errors.push(`patchFrom target has no cordis.patch.yml: ${pkgDir} (via ${[...via, entry].join(' -> ')})`)
     return
   }
-  const rows = parsePatchRows(readFileSync(patchPath, 'utf8'), patchPath, errors)
+  const source = readFileSync(patchPath, 'utf8').replace(/\r\n/g, '\n')
+  const rows = parsePatchRows(source, patchPath, errors)
   if (rows.length === 0) {
     errors.push(`no plugin rows parsed from ${patchPath}`)
     return
   }
-  blocks.push({ entry, via, rows, directory: pkgDir })
+  // The parser supplies mount metadata only. Cordis owns the row properties,
+  // including nested config and the order of insertions and overrides.
+  const firstOperation = source.search(/^-\s/m)
+  const patch = source.slice(firstOperation).replace(/\n$/, '')
+  blocks.push({ entry, via, rows, directory: pkgDir, patch })
 }
 
 export function collectPatchBlocks(pkgDir, manifest, errors) {
