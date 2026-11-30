@@ -47,6 +47,8 @@ export declare function writeBridgeOverrideFile(profileDir: string, executable: 
 export declare function resolveActiveProfileDirectory(home?: string): string | null;
 export interface ToolchainInstallerOptions {
     home?: string;
+    /** Current Host settings when publishing a completed install's profile. */
+    getSettings?: () => WinControlSettings;
     spawnImpl?: typeof spawn;
     probeMirrorsImpl?: typeof probeMirrors;
     listProcessesImpl?: typeof listProcesses;

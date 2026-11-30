@@ -815,7 +815,8 @@ function createToolchainInstaller(options = {}) {
 				writeManifest(toolchainRoot, version, { mirror: usedMirrorId });
 				const profileDir = params.profileDir === void 0 ? resolveActiveProfileDirectory(home) : params.profileDir;
 				if (profileDir) {
-					const patchPath = writeOverrideImpl(profileDir, installedExe, params.settings, version);
+					const settings = options.getSettings?.() ?? params.settings;
+					const patchPath = writeOverrideImpl(profileDir, installedExe, settings, version);
 					appendLog(logs, `已写入 Profile 配置块：${patchPath}`);
 				}
 				update({
@@ -1393,7 +1394,10 @@ function apply(ctx) {
 		cachedSettings = loaded;
 		gate.reapply();
 	}).catch(() => {});
-	const installer = createToolchainInstaller({ home });
+	const installer = createToolchainInstaller({
+		home,
+		getSettings: () => cachedSettings
+	});
 	const gate = new WinControlGate({
 		ctx,
 		getSettings: () => cachedSettings,

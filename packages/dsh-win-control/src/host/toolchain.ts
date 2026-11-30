@@ -318,6 +318,8 @@ function appendLog(logs: string[], line: string): void {
 
 export interface ToolchainInstallerOptions {
   home?: string
+  /** Current Host settings when publishing a completed install's profile. */
+  getSettings?: () => WinControlSettings
   spawnImpl?: typeof spawn
   probeMirrorsImpl?: typeof probeMirrors
   listProcessesImpl?: typeof listProcesses
@@ -472,7 +474,8 @@ export function createToolchainInstaller(options: ToolchainInstallerOptions = {}
         writeManifest(toolchainRoot, version, { mirror: usedMirrorId })
         const profileDir = params.profileDir === undefined ? resolveActiveProfileDirectory(home) : params.profileDir
         if (profileDir) {
-          const patchPath = writeOverrideImpl(profileDir, installedExe, params.settings, version)
+          const settings = options.getSettings?.() ?? params.settings
+          const patchPath = writeOverrideImpl(profileDir, installedExe, settings, version)
           appendLog(logs, `已写入 Profile 配置块：${patchPath}`)
         }
         update({

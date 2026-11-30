@@ -124,7 +124,7 @@ export function apply(ctx: Context): void {
     gate.reapply()
   }).catch(() => {})
 
-  const installer = createToolchainInstaller({ home })
+  const installer = createToolchainInstaller({ home, getSettings: () => cachedSettings })
   const gate = new WinControlGate({
     ctx,
     getSettings: () => cachedSettings,

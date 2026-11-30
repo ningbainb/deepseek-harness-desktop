@@ -1,9 +1,10 @@
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { defaultSettings } from '../src/core/settings.ts'
+import { writeSettingsAtomic } from '../src/host/settings-store.ts'
 import {
   PROFILE_BLOCK_BEGIN,
   PROFILE_BLOCK_END,
@@ -91,5 +92,43 @@ describe('dsh-win-control toolchain', () => {
     const outcome = await run
     expect(child.killed).toBe(true)
     expect(outcome.state).toBe('cancelled')
+  })
+
+  it.each(['host', 'standalone'] as const)('publishes the applicable bridge settings after a pending %s install', async (owner) => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-win-control-publish-'))
+    dirs.push(home)
+    const version = '0.8.8'
+    const profileDir = join(home, 'profiles', 'desktop')
+    const initial = defaultSettings()
+    initial.bridge.excludeTools = ['PowerShell']
+    let cachedSettings = initial
+
+    const child = new EventEmitter()
+    const started = new Promise<void>(resolve => child.once('spawn', resolve))
+    const installer = createToolchainInstaller({
+      home,
+      ...(owner === 'host' ? { getSettings: () => cachedSettings } : {}),
+      listProcessesImpl: async () => [],
+      probeMirrorsImpl: async () => [{ id: 'ustc', label: 'USTC', indexUrl: 'https://mirror.invalid/simple', official: false, ok: true }],
+      spawnImpl: (() => {
+        child.emit('spawn')
+        return child
+      }) as unknown as typeof import('node:child_process').spawn,
+    })
+    const run = installer.start({ version, settings: initial, profileDir })
+    await started
+    const updated = defaultSettings()
+    updated.bridge.screenshotScale = 0.5
+    cachedSettings = (await writeSettingsAtomic(updated, home)).settings
+    const scriptsDir = join(toolDirectoryFor(installer.toolchainRoot, version), 'Scripts')
+    mkdirSync(scriptsDir, { recursive: true })
+    const executable = join(scriptsDir, 'windows-mcp.exe')
+    writeFileSync(executable, '')
+    child.emit('close', 0)
+
+    expect((await run).state).toBe('succeeded')
+    const expected = owner === 'host' ? cachedSettings : initial
+    expect(readFileSync(join(profileDir, 'cordis.patch.yml'), 'utf8').trimEnd())
+      .toBe(buildBridgeOverrideBlock(executable, expected, version))
   })
 })
