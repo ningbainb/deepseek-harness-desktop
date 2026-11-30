@@ -64,7 +64,9 @@ Desktop 5.6.0 preconfigures `https://download.1521003.xyz/releases/` as the defa
 
 ## Windows startup and recovery
 
-The Windows invocation retains a hidden PowerShell console host for Runtime output and restricted-token shell descendants, but it does not pass PowerShell's `-WindowStyle Hidden` command-line option. On Windows PowerShell 5.1, that option combined with Electron Node mode and no console handle can cause the Runtime, including `--version`, to exit silently with `0xFFFFFFFF`; Electron's spawn-level `windowsHide` remains the window-suppression mechanism. The wrapper launches the GUI-subsystem Electron Runtime through `ProcessStartInfo`, inherits the captured output handles, reports the direct Runtime PID over an internal control line, and waits for that process. Shutdown applies `taskkill /T /F` to the registered Runtime PID rather than only the wrapper, so the Runtime and its descendants are reclaimed before the wrapper exits.
+The Windows package ships a small console host in `resources/dsh-runtime-console.exe`. It uses the system .NET Framework to launch the adjacent Electron executable in Node mode. Source checkouts and older layouts fall back to Windows PowerShell 5.1. Both launchers use `ProcessStartInfo` with inherited output handles, report the direct Runtime PID with the controller's per-launch nonce, and wait for its exit. Electron's spawn-level `windowsHide` keeps the console hidden for restricted-token shell descendants. If graceful shutdown fails, the controller can terminate the registered Runtime's process tree with `taskkill /T /F`.
+
+Windows 测试版随包提供轻量控制台宿主。它维持后台命令所需的隐藏控制台，转发标准输出、错误和退出码。源码运行和旧版目录继续使用系统 PowerShell。正常退出及超时后回收子进程树沿用同一套控制逻辑。
 
 Startup also normalizes legacy empty-object, empty-list, and comment-only patch files before profile resolution. A status-subscription or startup IPC failure is converted to a recoverable startup state rather than leaving the renderer at its initial 8% progress. The sanitized Runtime log remains the diagnostic source when readiness does not arrive.
 

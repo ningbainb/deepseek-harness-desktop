@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { copyFile, mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -388,6 +388,33 @@ test('hidden Windows runtime wrapper preserves runtime output and exit status', 
 
   assert.equal(result.status, 23, result.stderr)
   assert.match(result.stdout, /dsh web: http:\/\/127\.0\.0\.1:43125/u)
+})
+
+test('packaged console host preserves argv, separate pipes, authenticated PID and exit status', {
+  skip: process.platform !== 'win32',
+}, async t => {
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-console-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const executable = join(root, 'DSH test.exe')
+  const resources = join(root, 'resources')
+  await mkdir(resources)
+  await copyFile(process.execPath, executable)
+  const host = desktopRequire('./scripts/build-windows-runtime-console.cjs')(resources)
+  const cliPath = join(root, "测试 & 'child.mjs")
+  await writeFile(cliPath, 'console.log(JSON.stringify([process.pid, ...process.argv.slice(2)])); console.error("probe stderr"); process.exitCode = 23')
+  const patchFiles = ['with spaces and a trailing slash\\', 'quoted "value"', 'x&y']
+  const invocation = createRuntimeInvocation({ executable, cliPath, patchFiles, transport: 'pipe' })
+  assert.equal(invocation.executable, host)
+  const options = { encoding: 'utf8', windowsHide: true, timeout: 15_000, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } }
+  const child = spawnSync(host, invocation.args, options)
+  assert.equal(child.status, 23, child.stderr)
+  assert.equal(child.stderr.trim(), 'probe stderr')
+  const [pid, ...argv] = JSON.parse(child.stdout.split(/\r?\n/u).find(line => line.startsWith('[')))
+  assert.ok(child.stdout.includes(`dsh desktop runtime pid ${invocation.runtimeControlToken}: ${pid}`))
+  assert.deepEqual(argv, ['--profile', 'desktop', ...patchFiles.flatMap(path => ['--patch', path])])
+  const invalid = spawnSync(host, ['bad-token', ...invocation.args.slice(1)], options)
+  assert.equal(invalid.status, 2)
+  assert.equal(invalid.stdout, '')
 })
 
 test('Windows preload attaches the GUI-subsystem runtime to its hidden parent console', {

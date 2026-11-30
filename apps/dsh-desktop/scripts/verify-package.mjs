@@ -53,6 +53,7 @@ const resources = await resolvePackagedResourcesPath({
   parsed: parsedArguments,
 })
 const communityQr = await createCommunityQrImage(resources)
+if (TARGET_PLATFORM.platform === 'win32') await access(join(resources, 'dsh-runtime-console.exe'))
 if (!communityQr || communityQr !== await createCommunityQrImage()) {
   throw new Error('packaged QQ group QR does not match the website source image')
 }

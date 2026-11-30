@@ -1063,6 +1063,7 @@ async function afterPack(context) {
   const platform = context.electronPlatformName
   if (platform !== 'win32' && platform !== 'darwin' && platform !== 'linux') return
   await writeWindowsUpdateConfiguration(context)
+  if (platform === 'win32') require('./build-windows-runtime-console.cjs')(join(context.appOutDir, 'resources'))
   const target = packingTargetFromContext(context)
   const nodeModulesRoot = packagedNodeModulesRoot(context)
   const restoredOfficialManifest = await restoreOfficialRuntimeManifest(nodeModulesRoot, { stagingRoot: context.appOutDir })

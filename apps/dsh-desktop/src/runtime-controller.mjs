@@ -1,6 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
+import { existsSync } from 'node:fs'
 import { delimiter, join, win32 } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -210,7 +211,7 @@ export function createRuntimeInvocation({
   if (platform !== 'win32') return { executable, args }
 
   // Electron is a GUI-subsystem executable and therefore gives its Node-mode
-  // DSH child no console to inherit. A hidden PowerShell host supplies one;
+  // DSH child no console to inherit. A hidden console host supplies one;
   // the required preload explicitly attaches the GUI-subsystem DSH process
   // to it so restricted-token pwsh children can share it without flashing a
   // new console window. Launch through ProcessStartInfo instead of PowerShell's
@@ -220,9 +221,14 @@ export function createRuntimeInvocation({
   // inheriting the wrapper's captured stdout and stderr handles.
   const runtimeArgumentsString = args.map(quoteWindowsCommandLineArgument).join(' ')
   // The child must not be able to forge a shutdown target by printing a
-  // lookalike PID line. This nonce exists only in the encoded wrapper command
+  // lookalike PID line. This nonce exists only in the wrapper arguments
   // and the Electron main process; it is not added to the Runtime environment.
   const runtimeControlToken = randomBytes(24).toString('hex')
+  const host = win32.join(win32.dirname(executable), 'resources', 'dsh-runtime-console.exe')
+  if (win32.isAbsolute(executable) && existsSync(host)) {
+    return { executable: host, args: [runtimeControlToken, win32.basename(executable), runtimeArgumentsString], runtimeControlToken }
+  }
+  // Source Electron and older unpacked installations use the system host.
   const runtimePidLinePrefix = `dsh desktop runtime pid ${runtimeControlToken}: `
   const command = [
     '$ErrorActionPreference = \'Stop\'',

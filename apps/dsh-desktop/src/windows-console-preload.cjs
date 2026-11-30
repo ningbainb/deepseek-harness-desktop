@@ -1,5 +1,5 @@
 // A GUI-subsystem Electron executable does not automatically inherit the
-// console of the hidden PowerShell process that launches the DSH Node-mode
+// console of the hidden parent process that launches the DSH Node-mode
 // runtime. Attach explicitly so restricted-token command children can share
 // that hidden console instead of allocating a visible one.
 if (process.platform === 'win32') {
