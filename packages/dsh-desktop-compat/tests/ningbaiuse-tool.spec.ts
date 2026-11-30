@@ -191,6 +191,44 @@ it('requires the observed Windows process, window and snapshot for indexed nativ
   }
 })
 
+it('keeps the original target binding when the model refines its own search after a miss', async () => {
+  const f = fixture()
+  f.user('Click the button labeled "Previous"')
+  const native = { isError: false, content: [{ type: 'text', text: '### Snapshot\n- button "Next" [ref=e42]' }] }
+  const read = f.invocation()
+  await f.run(read)
+  await f.post(read, native)
+  await f.arm({ query: 'Next' })
+  const narrowed = f.invocation()
+  await f.run(narrowed)
+  const result = await f.post(narrowed, native)
+  expect(result.content[0].text).not.toContain('[ref=e42]')
+  const guess = f.action('mcp__playwright-mcp__browser_click', { target: 'e42' })
+  expect(f.check(guess)).toBeTruthy()
+  expect((await f.run(guess)).isError).toBe(true)
+
+  await f.arm({ query: 'Previous' })
+  const latest = f.invocation()
+  await f.run(latest)
+  await f.post(latest, { ...native, content: [{ type: 'text', text: native.content[0]!.text + '\n- button "Previous" [ref=e71]' }] })
+  expect(f.check(f.action('mcp__playwright-mcp__browser_click', { target: 'e71' }))).toBeUndefined()
+})
+
+it('treats a driver-side subtree search as observation only for an automatically matched task', async () => {
+  const f = fixture()
+  f.user('Click the Save button')
+  const scoped = f.action(browser, { target: 'e12' })
+  await f.run(scoped)
+  const oneRow = { content: [{ type: 'text', text: '### Snapshot\n- button "Save" [ref=e42]' }] }
+  const result = await f.post(scoped, oneRow)
+  expect(result.content[0].text).toContain('ref=NONE')
+  expect(f.check(f.action('mcp__playwright-mcp__browser_click', { target: 'e42' }))).toBeTruthy()
+  const full = f.invocation()
+  await f.run(full)
+  await f.post(full, oneRow)
+  expect(f.check(f.action('mcp__playwright-mcp__browser_click', { target: 'e42' }))).toBeUndefined()
+})
+
 it('skips the manual tool declaration on the direct short-page route, and offers it after a miss or explicit request', async () => {
   const f = fixture()
   const available = () => f.activation.when({ agent: f.agent, signal: f.signal })

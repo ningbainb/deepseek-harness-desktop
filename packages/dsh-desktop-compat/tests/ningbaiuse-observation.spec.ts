@@ -1,6 +1,24 @@
 import { expect, it } from 'vitest'
 import { projectObservation } from '../src/ningbaiuse-observation.ts'
 
+it('reports one explicit no-selection result when there is no unique actionable row', () => {
+  const tree = 'URL: https://fixture.invalid/\n[0] button: Next {#a}\n[3] button: Next {#b}'
+  for (const goal of ['Click "Previous"', 'Click "Next"']) {
+    let allowed: string[] | undefined
+    const result = projectObservation(tree, {}, selection => { allowed = selection.refs }, goal)
+    expect(result).toMatch(/Stop.*\nRow number: -1$/)
+    expect(result).not.toMatch(/\[\d+\]|#[ab]\b/)
+    expect(allowed).toEqual([])
+  }
+})
+
+it('retains the exact locator and distinguishes the native index from numbers in a small toolbar', () => {
+  const row = '[2] button: Find members Team 9 {#team-9-a1}'
+  const tree = 'URL: https://fixture.invalid/\nTitle: Directory\n[1] button: Open Team 9 {#team-9-a0}\n' + row
+  expect(projectObservation(tree, {}, undefined, 'Click Find members for Team 9')).toBe(row + '\nRow number: 2')
+  expect(projectObservation(tree)).toBe(tree)
+})
+
 it('requires the complete requested label and a compatible action even when a noun matches', () => {
   const browser = '### Snapshot\n- button "Save and publish" [ref=e1]\n- button "Open project" [ref=e2]\n- button "打开项目" [ref=e3]'
   for (const goal of ['Click the button labeled "Save draft"', 'Click "Delete project"', 'Click Delete project',

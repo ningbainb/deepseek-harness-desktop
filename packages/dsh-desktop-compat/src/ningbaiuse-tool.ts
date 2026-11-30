@@ -1,7 +1,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { UserMessage } from '@deepseek-ai/dsh-llm/types'
 import { defineTool, type ToolDefinition, type ToolExecution, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import { detachObservationText, MAX_OBSERVATION_ROWS, projectObservation, type ObservationOptions, type TargetView } from './ningbaiuse-observation.ts'
+import { detachObservationText, hasNativeNotice, MAX_OBSERVATION_ROWS, NO_SELECTION, projectObservation, type ObservationOptions, type TargetView } from './ningbaiuse-observation.ts'
 import { isTargetRequest } from './ningbaiuse-intent.ts'
 import { targetEvidence } from './ningbaiuse-targets.ts'
 import { verifiedWindowText } from './ningbaiuse-window.ts'
@@ -41,13 +41,14 @@ function suggestedArgs(tool: ToolDefinition, options: ObservationOptions) {
   return result
 }
 
-function nativeCallHint(tool: ToolDefinition, options: ObservationOptions) {
+function nativeCallHint(tool: ToolDefinition, options: ObservationOptions, matchUserGoal: boolean) {
   const args = suggestedArgs(tool, options)
+  if (matchUserGoal) delete args.query
   const required = Array.isArray(tool.parameters.required)
     ? tool.parameters.required.filter((key): key is string => typeof key === 'string' && !(key in args))
     : []
   const target = tool.name.endsWith('__get_window_state')
-    ? ' Use the current window target. For later single-label searches, call this tool directly.' : ''
+    ? ' Use the current window target.' + (matchUserGoal ? '' : ' For later single-label searches, call this tool directly.') : ''
   const missing = required.length ? ' Supply ' + required.join(', ') + '.' : ''
   return 'Next call ' + tool.name + ' with ' + JSON.stringify(args) + '.' + missing + target
 }
@@ -122,7 +123,7 @@ export function installNingbaiuse(ctx: Context): void {
       requests.set(agent, { options, name: selected.name, expires: Date.now() + lifetimeMs })
       const alternatives = candidates.filter(candidate => candidate !== selected)
       const other = alternatives.length ? ' Other available observations: ' + alternatives.map(candidate => candidate.name).join(', ') + '.' : ''
-      return nativeCallHint(selected, options) + other
+      return nativeCallHint(selected, options, goals.has(agent.session)) + other
     },
   }), { when: ({ agent, signal }) => !signal.aborted && !automaticOnly.has(agent.session)
     && ctx.tools.definitions(agent).some(def => allSnapshots.has(def.name.toLowerCase())) })
@@ -139,7 +140,7 @@ export function installNingbaiuse(ctx: Context): void {
     if (allSnapshots.has(exec.name.toLowerCase())) {
       const goal = agent && goals.get(agent.session)
       const prepared = request?.token === exec.token
-      if (goal && agent && !prepared) reading.set(agent, { goal, token: exec.token })
+      if (goal && agent) reading.set(agent, { goal, token: exec.token })
       targets.start(exec, !!goal || !!(prepared && request.options.query))
     } else {
       const reason = targets.check(exec, true)
@@ -165,6 +166,15 @@ export function installNingbaiuse(ctx: Context): void {
     const windowState = exec.name === 'cua_driver_native__get_window_state' || exec.name === 'mcp__cua-driver-mcp__get_window_state'
     if (exec.signal.aborted || result.isError || decision.kind !== 'accept' || decision.content !== undefined
       || decision.value !== undefined || !result.content.every(block => block.type === 'text')) return decision
+    // A model-selected subtree can hide an equally named sibling. Use the
+    // full native view to validate intent before granting one-action evidence.
+    const scopeKey = windowState ? 'query' : exec.name === 'mcp__playwright-mcp__browser_snapshot' ? 'target' : undefined
+    if (goal && scopeKey && exec.arguments && typeof exec.arguments === 'object' && Reflect.get(exec.arguments, scopeKey)) {
+      targets.finish(exec, { state: 'none', refs: [], selectors: [] })
+      automaticOnly.delete(agent.session)
+      if (result.content.some(block => hasNativeNotice(block.text))) return decision
+      return { ...decision, content: [{ type: 'text', text: NO_SELECTION + '. Read the current page or window without a target or query.' }] }
+    }
     if (!options && !goal && result.content.length === 1) {
       const checked = status.read(exec, result.content[0]!.text, result.value)
       if (checked !== undefined) {

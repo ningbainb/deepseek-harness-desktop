@@ -9,6 +9,7 @@ export interface ObservationOptions {
   limit?: number
 }
 export const MAX_OBSERVATION_ROWS = 40
+export const NO_SELECTION = 'Stop. ref=NONE index=-1'
 
 /** Detach a retained row or locator from its potentially much larger native snapshot. */
 export function detachObservationText(value: string): string {
@@ -126,7 +127,7 @@ export function projectObservation(text: string, options: ObservationOptions = {
   const score = goal ? intentMatcher(goal) : undefined
   const skipFlat = builtin ? skipUnmatchedFlatRows(text, score ? '' : query, score?.requiredNumber) : undefined
   const refs: string[] = [], selectors: string[] = []
-  let best = 0, tied = false, bestRow = '', bestGroup = ''
+  let best = 0, tied = false, bestRow = '', bestGroup = '', matchesFilter = true
   const header: string[] = []
   const body: string[] = []
   const pageChars = 16_384
@@ -178,6 +179,9 @@ export function projectObservation(text: string, options: ObservationOptions = {
         tied = false
         bestRow = row
         bestGroup = parents.at(-1)?.text ?? ''
+        // A model's follow-up query can narrow a confirmed match. Rank the
+        // whole native view first so the filter cannot turn a tie into authority.
+        matchesFilter = !matchRow || matchRow(key, parents.at(-1)?.searchable ?? '')
         refs.length = 0
         selectors.length = 0
         const id = reference(key, format)
@@ -219,9 +223,14 @@ export function projectObservation(text: string, options: ObservationOptions = {
   }
   if (!seenRefs && !(score && /\(no (?:interactive elements|accessible interactive nodes)\)|^window_id=\S+ pid=\S+ elements=0\b/m.test(text))) return text
   if (score) {
-    if (!best || tied || !refs.length) {
+    if (!best || tied || !refs.length || !matchesFilter || offset > 0) {
       selection?.({ state: tied ? 'ambiguous' : 'none', refs: [], selectors: [] })
-      return tied ? 'STOP: ambiguous controls. Ask for the group or a more specific label.' : 'No matching control. Stop. available_refs=[]'
+      if (format === 'browser' || format === 'windows') {
+        return (tied ? 'Multiple matching controls. Stop and ask for the group.' : '0/0 matching rows. Stop.')
+          + '\nRow number: -1'
+      }
+      return tied ? 'Ambiguous controls. ' + NO_SELECTION + '. Ask for the group or label.'
+        : 'No matching control. ' + NO_SELECTION
     }
     const checkable = score.field?.kind === 'checkbox' || score.field?.kind === 'radio'
     const checked = checkable && format === 'playwright' && !bestRow.includes('[checked=mixed]')
@@ -232,6 +241,12 @@ export function projectObservation(text: string, options: ObservationOptions = {
     // A join of just one substring returns the same sliced string in V8.
     const focused = !identity.length && !bestGroup ? detachObservationText(bestRow)
       : [...identity, ...(bestGroup ? [bestGroup] : []), bestRow].join('\n')
+    // On a small native toolbar the CSS locator can contain several other numbers.
+    // Keep it verbatim for dispatch and identify the row the driver actually returned.
+    if (format === 'browser' && text.length <= 1200 && /\d/u.test(bestRow.replace(numberedRef, ''))) {
+      const numbered = focused + '\nRow number: ' + refs[0]
+      if (numbered.length <= text.length) return numbered
+    }
     return focused.length <= text.length ? focused : text
   }
   if (selection) selection({ state: refs.length ? 'ready' : 'none', refs, selectors })
