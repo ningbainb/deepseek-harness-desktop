@@ -219,7 +219,7 @@
     "@ningbainb/dsh-win-control": "workspace:*",
     "undici": "8.12.4",
     "@ningbainb/dsh-privacy-shield": "workspace:*",
-    "@ningbainb/dsh-fast-ops": "workspace:*",
+    "@ningbainb/nbfast": "workspace:*",
     "@ningbainb/dsh-doc-ingest": "workspace:*",
     "@ningbainb/dsh-im-hub": "workspace:*",
     "@tencent-connect/dsh-qqbot": "0.5.5",

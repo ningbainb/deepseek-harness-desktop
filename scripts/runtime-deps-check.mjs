@@ -130,7 +130,7 @@ if (isCli) {
     }
   }
   const { parse } = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))('yaml')
-  const fastOpsManifest = JSON.parse(readFileSync(join(ROOT, 'packages/dsh-fast-ops/package.json'), 'utf8'))
+  const fastOpsManifest = JSON.parse(readFileSync(join(ROOT, 'packages/nbfast/package.json'), 'utf8'))
   const localSearchManifest = JSON.parse(readFileSync(join(ROOT, 'packages/dsh-local-search/package.json'), 'utf8'))
   const packaging = parse(readFileSync(join(ROOT, 'apps/dsh-desktop/electron-builder.yml'), 'utf8'))
   const workspace = parse(readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8'))

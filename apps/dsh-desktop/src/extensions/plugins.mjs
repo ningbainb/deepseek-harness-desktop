@@ -12,6 +12,7 @@ import {
   packagePathSegments,
 } from '../profile.mjs'
 import { DESKTOP_RUNTIME_PACKAGE_POLICY, PACKAGE_OWNERSHIP } from '../runtime-package-policy.mjs'
+import { LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE } from '../profile-nbfast-migration.mjs'
 import { assertExternalPluginDescriptor } from '../external-plugin-source.mjs'
 import { assessPluginCompatibility } from './plugin-compatibility.mjs'
 import { PluginRegistry } from './plugin-registry.mjs'
@@ -22,6 +23,7 @@ import { PluginRegistry } from './plugin-registry.mjs'
 const PROTECTED_PACKAGES = Object.freeze({
   has(name) {
     return DESKTOP_RUNTIME_PACKAGE_POLICY.owns(name)
+      || LEGACY_NBFAST_PACKAGES.includes(name)
       || (typeof name === 'string' && name.startsWith('@deepseek-ai/'))
   },
 })
@@ -209,7 +211,7 @@ const NINGBAINB_AUTHORED_PACKAGES = new Set([
   '@ningbainb/dsh-user-scope',
   '@ningbainb/dsh-chat-artifacts',
   '@ningbainb/dsh-win-control',
-  '@ningbainb/dsh-fast-ops',
+  NBFAST_PACKAGE,
   '@ningbainb/dsh-doc-ingest',
   '@ningbainb/dsh-local-search',
   '@ningbainb/dsh-im-hub',
@@ -1704,6 +1706,7 @@ export class PluginManager {
       if (name !== rawName || typeof enabled !== 'boolean') {
         throw new TypeError('plugin enablement requires a package name and boolean state')
       }
+      if (LEGACY_NBFAST_PACKAGES.includes(name)) throw new Error(`${name} is now provided by ${NBFAST_PACKAGE}`)
       if (!enabled && PROTECTED_PACKAGES.has(name)) {
         throw new Error(`${name} is a built-in desktop plugin and cannot be disabled`)
       }

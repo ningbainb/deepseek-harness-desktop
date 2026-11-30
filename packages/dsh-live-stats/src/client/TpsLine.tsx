@@ -100,11 +100,13 @@ export const TpsLine = memo(function TpsLine({ useProjection, t = defaultTransla
   useEffect(() => {
     if (!isOpen || typeof fetch !== 'function') return
     const controller = new AbortController()
-    void fetch('/api/dsh-fast-ops/state', {
+    const readState = (name: string) => fetch(`/api/${name}/state`, {
       cache: 'no-store',
-      headers: { 'x-dsh-fast-ops': '1' },
+      headers: { [`x-${name}`]: '1' },
       signal: controller.signal,
     })
+    void readState('nbfast')
+      .then(res => res.status === 404 ? readState('dsh-fast-ops') : res)
       .then(res => (res.ok ? res.json() : undefined))
       .then((data: { counters?: { denoiseTokensSaved?: number; spillTokensSaved?: number; filesReadInBatches?: number } } | undefined) => {
         if (controller.signal.aborted || !data?.counters) return

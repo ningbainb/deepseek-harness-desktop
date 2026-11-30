@@ -141,9 +141,9 @@ test('plugin inventory distinguishes protected built-ins from community bundles'
   assert.equal(compatibilityDependency.managedByDesktop, true)
 })
 
-test('nbfast displays its product name and resolves under its existing package identity', async () => {
-  const packageName = '@ningbainb/dsh-fast-ops'
-  const manifest = JSON.parse(await readFile(new URL('../../../packages/dsh-fast-ops/package.json', import.meta.url), 'utf8'))
+test('nbfast displays its product name and resolves under its nbfast package identity', async () => {
+  const packageName = '@ningbainb/nbfast'
+  const manifest = JSON.parse(await readFile(new URL('../../../packages/nbfast/package.json', import.meta.url), 'utf8'))
   const inventory = createPluginInventory({ dependencies: { [packageName]: 'workspace:*' } }, {
     hostCompatibility,
     installedManifests: new Map([[packageName, manifest]]),
@@ -152,6 +152,15 @@ test('nbfast displays its product name and resolves under its existing package i
   assert.equal(plugin?.displayName, 'nbfast')
   assert.equal(plugin?.builtIn, true)
   assert.equal(plugin?.enabled, true)
+})
+
+test('retired nbfast names cannot be installed or enabled as an additional community bundle', async () => {
+  const manager = new PluginManager({ profileDir: 'unused', pnpmCli: 'pnpm.mjs',
+    registry: { fetchManifest: () => assert.fail('legacy name must be rejected before registry lookup') } })
+  for (const name of ['@ningbainb/dsh-fast-ops', '@linxin666/dsh-fast-ops']) {
+    await assert.rejects(manager.prepare(name), /built-in desktop plugin/u)
+    await assert.rejects(manager.setEnabled(name, true), /provided by @ningbainb\/nbfast/u)
+  }
 })
 
 test('profile recovery candidates do not inspect broken third-party package manifests', async () => {

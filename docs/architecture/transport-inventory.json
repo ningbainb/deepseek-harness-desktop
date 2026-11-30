@@ -61,14 +61,14 @@
       "evidenceScope": "Channel adapter verifies signed encrypted payloads; no live corporate callback required"
     },
     {
-      "pluginId": "dsh-fast-ops",
-      "sourcePath": "packages/dsh-fast-ops/src/index.ts",
-      "endpoint": "/api/dsh-fast-ops/{state,settings,cache/reclaim}",
+      "pluginId": "nbfast",
+      "sourcePath": "packages/nbfast/src/index.ts",
+      "endpoint": "/api/nbfast/{state,settings,cache/reclaim} and /api/dsh-fast-ops/{state,settings,cache/reclaim}",
       "method": "GET and POST",
       "requestSchema": "Settings or cache reclamation request",
       "responseSchema": "Settings, counters, AST availability, cache stats or reclaimed count",
       "kind": "JSON",
-      "authPrincipal": "Desktop plugin header, no cross-site marker, loopback socket and owner peer when supplied, matching desktop user scope when available (x-dsh-fast-ops)",
+      "authPrincipal": "Desktop plugin header, no cross-site marker, loopback socket and owner peer when supplied, matching desktop user scope when available (x-nbfast or legacy x-dsh-fast-ops)",
       "workspaceScope": "Host profile",
       "callerSurfaces": [
         "fast-ops-settings",
@@ -76,8 +76,8 @@
       ],
       "cancellationAndLimits": "64 KiB JSON body and no-store replies",
       "v4Target": "Registered Host WebRoute",
-      "migrationTest": "packages/dsh-fast-ops/tests/tool-registry.spec.ts",
-      "owner": "fast-ops",
+      "migrationTest": "packages/nbfast/tests/tool-registry.spec.ts",
+      "owner": "nbfast",
       "evidenceScope": "Registered handler with real authorization checks and controlled services"
     },
     {

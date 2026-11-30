@@ -20,7 +20,7 @@
 
 **此后新建的插件包（`packages/` 下新目录）一律以 `dsh-` 开头**（如 `dsh-aionui-panel`、
 `dsh-task-board`）。既有包已全部更名对齐，新包直接沿用，不允许再出现不带 `dsh-` 前缀的
-包目录。仓库自有 npm 包名沿用已发布的 `@linxin666/dsh-*`（UI 类插件按惯例用
+包目录。维护中的 `packages/nbfast` 使用产品名 `@ningbainb/nbfast`。仓库自有 npm 包名沿用已发布的 `@linxin666/dsh-*`（UI 类插件按惯例用
 `@linxin666/dsh-client-ui-*`）；`@deepseek-ai/*` 仅用于官方 SDK 和官方运行时包。
 
 ## 禁止使用 emoji

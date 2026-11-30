@@ -4,9 +4,9 @@ This repository includes the dsh-web-ui plugin and skin collection originally co
 
 `@ningbainb/dsh-win-control` adapts architectural ideas from `helloHub1212/dsh-windows-mcp` (MIT License) and integrates with `CursorTouch/Windows-MCP` via DeepSeek Harness's native MCP client bridge.
 
-nbfast (`@ningbainb/dsh-fast-ops`) adapts architectural ideas from `T-Auto/dsh-ops` (MIT License) for token-efficient batch file, search, and cached reference operations.
+nbfast (`@ningbainb/nbfast`) adapts architectural ideas from `T-Auto/dsh-ops` (MIT License) for token-efficient batch file, search, and cached reference operations.
 
-nbfast also uses ast-grep, its optional grammar packages, and node-ignore. Repomix, Aider and RTK informed the repository map and command output rules. [nbfast notices](packages/dsh-fast-ops/NOTICE.md)
+nbfast also uses ast-grep, its optional grammar packages, and node-ignore. Repomix, Aider and RTK informed the repository map and command output rules. [nbfast notices](packages/nbfast/NOTICE.md)
 
 `@ningbainb/dsh-doc-ingest` uses officeParser, unpdf, PDF.js, Defuddle, LinkeDOM, yauzl and ipaddr.js to extract content locally. [Document ingest notices](packages/dsh-doc-ingest/NOTICE.md)
 

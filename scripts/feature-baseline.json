@@ -308,9 +308,9 @@
       "requiredInDesktop": true
     },
     {
-      "id": "fast-ops",
-      "package": "@ningbainb/dsh-fast-ops",
-      "path": "packages/dsh-fast-ops",
+      "id": "nbfast",
+      "package": "@ningbainb/nbfast",
+      "path": "packages/nbfast",
       "description": "nbfast 提供渐进式文件工具、语法树检索、仓库地图和可回读原文的终端降噪",
       "patchId": "fast-ops",
       "features": [

@@ -21,7 +21,7 @@ assert(outside === '..' || outside.startsWith('../') || outside.startsWith('..\\
 const directory = await mkdtemp(join(output, 'workload-'))
 const baseline = 'bf5b1b3aa54466d4df5b28dc500427835f2a4d93'
 const git = (...args) => execFileSync('git', args, { cwd: repository, maxBuffer: 32 * 1024 * 1024 })
-const packageDir = join(repository, 'packages/dsh-fast-ops')
+const packageDir = join(repository, 'packages/nbfast')
 const baselineBytes = git('show', baseline + ':packages/dsh-fast-ops/lib/index.js')
 const snapshot = join(directory, 'baseline-host.mjs')
 await writeFile(snapshot, baselineBytes)

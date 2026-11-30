@@ -10,7 +10,7 @@ DeepSeek Harness Desktop is a community-maintained, open-source workspace built 
 
 ## What's new in 5.6.0
 
-- **Multiple local AI assistants in one workspace.** Switch between local Gemini (Antigravity CLI), Codex, OpenCode, and companion agents per conversation or side by side via `/acp`. [ACP Guide](docs/acp-and-antigravity.md) · [nbfast](packages/dsh-fast-ops/README.md)
+- **Multiple local AI assistants in one workspace.** Switch between local Gemini (Antigravity CLI), Codex, OpenCode, and companion agents per conversation or side by side via `/acp`. [ACP Guide](docs/acp-and-antigravity.md) · [nbfast](packages/nbfast/README.md)
 - **Faster, token-saving code operations (`nbfast`).** Read files in batches, preview code changes before patching, and view live token savings directly in the bottom usage bar.
 - **Instant `Ctrl+K` search and direct Office/PDF ingestion.** Search conversations and workspace knowledge bases across Chinese, English, and code terms, and extract Word, Excel, PowerPoint, PDF, and authorized web pages. [Document ingest](packages/dsh-doc-ingest/README.md) · [Local search](packages/dsh-local-search/README.md)
 - **Offline Mermaid diagrams, interactive tool cards, and edit checkpoints.** Render Mermaid offline with SVG/PNG export, run interactive tool cards in chat, and save turn-level restore points with side-by-side diffs and undo without altering Git history. [MCP Apps](packages/dsh-chat-artifacts/README.md) · [Checkpoints](packages/dsh-checkpoints/README.md)

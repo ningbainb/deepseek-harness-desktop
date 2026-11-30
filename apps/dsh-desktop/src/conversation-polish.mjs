@@ -19,7 +19,7 @@ html[data-dsh-desktop-window-chrome="true"] body [data-phase="active"] [data-slo
 [data-phase="active"] [data-composer-dock] [data-composer-stat],
 [data-phase="active"] [data-composer-dock] [data-dsh-prompt-shortcut],
 [data-phase="active"] [data-composer-dock] [data-dsh-live-stats],
-[data-phase="active"] [data-composer-dock] [data-dsh-fast-ops-dock],
+[data-phase="active"] [data-composer-dock] :is([data-nbfast-dock], [data-dsh-fast-ops-dock]),
 [data-phase="active"] [data-composer-dock] > div > *,
 [data-phase="active"] [data-composer-dock] > span {
   flex: 0 0 auto !important;
@@ -27,12 +27,12 @@ html[data-dsh-desktop-window-chrome="true"] body [data-phase="active"] [data-slo
 }
 
 [data-phase="active"] [data-composer-dock] [data-dsh-live-stats],
-[data-phase="active"] [data-composer-dock] [data-dsh-fast-ops-dock] {
+[data-phase="active"] [data-composer-dock] :is([data-nbfast-dock], [data-dsh-fast-ops-dock]) {
   white-space: normal !important;
 }
 
 [data-phase="active"] [data-composer-dock] [data-dsh-live-stats] > summary,
-[data-phase="active"] [data-composer-dock] [data-dsh-fast-ops-dock] > button {
+[data-phase="active"] [data-composer-dock] :is([data-nbfast-dock], [data-dsh-fast-ops-dock]) > button {
   white-space: nowrap !important;
 }
 

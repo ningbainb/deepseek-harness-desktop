@@ -21,6 +21,7 @@ import { isMap, parse, parseDocument } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
+import { LEGACY_NBFAST_PACKAGES, migrateNbfastPatches, NBFAST_PACKAGE } from './profile-nbfast-migration.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled, reconcileManagedPatch } from './extensions/qqbot.mjs'
 
 import {
@@ -75,6 +76,7 @@ export const LEGACY_SKIN_PACKAGES = Object.freeze([
 // Leaving them in dependencies lets DSH's bundle reconciler load them a second
 // time or retain an obsolete runtime-owned surface.
 export const RETIRED_MANAGED_PACKAGES = Object.freeze([
+  ...LEGACY_NBFAST_PACKAGES,
   '@linxin666/dsh-client-ui-skin-qq2006',
   '@linxin666/dsh-web-ui-compat',
   '@vectorize-io/hindsight-coding-agents',
@@ -159,7 +161,7 @@ export const BUILTIN_RUNTIME_PACKAGES = Object.freeze([
   '@ningbainb/dsh-user-scope',
   '@ningbainb/dsh-win-control',
   '@ningbainb/dsh-privacy-shield',
-  '@ningbainb/dsh-fast-ops',
+  NBFAST_PACKAGE,
   '@ningbainb/dsh-doc-ingest',
   '@ningbainb/dsh-im-hub',
   'dsh-better-sidebar',
@@ -251,7 +253,7 @@ export const DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES = Object.freeze([
   '@ningbainb/dsh-user-scope',
   '@ningbainb/dsh-win-control',
   '@ningbainb/dsh-privacy-shield',
-  '@ningbainb/dsh-fast-ops',
+  NBFAST_PACKAGE,
   '@ningbainb/dsh-doc-ingest',
   '@ningbainb/dsh-im-hub',
 ].toSorted())
@@ -466,7 +468,7 @@ ${LEGACY_DESKTOP_PATCH_CONFIG.trimEnd()}
     - id: privacy-shield
       name: '@ningbainb/dsh-privacy-shield'
     - id: fast-ops
-      name: '@ningbainb/dsh-fast-ops'
+      name: '${NBFAST_PACKAGE}'
     - id: doc-ingest
       name: '@ningbainb/dsh-doc-ingest'
       config:
@@ -1161,7 +1163,12 @@ function migrateNativePluginManagerRows(source) {
 }
 
 export function mergeDesktopPatch(existing = '', controlCenterConfiguration = createDefaultControlCenterConfiguration(), options = {}) {
-  let userPatch = migrateNativePluginManagerRows(String(existing))
+  const bounds = managedSectionBounds(existing, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+  return mergeCurrentDesktopPatch(migrateNbfastPatches(String(existing), undefined, bounds).profile, controlCenterConfiguration, options)
+}
+
+function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options) {
+  let userPatch = migrateNativePluginManagerRows(existing)
   if (!userPatch.includes(DESKTOP_PATCH_START) && userPatch.startsWith(LEGACY_DESKTOP_PATCH_CONFIG)) {
     userPatch = userPatch.slice(LEGACY_DESKTOP_PATCH_CONFIG.length)
   }
@@ -1443,6 +1450,7 @@ export async function ensureDesktopProfile({
         && !(await Promise.all(['settings.yaml', 'sessions', 'workspaces'].map(name => pathExists(join(dshHome, name))))).some(Boolean),
     })
   for (const packageName of CODEX_PROVIDER_CONFLICTS) activePackageRoots.delete(packageName)
+  for (const packageName of LEGACY_NBFAST_PACKAGES) activePackageRoots.delete(packageName)
   for (const packageName of activePackageRoots.keys()) {
     if (isRetiredLegacySkinPackage(packageName)) activePackageRoots.delete(packageName)
   }
@@ -1476,8 +1484,10 @@ export async function ensureDesktopProfile({
       dshHome,
       profileDir,
     })
-    existingPatch = legacySkinMigration.profilePatch
-    homePatch = legacySkinMigration.homePatch
+    const bounds = managedSectionBounds(legacySkinMigration.profilePatch, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+    const nbfast = migrateNbfastPatches(legacySkinMigration.profilePatch, legacySkinMigration.homePatch, bounds)
+    existingPatch = nbfast.profile
+    homePatch = nbfast.home
     changed = legacySkinMigration.stateChanged || changed
     try {
       await writeFile(join(dshHome, 'skin-center-active.json'),
@@ -1506,7 +1516,7 @@ export async function ensureDesktopProfile({
       const marketDefaultEnabled = !Object.hasOwn(previousRecords, 'dsh-agent-plugins-market')
         && Array.isArray(existing?.dsh?.profile?.bundles)
         && existing.dsh.profile.bundles.includes('dsh-agent-plugins-market')
-      managedPatch = mergeQqBotPatch(mergeDesktopPatch(existingPatch, controlCenterConfiguration, {
+      managedPatch = mergeQqBotPatch(mergeCurrentDesktopPatch(existingPatch, controlCenterConfiguration, {
         ...desktopProfilePatchOptions(manifest.dsh.profile),
         marketDefaultEnabled,
         agentTeamEnabled: isAgentTeamProfileEnabled(manifest),

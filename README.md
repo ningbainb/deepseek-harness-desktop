@@ -10,7 +10,7 @@ DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，�
 
 ## 5.6.0 正式版
 
-- **多款本机 AI 助手同窗协作。** 按会话选用本机 Gemini（Antigravity CLI）、Codex、OpenCode 等助手，右侧栏并排协作并支持 `/acp` 快捷呼出。[ACP 指南](docs/acp-and-antigravity.md) · [nbfast 省钱引擎](packages/dsh-fast-ops/README.zh.md)
+- **多款本机 AI 助手同窗协作。** 按会话选用本机 Gemini（Antigravity CLI）、Codex、OpenCode 等助手，右侧栏并排协作并支持 `/acp` 快捷呼出。[ACP 指南](docs/acp-and-antigravity.md) · [nbfast 省钱引擎](packages/nbfast/README.zh.md)
 - **更省额度的代码读写（nbfast）与实时省额明细。** 批量读取文件、先预览再精准改写，底部用量栏实时展示节省额度与详细账单。
 - **全局 `Ctrl+K` 搜索与办公文档直读。** 一键检索历史对话与项目知识库，支持 Word、Excel、PPT、PDF 与授权网页解析。[文档解析](packages/dsh-doc-ingest/README.zh.md) · [本地检索](packages/dsh-local-search/README.zh.md)
 - **离线流程图、对话小工具与改文件「后悔药」。** Mermaid 离线渲染与 SVG/PNG 一键导出；每轮自动保存独立检查点并支持左右对比与可撤销恢复。[MCP Apps](packages/dsh-chat-artifacts/README.zh.md) · [检查点](packages/dsh-checkpoints/README.zh.md)

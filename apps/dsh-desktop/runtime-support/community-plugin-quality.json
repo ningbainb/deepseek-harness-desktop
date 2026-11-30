@@ -1653,50 +1653,6 @@
       }
     },
     {
-      "packageName": "@ningbainb/dsh-fast-ops",
-      "version": "0.1.0",
-      "manifestPath": "packages/dsh-fast-ops/package.json",
-      "license": "BSD-3-Clause",
-      "compatibility": null,
-      "installScripts": [
-        {
-          "name": "prepare",
-          "command": "tsdown --config-loader native"
-        }
-      ],
-      "build": {
-        "declared": true,
-        "status": "not-recorded"
-      },
-      "testCombination": {
-        "desktopVersion": "5.7.0",
-        "upstreamVersion": "0.2.3-alpha.2",
-        "commands": [
-          "pnpm --filter @ningbainb/dsh-fast-ops build",
-          "pnpm --filter @ningbainb/dsh-fast-ops test",
-          "pnpm --filter @ningbainb/dsh-fast-ops typecheck"
-        ]
-      },
-      "ci": {
-        "workflow": ".github/workflows/desktop-ci.yml",
-        "status": "not-recorded"
-      },
-      "smoke": {
-        "date": "2026-09-10",
-        "status": "not-recorded"
-      },
-      "desktopVerified": false,
-      "requirementsSatisfied": {
-        "license": true,
-        "exactVersion": true,
-        "compatibilityDeclared": false,
-        "buildDeclared": true,
-        "testsDeclared": true,
-        "ciPassed": false,
-        "smokePassed": false
-      }
-    },
-    {
       "packageName": "@ningbainb/dsh-im-hub",
       "version": "0.1.0",
       "manifestPath": "packages/dsh-im-hub/package.json",
@@ -2027,6 +1983,50 @@
           "pnpm --filter @ningbainb/dsh-win-control build",
           "pnpm --filter @ningbainb/dsh-win-control test",
           "pnpm --filter @ningbainb/dsh-win-control typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/nbfast",
+      "version": "0.1.0",
+      "manifestPath": "packages/nbfast/package.json",
+      "license": "BSD-3-Clause",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown --config-loader native"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "5.7.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/nbfast build",
+          "pnpm --filter @ningbainb/nbfast test",
+          "pnpm --filter @ningbainb/nbfast typecheck"
         ]
       },
       "ci": {

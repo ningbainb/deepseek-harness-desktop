@@ -32,7 +32,7 @@ patchFrom:
   - ../dsh-chat-artifacts
   - ../dsh-win-control
   - ../dsh-privacy-shield
-  - ../dsh-fast-ops
+  - ../nbfast
   - ../dsh-doc-ingest
   - ../dsh-im-hub
   - ../dsh-liangshen
@@ -58,7 +58,7 @@ deps:
   - ../dsh-chat-artifacts
   - ../dsh-win-control
   - ../dsh-privacy-shield
-  - ../dsh-fast-ops
+  - ../nbfast
   - ../dsh-doc-ingest
   - ../dsh-im-hub
   - ../dsh-liangshen

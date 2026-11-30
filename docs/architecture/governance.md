@@ -82,7 +82,7 @@
 
 | 功能 | 修改起点 | 必须保留的跨边界契约 |
 | --- | --- | --- |
-| nbfast | packages/dsh-fast-ops | 对外显示名、旧名搜索、工具 ID、修订校验及长输出引用分属不同兼容契约。 |
+| nbfast | packages/nbfast | 对外显示名、旧名搜索、工具 ID、修订校验及长输出引用分属不同兼容契约。 |
 | ACP | dsh-desktop-compat/src/acp 与 dsh-llm-antigravity/src/client | 按会话选择引擎；Antigravity 的启动与发送需要主窗口真实用户操作。 |
 | 文档摄取 | dsh-doc-ingest；附件入口在 dsh-aionui-panel | 文档提取负责边界和大小校验，内容经用户批准才能进入知识库。 |
 | 本地搜索 | dsh-local-search；交互入口在 dsh-memory | SQLite 索引按身份隔离，工作区和日期约束由查询执行，向量后端按配置选择。 |

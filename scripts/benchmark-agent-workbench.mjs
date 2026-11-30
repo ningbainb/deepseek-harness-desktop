@@ -2,9 +2,9 @@ import fs from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { resolve } from 'node:path'
-import { readFilesBatch } from '../packages/dsh-fast-ops/src/host/file-ops.ts'
+import { readFilesBatch } from '../packages/nbfast/src/host/file-ops.ts'
 import { performance } from 'node:perf_hooks'
-import { ResultCache } from '../packages/dsh-fast-ops/src/host/result-cache.ts'
+import { ResultCache } from '../packages/nbfast/src/host/result-cache.ts'
 import { extractCurrentUserQuery } from '../packages/dsh-memory/src/core/query.ts'
 
 // Run with Node 24 and --experimental-transform-types. Both probes assert their output.
@@ -36,7 +36,7 @@ measure('nbfast.page.128-refs', 30_000, () => {
 })
 
 const root = fileURLToPath(new URL('../', import.meta.url))
-const file = 'packages/dsh-fast-ops/src/host/file-ops.ts'
+const file = 'packages/nbfast/src/host/file-ops.ts'
 const originalRead = fs.readFile
 let reads = 0
 try {

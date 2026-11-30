@@ -47,7 +47,7 @@
     "@ningbainb/dsh-chat-artifacts": "workspace:*",
     "@ningbainb/dsh-win-control": "workspace:*",
     "@ningbainb/dsh-privacy-shield": "workspace:*",
-    "@ningbainb/dsh-fast-ops": "workspace:*",
+    "@ningbainb/nbfast": "workspace:*",
     "@ningbainb/dsh-doc-ingest": "workspace:*",
     "@ningbainb/dsh-im-hub": "workspace:*",
     "@linxin666/dsh-liangshen": "workspace:*",

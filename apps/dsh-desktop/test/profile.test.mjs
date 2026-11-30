@@ -170,6 +170,73 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
   }
 })
 
+test('nbfast upgrades both legacy package identities to one mount and preserves tagged settings in profile and home', async () => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'nbfast-profile-upgrade-'))
+  const current = '@ningbainb/nbfast'
+  const legacy = '@ningbainb/dsh-fast-ops'
+  const older = '@linxin666/dsh-fast-ops'
+  try {
+    const { profileDir } = await ensureDesktopProfile({ dshHome, packageRoots: new Map() })
+    const profileFile = join(profileDir, 'cordis.patch.yml')
+    const manifestFile = join(profileDir, 'package.json')
+    const homeFile = join(dshHome, 'cordis.patch.yml')
+    const base = await readFile(profileFile, 'utf8')
+    const oldManaged = base.replace(`name: '${current}'`, `name: '${legacy}'\n      config: { maxCachedRefs: 13 }`)
+    assert.notEqual(oldManaged, base)
+    await writeFile(profileFile, oldManaged + `\n- insert: [{ id: personal-fast, name: '${legacy}' }]\n- id: fast-ops\n  name: '${older}'\n  disabled: true\n`)
+    await writeFile(homeFile, `# Keep project settings\n- insert:\n    - id: fast-ops\n      name: '${older}' # preserve owner annotation\n      config:\n        retained: !!js process.env.TEST_SETTING\n    - id: unrelated\n      name: another-plugin\n      config: { name: '${legacy}' }\n- id: personal-fast\n  disabled: false\n`)
+    const manifest = JSON.parse(await readFile(manifestFile, 'utf8'))
+    manifest.dependencies = { [legacy]: '0.1.0', [older]: '0.1.0', 'other-plugin': '1.0.0' }
+    manifest.dsh.profile.bundles.push(legacy, older, 'other-plugin')
+    await writeFile(manifestFile, JSON.stringify(manifest))
+    const opts = { dshHome, packageRoots: new Map([[legacy, '/never-linked'], [older, '/never-linked']]) }
+    const refreshed = await ensureDesktopProfile(opts)
+    assert.deepEqual(refreshed.manifest.dependencies, { 'other-plugin': '1.0.0' })
+    assert.deepEqual(refreshed.manifest.dsh.profile.bundles.slice(-1), ['other-plugin'])
+    for (const name of [legacy, older, current]) assert.ok(!refreshed.manifest.dsh.profile.bundles.includes(name))
+    const home = await readFile(homeFile, 'utf8')
+    assert.match(home, /!!js process\.env\.TEST_SETTING/u)
+    assert.match(home, /# Keep project settings/u)
+    assert.match(home, /# preserve owner annotation/u)
+    const operations = [...parse(await readFile(profileFile, 'utf8')), ...parse(home)]
+    const mounts = operations.flatMap(row => row.insert ?? [])
+    assert.deepEqual(mounts.filter(row => row.id === 'fast-ops'), [{ id: 'fast-ops', name: current, config: { maxCachedRefs: 13 } }])
+    assert.ok(operations.some(row => row.id === 'fast-ops' && row.disabled === true))
+    assert.ok(operations.some(row => row.id === 'fast-ops' && row.disabled === false))
+    assert.ok(operations.some(row => row.id === 'fast-ops' && row.config?.retained === 'process.env.TEST_SETTING'))
+    assert.equal(mounts.find(row => row.id === 'unrelated').config.name, legacy)
+    assert.equal((await ensureDesktopProfile(opts)).changed, false)
+  } finally {
+    await rm(dshHome, { recursive: true, force: true })
+  }
+})
+
+test('nbfast preserves group-scoped mounts and unrelated settings when loader IDs overlap', () => {
+  const legacy = '@ningbainb/dsh-fast-ops'
+  const current = '@ningbainb/nbfast'
+  const source = `
+- insert:
+    - { id: shared, name: '${legacy}' }
+    - { id: shared, name: other-plugin }
+    - { id: nested, name: 'cordis:group', group: true, disabled: true, config: [{ id: child, name: '${legacy}' }] }
+- id: nested
+  config: [{ id: child, name: '${legacy}' }]
+- { id: shared, disabled: true }
+- { id: shared, name: '${legacy}', disabled: false }
+- { id: child, name: '${legacy}', disabled: true }
+`
+  const merged = mergeDesktopPatch(source)
+  const rows = parse(merged)
+  const root = rows.flatMap(row => row.insert ?? [])
+  assert.equal(root.find(row => row.id === 'nested').config[0].name, current)
+  assert.deepEqual(rows.find(row => row.id === 'nested').config, [{id:'child', name:current}])
+  assert.ok(root.find(row => row.id === 'nested').disabled)
+  assert.ok(rows.some(row => row.id === 'shared' && row.disabled))
+  assert.ok(rows.some(row => row.id === 'child' && row.name === current && row.disabled))
+  assert.ok(rows.some(row => row.id === 'fast-ops' && row.name === current && row.disabled === false))
+  assert.equal(mergeDesktopPatch(merged), merged)
+})
+
 test('4.4 loader aliases preserve saved config and disable choices across repeated refreshes', () => {
   for (const [previous, current] of [
     ['ui-web-ui-settings', 'desktop-web-ui-settings'],
@@ -1439,7 +1506,6 @@ test('runtime resolver finds every bundled and desktop support package', async (
     '@ningbainb/dsh-checkpoints',
     '@ningbainb/dsh-data-location',
     '@ningbainb/dsh-doc-ingest',
-    '@ningbainb/dsh-fast-ops',
     '@ningbainb/dsh-im-hub',
     '@ningbainb/dsh-llm-antigravity',
     '@ningbainb/dsh-local-search',
@@ -1448,6 +1514,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     '@ningbainb/dsh-privacy-shield',
     '@ningbainb/dsh-user-scope',
     '@ningbainb/dsh-win-control',
+    '@ningbainb/nbfast',
   ])
   const bootRuntime = resolveRuntimePackages(DSH_BOOT_RUNTIME_PACKAGES)
   const basePatch = readFileSync(join(bootRuntime.get('@deepseek-ai/dsh-base'), 'cordis.patch.yml'), 'utf8')
@@ -1499,7 +1566,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     assert.equal(manifest.version, version, `${name} must use its reviewed public release`)
   }
   for (const packageName of DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES) {
-    assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-privacy-shield|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-win-control|dsh-fast-ops|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
+    assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-privacy-shield|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-win-control|nbfast|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
   }
   const aionRoot = resolved.get('@linxin666/dsh-client-ui-aionui-panel')
   assert.match(aionRoot, /packages[\\/]dsh-aionui-panel$/u)

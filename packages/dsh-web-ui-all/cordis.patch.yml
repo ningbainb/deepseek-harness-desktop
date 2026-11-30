@@ -148,10 +148,10 @@
     - id: privacy-shield
       name: '@ningbainb/dsh-privacy-shield'
 
-# from ../dsh-fast-ops
+# from ../nbfast
 - insert:
     - id: fast-ops
-      name: '@ningbainb/dsh-fast-ops'
+      name: '@ningbainb/nbfast'
 
 # from ../dsh-doc-ingest
 - insert:

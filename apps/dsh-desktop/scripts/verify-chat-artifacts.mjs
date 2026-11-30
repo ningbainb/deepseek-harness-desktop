@@ -313,8 +313,14 @@ async function verifyFastOps() {
   await composer.locator('button[aria-busy]').click({ timeout })
   await active.getByText(fastOpsFinish, { exact: true }).waitFor({ timeout })
   const stats = await page.evaluate(async () => {
-    const response = await fetch('/api/dsh-fast-ops/state', { headers: { 'x-dsh-fast-ops': '1' } })
-    return response.json()
+    const response = await fetch('/api/nbfast/state', { headers: { 'x-nbfast': '1' } })
+    if (!response.ok) throw new Error('nbfast state endpoint returned ' + response.status)
+    const current = await response.json()
+    const legacy = await fetch('/api/dsh-fast-ops/state', { headers: { 'x-dsh-fast-ops': '1' } })
+    if (!legacy.ok || (await legacy.json()).counters.astCalls !== current.counters.astCalls) {
+      throw new Error('Legacy nbfast route must resolve to the same controller')
+    }
+    return current
   })
   assert.equal(stats.astAvailable, true)
   assert.ok(stats.counters.astCalls >= 2)

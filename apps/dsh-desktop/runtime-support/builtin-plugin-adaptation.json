@@ -1385,17 +1385,17 @@
       }
     },
     {
-      "name": "@ningbainb/dsh-fast-ops",
+      "name": "@ningbainb/nbfast",
       "selection": {
         "version": "0.1.0",
         "source": "workspace",
-        "path": "packages/dsh-fast-ops"
+        "path": "packages/nbfast"
       },
       "publicSnapshot": {
         "status": "not-found",
         "latest": null,
-        "checkedAt": "2026-11-26T14:30:00.000Z",
-        "url": "https://registry.npmjs.org/%40ningbainb%2Fdsh-fast-ops"
+        "checkedAt": "2026-11-30T15:28:09.000Z",
+        "url": "https://registry.npmjs.org/%40ningbainb%2Fnbfast"
       },
       "reason": "Ship nbfast for token-efficient batch file operations, search, and result caching.",
       "desktopContracts": [
@@ -1405,10 +1405,10 @@
       ],
       "validation": {
         "automatedChecks": [
-          "packages/dsh-fast-ops/tests/settings.spec.ts",
-          "packages/dsh-fast-ops/tests/result-cache.spec.ts",
-          "packages/dsh-fast-ops/tests/file-ops.spec.ts",
-          "packages/dsh-fast-ops/tests/tool-registry.spec.ts"
+          "packages/nbfast/tests/settings.spec.ts",
+          "packages/nbfast/tests/result-cache.spec.ts",
+          "packages/nbfast/tests/file-ops.spec.ts",
+          "packages/nbfast/tests/tool-registry.spec.ts"
         ],
         "desktopAcceptance": [
           "Configure nbfast and reclaim cached references."

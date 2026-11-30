@@ -144,9 +144,12 @@ describe('TPS composer line', () => {
     }
   })
 
-  it('shows nbfast token and batch file savings inside the opened details panel when available', async () => {
-    vi.stubGlobal('fetch', vi.fn(async (input: string) => {
-      if (String(input).includes('/api/dsh-fast-ops/state')) {
+  it.each(['nbfast', 'dsh-fast-ops'])('shows nbfast savings from the %s host in the opened panel', async available => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: string, init: RequestInit) => {
+      calls.push(String(input))
+      if (String(input) === `/api/${available}/state`) {
+        expect(init.headers).toEqual({ [`x-${available}`]: '1' })
         return {
           ok: true,
           json: async () => ({
@@ -154,7 +157,7 @@ describe('TPS composer line', () => {
           }),
         }
       }
-      return { ok: false }
+      return { ok: false, status: 404 }
     }))
     try {
       const useProjection = (() => ({
@@ -167,6 +170,7 @@ describe('TPS composer line', () => {
       await vi.waitFor(() => {
         expect(view.container.textContent).toContain('nbfast 省流~5K tok · 14 文件')
       })
+      expect(calls).toEqual(available === 'nbfast' ? ['/api/nbfast/state'] : ['/api/nbfast/state', '/api/dsh-fast-ops/state'])
     } finally {
       vi.unstubAllGlobals()
     }

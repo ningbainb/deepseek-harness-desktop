@@ -65,7 +65,7 @@ export const AGGREGATED_BUNDLES = Object.freeze([
   '@ningbainb/dsh-user-scope',
   '@ningbainb/dsh-win-control',
   '@ningbainb/dsh-privacy-shield',
-  '@ningbainb/dsh-fast-ops',
+  '@ningbainb/nbfast',
   '@ningbainb/dsh-doc-ingest',
   '@ningbainb/dsh-im-hub',
 ].toSorted())
