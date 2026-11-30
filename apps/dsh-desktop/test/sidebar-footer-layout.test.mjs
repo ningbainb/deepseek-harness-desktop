@@ -13,6 +13,7 @@ const observerSource = stripTypeScriptTypes(await readFile(new URL('../../../pac
 const needsShimPass = runInNewContext(`${observerSource.replace('export function', 'function')}; needsShimPass`)
 
 function fixture(width, collapsed, native = true) {
+  let attributeWrites = 0
   class Element {
     attributes = new Map()
     className = ''
@@ -20,8 +21,14 @@ function fixture(width, collapsed, native = true) {
     classList = { contains: name => this.className.split(/\s+/u).includes(name) }
     getAttribute(name) { return this.attributes.get(name) ?? null }
     hasAttribute(name) { return this.attributes.has(name) }
-    setAttribute(name, value) { this.attributes.set(name, value) }
-    removeAttribute(name) { this.attributes.delete(name) }
+    setAttribute(name, value) {
+      attributeWrites++
+      this.attributes.set(name, value)
+    }
+    removeAttribute(name) {
+      attributeWrites++
+      this.attributes.delete(name)
+    }
     querySelectorAll() { return [] }
   }
   const frame = new Element()
@@ -35,7 +42,7 @@ function fixture(width, collapsed, native = true) {
     ? native ? { parentElement: frame } : null
     : selector.includes('sidebar') ? sidebar : null }
   const sync = runInNewContext(`${source.slice(start, end)}; applyShims`, { document })
-  return { frame, sidebar, body, sync }
+  return { frame, sidebar, body, sync, get attributeWrites() { return attributeWrites } }
 }
 
 test('zero-width native collapse preserves the authoritative frame state for footer adaptation', () => {
@@ -44,7 +51,9 @@ test('zero-width native collapse preserves the authoritative frame state for foo
   for (const element of [subject.frame, subject.sidebar, subject.body]) {
     assert.equal(element.hasAttribute('data-sidebar-collapsed'), true)
   }
-  assert.equal(subject.sync(), false, 'the repair must settle without a mutation loop')
+  const writes = subject.attributeWrites
+  subject.sync()
+  assert.equal(subject.attributeWrites, writes, 'the repair must settle without another attribute write')
 })
 
 test('an expanded native frame wins over a narrow in-flight sidebar measurement', () => {
