@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { open, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   diffPreview,
   editFilesBatch,
@@ -66,6 +67,61 @@ describe('dsh-fast-ops file-ops', () => {
     })
     expect(spilled.spilled).toBe(true)
     expect(spilled.ref?.refId).toContain('ref://sess-1/fast_read_files/')
+  })
+
+  it('allows one writer to consume a SHA-256 revision across overlapping workspace roots', async () => {
+    const ws = makeWorkspace()
+    const absolute = join(ws, 'src', 'a.ts')
+    const { items: [snapshot] } = await readFilesBatch(ws, [{ path: 'src/a.ts' }])
+    const settled = await Promise.allSettled(Array.from({ length: 8 }, (_, index) =>
+      editFilesBatch(index % 2 ? join(ws, 'src') : ws, {
+        path: index % 2 ? 'a.ts' : 'src/a.ts',
+        expectedRevision: snapshot.revision!,
+        edits: [{ oldText: 'alpha = 1', newText: 'alpha = ' + (index + 10) }],
+      })))
+    const results = settled.map(result => {
+      if (result.status === 'rejected') throw result.reason
+      return result.value
+    })
+    const successful = results.filter(result => result.ok)
+    expect(successful).toHaveLength(1)
+    const latest = (await readFilesBatch(ws, [{ path: 'src/a.ts' }])).items[0]
+    expect(successful[0].revision).toBe(latest.revision)
+    expect(readFileSync(absolute, 'utf8')).toBe(latest.content)
+    for (const rejected of results.filter(result => !result.ok)) {
+      expect(rejected).toMatchObject({ error: 'revision-mismatch', currentRevision: latest.revision })
+    }
+  })
+
+  it.each(['changed', 'removed'] as const)('keeps a file %s by the editor after temporary content was written', async action => {
+    const ws = makeWorkspace()
+    const target = join(ws, 'src', 'a.ts')
+    const { items: [snapshot] } = await readFilesBatch(ws, [{ path: 'src/a.ts' }])
+    const probe = await open(target)
+    const prototype: Pick<FileHandle, 'writeFile'> = Object.getPrototypeOf(probe)
+    await probe.close()
+    const originalWrite = prototype.writeFile
+    const staging = vi.spyOn(prototype, 'writeFile').mockImplementation(async function (this: FileHandle, ...args) {
+      await originalWrite.call(this, ...args)
+      if (action === 'changed') writeFileSync(target, 'new text from the editor')
+      else rmSync(target)
+    })
+    try {
+      const result = await editFilesBatch(ws, {
+        path: 'src/a.ts', expectedRevision: snapshot.revision!,
+        edits: [{ oldText: 'alpha', newText: 'updated' }],
+      })
+      expect(staging).toHaveBeenCalledOnce()
+      if (action === 'changed') {
+        const latest = (await readFilesBatch(ws, [{ path: 'src/a.ts' }])).items[0]
+        expect(result).toMatchObject({ ok: false, error: 'revision-mismatch', currentRevision: latest.revision })
+        expect(latest.content).toBe('new text from the editor')
+      } else {
+        expect(result).toMatchObject({ ok: false, error: 'not-found' })
+        expect(readdirSync(join(ws, 'src'))).not.toContain('a.ts')
+      }
+      expect(readdirSync(join(ws, 'src')).filter(name => name.endsWith('.tmp'))).toEqual([])
+    } finally { staging.mockRestore() }
   })
 
   it('runs glob and grep while ignoring node_modules', async () => {

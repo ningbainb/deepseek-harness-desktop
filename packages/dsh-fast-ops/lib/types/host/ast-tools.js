@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { chmod, rename, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { languageFor, loadSyntaxApi } from "./ast-outline.js";
 import { readWorkspaceCodeFile, selectCodeFiles } from "./code-files.js";
 import { buildCompactDiff, collectSearchContext } from "./file-ops.js";
 import { sha256Hex } from "./workspace-path.js";
+import { withWorkspaceWrite } from "./workspace-writes.js";
 export async function searchAst(root, params, signal) {
     if (typeof params.pattern !== 'string' || !params.pattern.trim() || params.pattern.length > 1000)
         return { ok: false, error: 'invalid-pattern' };
@@ -101,20 +102,6 @@ function expandReplacement(template, node, source, variables) {
         return captured.text();
     });
 }
-const pendingWrites = new Map();
-async function queueWrite(root, action) {
-    const absolute = resolve(root);
-    const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute;
-    const run = (pendingWrites.get(key) ?? Promise.resolve()).catch(() => { }).then(action);
-    pendingWrites.set(key, run);
-    try {
-        return await run;
-    }
-    finally {
-        if (pendingWrites.get(key) === run)
-            pendingWrites.delete(key);
-    }
-}
 function temporaryPath(file) {
     return join(dirname(file.absolutePath), `.${basename(file.absolutePath)}.dsh-fast-ops-${randomUUID()}.tmp`);
 }
@@ -196,7 +183,7 @@ export async function rewriteAst(root, params, options = {}) {
     }
     if (!candidates.length)
         return { ok: true, dryRun: false, written: [] };
-    return queueWrite(root, async () => {
+    return withWorkspaceWrite([root, ...candidates.map(file => file.absolutePath)], async () => {
         const paths = candidates.map(file => file.path);
         const temps = new Map();
         const written = [];

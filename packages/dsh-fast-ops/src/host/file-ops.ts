@@ -1,7 +1,9 @@
-import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { ResultCache, StorageReference } from './result-cache.ts'
 import { isLikelyBinary, resolveSafeWorkspacePath, sha256Hex } from './workspace-path.ts'
+import { withWorkspaceWrite } from './workspace-writes.ts'
 
 const DEFAULT_IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'lib', '.next', 'target'])
 
@@ -361,34 +363,47 @@ export async function searchWorkspace(
   }
 }
 
-export async function writeFileAtomicBytes(targetPath: string, content: string): Promise<void> {
-  await mkdir(dirname(targetPath), { recursive: true })
-  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  const tmpPath = `${targetPath}.tmp-${suffix}`
-  const backupPath = `${targetPath}.bak-${suffix}`
-  await writeFile(tmpPath, content, { encoding: 'utf8', flag: 'wx' })
-  let backedUp = false
+type WriteConflict = { ok: false; error: string; currentRevision?: string }
+
+async function stageFileReplacement(
+  targetPath: string, content: string, expectedRevision?: string,
+): Promise<WriteConflict | undefined> {
+  let mode: number | undefined
+  try { mode = (await stat(targetPath)).mode & 0o777 }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    if (expectedRevision !== undefined) return { ok: false, error: 'not-found' }
+    await mkdir(dirname(targetPath), { recursive: true })
+  }
+
+  const temporary = join(dirname(targetPath), '.dsh-fast-ops-' + randomUUID() + '.tmp')
+  const handle = await open(temporary, 'wx', mode)
+  let published = false
   try {
     try {
-      await rename(targetPath, backupPath)
-      backedUp = true
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT' && process.platform !== 'win32') throw error
-    }
-    await rename(tmpPath, targetPath).catch(async (error) => {
-      if (process.platform !== 'win32' || (error as NodeJS.ErrnoException)?.code !== 'EEXIST') throw error
-      if (!backedUp) {
-        await rename(targetPath, backupPath)
-        backedUp = true
+      await handle.writeFile(content, 'utf8')
+      if (mode !== undefined && process.platform !== 'win32') await handle.chmod(mode)
+    } finally { await handle.close() }
+    if (expectedRevision !== undefined) {
+      let bytes: Buffer
+      try { bytes = await readFile(targetPath) }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { ok: false, error: 'not-found' }
+        throw error
       }
-      await rename(tmpPath, targetPath)
-    })
-    if (backedUp) await rm(backupPath, { force: true })
-  } catch (error) {
-    await rm(tmpPath, { force: true }).catch(() => {})
-    if (backedUp) await rename(backupPath, targetPath).catch(() => {})
-    throw error
+      const currentRevision = sha256Hex(bytes)
+      if (currentRevision !== expectedRevision) return { ok: false, error: 'revision-mismatch', currentRevision }
+    }
+    await rename(temporary, targetPath)
+    published = true
+  } finally {
+    if (!published) await rm(temporary, { force: true })
   }
+}
+
+/** Replace in one rename so readers see the previous file until publication. */
+export async function writeFileAtomicBytes(targetPath: string, content: string): Promise<void> {
+  await withWorkspaceWrite([targetPath], () => stageFileReplacement(targetPath, content))
 }
 
 export function buildCompactDiff(beforeText: string, afterText: string, path: string): string {
@@ -419,15 +434,21 @@ export interface EditReplacement {
   newText: string
 }
 
-export async function editFilesBatch(
-  rootDir: string,
-  params: {
-    path: string
-    expectedRevision: string
-    edits: readonly EditReplacement[]
-    dryRun?: boolean
-  },
-) {
+interface EditFileParams {
+  path: string
+  expectedRevision: string
+  edits: readonly EditReplacement[]
+  dryRun?: boolean
+}
+
+export async function editFilesBatch(rootDir: string, params: EditFileParams) {
+  const resolved = resolveSafeWorkspacePath(rootDir, params.path)
+  if (!resolved.ok) return { ok: false, error: resolved.error }
+  const edit = () => editCurrentFile(rootDir, params)
+  return params.dryRun ? edit() : withWorkspaceWrite([resolved.absolutePath], edit)
+}
+
+async function editCurrentFile(rootDir: string, params: EditFileParams) {
   const resolved = resolveSafeWorkspacePath(rootDir, params.path)
   if (!resolved.ok) return { ok: false, error: resolved.error }
   if (!/^[a-f0-9]{64}$/u.test(params.expectedRevision)) {
@@ -489,7 +510,8 @@ export async function editFilesBatch(
     }
   }
 
-  await writeFileAtomicBytes(resolved.absolutePath, updated)
+  const conflict = await stageFileReplacement(resolved.absolutePath, updated, currentRevision)
+  if (conflict) return { ...conflict }
   return {
     ok: true,
     dryRun: false,
@@ -575,22 +597,25 @@ export async function replaceAcrossFiles(
 
   for (const relPath of files.filter(matcher)) {
     const abs = join(rootDir, relPath)
-    let buf: Uint8Array
-    try {
-      buf = await readFile(abs)
-    } catch {
-      continue
+    const replace = async () => {
+      const resolved = resolveSafeWorkspacePath(rootDir, relPath)
+      if (!resolved.ok) return { ok: false as const, error: resolved.error }
+      let buf: Buffer
+      try { buf = await readFile(resolved.absolutePath) }
+      catch { return }
+      if (buf.byteLength > 2 * 1024 * 1024 || isLikelyBinary(buf)) return
+      const text = buf.toString('utf8')
+      if (!text.includes(params.oldText)) return
+      const parts = text.split(params.oldText)
+      if (!dryRun) {
+        const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf))
+        if (conflict) return conflict
+      }
+      totalReplacements += parts.length - 1
+      changed.push({ path: relPath, replacements: parts.length - 1 })
     }
-    if (buf.byteLength > 2 * 1024 * 1024 || isLikelyBinary(buf)) continue
-    const text = Buffer.from(buf).toString('utf8')
-    if (!text.includes(params.oldText)) continue
-    const parts = text.split(params.oldText)
-    const count = parts.length - 1
-    totalReplacements += count
-    changed.push({ path: relPath, replacements: count })
-    if (!dryRun) {
-      await writeFileAtomicBytes(abs, parts.join(params.newText))
-    }
+    const conflict = dryRun ? await replace() : await withWorkspaceWrite([abs], replace)
+    if (conflict) return { ...conflict, path: relPath, dryRun, filesChanged: changed.length, totalReplacements, files: changed.slice(0, 100) }
   }
 
   return {

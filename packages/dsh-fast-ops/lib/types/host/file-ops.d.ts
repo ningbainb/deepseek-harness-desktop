@@ -167,18 +167,20 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     nextOffset: number | null;
     error?: undefined;
 }>;
+/** Replace in one rename so readers see the previous file until publication. */
 export declare function writeFileAtomicBytes(targetPath: string, content: string): Promise<void>;
 export declare function buildCompactDiff(beforeText: string, afterText: string, path: string): string;
 export interface EditReplacement {
     oldText: string;
     newText: string;
 }
-export declare function editFilesBatch(rootDir: string, params: {
+interface EditFileParams {
     path: string;
     expectedRevision: string;
     edits: readonly EditReplacement[];
     dryRun?: boolean;
-}): Promise<{
+}
+export declare function editFilesBatch(rootDir: string, params: EditFileParams): Promise<{
     ok: boolean;
     error: string;
     currentRevision?: undefined;
@@ -210,6 +212,17 @@ export declare function editFilesBatch(rootDir: string, params: {
     diff: string;
     error?: undefined;
     currentRevision?: undefined;
+    revision?: undefined;
+} | {
+    ok: false;
+    error: string;
+    currentRevision?: string;
+    dryRun?: undefined;
+    path?: undefined;
+    previousRevision?: undefined;
+    nextRevision?: undefined;
+    appliedEdits?: undefined;
+    diff?: undefined;
     revision?: undefined;
 } | {
     ok: boolean;
@@ -294,6 +307,18 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
     filesChanged?: undefined;
     totalReplacements?: undefined;
     files?: undefined;
+} | {
+    path: string;
+    dryRun: boolean;
+    filesChanged: number;
+    totalReplacements: number;
+    files: {
+        path: string;
+        replacements: number;
+    }[];
+    ok: false;
+    error: string;
+    currentRevision?: string;
 } | {
     ok: boolean;
     dryRun: boolean;

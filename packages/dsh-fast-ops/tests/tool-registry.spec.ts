@@ -369,6 +369,51 @@ describe('dsh-fast-ops controller & routes', () => {
     }
   })
 
+  it('orders text edits and replacements against a pending AST commit on the same file', async () => {
+    const ws = mkdtempSync(join(tmpdir(), 'dsh-fast-ops-writer-'))
+    dirs.push(ws)
+    const nested = join(ws, 'src')
+    mkdirSync(nested)
+    const path = join(nested, 'sample.ts')
+    writeFileSync(path, 'export function main() { oldCall(1); } // marker\n')
+    writeFileSync(join(ws, 'other.txt'), 'old')
+    const checkpoint = Promise.withResolvers<void>()
+    const resume = Promise.withResolvers<void>()
+    const ctx = new Context() as Context & Record<string, any>
+    const registered = new Map<string, (args: any, exec: any) => any>()
+    ctx.tools = { register: (spec: any) => { registered.set(spec.name, spec.execute) } }
+    ctx.workspaceCheckpoints = {
+      beforeWorkspaceWrite: () => { checkpoint.resolve(); return resume.promise },
+    }
+    const stop = new FastOpsController({ ctx, getSettings: defaultSettings }).mount()
+    const exec = (root: string) => ({ agent: { session: { id: root }, workspace: { path: root } } })
+    const work: Promise<unknown>[] = []
+    try {
+      const rewrite = registered.get('fast_ast_rewrite')!
+      const edit = registered.get('fast_edit_batch')!
+      const params = { path: 'src/sample.ts', pattern: 'oldCall($ARG)', replacement: 'newCall($ARG)' }
+      const preview = await rewrite(params, exec(ws))
+      const revision = preview.files[0].revision
+      const ast = rewrite({ ...params, dryRun: false, expectedRevisions: { 'src/sample.ts': revision } }, exec(ws))
+      work.push(ast)
+      await Promise.race([checkpoint.promise, ast.then(() => { throw new Error('AST commit missed its checkpoint') })])
+      const text = edit({ path: 'sample.ts', expectedRevision: revision, edits: [{ oldText: 'marker', newText: 'stale' }] }, exec(nested))
+      const replace = registered.get('fast_replace')!({ oldText: 'marker', newText: 'updated', include: ['sample.ts'], dryRun: false }, exec(nested))
+      work.push(text, replace)
+      const otherRevision = (await registered.get('fast_stat')!({ path: 'other.txt' }, exec(ws))).revision
+      expect(await edit({ path: 'other.txt', expectedRevision: otherRevision, edits: [{ oldText: 'old', newText: 'new' }] }, exec(ws))).toMatchObject({ ok: true })
+      resume.resolve()
+      expect(await ast).toMatchObject({ ok: true, written: ['src/sample.ts'] })
+      expect(await text).toMatchObject({ ok: false, error: 'revision-mismatch' })
+      expect(await replace).toMatchObject({ ok: true, filesChanged: 1, totalReplacements: 1 })
+      expect(readFileSync(path, 'utf8')).toBe('export function main() { newCall(1); } // updated\n')
+    } finally {
+      resume.resolve()
+      await Promise.allSettled(work)
+      stop()
+    }
+  })
+
   it('ships an optional Python grammar and labels unsupported file outlines as text fallback', async () => {
     const ws = mkdtempSync(join(tmpdir(), 'dsh-fast-ops-languages-'))
     dirs.push(ws)

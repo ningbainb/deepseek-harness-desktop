@@ -318,6 +318,7 @@
         "fast-discover-preserves-existing-tools",
         "ast-outline-search-and-fallback",
         "ast-rewrite-dry-run-and-revision-check",
+        "overlapping-text-and-ast-writes-share-file-revision-ownership",
         "denoised-output-exact-replay-in-owning-session"
       ],
       "requiredInAggregate": true,

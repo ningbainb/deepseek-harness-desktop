@@ -663,6 +663,28 @@ async function outlineWorkspace(root, params, signal) {
 	};
 }
 //#endregion
+//#region src/host/workspace-writes.ts
+const pending = /* @__PURE__ */ new Map();
+function writeKey(path) {
+	let absolute = resolve(path);
+	try {
+		absolute = realpathSync.native(absolute);
+	} catch {}
+	return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+/** Reserve all paths together so batches that share a target observe each other in invocation order. */
+async function withWorkspaceWrite(targets, write) {
+	const keys = new Set(targets.map(writeKey));
+	const predecessors = new Set([...keys].map((key) => pending.get(key)));
+	const run = Promise.allSettled(predecessors).then(write);
+	for (const key of keys) pending.set(key, run);
+	try {
+		return await run;
+	} finally {
+		for (const key of keys) if (pending.get(key) === run) pending.delete(key);
+	}
+}
+//#endregion
 //#region src/host/file-ops.ts
 const DEFAULT_IGNORED_DIRS = /* @__PURE__ */ new Set([
 	".git",
@@ -967,36 +989,50 @@ async function searchWorkspace(rootDir, params, options = {}) {
 		spilled: contextRef !== void 0
 	};
 }
-async function writeFileAtomicBytes(targetPath, content) {
-	await mkdir(dirname(targetPath), { recursive: true });
-	const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-	const tmpPath = `${targetPath}.tmp-${suffix}`;
-	const backupPath = `${targetPath}.bak-${suffix}`;
-	await writeFile(tmpPath, content, {
-		encoding: "utf8",
-		flag: "wx"
-	});
-	let backedUp = false;
+async function stageFileReplacement(targetPath, content, expectedRevision) {
+	let mode;
+	try {
+		mode = (await stat(targetPath)).mode & 511;
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
+		if (expectedRevision !== void 0) return {
+			ok: false,
+			error: "not-found"
+		};
+		await mkdir(dirname(targetPath), { recursive: true });
+	}
+	const temporary = join(dirname(targetPath), ".dsh-fast-ops-" + randomUUID() + ".tmp");
+	const handle = await open(temporary, "wx", mode);
+	let published = false;
 	try {
 		try {
-			await rename(targetPath, backupPath);
-			backedUp = true;
-		} catch (error) {
-			if (error?.code !== "ENOENT" && process.platform !== "win32") throw error;
+			await handle.writeFile(content, "utf8");
+			if (mode !== void 0 && process.platform !== "win32") await handle.chmod(mode);
+		} finally {
+			await handle.close();
 		}
-		await rename(tmpPath, targetPath).catch(async (error) => {
-			if (process.platform !== "win32" || error?.code !== "EEXIST") throw error;
-			if (!backedUp) {
-				await rename(targetPath, backupPath);
-				backedUp = true;
+		if (expectedRevision !== void 0) {
+			let bytes;
+			try {
+				bytes = await readFile(targetPath);
+			} catch (error) {
+				if (error.code === "ENOENT") return {
+					ok: false,
+					error: "not-found"
+				};
+				throw error;
 			}
-			await rename(tmpPath, targetPath);
-		});
-		if (backedUp) await rm(backupPath, { force: true });
-	} catch (error) {
-		await rm(tmpPath, { force: true }).catch(() => {});
-		if (backedUp) await rename(backupPath, targetPath).catch(() => {});
-		throw error;
+			const currentRevision = sha256Hex(bytes);
+			if (currentRevision !== expectedRevision) return {
+				ok: false,
+				error: "revision-mismatch",
+				currentRevision
+			};
+		}
+		await rename(temporary, targetPath);
+		published = true;
+	} finally {
+		if (!published) await rm(temporary, { force: true });
 	}
 }
 function buildCompactDiff(beforeText, afterText, path) {
@@ -1018,6 +1054,15 @@ function buildCompactDiff(beforeText, afterText, path) {
 	].join("\n");
 }
 async function editFilesBatch(rootDir, params) {
+	const resolved = resolveSafeWorkspacePath(rootDir, params.path);
+	if (!resolved.ok) return {
+		ok: false,
+		error: resolved.error
+	};
+	const edit = () => editCurrentFile(rootDir, params);
+	return params.dryRun ? edit() : withWorkspaceWrite([resolved.absolutePath], edit);
+}
+async function editCurrentFile(rootDir, params) {
 	const resolved = resolveSafeWorkspacePath(rootDir, params.path);
 	if (!resolved.ok) return {
 		ok: false,
@@ -1095,7 +1140,8 @@ async function editFilesBatch(rootDir, params) {
 		appliedEdits: spans.length,
 		diff: buildCompactDiff(original, updated, resolved.relativePath)
 	};
-	await writeFileAtomicBytes(resolved.absolutePath, updated);
+	const conflict = await stageFileReplacement(resolved.absolutePath, updated, currentRevision);
+	if (conflict) return { ...conflict };
 	return {
 		ok: true,
 		dryRun: false,
@@ -1199,23 +1245,41 @@ async function replaceAcrossFiles(rootDir, params) {
 	let totalReplacements = 0;
 	for (const relPath of files.filter(matcher)) {
 		const abs = join(rootDir, relPath);
-		let buf;
-		try {
-			buf = await readFile(abs);
-		} catch {
-			continue;
-		}
-		if (buf.byteLength > 2 * 1024 * 1024 || isLikelyBinary(buf)) continue;
-		const text = Buffer.from(buf).toString("utf8");
-		if (!text.includes(params.oldText)) continue;
-		const parts = text.split(params.oldText);
-		const count = parts.length - 1;
-		totalReplacements += count;
-		changed.push({
+		const replace = async () => {
+			const resolved = resolveSafeWorkspacePath(rootDir, relPath);
+			if (!resolved.ok) return {
+				ok: false,
+				error: resolved.error
+			};
+			let buf;
+			try {
+				buf = await readFile(resolved.absolutePath);
+			} catch {
+				return;
+			}
+			if (buf.byteLength > 2 * 1024 * 1024 || isLikelyBinary(buf)) return;
+			const text = buf.toString("utf8");
+			if (!text.includes(params.oldText)) return;
+			const parts = text.split(params.oldText);
+			if (!dryRun) {
+				const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf));
+				if (conflict) return conflict;
+			}
+			totalReplacements += parts.length - 1;
+			changed.push({
+				path: relPath,
+				replacements: parts.length - 1
+			});
+		};
+		const conflict = dryRun ? await replace() : await withWorkspaceWrite([abs], replace);
+		if (conflict) return {
+			...conflict,
 			path: relPath,
-			replacements: count
-		});
-		if (!dryRun) await writeFileAtomicBytes(abs, parts.join(params.newText));
+			dryRun,
+			filesChanged: changed.length,
+			totalReplacements,
+			files: changed.slice(0, 100)
+		};
 	}
 	return {
 		ok: true,
@@ -1448,18 +1512,6 @@ function expandReplacement(template, node, source, variables) {
 		return captured.text();
 	});
 }
-const pendingWrites = /* @__PURE__ */ new Map();
-async function queueWrite(root, action) {
-	const absolute = resolve(root);
-	const key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
-	const run = (pendingWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(action);
-	pendingWrites.set(key, run);
-	try {
-		return await run;
-	} finally {
-		if (pendingWrites.get(key) === run) pendingWrites.delete(key);
-	}
-}
 function temporaryPath(file) {
 	return join(dirname(file.absolutePath), `.${basename(file.absolutePath)}.dsh-fast-ops-${randomUUID()}.tmp`);
 }
@@ -1581,7 +1633,7 @@ async function rewriteAst(root, params, options = {}) {
 		dryRun: false,
 		written: []
 	};
-	return queueWrite(root, async () => {
+	return withWorkspaceWrite([root, ...candidates.map((file) => file.absolutePath)], async () => {
 		const paths = candidates.map((file) => file.path);
 		const temps = /* @__PURE__ */ new Map();
 		const written = [];
