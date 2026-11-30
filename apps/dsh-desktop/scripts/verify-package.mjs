@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process'
 import { access, readdir, readFile, stat } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -53,7 +54,15 @@ const resources = await resolvePackagedResourcesPath({
   parsed: parsedArguments,
 })
 const communityQr = await createCommunityQrImage(resources)
-if (TARGET_PLATFORM.platform === 'win32') await access(join(resources, 'dsh-runtime-console.exe'))
+if (TARGET_PLATFORM.platform === 'win32') {
+  const host = join(resources, 'dsh-runtime-console.exe')
+  await access(host)
+  if (process.platform === 'win32') {
+    // Invalid arguments exercise the packaged entry point without starting a Runtime.
+    const probe = spawnSync(host, [], { windowsHide: true, timeout: 10_000 })
+    if (probe.status !== 2) throw new Error('Packaged Windows console host did not start and reject an empty invocation')
+  }
+}
 if (!communityQr || communityQr !== await createCommunityQrImage()) {
   throw new Error('packaged QQ group QR does not match the website source image')
 }
