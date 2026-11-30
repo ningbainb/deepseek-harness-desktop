@@ -112,7 +112,9 @@ try {
       const remainingMs = idleMs - (Date.now() - startedAt)
       await wait(Math.min(sampleMs, remainingMs))
       const elapsedMs = Math.min(idleMs, Date.now() - startedAt)
-      samples.push(createMemorySample(await readProcessSnapshot(), rootProcessId, elapsedMs))
+      const sample = createMemorySample(await readProcessSnapshot(), rootProcessId, elapsedMs)
+      if (sample.runtimeWorkingSetBytes === 0) throw new Error('Cannot compare idle memory without the active Runtime process')
+      samples.push(sample)
     }
     rounds.push(Object.freeze({
       iteration: iteration + 1,

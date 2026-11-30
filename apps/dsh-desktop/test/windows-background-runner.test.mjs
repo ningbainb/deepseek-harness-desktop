@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
+import { existsSync } from 'node:fs'
 import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, relative } from 'node:path'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { createRuntimeInvocation } from '../src/runtime-controller.mjs'
@@ -46,6 +47,8 @@ test('repeated official Windows Job children create no visible console under Ele
   assert.equal(result.status, 0, `${result.error ?? ''}\n${result.stderr}\n${result.stdout}`)
   if (process.env.DSH_DESKTOP_E2E_EXECUTABLE) {
     assert.equal(invocation.args.some((argument) => argument === process.env.DSH_DESKTOP_E2E_EXECUTABLE), false)
+    const packagedHost = join(dirname(process.env.DSH_DESKTOP_E2E_EXECUTABLE), 'resources', 'dsh-runtime-console.exe')
+    if (existsSync(packagedHost)) assert.equal(invocation.executable, packagedHost)
   }
   const match = /^DSH_CONSOLE_PROBE=(.+)$/mu.exec(result.stdout)
   assert.ok(match, result.stdout)
