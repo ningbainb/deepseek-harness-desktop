@@ -1,6 +1,6 @@
 /** mux: live-event client, SSE delivery + stall-driven polling fallback. */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { MuxClient, type EventSourceLike } from './mux.ts'
+import { MuxClient, type EventSourceLike, type MuxClientOptions } from './mux.ts'
 import type { HistoryPage } from './api.ts'
 
 /** A recorded fake EventSource (delivery driven by the test). */
@@ -43,7 +43,7 @@ function envelopeWith(payload: unknown): string {
 }
 
 /** Options common to every test: tight clocks, injected data source. */
-function baseOptions(pollLatest: (sessionId: string) => Promise<HistoryPage>, factory: (url: string) => EventSourceLike) {
+function baseOptions(pollLatest: NonNullable<MuxClientOptions['pollLatest']>, factory: (url: string) => EventSourceLike) {
   return { sourceFactory: factory, pollLatest, stallThresholdMs: 800, pollIntervalMs: 400 }
 }
 
@@ -66,6 +66,120 @@ describe('MuxClient polling fallback', () => {
     client.stop()
   })
 
+  it('keeps the bounded history RPC running when the browser cannot construct EventSource', async ({ onTestFinished }) => {
+    const factory = vi.fn(() => { throw new Error('EventSource unavailable') })
+    const http = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      const { rpcId } = JSON.parse(String(init?.body))
+      return Response.json({ type: 'server-response', rpcId, result: { ok: true, value: pageOf([1]) } })
+    })
+    onTestFinished(() => http.mockRestore())
+    const client = new MuxClient('/m/api/events.mux', { sourceFactory: factory, pollIntervalMs: 400 })
+    const frame = vi.fn()
+    const unsubscribe = client.onFrame(frame)
+    client.start()
+    client.observe('s1')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(frame).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }))
+    expect(http.mock.calls[0]?.[0]).toBe('/m/api/session.history')
+    const init = http.mock.calls[0]?.[1]
+    expect(JSON.parse(String(init?.body)).payload).toEqual({ sessionId: 's1', maxMessages: 50 })
+    expect(init?.signal).toBeInstanceOf(AbortSignal)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(http).toHaveBeenCalledTimes(2)
+    expect(factory).toHaveBeenCalledTimes(1)
+    unsubscribe()
+    client.stop()
+    await vi.advanceTimersByTimeAsync(2000)
+    expect(http).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps a single delayed history read and discards it after leaving and reopening the same session', async () => {
+    const { factory, sources } = makeSources()
+    const reads: { signal: AbortSignal; finish(page: HistoryPage): void }[] = []
+    const pollLatest = vi.fn((_id: string, signal: AbortSignal) => new Promise<HistoryPage>(finish => {
+      reads.push({ signal, finish })
+    }))
+    const client = new MuxClient('/m/api/events.mux', baseOptions(pollLatest, factory))
+    const emitted = vi.fn()
+    const unsubscribe = client.onFrame(emitted)
+    client.start()
+    client.observe('s1')
+    sources[0]!.onerror!({})
+    await vi.advanceTimersByTimeAsync(800)
+    expect(reads).toHaveLength(1)
+
+    client.observe('s2')
+    client.observe('s1')
+    sources[2]!.onerror!({})
+    reads[0]!.finish(pageOf([40]))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(emitted).not.toHaveBeenCalled()
+    expect(reads[0]!.signal.aborted).toBe(true)
+    expect(reads).toHaveLength(2)
+    reads[1]!.finish(pageOf([2]))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(emitted).toHaveBeenCalledTimes(1)
+    expect(emitted).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', event: expect.objectContaining({ seq: 2 }) }))
+    await vi.advanceTimersByTimeAsync(400)
+    unsubscribe()
+    client.stop()
+    expect(reads[2]!.signal.aborted).toBe(true)
+    expect(sources.every(source => source.closed && !source.onmessage && !source.onerror)).toBe(true)
+    reads[2]!.finish(pageOf([3]))
+    await vi.advanceTimersByTimeAsync(800)
+    expect(emitted).toHaveBeenCalledTimes(1)
+    expect(reads).toHaveLength(3)
+  })
+
+  it('waits for start and releases an overdue fallback request on the existing scheduler', async () => {
+    const { factory, sources } = makeSources()
+    const reads: AbortSignal[] = []
+    const poll = (_id: string, signal: AbortSignal) => {
+      reads.push(signal)
+      return new Promise<HistoryPage>(() => {})
+    }
+    const client = new MuxClient('/m/api/events.mux', baseOptions(poll, factory))
+    client.observe('s1')
+    expect(sources).toHaveLength(0)
+    expect(reads).toHaveLength(0)
+    client.start()
+    sources[0]!.onerror!({})
+    await vi.advanceTimersByTimeAsync(14_800)
+    expect(reads).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(reads).toHaveLength(2)
+    expect(reads[0]!.aborted).toBe(true)
+    client.observe(undefined)
+    expect(reads[1]!.aborted).toBe(true)
+    expect(sources[0]!.closed).toBe(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(reads).toHaveLength(2)
+    client.stop()
+  })
+
+  it('ignores a closed stream callback and an in-flight fallback page after live SSE recovers', async () => {
+    const { factory, sources } = makeSources()
+    let finish!: (page: HistoryPage) => void
+    const poll = vi.fn(() => new Promise<HistoryPage>(resolve => { finish = resolve }))
+    const client = new MuxClient('/m/api/events.mux', baseOptions(poll, factory))
+    const emitted = vi.fn()
+    client.onFrame(emitted)
+    client.start()
+    client.observe('s1')
+    const oldMessage = sources[0]!.onmessage!
+    const oldError = sources[0]!.onerror!
+    client.observe('s2')
+    sources[1]!.onerror!({})
+    sources[1]!.onmessage!({ data: envelopeWith({ type: 'session/subscribed', sessionId: 's2', lastSeq: 4 }) })
+    oldMessage({ data: envelopeWith({ type: 'session/subscribed', sessionId: 's1', lastSeq: 90 }) })
+    oldError({})
+    finish(pageOf([2, 3]))
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(emitted.mock.calls.map(([frame]) => [frame.type, frame.sessionId])).toEqual([['session/subscribed', 's2']])
+    expect(poll).toHaveBeenCalledTimes(1)
+    client.stop()
+  })
+
   it('starts polling after silence and emits appended events as session/event frames', async () => {
     const { factory } = makeSources()
     const pages = [pageOf([0]), pageOf([0, 1])]
@@ -83,7 +197,7 @@ describe('MuxClient polling fallback', () => {
     // The single tick (400 ms) crosses the 800 ms stall threshold at 1200 ms:
     // the same tick then runs the first poll and emits seq 0.
     await vi.advanceTimersByTimeAsync(800) // 1200ms total -> first stall crossing tick
-    expect(pollLatest).toHaveBeenCalledWith('s1')
+    expect(pollLatest).toHaveBeenCalledWith('s1', expect.any(AbortSignal))
     expect(frames).toHaveLength(1)
     expect(frames[0]).toMatchObject({ type: 'session/event', sessionId: 's1' })
     expect(frames[0]?.event).toMatchObject({ seq: 0 })

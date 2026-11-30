@@ -36,7 +36,7 @@ export interface MuxClientOptions {
    * data source. Defaults to the mobile `session.history` RPC, which rides
    * the ordinary HTTP channel (unaffected by SSE-impairing tunnels).
    */
-  pollLatest?: (sessionId: string) => Promise<HistoryPage>
+  pollLatest?: (sessionId: string, signal: AbortSignal) => Promise<HistoryPage>
   /** Poll cadence while SSE is stalled (default 3000 ms). */
   pollIntervalMs?: number
   /** How long SSE must go without a frame before fallback kicks in (default 12000 ms). */
@@ -64,6 +64,7 @@ type SessionEventFrame = Extract<MobileMuxFrame, { type: 'session/event' }>
 
 const DEFAULT_POLL_INTERVAL_MS = 3000
 const DEFAULT_STALL_THRESHOLD_MS = 12000
+const POLL_TIMEOUT_MS = 15_000
 /**
  * Stall-check granularity: the single scheduler tick runs at least this
  * often so fallback arms within a second of the stall threshold passing,
@@ -81,13 +82,12 @@ const DEFAULT_POLL_PAGE_SIZE = 50
  */
 export class MuxClient {
   private readonly sourceFactory: (url: string) => EventSourceLike
-  private readonly pollLatest: (sessionId: string) => Promise<HistoryPage>
+  private readonly pollLatest: NonNullable<MuxClientOptions['pollLatest']>
   private readonly pollIntervalMs: number
   private readonly stallThresholdMs: number
   private readonly now: () => number
   private readonly listeners = new Set<(frame: MobileMuxFrame) => void>()
   private source: EventSourceLike | undefined
-  private stopped = false
   private started = false
   private readonly url: string
 
@@ -106,6 +106,7 @@ export class MuxClient {
   /** Single scheduler tick: both the stall check and the poll cadence ride this one interval. */
   private tickTimer: ReturnType<typeof setInterval> | undefined
   private polling = false
+  private activePoll: { controller: AbortController; deadline: number } | undefined
   /** Epoch ms of the next due poll while polling (kept on the same tick timer). */
   private nextPollAt = 0
 
@@ -116,7 +117,7 @@ export class MuxClient {
   constructor(url = '/m/api/events.mux', options: MuxClientOptions = {}) {
     this.url = url
     this.sourceFactory = options.sourceFactory ?? browserSource
-    this.pollLatest = options.pollLatest ?? ((sessionId) => fetchHistory(sessionId, undefined, DEFAULT_POLL_PAGE_SIZE))
+    this.pollLatest = options.pollLatest ?? ((sessionId, signal) => fetchHistory(sessionId, undefined, DEFAULT_POLL_PAGE_SIZE, signal))
     this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS
     this.stallThresholdMs = options.stallThresholdMs ?? DEFAULT_STALL_THRESHOLD_MS
     this.now = options.now ?? (() => Date.now())
@@ -124,7 +125,7 @@ export class MuxClient {
 
   /** Open the stream (idempotent; EventSource reconnects until {@link stop}). */
   start(): void {
-    this.stopped = false
+    if (this.started) return
     this.started = true
     this.lastDataAt = this.now()
     if (this.source === undefined && this.observeSessionId !== undefined) this.connect()
@@ -133,7 +134,6 @@ export class MuxClient {
 
   /** Close for good. */
   stop(): void {
-    this.stopped = true
     this.started = false
     this.stopTick()
     this.stopPolling()
@@ -155,16 +155,13 @@ export class MuxClient {
    */
   observe(sessionId: string | undefined): void {
     if (this.observeSessionId === sessionId) return
+    this.stopPolling()
     this.observeSessionId = sessionId
     this.closeSource()
-    if (sessionId === undefined) {
-      this.stopPolling()
-      return
-    }
-    this.sseAlive = false
-    if (this.started && !this.stopped) this.connect()
+    if (sessionId === undefined || !this.started) return
+    this.connect()
     // If SSE is already stalled for this session, start patching right away.
-    if (!this.polling && !this.stopped && !this.sseAlive && (this.now() - this.lastDataAt) > this.stallThresholdMs) {
+    if (!this.polling && !this.sseAlive && (this.now() - this.lastDataAt) > this.stallThresholdMs) {
       this.startPolling()
     }
   }
@@ -173,19 +170,19 @@ export class MuxClient {
     // A fresh stream starts unknown; only a delivered frame proves it works.
     this.sseAlive = false
     const separator = this.url.includes('?') ? '&' : '?'
-    const source = this.sourceFactory(`${this.url}${separator}sessionId=${encodeURIComponent(this.observeSessionId ?? '')}`)
+    let source: EventSourceLike
+    try {
+      source = this.sourceFactory(`${this.url}${separator}sessionId=${encodeURIComponent(this.observeSessionId ?? '')}`)
+    } catch {
+      this.startPolling()
+      return
+    }
     this.source = source
     source.onmessage = (event) => {
-      this.handleMessage(event.data)
+      if (this.source === source) this.handleMessage(event.data)
     }
     source.onerror = () => {
-      // EventSource reconnects by itself; when we are closing, detach first
-      // so the native reconnect cannot outlive stop(). Otherwise an error is
-      // a strong signal the transport is not delivering — degrade to polling.
-      if (this.stopped && this.source === source) {
-        this.closeSource()
-        return
-      }
+      if (this.source !== source) return
       this.sseAlive = false
       if (this.observeSessionId !== undefined) this.startPolling()
     }
@@ -211,7 +208,7 @@ export class MuxClient {
   }
 
   private tick(): void {
-    if (this.stopped) return
+    if (!this.started) return
     if (this.observeSessionId === undefined) return
     if (this.polling) {
       // The stall phase has ended; the same tick now paces the polls.
@@ -229,7 +226,7 @@ export class MuxClient {
   }
 
   private startPolling(): void {
-    if (this.polling || this.stopped) return
+    if (this.polling || !this.started) return
     this.polling = true
     this.nextPollAt = this.now() + this.pollIntervalMs
     void this.pollTick()
@@ -237,6 +234,8 @@ export class MuxClient {
 
   private stopPolling(): void {
     this.polling = false
+    this.activePoll?.controller.abort()
+    this.activePoll = undefined
   }
 
   /**
@@ -246,23 +245,30 @@ export class MuxClient {
    */
   private async pollTick(): Promise<void> {
     const sessionId = this.observeSessionId
-    if (sessionId === undefined) {
-      this.stopPolling()
-      return
+    if (sessionId === undefined) return
+    if (this.activePoll) {
+      if (this.now() < this.activePoll.deadline) return
+      this.activePoll.controller.abort()
     }
+    const request = new AbortController()
+    this.activePoll = { controller: request, deadline: this.now() + POLL_TIMEOUT_MS }
+    const { signal } = request
     try {
-      const page = await this.pollLatest(sessionId)
+      const page = await this.pollLatest(sessionId, signal)
       let maxSeq = this.pollWatermark.get(sessionId) ?? -1
       for (const entry of page.events) {
+        if (signal.aborted) return
         const event = entry.event
         const seq = typeof event?.seq === 'number' ? event.seq : -1
         if (seq <= maxSeq) continue
         maxSeq = seq
+        this.pollWatermark.set(sessionId, maxSeq)
         this.emit({ type: 'session/event', sessionId: sessionId as SessionEventFrame['sessionId'], event } as SessionEventFrame)
       }
-      this.pollWatermark.set(sessionId, maxSeq)
     } catch {
       // Transient (network, pairing, history paging); the next tick retries.
+    } finally {
+      if (this.activePoll?.controller === request) this.activePoll = undefined
     }
   }
 

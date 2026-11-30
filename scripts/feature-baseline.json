@@ -449,6 +449,7 @@
         "paired-workbench-scope-and-stable-prompt-request-identity",
         "mobile-approval-reconciles-uncertain-receipts-before-explicit-retry",
         "mobile-activity-navigation-disposes-superseded-workspace-lookups",
+        "mobile-history-fallback-is-bounded-and-isolated-per-active-subscription",
         "mobile-controls-follow-ordered-browser-locales",
         "pending-send-preserves-new-draft",
         "ime-composition-enter-guard",
