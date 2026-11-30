@@ -35,4 +35,6 @@ Versioned upstream references and license details for ast-grep, node-ignore, Rep
 
 Reference paging checks the earliest expiry before sweeping the cache. Each page verifies the owning session and principal. Within one Host, nbfast orders writes to the same file across text edits, replacements and AST rewrites, including overlapping workspaces. Text edits and replacements recheck the file's SHA-256 immediately before publishing. A conflict leaves the editor's version in place. External editors do not participate in the Host's write queue.
 
+The three edit tools use the active session workspace and recheck its write permissions before publishing. A read-only session can preview the changes. An AST rewrite applies only to its confirmed files. A matching file created after the apply scan stays untouched.
+
 In nbfast settings, expand **Reference hit rate** under **Active Cache** to see lookup hits, misses and the number of references reclaimed by expiry or capacity pressure. A hit means a page lookup found a reference owned by the requesting session and principal. The rate is hits divided by total lookups and displays a dash until the first lookup. Missing and out-of-scope references both count as a miss. Manual cleanup keeps the counters. The totals cover the lifetime of the Host plugin and contain no reference IDs, paths or contents.

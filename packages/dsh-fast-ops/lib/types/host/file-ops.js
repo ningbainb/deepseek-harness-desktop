@@ -297,7 +297,7 @@ export async function searchWorkspace(rootDir, params, options = {}) {
         spilled: contextRef !== undefined,
     };
 }
-async function stageFileReplacement(targetPath, content, expectedRevision) {
+async function stageFileReplacement(targetPath, content, expectedRevision, checkWrite) {
     let mode;
     try {
         mode = (await stat(targetPath)).mode & 0o777;
@@ -310,6 +310,9 @@ async function stageFileReplacement(targetPath, content, expectedRevision) {
         await mkdir(dirname(targetPath), { recursive: true });
     }
     const temporary = join(dirname(targetPath), '.dsh-fast-ops-' + randomUUID() + '.tmp');
+    const denied = checkWrite?.();
+    if (denied)
+        return { ok: false, error: denied };
     const handle = await open(temporary, 'wx', mode);
     let published = false;
     try {
@@ -335,6 +338,9 @@ async function stageFileReplacement(targetPath, content, expectedRevision) {
             if (currentRevision !== expectedRevision)
                 return { ok: false, error: 'revision-mismatch', currentRevision };
         }
+        const denied = checkWrite?.();
+        if (denied)
+            return { ok: false, error: denied };
         await rename(temporary, targetPath);
         published = true;
     }
@@ -370,14 +376,14 @@ export function buildCompactDiff(beforeText, afterText, path) {
         ...added,
     ].join('\n');
 }
-export async function editFilesBatch(rootDir, params) {
+export async function editFilesBatch(rootDir, params, checkWrite) {
     const resolved = resolveSafeWorkspacePath(rootDir, params.path);
     if (!resolved.ok)
         return { ok: false, error: resolved.error };
-    const edit = () => editCurrentFile(rootDir, params);
+    const edit = () => editCurrentFile(rootDir, params, checkWrite);
     return params.dryRun ? edit() : withWorkspaceWrite([resolved.absolutePath], edit);
 }
-async function editCurrentFile(rootDir, params) {
+async function editCurrentFile(rootDir, params, checkWrite) {
     const resolved = resolveSafeWorkspacePath(rootDir, params.path);
     if (!resolved.ok)
         return { ok: false, error: resolved.error };
@@ -439,7 +445,7 @@ async function editCurrentFile(rootDir, params) {
             diff: buildCompactDiff(original, updated, resolved.relativePath),
         };
     }
-    const conflict = await stageFileReplacement(resolved.absolutePath, updated, currentRevision);
+    const conflict = await stageFileReplacement(resolved.absolutePath, updated, currentRevision, checkWrite);
     if (conflict)
         return { ...conflict };
     return {
@@ -505,7 +511,7 @@ export async function diffPreview(rootDir, relPath, proposedContent) {
         return { ok: false, error: 'not-found' };
     }
 }
-export async function replaceAcrossFiles(rootDir, params) {
+export async function replaceAcrossFiles(rootDir, params, checkWrite) {
     if (!params.oldText)
         return { ok: false, error: 'oldText-required' };
     const base = resolveSafeWorkspacePath(rootDir, params.path ?? '.');
@@ -537,7 +543,7 @@ export async function replaceAcrossFiles(rootDir, params) {
                 return;
             const parts = text.split(params.oldText);
             if (!dryRun) {
-                const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf));
+                const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf), checkWrite);
                 if (conflict)
                     return conflict;
             }

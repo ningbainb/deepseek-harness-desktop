@@ -42,8 +42,6 @@ export declare class FastOpsController implements FastOpsResultsService {
     private projectCommandResult;
     private recordSpillSavings;
     private resolveWorkspaceRoot;
-    private resolveCodeWorkspace;
-    private canRewriteWorkspace;
     private activatedSetFor;
     private denyListFor;
     private releaseAgent;

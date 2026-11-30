@@ -1,4 +1,5 @@
 import { type CodeSelection } from './code-files.ts';
+import { type WorkspaceWriteCheck } from './workspace-writes.ts';
 interface PatternSelection extends CodeSelection {
     pattern: string;
 }
@@ -51,6 +52,7 @@ interface RewriteParams extends PatternSelection {
 }
 export declare function rewriteAst(root: string, params: RewriteParams, options?: {
     signal?: AbortSignal;
+    checkWrite?: WorkspaceWriteCheck;
     beforeWrite?: (paths: string[]) => Promise<void>;
 }): Promise<{
     ok: boolean;

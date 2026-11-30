@@ -1,7 +1,7 @@
-import { isAbsolute } from 'node:path';
 import { getHostService, } from "../core/host-types.js";
 import { isNativeAstAvailable, outlineWorkspace } from "./ast-outline.js";
 import { rewriteAst, searchAst } from "./ast-tools.js";
+import { resolveCodeWorkspace, withEditWorkspace } from "./edit-workspace.js";
 import { denoiseCommandOutput } from "./command-output.js";
 import { diffPreview, editFilesBatch, readFilesBatch, readTableFile, replaceAcrossFiles, searchWorkspace, statFile, } from "./file-ops.js";
 import { mapRepository } from "./repo-map.js";
@@ -134,33 +134,6 @@ export class FastOpsController {
         }
         catch { }
         return process.cwd();
-    }
-    async resolveCodeWorkspace(agent, signal) {
-        if (!agent)
-            return undefined;
-        const directory = getHostService(this.ctx, 'workingDirectory');
-        try {
-            signal?.throwIfAborted();
-            const root = directory
-                ? await directory.ensure(agent, signal)
-                : agent.workspace?.path || agent.cwd || agent.session?.header?.cwd;
-            return typeof root === 'string' && isAbsolute(root) ? root : undefined;
-        }
-        catch {
-            signal?.throwIfAborted();
-            return undefined;
-        }
-    }
-    canRewriteWorkspace(agent) {
-        const permissions = getHostService(this.ctx, 'permissionPresets');
-        const shell = getHostService(this.ctx, 'shell');
-        try {
-            const sandbox = (agent.session ? permissions?.permissionState?.(agent.session)?.sandbox : undefined) ?? shell?.sandboxMode;
-            return sandbox !== 'read-only';
-        }
-        catch {
-            return false;
-        }
     }
     activatedSetFor(agent) {
         if (!agent || typeof agent !== 'object')
@@ -430,7 +403,7 @@ export class FastOpsController {
                 },
                 execute: (args, exec) => {
                     this.counters.batchCalls++;
-                    return editFilesBatch(this.resolveWorkspaceRoot(exec?.agent), args);
+                    return withEditWorkspace(this.ctx, exec, args?.dryRun === true, (root, _agent, checkWrite) => editFilesBatch(root, args, checkWrite));
                 },
             });
             reg({
@@ -509,7 +482,7 @@ export class FastOpsController {
                         dryRun: { type: 'boolean', description: 'Preview without modifying files; default true.' },
                     },
                 },
-                execute: (args, exec) => replaceAcrossFiles(this.resolveWorkspaceRoot(exec?.agent), args),
+                execute: (args, exec) => withEditWorkspace(this.ctx, exec, args?.dryRun !== false, (root, _agent, checkWrite) => replaceAcrossFiles(root, args, checkWrite)),
             });
             reg({
                 name: 'fast_read_table',
@@ -550,7 +523,7 @@ export class FastOpsController {
                     properties: { ...codeSelection, maxSymbols: { type: 'integer', minimum: 1, maximum: 200 } },
                 },
                 execute: async (args, exec) => {
-                    const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal);
+                    const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
                     if (!root)
                         return noWorkspace;
                     this.counters.astCalls++;
@@ -570,7 +543,7 @@ export class FastOpsController {
                     },
                 },
                 execute: async (args, exec) => {
-                    const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal);
+                    const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
                     if (!root)
                         return noWorkspace;
                     this.counters.astCalls++;
@@ -603,24 +576,16 @@ export class FastOpsController {
                         },
                     },
                 },
-                execute: async (args, exec) => {
-                    const agent = exec?.agent;
-                    const root = await this.resolveCodeWorkspace(agent, exec?.signal);
-                    if (!root || !agent)
-                        return noWorkspace;
-                    if (args?.dryRun === false && !this.canRewriteWorkspace(agent))
-                        return { ok: false, error: 'workspace-read-only' };
+                execute: (args, exec) => withEditWorkspace(this.ctx, exec, args?.dryRun !== false, (root, agent, checkWrite) => {
                     this.counters.astCalls++;
                     return rewriteAst(root, (args ?? {}), {
-                        signal: exec?.signal,
+                        signal: exec?.signal, checkWrite,
                         beforeWrite: async (paths) => {
-                            if (!this.canRewriteWorkspace(agent))
-                                throw new Error('workspace-read-only');
                             const checkpoints = getHostService(this.ctx, 'workspaceCheckpoints');
                             await checkpoints?.beforeWorkspaceWrite({ agent, workspacePath: root, paths, tool: 'fast_ast_rewrite' });
                         },
                     });
-                },
+                }),
             });
             reg({
                 name: 'fast_repo_map',
@@ -630,7 +595,7 @@ export class FastOpsController {
                     properties: { ...codeSelection, maxTokens: { type: 'integer', minimum: 40, maximum: 12_000 } },
                 },
                 execute: async (args, exec) => {
-                    const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal);
+                    const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
                     if (!root)
                         return noWorkspace;
                     this.counters.astCalls++;

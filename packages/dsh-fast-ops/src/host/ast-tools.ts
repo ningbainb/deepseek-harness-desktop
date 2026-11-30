@@ -5,7 +5,7 @@ import { languageFor, loadSyntaxApi, type SyntaxNode } from './ast-outline.ts'
 import { type CodeSelection, readWorkspaceCodeFile, selectCodeFiles, type WorkspaceCodeFile } from './code-files.ts'
 import { buildCompactDiff, collectSearchContext } from './file-ops.ts'
 import { sha256Hex } from './workspace-path.ts'
-import { withWorkspaceWrite } from './workspace-writes.ts'
+import { withWorkspaceWrite, type WorkspaceWriteCheck } from './workspace-writes.ts'
 
 interface PatternSelection extends CodeSelection { pattern: string }
 
@@ -132,7 +132,7 @@ async function stillCurrent(root: string, file: RewriteFile, revision: string): 
 export async function rewriteAst(
   root: string,
   params: RewriteParams,
-  options: { signal?: AbortSignal; beforeWrite?: (paths: string[]) => Promise<void> } = {},
+  options: { signal?: AbortSignal; checkWrite?: WorkspaceWriteCheck; beforeWrite?: (paths: string[]) => Promise<void> } = {},
 ) {
   if (typeof params.pattern !== 'string' || !params.pattern.trim() || params.pattern.length > 1000
     || typeof params.replacement !== 'string' || params.replacement.length > 8192) return { ok: false, error: 'invalid-rewrite' }
@@ -202,14 +202,21 @@ export async function rewriteAst(
     const temps = new Map<RewriteFile, string>()
     const written: RewriteFile[] = []
     let conflict: string | undefined
+    let denied: string | undefined
+    const assertWritable = () => {
+      denied = options.checkWrite?.()
+      if (denied) throw new Error(denied)
+    }
     try {
       for (const file of candidates) {
         options.signal?.throwIfAborted()
         if (!await stillCurrent(root, file, file.revision)) return { ok: false, path: file.path, error: 'revision-mismatch' }
       }
+      assertWritable()
       await options.beforeWrite?.(paths)
       for (const file of candidates) {
         options.signal?.throwIfAborted()
+        assertWritable()
         const temp = temporaryPath(file)
         temps.set(file, temp)
         await writeFile(temp, file.output, { mode: file.mode, flag: 'wx', signal: options.signal })
@@ -221,6 +228,7 @@ export async function rewriteAst(
           conflict = file.path
           throw new Error('revision-mismatch')
         }
+        assertWritable()
         await rename(temps.get(file)!, file.absolutePath)
         written.push(file)
       }
@@ -231,9 +239,11 @@ export async function rewriteAst(
         const temp = temporaryPath(file)
         try {
           if (!await stillCurrent(root, file, sha256Hex(file.output))) throw new Error('changed-after-write')
+          if (options.checkWrite?.('rollback')) throw new Error('rollback-denied')
           await writeFile(temp, file.text, { mode: file.mode, flag: 'wx' })
           if (process.platform !== 'win32') await chmod(temp, file.mode)
           if (!await stillCurrent(root, file, sha256Hex(file.output))) throw new Error('changed-after-write')
+          if (options.checkWrite?.('rollback')) throw new Error('rollback-denied')
           await rename(temp, file.absolutePath)
         } catch {
           rollbackFailed.push(file.path)
@@ -243,7 +253,7 @@ export async function rewriteAst(
       }
       return conflict
         ? { ok: false, error: 'revision-mismatch', path: conflict, rollbackFailed }
-        : { ok: false, error: options.signal?.aborted ? 'cancelled' : 'write-failed', rollbackFailed }
+        : { ok: false, error: denied ?? (options.signal?.aborted ? 'cancelled' : 'write-failed'), rollbackFailed }
     } finally {
       await Promise.allSettled([...temps.values()].map(path => rm(path, { force: true })))
     }

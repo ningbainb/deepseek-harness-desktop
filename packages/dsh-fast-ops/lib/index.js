@@ -1026,7 +1026,7 @@ async function searchWorkspace(rootDir, params, options = {}) {
 		spilled: contextRef !== void 0
 	};
 }
-async function stageFileReplacement(targetPath, content, expectedRevision) {
+async function stageFileReplacement(targetPath, content, expectedRevision, checkWrite) {
 	let mode;
 	try {
 		mode = (await stat(targetPath)).mode & 511;
@@ -1039,6 +1039,11 @@ async function stageFileReplacement(targetPath, content, expectedRevision) {
 		await mkdir(dirname(targetPath), { recursive: true });
 	}
 	const temporary = join(dirname(targetPath), ".dsh-fast-ops-" + randomUUID() + ".tmp");
+	const denied = checkWrite?.();
+	if (denied) return {
+		ok: false,
+		error: denied
+	};
 	const handle = await open(temporary, "wx", mode);
 	let published = false;
 	try {
@@ -1066,6 +1071,11 @@ async function stageFileReplacement(targetPath, content, expectedRevision) {
 				currentRevision
 			};
 		}
+		const denied = checkWrite?.();
+		if (denied) return {
+			ok: false,
+			error: denied
+		};
 		await rename(temporary, targetPath);
 		published = true;
 	} finally {
@@ -1090,16 +1100,16 @@ function buildCompactDiff(beforeText, afterText, path) {
 		...added
 	].join("\n");
 }
-async function editFilesBatch(rootDir, params) {
+async function editFilesBatch(rootDir, params, checkWrite) {
 	const resolved = resolveSafeWorkspacePath(rootDir, params.path);
 	if (!resolved.ok) return {
 		ok: false,
 		error: resolved.error
 	};
-	const edit = () => editCurrentFile(rootDir, params);
+	const edit = () => editCurrentFile(rootDir, params, checkWrite);
 	return params.dryRun ? edit() : withWorkspaceWrite([resolved.absolutePath], edit);
 }
-async function editCurrentFile(rootDir, params) {
+async function editCurrentFile(rootDir, params, checkWrite) {
 	const resolved = resolveSafeWorkspacePath(rootDir, params.path);
 	if (!resolved.ok) return {
 		ok: false,
@@ -1177,7 +1187,7 @@ async function editCurrentFile(rootDir, params) {
 		appliedEdits: spans.length,
 		diff: buildCompactDiff(original, updated, resolved.relativePath)
 	};
-	const conflict = await stageFileReplacement(resolved.absolutePath, updated, currentRevision);
+	const conflict = await stageFileReplacement(resolved.absolutePath, updated, currentRevision, checkWrite);
 	if (conflict) return { ...conflict };
 	return {
 		ok: true,
@@ -1264,7 +1274,7 @@ async function diffPreview(rootDir, relPath, proposedContent) {
 		};
 	}
 }
-async function replaceAcrossFiles(rootDir, params) {
+async function replaceAcrossFiles(rootDir, params, checkWrite) {
 	if (!params.oldText) return {
 		ok: false,
 		error: "oldText-required"
@@ -1299,7 +1309,7 @@ async function replaceAcrossFiles(rootDir, params) {
 			if (!text.includes(params.oldText)) return;
 			const parts = text.split(params.oldText);
 			if (!dryRun) {
-				const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf));
+				const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf), checkWrite);
 				if (conflict) return conflict;
 			}
 			totalReplacements += parts.length - 1;
@@ -1675,6 +1685,11 @@ async function rewriteAst(root, params, options = {}) {
 		const temps = /* @__PURE__ */ new Map();
 		const written = [];
 		let conflict;
+		let denied;
+		const assertWritable = () => {
+			denied = options.checkWrite?.();
+			if (denied) throw new Error(denied);
+		};
 		try {
 			for (const file of candidates) {
 				options.signal?.throwIfAborted();
@@ -1684,9 +1699,11 @@ async function rewriteAst(root, params, options = {}) {
 					error: "revision-mismatch"
 				};
 			}
+			assertWritable();
 			await options.beforeWrite?.(paths);
 			for (const file of candidates) {
 				options.signal?.throwIfAborted();
+				assertWritable();
 				const temp = temporaryPath(file);
 				temps.set(file, temp);
 				await writeFile(temp, file.output, {
@@ -1702,6 +1719,7 @@ async function rewriteAst(root, params, options = {}) {
 					conflict = file.path;
 					throw new Error("revision-mismatch");
 				}
+				assertWritable();
 				await rename(temps.get(file), file.absolutePath);
 				written.push(file);
 			}
@@ -1716,12 +1734,14 @@ async function rewriteAst(root, params, options = {}) {
 				const temp = temporaryPath(file);
 				try {
 					if (!await stillCurrent(root, file, sha256Hex(file.output))) throw new Error("changed-after-write");
+					if (options.checkWrite?.("rollback")) throw new Error("rollback-denied");
 					await writeFile(temp, file.text, {
 						mode: file.mode,
 						flag: "wx"
 					});
 					if (process.platform !== "win32") await chmod(temp, file.mode);
 					if (!await stillCurrent(root, file, sha256Hex(file.output))) throw new Error("changed-after-write");
+					if (options.checkWrite?.("rollback")) throw new Error("rollback-denied");
 					await rename(temp, file.absolutePath);
 				} catch {
 					rollbackFailed.push(file.path);
@@ -1736,13 +1756,96 @@ async function rewriteAst(root, params, options = {}) {
 				rollbackFailed
 			} : {
 				ok: false,
-				error: options.signal?.aborted ? "cancelled" : "write-failed",
+				error: denied ?? (options.signal?.aborted ? "cancelled" : "write-failed"),
 				rollbackFailed
 			};
 		} finally {
 			await Promise.allSettled([...temps.values()].map((path) => rm(path, { force: true })));
 		}
 	});
+}
+//#endregion
+//#region src/host/edit-workspace.ts
+function agentDirectory(agent) {
+	return agent.session?.header?.cwd || agent.workspace?.path || agent.cwd;
+}
+async function resolveCodeWorkspace(ctx, agent, signal) {
+	if (!agent) return void 0;
+	const directory = getHostService(ctx, "workingDirectory");
+	try {
+		signal?.throwIfAborted();
+		const root = directory ? await directory.ensure(agent, signal) : agentDirectory(agent);
+		return typeof root === "string" && isAbsolute(root) ? root : void 0;
+	} catch {
+		signal?.throwIfAborted();
+		return;
+	}
+}
+function remoteSessionCheck(ctx, session) {
+	const users = () => getHostService(ctx, "userScope");
+	const caller = users()?.currentScope?.();
+	return () => {
+		const service = users();
+		const active = service?.currentScope?.();
+		if (caller?.source === "remote" && (active?.source !== "remote" || active.principalId !== caller.principalId || active.deviceId !== caller.deviceId)) return false;
+		return active?.source !== "remote" || Boolean(session?.id && service?.canAccess?.(active, {
+			kind: "session",
+			sessionId: session.id
+		}).allowed);
+	};
+}
+function sameDirectory(root, current) {
+	return typeof current === "string" && isAbsolute(current) && relative(root, current) === "";
+}
+function writePolicyError(ctx, session, root, hadPolicy) {
+	const policy = getHostService(ctx, "sandboxPolicy");
+	if (policy) {
+		const { mode, workspaceRoot } = policy.resolve({ session });
+		if (mode !== "workspace-write" && mode !== "danger-full-access") return "workspace-read-only";
+		return sameDirectory(root, workspaceRoot) ? void 0 : "workspace-unavailable";
+	}
+	if (hadPolicy || getHostService(ctx, "fs")?.sandboxMode !== void 0) return "workspace-read-only";
+	const presets = getHostService(ctx, "permissionPresets");
+	const mode = (presets?.current && presets.resolve ? presets.resolve(presets.current(session)).sandbox : presets?.permissionState?.(session)?.sandbox) ?? getHostService(ctx, "shell")?.sandboxMode;
+	return mode === void 0 || mode === "workspace-write" || mode === "danger-full-access" ? void 0 : "workspace-read-only";
+}
+async function withEditWorkspace(ctx, exec, preview, run) {
+	const agent = exec?.agent;
+	const session = agent?.session;
+	const unavailable = {
+		ok: false,
+		error: "workspace-unavailable"
+	};
+	if (!agent || !preview && !session?.id) return unavailable;
+	let sessionAllowed;
+	try {
+		sessionAllowed = remoteSessionCheck(ctx, session);
+		if (!sessionAllowed()) return unavailable;
+	} catch {
+		return unavailable;
+	}
+	const hadPolicy = Boolean(getHostService(ctx, "sandboxPolicy"));
+	const hadDirectory = Boolean(getHostService(ctx, "workingDirectory"));
+	const root = await resolveCodeWorkspace(ctx, agent, exec?.signal);
+	if (!root) return unavailable;
+	const checkWrite = (purpose) => {
+		if (purpose !== "rollback" && exec?.signal?.aborted) return "cancelled";
+		try {
+			if (!session || session !== agent.session || !sessionAllowed()) return "workspace-unavailable";
+			const directory = getHostService(ctx, "workingDirectory");
+			if (hadDirectory && !directory) return "workspace-unavailable";
+			const current = directory ? directory.get ? directory.get(session) : root : session.header?.cwd || agent.workspace?.path;
+			if (!sameDirectory(root, current)) return "workspace-unavailable";
+			return writePolicyError(ctx, session, root, hadPolicy);
+		} catch {
+			return "workspace-read-only";
+		}
+	};
+	const error = preview ? void 0 : checkWrite();
+	return error ? {
+		ok: false,
+		error
+	} : run(root, agent, checkWrite);
 }
 //#endregion
 //#region src/host/command-output.ts
@@ -2337,27 +2440,6 @@ var FastOpsController = class {
 		} catch {}
 		return process.cwd();
 	}
-	async resolveCodeWorkspace(agent, signal) {
-		if (!agent) return void 0;
-		const directory = getHostService(this.ctx, "workingDirectory");
-		try {
-			signal?.throwIfAborted();
-			const root = directory ? await directory.ensure(agent, signal) : agent.workspace?.path || agent.cwd || agent.session?.header?.cwd;
-			return typeof root === "string" && isAbsolute(root) ? root : void 0;
-		} catch {
-			signal?.throwIfAborted();
-			return;
-		}
-	}
-	canRewriteWorkspace(agent) {
-		const permissions = getHostService(this.ctx, "permissionPresets");
-		const shell = getHostService(this.ctx, "shell");
-		try {
-			return ((agent.session ? permissions?.permissionState?.(agent.session)?.sandbox : void 0) ?? shell?.sandboxMode) !== "read-only";
-		} catch {
-			return false;
-		}
-	}
 	activatedSetFor(agent) {
 		if (!agent || typeof agent !== "object") return /* @__PURE__ */ new Set();
 		let set = this.activated.get(agent);
@@ -2647,7 +2729,7 @@ var FastOpsController = class {
 				},
 				execute: (args, exec) => {
 					this.counters.batchCalls++;
-					return editFilesBatch(this.resolveWorkspaceRoot(exec?.agent), args);
+					return withEditWorkspace(this.ctx, exec, args?.dryRun === true, (root, _agent, checkWrite) => editFilesBatch(root, args, checkWrite));
 				}
 			});
 			reg({
@@ -2733,7 +2815,7 @@ var FastOpsController = class {
 						}
 					}
 				},
-				execute: (args, exec) => replaceAcrossFiles(this.resolveWorkspaceRoot(exec?.agent), args)
+				execute: (args, exec) => withEditWorkspace(this.ctx, exec, args?.dryRun !== false, (root, _agent, checkWrite) => replaceAcrossFiles(root, args, checkWrite))
 			});
 			reg({
 				name: "fast_read_table",
@@ -2788,7 +2870,7 @@ var FastOpsController = class {
 					}
 				},
 				execute: async (args, exec) => {
-					const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal);
+					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
 					if (!root) return noWorkspace;
 					this.counters.astCalls++;
 					return outlineWorkspace(root, args ?? {}, exec?.signal);
@@ -2821,7 +2903,7 @@ var FastOpsController = class {
 					}
 				},
 				execute: async (args, exec) => {
-					const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal);
+					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
 					if (!root) return noWorkspace;
 					this.counters.astCalls++;
 					const result = await searchAst(root, args ?? {}, exec?.signal);
@@ -2870,19 +2952,12 @@ var FastOpsController = class {
 						}
 					}
 				},
-				execute: async (args, exec) => {
-					const agent = exec?.agent;
-					const root = await this.resolveCodeWorkspace(agent, exec?.signal);
-					if (!root || !agent) return noWorkspace;
-					if (args?.dryRun === false && !this.canRewriteWorkspace(agent)) return {
-						ok: false,
-						error: "workspace-read-only"
-					};
+				execute: (args, exec) => withEditWorkspace(this.ctx, exec, args?.dryRun !== false, (root, agent, checkWrite) => {
 					this.counters.astCalls++;
 					return rewriteAst(root, args ?? {}, {
 						signal: exec?.signal,
+						checkWrite,
 						beforeWrite: async (paths) => {
-							if (!this.canRewriteWorkspace(agent)) throw new Error("workspace-read-only");
 							await getHostService(this.ctx, "workspaceCheckpoints")?.beforeWorkspaceWrite({
 								agent,
 								workspacePath: root,
@@ -2891,7 +2966,7 @@ var FastOpsController = class {
 							});
 						}
 					});
-				}
+				})
 			});
 			reg({
 				name: "fast_repo_map",
@@ -2909,7 +2984,7 @@ var FastOpsController = class {
 					}
 				},
 				execute: async (args, exec) => {
-					const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal);
+					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
 					if (!root) return noWorkspace;
 					this.counters.astCalls++;
 					return mapRepository(root, args ?? {}, exec?.signal);

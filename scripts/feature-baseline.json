@@ -321,6 +321,7 @@
         "ast-outline-search-and-fallback",
         "ast-rewrite-dry-run-and-revision-check",
         "overlapping-text-and-ast-writes-share-file-revision-ownership",
+        "committed-nbfast-edits-recheck-the-session-workspace-device-and-write-permission",
         "denoised-output-exact-replay-in-owning-session"
       ],
       "requiredInAggregate": true,

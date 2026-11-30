@@ -1,4 +1,5 @@
 import type { ResultCache, StorageReference } from './result-cache.ts';
+import { type WorkspaceWriteCheck } from './workspace-writes.ts';
 export interface ReadRangeRequest {
     path: string;
     offset?: number;
@@ -180,7 +181,7 @@ interface EditFileParams {
     edits: readonly EditReplacement[];
     dryRun?: boolean;
 }
-export declare function editFilesBatch(rootDir: string, params: EditFileParams): Promise<{
+export declare function editFilesBatch(rootDir: string, params: EditFileParams, checkWrite?: WorkspaceWriteCheck): Promise<{
     ok: boolean;
     error: string;
     currentRevision?: undefined;
@@ -300,7 +301,7 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
     include?: readonly string[];
     path?: string;
     dryRun?: boolean;
-}): Promise<{
+}, checkWrite?: WorkspaceWriteCheck): Promise<{
     ok: boolean;
     error: string;
     dryRun?: undefined;

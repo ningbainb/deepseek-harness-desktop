@@ -76,6 +76,7 @@ export interface WorkspacesServiceLike {
     list?: () => ReadonlyArray<WorkspaceEntryLike>;
 }
 export interface WorkingDirectoryServiceLike {
+    get?: (session: AgentSessionLike) => string;
     ensure: (agent: AgentLike, signal?: AbortSignal) => Promise<string>;
 }
 export interface UserScopeServiceLike {
@@ -91,6 +92,7 @@ export interface UserScopeServiceLike {
 interface ScopeIdentity {
     source?: string;
     principalId: string;
+    deviceId?: string;
 }
 export interface WebRouteRequestLike {
     url?: string;

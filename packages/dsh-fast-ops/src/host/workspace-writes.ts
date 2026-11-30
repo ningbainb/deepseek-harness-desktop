@@ -1,6 +1,9 @@
 import { realpathSync } from 'node:fs'
 import { resolve } from 'node:path'
 
+/** Recheck standing Host permission before staging or publishing queued changes. */
+export type WorkspaceWriteCheck = (purpose?: 'rollback') => string | undefined
+
 const pending = new Map<string, Promise<unknown>>()
 
 function writeKey(path: string): string {

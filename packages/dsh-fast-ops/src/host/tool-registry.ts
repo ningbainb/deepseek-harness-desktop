@@ -1,6 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { isAbsolute } from 'node:path'
 import {
   getHostService,
   type AgentLike,
@@ -9,12 +8,12 @@ import {
   type ToolRegistrationSpec,
   type ToolsServiceLike,
   type UserScopeServiceLike,
-  type WorkingDirectoryServiceLike,
   type WorkspacesServiceLike,
 } from '../core/host-types.ts'
 import type { FastOpsSettings } from '../core/settings.ts'
 import { isNativeAstAvailable, outlineWorkspace } from './ast-outline.ts'
 import { rewriteAst, searchAst } from './ast-tools.ts'
+import { resolveCodeWorkspace, withEditWorkspace } from './edit-workspace.ts'
 import { denoiseCommandOutput } from './command-output.ts'
 import {
   diffPreview,
@@ -65,10 +64,6 @@ export interface FastOpsResultsService {
 
 interface CheckpointsServiceLike {
   beforeWorkspaceWrite(input: { agent: AgentLike; workspacePath: string; paths: string[]; tool: string }): Promise<void>
-}
-
-interface PermissionPresetsLike {
-  permissionState?: (session: AgentLike['session']) => { sandbox?: string } | undefined
 }
 
 export class FastOpsController implements FastOpsResultsService {
@@ -178,32 +173,6 @@ export class FastOpsController implements FastOpsResultsService {
       if (first?.path) return first.path
     } catch {}
     return process.cwd()
-  }
-
-  private async resolveCodeWorkspace(agent: AgentLike | undefined, signal?: AbortSignal): Promise<string | undefined> {
-    if (!agent) return undefined
-    const directory = getHostService<WorkingDirectoryServiceLike>(this.ctx, 'workingDirectory')
-    try {
-      signal?.throwIfAborted()
-      const root = directory
-        ? await directory.ensure(agent, signal)
-        : agent.workspace?.path || agent.cwd || agent.session?.header?.cwd
-      return typeof root === 'string' && isAbsolute(root) ? root : undefined
-    } catch {
-      signal?.throwIfAborted()
-      return undefined
-    }
-  }
-
-  private canRewriteWorkspace(agent: AgentLike): boolean {
-    const permissions = getHostService<PermissionPresetsLike>(this.ctx, 'permissionPresets')
-    const shell = getHostService<{ sandboxMode?: string }>(this.ctx, 'shell')
-    try {
-      const sandbox = (agent.session ? permissions?.permissionState?.(agent.session)?.sandbox : undefined) ?? shell?.sandboxMode
-      return sandbox !== 'read-only'
-    } catch {
-      return false
-    }
   }
 
   private activatedSetFor(agent: AgentLike | undefined): Set<string> {
@@ -473,10 +442,8 @@ export class FastOpsController implements FastOpsResultsService {
         },
         execute: (args, exec) => {
           this.counters.batchCalls++
-          return editFilesBatch(
-            this.resolveWorkspaceRoot(exec?.agent),
-            args as unknown as Parameters<typeof editFilesBatch>[1],
-          )
+          return withEditWorkspace(this.ctx, exec, args?.dryRun === true, (root, _agent, checkWrite) =>
+            editFilesBatch(root, args as unknown as Parameters<typeof editFilesBatch>[1], checkWrite))
         },
       })
 
@@ -559,10 +526,8 @@ export class FastOpsController implements FastOpsResultsService {
             dryRun: { type: 'boolean', description: 'Preview without modifying files; default true.' },
           },
         },
-        execute: (args, exec) => replaceAcrossFiles(
-          this.resolveWorkspaceRoot(exec?.agent),
-          args as unknown as Parameters<typeof replaceAcrossFiles>[1],
-        ),
+        execute: (args, exec) => withEditWorkspace(this.ctx, exec, args?.dryRun !== false, (root, _agent, checkWrite) =>
+          replaceAcrossFiles(root, args as unknown as Parameters<typeof replaceAcrossFiles>[1], checkWrite)),
       })
 
       reg({
@@ -609,7 +574,7 @@ export class FastOpsController implements FastOpsResultsService {
           properties: { ...codeSelection, maxSymbols: { type: 'integer', minimum: 1, maximum: 200 } },
         },
         execute: async (args, exec) => {
-          const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal)
+          const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal)
           if (!root) return noWorkspace
           this.counters.astCalls++
           return outlineWorkspace(root, (args ?? {}) as Parameters<typeof outlineWorkspace>[1], exec?.signal)
@@ -629,7 +594,7 @@ export class FastOpsController implements FastOpsResultsService {
           },
         },
         execute: async (args, exec) => {
-          const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal)
+          const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal)
           if (!root) return noWorkspace
           this.counters.astCalls++
           const result = await searchAst(root, (args ?? {}) as unknown as Parameters<typeof searchAst>[1], exec?.signal)
@@ -660,21 +625,16 @@ export class FastOpsController implements FastOpsResultsService {
             },
           },
         },
-        execute: async (args, exec) => {
-          const agent = exec?.agent
-          const root = await this.resolveCodeWorkspace(agent, exec?.signal)
-          if (!root || !agent) return noWorkspace
-          if (args?.dryRun === false && !this.canRewriteWorkspace(agent)) return { ok: false, error: 'workspace-read-only' }
+        execute: (args, exec) => withEditWorkspace(this.ctx, exec, args?.dryRun !== false, (root, agent, checkWrite) => {
           this.counters.astCalls++
           return rewriteAst(root, (args ?? {}) as unknown as Parameters<typeof rewriteAst>[1], {
-            signal: exec?.signal,
+            signal: exec?.signal, checkWrite,
             beforeWrite: async paths => {
-              if (!this.canRewriteWorkspace(agent)) throw new Error('workspace-read-only')
               const checkpoints = getHostService<CheckpointsServiceLike>(this.ctx, 'workspaceCheckpoints')
               await checkpoints?.beforeWorkspaceWrite({ agent, workspacePath: root, paths, tool: 'fast_ast_rewrite' })
             },
           })
-        },
+        }),
       })
 
       reg({
@@ -685,7 +645,7 @@ export class FastOpsController implements FastOpsResultsService {
           properties: { ...codeSelection, maxTokens: { type: 'integer', minimum: 40, maximum: 12_000 } },
         },
         execute: async (args, exec) => {
-          const root = await this.resolveCodeWorkspace(exec?.agent, exec?.signal)
+          const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal)
           if (!root) return noWorkspace
           this.counters.astCalls++
           return mapRepository(root, (args ?? {}) as Parameters<typeof mapRepository>[1], exec?.signal)

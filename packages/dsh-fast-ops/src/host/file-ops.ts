@@ -3,7 +3,7 @@ import { mkdir, open, readdir, readFile, rename, rm, stat } from 'node:fs/promis
 import { dirname, join } from 'node:path'
 import type { ResultCache, StorageReference } from './result-cache.ts'
 import { isLikelyBinary, resolveSafeWorkspacePath, sha256Hex } from './workspace-path.ts'
-import { withWorkspaceWrite } from './workspace-writes.ts'
+import { withWorkspaceWrite, type WorkspaceWriteCheck } from './workspace-writes.ts'
 
 const DEFAULT_IGNORED_DIRS = new Set(['.git', 'node_modules', 'dist', 'lib', '.next', 'target'])
 
@@ -366,7 +366,7 @@ export async function searchWorkspace(
 type WriteConflict = { ok: false; error: string; currentRevision?: string }
 
 async function stageFileReplacement(
-  targetPath: string, content: string, expectedRevision?: string,
+  targetPath: string, content: string, expectedRevision?: string, checkWrite?: WorkspaceWriteCheck,
 ): Promise<WriteConflict | undefined> {
   let mode: number | undefined
   try { mode = (await stat(targetPath)).mode & 0o777 }
@@ -377,6 +377,8 @@ async function stageFileReplacement(
   }
 
   const temporary = join(dirname(targetPath), '.dsh-fast-ops-' + randomUUID() + '.tmp')
+  const denied = checkWrite?.()
+  if (denied) return { ok: false, error: denied }
   const handle = await open(temporary, 'wx', mode)
   let published = false
   try {
@@ -394,6 +396,8 @@ async function stageFileReplacement(
       const currentRevision = sha256Hex(bytes)
       if (currentRevision !== expectedRevision) return { ok: false, error: 'revision-mismatch', currentRevision }
     }
+    const denied = checkWrite?.()
+    if (denied) return { ok: false, error: denied }
     await rename(temporary, targetPath)
     published = true
   } finally {
@@ -441,14 +445,14 @@ interface EditFileParams {
   dryRun?: boolean
 }
 
-export async function editFilesBatch(rootDir: string, params: EditFileParams) {
+export async function editFilesBatch(rootDir: string, params: EditFileParams, checkWrite?: WorkspaceWriteCheck) {
   const resolved = resolveSafeWorkspacePath(rootDir, params.path)
   if (!resolved.ok) return { ok: false, error: resolved.error }
-  const edit = () => editCurrentFile(rootDir, params)
+  const edit = () => editCurrentFile(rootDir, params, checkWrite)
   return params.dryRun ? edit() : withWorkspaceWrite([resolved.absolutePath], edit)
 }
 
-async function editCurrentFile(rootDir: string, params: EditFileParams) {
+async function editCurrentFile(rootDir: string, params: EditFileParams, checkWrite?: WorkspaceWriteCheck) {
   const resolved = resolveSafeWorkspacePath(rootDir, params.path)
   if (!resolved.ok) return { ok: false, error: resolved.error }
   if (!/^[a-f0-9]{64}$/u.test(params.expectedRevision)) {
@@ -510,7 +514,7 @@ async function editCurrentFile(rootDir: string, params: EditFileParams) {
     }
   }
 
-  const conflict = await stageFileReplacement(resolved.absolutePath, updated, currentRevision)
+  const conflict = await stageFileReplacement(resolved.absolutePath, updated, currentRevision, checkWrite)
   if (conflict) return { ...conflict }
   return {
     ok: true,
@@ -582,6 +586,7 @@ export async function replaceAcrossFiles(
     path?: string
     dryRun?: boolean
   },
+  checkWrite?: WorkspaceWriteCheck,
 ) {
   if (!params.oldText) return { ok: false, error: 'oldText-required' }
   const base = resolveSafeWorkspacePath(rootDir, params.path ?? '.')
@@ -608,7 +613,7 @@ export async function replaceAcrossFiles(
       if (!text.includes(params.oldText)) return
       const parts = text.split(params.oldText)
       if (!dryRun) {
-        const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf))
+        const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf), checkWrite)
         if (conflict) return conflict
       }
       totalReplacements += parts.length - 1

@@ -68,6 +68,7 @@ export interface WorkspacesServiceLike {
 }
 
 export interface WorkingDirectoryServiceLike {
+  get?: (session: AgentSessionLike) => string
   ensure: (agent: AgentLike, signal?: AbortSignal) => Promise<string>
 }
 
@@ -77,7 +78,7 @@ export interface UserScopeServiceLike {
   canAccess?: (scope: ScopeIdentity, resource: { kind: 'session'; sessionId: string }) => { allowed: boolean }
 }
 
-interface ScopeIdentity { source?: string; principalId: string }
+interface ScopeIdentity { source?: string; principalId: string; deviceId?: string }
 
 export interface WebRouteRequestLike {
   url?: string
