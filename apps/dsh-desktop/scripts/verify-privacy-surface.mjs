@@ -86,6 +86,7 @@ try {
   app = await electron.launch({ executablePath: executable || electronPath, cwd, args: executable ? [] : [join(cwd,'src/main.mjs')], timeout: 240000,
     env: {...process.env, NODE_ENV: 'test', DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(dir,'agents'),
       DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_PRIVACY_FIXTURE_TOKEN: 'offline-test-provider'} })
+  await app.context().clock.install()
   await useChineseFixtureLocale(app)
   page = await app.firstWindow({timeout: 240000})
   page.setDefaultTimeout(45000)
@@ -129,12 +130,27 @@ try {
   await pop.hover()
   const hoveredPanel = await pop.boundingBox()
   assert.ok(hoveredPanel)
-  await page.mouse.move(2, 2)
-  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)))
-  await page.mouse.move(hoveredPanel.x + hoveredPanel.width / 2, hoveredPanel.y + hoveredPanel.height / 2)
-  assert.equal(await trigger.getAttribute('aria-expanded'), 'true')
-  await page.mouse.move(2, 2)
-  await pop.waitFor({ state: 'hidden' })
+  // Drive real mouse input on the renderer's clock. A delayed automation command
+  // must not turn a brief excursion into a departure past the 240 ms grace period.
+  const hoverTime = Date.now()
+  await page.clock.setFixedTime(hoverTime)
+  await page.clock.pauseAt(hoverTime)
+  try {
+    await page.mouse.move(2, 2)
+    await page.clock.runFor(239)
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true', 'preview survives a brief departure')
+    await page.mouse.move(hoveredPanel.x + hoveredPanel.width / 2, hoveredPanel.y + hoveredPanel.height / 2)
+    await page.clock.runFor(241)
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'true', 'returning cancels the pending dismissal')
+    await page.mouse.move(2, 2)
+    await page.clock.runFor(240)
+    assert.equal(await trigger.getAttribute('aria-expanded'), 'false', 'preview closes after a full departure')
+    await pop.waitFor({ state: 'hidden' })
+  } finally {
+    await page.clock.setSystemTime(Date.now())
+    await page.clock.resume()
+  }
+  check('pointer return within the grace period cancels dismissal and a full departure closes the preview')
   await trigger.focus()
   await page.keyboard.press('Enter')
   await pop.waitFor()
