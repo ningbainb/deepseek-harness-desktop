@@ -668,53 +668,94 @@ export async function replaceAcrossFiles(
   }
 }
 
+/** CSV/TSV record scanner. Boundaries are always parsed, even for a skipped field. */
+function* delimitedRows(
+  text: string,
+  delimiter: string,
+  columnsForRow?: (row: number) => ReadonlySet<number> | undefined,
+  decode = (start: number, end: number) => text.slice(start, end),
+): Generator<string[], void> {
+  const controls = /["\r\n]/g
+  // Use an escaped code unit so callers of the generic parser can supply a
+  // punctuation separator. Separators match one code unit.
+  const separator = delimiter.length === 1 ? delimiter.charCodeAt(0) : -1
+  const escaped = separator < 0 ? '' : '\\u' + separator.toString(16).padStart(4, '0')
+  const tokens = new RegExp('["\r\n' + escaped + ']', 'g')
+  let row = 0
+  let cells: string[] = []
+  let column = 0
+  let columns = columnsForRow?.(row)
+  let keep = columns?.has(column) ?? true
+  let start = 0
+  let prefix = ''
+  let hasText = false
+  let quoted = false
+
+  let pos = 0
+  while (pos < text.length) {
+    if (column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
+      // A skipped record with no quotes can jump directly to its line ending.
+      controls.lastIndex = pos
+      if (!controls.test(text)) { yield []; return }
+      const end = controls.lastIndex - 1
+      const boundary = text.charCodeAt(end)
+      if (boundary !== 34) {
+        yield []
+        row++
+        columns = columnsForRow?.(row)
+        keep = columns?.has(0) ?? true
+        pos = end + (boundary === 13 && text.charCodeAt(end + 1) === 10 ? 2 : 1)
+        start = pos
+        continue
+      }
+    }
+    tokens.lastIndex = pos
+    if (!tokens.test(text)) { hasText = true; break }
+    let i = tokens.lastIndex - 1
+    if (i > pos) hasText = true
+    const code = text.charCodeAt(i)
+    if (quoted && code === 34) {
+      if (keep) prefix += decode(start, i)
+      if (text.charCodeAt(i + 1) === 34) {
+        start = ++i // The second quote becomes part of the next literal span.
+        hasText = true
+      } else {
+        quoted = false
+        start = i + 1
+      }
+    } else if (!quoted && code === 34 && !hasText) {
+      quoted = true
+      start = i + 1
+    } else if (!quoted && (code === separator || code === 13 || code === 10)) {
+      if (keep) cells[column] = prefix + decode(start, i)
+      if (code === separator) {
+        column++
+      } else {
+        if (code === 13 && text.charCodeAt(i + 1) === 10) i++
+        yield cells
+        cells = []
+        column = 0
+        row++
+        columns = columnsForRow?.(row)
+      }
+      start = i + 1
+      prefix = ''
+      hasText = false
+      keep = columns?.has(column) ?? true
+    } else {
+      hasText = true
+    }
+    pos = i + 1
+  }
+  if (hasText || column > 0) {
+    if (keep) cells[column] = prefix + decode(start, text.length)
+    yield cells
+  }
+}
+
 /** RFC-4180 CSV/TSV parser handling quoted commas and embedded newlines. */
 export function parseDelimitedTable(text: string, delimiter: string): string[][] {
-  const rows: string[][] = []
-  let row: string[] = []
-  let field = ''
-  let inQuotes = false
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]
-    if (inQuotes) {
-      if (ch === '"') {
-        if (text[i + 1] === '"') {
-          field += '"'
-          i++
-        } else {
-          inQuotes = false
-        }
-      } else {
-        field += ch
-      }
-      continue
-    }
-    if (ch === '"' && field.length === 0) {
-      inQuotes = true
-    } else if (ch === delimiter) {
-      row.push(field)
-      field = ''
-    } else if (ch === '\r') {
-      if (text[i + 1] === '\n') i++
-      row.push(field)
-      rows.push(row)
-      row = []
-      field = ''
-    } else if (ch === '\n') {
-      row.push(field)
-      rows.push(row)
-      row = []
-      field = ''
-    } else {
-      field += ch
-    }
-  }
-  if (field.length > 0 || row.length > 0) {
-    row.push(field)
-    rows.push(row)
-  }
-  return rows
+  return Array.from(delimitedRows(text, delimiter))
 }
 
 export async function readTableFile(
@@ -736,7 +777,7 @@ export async function readTableFile(
 ) {
   const resolved = resolveSafeWorkspacePath(rootDir, params.path)
   if (!resolved.ok) return { ok: false, error: resolved.error }
-  let buf: Uint8Array
+  let buf: Buffer
   try {
     buf = await readFile(resolved.absolutePath)
   } catch {
@@ -745,45 +786,65 @@ export async function readTableFile(
   if (isLikelyBinary(buf)) return { ok: false, error: 'binary-file' }
 
   const delimiter = params.delimiter ?? (resolved.relativePath.toLowerCase().endsWith('.tsv') ? '\t' : ',')
-  const parsed = parseDelimitedTable(Buffer.from(buf).toString('utf8'), delimiter)
-  if (parsed.length === 0) {
-    return { ok: true, path: resolved.relativePath, headers: [], totalRows: 0, rows: [] }
-  }
-  const headers = parsed[0]
-  const wantedCols = Array.isArray(params.columns) && params.columns.length > 0
-    ? params.columns.filter(col => headers.includes(col))
-    : headers
-
-  const dataRows = parsed.slice(1).map((cells) => {
-    const record: Record<string, string> = {}
-    for (const col of wantedCols) {
-      const idx = headers.indexOf(col)
-      record[col] = cells[idx] ?? ''
-    }
-    return record
-  })
-
   const offset = Math.max(0, Math.floor(params.offset ?? 0))
   const limit = Math.max(1, Math.min(200, Math.floor(params.limit ?? 50)))
-  const sliced = dataRows.slice(offset, offset + limit)
+  const end = offset + limit
+  const selected = new Set<number>()
+  const skipped = new Set<number>()
+  // Match ASCII syntax at byte offsets. Only selected cells are decoded as UTF-8.
+  const syntax = buf.toString('latin1')
+  const decode = (start: number, end: number) => buf.toString('utf8', start, end)
+  const records = delimitedRows(syntax, delimiter, row => {
+    if (row === 0) return undefined // Read all header names before planning the projection.
+    return row > offset && row <= end ? selected : skipped
+  }, decode)
+  const first = records.next()
+  if (first.done) {
+    return { ok: true, path: resolved.relativePath, headers: [], totalRows: 0, rows: [] }
+  }
+  const headers = first.value
+  const indices = new Map<string, number>()
+  headers.forEach((name, index) => { if (!indices.has(name)) indices.set(name, index) })
+  const wantedCols = Array.isArray(params.columns) && params.columns.length > 0
+    ? params.columns.filter(name => indices.has(name))
+    : headers
+  const projection = Array.from(new Set(wantedCols), name => {
+    const index = indices.get(name)!
+    selected.add(index)
+    return { name, index }
+  })
+  const project = (cells: string[]): Record<string, string> =>
+    Object.fromEntries(projection.map(({ name, index }) => [name, cells[index] ?? '']))
+
+  const sliced: Record<string, string>[] = []
+  let totalRows = 0
+  for (const cells of records) {
+    if (totalRows >= offset && totalRows < end) sliced.push(project(cells))
+    totalRows++
+  }
 
   const maxInlineBytes = options.maxInlineBytes ?? 16384
   const bytes = Buffer.byteLength(JSON.stringify(sliced), 'utf8')
   if (bytes > maxInlineBytes && options.cache && options.sessionId) {
+    // A spilled reference covers all rows. Reuse the same bytes so a concurrent
+    // file change cannot mix the preview with a different table.
+    const allRecords = delimitedRows(syntax, delimiter, () => selected, decode)
+    allRecords.next()
+    const dataRows = Array.from(allRecords, project)
     const ref = options.cache.tryPut({
       sessionId: options.sessionId,
       principalId: options.principalId,
       producerTool: 'fast_read_table',
       items: dataRows,
       ttlMs: options.ttlMs ?? 3600000,
-      preview: `${resolved.relativePath}: ${dataRows.length} rows (${wantedCols.length} cols)`,
+      preview: `${resolved.relativePath}: ${totalRows} rows (${wantedCols.length} cols)`,
     })
-    if (!ref) return { ok: false, error: 'result-exceeds-cache-capacity', rows: [], totalRows: dataRows.length }
+    if (!ref) return { ok: false, error: 'result-exceeds-cache-capacity', rows: [], totalRows }
     return {
       ok: true,
       path: resolved.relativePath,
       headers: wantedCols,
-      totalRows: dataRows.length,
+      totalRows,
       rows: sliced.slice(0, 10),
       ref,
       spilled: true,
@@ -794,9 +855,9 @@ export async function readTableFile(
     ok: true,
     path: resolved.relativePath,
     headers: wantedCols,
-    totalRows: dataRows.length,
+    totalRows,
     rows: sliced,
-    nextOffset: offset + sliced.length < dataRows.length ? offset + sliced.length : null,
+    nextOffset: offset + sliced.length < totalRows ? offset + sliced.length : null,
     spilled: false,
   }
 }

@@ -27,7 +27,19 @@ interface CacheEntry {
   readonly sessionId: string
   readonly principalId?: string
   readonly items: readonly Record<string, unknown>[]
+  // Only multi-page JSON values are memoized. References own and release their encodings.
+  jsonFields?: WeakMap<object, string>
 }
+
+interface ReferenceScope {
+  sessionId: string
+  principalId?: string
+  refId: string
+}
+
+type FieldResult =
+  | { ok: true; refId: string; encoding: 'text' | 'json'; text: string; nextStart: number | null; complete: boolean; error?: never }
+  | { ok: false; refId: string; error: string }
 
 export interface PageResult {
   readonly ok: boolean
@@ -38,6 +50,8 @@ export interface PageResult {
   readonly nextOffset?: number | null
   readonly complete?: boolean
   readonly error?: string
+  readonly rowIndex?: number
+  readonly fieldNames?: readonly string[]
 }
 
 export class ResultCache {
@@ -182,38 +196,88 @@ export class ResultCache {
     return this.store({ ...params, items }, accounted)
   }
 
-  page(params: {
-    sessionId: string
-    principalId?: string
-    refId: string
+  private lookup(params: ReferenceScope): CacheEntry | undefined {
+    const now = this.now()
+    this.prune(now)
+    const entry = this.entries.get(params.refId)
+    if (!entry || entry.sessionId !== params.sessionId || entry.principalId !== params.principalId) {
+      this.misses++
+      return undefined
+    }
+    this.hits++
+    this.entries.delete(params.refId)
+    this.entries.set(params.refId, entry)
+    return entry
+  }
+
+  readField(params: ReferenceScope & { rowIndex?: unknown; field?: unknown; start?: unknown; maxBytes?: unknown }): FieldResult {
+    const entry = this.lookup(params)
+    const { refId, rowIndex, field, maxBytes } = params
+    if (!entry) return { ok: false, refId, error: 'reference-not-found' }
+    if (typeof rowIndex !== 'number' || !Number.isSafeInteger(rowIndex) || rowIndex < 0 || rowIndex >= entry.items.length) {
+      return { ok: false, refId, error: 'invalid-row-index' }
+    }
+    const row = entry.items[rowIndex]
+    if (typeof field !== 'string' || !Object.prototype.propertyIsEnumerable.call(row, field)) {
+      return { ok: false, refId, error: 'field-not-found' }
+    }
+    const start = params.start === undefined ? 0 : params.start
+    if (typeof start !== 'number' || !Number.isSafeInteger(start) || start < 0) {
+      return { ok: false, refId, error: 'invalid-field-start' }
+    }
+    if (maxBytes !== undefined && (typeof maxBytes !== 'number' || !Number.isSafeInteger(maxBytes))) {
+      return { ok: false, refId, error: 'invalid-max-bytes' }
+    }
+    const value = row[field]
+    const object = value !== null && typeof value === 'object' ? value : undefined
+    const encoded = typeof value === 'string' ? value
+      : (object && entry.jsonFields?.get(object)) ?? JSON.stringify(value)
+    if (encoded === undefined) return { ok: false, refId, error: 'field-not-found' }
+    // Accept EOF for a zero-length read, but never start in the middle of a surrogate pair.
+    if (start > encoded.length || (start > 0 && encoded.codePointAt(start - 1)! > 0xffff)) {
+      return { ok: false, refId, error: 'invalid-field-start' }
+    }
+    const budget = pageByteBudget(maxBytes)
+    let end = start
+    let bytes = 2 // quotes surrounding text on the JSON wire
+    while (end < encoded.length) {
+      const point = encoded.codePointAt(end)!
+      bytes += jsonCodePointBytes(point)
+      if (bytes > budget) break
+      end += point > 0xffff ? 2 : 1
+    }
+    const complete = end === encoded.length
+    if (object && !complete) (entry.jsonFields ??= new WeakMap()).set(object, encoded)
+    return {
+      ok: true, refId, encoding: typeof value === 'string' ? 'text' : 'json',
+      text: encoded.slice(start, end), nextStart: complete ? null : end, complete,
+    }
+  }
+
+  page(params: ReferenceScope & {
     offset?: number
     limit?: number
     maxBytes?: number
     fields?: readonly string[]
     equals?: Record<string, unknown>
   }): PageResult {
-    const now = this.now()
-    this.prune(now)
-    const entry = this.entries.get(params.refId)
-    if (!entry || entry.sessionId !== params.sessionId || entry.principalId !== params.principalId) {
-      this.misses++
-      return { ok: false, refId: params.refId, error: 'reference-not-found' }
-    }
-    this.hits++
-    this.entries.delete(params.refId)
-    this.entries.set(params.refId, entry)
-
-    let filtered = entry.items
+    const entry = this.lookup(params)
+    if (!entry) return { ok: false, refId: params.refId, error: 'reference-not-found' }
+    let matchingRows: number[] | undefined
     if (params.equals && typeof params.equals === 'object') {
       const filters = Object.entries(params.equals).slice(0, 16)
       if (filters.length > 0) {
-        filtered = filtered.filter(row => filters.every(([k, v]) => row[k] === v))
+        matchingRows = []
+        for (let i = 0; i < entry.items.length; i++) {
+          if (filters.every(([k, v]) => entry.items[i][k] === v)) matchingRows.push(i)
+        }
       }
     }
+    const totalFiltered = matchingRows?.length ?? entry.items.length
 
     const offset = Math.max(0, Math.floor(params.offset ?? 0))
     const limit = Math.max(1, Math.min(512, Math.floor(params.limit ?? 64)))
-    const maxBytes = Math.max(512, Math.min(65536, Math.floor(params.maxBytes ?? 16384)))
+    const maxBytes = pageByteBudget(params.maxBytes)
     const fields = Array.isArray(params.fields) && params.fields.length > 0
       ? params.fields.slice(0, 32).filter((f): f is string => typeof f === 'string' && f.length <= 128)
       : null
@@ -222,15 +286,17 @@ export class ResultCache {
     let bytesUsed = 2
     let index = offset
 
-    while (index < filtered.length && pageItems.length < limit) {
-      const sourceRow = filtered[index]
+    while (index < totalFiltered && pageItems.length < limit) {
+      const rowIndex = matchingRows?.[index] ?? index
+      const sourceRow = entry.items[rowIndex]
       const projected = fields
         ? Object.fromEntries(fields.filter(k => Object.hasOwn(sourceRow, k)).map(k => [k, sourceRow[k]]))
         : sourceRow
       const itemBytes = Buffer.byteLength(JSON.stringify(projected), 'utf8') + (pageItems.length > 0 ? 1 : 0)
       if (bytesUsed + itemBytes > maxBytes) {
         if (pageItems.length === 0) {
-          return { ok: false, refId: params.refId, error: 'row-exceeds-max-bytes' }
+          const fieldNames = Object.keys(projected).filter(key => key.length <= 128).slice(0, 32)
+          return { ok: false, refId: params.refId, error: 'row-exceeds-max-bytes', rowIndex, fieldNames }
         }
         break
       }
@@ -239,12 +305,12 @@ export class ResultCache {
       index++
     }
 
-    const complete = index >= filtered.length
+    const complete = index >= totalFiltered
     return {
       ok: true,
       refId: params.refId,
       items: pageItems,
-      totalFiltered: filtered.length,
+      totalFiltered,
       offset,
       nextOffset: complete ? null : index,
       complete,
@@ -283,6 +349,10 @@ export class ResultCache {
       ttlEvictions: this.ttlEvictions, capacityEvictions: this.capacityEvictions,
     }
   }
+}
+
+function pageByteBudget(maxBytes?: number): number {
+  return Math.max(512, Math.min(65536, Math.floor(maxBytes ?? 16384)))
 }
 
 function jsonCodePointBytes(value: number): number {

@@ -39,7 +39,7 @@ const SPECIALIZED_CATALOG: Record<(typeof SPECIALIZED_TOOLS)[number], string> = 
   fast_diff: 'Preview unified line diff between current file and proposed content without writing.',
   fast_replace: 'Batch literal replacement across glob-matched files (dryRun defaults to true).',
   fast_read_table: 'Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.',
-  fast_result: 'Page, filter (equals), project (fields), or release cached ref:// overflow results.',
+  fast_result: 'Page, filter (equals), project (fields), or release cached ref:// results. On row-exceeds-max-bytes use action field with the returned raw rowIndex and one field name; concatenate text chunks using nextStart until null. For json encoding, parse the joined text.',
   fast_outline: 'Read declaration names, signatures and exact line ranges without loading function bodies.',
   fast_ast_search: 'Find syntax patterns with ast-grep metavariables. Returns exact revisions and optional line context.',
   fast_ast_rewrite: 'Preview a syntax-pattern rewrite, or apply it using the exact file revisions from that preview.',
@@ -660,13 +660,16 @@ export class FastOpsController implements FastOpsResultsService {
           additionalProperties: false,
           required: ['action', 'refId'],
           properties: {
-            action: { type: 'string', enum: ['page', 'release'] },
+            action: { type: 'string', enum: ['page', 'release', 'field'] },
             refId: { type: 'string' },
             offset: { type: 'integer' },
             limit: { type: 'integer' },
             maxBytes: { type: 'integer' },
             fields: { type: 'array', items: { type: 'string' } },
             equals: { type: 'object' },
+            rowIndex: { type: 'integer', minimum: 0, description: 'For field reads: original zero-based row, before equals filtering.' },
+            field: { type: 'string', description: 'Exact top-level field name for action field.' },
+            start: { type: 'integer', minimum: 0, description: 'UTF-16 offset for action field. Start at zero and pass the returned nextStart to continue.' },
           },
         },
         execute: (args, exec) => {
@@ -675,6 +678,11 @@ export class FastOpsController implements FastOpsResultsService {
           if (!scope) return { ok: false, refId, error: 'reference-not-found' }
           if (args?.action === 'release') {
             return { ok: true, released: this.cache.release(scope.sessionId, refId, scope.principalId) }
+          }
+          if (args?.action === 'field') {
+            return this.cache.readField({
+              ...scope, refId, rowIndex: args.rowIndex, field: args.field, start: args.start, maxBytes: args.maxBytes,
+            })
           }
           return this.cache.page({
             ...scope,

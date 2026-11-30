@@ -5,7 +5,8 @@ export interface CodeSelection {
 export interface WorkspaceCodeFile {
     path: string;
     absolutePath: string;
-    revision: string;
+    readonly revision: string;
+    readonly byteLength: number;
     mode: number;
     text: string;
 }

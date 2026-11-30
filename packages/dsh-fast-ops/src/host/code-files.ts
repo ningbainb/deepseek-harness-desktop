@@ -19,7 +19,8 @@ export interface CodeSelection {
 export interface WorkspaceCodeFile {
   path: string
   absolutePath: string
-  revision: string
+  readonly revision: string
+  readonly byteLength: number
   mode: number
   text: string
 }
@@ -148,12 +149,16 @@ export async function readWorkspaceCodeFile(root: string, path: string, maxBytes
     if (length !== current.size) return undefined
     const bytes = buf.subarray(0, length)
     if (isLikelyBinary(bytes)) return undefined
+    // Strict decoding with the BOM retained preserves the original bytes for SHA-256.
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
+    let revision: string | undefined
     return {
       path: resolved.relativePath,
       absolutePath: resolved.absolutePath,
-      revision: sha256Hex(bytes),
+      byteLength: length,
+      get revision() { return revision ??= sha256Hex(text) },
       mode: current.mode & 0o777,
-      text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes),
+      text,
     }
   } catch {
     return undefined

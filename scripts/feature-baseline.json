@@ -316,6 +316,10 @@
       "features": [
         "bounded-reference-pages-check-earliest-expiry-without-sweeping-fresh-cache",
         "same-file-batch-ranges-share-one-content-digest",
+        "oversized-fields-replay-from-scoped-row-and-unicode-cursor",
+        "oversized-filtered-pages-report-original-row-with-legacy-projection-intact",
+        "csv-page-projection-preserves-columns-and-full-table-spills",
+        "ast-search-hashes-only-consumed-snapshots",
         "batch-read-ranges-preserve-line-endings-with-a-sparse-line-index",
         "reference-eviction-uses-access-order-within-the-same-clock-tick",
         "oversized-spills-preserve-existing-references-and-report-capacity",

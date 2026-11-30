@@ -12,3 +12,5 @@ nbfast is maintained by ningbainb.
 | [RTK 1.2.1](https://github.com/rtk-ai/rtk/releases/tag/v1.2.1) | [Apache-2.0](https://github.com/rtk-ai/rtk/blob/v1.2.1/LICENSE), Copyright 2026 RTK AI Labs | Reference for filtering successful test output, aggregating build diagnostics and retaining access to unfiltered output. |
 
 nbfast uses its own TypeScript algorithms informed by the cited Repomix, Aider and RTK implementations.
+
+The field cursor was informed by [SQLite's incremental BLOB read interface](https://www.sqlite.org/c3ref/blob_read.html). nbfast uses a Unicode text cursor and a JSON byte budget. Ordered CSV projection was informed by [Apache Arrow's CSV column selection](https://arrow.apache.org/docs/python/generated/pyarrow.csv.ConvertOptions.html). Both are independent TypeScript implementations.

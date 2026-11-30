@@ -396,15 +396,20 @@ async function readWorkspaceCodeFile(root, path, maxBytes = MAX_CODE_BYTES) {
 		if (length !== current.size) return void 0;
 		const bytes = buf.subarray(0, length);
 		if (isLikelyBinary(bytes)) return void 0;
+		const text = new TextDecoder("utf-8", {
+			fatal: true,
+			ignoreBOM: true
+		}).decode(bytes);
+		let revision;
 		return {
 			path: resolved.relativePath,
 			absolutePath: resolved.absolutePath,
-			revision: sha256Hex(bytes),
+			byteLength: length,
+			get revision() {
+				return revision ??= sha256Hex(text);
+			},
 			mode: current.mode & 511,
-			text: new TextDecoder("utf-8", {
-				fatal: true,
-				ignoreBOM: true
-			}).decode(bytes)
+			text
 		};
 	} catch {
 		return;
@@ -1394,44 +1399,87 @@ async function replaceAcrossFiles(rootDir, params, checkWrite) {
 		files: changed.slice(0, 100)
 	};
 }
+/** CSV/TSV record scanner. Boundaries are always parsed, even for a skipped field. */
+function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) => text.slice(start, end)) {
+	const controls = /["\r\n]/g;
+	const separator = delimiter.length === 1 ? delimiter.charCodeAt(0) : -1;
+	const escaped = separator < 0 ? "" : "\\u" + separator.toString(16).padStart(4, "0");
+	const tokens = new RegExp("[\"\r\n" + escaped + "]", "g");
+	let row = 0;
+	let cells = [];
+	let column = 0;
+	let columns = columnsForRow?.(row);
+	let keep = columns?.has(column) ?? true;
+	let start = 0;
+	let prefix = "";
+	let hasText = false;
+	let quoted = false;
+	let pos = 0;
+	while (pos < text.length) {
+		if (column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
+			controls.lastIndex = pos;
+			if (!controls.test(text)) {
+				yield [];
+				return;
+			}
+			const end = controls.lastIndex - 1;
+			const boundary = text.charCodeAt(end);
+			if (boundary !== 34) {
+				yield [];
+				row++;
+				columns = columnsForRow?.(row);
+				keep = columns?.has(0) ?? true;
+				pos = end + (boundary === 13 && text.charCodeAt(end + 1) === 10 ? 2 : 1);
+				start = pos;
+				continue;
+			}
+		}
+		tokens.lastIndex = pos;
+		if (!tokens.test(text)) {
+			hasText = true;
+			break;
+		}
+		let i = tokens.lastIndex - 1;
+		if (i > pos) hasText = true;
+		const code = text.charCodeAt(i);
+		if (quoted && code === 34) {
+			if (keep) prefix += decode(start, i);
+			if (text.charCodeAt(i + 1) === 34) {
+				start = ++i;
+				hasText = true;
+			} else {
+				quoted = false;
+				start = i + 1;
+			}
+		} else if (!quoted && code === 34 && !hasText) {
+			quoted = true;
+			start = i + 1;
+		} else if (!quoted && (code === separator || code === 13 || code === 10)) {
+			if (keep) cells[column] = prefix + decode(start, i);
+			if (code === separator) column++;
+			else {
+				if (code === 13 && text.charCodeAt(i + 1) === 10) i++;
+				yield cells;
+				cells = [];
+				column = 0;
+				row++;
+				columns = columnsForRow?.(row);
+			}
+			start = i + 1;
+			prefix = "";
+			hasText = false;
+			keep = columns?.has(column) ?? true;
+		} else hasText = true;
+		pos = i + 1;
+	}
+	if (hasText || column > 0) {
+		if (keep) cells[column] = prefix + decode(start, text.length);
+		yield cells;
+	}
+}
 /** RFC-4180 CSV/TSV parser handling quoted commas and embedded newlines. */
 function parseDelimitedTable(text, delimiter) {
-	const rows = [];
-	let row = [];
-	let field = "";
-	let inQuotes = false;
-	for (let i = 0; i < text.length; i++) {
-		const ch = text[i];
-		if (inQuotes) {
-			if (ch === "\"") if (text[i + 1] === "\"") {
-				field += "\"";
-				i++;
-			} else inQuotes = false;
-			else field += ch;
-			continue;
-		}
-		if (ch === "\"" && field.length === 0) inQuotes = true;
-		else if (ch === delimiter) {
-			row.push(field);
-			field = "";
-		} else if (ch === "\r") {
-			if (text[i + 1] === "\n") i++;
-			row.push(field);
-			rows.push(row);
-			row = [];
-			field = "";
-		} else if (ch === "\n") {
-			row.push(field);
-			rows.push(row);
-			row = [];
-			field = "";
-		} else field += ch;
-	}
-	if (field.length > 0 || row.length > 0) {
-		row.push(field);
-		rows.push(row);
-	}
-	return rows;
+	return Array.from(delimitedRows(text, delimiter));
 }
 async function readTableFile(rootDir, params, options = {}) {
 	const resolved = resolveSafeWorkspacePath(rootDir, params.path);
@@ -1453,45 +1501,69 @@ async function readTableFile(rootDir, params, options = {}) {
 		error: "binary-file"
 	};
 	const delimiter = params.delimiter ?? (resolved.relativePath.toLowerCase().endsWith(".tsv") ? "	" : ",");
-	const parsed = parseDelimitedTable(Buffer.from(buf).toString("utf8"), delimiter);
-	if (parsed.length === 0) return {
+	const offset = Math.max(0, Math.floor(params.offset ?? 0));
+	const end = offset + Math.max(1, Math.min(200, Math.floor(params.limit ?? 50)));
+	const selected = /* @__PURE__ */ new Set();
+	const skipped = /* @__PURE__ */ new Set();
+	const syntax = buf.toString("latin1");
+	const decode = (start, end) => buf.toString("utf8", start, end);
+	const records = delimitedRows(syntax, delimiter, (row) => {
+		if (row === 0) return void 0;
+		return row > offset && row <= end ? selected : skipped;
+	}, decode);
+	const first = records.next();
+	if (first.done) return {
 		ok: true,
 		path: resolved.relativePath,
 		headers: [],
 		totalRows: 0,
 		rows: []
 	};
-	const headers = parsed[0];
-	const wantedCols = Array.isArray(params.columns) && params.columns.length > 0 ? params.columns.filter((col) => headers.includes(col)) : headers;
-	const dataRows = parsed.slice(1).map((cells) => {
-		const record = {};
-		for (const col of wantedCols) record[col] = cells[headers.indexOf(col)] ?? "";
-		return record;
+	const headers = first.value;
+	const indices = /* @__PURE__ */ new Map();
+	headers.forEach((name, index) => {
+		if (!indices.has(name)) indices.set(name, index);
 	});
-	const offset = Math.max(0, Math.floor(params.offset ?? 0));
-	const limit = Math.max(1, Math.min(200, Math.floor(params.limit ?? 50)));
-	const sliced = dataRows.slice(offset, offset + limit);
+	const wantedCols = Array.isArray(params.columns) && params.columns.length > 0 ? params.columns.filter((name) => indices.has(name)) : headers;
+	const projection = Array.from(new Set(wantedCols), (name) => {
+		const index = indices.get(name);
+		selected.add(index);
+		return {
+			name,
+			index
+		};
+	});
+	const project = (cells) => Object.fromEntries(projection.map(({ name, index }) => [name, cells[index] ?? ""]));
+	const sliced = [];
+	let totalRows = 0;
+	for (const cells of records) {
+		if (totalRows >= offset && totalRows < end) sliced.push(project(cells));
+		totalRows++;
+	}
 	const maxInlineBytes = options.maxInlineBytes ?? 16384;
 	if (Buffer.byteLength(JSON.stringify(sliced), "utf8") > maxInlineBytes && options.cache && options.sessionId) {
+		const allRecords = delimitedRows(syntax, delimiter, () => selected, decode);
+		allRecords.next();
+		const dataRows = Array.from(allRecords, project);
 		const ref = options.cache.tryPut({
 			sessionId: options.sessionId,
 			principalId: options.principalId,
 			producerTool: "fast_read_table",
 			items: dataRows,
 			ttlMs: options.ttlMs ?? 36e5,
-			preview: `${resolved.relativePath}: ${dataRows.length} rows (${wantedCols.length} cols)`
+			preview: `${resolved.relativePath}: ${totalRows} rows (${wantedCols.length} cols)`
 		});
 		if (!ref) return {
 			ok: false,
 			error: "result-exceeds-cache-capacity",
 			rows: [],
-			totalRows: dataRows.length
+			totalRows
 		};
 		return {
 			ok: true,
 			path: resolved.relativePath,
 			headers: wantedCols,
-			totalRows: dataRows.length,
+			totalRows,
 			rows: sliced.slice(0, 10),
 			ref,
 			spilled: true
@@ -1501,9 +1573,9 @@ async function readTableFile(rootDir, params, options = {}) {
 		ok: true,
 		path: resolved.relativePath,
 		headers: wantedCols,
-		totalRows: dataRows.length,
+		totalRows,
 		rows: sliced,
-		nextOffset: offset + sliced.length < dataRows.length ? offset + sliced.length : null,
+		nextOffset: offset + sliced.length < totalRows ? offset + sliced.length : null,
 		spilled: false
 	};
 }
@@ -1539,7 +1611,7 @@ async function searchAst(root, params, signal) {
 		signal?.throwIfAborted();
 		const file = await readWorkspaceCodeFile(root, path);
 		if (!file) continue;
-		inputBytes += Buffer.byteLength(file.text, "utf8");
+		inputBytes += file.byteLength;
 		if (inputBytes > 24 * 1024 * 1024) {
 			bounded = true;
 			break;
@@ -2323,55 +2395,133 @@ var ResultCache = class {
 			items
 		}, accounted);
 	}
-	page(params) {
+	lookup(params) {
 		const now = this.now();
 		this.prune(now);
 		const entry = this.entries.get(params.refId);
 		if (!entry || entry.sessionId !== params.sessionId || entry.principalId !== params.principalId) {
 			this.misses++;
-			return {
-				ok: false,
-				refId: params.refId,
-				error: "reference-not-found"
-			};
+			return;
 		}
 		this.hits++;
 		this.entries.delete(params.refId);
 		this.entries.set(params.refId, entry);
-		let filtered = entry.items;
+		return entry;
+	}
+	readField(params) {
+		const entry = this.lookup(params);
+		const { refId, rowIndex, field, maxBytes } = params;
+		if (!entry) return {
+			ok: false,
+			refId,
+			error: "reference-not-found"
+		};
+		if (typeof rowIndex !== "number" || !Number.isSafeInteger(rowIndex) || rowIndex < 0 || rowIndex >= entry.items.length) return {
+			ok: false,
+			refId,
+			error: "invalid-row-index"
+		};
+		const row = entry.items[rowIndex];
+		if (typeof field !== "string" || !Object.prototype.propertyIsEnumerable.call(row, field)) return {
+			ok: false,
+			refId,
+			error: "field-not-found"
+		};
+		const start = params.start === void 0 ? 0 : params.start;
+		if (typeof start !== "number" || !Number.isSafeInteger(start) || start < 0) return {
+			ok: false,
+			refId,
+			error: "invalid-field-start"
+		};
+		if (maxBytes !== void 0 && (typeof maxBytes !== "number" || !Number.isSafeInteger(maxBytes))) return {
+			ok: false,
+			refId,
+			error: "invalid-max-bytes"
+		};
+		const value = row[field];
+		const object = value !== null && typeof value === "object" ? value : void 0;
+		const encoded = typeof value === "string" ? value : (object && entry.jsonFields?.get(object)) ?? JSON.stringify(value);
+		if (encoded === void 0) return {
+			ok: false,
+			refId,
+			error: "field-not-found"
+		};
+		if (start > encoded.length || start > 0 && encoded.codePointAt(start - 1) > 65535) return {
+			ok: false,
+			refId,
+			error: "invalid-field-start"
+		};
+		const budget = pageByteBudget(maxBytes);
+		let end = start;
+		let bytes = 2;
+		while (end < encoded.length) {
+			const point = encoded.codePointAt(end);
+			bytes += jsonCodePointBytes(point);
+			if (bytes > budget) break;
+			end += point > 65535 ? 2 : 1;
+		}
+		const complete = end === encoded.length;
+		if (object && !complete) (entry.jsonFields ??= /* @__PURE__ */ new WeakMap()).set(object, encoded);
+		return {
+			ok: true,
+			refId,
+			encoding: typeof value === "string" ? "text" : "json",
+			text: encoded.slice(start, end),
+			nextStart: complete ? null : end,
+			complete
+		};
+	}
+	page(params) {
+		const entry = this.lookup(params);
+		if (!entry) return {
+			ok: false,
+			refId: params.refId,
+			error: "reference-not-found"
+		};
+		let matchingRows;
 		if (params.equals && typeof params.equals === "object") {
 			const filters = Object.entries(params.equals).slice(0, 16);
-			if (filters.length > 0) filtered = filtered.filter((row) => filters.every(([k, v]) => row[k] === v));
+			if (filters.length > 0) {
+				matchingRows = [];
+				for (let i = 0; i < entry.items.length; i++) if (filters.every(([k, v]) => entry.items[i][k] === v)) matchingRows.push(i);
+			}
 		}
+		const totalFiltered = matchingRows?.length ?? entry.items.length;
 		const offset = Math.max(0, Math.floor(params.offset ?? 0));
 		const limit = Math.max(1, Math.min(512, Math.floor(params.limit ?? 64)));
-		const maxBytes = Math.max(512, Math.min(65536, Math.floor(params.maxBytes ?? 16384)));
+		const maxBytes = pageByteBudget(params.maxBytes);
 		const fields = Array.isArray(params.fields) && params.fields.length > 0 ? params.fields.slice(0, 32).filter((f) => typeof f === "string" && f.length <= 128) : null;
 		const pageItems = [];
 		let bytesUsed = 2;
 		let index = offset;
-		while (index < filtered.length && pageItems.length < limit) {
-			const sourceRow = filtered[index];
+		while (index < totalFiltered && pageItems.length < limit) {
+			const rowIndex = matchingRows?.[index] ?? index;
+			const sourceRow = entry.items[rowIndex];
 			const projected = fields ? Object.fromEntries(fields.filter((k) => Object.hasOwn(sourceRow, k)).map((k) => [k, sourceRow[k]])) : sourceRow;
 			const itemBytes = Buffer.byteLength(JSON.stringify(projected), "utf8") + (pageItems.length > 0 ? 1 : 0);
 			if (bytesUsed + itemBytes > maxBytes) {
-				if (pageItems.length === 0) return {
-					ok: false,
-					refId: params.refId,
-					error: "row-exceeds-max-bytes"
-				};
+				if (pageItems.length === 0) {
+					const fieldNames = Object.keys(projected).filter((key) => key.length <= 128).slice(0, 32);
+					return {
+						ok: false,
+						refId: params.refId,
+						error: "row-exceeds-max-bytes",
+						rowIndex,
+						fieldNames
+					};
+				}
 				break;
 			}
 			pageItems.push(projected);
 			bytesUsed += itemBytes;
 			index++;
 		}
-		const complete = index >= filtered.length;
+		const complete = index >= totalFiltered;
 		return {
 			ok: true,
 			refId: params.refId,
 			items: pageItems,
-			totalFiltered: filtered.length,
+			totalFiltered,
 			offset,
 			nextOffset: complete ? null : index,
 			complete
@@ -2410,6 +2560,9 @@ var ResultCache = class {
 		};
 	}
 };
+function pageByteBudget(maxBytes) {
+	return Math.max(512, Math.min(65536, Math.floor(maxBytes ?? 16384)));
+}
 function jsonCodePointBytes(value) {
 	if (value === 34 || value === 92 || value === 8 || value === 9 || value === 10 || value === 12 || value === 13) return 2;
 	if (value < 32 || value >= 55296 && value <= 57343) return 6;
@@ -2442,7 +2595,7 @@ const SPECIALIZED_CATALOG = {
 	fast_diff: "Preview unified line diff between current file and proposed content without writing.",
 	fast_replace: "Batch literal replacement across glob-matched files (dryRun defaults to true).",
 	fast_read_table: "Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.",
-	fast_result: "Page, filter (equals), project (fields), or release cached ref:// overflow results.",
+	fast_result: "Page, filter (equals), project (fields), or release cached ref:// results. On row-exceeds-max-bytes use action field with the returned raw rowIndex and one field name; concatenate text chunks using nextStart until null. For json encoding, parse the joined text.",
 	fast_outline: "Read declaration names, signatures and exact line ranges without loading function bodies.",
 	fast_ast_search: "Find syntax patterns with ast-grep metavariables. Returns exact revisions and optional line context.",
 	fast_ast_rewrite: "Preview a syntax-pattern rewrite, or apply it using the exact file revisions from that preview.",
@@ -3118,7 +3271,11 @@ var FastOpsController = class {
 					properties: {
 						action: {
 							type: "string",
-							enum: ["page", "release"]
+							enum: [
+								"page",
+								"release",
+								"field"
+							]
 						},
 						refId: { type: "string" },
 						offset: { type: "integer" },
@@ -3128,7 +3285,21 @@ var FastOpsController = class {
 							type: "array",
 							items: { type: "string" }
 						},
-						equals: { type: "object" }
+						equals: { type: "object" },
+						rowIndex: {
+							type: "integer",
+							minimum: 0,
+							description: "For field reads: original zero-based row, before equals filtering."
+						},
+						field: {
+							type: "string",
+							description: "Exact top-level field name for action field."
+						},
+						start: {
+							type: "integer",
+							minimum: 0,
+							description: "UTF-16 offset for action field. Start at zero and pass the returned nextStart to continue."
+						}
 					}
 				},
 				execute: (args, exec) => {
@@ -3143,6 +3314,14 @@ var FastOpsController = class {
 						ok: true,
 						released: this.cache.release(scope.sessionId, refId, scope.principalId)
 					};
+					if (args?.action === "field") return this.cache.readField({
+						...scope,
+						refId,
+						rowIndex: args.rowIndex,
+						field: args.field,
+						start: args.start,
+						maxBytes: args.maxBytes
+					});
 					return this.cache.page({
 						...scope,
 						refId,

@@ -12,6 +12,16 @@ nbfast（`@ningbainb/dsh-fast-ops`）为 DeepSeek Harness 社区桌面版提供�
 
 缓存满时按实际访问顺序回收引用。单份结构化结果超过 16 MiB 容量时，工具返回 `result-exceeds-cache-capacity`。这时可缩小文件行范围、表格选区或搜索范围。已有引用继续遵循原本的有效期和回收规则。
 
+## 分段读取大字段
+
+使用 `fast_result` 的 `page` 操作按行分页，可通过 `equals` 筛选、通过 `fields` 选择列。若一行超过字节预算，响应会给出从零开始的原始行号 `rowIndex` 及建议字段名。继续用同一引用读取所需字段。例如，响应给出的行号为 3，字段为 `content`，可使用以下请求。
+
+```json
+{"action":"field","refId":"<返回的 refId>","rowIndex":3,"field":"content","maxBytes":16384}
+```
+
+依次拼接返回的 `text`。下一次调用沿用相同的引用、行号和字段名，把返回的 `nextStart` 原样传给 `start`，直到 `nextStart` 为 `null`。游标按 UTF-16 代码单元计数，`maxBytes` 限制每段文本经 JSON 编码后的 UTF-8 字节数。`encoding` 为 `"text"` 时，拼接结果就是原字符串。为 `"json"` 时，拼完后解析一次即可还原 JSON 值。每次读取都会检查引用所属会话、访问主体和有效期。
+
 ## 语法树工具
 
 使用 `fast_discover` 的 `select:<tool>` 按需启用工具。

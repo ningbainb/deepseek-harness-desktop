@@ -15,6 +15,24 @@ interface CacheInput {
     ttlMs: number;
     preview?: string;
 }
+interface ReferenceScope {
+    sessionId: string;
+    principalId?: string;
+    refId: string;
+}
+type FieldResult = {
+    ok: true;
+    refId: string;
+    encoding: 'text' | 'json';
+    text: string;
+    nextStart: number | null;
+    complete: boolean;
+    error?: never;
+} | {
+    ok: false;
+    refId: string;
+    error: string;
+};
 export interface PageResult {
     readonly ok: boolean;
     readonly refId: string;
@@ -24,6 +42,8 @@ export interface PageResult {
     readonly nextOffset?: number | null;
     readonly complete?: boolean;
     readonly error?: string;
+    readonly rowIndex?: number;
+    readonly fieldNames?: readonly string[];
 }
 export declare class ResultCache {
     private readonly entries;
@@ -59,10 +79,14 @@ export declare class ResultCache {
         ttlMs: number;
         preview?: string;
     }): StorageReference | undefined;
-    page(params: {
-        sessionId: string;
-        principalId?: string;
-        refId: string;
+    private lookup;
+    readField(params: ReferenceScope & {
+        rowIndex?: unknown;
+        field?: unknown;
+        start?: unknown;
+        maxBytes?: unknown;
+    }): FieldResult;
+    page(params: ReferenceScope & {
         offset?: number;
         limit?: number;
         maxBytes?: number;

@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
 import { searchAst } from '../src/host/ast-tools.ts'
+import { readWorkspaceCodeFile } from '../src/host/code-files.ts'
 
 it('returns the exclusive end of an AST match ending at a newline and marks only lines it covers', async () => {
   const root = mkdtempSync(join(tmpdir(), 'nbfast-ast-end-'))
@@ -60,6 +62,24 @@ it('pages literal fallback occurrences within a line and across files, preservin
     expect(await searchAst(root, { ...options, offset: 4 })).toMatchObject({
       totalMatches: 5, nextOffset: null, items: [{ path: 'b.txt', startColumn: 3, endColumn: 5 }],
     })
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+it('uses the byte length and revision of the original UTF-8 snapshot after a file changes', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'nbfast-revision-'))
+  try {
+    const path = join(root, 'source.ts')
+    const original = Buffer.from('\uFEFFconst 标记 = "\u{1D11E}"\r\n')
+    writeFileSync(path, original)
+    const file = await readWorkspaceCodeFile(root, 'source.ts')
+    writeFileSync(path, 'replacement')
+    expect(file?.byteLength).toBe(original.length)
+    expect(file?.revision).toBe(createHash('sha256').update(original).digest('hex'))
+    expect((await readWorkspaceCodeFile(root, 'source.ts'))?.revision).not.toBe(file?.revision)
+    writeFileSync(path, Buffer.from([0xc3, 0x28]))
+    expect(await readWorkspaceCodeFile(root, 'source.ts')).toBeUndefined()
   } finally {
     rmSync(root, { recursive: true, force: true })
   }

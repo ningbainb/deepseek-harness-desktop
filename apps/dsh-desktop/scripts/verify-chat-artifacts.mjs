@@ -10,6 +10,7 @@ import { _electron as electron } from 'playwright'
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { nextFieldCalls, wideField } from './fast-result-field-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { waitForSessionLog } from './session-log-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
@@ -134,8 +135,19 @@ const server = createServer(async (req, res) => {
         const full = JSON.parse(textOf(responseFor('call_fast_result')))
         assert.ok(full.complete)
         assert.equal(full.items.map(item => item.text).join(''), rawTerminalOutput)
-        write({ role: 'assistant', content: fastOpsFinish })
-        write({}, 'stop')
+        const calls = nextFieldCalls(id => {
+          const content = responseFor(id)
+          if (content === undefined) return undefined
+          try { return JSON.parse(textOf(content)) }
+          catch { throw new Error('Missing structured tool response for ' + id) }
+        })
+        if (calls.length) {
+          calls.forEach(({ name, id, args }, index) => writeCall(name, id, JSON.stringify(args), index))
+          write({}, 'tool_calls')
+        } else {
+          write({ role: 'assistant', content: fastOpsFinish })
+          write({}, 'stop')
+        }
       }
     } else if (followUp) {
       if (recentTools.some(message => message.tool_call_id === 'call_artifact_followup')) {
@@ -347,6 +359,7 @@ async function verifyExpandedStaticArtifact(artifact, timeout) {
 try {
   await Promise.all([mkdir(home), mkdir(userData), mkdir(fastOpsWorkspace), mkdir(documentsDir, { recursive: true }), mkdir(artifactWorkspace)])
   await writeFile(join(fastOpsWorkspace, 'sample.ts'), fastOpsSource)
+  await writeFile(join(fastOpsWorkspace, wideField.path), wideField.text)
   await writeFile(join(fastOpsWorkspace, 'terminal-output.cjs'), 'process.stdout.write(' + JSON.stringify(rawTerminalOutput) + ')\n')
   await new Promise((resolve, reject) => {
     server.once('error', reject)
@@ -570,6 +583,7 @@ try {
   assert.deepEqual(fixtureErrors, [])
   console.log('PASS Artifact streaming, inline sizing, natural follow-up patch, sandboxed actions, versions, themes, fullscreen, fences and legacy replay')
   console.log('PASS nbfast lazy discovery, native AST, scoped terminal reference paging and metrics')
+  console.log('PASS nbfast legacy projection and complete multi-page recovery of a structured field over 64 KiB')
   console.log('Artifact E2E evidence: ' + temporary)
 } catch (error) {
   await page?.screenshot({ path: join(temporary, 'failure.png'), timeout: 5_000 }).catch(() => {})

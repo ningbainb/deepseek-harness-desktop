@@ -51,7 +51,7 @@ export async function searchAst(
     signal?.throwIfAborted()
     const file = await readWorkspaceCodeFile(root, path)
     if (!file) continue
-    inputBytes += Buffer.byteLength(file.text, 'utf8')
+    inputBytes += file.byteLength
     if (inputBytes > 24 * 1024 * 1024) {
       bounded = true
       break

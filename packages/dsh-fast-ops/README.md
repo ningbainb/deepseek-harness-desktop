@@ -12,6 +12,16 @@ A batch reads and hashes each distinct file once. Only the requested line ranges
 
 Spill references follow access order when the cache fills. If a structured result exceeds the 16 MiB cache capacity, the tool reports `result-exceeds-cache-capacity`. Request a narrower file range, table selection or search. Previously cached results remain available under the usual expiry and eviction rules.
 
+## Reading large fields
+
+Use the usual `fast_result` action `page` to page rows, including `equals` filters and `fields` projections. If a row exceeds the byte budget, the response includes its original zero-based `rowIndex` and field name suggestions. Request one field from that same reference. For example, if the response reports row 3 and the field is `content`, send this request.
+
+```json
+{"action":"field","refId":"<returned refId>","rowIndex":3,"field":"content","maxBytes":16384}
+```
+
+Append each returned `text`. For the next call, keep the reference, row and field and pass the returned `nextStart` as `start`. Stop at `nextStart: null`. A cursor counts UTF-16 code units. `maxBytes` bounds the UTF-8 size of the JSON-encoded text in each chunk. With `encoding: "text"`, the joined chunks are the original string. With `encoding: "json"`, parse the joined chunks once to recover the original JSON value. Each call is subject to the reference's session, principal and lifetime.
+
 ## Syntax-aware tools
 
 Use `fast_discover` with `select:<tool>` to activate tools as needed.
