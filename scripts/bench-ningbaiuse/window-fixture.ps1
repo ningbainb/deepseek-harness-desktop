@@ -24,6 +24,8 @@ foreach ($area in @('Personal', 'Project')) {
     $box.Height = 75
     $button = New-Object System.Windows.Forms.Button
     $button.Text = 'Save'
+    $button.Tag = $area
+    $button.Add_Click({ param($sender,$eventData) $status.Text = 'Saved ' + $sender.Tag })
     $button.Location = New-Object System.Drawing.Point(8,25)
     $box.Controls.Add($button)
     $list.Controls.Add($box)

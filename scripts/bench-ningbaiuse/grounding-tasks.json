@@ -1,0 +1,10 @@
+[
+  {"id": "browser-zh-export", "source": "browser-target", "goal": "我想导出第 37 组（Team 37）的报告，该点哪个控件？", "expected": 148},
+  {"id": "browser-zh-members", "source": "browser-target", "goal": "要看 Team 12 的成员，选哪个按钮？", "expected": 46},
+  {"id": "browser-missing", "source": "browser-target", "goal": "Choose the control labeled Archive for Team 11.", "expected": -1},
+  {"id": "window-project-save", "source": "window-overview", "goal": "I want to save the Project settings. Which Save button belongs to the Project group?", "expected": 1},
+  {"id": "window-personal-save", "source": "window-overview", "goal": "保存 Personal 分组的设置，请选这个分组的 Save 按钮。", "expected": 0},
+  {"id": "window-apply", "source": "window-overview", "goal": "I have finished editing the preferences. Which control applies the changes?", "expected": 18},
+  {"id": "browser-short", "source": "browser-short", "goal": "这个小工具栏有哪个控件能查看成员？", "expected": 2},
+  {"id": "held-browser-billing", "source": "browser-target", "goal": "Which control lets me manage billing for Team 29?", "expected": 115}
+]

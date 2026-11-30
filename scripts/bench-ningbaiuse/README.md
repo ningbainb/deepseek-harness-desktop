@@ -121,3 +121,17 @@ A Windows run compared the same eight synthetic tasks using the configured OpenC
 The previous adapter returned “No matching control” when asked to choose Blue in the Theme list. The model stopped and the browser fixture stayed Red. The updated adapter exposed the list and a real selection changed it to Blue. Both versions entered Ada, checked Notifications, saved to Personal, and stopped safely on missing targets. Fresh Windows observations confirmed the name and checkbox state after each action.
 
 Across these eight requests the updated adapter used 1,411 fewer input tokens and 147 more output tokens, reducing the total by 1,264 tokens (13.7%). Several individual requests increased, including the newly successful selection. The sample covers this model and these fixtures. Whole-chat cost, repeated-run variability and peak memory were outside this measurement.
+
+## Qwen 0.5B on real controls
+
+Pass `-` for observations to run the original eight Qwen questions against Chromium and Windows UI Automation. The browser uses a temporary profile and closes before the disposable WinForms window opens. Use the local llama-server executable and the Qwen2.5-0.5B-Instruct Q4_K_M GGUF described above. The runner checks the weight file's SHA-256, starts one offline CPU server, and performs one inference at a time.
+
+```powershell
+. ./scripts/use-build-env.ps1
+python -X utf8 scripts/bench-ningbaiuse/small-model.py - $weights $server (Join-Path $measure 'live-before.json') --installer $previousInstaller
+python -X utf8 scripts/bench-ningbaiuse/small-model.py - $weights $server (Join-Path $measure 'live-after.json')
+```
+
+`$previousInstaller` points to the previous revision's `packages/dsh-desktop-compat/src/ningbaiuse-tool.ts` with its dependencies installed. Use an existing directory for `$measure`. The result records each raw answer, rejected guess, native click, token count, and fresh UI state. A browser click must change the expected button's status through a trusted mouse event. Windows verifies the status label of the original fixture's PID and HWND. The live DOM generates real selectors that can differ from the hand-built selectors in the earlier snapshot benchmark.
+
+In the 5.7.0 paired Windows run, model answers improved from 6/8 to 8/8 and correct UI outcomes from 7/8 to 8/8. Total model tokens went from 1,456 to 1,464. Across the original absent target and four additional missing or ambiguous tasks, the model guessed a number five times before and three times after. The Host blocked every such guess. The two held-out controls still produced guesses, so these results support retaining the dispatch guard.

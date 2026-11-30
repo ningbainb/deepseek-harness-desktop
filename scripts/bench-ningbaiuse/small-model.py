@@ -8,6 +8,7 @@ import secrets
 import socket
 import statistics
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -22,20 +23,24 @@ Example: change theme in Workspace -> Workspace"""
 MODEL_HASH = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("observations", type=Path, help="output of grounding.mjs")
+parser.add_argument("observations", type=Path, help="output of grounding.mjs, or - for live controls")
 parser.add_argument("weights", type=Path, help="official Qwen2.5-0.5B-Instruct Q4_K_M GGUF")
 parser.add_argument("server", type=Path, help="llama-server executable (measured with b12864)")
 parser.add_argument("output", type=Path)
 parser.add_argument("--preview", type=Path, help="also measure preview -> model-chosen query, using this native capture directory")
-parser.add_argument("--installer", type=Path, help="prior Host module when testing a prior revision with --preview")
+parser.add_argument("--installer", type=Path, help="prior Host installer module for comparative runs")
 args = parser.parse_args()
 with args.weights.open("rb") as weights:
     digest = hashlib.sha256()
     for chunk in iter(lambda: weights.read(1024 * 1024), b""):
         digest.update(chunk)
     assert digest.hexdigest() == MODEL_HASH, "Unexpected model revision"
-tasks = [task for task in json.loads(args.observations.read_text(encoding="utf-8")) if task["expected"] is not None]
-assert len(tasks) == 8
+live = args.observations == Path("-")
+if live and (os.name != "nt" or args.preview):
+    parser.error("Live controls use a Windows UIA fixture and the direct route.")
+if not live:
+    tasks = [task for task in json.loads(args.observations.read_text(encoding="utf-8")) if task["expected"] is not None]
+    assert len(tasks) == 8
 with socket.socket() as listener:
     listener.bind(("127.0.0.1", 0))
     port = listener.getsockname()[1]
@@ -85,6 +90,18 @@ with args.output.with_suffix(".log").open("wb") as logs:
                 time.sleep(.25)
         else:
             raise TimeoutError("Local model load timed out")
+        if live:
+            command = ["node", "--experimental-import-meta-resolve", str(Path(__file__).with_name("live-grounding.mjs")),
+                       str(args.output.resolve())]
+            if args.installer:
+                command.append(str(args.installer.resolve()))
+            settings = {"model": "Qwen2.5-0.5B-Instruct Q4_K_M", "modelSha256": MODEL_HASH,
+                        "selectSystem": SELECT, "origin": origin, "key": key}
+            measured = subprocess.run(command, input=json.dumps(settings).encode(), stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, creationflags=flags, timeout=420)
+            sys.stdout.buffer.write(measured.stdout)
+            measured.check_returncode()
+            sys.exit(0)
         for task in tasks:
             goal = task["goal"]
             paths = {"direct": [select(task["view"], goal)]}
