@@ -2,14 +2,14 @@ import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { PrincipalIndex, databasePath } from '../src/host/index-store.ts'
-import { tokenize } from '../src/core/search.ts'
+import * as searchCore from '../src/core/search.ts'
 import { chunkMarkdown } from '../src/core/chunks.ts'
 import { WorkerPrincipalIndex } from '../src/host/worker-index.ts'
 
 test('tokenizes mixed Chinese and code with independent identifier and CJK tokens', () => {
-  expect(tokenize('AcpAgentManager 本地搜索能力 fast_read-files')).toEqual(expect.arrayContaining([
+  expect(searchCore.tokenize('AcpAgentManager 本地搜索能力 fast_read-files')).toEqual(expect.arrayContaining([
     'acp', 'agent', 'manager', 'acpagentmanager', '本地', '搜索', '本地搜', '能力', 'fast', 'read', 'files',
   ]))
 })
@@ -88,6 +88,30 @@ test('retains BM25 and quantized vector ranking without native SQLite', () => {
     expect(index.search('module boundary', filter)[0]?.id).toBe('lexical')
     expect(index.search('本地工具', { ...filter, vector: [1, 0] })[0]?.reasons).toEqual(['vector'])
   } finally {
+    index.close()
+  }
+})
+
+test('scores each eligible fallback vector before quantizing the next one', () => {
+  const index = new PrincipalIndex('.', 'vector-stream', { forceFallback: true })
+  const quantize = vi.spyOn(searchCore, 'quantize')
+  const similarity = vi.spyOn(searchCore, 'vectorSimilarity')
+  const base = { scope: 'global' as const, title: '', text: '', updatedAt: 1 }
+  const query = [1, 0], first = [0.5, 1], second = [1, 0.5]
+  try {
+    index.replace('knowledge', 'docs', '1', [
+      { ...base, id: 'first', vector: first },
+      { ...base, id: 'expired', expiresAt: 1, vector: [1, 1] },
+      { ...base, id: 'second', vector: second },
+    ])
+    const hits = index.search('unmatched', { namespace: 'knowledge', now: 2, vector: query })
+    expect(hits.map(hit => hit.id)).toEqual(['second', 'first'])
+    expect(quantize.mock.calls.map(([values]) => values)).toEqual([query, first, second])
+    expect(similarity).toHaveBeenCalledTimes(2)
+    expect(similarity.mock.invocationCallOrder[0]).toBeLessThan(quantize.mock.invocationCallOrder[2]!)
+  } finally {
+    similarity.mockRestore()
+    quantize.mockRestore()
     index.close()
   }
 })

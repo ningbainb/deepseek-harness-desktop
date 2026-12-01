@@ -182,6 +182,14 @@ function byRecency(a: SearchDocument, b: SearchDocument): number {
   return Number(b.pinned ?? false) - Number(a.pinned ?? false) || b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)
 }
 
+function* quantizedCandidates(documents: readonly SearchDocument[]) {
+  for (const document of documents) {
+    if (document.vector === undefined) continue
+    const bytes = quantize(document.vector)
+    if (bytes) yield { document, bytes }
+  }
+}
+
 function bestVectors(candidates: Iterable<{ document: SearchDocument; bytes: Int8Array }>, vector: Int8Array): SearchDocument[] {
   const best: { document: SearchDocument; score: number }[] = []
   for (const { document, bytes } of candidates) {
@@ -383,10 +391,7 @@ export class PrincipalIndex {
         .filter(row => withSearchFilter(row, filter))
       lists.keyword = key ? lexicalFallback(query, corpus) : corpus.sort(byRecency).slice(0, MAX_CHANNEL_RESULTS)
       if (key) lists.tags = corpus.filter(row => isExact(row, key)).sort(byRecency).slice(0, MAX_CHANNEL_RESULTS)
-      if (vector) lists.vector = bestVectors(corpus.flatMap(document => {
-        const bytes = document.vector === undefined ? undefined : quantize(document.vector)
-        return bytes ? [{ document, bytes }] : []
-      }), vector)
+      if (vector) lists.vector = bestVectors(quantizedCandidates(corpus), vector)
       return fuse(lists, filter)
     }
     const { clause, args } = where(filter)
