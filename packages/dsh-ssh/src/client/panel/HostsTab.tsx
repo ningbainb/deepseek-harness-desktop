@@ -31,6 +31,7 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
   const [notice, setNotice] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const seqRef = useRef(0)
+  const desktop = globalThis.location?.protocol === 'dsh-runtime:' && globalThis.location.hostname === 'app'
 
   const load = useCallback(async (query?: string): Promise<void> => {
     const seq = ++seqRef.current
@@ -78,11 +79,17 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
     }
   }
 
-  const importConfig = async (): Promise<void> => {
+  const importConfig = async (legacy = false): Promise<void> => {
+    if (legacy && !window.confirm(tt('hosts.importLegacyConfirm'))) return
     setImporting(true)
     try {
-      const result = await api.importSshConfig()
-      setNotice(tt('hosts.imported', { parsed: result.parsed, added: result.added, skipped: result.skipped }))
+      if (legacy) {
+        const { added, skipped } = await api.importLegacyHosts()
+        setNotice(tt('hosts.legacyImported', { added, skipped }))
+      } else {
+        const { parsed, added, skipped } = await api.importSshConfig()
+        setNotice(tt('hosts.imported', { parsed, added, skipped }))
+      }
       void load()
     } catch (cause) {
       setError(errorMessage(cause))
@@ -98,6 +105,7 @@ export function HostsTab({ api, onConnect }: HostsTabProps) {
         <div className={css.toolbarSpacer} />
         <button type="button" className={css.primaryButton} onClick={() => { setDialog({ mode: 'create' }) }}>{tt('hosts.add')}</button>
         <button type="button" className={css.ghostButton} disabled={importing} onClick={() => { void importConfig() }}>{importing ? tt('common.loading') : tt('hosts.import')}</button>
+        {desktop && <button type="button" className={css.ghostButton} disabled={importing} onClick={() => { void importConfig(true) }}>{tt('hosts.importLegacy')}</button>}
       </div>
       {notice !== null && <div className={css.banner} data-kind="ok">{notice}</div>}
       {error !== null && <div className={css.banner} data-kind="error">{tt('common.error', { error })}</div>}

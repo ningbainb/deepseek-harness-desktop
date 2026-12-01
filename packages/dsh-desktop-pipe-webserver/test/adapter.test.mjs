@@ -226,6 +226,129 @@ test('adapter carries registered upgrade sockets as bounded duplex bytes', async
   assert.match(Buffer.concat(chunks).toString('utf8'), /101 Switching Protocols[\s\S]*client-frame/u)
 })
 
+test('pipe upgrade writes drain only after the consumer reads the entire write', async context => {
+  const web = server()
+  const controller = new AbortController()
+  context.after(() => controller.abort())
+  let upgraded
+  const ready = new Promise(resolve => { upgraded = resolve })
+  const payload = Buffer.alloc(300 * 1024, 'p')
+  web.registerUpgrade({ path: '/slow-socket', handler: (_req, socket) => {
+    const drained = new Promise(resolve => socket.once('drain', resolve))
+    let wrote = false
+    const accepted = socket.write(payload, () => { wrote = true })
+    upgraded({ accepted, drained, wasWritten: () => wrote, socket })
+  } })
+
+  const source = web.openDuplex('websocket', { url: '/slow-socket' }, [], controller.signal)[Symbol.asyncIterator]()
+  const { accepted, drained, wasWritten, socket } = await ready
+  assert.equal(accepted, false)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(wasWritten(), false)
+  const first = Buffer.from((await source.next()).value, 'base64')
+  assert.equal(wasWritten(), false)
+  const second = Buffer.from((await source.next()).value, 'base64')
+  assert.deepEqual(Buffer.concat([first, second]), payload)
+  await drained
+  socket.end('tail')
+  assert.equal(Buffer.from((await source.next()).value, 'base64').toString(), 'tail')
+  assert.equal((await source.next()).done, true)
+})
+
+test('pipe upgrade enforces its byte budget when a producer ignores backpressure', async context => {
+  const web = server()
+  const controller = new AbortController()
+  context.after(() => controller.abort())
+  let closed
+  const failure = new Promise(resolve => { closed = resolve })
+  web.registerUpgrade({ path: '/bounded-socket', handler: (_req, socket) => {
+    socket.once('error', closed)
+    const bytes = Buffer.alloc(17 * 1024 * 1024)
+    assert.equal(socket.write(bytes), false)
+    assert.equal(socket.write(bytes), false)
+  } })
+
+  web.openDuplex('websocket', { url: '/bounded-socket' }, [], controller.signal)
+  assert.match((await failure).message, /write budget exceeded/u)
+})
+
+test('pipe upgrade counts the final payload toward the outstanding write budget', async context => {
+  const web = server()
+  const controller = new AbortController()
+  context.after(() => controller.abort())
+  let upgraded
+  const ready = new Promise(resolve => { upgraded = resolve })
+  web.registerUpgrade({ path: '/over-budget-end', handler: (_req, socket) => {
+    const rejected = new Promise(resolve => socket.once('error', resolve))
+    const bytes = Buffer.alloc(17 * 1024 * 1024)
+    socket.write(bytes)
+    socket.end(bytes)
+    upgraded({ socket, rejected })
+  } })
+
+  const output = web.openDuplex('websocket', { url: '/over-budget-end' }, [], controller.signal)
+  const { socket, rejected } = await ready
+  assert.equal(socket.destroyed, true)
+  assert.match((await rejected).message, /write budget exceeded/u)
+  await assert.rejects(Array.fromAsync(output), /write budget exceeded/u)
+})
+
+test('returning an upgrade iterator closes its socket and releases a blocked write', async context => {
+  const web = server()
+  const controller = new AbortController()
+  context.after(() => controller.abort())
+  let upgraded
+  const ready = new Promise(resolve => { upgraded = resolve })
+  web.registerUpgrade({ path: '/cancel-socket', handler: (_req, socket) => {
+    const closed = new Promise(resolve => socket.once('close', resolve))
+    const written = new Promise(resolve => socket.write(Buffer.alloc(64 * 1024), resolve))
+    upgraded({ socket, closed, written })
+  } })
+
+  const source = web.openDuplex('websocket', { url: '/cancel-socket' }, [], controller.signal)[Symbol.asyncIterator]()
+  const { socket, closed, written } = await ready
+  await source.return()
+  await closed
+  assert.ok(await written instanceof Error)
+  assert.equal(socket.destroyed, true)
+})
+
+test('pipe upgrade pauses incoming data until the route reads and releases input on close', async context => {
+  const web = server()
+  const controller = new AbortController()
+  context.after(() => controller.abort())
+  let pulled = 0
+  let returned = 0
+  const frame = Buffer.alloc(128 * 1024, 'i').toString('base64')
+  const input = {
+    [Symbol.asyncIterator]() {
+      return {
+        async next() {
+          pulled++
+          return pulled <= 4 ? { value: frame, done: false } : { done: true }
+        },
+        async return() { returned++; return { done: true } },
+      }
+    },
+  }
+  let upgraded
+  const ready = new Promise(resolve => { upgraded = resolve })
+  web.registerUpgrade({ path: '/inbound', handler: (_req, socket) => { upgraded(socket) } })
+  const output = web.openDuplex('websocket', { url: '/inbound' }, input, controller.signal)[Symbol.asyncIterator]()
+  const socket = await ready
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pulled, 0)
+  socket.read(128 * 1024)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(pulled, 1)
+  assert.equal(socket.readableLength, 128 * 1024)
+  const closed = new Promise(resolve => socket.once('close', resolve))
+  await output.return()
+  await closed
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(returned, 1)
+})
+
 test('real pipe response writes apply backpressure and drain only when the consumer reads', async context => {
   const web = server()
   const controller = new AbortController()

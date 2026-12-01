@@ -95,8 +95,12 @@ function postRoute(path: string, run: (body: Record<string, unknown>) => Promise
   return {
     kind: 'exact',
     path,
-    handler: (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    handler: (req, res, peer): Promise<void> => {
       if (!requireMethod(req, res, 'POST')) return Promise.resolve()
+      if (peer?.principal.kind !== 'owner' || req.headers['sec-fetch-site'] === 'cross-site') {
+        json(res, 403, { ok: false, error: 'forbidden' })
+        return Promise.resolve()
+      }
       return readJsonBody(req).then((body) => {
         const record = (typeof body === 'object' && body !== null) ? body as Record<string, unknown> : {}
         return run(record).then(

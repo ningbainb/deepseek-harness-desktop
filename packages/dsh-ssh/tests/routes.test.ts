@@ -185,6 +185,53 @@ describe('loopback fence', () => {
 })
 
 describe('hosts CRUD (one handler per path)', () => {
+  it('restricts legacy import to the bound local Desktop owner and returns counts only', async () => {
+    const source = new HostStore(join(dir, 'legacy-fixture.json'))
+    source.create({ alias: 'private-alias', host: 'legacy.invalid', user: 'test', auth: { kind: 'password', password: 'fixture-only' } })
+    let saved: unknown
+    const desktopStore = new HostStore(join(dir, 'desktop-fixture.json'), undefined, {
+      seal(_scope, value) {
+        saved = value
+        return { format: 'dsh-desktop-credentials', version: 1, payload: 'fixture ciphertext' }
+      },
+      open: () => structuredClone(saved),
+    })
+    let localOwner = false
+    const getImportRoute = (authorized?: () => boolean) => makeRoutes({
+      store: desktopStore, engine: engine(stub), stagingDir: join(dir, 'staging'),
+      legacyImport: authorized && { sourcePath: source.path, isDesktopOwner: authorized },
+    }).routes.find(route => route.path === SSH_API.importLegacyHosts)
+    expect(getImportRoute()).toBeUndefined()
+    const route = getImportRoute(() => localOwner)!
+    expect(route.auth).toBe('required')
+    const request = async ({ owner = true, marker = '1', origin = 'same-origin', remote = '127.0.0.1', suffix = '', method = 'POST' } = {}) => {
+      const req = {
+        method, url: SSH_API.importLegacyHosts + suffix,
+        headers: { 'x-dsh-ssh-legacy-import': marker, 'sec-fetch-site': origin }, socket: { remoteAddress: remote },
+      } as unknown as Parameters<typeof route.handler>[0]
+      let status
+      let response
+      const res = {
+        setHeader() {},
+        writeHead(code: number) { status = code },
+        end(data: string) { response = JSON.parse(data) },
+      } as unknown as Parameters<typeof route.handler>[1]
+      const peer = (owner ? { principal: { kind: 'owner' } } : { principal: { kind: 'remote' } }) as Parameters<typeof route.handler>[2]
+      await route.handler(req, res, peer)
+      return { status, response }
+    }
+    expect((await request()).status).toBe(403)
+    localOwner = true
+    for (const input of [{ owner: false }, { marker: '' }, { origin: 'cross-site' }, { remote: '203.0.113.1' }]) {
+      expect((await request(input)).status).toBe(403)
+    }
+    expect((await request({ method: 'GET' })).status).toBe(405)
+    expect((await request({ suffix: '?source=untrusted' })).status).toBe(400)
+    expect(desktopStore.list()).toHaveLength(0)
+    expect(await request()).toEqual({ status: 200, response: { result: { added: 1, skipped: 0 } } })
+    expect(desktopStore.list()).toHaveLength(1)
+  })
+
   it('creates, lists, patches, and deletes through the shared route', async () => {
     const create = await fetch('http://127.0.0.1:' + port + SSH_API.hosts, {
       method: 'POST',

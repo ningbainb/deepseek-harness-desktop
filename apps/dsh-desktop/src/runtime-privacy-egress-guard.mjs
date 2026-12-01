@@ -12,7 +12,9 @@ export const TELEMETRY_HOSTS = [
 ]
 
 function normalizeHost(host) {
-  return String(host ?? '').toLowerCase().replace(/\.$/u, '')
+  return String(host ?? '').toLowerCase()
+    .replace(/^(\[[a-f\d:.]+\]|[a-z\d_.-]+):\d+$/u, '$1')
+    .replace(/\.$/u, '')
 }
 
 export function matchesPrivacyHost(host, patterns) {

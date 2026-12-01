@@ -57,6 +57,12 @@ function confirmFindings(text: string, findings: Finding[], signal: AbortSignal,
   })
 }
 
+async function authorizeOriginal(sessionId: string, text: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))
+  const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
+  await privacyRequest('authorize-prompt', 'POST', { sessionId, digest: hex })
+}
+
 function showNotice(label: Label, text: string, mappings?: Map<string, string>) {
   const notice = document.createElement('aside')
   notice.className = styles.notice
@@ -87,8 +93,8 @@ export function installPrivacyComposer(ctx: Context): void {
         const record = (decision: string) => { void privacyRequest('dlp-event', 'POST', { decision }).catch(() => {}) }
         // Ordinary messages need neither a profile read nor a connection to the management route.
         if (!scanDlp(text, { ...defaultRules, piiAndInternalNet: true }).length) return original.call(this, session, text, ids, mode, callerSignal, accept)
-        const policy = await privacyRequest<{dlp: PrivacyPolicy['dlp']; loopback: boolean}>('send-policy?sessionId=' + encodeURIComponent(session.sessionId))
-          .catch(() => ({ dlp: { rules: defaultRules, mode: 'warn-confirm', bypassForLoopbackModels: false }, loopback: false }))
+        const policy = await privacyRequest<{dlp: PrivacyPolicy['dlp']; loopback: boolean; hostProjection?: boolean}>('send-policy?sessionId=' + encodeURIComponent(session.sessionId))
+          .catch(() => ({ dlp: { rules: defaultRules, mode: 'warn-confirm', bypassForLoopbackModels: false }, loopback: false, hostProjection: false }))
         if (signal.aborted) return { kind: 'error' }
         const hits = policy.dlp.mode === 'off' ? [] : scanDlp(text, policy.dlp.rules)
         if (hits.length && policy.loopback && policy.dlp.bypassForLoopbackModels) {
@@ -99,10 +105,17 @@ export function installPrivacyComposer(ctx: Context): void {
           const decision = policy.dlp.mode === 'reversible-redact' ? 'redacted' : await confirmFindings(text, hits, signal, label)
           record(decision)
           if (decision === 'cancelled' || signal.aborted) return { kind: 'error' }
-          if (decision === 'redacted') {
+          if (decision === 'sent-original' && policy.hostProjection) {
+            await authorizeOriginal(session.sessionId, text).catch(() => {})
+            if (signal.aborted) return { kind: 'error' }
+          } else if (decision === 'redacted') {
+            dismiss?.()
+            if (policy.hostProjection && policy.dlp.mode === 'reversible-redact') {
+              dismiss = showNotice(label, label('masked'))
+              return original.call(this, session, text, ids, mode, callerSignal, accept)
+            }
             const mapping = new Map<string, string>()
             text = redactDlp(text, hits, mapping)
-            dismiss?.()
             dismiss = showNotice(label, label('masked'), mapping)
           }
         }

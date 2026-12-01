@@ -1,12 +1,58 @@
+import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
 import {
   ApprovalBridge,
   ConversationQueue,
+  HarnessBridge,
   defaultAccessPolicy,
   parseControlCommand,
   splitMessageChunks,
 } from '../src/index.ts'
+
+describe('IM workspace admission', () => {
+  it('rechecks registered workspace scope before each turn and preserves the binding on a denied switch', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'im-workspace-'))
+    const approved = join(home, 'approved')
+    const other = join(home, 'other')
+    const registered = [{ id: 'approved', path: approved }, { id: 'other', path: other }]
+    const allowed = new Set(['approved'])
+    const scope = { principalId: 'local', source: 'desktop' }
+    const ctx = {
+      get: (name: string) => name === 'workspaceRegistry' ? { list: () => registered } : name === 'userScope' ? {
+        desktopScope: () => scope,
+        canAccess: (_scope: object, resource: { workspaceId: string }) => ({ allowed: allowed.has(resource.workspaceId) }),
+        run: (_scope: object, callback: () => unknown) => callback(),
+        ready: async () => {},
+      } : undefined,
+    } as unknown as Context
+    const turns: string[] = []
+    const bridge = new HarnessBridge({
+      ctx, getDefaultWorkspacePath: () => '', getMaxReplyChars: () => 3000,
+      turnRunner: async (_message, _key, workspace) => { turns.push(workspace); return '' },
+    })
+    const message = {
+      channel: 'wecom', conversationId: 'chat', messageId: 'message', chatType: 'direct',
+      senderId: 'member', text: 'hello', receivedAt: 1,
+    } as const
+    const run = () => bridge.runTurn(message, async () => {})
+    try {
+      await Promise.all([mkdir(approved), mkdir(other)])
+      expect(await bridge.setWorkspace('wecom:chat', approved)).toBe(approved)
+      await expect(bridge.setWorkspace('wecom:chat', other)).rejects.toThrow()
+      await expect(bridge.setWorkspace('wecom:chat', home)).rejects.toThrow()
+      await run()
+      expect(turns).toEqual([approved])
+      allowed.clear()
+      await expect(run()).rejects.toThrow()
+      expect(turns).toEqual([approved])
+    } finally {
+      await rm(home, { force: true, recursive: true })
+    }
+  })
+})
 
 describe('dsh-im-hub semantic core', () => {
   it('serializes same-conversation tasks while allowing parallel chats', async () => {

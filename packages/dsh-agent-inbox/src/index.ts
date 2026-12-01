@@ -31,6 +31,7 @@ export function argumentCount(raw: string): number | undefined {
 export function apply(ctx: Context) {
   const desktopRoutes = ctx.get('desktopAgentInbox') === true
   if (!desktopRoutes && ctx.get('desktopWorkbench') !== true) return
+  const getEnvironment = () => (ctx.get('desktopPrivacyShield') as { childEnvironment(): NodeJS.ProcessEnv } | undefined)?.childEnvironment()
   const claims = createApprovalClaims()
   const pending = new Map<string, { item: ApprovalItem; request: object; finish: (outcome: ApprovalOutcome) => void; args?: string; reviews: Map<string, { token: string; expires: number }> }>()
   const pendingListeners = new Set<(id: string | undefined) => void>()
@@ -215,7 +216,7 @@ export function apply(ctx: Context) {
           })
           if (url.pathname.endsWith('/diff')) {
             const workspace = workspaces.find(item => item.id === url.searchParams.get('workspaceId'))
-            const result = workspace && await preview(workspace.path, url.searchParams.get('path') ?? '')
+            const result = workspace && await preview(workspace.path, url.searchParams.get('path') ?? '', getEnvironment())
             send(result ? 200 : 404, result ?? { error: 'diff-unavailable' })
             return
           }
@@ -223,7 +224,7 @@ export function apply(ctx: Context) {
           if (!Number.isSafeInteger(offset) || offset < 0) { send(400, { error: 'invalid-offset' }); return }
           const result: WorkspaceChanges[] = []
           for (const { id, title, path } of workspaces.slice(offset, offset + 20)) {
-            const state = await changes(path).catch(() => ({ files: [], unavailable: true }))
+            const state = await changes(path, getEnvironment()).catch(() => ({ files: [], unavailable: true }))
             result.push({ id, title, ...state })
           }
           send(200, { workspaces: result, nextOffset: offset + 20 < workspaces.length ? offset + 20 : undefined })

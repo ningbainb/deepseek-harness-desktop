@@ -127,10 +127,12 @@ export function apply(ctx: Context): void {
     gate.reapply()
   }).catch(() => {})
 
-  const installer = createToolchainInstaller({ home, getSettings: () => cachedSettings })
+  const getEnvironment = () => getHostService<{ childEnvironment(): NodeJS.ProcessEnv }>(ctx, 'desktopPrivacyShield')?.childEnvironment()
+  const installer = createToolchainInstaller({ home, getSettings: () => cachedSettings, getEnvironment })
   const gate = new WinControlGate({
     ctx,
     getSettings: () => cachedSettings,
+    probeImpl: () => probeDesktop({ environment: getEnvironment() }),
     home,
   })
 

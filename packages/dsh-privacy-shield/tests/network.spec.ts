@@ -109,28 +109,34 @@ describe('Opt-in subprocess domain proxy', () => {
     disposers.push(() => proxy.close())
     const local = new URL(proxy.environment().HTTP_PROXY)
     expect(local.hostname).toBe('127.0.0.1')
+    expect(local.password).toHaveLength(64)
+    const authorization = 'Basic ' + Buffer.from(local.username + ':' + local.password).toString('base64')
     let calls = 0
     const upstreamPort = await serve((req, res) => {
       expect(req.headers['proxy-authorization']).toBeUndefined()
       calls++
       res.end('delivered')
     })
-    async function forward(path: string) {
+    async function forward(path: string, credentials = authorization) {
       const response = await new Promise<import('node:http').IncomingMessage>((resolve, reject) => {
-        request({ host: local.hostname, port: local.port, path, headers: { 'proxy-authorization': 'synthetic' } }, resolve).on('error', reject).end()
+        request({ host: local.hostname, port: local.port, path, headers: { 'proxy-authorization': credentials } }, resolve).on('error', reject).end()
       })
       let body = ''
       for await (const chunk of response) body += chunk
       return { code: response.statusCode, body }
     }
+    expect((await forward('http://127.0.0.1:' + upstreamPort + '/', 'synthetic')).code).toBe(407)
     expect(await forward('http://127.0.0.1:' + upstreamPort + '/')).toEqual({ code: 200, body: 'delivered' })
     expect((await forward('http://deny.invalid/')).code).toBe(403)
-    async function tunnel(authority: string) {
+    async function tunnel(authority: string, credentials = authorization) {
       const socket = connect(Number(local.port), local.hostname)
-      socket.write('CONNECT ' + authority + ' HTTP/1.1\r\nHost: ' + authority + '\r\n\r\n')
+      socket.write('CONNECT ' + authority + ' HTTP/1.1\r\nHost: ' + authority + '\r\nProxy-Authorization: ' + credentials + '\r\n\r\n')
       const [reply] = await once(socket, 'data')
       return { socket, reply: reply.toString() }
     }
+    const unauthenticated = await tunnel('127.0.0.1:' + upstreamPort, 'synthetic')
+    expect(unauthenticated.reply).toContain('407')
+    unauthenticated.socket.destroy()
     const denied = await tunnel('deny.invalid:443')
     expect(denied.reply).toContain('403')
     denied.socket.destroy()
@@ -147,6 +153,62 @@ describe('Opt-in subprocess domain proxy', () => {
     context.config.network.subprocessProxyEnabled = false
     await proxy.refresh()
     expect(proxy.environment()).toEqual({})
+  })
+
+  it('checks every DNS result and sends only a pinned address to the configured upstream', async () => {
+    const context = fixture()
+    const upstream = createServer()
+    upstream.listen(0, '127.0.0.1')
+    await once(upstream, 'listening')
+    const connections = new Set<import('node:net').Socket>()
+    disposers.push(() => new Promise<void>(resolve => {
+      for (const socket of connections) socket.destroy()
+      upstream.close(() => resolve())
+    }))
+    const connectTargets: string[] = []
+    const tunneled: string[] = []
+    upstream.on('connect', (req, socket) => {
+      connections.add(socket)
+      socket.once('close', () => connections.delete(socket))
+      expect(req.headers['proxy-authorization']).toBe('Basic ' + Buffer.from('fixture:checked').toString('base64'))
+      connectTargets.push(req.url!)
+      socket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      socket.once('data', data => {
+        tunneled.push(data.toString())
+        socket.end('HTTP/1.1 200 OK\r\nContent-Length: 6\r\nConnection: close\r\n\r\npinned')
+      })
+    })
+    const upstreamPort = (upstream.address() as AddressInfo).port
+    const proxy = createSubprocessPrivacyProxy({
+      ...context,
+      proxyFor: () => 'http://fixture:checked@127.0.0.1:' + upstreamPort,
+      lookup: async host => [
+        { address: '93.184.216.34', family: 4 },
+        ...(host === 'mixed.example' ? [{ address: '10.0.0.9', family: 4 }] : []),
+      ],
+    })
+    context.config.network.subprocessAllowedHosts = ['*.example']
+    context.config.network.subprocessProxyEnabled = true
+    await proxy.refresh()
+    disposers.push(() => proxy.close())
+    const local = new URL(proxy.environment().HTTP_PROXY)
+    const auth = 'Basic ' + Buffer.from(local.username + ':' + local.password).toString('base64')
+    const forward = (path: string) => new Promise<{ code: number | undefined; body: string }>((resolve, reject) => {
+      request({ host: local.hostname, port: local.port, path, headers: { 'proxy-authorization': auth } }, async response => {
+        let body = ''
+        for await (const data of response) body += data
+        resolve({ code: response.statusCode, body })
+      }).on('error', reject).end()
+    })
+    expect((await forward('http://mixed.example/report')).code).toBe(403)
+    expect(connectTargets).toEqual([])
+    expect(await forward('http://public.example/report')).toEqual({ code: 200, body: 'pinned' })
+    expect(connectTargets).toEqual(['93.184.216.34:80'])
+    expect(tunneled[0]).toContain('host: public.example')
+    expect(tunneled[0]).not.toContain(auth)
+    context.config.network.blockedHosts.push('public.example')
+    expect((await forward('http://public.example/report')).code).toBe(403)
+    expect(connectTargets).toHaveLength(1)
   })
 })
 

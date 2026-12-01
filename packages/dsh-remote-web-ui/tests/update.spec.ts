@@ -360,6 +360,41 @@ describe("runUpdate", () => {
     expect(spawned).toEqual({ command: "pnpm", args: ["update", "a", "b"], cwd: "/p" })
     expect(result).toEqual({ ok: true, exitCode: 0, output: "Progress 1/2" })
   })
+  it("passes only the prepared environment to the managed updater", async () => {
+    const child = new FakeChild(0)
+    const { spawnImpl, argo } = dispatchFake({ pnpm: child })
+    const environment = { PATH: 'fixture-bin', NPM_TOKEN: 'fixture-registry-token' }
+    const promise = runUpdate({ profileDir: '/p', packages: ['a'], spawnImpl, environment })
+    child.run(0)
+    expect((await promise).ok).toBe(true)
+    expect(argo[0]?.options).toMatchObject({ env: environment })
+  })
+  it("passes only registry auth to a standalone updater and excludes it from Windows cleanup", async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubEnv('NPM_TOKEN', 'fixture-registry-token')
+      vi.stubEnv('DSH_TEST_AMBIENT_SECRET', 'fixture-secret')
+      vi.stubEnv('UNRELATED_BUILD_SETTING', 'fixture-opaque-value')
+      vi.stubEnv('HTTPS_PROXY', 'http://fixture-user:fixture-credential@proxy.example.test:8080')
+      const { spawnImpl, argo } = dispatchFake({ pnpm: new FakeChild(null), taskkill: new FakeChild(0) })
+      const promise = runUpdate({ profileDir: '/p', packages: ['a'], spawnImpl, platform: 'win32', timeoutMs: 1000 })
+      vi.advanceTimersByTime(1000)
+      expect((await promise).errorCode).toBe('timeout')
+      expect(argo.map(entry => entry.command)).toEqual(['pnpm', 'taskkill'])
+      const [updater, cleanup] = argo.map(entry => (entry.options as { env?: NodeJS.ProcessEnv }).env)
+      expect(updater).toHaveProperty('NPM_TOKEN', 'fixture-registry-token')
+      expect(cleanup).not.toHaveProperty('NPM_TOKEN')
+      for (const env of [updater, cleanup]) {
+        expect(Object.keys(env ?? {}).some(key => key.toUpperCase() === 'PATH')).toBe(true)
+        expect(Object.keys(env ?? {}).some(key => key.toUpperCase() === 'HTTPS_PROXY')).toBe(false)
+        expect(env).not.toHaveProperty('DSH_TEST_AMBIENT_SECRET')
+        expect(env).not.toHaveProperty('UNRELATED_BUILD_SETTING')
+      }
+    } finally {
+      vi.unstubAllEnvs()
+      vi.useRealTimers()
+    }
+  })
   it("reports pnpm-failed on a non-zero exit", async () => {
     const child = new FakeChild(1)
     const spawnImpl = (() => child) as never

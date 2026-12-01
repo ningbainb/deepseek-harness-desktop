@@ -46,6 +46,11 @@ function confirmFindings(text, findings, signal, label) {
         back.focus();
     });
 }
+async function authorizeOriginal(sessionId, text) {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    const hex = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+    await privacyRequest('authorize-prompt', 'POST', { sessionId, digest: hex });
+}
 function showNotice(label, text, mappings) {
     const notice = document.createElement('aside');
     notice.className = styles.notice;
@@ -78,7 +83,7 @@ export function installPrivacyComposer(ctx) {
                 if (!scanDlp(text, { ...defaultRules, piiAndInternalNet: true }).length)
                     return original.call(this, session, text, ids, mode, callerSignal, accept);
                 const policy = await privacyRequest('send-policy?sessionId=' + encodeURIComponent(session.sessionId))
-                    .catch(() => ({ dlp: { rules: defaultRules, mode: 'warn-confirm', bypassForLoopbackModels: false }, loopback: false }));
+                    .catch(() => ({ dlp: { rules: defaultRules, mode: 'warn-confirm', bypassForLoopbackModels: false }, loopback: false, hostProjection: false }));
                 if (signal.aborted)
                     return { kind: 'error' };
                 const hits = policy.dlp.mode === 'off' ? [] : scanDlp(text, policy.dlp.rules);
@@ -92,10 +97,19 @@ export function installPrivacyComposer(ctx) {
                     record(decision);
                     if (decision === 'cancelled' || signal.aborted)
                         return { kind: 'error' };
-                    if (decision === 'redacted') {
+                    if (decision === 'sent-original' && policy.hostProjection) {
+                        await authorizeOriginal(session.sessionId, text).catch(() => { });
+                        if (signal.aborted)
+                            return { kind: 'error' };
+                    }
+                    else if (decision === 'redacted') {
+                        dismiss?.();
+                        if (policy.hostProjection && policy.dlp.mode === 'reversible-redact') {
+                            dismiss = showNotice(label, label('masked'));
+                            return original.call(this, session, text, ids, mode, callerSignal, accept);
+                        }
                         const mapping = new Map();
                         text = redactDlp(text, hits, mapping);
-                        dismiss?.();
                         dismiss = showNotice(label, label('masked'), mapping);
                     }
                 }

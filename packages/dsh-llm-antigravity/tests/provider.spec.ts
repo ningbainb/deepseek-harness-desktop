@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { verifyHarnessAuth } from '../src/index.ts'
 import { AntigravityAdapter, providerId, registerProvider } from '../src/provider.ts'
 import { CliRunner, findCli, parseModels } from '../src/core/cli-runner.ts'
-import { defaults, type Diagnostic } from '../src/config.ts'
+import { defaults, type AuthMode, type Diagnostic } from '../src/config.ts'
 import { ToolBridge } from '../src/core/tool-bridge.ts'
 
 const mock = fileURLToPath(new URL('./mock-agy.mjs', import.meta.url))
@@ -57,6 +57,41 @@ describe('Antigravity CLI provider', () => {
       ]))
     })
   }
+
+  it('reuses the ACP process between turns of one DSH session and closes the pool on disposal', async () => {
+    const start = vi.fn(spawnMock)
+    const cli = new CliRunner(start as typeof spawn)
+    const adapter = new AntigravityAdapter(cli, () => ({ ...config, transport: 'acp' }), undefined, () => true)
+    const sessionId = 'fixture-one' as NonNullable<GenerateOptions['sessionId']>
+    try {
+      for (let turn = 0; turn < 2; turn++) {
+        expect((await collect(adapter, { ...options, sessionId })).at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      }
+      expect(start).toHaveBeenCalledTimes(1)
+      const other = 'fixture-two' as NonNullable<GenerateOptions['sessionId']>
+      expect((await collect(adapter, { ...options, sessionId: other })).at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      expect(start).toHaveBeenCalledTimes(2)
+    } finally {
+      await cli.dispose()
+    }
+  })
+
+  it('keeps council roles in separate ACP sessions', async () => {
+    const start = vi.fn(spawnMock)
+    const cli = new CliRunner(start as typeof spawn)
+    const adapter = new AntigravityAdapter(cli, () => ({ ...config, transport: 'acp' }), undefined, () => true)
+    const sessionId = 'council-fixture' as NonNullable<GenerateOptions['sessionId']>
+    const purpose = 'community-council' as GenerateOptions['purpose']
+    try {
+      for (let role = 0; role < 2; role++) {
+        expect((await collect(adapter, { ...options, sessionId, purpose })).at(-1))
+          .toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      }
+      expect(start).toHaveBeenCalledTimes(2)
+    } finally {
+      await cli.dispose()
+    }
+  })
 
   it.each(['stream-json', 'acp'] as const)('refuses a native tool event in %s', async transport => {
     const adapter = new AntigravityAdapter(runner(), () => ({ ...config, transport }), undefined, () => true)
@@ -117,6 +152,75 @@ describe('Antigravity CLI provider', () => {
     expect(probes).toBe(1)
     await adapter.status(true)
     expect(probes).toBe(2)
+  })
+
+  it('filters model probes and both transports using the active provider authentication mode', async () => {
+    const gemini = ['GEMINI_API_KEY', 'GOOGLE_API_KEY']
+    const platform = ['GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_LOCATION', 'GOOGLE_CLOUD_PROJECT']
+    const authEnvironment = Object.fromEntries([...gemini, ...platform].map(key => [key, `fixture-${key}`]))
+    let mode: AuthMode = 'gemini-api-key'
+    let transport: 'stream-json' | 'acp' = 'stream-json'
+    const policy = {
+      childEnvironment: vi.fn((explicit: Record<string, string> = {}) => ({
+        // Simulate a desktop profile which allows these ambient provider variables.
+        ...authEnvironment,
+        ...explicit,
+        SystemRoot: process.env.SystemRoot,
+        DSH_ANTIGRAVITY_POLICY_FIXTURE: 'present',
+      })),
+    }
+    const checkingSpawn = ((_, args, options) =>
+      spawnMock(_, ['assert-private-env', mode, ...args], options)) as typeof spawn
+    const cli = new CliRunner(checkingSpawn, () => policy)
+    const adapter = new AntigravityAdapter(cli, () => ({ ...config, authMode: mode, transport }), undefined, () => true)
+    try {
+      for (const [key, value] of Object.entries(authEnvironment)) vi.stubEnv(key, value)
+      vi.stubEnv('DSH_ANTIGRAVITY_UNRELATED_SECRET', 'unrelated-fixture')
+      expect((await adapter.status()).state).toBe('ready')
+      expect((await collect(adapter)).at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      expect(policy.childEnvironment.mock.calls.map(([explicit]) => Object.keys(explicit).sort())).toEqual([gemini, gemini])
+
+      mode = 'agent-platform'
+      transport = 'acp'
+      expect((await adapter.status()).state).toBe('ready')
+      expect((await collect(adapter)).at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+      expect(policy.childEnvironment.mock.calls.slice(2).map(([explicit]) => Object.keys(explicit).sort())).toEqual([platform, platform])
+
+      mode = 'oauth-personal'
+      expect((await adapter.status()).state).toBe('ready')
+      expect(policy.childEnvironment).toHaveBeenLastCalledWith({})
+      expect(policy.childEnvironment).toHaveBeenCalledTimes(5)
+      expect((await collect(adapter)).at(-1)).toMatchObject({ type: 'finish', reason: { kind: 'error' } })
+      expect(policy.childEnvironment).toHaveBeenCalledTimes(5)
+    } finally {
+      vi.unstubAllEnvs()
+    }
+  })
+
+  it('scopes standalone probes and pooled ACP to the configured provider authentication', async () => {
+    const launch = vi.fn(spawnMock)
+    const cli = new CliRunner(launch as typeof spawn)
+    const adapter = new AntigravityAdapter(cli, () => ({ ...config, transport: 'acp' }), undefined, () => true)
+    try {
+      vi.stubEnv('GEMINI_API_KEY', 'fixture-gemini')
+      vi.stubEnv('GOOGLE_CLOUD_PROJECT', 'fixture-other-mode')
+      vi.stubEnv('DSH_ANTIGRAVITY_UNRELATED_SECRET', 'fixture-unrelated')
+      expect((await cli.probe(process.execPath, undefined, 'oauth-personal')).state).toBe('ready')
+      expect((await collect(adapter)).at(-1)).toEqual({ type: 'finish', reason: { kind: 'stop' } })
+
+      const launchedEnvironments = launch.mock.calls.map(([, , options]) => (options as { env?: NodeJS.ProcessEnv }).env)
+      expect(launchedEnvironments).toHaveLength(2)
+      for (const env of launchedEnvironments) {
+        expect(Object.keys(env ?? {}).some(key => key.toUpperCase() === 'PATH')).toBe(true)
+        expect(env).not.toHaveProperty('GOOGLE_CLOUD_PROJECT')
+        expect(env).not.toHaveProperty('DSH_ANTIGRAVITY_UNRELATED_SECRET')
+      }
+      expect(launchedEnvironments[0]).not.toHaveProperty('GEMINI_API_KEY')
+      expect(launchedEnvironments[1]).toHaveProperty('GEMINI_API_KEY', 'fixture-gemini')
+    } finally {
+      await cli.dispose()
+      vi.unstubAllEnvs()
+    }
   })
 
   it('terminates a subprocess that exceeds its timeout', async () => {

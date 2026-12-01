@@ -1,15 +1,30 @@
 import { spawn } from 'node:child_process'
+import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { access, mkdtemp, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { delimiter, isAbsolute, join } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { CliModel, Diagnostic } from '../config.ts'
+import type { AuthMode, CliModel, Diagnostic } from '../config.ts'
+import { AcpProcessPool, type AcpLease } from './acp-process-pool.ts'
+import { safeChildEnvironment } from './safe-child-environment.ts'
 
 export const loginHint = 'Sign in to Antigravity with agy or agy acp --login, then refresh models.'
 export const installHint = 'Install Antigravity CLI or choose an absolute path to the agy executable.'
 export const authRequired = (text: string) => /please sign in|authentication required|not (?:logged|signed) in|login required/i.test(text)
 export const modelSlug = /^[a-z0-9][a-z0-9._-]{0,127}$/i
+
+export interface ChildPrivacyPolicy {
+  childEnvironment(explicit?: Record<string, string>): NodeJS.ProcessEnv
+}
+
+const authEnvironmentKeys: Record<AuthMode, readonly string[]> = {
+  'gemini-api-key': ['GEMINI_API_KEY', 'GOOGLE_API_KEY'],
+  'agent-platform': ['GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_PROJECT', 'GOOGLE_CLOUD_LOCATION'],
+  'oauth-personal': [],
+  'oauth-business': [],
+}
+const providerEnvironmentKeys = new Set(Object.values(authEnvironmentKeys).flat())
 
 const isExecutable = async (path: string) => {
   try {
@@ -47,7 +62,37 @@ export function parseModels(output: string): CliModel[] {
 }
 
 export class CliRunner {
-  constructor(private readonly launch = spawn) {}
+  private readonly acpPool = new AcpProcessPool()
+
+  constructor(
+    private readonly launch = spawn,
+    private readonly privacyPolicy?: () => ChildPrivacyPolicy | undefined,
+  ) {}
+
+  private childEnvironment(authMode?: AuthMode): NodeJS.ProcessEnv {
+    const activeKeys = authMode ? authEnvironmentKeys[authMode] : []
+    const explicit: Record<string, string> = {}
+    for (const key of activeKeys) {
+      const value = process.env[key]
+      if (value?.trim()) explicit[key] = value
+    }
+    // The shared policy can allow ambient variables. Provider credentials
+    // still follow the selected mode for each Antigravity subprocess.
+    const environment = this.privacyPolicy?.()?.childEnvironment(explicit) ?? safeChildEnvironment(explicit)
+    return Object.fromEntries(Object.entries(environment).filter(([key]) => {
+      const name = process.platform === 'win32' ? key.toUpperCase() : key
+      return !providerEnvironmentKeys.has(name) || activeKeys.includes(name)
+    }))
+  }
+
+  acquireAcp(path: string, args: string[], authMode: AuthMode, signal: AbortSignal, sessionId?: string): Promise<AcpLease> {
+    const environment = this.childEnvironment(authMode)
+    const serialized = JSON.stringify(Object.keys(environment).sort().map(key => [key, environment[key]]))
+    const key = createHash('sha256').update(JSON.stringify([path, args, authMode, sessionId ?? randomUUID()])).update(serialized).digest('hex')
+    return this.acpPool.acquire(key, (lifetime, start) => this.run(path, args, 15 * 60_000, lifetime, start, authMode, environment), signal)
+  }
+
+  dispose(): Promise<void> { return this.acpPool.dispose() }
 
   async *run(
     path: string,
@@ -55,22 +100,26 @@ export class CliRunner {
     timeoutMs: number,
     signal?: AbortSignal,
     start?: (write: (line: string) => void, close: () => void, cwd: string) => void,
+    authMode?: AuthMode,
+    environment = this.childEnvironment(authMode),
   ): AsyncGenerator<string> {
     signal?.throwIfAborted()
     const cwd = await mkdtemp(join(tmpdir(), 'dsh-agy-'))
     try {
       signal?.throwIfAborted()
-      yield* this.runInDirectory(path, args, cwd, timeoutMs, signal, start)
+      yield* this.runInDirectory(path, args, cwd, timeoutMs, environment, signal, start)
     } finally {
       await rm(cwd, { recursive: true, force: true, maxRetries: 2 }).catch(() => {})
     }
   }
 
   private async *runInDirectory(
-    path: string, args: string[], cwd: string, timeoutMs: number, signal?: AbortSignal,
+    path: string, args: string[], cwd: string, timeoutMs: number, environment: NodeJS.ProcessEnv, signal?: AbortSignal,
     start?: (write: (line: string) => void, close: () => void, cwd: string) => void,
   ): AsyncGenerator<string> {
-    const child = this.launch(path, args, { cwd, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = this.launch(path, args, {
+      cwd, shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: environment,
+    })
     let stderr = ''
     let spawnError: unknown
     let timedOut = false
@@ -117,12 +166,12 @@ export class CliRunner {
     }
   }
 
-  async probe(custom: string, signal?: AbortSignal): Promise<Diagnostic> {
+  async probe(custom: string, signal?: AbortSignal, authMode?: AuthMode): Promise<Diagnostic> {
     const path = await findCli(custom)
     if (!path) return { state: 'not-installed', models: [] }
     try {
       const lines: string[] = []
-      for await (const line of this.run(path, ['models'], 30_000, signal)) lines.push(line)
+      for await (const line of this.run(path, ['models'], 30_000, signal, undefined, authMode)) lines.push(line)
       if (lines.some(authRequired)) return { state: 'not-authenticated', path, models: [] }
       const models = parseModels(lines.join('\n'))
       return { state: models.length ? 'ready' : 'error', path, models }

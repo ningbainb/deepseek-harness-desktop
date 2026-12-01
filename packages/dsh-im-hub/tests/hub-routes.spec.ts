@@ -67,6 +67,14 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
     const path = join(home, SETTINGS_FILE)
     const corrupt = 'private-secret-from-disk!'
     try {
+      await writeFile(path, JSON.stringify({ ...initial, enabled: false }))
+      const read = await dispatchRoute(handler, request)
+      expect(read.status).toBe(200)
+      expect(read.json()).toMatchObject({ settings: { enabled: false } })
+      expect(read.body).not.toContain(initial.channels.webhook.signingSecret)
+      expect(hub.getSettings()).toEqual(initial)
+      expect(hub.getStateSnapshot().channels.webhook.state).toBe('webhook-ready')
+
       await writeFile(path, corrupt)
       for (const method of ['GET', 'POST']) {
         const response = await dispatchRoute(handler, { ...request, method, body: '{}' })
@@ -111,8 +119,11 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
           return {
             desktopScope: () => ({ principalId: 'owner-1' }),
             currentScope: () => ({ source: scopeSource, principalId: 'owner-1' }),
+            canAccess: () => ({ allowed: true }),
+            run: (_scope: object, callback: () => unknown) => callback(),
           }
         }
+        if (name === 'workspaceRegistry') return { list: () => [{ id: 'workspace-1', path: home }] }
         return undefined
       },
     } as unknown as Context

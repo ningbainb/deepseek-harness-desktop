@@ -5,7 +5,7 @@ import { filterChildEnvironment } from './runtime-privacy-environment.mjs'
 import { createPrivacyAudit, decisionForPrivacyHost, installNodePrivacyGuard, providerHostsFromPatches } from './runtime-privacy-egress-guard.mjs'
 import { createSubprocessPrivacyProxy } from './runtime-privacy-subprocess-proxy.mjs'
 
-export async function createDesktopPrivacyService(home, initial, communityTelemetryAvailable, launchBaseline) {
+export async function createDesktopPrivacyService(home, initial, communityTelemetryAvailable, launchBaseline, proxyFor) {
   let config = initial.config
   let recovered = initial.recovered
   let anonymousId
@@ -15,7 +15,7 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
   let pending = Promise.resolve()
   const audit = createPrivacyAudit()
   const getConfig = () => config
-  const proxy = createSubprocessPrivacyProxy({ getConfig, audit })
+  const proxy = createSubprocessPrivacyProxy({ getConfig, audit, proxyFor, getProviderHosts: () => providerHosts })
   await proxy.refresh()
   const disposeNode = installNodePrivacyGuard({ getConfig, audit, getProviderHosts: () => providerHosts, getAnonymousId: () => anonymousId })
   if (config.officialKernel.anonymousIdPolicy === 'per-launch') anonymousId = await resetAnonymousId(home)

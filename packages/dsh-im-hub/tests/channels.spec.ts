@@ -1,3 +1,5 @@
+import { once } from 'node:events'
+import { createRequire } from 'node:module'
 import { describe, expect, it, vi } from 'vitest'
 import {
   DingTalkAdapter,
@@ -32,6 +34,230 @@ class MockSocket implements WebSocketLike {
     this.closed = true
   }
 }
+
+describe('Feishu binary long connection', () => {
+  it('acknowledges a fragmented event before its turn finishes and deduplicates redelivery', async () => {
+    const require = createRequire(import.meta.url)
+    // Use the SDK's own WebSocket and protobuf dependencies for the local gateway.
+    const sdkRequire = createRequire(require.resolve('@larksuiteoapi/node-sdk'))
+    const { WebSocketServer } = sdkRequire('ws')
+    const { parse } = sdkRequire('protobufjs')
+    const frame = parse(`
+      syntax = "proto2";
+      message Header { required string key = 1; required string value = 2; }
+      message Frame {
+        required uint64 SeqID = 1; required uint64 LogID = 2;
+        required int32 service = 3; required int32 method = 4;
+        repeated Header headers = 5; optional bytes payload = 8;
+      }
+    `).root.lookupType('Frame')
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 })
+    await once(server, 'listening')
+    const socketReady = once(server, 'connection')
+    const cfg = defaultSettings().channels.feishu
+    Object.assign(cfg, { enabled: true, appId: 'cli_0123456789abcdef', appSecret: 'test-secret' })
+    const received: InboundMessage[] = []
+    let release!: () => void
+    const turn = new Promise<void>(resolve => { release = resolve })
+    const adapter = new FeishuAdapter({
+      getConfig: () => cfg,
+      onMessage: input => { received.push(input); return turn },
+      fetchImpl: async () => Response.json({ code: 0, data: {
+        URL: `ws://127.0.0.1:${server.address().port}/?device_id=d1&service_id=7`,
+        ClientConfig: { PingInterval: 30, ReconnectCount: 0, ReconnectInterval: 1, ReconnectNonce: 0 },
+      } }),
+    })
+    try {
+      await adapter.start()
+      const [socket] = await socketReady
+      await vi.waitFor(() => expect(adapter.getStatus().state).toBe('connected'), { timeout: 1000 })
+      const acknowledgements: Array<{ code: number }> = []
+      socket.on('message', (data: Buffer, isBinary: boolean) => {
+        if (!isBinary) return
+        const decoded = frame.decode(data)
+        if (decoded.method === 1) acknowledgements.push(JSON.parse(Buffer.from(decoded.payload).toString()))
+      })
+      const payload = Buffer.from(JSON.stringify({
+        schema: '2.0',
+        header: { event_type: 'im.message.receive_v1', event_id: 'evt_one', create_time: '1700000000000' },
+        event: {
+          message: { chat_id: 'chat', chat_type: 'p2p', message_id: 'message', message_type: 'text', content: '{"text":"hello"}' },
+          sender: { sender_id: { open_id: 'member' }, sender_type: 'user' },
+        },
+      }))
+      function send(seq: number) {
+        socket.send(frame.encode({
+          SeqID: seq + 1, LogID: 1, service: 7, method: 1,
+          headers: [
+            ['type', 'event'], ['message_id', 'frame-one'], ['sum', '2'],
+            ['seq', String(seq)], ['trace_id', 'trace-one'],
+          ].map(([key, value]) => ({ key, value })),
+          payload: seq === 0 ? payload.subarray(0, 40) : payload.subarray(40),
+        }).finish())
+      }
+      send(0)
+      send(1)
+      await vi.waitFor(() => expect(acknowledgements).toEqual([{ code: 200 }]), { timeout: 1000 })
+      expect(received).toEqual([expect.objectContaining({ messageId: 'message', text: 'hello', senderId: 'member' })])
+      send(0)
+      send(1)
+      await vi.waitFor(() => expect(acknowledgements).toEqual([{ code: 200 }, { code: 200 }]), { timeout: 1000 })
+      expect(received).toHaveLength(1)
+    } finally {
+      release()
+      await adapter.stop()
+      for (const socket of server.clients) socket.terminate()
+      const closed = once(server, 'close')
+      server.close()
+      await closed
+    }
+  })
+})
+
+it('acknowledges only admitted events on the injected Feishu JSON transport', async () => {
+  const socket = new MockSocket()
+  const cfg = defaultSettings().channels.feishu
+  Object.assign(cfg, { enabled: true, appId: 'fixture', appSecret: 'fixture' })
+  let full = true
+  const adapter = new FeishuAdapter({
+    getConfig: () => cfg,
+    fetchImpl: async () => Response.json({ data: { URL: 'wss://fixture.invalid/ws' } }),
+    webSocketFactory: () => socket,
+    onMessage: () => { if (full) throw new Error('queue full') },
+  })
+  try {
+    await adapter.start()
+    const data = JSON.stringify({
+      seq: 'frame-one', event_type: 'im.message.receive_v1',
+      event: {
+        message: { message_id: 'message-one', chat_id: 'chat', content: '{"text":"hello"}' },
+        sender: { sender_id: { open_id: 'member' } },
+      },
+    })
+    socket.onmessage?.({ data })
+    expect(JSON.parse(socket.sent[0]!)).toMatchObject({ code: 500, message_id: 'frame-one' })
+    full = false
+    socket.onmessage?.({ data })
+    expect(JSON.parse(socket.sent[1]!)).toMatchObject({ code: 200, message_id: 'frame-one' })
+    expect(adapter.getStatus().messageCount).toBe(1)
+  } finally {
+    await adapter.stop()
+  }
+})
+
+describe('WeCom callback admission', () => {
+  function fixture() {
+    const settings = defaultSettings()
+    settings.enabled = true
+    const cfg = settings.channels.wecom
+    Object.assign(cfg, {
+      enabled: true, mode: 'app', corpId: 'ww-corp', corpSecret: 'secret', agentId: '123', token: 'callback-token',
+      encodingAesKey: Buffer.alloc(32, 8).toString('base64').slice(0, -1),
+      access: { ...cfg.access, mode: 'open' },
+    })
+    function signed(message: string, { recipient = cfg.corpId, nonce = 'n1' } = {}) {
+      const timestamp = '1700000000'
+      const encrypted = encryptWeComPayload(cfg.encodingAesKey, message, recipient)
+      const signature = computeWeComSignature(cfg.token, timestamp, nonce, encrypted)
+      return {
+        method: 'POST',
+        url: `/api/dsh-im-hub/webhook/wecom?msg_signature=${signature}&timestamp=${timestamp}&nonce=${nonce}`,
+        headers: {},
+        rawBody: JSON.stringify({ Encrypt: encrypted }),
+      }
+    }
+    function message(id: number) {
+      return `<xml><FromUserName>member</FromUserName><MsgId>${id}</MsgId><MsgType>text</MsgType><Content>turn ${id}</Content></xml>`
+    }
+    return { settings, cfg, signed, message }
+  }
+
+  it('acknowledges accepted turns promptly, preserves ordering, and lets a full-lane delivery retry', async () => {
+    const { settings, signed, message } = fixture()
+    const runs: string[] = []
+    let release!: () => void
+    const firstTurn = new Promise<void>(resolve => { release = resolve })
+    const hub = new ImHubManager({
+      initialSettings: settings,
+      turnRunner: async input => {
+        runs.push(input.text)
+        if (runs.length === 1) await firstTurn
+        return ''
+      },
+    })
+    try {
+      let acknowledgement: { status: number; body: string } | undefined
+      const first = hub.handleWebhook('wecom', signed(message(1))).then(result => { acknowledgement = result })
+      await vi.waitFor(() => expect(acknowledgement).toMatchObject({ status: 200, body: 'success' }))
+      await first
+      await expect(hub.handleWebhook('wecom', signed(message(1), { nonce: 'n2' })))
+        .resolves.toMatchObject({ status: 200 })
+      for (let id = 2; id <= 16; id++) {
+        await expect(hub.handleWebhook('wecom', signed(message(id)))).resolves.toMatchObject({ status: 200 })
+      }
+      await expect(hub.handleWebhook('wecom', signed(message(17)))).resolves.toMatchObject({ status: 503 })
+      expect(runs).toEqual(['turn 1'])
+      release()
+      await vi.waitFor(() => expect(runs).toHaveLength(16))
+      await expect(hub.handleWebhook('wecom', signed(message(17)))).resolves.toMatchObject({ status: 200 })
+      await vi.waitFor(() => expect(runs).toEqual(Array.from({ length: 17 }, (_, index) => `turn ${index + 1}`)))
+    } finally {
+      release()
+      await hub.dispose()
+    }
+  }, 2000)
+
+  it('validates callback recipients and message content before dispatching', async () => {
+    const { cfg, signed, message } = fixture()
+    const received: InboundMessage[] = []
+    const adapter = new WeComAdapter({ getConfig: () => cfg, onMessage: input => { received.push(input) } })
+    await expect(adapter.handleWebhook(signed(message(1), { recipient: '' }))).resolves.toMatchObject({ status: 403 })
+    await expect(adapter.handleWebhook(signed(message(1).replace('</xml>', '<AgentID>456</AgentID></xml>'))))
+      .resolves.toMatchObject({ status: 403 })
+    await expect(adapter.handleWebhook(signed('<xml><MsgType>text</MsgType></xml>'))).resolves.toMatchObject({ status: 400 })
+    await expect(adapter.handleWebhook(signed('<xml><MsgType>event</MsgType><Event>enter_agent</Event></xml>')))
+      .resolves.toMatchObject({ status: 200 })
+    expect(received).toEqual([])
+  })
+
+  it('discards stale queued turns and replies when the integration changes', async () => {
+    const { settings, signed, message } = fixture()
+    const runs: string[] = []
+    const outbound: string[] = []
+    let release!: () => void
+    const active = new Promise<void>(resolve => { release = resolve })
+    const hub = new ImHubManager({
+      initialSettings: settings,
+      turnRunner: async input => {
+        runs.push(input.text)
+        if (input.text === 'turn 1') await active
+        return 'reply to ' + input.text
+      },
+      fetchImpl: async (url, init) => {
+        if (String(url).includes('/gettoken?')) return Response.json({ access_token: 'token' })
+        outbound.push(JSON.parse(String(init?.body)).markdown.content)
+        return Response.json({})
+      },
+    })
+    try {
+      await hub.handleWebhook('wecom', signed(message(1)))
+      await hub.handleWebhook('wecom', signed(message(2)))
+      expect(runs).toEqual(['turn 1'])
+      const next = structuredClone(settings)
+      next.channels.wecom.corpSecret = 'updated-secret'
+      await hub.applySettings(next)
+      await hub.handleWebhook('wecom', signed(message(3)))
+      await vi.waitFor(() => expect(outbound).toEqual(['reply to turn 3']))
+      release()
+      await new Promise(resolve => setImmediate(resolve))
+      expect(runs).toEqual(['turn 1', 'turn 3'])
+      expect(outbound).toEqual(['reply to turn 3'])
+    } finally {
+      release()
+      await hub.dispose()
+    }
+  })
+})
 
 describe.each(['feishu', 'dingtalk'] as const)('%s stream connection ownership', channel => {
   function setup() {

@@ -41,6 +41,11 @@ export interface SshHostEntry {
   updatedAt: number
 }
 
+export interface LegacyHostImportResult {
+  added: number
+  skipped: number
+}
+
 /** Public (secret-free) projection of an entry, safe for the browser/agent. */
 export interface SshHostSummary {
   alias: string
@@ -177,6 +182,7 @@ export const SSH_API = {
   fitAddonScript: SSH_API_BASE + '/vendor/addon-fit.js',
   hosts: SSH_API_BASE + '/hosts',
   importSshConfig: SSH_API_BASE + '/hosts/import-ssh-config',
+  importLegacyHosts: SSH_API_BASE + '/hosts/import-legacy',
   test: SSH_API_BASE + '/test',
   exec: SSH_API_BASE + '/exec',
   cluster: SSH_API_BASE + '/cluster',

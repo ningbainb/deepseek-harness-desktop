@@ -23,5 +23,6 @@ export declare function probeDesktop(options?: {
     timeoutMs?: number;
     platform?: NodeJS.Platform;
     spawnImpl?: typeof spawn;
+    environment?: NodeJS.ProcessEnv;
 }): Promise<DesktopProbeOutcome>;
 //# sourceMappingURL=desktop-probe.d.ts.map

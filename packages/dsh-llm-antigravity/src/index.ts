@@ -7,7 +7,7 @@ import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import z from '@deepseek-ai/schemastery'
 import { authModes, defaults, efforts, namespace, statusPath, type AuthMode, type Settings } from './config.ts'
-import { CliRunner } from './core/cli-runner.ts'
+import { CliRunner, type ChildPrivacyPolicy } from './core/cli-runner.ts'
 import { AntigravityAdapter, providerId, registerProvider } from './provider.ts'
 
 function defaultAdcPath(): string {
@@ -53,7 +53,10 @@ export function apply(ctx: Context, config: Settings = defaults) {
     try { ctx.emit('llm/models-updated', providerId) }
     catch (error) { ctx.logger.warn(error) }
   }
-  const adapter = new AntigravityAdapter(new CliRunner(), settings, onModelsUpdated, mode => verifyHarnessAuth(mode))
+  const cli = new CliRunner(undefined, () => (ctx as { get?: (key: string) => unknown })
+    .get?.('desktopPrivacyShield') as ChildPrivacyPolicy | undefined)
+  const adapter = new AntigravityAdapter(cli, settings, onModelsUpdated, mode => verifyHarnessAuth(mode))
+  ctx.effect(() => () => cli.dispose(), 'Antigravity ACP process pool')
   ctx.effect(() => registerProvider(ctx.llm, adapter))
   ctx.effect(() => ctx.settings.configure({ auto: false }, ctx.fiber))
   if (settings().enabled && verifyHarnessAuth(settings().authMode)) {

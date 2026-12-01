@@ -37,10 +37,11 @@ export declare class HarnessBridge {
     getBinding(conversationKey: string): ConversationBinding | undefined;
     getBindingByAgentId(agentId: string): ConversationBinding | undefined;
     resolveWorkspacePath(conversationKey: string): string;
-    setWorkspace(conversationKey: string, nextPath: string): Promise<string>;
+    setWorkspace(conversationKey: string, nextPath: string, signal?: AbortSignal): Promise<string>;
     stopConversation(conversationKey: string): Promise<boolean>;
     resetConversation(conversationKey: string): Promise<boolean>;
-    runTurn(message: InboundMessage, sendReply: (reply: OutboundReply) => Promise<void>): Promise<void>;
+    runTurn(message: InboundMessage, sendReply: (reply: OutboundReply) => Promise<void>, signal?: AbortSignal): Promise<void>;
+    resetChannel(channel: string, onReset: (key: string) => void): Promise<void>;
     disposeAll(): Promise<void>;
     private getOrCreateBinding;
     private resolveDefaultAgentOptions;

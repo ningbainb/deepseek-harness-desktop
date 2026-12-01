@@ -20,6 +20,10 @@ export class ConversationQueue {
     return this.lanes.get(key)?.busy ?? false
   }
 
+  isFull(key: string): boolean {
+    return this.depth(key) >= this.maxQueued
+  }
+
   clear(key: string): void {
     this.lanes.delete(key)
   }

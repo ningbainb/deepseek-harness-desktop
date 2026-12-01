@@ -3,6 +3,7 @@ import { scopeTarget } from "@deepseek-ai/dsh-scope";
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join, posix, resolve, win32 } from "node:path";
+import { createHash, randomBytes } from "node:crypto";
 //#region src/core/types.ts
 const privacyRoute = "/api/dsh-privacy-shield";
 //#endregion
@@ -21,6 +22,7 @@ function sensitivePath(path, scope) {
 	};
 	const full = normalize(path);
 	const home = normalize(scope.home);
+	const dshHome = normalize(scope.dshHome);
 	const name = full.slice(full.lastIndexOf("/") + 1).split(":")[0];
 	for (const directory of [
 		".ssh",
@@ -34,8 +36,16 @@ function sensitivePath(path, scope) {
 		".git-credentials"
 	].includes(name) && full.slice(home.length + 1).split(":")[0] === name) return "home-credentials";
 	if (full === home + "/.docker/config.json" || full.startsWith(home + "/.docker/config.json:")) return "docker-credentials";
-	if (full.split("/").includes("test-data")) return "test-data";
-	if (full === normalize(scope.dshHome) + "/.credentials.yaml" || full.startsWith(normalize(scope.dshHome) + "/.credentials.yaml:")) return "dsh-credentials";
+	const homeParts = dshHome.split("/");
+	const stagedDataIndex = homeParts.lastIndexOf("test-data");
+	const testDataRoot = stagedDataIndex === -1 ? dshHome + "/test-data" : homeParts.slice(0, stagedDataIndex + 1).join("/");
+	if (full === testDataRoot || full.startsWith(testDataRoot + "/") || full.startsWith(testDataRoot + ":")) return "test-data";
+	if ([
+		".credentials.yaml",
+		"dsh-ssh.json",
+		"im-hub.json",
+		"desktop-credential-key.json"
+	].some((file) => full === dshHome + "/" + file || full.startsWith(dshHome + "/" + file + ":")) || full === home + "/.dsh/dsh-ssh.json" || full.startsWith(home + "/.dsh/dsh-ssh.json:")) return "dsh-credentials";
 	if (/^\.env(?:\.|$)/.test(name) && ![".env.example", ".env.template"].includes(name)) return "dotenv";
 	if (/\.(?:pem|key)$/i.test(name) || name === "id_rsa" || name === "id_ed25519") return "private-key";
 	if (/(?:^|\/)(?:default|profile \d+)\/(?:network\/)?(?:cookies|login data)(?::|$)/i.test(full)) return "browser-credentials";
@@ -203,6 +213,308 @@ function redactDlp(text, findings, mapping = /* @__PURE__ */ new Map()) {
 	return result + text.slice(offset);
 }
 //#endregion
+//#region src/host/outbound-dlp.ts
+const MAX_PROJECTED_TEXT = 16 * 1024 * 1024;
+const MAX_PLACEHOLDERS = 4096;
+const MAX_GRANTS = 64;
+const GRANT_DURATION = 3e4;
+function createOriginalSendGrants(now = Date.now) {
+	const grants = /* @__PURE__ */ new Map();
+	return {
+		authorize(session, provider, model, digest) {
+			if (!/^[a-f0-9]{64}$/u.test(digest)) throw new TypeError("invalid-approval-digest");
+			const time = now();
+			for (const [id, grant] of grants) if (grant.expires <= time || grants.size >= MAX_GRANTS) grants.delete(id);
+			grants.set(session, {
+				provider,
+				model,
+				digest,
+				expires: time + GRANT_DURATION
+			});
+		},
+		consume(session, provider, model, text) {
+			const grant = grants.get(session);
+			if (!grant || grant.expires <= now() || grant.provider !== provider || grant.model !== model || grant.digest !== createHash("sha256").update(text).digest("hex")) return false;
+			grants.delete(session);
+			return true;
+		}
+	};
+}
+/** Build a detached provider projection. Message identities and durable inputs are unchanged. */
+function projectOutboundPrompt(request, rules, allowDirectUser = () => false) {
+	const replacements = /* @__PURE__ */ new Map();
+	const reuse = /* @__PURE__ */ new Map();
+	const salt = randomBytes(8).toString("hex");
+	let scanned = 0;
+	let needsApproval = false;
+	let unprojectable = false;
+	function text(value, approveUser = false, allowReplace = true) {
+		scanned += value.length;
+		if (scanned > MAX_PROJECTED_TEXT) {
+			unprojectable = needsApproval = true;
+			return value;
+		}
+		const findings = scanDlp(value, rules);
+		if (!findings.length || approveUser && allowDirectUser(value)) return value;
+		needsApproval = true;
+		if (!allowReplace) {
+			unprojectable = true;
+			return value;
+		}
+		let result = "";
+		let offset = 0;
+		for (const hit of findings) {
+			const original = value.slice(hit.start, hit.end);
+			let marker = reuse.get(original);
+			if (!marker) {
+				if (replacements.size >= MAX_PLACEHOLDERS) {
+					unprojectable = true;
+					return value;
+				}
+				marker = "{{DSH-SECRET-" + salt + "." + (replacements.size + 1) + "}}";
+				replacements.set(marker, original);
+				reuse.set(original, marker);
+			}
+			result += value.slice(offset, hit.start) + marker;
+			offset = hit.end;
+		}
+		return result + value.slice(offset);
+	}
+	function json(value, depth = 0) {
+		if (typeof value === "string") return text(value);
+		if (!value || typeof value !== "object") return value;
+		if (depth >= 64) {
+			unprojectable = needsApproval = true;
+			return value;
+		}
+		if (Array.isArray(value)) {
+			const output = value.map((item) => json(item, depth + 1));
+			return output.some((item, index) => item !== value[index]) ? output : value;
+		}
+		const entries = Object.entries(value);
+		const output = entries.map(([key, item]) => {
+			text(key, false, false);
+			if (typeof item !== "string" || !/^(?:api[_-]?key|token|secret|password|authorization|cloudflare_api_token)$/iu.test(key)) return [key, json(item, depth + 1)];
+			const prefix = key + "=";
+			return [key, text(prefix + item).slice(prefix.length)];
+		});
+		return output.some((entry, index) => entry[1] !== entries[index]?.[1]) ? Object.fromEntries(output) : value;
+	}
+	function content(block, allowDirect = false) {
+		if (block.type === "text" || block.type === "reasoning") {
+			const value = text(block.text, allowDirect && block.type === "text");
+			return value === block.text ? block : {
+				...block,
+				text: value
+			};
+		}
+		if (block.type === "tool-call") {
+			text(block.name, false, false);
+			let args = block.arguments;
+			try {
+				const parsed = JSON.parse(args);
+				const projected = json(parsed);
+				if (projected !== parsed) args = JSON.stringify(projected);
+			} catch {
+				text(args, false, false);
+			}
+			return args === block.arguments ? block : {
+				...block,
+				arguments: args
+			};
+		}
+		if (block.type === "file" || block.type === "image") {
+			if (block.attachment.name) text(block.attachment.name, false, false);
+			return block;
+		}
+		return json(block);
+	}
+	const last = request.messages.findLastIndex((message) => message.role === "user" && message.source?.kind === "user");
+	const messages = request.messages.map((message, index) => {
+		const parts = message.content.map((block) => content(block, index === last));
+		return parts.some((block, position) => block !== message.content[position]) ? {
+			...message,
+			content: parts
+		} : message;
+	});
+	const projectTools = (tools) => tools.map((tool) => ({
+		...tool,
+		description: text(tool.description),
+		parameters: json(tool.parameters)
+	}));
+	const tools = request.tools && projectTools(request.tools);
+	const toolHistory = request.toolHistory && {
+		tools: projectTools(request.toolHistory.tools),
+		updates: request.toolHistory.updates.map((update) => ({
+			...update,
+			additions: projectTools(update.additions)
+		}))
+	};
+	const system = request.system === void 0 ? void 0 : text(request.system);
+	const stop = request.stop?.map((value) => text(value));
+	const sanitizedMessages = replacements.size ? messages.map((message) => {
+		if (message.role !== "assistant" || message.source.replayState === void 0) return message;
+		const { replayState: _discarded, ...source } = message.source;
+		return {
+			...message,
+			source
+		};
+	}) : messages;
+	return {
+		needsApproval,
+		unprojectable,
+		replacements,
+		request: {
+			...request,
+			messages: sanitizedMessages,
+			tools,
+			toolHistory,
+			system,
+			stop
+		}
+	};
+}
+function createOutboundAnswerDecoder(replacements) {
+	const first = replacements.keys().next().value;
+	const matcher = /\{\{DSH-SECRET-[a-f0-9]{16}\.\d{1,4}\}\}/gu;
+	const prefix = first?.slice(0, first.lastIndexOf(".") + 1);
+	const partials = /* @__PURE__ */ new Map();
+	const restore = (text) => text.replace(matcher, (mark) => replacements.get(mark) ?? mark);
+	const flush = (index) => {
+		const tail = partials.get(index) ?? "";
+		partials.delete(index);
+		return restore(tail);
+	};
+	return {
+		restore,
+		flush,
+		indexes: () => partials.keys(),
+		clear: () => {
+			partials.clear();
+			replacements.clear();
+		},
+		push(index, value) {
+			if (!prefix) return value;
+			const text = (partials.get(index) ?? "") + value;
+			partials.delete(index);
+			let keep = 0;
+			const end = Math.min(text.length, prefix.length + 5);
+			for (let n = 1; n <= end; n++) {
+				const tail = text.slice(-n);
+				if (prefix.startsWith(tail) || tail.startsWith(prefix) && /^(?:\d{0,4}|\d{1,4}\})$/u.test(tail.slice(prefix.length))) keep = n;
+			}
+			if (keep) partials.set(index, text.slice(-keep));
+			return restore(text.slice(0, text.length - keep));
+		}
+	};
+}
+/** Restore only user-visible prose, including placeholders split across deltas. */
+async function* restoreOutboundAnswer(stream, replacements) {
+	const decoder = createOutboundAnswerDecoder(replacements);
+	try {
+		for await (const chunk of stream) if (chunk.type === "text-delta" && replacements.size) {
+			const text = decoder.push(chunk.index, chunk.text);
+			if (text) yield {
+				...chunk,
+				text
+			};
+		} else if (chunk.type === "block-end" && chunk.block.type === "text") {
+			const tail = decoder.flush(chunk.index);
+			if (tail) yield {
+				type: "text-delta",
+				index: chunk.index,
+				text: tail
+			};
+			yield {
+				...chunk,
+				block: {
+					...chunk.block,
+					text: decoder.restore(chunk.block.text)
+				}
+			};
+		} else if (chunk.type === "finish") {
+			for (const index of decoder.indexes()) yield {
+				type: "text-delta",
+				index,
+				text: decoder.flush(index)
+			};
+			const { replayState: _discarded, ...terminal } = chunk;
+			yield terminal;
+		} else yield chunk;
+	} finally {
+		decoder.clear();
+	}
+}
+function blocked(signal) {
+	return {
+		type: "finish",
+		reason: {
+			kind: signal?.aborted ? "aborted" : "error",
+			failure: {
+				code: "OUTBOUND_DLP",
+				message: "Privacy Shield withheld sensitive model input."
+			}
+		}
+	};
+}
+function installGlobalOutboundDlp(ctx, grants, isLoopback, shouldRestore = () => true) {
+	const redispatched = /* @__PURE__ */ new WeakSet();
+	ctx.on("llm/stream", async function* (request, next) {
+		const shield = ctx.desktopPrivacyShield;
+		const policy = shield.getConfig().dlp;
+		if (redispatched.delete(request) || !policy || policy.mode === "off" || policy.bypassForLoopbackModels && isLoopback(request)) {
+			yield* next();
+			return;
+		}
+		const { sessionId, provider, model, signal } = request;
+		const projected = projectOutboundPrompt(request, policy.rules, policy.mode === "warn-confirm" && sessionId ? (value) => grants.consume(sessionId, provider, model, value) : void 0);
+		if (!projected.needsApproval) {
+			yield* next();
+			return;
+		}
+		if (policy.mode === "reversible-redact") {
+			if (projected.unprojectable || signal?.aborted) {
+				yield blocked(signal);
+				return;
+			}
+			shield.record("dlp", "scrubbed", "model-request", "outbound-redacted");
+			redispatched.add(projected.request);
+			if ((ctx.get("userScope")?.currentScope())?.source === "remote" || sessionId && !shouldRestore(sessionId)) projected.replacements.clear();
+			yield* restoreOutboundAnswer(this.stream(projected.request), projected.replacements);
+			return;
+		}
+		projected.replacements.clear();
+		const controller = ctx.get("sessionController", false);
+		const service = ctx.get("approval");
+		shield.record("dlp", "prompted", "model-request", "outbound-confirmation");
+		let approved = false;
+		if (sessionId && service && controller && !signal?.aborted) try {
+			const agent = (await controller.resolveAgent(sessionId))?.agent;
+			if (agent && String(agent.session.id) === sessionId && !signal?.aborted) {
+				const en = "This model request contains sensitive text in its conversation or tool results. Send the assembled text to the selected model once?";
+				const zh = "本次模型请求的对话或工具结果包含敏感文本。是否允许将本次请求发送给当前模型？";
+				approved = await service.request({
+					agent,
+					toolName: "privacy-outbound-request",
+					signal,
+					reason: en,
+					displayReason: {
+						en,
+						zh,
+						"zh-CN": zh
+					}
+				}) === "allowed-once";
+			}
+		} catch {}
+		if (approved && !signal?.aborted) {
+			yield* next();
+			return;
+		}
+		shield.record("dlp", "blocked-by-config", "model-request", "outbound-denied");
+		yield blocked(signal);
+	}, { prepend: true });
+}
+//#endregion
 //#region src/prompt-privacy.ts
 function foldHome(text, home) {
 	if (!home || home === "/") return text;
@@ -234,18 +546,72 @@ function loopback(ctx, selection) {
 	}
 }
 function createOutboundPromptDlp(ctx) {
-	return { prepare(selection, texts) {
-		const policy = ctx.desktopPrivacyShield.getConfig().dlp;
-		if (policy.mode === "off" || policy.bypassForLoopbackModels && loopback(ctx, selection)) return texts;
-		const findings = texts.map((text) => scanDlp(text, policy.rules));
-		if (findings.every((hits) => hits.length === 0)) return texts;
-		if (policy.mode !== "reversible-redact") return void 0;
-		const replacements = /* @__PURE__ */ new Map();
-		return texts.map((text, index) => redactDlp(text, findings[index], replacements));
-	} };
+	const pending = /* @__PURE__ */ new WeakMap();
+	const external = /* @__PURE__ */ new Map();
+	return {
+		async withExternalDelivery(sessionId, run) {
+			external.set(sessionId, (external.get(sessionId) ?? 0) + 1);
+			try {
+				return await run();
+			} finally {
+				const remaining = (external.get(sessionId) ?? 1) - 1;
+				if (remaining === 0) external.delete(sessionId);
+				else external.set(sessionId, remaining);
+			}
+		},
+		shouldRestore(sessionId) {
+			return !external.has(sessionId);
+		},
+		async protectAcpPrompt(text, approve) {
+			const shield = ctx.desktopPrivacyShield;
+			const { mode, rules } = shield.getConfig().dlp;
+			if (mode === "off") return { text };
+			const projected = projectOutboundPrompt({
+				provider: "acp",
+				model: "interactive",
+				messages: [],
+				system: text
+			}, rules);
+			if (!projected.needsApproval) return { text };
+			if (mode === "reversible-redact" && !projected.unprojectable) {
+				shield.record("dlp", "scrubbed", "acp-request", "outbound-redacted");
+				return {
+					text: projected.request.system,
+					decoder: createOutboundAnswerDecoder(projected.replacements)
+				};
+			}
+			projected.replacements.clear();
+			if (mode === "warn-confirm") {
+				shield.record("dlp", "prompted", "acp-request", "outbound-confirmation");
+				if (await approve()) return { text };
+			}
+			shield.record("dlp", "blocked-by-config", "acp-request", "outbound-denied");
+		},
+		prepare(selection, texts) {
+			const policy = ctx.desktopPrivacyShield.getConfig().dlp;
+			if (policy.mode === "off" || policy.bypassForLoopbackModels && loopback(ctx, selection)) return texts;
+			const findings = texts.map((text) => scanDlp(text, policy.rules));
+			if (findings.every((hits) => hits.length === 0)) return texts;
+			if (policy.mode !== "reversible-redact") return void 0;
+			const replacements = /* @__PURE__ */ new Map();
+			const redacted = texts.map((text, index) => redactDlp(text, findings[index], replacements));
+			for (const mark of replacements.keys()) if (texts.some((text) => text.includes(mark))) replacements.delete(mark);
+			pending.set(redacted, replacements);
+			return redacted;
+		},
+		restore(parts, answer) {
+			const replacements = pending.get(parts);
+			if (!replacements) return answer;
+			pending.delete(parts);
+			return answer.replace(/\{\{REDACTED_SECRET_\d+\}\}/gu, (mark) => replacements.get(mark) ?? mark);
+		}
+	};
+}
+async function sessionLlmSelection(ctx, sessionId) {
+	return (await ctx.get("sessionController")?.resolveAgent(sessionId))?.agent?.model.current();
 }
 async function isSessionLoopback(ctx, sessionId) {
-	return loopback(ctx, (await ctx.get("sessionController")?.resolveAgent(sessionId))?.agent?.model.current());
+	return loopback(ctx, await sessionLlmSelection(ctx, sessionId));
 }
 function installPromptPrivacy(ctx) {
 	ctx.on("system-prompt/assemble", async (_assembly, context, next) => {
@@ -276,9 +642,12 @@ async function readObject(request) {
 	return value;
 }
 function apply(ctx) {
-	ctx.provide("outboundPromptDlp", createOutboundPromptDlp(ctx));
+	const grants = createOriginalSendGrants();
+	const guard = createOutboundPromptDlp(ctx);
+	ctx.provide("outboundPromptDlp", guard);
 	installSensitiveReads(ctx);
 	installPromptPrivacy(ctx);
+	installGlobalOutboundDlp(ctx, grants, (request) => loopback(ctx, request), guard.shouldRestore);
 	if (ctx.webServer.port !== 0) return;
 	const service = ctx.desktopPrivacyShield;
 	const handler = async (req, res, peer) => {
@@ -322,8 +691,28 @@ function apply(ctx) {
 					}).allowed && await isSessionLoopback(ctx, id);
 					send(200, {
 						dlp: service.getConfig().dlp,
-						loopback
+						loopback,
+						hostProjection: true
 					});
+					return;
+				}
+				case "POST authorize-prompt": {
+					const body = await readObject(req);
+					const id = asSessionId(typeof body.sessionId === "string" ? body.sessionId : "");
+					if (!id || typeof body.digest !== "string" || !ctx.userScope.canAccess(local, {
+						kind: "session",
+						sessionId: id
+					}).allowed) {
+						send(403, { error: "forbidden" });
+						return;
+					}
+					const route = await sessionLlmSelection(ctx, id);
+					if (!route?.provider || !route.model || service.getConfig().dlp.mode !== "warn-confirm") {
+						send(409, { error: "unavailable" });
+						return;
+					}
+					grants.authorize(id, route.provider, route.model, body.digest);
+					send(200, { accepted: true });
 					return;
 				}
 				case "POST dlp-event": {

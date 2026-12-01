@@ -42,7 +42,7 @@ export function updatePrivateSettings(filename, platform, prepare) {
     });
 }
 /** Replace a settings file; a Windows filesystem can require moving the previous file aside. */
-export async function replacePrivateJson(target, value, platform, move = rename) {
+export async function replacePrivateJson(target, value, platform, move = rename, { backupOnWindows = true } = {}) {
     const content = JSON.stringify(value, null, 2) + '\n';
     const suffix = randomUUID();
     const temporary = target + '.tmp-' + suffix;
@@ -52,6 +52,8 @@ export async function replacePrivateJson(target, value, platform, move = rename)
     try {
         try {
             await file.writeFile(content, 'utf8');
+            if (!backupOnWindows)
+                await file.sync();
         }
         finally {
             await file.close();
@@ -61,7 +63,7 @@ export async function replacePrivateJson(target, value, platform, move = rename)
             return;
         }
         catch (error) {
-            if (platform !== 'win32' || !windowsReplaceErrors.has(error.code ?? ''))
+            if (!backupOnWindows || platform !== 'win32' || !windowsReplaceErrors.has(error.code ?? ''))
                 throw error;
             const existing = await lstat(target).catch((statError) => {
                 if (statError.code === 'ENOENT')

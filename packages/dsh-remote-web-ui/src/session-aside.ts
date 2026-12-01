@@ -3,9 +3,11 @@ import { isRecord, sessionIdFromPayload } from './mobile-authorization.ts'
 import type { MobileApiProxy } from './mobile-contract.ts'
 import { isTrustedApiRequest } from './routes.ts'
 
-export type AsideAnswer = (payload: unknown, signal: AbortSignal, authorized: () => boolean) => Promise<{ text: string }>
+export type AsideAnswer = (payload: unknown, signal: AbortSignal, authorized: () => boolean, restoreLocally?: boolean) => Promise<{ text: string }>
 type Selection = { provider: string; model: string }
-type PrepareText = (selection: Selection, texts: readonly string[]) => readonly string[]
+type PrepareText = ((selection: Selection, texts: readonly string[]) => readonly string[]) & {
+  restore?(parts: readonly string[], text: string): string
+}
 const privacyReview = 'aside-privacy-review'
 const privacyUnavailable = 'aside-privacy-unavailable'
 
@@ -15,17 +17,29 @@ export function asidePrivacyCode(error: unknown): string | undefined {
 
 /** Resolve on every send, including during plugin startup, disabling and reload. */
 export function asidePrivacy(get: (name: string) => unknown, desktopRuntime: () => boolean): PrepareText {
-  return (selection, texts) => {
+  type Guard = {
+    prepare(selection: Selection, texts: readonly string[]): readonly string[] | undefined
+    restore?(parts: readonly string[], text: string): string
+  }
+  const preparedBy = new WeakMap<readonly string[], Guard>()
+  const prepare: PrepareText = (selection, texts) => {
     const privacy = get('desktopPrivacyShield') as { getConfig(): { dlp: { mode: string } } } | undefined
-    const guard = get('outboundPromptDlp') as { prepare(selection: Selection, texts: readonly string[]): readonly string[] | undefined } | undefined
+    const guard = get('outboundPromptDlp') as Guard | undefined
     if (!guard) {
       if (privacy ? privacy.getConfig().dlp.mode !== 'off' : desktopRuntime()) throw new Error(privacyUnavailable)
       return texts
     }
     const result = guard.prepare(selection, texts)
     if (!result) throw new Error(privacyReview)
+    if (result !== texts) preparedBy.set(result, guard)
     return result
   }
+  prepare.restore = (parts, text) => {
+    const guard = preparedBy.get(parts)
+    preparedBy.delete(parts)
+    return guard?.restore?.(parts, text) ?? text
+  }
+  return prepare
 }
 
 type Stream = (options: GenerateOptions) => AsyncIterable<StreamChunk>
@@ -64,7 +78,7 @@ function visibleSnapshot(events: unknown): string {
 export function createAsideAnswer(proxy: MobileApiProxy, getStream: (provider: string) => Stream | undefined,
   prepare: PrepareText): AsideAnswer {
   const active = new Set<string>()
-  return async (payload, signal, authorized) => {
+  return async (payload, signal, authorized, restoreLocally = false) => {
     const id = sessionIdFromPayload(payload)
     if (!id || !isRecord(payload) || !authorized() || signal.aborted || active.has(id) || active.size >= 8) throw new Error('unavailable')
     if (typeof payload.question !== 'string' || !payload.question.trim() || payload.question.length > 2400
@@ -115,14 +129,14 @@ export function createAsideAnswer(proxy: MobileApiProxy, getStream: (provider: s
         if (chunk.type === 'tool-call-delta' || text.length > 12000) throw new Error('unavailable')
       }
       if (!finished || !text.trim() || !authorized() || signal.aborted) throw new Error('unavailable')
-      return { text }
+      return { text: restoreLocally ? prepare.restore?.(parts, text) ?? text : text }
     } finally { active.delete(id) }
   }
 }
 
 /** Trusted Desktop path. The phone invokes its own grant-scoped method. */
 export function asideDesktopRoute(answer: AsideAnswer): WebRoute {
-  return { kind: 'exact', path: '/api/remote/session-aside', async handler(req, res) {
+  return { kind: 'exact', path: '/api/remote/session-aside', async handler(req, res, peer) {
     res.setHeader('content-type', 'application/json')
     res.setHeader('cache-control', 'no-store')
     if (req.method !== 'POST' || !isTrustedApiRequest(req, []) || !/^application\/json\b/i.test(String(req.headers['content-type']))) {
@@ -140,7 +154,7 @@ export function asideDesktopRoute(answer: AsideAnswer): WebRoute {
         if (size > 64 * 1024) throw new Error('invalid')
         parts.push(buf)
       }
-      const value = await answer(JSON.parse(Buffer.concat(parts).toString('utf8')), signal, () => !signal.aborted)
+      const value = await answer(JSON.parse(Buffer.concat(parts).toString('utf8')), signal, () => !signal.aborted, peer?.principal.kind === 'owner')
       if (!res.destroyed) res.end(JSON.stringify(value))
     } catch (error) {
       if (!res.destroyed) { res.statusCode = 409; res.end(JSON.stringify({ code: asidePrivacyCode(error) })) }

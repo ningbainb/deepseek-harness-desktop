@@ -1,7 +1,8 @@
 name = "dsh-desktop-telemetry"
 main = "src/index.mjs"
 compatibility_date = "2026-08-19"
-workers_dev = true
+workers_dev = false
+preview_urls = false
 
 [[routes]]
 pattern = "guanli.1521003.xyz"
@@ -19,6 +20,20 @@ crons = ["7 * * * *", "17 3 * * *"]
 [[analytics_engine_datasets]]
 binding = "ANALYTICS"
 dataset = "dsh_desktop_events"
+
+[[ratelimits]]
+name = "INGEST_VISITOR_LIMIT"
+namespace_id = "620001"
+  [ratelimits.simple]
+  limit = 120
+  period = 60
+
+[[ratelimits]]
+name = "INGEST_ROUTE_LIMIT"
+namespace_id = "620002"
+  [ratelimits.simple]
+  limit = 1800
+  period = 60
 
 [vars]
 ANALYTICS_ACCOUNT_ID = "2bb454806328793bb1891295126e8880"

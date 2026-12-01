@@ -8,6 +8,10 @@ import { createHash } from 'node:crypto'
 const account = '2bb454806328793bb1891295126e8880'
 const script = 'dsh-desktop-telemetry'
 const database = 'ae704c84-608e-4b60-a16c-703ebf2c1961'
+const rateLimits = [
+  { type: 'ratelimit', name: 'INGEST_VISITOR_LIMIT', namespace_id: '620001', simple: { limit: 120, period: 60 } },
+  { type: 'ratelimit', name: 'INGEST_ROUTE_LIMIT', namespace_id: '620002', simple: { limit: 1800, period: 60 } },
+]
 const mode = process.argv[2] ?? '--inspect'
 assert.ok(['--inspect', '--apply', '--verify'].includes(mode))
 let oauthToken = process.env.CLOUDFLARE_API_TOKEN?.trim()
@@ -38,9 +42,12 @@ if (mode === '--apply') {
   assert.equal(tables[0].results.length, 6, 'Apply migration 0006 before uploading')
   const columns = await api(`/d1/database/${database}/query`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sql: 'PRAGMA table_info(analytics_failure)' }) })
   assert.ok(columns[0].results.some(column => column.name === 'diagnostic'), 'Apply migration 0007 before uploading')
+  const pages = await api(`/d1/database/${database}/query`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sql: 'PRAGMA table_info(analytics_daily_pages)' }) })
+  assert.ok(pages[0].results.some(column => column.name === 'snapshot_key'), 'Apply migration 0008 before uploading')
   assert.equal(settings.bindings.find(binding => binding.name === 'ANALYTICS_READ_TOKEN')?.type, 'secret_text', 'Configure the Account Analytics Read token before deploying')
-  const bindings = settings.bindings.filter(binding => binding.type !== 'secret_text' && !['ANALYTICS','ANALYTICS_ACCOUNT_ID'].includes(binding.name)).map(binding => binding.type === 'd1' ? { type: 'd1', name: binding.name, id: binding.id ?? binding.database_id } : binding)
-  bindings.push({ type: 'analytics_engine', name: 'ANALYTICS', dataset: 'dsh_desktop_events' }, { type: 'plain_text', name: 'ANALYTICS_ACCOUNT_ID', text: account })
+  const replacedBindings = new Set(['ANALYTICS', 'ANALYTICS_ACCOUNT_ID', ...rateLimits.map(binding => binding.name)])
+  const bindings = settings.bindings.filter(binding => binding.type !== 'secret_text' && !replacedBindings.has(binding.name)).map(binding => binding.type === 'd1' ? { type: 'd1', name: binding.name, id: binding.id ?? binding.database_id } : binding)
+  bindings.push({ type: 'analytics_engine', name: 'ANALYTICS', dataset: 'dsh_desktop_events' }, { type: 'plain_text', name: 'ANALYTICS_ACCOUNT_ID', text: account }, ...rateLimits)
   const metadata = {
     main_module: 'index.mjs', compatibility_date: settings.compatibility_date,
     compatibility_flags: settings.compatibility_flags ?? [],
@@ -53,12 +60,23 @@ if (mode === '--apply') {
   for (const module of modules) body.set(module.file, new Blob([module.source], { type: 'application/javascript+module' }), module.file)
   const deployed = await api(`/workers/scripts/${script}`, { method: 'PUT', body })
   await api(`/workers/scripts/${script}/schedules`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify([{ cron: '7 * * * *' }, { cron: '17 3 * * *' }]) })
+  await api(`/workers/scripts/${script}/subdomain`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ enabled: false, previews_enabled: false }) })
   console.log(JSON.stringify({ deployed: true, id: deployed.id, modified: deployed.modified_on, etag: deployed.etag, startupMs: deployed.startup_time_ms }))
 }
 if (mode === '--verify') {
   assert.equal(settings.bindings.find(binding => binding.name === 'ANALYTICS')?.dataset, 'dsh_desktop_events')
   assert.equal(settings.bindings.find(binding => binding.name === 'ANALYTICS_ACCOUNT_ID')?.text, account)
   assert.equal(settings.bindings.find(binding => binding.name === 'ANALYTICS_READ_TOKEN')?.type, 'secret_text')
+  for (const expected of rateLimits) {
+    const actual = settings.bindings.find(binding => binding.name === expected.name)
+    assert.equal(actual?.type, expected.type)
+    assert.equal(actual.namespace_id, expected.namespace_id)
+    assert.equal(actual.simple?.limit, expected.simple.limit)
+    assert.equal(actual.simple?.period, expected.simple.period)
+  }
+  const subdomain = await api(`/workers/scripts/${script}/subdomain`)
+  assert.equal(subdomain.enabled, false)
+  assert.equal(subdomain.previews_enabled, false)
   const schedules = await api(`/workers/scripts/${script}/schedules`)
   const scheduleEntries = Array.isArray(schedules) ? schedules : schedules.schedules
   assert.ok(Array.isArray(scheduleEntries), 'Cloudflare schedules response is not an array')

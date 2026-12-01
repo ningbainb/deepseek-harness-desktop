@@ -9,7 +9,7 @@ export const providerId = 'antigravity-cli'
 const displayName = 'Antigravity CLI (Gemini)'
 
 export class AntigravityAdapter extends LlmAdapter {
-  private cache?: { path: string; expires: number; probe: Promise<Diagnostic>; result?: Diagnostic }
+  private cache?: { path: string; authMode: AuthMode; expires: number; probe: Promise<Diagnostic>; result?: Diagnostic }
 
   constructor(
     private readonly cli: CliRunner,
@@ -24,29 +24,33 @@ export class AntigravityAdapter extends LlmAdapter {
     return isHarnessLlmAllowed(authMode) && this.verifyHarnessAuth(authMode)
   }
 
+  private probe(path: string, authMode: AuthMode, refresh: boolean): Promise<Diagnostic> {
+    const now = Date.now()
+    const current = this.cache
+    const sameTarget = current?.path === path && current.authMode === authMode
+    if (sameTarget && now < current.expires && (!refresh || current.expires === Infinity)) return current.probe
+    const entry = {
+      path, authMode, expires: Infinity, probe: this.cli.probe(path, undefined, authMode),
+      result: sameTarget ? current.result : undefined,
+    }
+    this.cache = entry
+    void entry.probe.then(
+      state => {
+        entry.expires = Date.now() + (state.state === 'ready' ? 300_000 : 15_000)
+        const changed = JSON.stringify(entry.result?.models) !== JSON.stringify(state.models)
+        entry.result = state
+        if (changed && this.cache === entry) this.catalogUpdated()
+      },
+      () => { entry.expires = 0 },
+    )
+    return entry.probe
+  }
+
   async status(refresh = false): Promise<Diagnostic> {
     const settings = this.settings()
     const harnessLlmAllowed = this.canUseHarness(settings.authMode)
     if (!settings.enabled) return { state: 'disabled', authMode: settings.authMode, harnessLlmAllowed, models: [] }
-    const path = settings.cliPath
-    const now = Date.now()
-    if (this.cache?.path !== path || (now >= this.cache.expires) || (refresh && this.cache.expires !== Infinity)) {
-      const entry = {
-        path, expires: Infinity, probe: this.cli.probe(path),
-        result: this.cache?.path === path ? this.cache.result : undefined,
-      }
-      this.cache = entry
-      void entry.probe.then(
-        state => {
-          entry.expires = Date.now() + (state.state === 'ready' ? 300_000 : 15_000)
-          const changed = JSON.stringify(entry.result?.models) !== JSON.stringify(state.models)
-          entry.result = state
-          if (changed && this.cache === entry) this.catalogUpdated()
-        },
-        () => { entry.expires = 0 },
-      )
-    }
-    const result = await this.cache.probe
+    const result = await this.probe(settings.cliPath, settings.authMode, refresh)
     const models = result.state === 'ready' ? this.models(result, settings.extraModels) : result.models
     if (refresh && result.state === 'ready' && harnessLlmAllowed) {
       this.catalogUpdated()
@@ -133,8 +137,11 @@ export class AntigravityAdapter extends LlmAdapter {
       let usage: TokenUsage | undefined
       let reason: 'stop' | 'max-tokens' = 'stop'
       for await (const item of run(this.cli, {
-        path, prompt: formatPrompt(options), model: options.model, signal,
+        path, prompt: formatPrompt(options), model: options.model, authMode: settings.authMode, signal,
         effort: efforts.find(candidate => candidate === effort), timeout: settings.timeoutSeconds * 1_000,
+        // Council seats and judging rounds must be context-independent, even
+        // when a single ACP route plays both sides of the debate.
+        poolSessionId: String(options.purpose) === 'community-council' ? undefined : options.sessionId,
       })) {
         if (item.type === 'text') {
           for (const part of bridge.push(item.text)) yield* emit(part)

@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
-import { BUILTIN_SKIN_IDS } from '../src/profile.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
@@ -13,10 +12,12 @@ import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from '.
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { selectSkinRegression, switchToRegressionSkin } from './skin-regression-fixture.mjs'
 
 const dir = await mkdtemp(join(tmpdir(), 'privacy-surface-'))
 const userData = join(dir, 'user-data'), home = join(dir, 'home'), workspace = join(dir, 'workspace')
 const report = { fixture: dir, checks: [], errors: [] }
+const skinMatrix = selectSkinRegression(process.argv)
 const check = name => { report.checks.push(name); console.log('PASS', name) }
 const example = ['sk', 'syntheticfixture'.repeat(2)].join('-')
 const responseText = 'Local privacy fixture completion'
@@ -291,12 +292,8 @@ try {
   assert.equal(await blocked.isChecked(),true)
   assert.equal(JSON.parse(await readFile(join(home,'privacy-shield.json'),'utf8')).officialKernel.blockSessionLogUpload,true)
   check('official Session Log switch synchronizes in both directions')
-  for (const skin of [...BUILTIN_SKIN_IDS, null]) {
-    await page.evaluate(async id => {
-      const runtime = window.__skinRuntime
-      if (await runtime.controller.switchTo(id, id === null ? null : runtime.find(id)) !== id) throw new Error('skin switch failed')
-    }, skin)
-    await page.waitForFunction(id => document.documentElement.getAttribute('data-dsh-skin') === id, skin)
+  for (const skin of [...skinMatrix.skins.filter(Boolean), null]) {
+    await switchToRegressionSkin(page, skin)
     assert.ok(await blocked.isVisible())
   }
   for (const colorScheme of ['dark','light']) {
@@ -304,7 +301,7 @@ try {
     assert.ok(await blocked.isVisible())
     assert.notEqual(await panel.evaluate(el => getComputedStyle(el.querySelector('section')).backgroundColor),'rgba(0, 0, 0, 0)')
   }
-  check('privacy controls visible with 15 skins and both color schemes')
+  check(`privacy controls visible with ${skinMatrix.skins.length} skin states and both color schemes`)
   await page.keyboard.press('Escape')
   await dialog.waitFor({state:'hidden'})
   const input = page.locator('[data-composer-card] [data-composer-input][contenteditable="true"]').first()

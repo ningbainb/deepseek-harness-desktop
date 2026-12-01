@@ -8,7 +8,7 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 主机管理 | 增删改查、搜索、连接测试；配置存 `~/.dsh/dsh-ssh.json`；支持密钥 / 密码认证、passphrase 密钥、ProxyJump 跳板机（多级） |
+| 主机管理 | 增删改查、搜索、连接测试；配置存 `$DSH_HOME/dsh-ssh.json`；支持密钥 / 密码认证、passphrase 密钥、ProxyJump 跳板机（多级） |
 | 配置导入 | 一键解析标准 `~/.ssh/config`（Host/HostName/User/Port/IdentityFile/ProxyJump 等），已有别名自动跳过 |
 | 持久连接池 | 每台主机复用长连接（对应 ssh-skill 的守护进程），空闲 30 分钟自动断开，断线自动重连（最多 3 次） |
 | 命令执行 | exec 带超时（默认 60s），stdout/stderr 分离，输出截断保护（2MB） |
@@ -26,7 +26,9 @@
 配置导入按文件顺序解析多个明确别名、通配符默认值与排除项。条件 Match 块中的设置不参与导入；需要 ProxyCommand、HostKeyAlias 或自定义 known-hosts 文件的别名会列入跳过项。当前支持范围不含 Include 文件和可执行指令。
 
 - 所有 `/api/dsh-ssh/*` 路由仅限 loopback 访问（含同源校验）——对远程服务器执行命令的接口不会暴露给局域网。
-- 密码 / 密钥口令以明文保存在 `~/.dsh/dsh-ssh.json`，文件权限 0600、目录 0700（与 ssh-skill 把密码写进 ssh-config 注释同一信任模型）。
+- 桌面版使用操作系统保护的密钥加密 SSH 配置。首次读取时，原子替换所选 `DSH_HOME` 内的旧 JSON 文件。加密或替换失败会保留原文件，可再次重试。独立 Host 沿用本机私有 JSON 格式（文件权限 0600、目录 0700），其中可能含明文密码及密钥口令，默认 Home 为 `~/.dsh`。
+- 较早的桌面版使用 `~/.dsh/dsh-ssh.json`。如需迁移，请在桌面 SSH 主机面板选择**导入旧版 SSH 主机**，把缺少的别名导入当前 Home。导入会保留源文件和已有别名。请在原系统账号下将加密配置和系统保护的密钥文件 `desktop-credential-key.json` 一同保存。
+- **凭据迁移成功后重装旧版**时，请为旧版使用单独的 Home 及旧格式配置。旧版保存时可能移走加密记录并另建文件。如果安装在凭据迁移前失败，原文件仍为旧格式。
 - 隧道只监听 `127.0.0.1`。
 - Agent 使用工具前，主机需先在 GUI 中配置（或从 ~/.ssh/config 导入）。
 - `ssh_upload` / `ssh_download` 以宿主进程权限直接读写本机任意路径（不经 bash 沙箱）——与 ssh-skill 的宿主本地路径语义一致，注意该权限面。
@@ -56,7 +58,7 @@ dsh plugin --profile web add link:$(pwd)/packages/dsh-ssh
 
 ## 数据
 
-- 主机配置：`~/.dsh/dsh-ssh.json`（版本化 JSON，原子写入）
+- 主机配置：`$DSH_HOME/dsh-ssh.json`（版本化格式，原子写入）
 - 传输暂存：`os.tmpdir()/dsh-ssh-uploads/`
 
 ## 开发

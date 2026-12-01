@@ -151,6 +151,53 @@ test('rollups overwrite absolute counts, reject stale races, preserve data on em
   }finally{db.close()}
 })
 
+test('a truncated rollup day does not block neighboring days', async () => {
+  const { db, wrapper } = database()
+  try {
+    const env = { METRICS: wrapper, ANALYTICS_ACCOUNT_ID: 'a'.repeat(32), ANALYTICS_READ_TOKEN: 'test' }
+    const row = { event: 'cost_mode_route', count: 7, sample_interval: 1 }
+    await assert.rejects(rollupAnalytics(env, {
+      now,
+      fetchImpl: async (_url, { body }) => Response.json(body.includes("blob1 = '2026-09-09'")
+        ? { data: [row], rows_before_limit_at_least: 4001 }
+        : { data: [row] }),
+    }), /incomplete/u)
+    const days = db.prepare('SELECT day FROM analytics_daily ORDER BY day').all().map(result => result.day)
+    assert.deepEqual(days, ['2026-09-07', '2026-09-08'])
+  } finally {
+    db.close()
+  }
+})
+
+test('paged daily rollups keep all groups and never expose pages from a stale or incomplete snapshot', async () => {
+  const { db, wrapper } = database()
+  const env = { METRICS: wrapper, ANALYTICS_ACCOUNT_ID: 'a'.repeat(32), ANALYTICS_READ_TOKEN: 'test' }
+  const rows = Array.from({ length: 4105 }, (_, index) => ({
+    event: 'cost_mode_route', app_version: String(index).padStart(5, '0'), count: 2, sample_interval: 1,
+  }))
+  function run(time, data, interrupted = false) {
+    return rollupAnalytics(env, { now: new Date(time), fetchImpl: async (_url, { body }) => {
+      if (!body.includes("blob1 = '2026-09-09'")) return Response.json({ data: [] })
+      const limit = Number(/LIMIT (\d+)/u.exec(body)?.[1])
+      const offset = Number(/OFFSET (\d+)/u.exec(body)?.[1] ?? 0)
+      if (interrupted && offset > 0) return new Response('', { status: 503 })
+      return Response.json({ data: data.slice(offset, offset + limit), rows_before_limit_at_least: data.length })
+    } })
+  }
+  function totals() {
+    return { ...db.prepare("SELECT count(*) AS groups, sum(count) AS events FROM analytics_rollup_events WHERE day='2026-09-09'").get() }
+  }
+  try {
+    await run('2026-09-09T12:00:00.000Z', rows)
+    assert.deepEqual(totals(), { groups: 4105, events: 8210 })
+    await assert.rejects(run('2026-09-09T13:00:00.000Z', rows, true), /unavailable/u)
+    assert.deepEqual(totals(), { groups: 4105, events: 8210 })
+    await run('2026-09-09T14:00:00.000Z', rows.slice(0, 1))
+    await run('2026-09-09T13:00:00.000Z', rows)
+    assert.deepEqual(totals(), { groups: 1, events: 2 })
+  } finally { db.close() }
+})
+
 test('ratios exclude unfinished/cancelled calls and keep guide completion and strategy counts',()=>{
   const rows=[['cost_mode_route','started','main','saving',100],['cost_mode_route','success','main','saving',80],['cost_mode_route','failure','main','saving',10],['cost_mode_route','cancelled','main','saving',5],['cost_mode_route','started','subagent','balanced',50],['cost_mode_route','success','subagent','balanced',40],['cost_mode_route','failure','subagent','balanced',10],['value_mode_call','started','controller','none',999],['cost_mode_guide','shown','hero','none',20],['cost_mode_guide','completed','hero','none',15]].map(([event,outcome,detail,bucket,count])=>({event,outcome,detail,bucket,count}))
   const summary=summarizeCostMode(rows)

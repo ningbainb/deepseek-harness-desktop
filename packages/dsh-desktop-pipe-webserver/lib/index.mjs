@@ -47,63 +47,102 @@ function nodeRequest(request) {
   return stream
 }
 
-function outputQueue() {
-  const values = []
-  const waiters = []
-  let ended = false
-  let failure
-  const settle = () => {
-    while (waiters.length > 0 && (values.length > 0 || ended || failure !== undefined)) {
-      const waiter = waiters.shift()
-      if (values.length > 0) waiter.resolve({ done: false, value: values.shift() })
-      else if (failure !== undefined) waiter.reject(failure)
-      else waiter.resolve({ done: true, value: undefined })
-    }
-  }
-  return {
-    push(value) { values.push(value); settle() },
-    end() { ended = true; settle() },
-    fail(error) { failure = error; settle() },
-    iterable: {
-      [Symbol.asyncIterator]() {
-        return {
-          next() {
-            if (values.length > 0) return Promise.resolve({ done: false, value: values.shift() })
-            if (failure !== undefined) return Promise.reject(failure)
-            if (ended) return Promise.resolve({ done: true, value: undefined })
-            return new Promise((resolve, reject) => waiters.push({ resolve, reject }))
-          },
-        }
-      },
-    },
-  }
-}
+const CARRIER_CHUNK_BYTES = 192 * 1024
+const MAX_CARRIER_WRITE_BYTES = 32 * 1024 * 1024
 
 class CarrierDuplex extends Duplex {
-  constructor(output) {
-    super()
-    this.output = output
+  #input
+  #reading = false
+  #writer
+  #outputController
+
+  constructor(input) {
+    super({ writableHighWaterMark: 64 * 1024 })
+    this.#input = input[Symbol.asyncIterator]?.() ?? input[Symbol.iterator]()
+    const output = new TransformStream({ start: controller => { this.#outputController = controller } })
+    this.#writer = output.writable.getWriter()
+    this.output = output.readable
     this.remoteAddress = LOOPBACK_HOST
+    // Closing the consumer must release a writer even when the upgrade
+    // handler did not attach its own error listener.
+    this.on('error', () => {})
+    void this.#writer.closed.catch(error => this.destroy(error ?? new Error('desktop pipe WebSocket consumer closed')))
   }
 
-  _read() {}
+  _read() {
+    if (this.#reading || this.#input === undefined) return
+    this.#reading = true
+    void this.#readInput(this.#input).catch(error => this.destroy(error)).finally(() => { this.#reading = false })
+  }
+
+  async #readInput(input) {
+    while (!this.destroyed) {
+      const { value, done } = await input.next()
+      if (this.destroyed) return
+      if (done) {
+        this.#input = undefined
+        this.push(null)
+        return
+      }
+      if (typeof value !== 'string' || value.length > 700_000) throw new Error('desktop pipe WebSocket frame is invalid')
+      if (!this.push(Buffer.from(value, 'base64'))) return
+    }
+  }
+
+  write(chunk, encoding, callback) {
+    if (this.#exceedsWriteBudget(chunk, encoding)) {
+      this.#rejectWrite(typeof encoding === 'function' ? encoding : callback)
+      return false
+    }
+    return super.write(chunk, encoding, callback)
+  }
+
+  end(chunk, encoding, callback) {
+    if (chunk != null && typeof chunk !== 'function' && this.#exceedsWriteBudget(chunk, encoding)) {
+      this.#rejectWrite(typeof encoding === 'function' ? encoding : callback)
+      return this
+    }
+    return super.end(chunk, encoding, callback)
+  }
+
+  #exceedsWriteBudget(chunk, encoding) {
+    return !this.destroyed && !this.writableEnded && this.writableLength + Buffer.byteLength(chunk,
+      typeof encoding === 'string' ? encoding : undefined) > MAX_CARRIER_WRITE_BYTES
+  }
+
+  #rejectWrite(callback) {
+    const error = new Error('desktop pipe WebSocket write budget exceeded')
+    if (typeof callback === 'function') queueMicrotask(() => callback(error))
+    this.destroy(error)
+  }
 
   _write(chunk, _encoding, callback) {
-    const bytes = Buffer.from(chunk)
-    for (let offset = 0; offset < bytes.length; offset += 192 * 1024) {
-      this.output.push(bytes.subarray(offset, offset + 192 * 1024).toString('base64'))
+    void this.#writeChunks(chunk).then(() => callback(),
+      error => callback(error ?? new Error('desktop pipe WebSocket consumer closed')))
+  }
+
+  async #writeChunks(bytes) {
+    if (bytes.length > MAX_CARRIER_WRITE_BYTES) throw new Error('desktop pipe WebSocket write budget exceeded')
+    for (let offset = 0; offset < bytes.length; offset += CARRIER_CHUNK_BYTES) {
+      await this.#writer.write(bytes.subarray(offset, offset + CARRIER_CHUNK_BYTES).toString('base64'))
     }
-    callback()
   }
 
   _final(callback) {
-    this.output.end()
-    callback()
+    void this.#writer.close().then(() => callback(), callback)
   }
 
   _destroy(error, callback) {
-    if (error) this.output.fail(error)
-    else this.output.end()
+    const input = this.#input
+    this.#input = undefined
+    // An in-flight read can be waiting on the outer pipe. Close our own
+    // stream now and let that pipe's cancellation release the iterator.
+    if (input?.return) void Promise.resolve().then(() => input.return()).catch(() => {})
+    if (!this.writableFinished) {
+      if (error) this.#outputController.error(error)
+      else this.#outputController.terminate()
+      void this.#writer.abort(error).catch(() => {})
+    }
     callback(error)
   }
 
@@ -430,8 +469,7 @@ export class DesktopPipeWebServer extends Service {
     const protocols = Array.isArray(payload.protocols)
       ? payload.protocols.filter(value => typeof value === 'string' && /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/u.test(value)).slice(0, 8)
       : []
-    const output = outputQueue()
-    const socket = new CarrierDuplex(output)
+    const socket = new CarrierDuplex(input)
     const headers = {
       host: LOOPBACK_HOST,
       origin: `http://${LOOPBACK_HOST}`,
@@ -454,7 +492,10 @@ export class DesktopPipeWebServer extends Service {
     req.socket = socket
     const stop = () => socket.destroy(signal.reason instanceof Error ? signal.reason : undefined)
     if (signal.aborted) stop()
-    else signal.addEventListener('abort', stop, { once: true })
+    else {
+      signal.addEventListener('abort', stop, { once: true })
+      socket.once('close', () => signal.removeEventListener('abort', stop))
+    }
     const head = Buffer.alloc(0)
     Promise.resolve().then(async () => {
       const admission = this.routeAdmission(route, req, url, 'upgrade', signal)
@@ -466,18 +507,7 @@ export class DesktopPipeWebServer extends Service {
         if (!socket.destroyed) await route.handler(req, socket, head, admission.peer)
       })
     }).catch(error => socket.destroy(error instanceof Error ? error : undefined))
-    void (async () => {
-      try {
-        for await (const value of input) {
-          if (typeof value !== 'string' || value.length > 700_000) throw new Error('desktop pipe WebSocket frame is invalid')
-          socket.push(Buffer.from(value, 'base64'))
-        }
-        socket.push(null)
-      } catch (error) {
-        socket.destroy(error instanceof Error ? error : undefined)
-      }
-    })()
-    return output.iterable
+    return socket.output
   }
 }
 

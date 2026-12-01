@@ -164,6 +164,22 @@ describe('read-only aside', () => {
     const part = calls[0]?.messages[0]?.content[0]
     expect(part?.type === 'text' && JSON.parse(part.text)).toEqual({ question: 'sanitized-0', snapshot: 'sanitized-1', history: [{ role: 'user', text: 'sanitized-2' }] })
   })
+  it('restores side replies on the local owner surface only', async () => {
+    const p = proxy()
+    const restore = vi.fn(() => 'local original')
+    const guard = { prepare: (_selection: unknown, texts: readonly string[]) => texts.map(() => 'masked'), restore }
+    const prepare = asidePrivacy(name => name === 'outboundPromptDlp' ? guard : undefined, () => true)
+    const answer = createAsideAnswer(p as unknown as MobileApiProxy, () => async function* () {
+      yield { type: 'text-delta', index: 0, text: 'masked' }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    }, prepare)
+    const request = { sessionId: 's', mode: 'side', history: [], question: 'fixture' }
+    const signal = new AbortController().signal
+    await expect(answer(request, signal, () => true)).resolves.toEqual({ text: 'masked' })
+    expect(restore).not.toHaveBeenCalled()
+    await expect(answer(request, signal, () => true, true)).resolves.toEqual({ text: 'local original' })
+    expect(restore).toHaveBeenCalledTimes(1)
+  })
   it('checks credential markers before the snapshot tail can cut them off', async () => {
     const p = proxy()
     const marker = '-----BEGIN PRIVATE KEY-----'

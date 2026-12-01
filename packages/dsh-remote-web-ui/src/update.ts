@@ -12,6 +12,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { spawn } from 'node:child_process'
+import { safeChildEnvironment } from './safe-child-environment.ts'
 
 /** npm registry base used for version probes. */
 export const NPM_REGISTRY = 'https://registry.npmjs.org'
@@ -387,6 +388,8 @@ export interface UpdateRunDeps {
   packages: readonly string[]
   /** Spawn seam (defaults to child_process.spawn). */
   spawnImpl?: typeof spawn
+  /** Environment prepared by the Desktop privacy policy, when mounted in Desktop. */
+  environment?: NodeJS.ProcessEnv
   /** Hard timeout; the child is killed on expiry. */
   timeoutMs?: number
   /** Platform override (defaults to process.platform; test seam). */
@@ -415,12 +418,15 @@ export function runUpdate(deps: UpdateRunDeps): Promise<UpdateRunResult> {
     const spawnImpl = deps.spawnImpl ?? spawn
     const packages = deps.packages
     const platform = deps.platform ?? process.platform
+    const npmToken = process.env.NPM_TOKEN
+    const environment = deps.environment ?? safeChildEnvironment(npmToken?.trim() ? { NPM_TOKEN: npmToken } : {})
     // Windows ships pnpm/corepack/npx as .cmd shims; Node's spawn cannot
     // start .cmd files directly (ENOENT even when installed), so route
     // them through cmd.exe there. POSIX spawns stay shell-free.
     const spawnOptions: Record<string, unknown> = {
       cwd: deps.profileDir,
       stdio: ['ignore', 'pipe', 'pipe'],
+      env: environment,
       ...(platform === 'win32' ? { shell: true, windowsHide: true } : {}),
     }
     // Ordered fallback chain: each is tried only when the previous one is
@@ -465,6 +471,7 @@ export function runUpdate(deps: UpdateRunDeps): Promise<UpdateRunResult> {
             spawnImpl('taskkill', ['/pid', String(pid), '/t', '/f'], {
               stdio: 'ignore',
               windowsHide: true,
+              env: safeChildEnvironment({}, environment),
             })
           } catch {
             // Best-effort kill; fall through to the timeout result.

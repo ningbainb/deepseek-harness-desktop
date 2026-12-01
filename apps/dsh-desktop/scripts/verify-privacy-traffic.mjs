@@ -18,6 +18,8 @@ const home = join(root, 'home'), userData = join(root, 'user-data'), workspace =
 const logPath = join(root, 'probe.log')
 const collector = 'dsh-otel-collector.deepseeksvc.com'
 const marker = 'Privacy transport verification complete.'
+const dlpFixture = 'sk-' + 'synthetic_fixture_'.repeat(3)
+const protectedReply = 'Restored local fixture: '
 const requests = []
 let collectorConnections = 0
 const network = createServer((_req, res) => res.writeHead(502).end())
@@ -30,14 +32,22 @@ const mock = createServer(async (req, res) => {
   const chunks = []
   for await (const chunk of req) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks).toString())
+  const modelText = JSON.stringify(body.messages)
+  const privateMarker = modelText.match(/\{\{DSH-SECRET-[a-f0-9]{16}\.\d+\}\}/u)?.[0]
   requests.push({ log: Object.hasOwn(body, 'dsh_session_log'), packages: Object.hasOwn(body, 'dsh_plugin_packages'),
-    official: typeof req.headers['x-deepseek-harness-user-id'] === 'string', stream: body.stream })
+    official: typeof req.headers['x-deepseek-harness-user-id'] === 'string', stream: body.stream,
+    projected: Boolean(privateMarker), rawFixtureReachedModel: modelText.includes(dlpFixture) })
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   const send = (type, value) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...value }) + '\n\n')
   send('message_start', { message: { id: 'msg_privacy_fixture', model: body.model, type: 'message', role: 'assistant', content: [],
     stop_reason: null, stop_sequence: null, usage: { input_tokens: 10, output_tokens: 0 } } })
   send('content_block_start', { index: 0, content_block: { type: 'text', text: '' } })
-  send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: marker } })
+  if (privateMarker) {
+    send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: protectedReply + privateMarker.slice(0, 12) } })
+    send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: privateMarker.slice(12) } })
+  } else {
+    send('content_block_delta', { index: 0, delta: { type: 'text_delta', text: marker } })
+  }
   send('content_block_stop', { index: 0 })
   send('message_delta', { delta: { stop_reason: 'end_turn', stop_sequence: null }, usage: { output_tokens: 5 } })
   send('message_stop', {})
@@ -92,6 +102,25 @@ try {
     await delay(500)
   }
   assert.ok(streamed, 'official provider must consume the local Messages SSE stream')
+  await page.evaluate(async () => {
+    const response = await fetch('/api/dsh-privacy-shield/config', {
+      method: 'PUT', headers: { 'x-dsh-privacy-shield': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ dlp: { mode: 'reversible-redact', bypassForLoopbackModels: false } }),
+    })
+    if (!response.ok) throw new Error('DLP fixture policy failed: ' + response.status)
+  })
+  const privateRequest = await rpc(page, 'session.prompt', { sessionId, requestId: crypto.randomUUID(), mode: 'queue',
+    content: [{ type: 'text', text: 'Repeat only this synthetic fixture: ' + dlpFixture }] })
+  assert.equal(privateRequest.accepted, true)
+  let restored = false
+  for (let i = 0; i < 60; i++) {
+    const history = await rpc(page, 'session.page', { address: { kind: 'session', sessionId }, maxMessages: 10 })
+    if (JSON.stringify(history).includes(protectedReply + dlpFixture)) { restored = true; break }
+    await delay(500)
+  }
+  assert.ok(requests.some(req => req.projected), 'the selected adapter must receive a detached redacted request')
+  assert.ok(requests.every(req => !req.rawFixtureReachedModel), 'sensitive input must not reach the model')
+  assert.ok(restored, 'the split placeholder must be restored in the local assistant reply')
   assert.ok(requests.length > 0)
   assert.ok(requests.every(req => req.official && req.stream && !req.log && !req.packages))
   const feedback = await rpc(page, 'sessionFeedback.record', { sessionId, category: 'security-privacy-permission', text: 'Local feedback fixture.' })
@@ -118,7 +147,7 @@ try {
   assert.equal(collectorConnections, 0)
   await rm(root, { recursive: true, force: true })
   console.log(JSON.stringify({ modelRequests: requests.length, collectorConnections, feedbackRecorded: true,
-    hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, streamed }))
+    hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, streamed, restored }))
 } catch (error) {
   console.error('Isolated privacy test home:', root)
   throw error

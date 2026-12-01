@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import { safeChildEnvironment } from './safe-child-environment.ts'
 import {
   BRIDGE_ROW_ID,
   PINNED_WINDOWS_MCP_VERSION,
@@ -165,7 +166,7 @@ export function processesUnder(root: string, entries: readonly ProcessEntry[], p
   })
 }
 
-export function listProcesses(options: { timeoutMs?: number; platform?: NodeJS.Platform; spawnImpl?: typeof spawn } = {}): Promise<ProcessEntry[]> {
+export function listProcesses(options: { timeoutMs?: number; platform?: NodeJS.Platform; spawnImpl?: typeof spawn; environment?: NodeJS.ProcessEnv } = {}): Promise<ProcessEntry[]> {
   const platform = options.platform ?? process.platform
   if (platform !== 'win32') return Promise.resolve([])
   const timeoutMs = options.timeoutMs ?? PROCESS_SCAN_TIMEOUT_MS
@@ -188,7 +189,7 @@ export function listProcesses(options: { timeoutMs?: number; platform?: NodeJS.P
       child = launcher(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCAN_SCRIPT],
-        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+        { env: options.environment ?? safeChildEnvironment(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
       )
       child.stdout?.setEncoding('utf8')
       child.stdout?.on('data', (chunk: string) => {
@@ -427,6 +428,7 @@ export interface ToolchainInstallerOptions {
   /** Current Host settings when publishing a completed install's profile. */
   getSettings?: () => WinControlSettings
   spawnImpl?: typeof spawn
+  getEnvironment?: () => NodeJS.ProcessEnv | undefined
   probeMirrorsImpl?: typeof probeMirrors
   listProcessesImpl?: typeof listProcesses
   writeOverrideImpl?: typeof writeBridgeOverrideFile
@@ -457,7 +459,7 @@ export function createToolchainInstaller(options: ToolchainInstallerOptions = {}
   function runUvInstall(version: string, indexUrl: string, toolDir: string, logs: string[]): Promise<{ ok: boolean; error?: string }> {
     return new Promise((resolve) => {
       const env = {
-        ...process.env,
+        ...(options.getEnvironment?.() ?? safeChildEnvironment()),
         UV_TOOL_DIR: toolDir,
         UV_PYTHON_INSTALL_DIR: join(home, 'win-control', 'python'),
       }
@@ -513,7 +515,7 @@ export function createToolchainInstaller(options: ToolchainInstallerOptions = {}
     runningPromise = (async () => {
       try {
         const targetToolRoot = versionToolRoot(toolchainRoot, version)
-        const running = processesUnder(targetToolRoot, await listProcessesImpl())
+        const running = processesUnder(targetToolRoot, await listProcessesImpl({ environment: options.getEnvironment?.() }))
         if (running.length > 0) {
           const msg = `检测到 windows-mcp 仍在运行（PID: ${running.map(p => p.pid).join(', ')}），请先停止后再安装或覆盖。`
           appendLog(logs, msg)

@@ -91,6 +91,15 @@ describe('TunnelManager', () => {
     expect(cloudflaredRuntimePath({ CLOUDFLARED_BIN: 'custom/cloudflared' })).toBe(resolve('custom/cloudflared'))
   })
 
+  it('does not acquire cloudflared when the runtime has no HTTP origin', async () => {
+    const h = makeHarness()
+    h.manager.start('http://127.0.0.1:0')
+    await new Promise(resolve => setImmediate(resolve))
+    expect(h.ensure).not.toHaveBeenCalled()
+    expect(h.tunnels).toHaveLength(0)
+    expect(h.manager.info).toEqual({ phase: 'failed', error: 'Automatic tunnel requires a local HTTP listener' })
+  })
+
   it('mints a URL: starting → running with the URL surfaced', async () => {
     const h = makeHarness()
     h.manager.start('http://127.0.0.1:3080')
@@ -125,6 +134,29 @@ describe('TunnelManager', () => {
     expect(h.manager.info.phase).toBe('starting')
     second.emitUrl('https://b.trycloudflare.com')
     expect(h.manager.info.url).toBe('https://b.trycloudflare.com')
+  })
+
+  it('ignores binary readiness from a superseded origin', async () => {
+    let finishOld!: () => void
+    let finishCurrent!: () => void
+    const pending = [
+      new Promise<void>(resolve => { finishOld = resolve }),
+      new Promise<void>(resolve => { finishCurrent = resolve }),
+    ]
+    const factory = vi.fn(() => new FakeTunnel())
+    const manager = new TunnelManager({ factory, ensureBinary: () => pending.shift()! })
+    try {
+      manager.start('http://127.0.0.1:3080')
+      manager.start('http://127.0.0.1:0')
+      manager.start('http://127.0.0.1:3081')
+      finishOld()
+      await new Promise(resolve => setImmediate(resolve))
+      expect(factory).not.toHaveBeenCalled()
+      finishCurrent()
+      await vi.waitFor(() => expect(factory).toHaveBeenCalledExactlyOnceWith('http://127.0.0.1:3081'))
+    } finally {
+      manager.dispose()
+    }
   })
 
   it('fails on URL timeout, then retries with backoff', async () => {

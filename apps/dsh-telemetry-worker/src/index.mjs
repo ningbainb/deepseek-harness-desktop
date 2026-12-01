@@ -307,10 +307,33 @@ function countryCode(request, seams, fallback = 'XX') {
   return typeof value === 'string' && /^[A-Z]{2}$/u.test(value) ? value : fallback
 }
 
+const RATE_LIMIT_HEADERS = { 'retry-after': '60', 'cache-control': 'no-store' }
+
+async function ingestThrottle(request, env, route) {
+  const visitor = env.INGEST_VISITOR_LIMIT
+  const routeLimit = env.INGEST_ROUTE_LIMIT
+  if (!visitor && !routeLimit && !request.cf && new URL(request.url).hostname !== ADMIN_HOSTNAME) return 0
+  if (!visitor?.limit || !routeLimit?.limit) return 503
+  const ip = request.headers.get('cf-connecting-ip')?.trim()
+  const visitorKey = ip && ip.length <= 64 && /^[a-f0-9.:]+$/iu.test(ip) ? ip : 'unknown'
+  try {
+    if (!(await visitor.limit({ key: `${route}/${visitorKey}` }))?.success) return 429
+    return (await routeLimit.limit({ key: route }))?.success ? 0 : 429
+  } catch {
+    return 503
+  }
+}
+
+function throttleMessage(status) {
+  return status === 429 ? 'too many requests' : 'ingestion temporarily unavailable'
+}
+
 async function handleProductEvents(request, env, seams) {
   if (request.method !== 'POST') return response(405, 'method not allowed', { allow: 'POST' })
   if (request.headers.has('origin')) return response(403, 'forbidden')
   if (env?.INGEST_ENABLED !== '1') return response(204)
+  const throttle = await ingestThrottle(request, env, 'product')
+  if (throttle) return response(throttle, throttleMessage(throttle), RATE_LIMIT_HEADERS)
 
   const parsed = await parseBody(request)
   if (parsed.status) return response(parsed.status, parsed.status === 413 ? 'request too large' : 'invalid request')
@@ -336,6 +359,8 @@ async function handleDownloadClick(request, env, seams) {
     return downloadResponse(405, 'method not allowed', origin, { allow: 'POST' })
   }
   if (env?.INGEST_ENABLED !== '1') return downloadResponse(204, null, origin)
+  const throttle = await ingestThrottle(request, env, 'download')
+  if (throttle) return downloadResponse(throttle, throttleMessage(throttle), origin, RATE_LIMIT_HEADERS)
   const parsed = await parseDownloadClick(request)
   if (parsed.status) {
     return downloadResponse(

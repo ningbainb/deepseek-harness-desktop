@@ -26,6 +26,7 @@ export declare class ImHubManager {
     private readonly queue;
     private readonly events;
     private readonly adapters;
+    private readonly generations;
     readonly approvalBridge: ApprovalBridge;
     readonly harnessBridge: HarnessBridge;
     private lastContextByConversation;
@@ -41,6 +42,7 @@ export declare class ImHubManager {
     }>;
     handleWebhook(channelId: 'wecom' | 'webhook', req: WebhookHttpInput): Promise<WebhookHttpOutput>;
     handleInbound(message: InboundMessage): Promise<void>;
+    private dispatchInbound;
     getStateSnapshot(): ImHubStateSnapshot;
     dispose(): Promise<void>;
     private pushEvent;

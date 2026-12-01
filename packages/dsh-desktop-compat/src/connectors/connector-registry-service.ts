@@ -7,6 +7,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
 import { loadBuiltinCatalog } from './builtin-catalog.ts'
+import { isConversationTencentDocs, TENCENT_DOCS_CAPABILITY, type ConversationConnector } from './conversation-connector.ts'
 import { ConnectorSecretVault } from './secret-vault.ts'
 import {
   WORK_OFFICE_PRESET_ID,
@@ -744,6 +745,7 @@ export class ConnectorRegistryService {
   private statuses = new Map<string, ConnectorStatus>()
   private diagnostics = new Map<string, ConnectorDiagnosticResult>()
   private mcpDisposers = new Map<string, () => void>()
+  private conversationConnectorVersion = 0
   private loginSessions = new Map<string, ConnectorLoginSession>()
   private loginChildren = new Map<string, LoginChildProcessLike>()
   private skillControl?: { invalidate(): void }
@@ -1214,6 +1216,7 @@ export class ConnectorRegistryService {
       },
     }
     this.persisted.connectors[entry.id] = nextConfig
+    if (entry.id === TENCENT_DOCS_CAPABILITY) this.conversationConnectorVersion++
     if (!nextConfig.enabled) {
       this.statuses.set(entry.id, 'disabled')
       this.unmountMcp(entry.id)
@@ -1510,11 +1513,35 @@ export class ConnectorRegistryService {
     return result
   }
 
+  async conversationConnector(): Promise<ConversationConnector> {
+    await this.ensureLoaded()
+    const entry = this.catalog.connectors.find(item => item.id === TENCENT_DOCS_CAPABILITY)
+    if (!entry || !entry.platforms.includes(this.platform as 'win32' | 'darwin' | 'linux')) return { state: 'unavailable' }
+    const config = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
+    if (!isConversationTencentDocs({ entry, config, activeDriver: this.activeDriverFor(entry, config) })) return { state: 'unavailable' }
+    const credential = await this.secretVault.secretRevision(entry.id, 'default', 'token')
+    const status = this.statuses.get(entry.id)
+    if (!credential || status === 'auth_expired') return { state: 'setup-required' }
+    if (config.enabled && status === 'connected') return { state: 'connected' }
+    return { state: 'available', revision: JSON.stringify([this.conversationConnectorVersion, config.enabled, credential]) }
+  }
+
+  async conversationConnectorAuthorization(revision: string): Promise<string | undefined> {
+    const current = await this.conversationConnector()
+    if (current.state !== 'available' || current.revision !== revision) return undefined
+    const token = await this.secretVault.getSecret(TENCENT_DOCS_CAPABILITY, 'default', 'token')
+    const latest = await this.conversationConnector()
+    if (latest.state === 'available' && latest.revision === revision && token && !/[\r\n]/u.test(token)) {
+      return 'Bearer ' + token
+    }
+  }
+
   async disconnect(connectorId: string): Promise<ConnectorStateSnapshot> {
     await this.ensureLoaded()
     const entry = this.getEntryOrThrow(connectorId)
     const current = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
     this.persisted.connectors[entry.id] = { ...current, enabled: false }
+    if (entry.id === TENCENT_DOCS_CAPABILITY) this.conversationConnectorVersion++
     this.statuses.set(entry.id, 'disabled')
     this.unmountMcp(entry.id)
     this.diagnostics.delete(entry.id)

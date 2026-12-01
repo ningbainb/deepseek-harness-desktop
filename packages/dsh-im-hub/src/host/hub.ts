@@ -19,14 +19,34 @@ import { approvalDestination } from './core/approval-destination.ts'
 import { formatHelpMessage, parseControlCommand } from './core/commands.ts'
 import { ConversationQueue } from './core/conversation-queue.ts'
 import { HarnessBridge, buildConversationKey, type TurnRunner } from './core/harness-bridge.ts'
+import { ImWorkspaceUnavailableError } from './core/workspace-admission.ts'
 import type {
   ChannelAdapter,
   FetchLike,
   InboundMessage,
+  OutboundReply,
   WebSocketFactory,
   WebhookHttpInput,
   WebhookHttpOutput,
 } from './core/types.ts'
+
+function integrationIdentity(settings: ImHubSettings, channel: ChannelId): string {
+  // These fields identify both the inbound credentials and the outbound destination.
+  const { feishu, dingtalk, wecom, webhook } = settings.channels
+  const fields = {
+    feishu: [feishu.domain, feishu.appId, feishu.appSecret],
+    dingtalk: [dingtalk.clientId, dingtalk.clientSecret, dingtalk.robotCode],
+    wecom: [wecom.mode, wecom.corpId, wecom.corpSecret, wecom.agentId, wecom.token, wecom.encodingAesKey, wecom.webhookUrl],
+    webhook: [webhook.signingSecret, webhook.outboundUrl, Object.entries(webhook.outboundHeaders).sort()],
+  }
+  return JSON.stringify([settings.enabled && settings.channels[channel].enabled, fields[channel]])
+}
+
+interface IntegrationGeneration {
+  identity: string
+  revision: number
+  controller: AbortController
+}
 
 export interface ImHubManagerOptions {
   ctx?: Context
@@ -53,6 +73,7 @@ export class ImHubManager {
   private readonly queue = new ConversationQueue(16)
   private readonly events: DiagnosticEvent[] = []
   private readonly adapters: Record<ChannelId, ChannelAdapter>
+  private readonly generations: Record<ChannelId, IntegrationGeneration>
   readonly approvalBridge: ApprovalBridge
   readonly harnessBridge: HarnessBridge
 
@@ -61,6 +82,10 @@ export class ImHubManager {
 
   constructor(options: ImHubManagerOptions = {}) {
     this.settings = options.initialSettings ?? defaultSettings()
+    this.generations = Object.fromEntries(CHANNEL_IDS.map(channel => [
+      channel,
+      { identity: integrationIdentity(this.settings, channel), revision: 0, controller: new AbortController() },
+    ])) as Record<ChannelId, IntegrationGeneration>
 
     this.harnessBridge = new HarnessBridge({
       ctx: options.ctx,
@@ -80,16 +105,17 @@ export class ImHubManager {
         const conversationId = rest.join(':')
         const adapter = this.adapters[channel as ChannelId]
         if (!adapter) return undefined
+        const { signal } = this.generations[channel as ChannelId].controller
         const replyContext = binding.lastReplyContext
         const { notify, reviewerId } = approvalDestination(this.settings, channel as ChannelId, conversationId, binding)
         if (!notify) return undefined
         return {
           conversationKey: binding.conversationKey,
           reviewerId,
-          sendPrompt: (text: string) => adapter.send(conversationId, {
-            text,
-            replyContext,
-          }),
+          sendPrompt: async (text: string) => {
+            signal.throwIfAborted()
+            await adapter.send(conversationId, { text, replyContext })
+          },
         }
       },
     })
@@ -99,7 +125,7 @@ export class ImHubManager {
     this.adapters = {
       feishu: new FeishuAdapter({
         getConfig: () => this.settings.channels.feishu,
-        onMessage: onInbound,
+        onMessage: (msg) => this.dispatchInbound(msg),
         onEvent: (level, message) => this.pushEvent('feishu', level, message),
         fetchImpl: options.fetchImpl,
         webSocketFactory: options.webSocketFactory,
@@ -113,7 +139,7 @@ export class ImHubManager {
       }),
       wecom: new WeComAdapter({
         getConfig: () => this.settings.channels.wecom,
-        onMessage: onInbound,
+        onMessage: (msg) => this.dispatchInbound(msg),
         onEvent: (level, message) => this.pushEvent('wecom', level, message),
         fetchImpl: options.fetchImpl,
       }),
@@ -145,6 +171,20 @@ export class ImHubManager {
     if (this.disposed) return
     this.settings = next
     this.approvalBridge.setDualApproval(next.dualApproval)
+    for (const channel of CHANNEL_IDS) {
+      const generation = this.generations[channel]
+      const identity = integrationIdentity(next, channel)
+      if (generation.identity === identity) continue
+      generation.controller.abort()
+      this.generations[channel] = {
+        identity, revision: generation.revision + 1, controller: new AbortController(),
+      }
+      for (const key of this.lastContextByConversation.keys()) {
+        if (key.startsWith(`${channel}:`)) this.lastContextByConversation.delete(key)
+      }
+      void this.harnessBridge.resetChannel(channel, key => this.approvalBridge.cancelConversation(key))
+        .catch(() => this.pushEvent(channel, 'warn', 'could not reset previous IM conversation'))
+    }
 
     if (!next.enabled) {
       await Promise.all(CHANNEL_IDS.map((id) => this.adapters[id].stop()))
@@ -200,7 +240,12 @@ export class ImHubManager {
   }
 
   async handleInbound(message: InboundMessage): Promise<void> {
-    if (this.disposed || !this.settings.enabled) return
+    return this.dispatchInbound(message)
+  }
+
+  // Callback transports can check admission synchronously while the turn runs in its lane.
+  private dispatchInbound(message: InboundMessage): Promise<void> | void {
+    if (this.disposed || !this.settings.enabled || !this.settings.channels[message.channel].enabled) return
     const policy = this.settings.channels[message.channel].access
     const access = evaluateAccess(message, policy)
     if (!access.allowed) {
@@ -209,33 +254,47 @@ export class ImHubManager {
     }
 
     const key = buildConversationKey(message.channel, message.conversationId)
+    const generation = this.generations[message.channel]
+    const { signal } = generation.controller
+    const lane = `${generation.revision}:${key}`
+    const cmd = parseControlCommand(message.text)
+    if (!cmd && this.queue.isFull(lane)) throw new Error('conversation queue full')
     if (message.replyContext) {
       this.lastContextByConversation.set(key, message.replyContext)
     }
 
     const adapter = this.adapters[message.channel]
+    const deliver = async (reply: OutboundReply) => {
+      if (!signal.aborted) await adapter.send(message.conversationId, reply)
+    }
     const sendReply = async (text: string) => {
-      await adapter.send(message.conversationId, {
+      await deliver({
         text,
         replyContext: message.replyContext ?? this.lastContextByConversation.get(key),
       })
     }
+    const workspaceLabel = () => {
+      try {
+        return `\`${this.harnessBridge.resolveWorkspacePath(key)}\``
+      } catch (error) {
+        if (error instanceof ImWorkspaceUnavailableError) return '无可用的已登记工作区'
+        throw error
+      }
+    }
 
-    const cmd = parseControlCommand(message.text)
-    if (cmd) {
+    if (cmd) return (async () => {
       switch (cmd.kind) {
         case 'help':
           await sendReply(formatHelpMessage(message.channel))
           return
         case 'status': {
           const binding = this.harnessBridge.getBinding(key)
-          const wsPath = this.harnessBridge.resolveWorkspacePath(key)
           const pending = this.approvalBridge.pendingForConversation(key)
           await sendReply([
             `IM Hub 状态 (${message.channel})`,
             `- 会话绑定: ${binding ? `已连接 (${binding.sessionId})` : '未启动（发送消息后自动创建）'}`,
-            `- 当前工作区: \`${wsPath}\``,
-            `- 队列忙碌: ${this.queue.isBusy(key) ? '是' : '否'} (深度 ${this.queue.depth(key)})`,
+            `- 当前工作区: ${workspaceLabel()}`,
+            `- 队列忙碌: ${this.queue.isBusy(lane) ? '是' : '否'} (深度 ${this.queue.depth(lane)})`,
             `- 待审工具调用: ${pending.length}`,
           ].join('\n'))
           return
@@ -253,11 +312,17 @@ export class ImHubManager {
         }
         case 'workspace': {
           if (!cmd.path) {
-            await sendReply(`当前绑定工作区: \`${this.harnessBridge.resolveWorkspacePath(key)}\``)
+            await sendReply(`当前绑定工作区: ${workspaceLabel()}`)
             return
           }
-          const updated = await this.harnessBridge.setWorkspace(key, cmd.path)
-          await sendReply(`已切换工作区为 \`${updated}\` 并重置会话上下文。`)
+          try {
+            const updated = await this.harnessBridge.setWorkspace(key, cmd.path, signal)
+            await sendReply(`已切换工作区为 \`${updated}\` 并重置会话上下文。`)
+          } catch (error) {
+            if (signal.aborted) return
+            if (!(error instanceof ImWorkspaceUnavailableError)) throw error
+            await sendReply(error.message)
+          }
           return
         }
         case 'approve':
@@ -284,16 +349,21 @@ export class ImHubManager {
           return
         }
       }
+    })()
+
+    if (this.settings.busyMode === 'steer' && this.queue.isBusy(lane)) {
+      void this.harnessBridge.stopConversation(key).catch(() => {
+        this.pushEvent(message.channel, 'warn', 'could not interrupt active IM turn')
+      })
     }
 
-    if (this.settings.busyMode === 'steer' && this.queue.isBusy(key)) {
-      await this.harnessBridge.stopConversation(key)
-    }
-
-    await this.queue.enqueue(key, async () => {
+    return this.queue.enqueue(lane, async () => {
+      const config = this.settings.channels[message.channel]
+      if (signal.aborted || !evaluateAccess(message, config.access).allowed) return
       try {
-        await this.harnessBridge.runTurn(message, (reply) => adapter.send(message.conversationId, reply))
+        await this.harnessBridge.runTurn(message, deliver, signal)
       } catch (error) {
+        if (signal.aborted) return
         const msg = error instanceof Error ? error.message : String(error)
         this.pushEvent(message.channel, 'error', `turn failed: ${msg}`)
         await sendReply(`处理消息时出现异常: ${msg}`).catch(() => {})
@@ -322,6 +392,7 @@ export class ImHubManager {
   async dispose(): Promise<void> {
     if (this.disposed) return
     this.disposed = true
+    for (const channel of CHANNEL_IDS) this.generations[channel].controller.abort()
     this.approvalBridge.disposeAll()
     await Promise.all(CHANNEL_IDS.map((id) => this.adapters[id].stop()))
     await this.harnessBridge.disposeAll()

@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { getHostService, } from "../../core/host-types.js";
 import { splitMessageChunks } from "./commands.js";
+import { admitWorkspace, getWorkspaceScope, ImWorkspaceUnavailableError } from "./workspace-admission.js";
 function extractTextBlocks(content) {
     if (!Array.isArray(content))
         return '';
@@ -84,25 +85,23 @@ export class HarnessBridge {
         return undefined;
     }
     resolveWorkspacePath(conversationKey) {
-        const override = this.workspaceOverrides.get(conversationKey);
-        if (override)
-            return override;
-        const configured = this.getDefaultWorkspacePath().trim();
-        if (configured)
-            return configured;
-        if (this.ctx) {
-            const registry = getHostService(this.ctx, 'workspaceRegistry');
-            const first = registry?.list?.()?.[0]?.path;
-            if (first)
-                return first;
-        }
-        return process.cwd();
+        const requested = this.workspaceOverrides.get(conversationKey) ?? this.getDefaultWorkspacePath().trim();
+        if (this.ctx)
+            return admitWorkspace(this.ctx, requested).path;
+        if (this.customTurnRunner)
+            return requested || process.cwd();
+        throw new ImWorkspaceUnavailableError();
     }
-    async setWorkspace(conversationKey, nextPath) {
-        const resolved = nextPath.trim();
-        if (!resolved) {
+    async setWorkspace(conversationKey, nextPath, signal) {
+        const requested = nextPath.trim();
+        if (!requested) {
             return this.resolveWorkspacePath(conversationKey);
         }
+        if (!this.ctx)
+            throw new ImWorkspaceUnavailableError();
+        await getWorkspaceScope(this.ctx).ready?.();
+        signal?.throwIfAborted();
+        const resolved = admitWorkspace(this.ctx, requested).path;
         this.workspaceOverrides.set(conversationKey, resolved);
         await this.resetConversation(conversationKey);
         return resolved;
@@ -115,9 +114,14 @@ export class HarnessBridge {
         return true;
     }
     async resetConversation(conversationKey) {
+        const inflight = this.inflightOpen.get(conversationKey);
+        if (inflight) {
+            this.inflightOpen.delete(conversationKey);
+            inflight.controller.abort();
+        }
         const binding = this.bindings.get(conversationKey);
         if (!binding)
-            return false;
+            return Boolean(inflight);
         this.bindings.delete(conversationKey);
         this.sessionToKey.delete(binding.sessionId);
         this.sessionToKey.delete(binding.agentId);
@@ -126,19 +130,27 @@ export class HarnessBridge {
         await binding.handle?.dispose().catch(() => { });
         return true;
     }
-    async runTurn(message, sendReply) {
+    async runTurn(message, sendReply, signal) {
         const key = buildConversationKey(message.channel, message.conversationId);
+        if (this.ctx)
+            await getWorkspaceScope(this.ctx).ready?.();
+        signal?.throwIfAborted();
         const workspacePath = this.resolveWorkspacePath(key);
         let replyText = '';
         if (this.customTurnRunner) {
             replyText = await this.customTurnRunner(message, key, workspacePath);
         }
         else {
-            const binding = await this.getOrCreateBinding(key, workspacePath);
+            const binding = await this.getOrCreateBinding(key, workspacePath, signal);
+            signal?.throwIfAborted();
+            if (!this.ctx || this.resolveWorkspacePath(key) !== binding.workspacePath || this.bindings.get(key) !== binding) {
+                throw new ImWorkspaceUnavailableError();
+            }
+            const { service, scope } = admitWorkspace(this.ctx, binding.workspacePath);
             binding.lastActivity = Date.now();
             binding.lastReplyContext = message.replyContext;
             binding.audience = { chatType: message.chatType, senderId: message.senderId };
-            replyText = await this.executeAgentTurn(binding, message);
+            replyText = await service.run(scope, () => this.executeAgentTurn(binding, message));
         }
         const chunks = splitMessageChunks(replyText, this.getMaxReplyChars());
         for (const chunk of chunks) {
@@ -148,26 +160,41 @@ export class HarnessBridge {
             });
         }
     }
+    async resetChannel(channel, onReset) {
+        const prefix = `${channel}:`;
+        const keys = new Set([...this.bindings.keys(), ...this.inflightOpen.keys(), ...this.workspaceOverrides.keys()]);
+        await Promise.all([...keys].filter(key => key.startsWith(prefix)).map(async (key) => {
+            this.workspaceOverrides.delete(key);
+            onReset(key);
+            await this.resetConversation(key);
+        }));
+    }
     async disposeAll() {
-        const keys = [...this.bindings.keys()];
+        const keys = new Set([...this.bindings.keys(), ...this.inflightOpen.keys()]);
         for (const key of keys) {
             await this.resetConversation(key);
         }
     }
-    async getOrCreateBinding(conversationKey, workspacePath) {
+    async getOrCreateBinding(conversationKey, workspacePath, signal) {
         const existing = this.bindings.get(conversationKey);
-        if (existing)
+        if (existing?.workspacePath === workspacePath)
             return existing;
+        if (existing)
+            await this.resetConversation(conversationKey);
+        signal?.throwIfAborted();
         const inflight = this.inflightOpen.get(conversationKey);
         if (inflight)
-            return inflight;
-        const task = this.createBinding(conversationKey, workspacePath);
-        this.inflightOpen.set(conversationKey, task);
+            return inflight.task;
+        const controller = new AbortController();
+        const task = this.createBinding(conversationKey, workspacePath, controller.signal);
+        this.inflightOpen.set(conversationKey, { controller, task });
         try {
             return await task;
         }
         finally {
-            this.inflightOpen.delete(conversationKey);
+            if (this.inflightOpen.get(conversationKey)?.controller === controller) {
+                this.inflightOpen.delete(conversationKey);
+            }
         }
     }
     async resolveDefaultAgentOptions() {
@@ -201,18 +228,33 @@ export class HarnessBridge {
         }
         return undefined;
     }
-    async createBinding(conversationKey, workspacePath) {
-        const agents = this.ctx ? getHostService(this.ctx, 'agents') : undefined;
-        if (!agents?.create) {
+    async createBinding(conversationKey, workspacePath, signal) {
+        const ctx = this.ctx;
+        const agents = ctx ? getHostService(ctx, 'agents') : undefined;
+        if (!ctx || !agents?.create) {
             throw new Error('DSH agents service is unavailable');
         }
+        const create = agents.create.bind(agents);
         const sessionId = `session-${randomUUID()}`;
         const agentOptions = await this.resolveDefaultAgentOptions();
-        const created = await agents.create({
+        signal.throwIfAborted();
+        if (this.resolveWorkspacePath(conversationKey) !== workspacePath)
+            throw new ImWorkspaceUnavailableError();
+        const { service, scope } = admitWorkspace(ctx, workspacePath);
+        const created = await service.run(scope, () => create({
             sessionId,
             meta: { cwd: workspacePath },
             ...(agentOptions ? { agentOptions } : {}),
-        });
+        }));
+        try {
+            signal.throwIfAborted();
+            if (this.resolveWorkspacePath(conversationKey) !== workspacePath)
+                throw new ImWorkspaceUnavailableError();
+        }
+        catch (error) {
+            await created.dispose().catch(() => { });
+            throw error;
+        }
         const binding = {
             conversationKey,
             sessionId,
@@ -234,7 +276,7 @@ export class HarnessBridge {
             ? `[${message.senderName ?? message.senderId} (${message.senderId})] `
             : '';
         const promptText = `${senderPrefix}${message.text}`;
-        try {
+        const run = async () => {
             binding.agent.followup({
                 id: randomUUID(),
                 role: 'user',
@@ -242,6 +284,13 @@ export class HarnessBridge {
                 source: { kind: 'user' },
             });
             await binding.agent.whenIdle();
+        };
+        const privacy = this.ctx && getHostService(this.ctx, 'outboundPromptDlp');
+        try {
+            if (privacy?.withExternalDelivery)
+                await privacy.withExternalDelivery(binding.sessionId, run);
+            else
+                await run();
         }
         catch (error) {
             this.onLog?.('warn', `turn interrupted for ${binding.conversationKey}: ${error instanceof Error ? error.message : String(error)}`);

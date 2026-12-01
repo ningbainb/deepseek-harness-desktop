@@ -1,6 +1,6 @@
 import * as sql from './analytics-sql.mjs'
 import { costDimensions, isFailure, legacyCostEvent } from '../../dsh-desktop/src/cost-mode-events.mjs'
-import { rollupAnalytics } from './analytics-rollup.mjs'
+import { MAX_ROLLUP_PAGES, rollupAnalytics } from './analytics-rollup.mjs'
 
 const HIGH_FREQUENCY = new Set(['surface_opened', 'dock_entry_impression', 'dock_nudge_shown', 'dock_nudge_dismissed', 'dock_entry_click', 'dock_opened', 'feature_dock_setting'])
 export const CLEANUP_WRITE_BUDGET = 350
@@ -82,9 +82,7 @@ export class AnalyticsService {
         actors.set(JSON.stringify([event.dailyActor, event.monthlyActor, ...actorDimensions]), { event, dimensions: actorDimensions })
         if (schema >= 4 && event.name === 'app_launch') {
           const values = [day, event.installationActor, event.appVersion, event.name, event.outcome, event.detail]
-          const key = JSON.stringify(values), previous = observations.get(key)
-          if (previous) previous.count++
-          else observations.set(key, { values, count: 1 })
+          observations.set(JSON.stringify(values), values)
         }
         if (schema >= 3 && event.name === 'app_launch') launches.set(event.installationActor, event)
       }
@@ -92,7 +90,8 @@ export class AnalyticsService {
       for (const { event, dimensions } of actors.values()) if (event.name === 'app_launch' || event.name.startsWith('update_')) statements.push(
         db.prepare(sql.MONTHLY_ACTOR_INSERT_SQL).bind(month, event.monthlyActor, ...dimensions),
       )
-      for (const { values } of observations.values()) statements.push(db.prepare('INSERT OR IGNORE INTO product_release_daily (day,installation_actor,app_version,event,outcome,detail,count) VALUES (?,?,?,?,?,?,?)').bind(...values, 0))
+      // This table tracks distinct installation observations. Event counts come from Analytics Engine.
+      for (const values of observations.values()) statements.push(db.prepare('INSERT OR IGNORE INTO product_release_daily (day,installation_actor,app_version,event,outcome,detail,count) VALUES (?,?,?,?,?,?,?)').bind(...values, 0))
       if (observations.size) statements.push(db.prepare("INSERT OR IGNORE INTO product_measurement_coverage (metric, started_day) VALUES ('release-observations', ?)").bind(day))
       for (const event of launches.values()) statements.push(
         db.prepare(sql.INSTALLATION_FIRST_SEEN_INSERT_SQL).bind(event.installationActor, day, event.appVersion),
@@ -128,7 +127,7 @@ export class AnalyticsService {
     }
     cleanup.push(
       { name: 'failure-retention', table: 'analytics_failure', keys: 'id', condition: "received_day < date('now','-30 days')", cap: 250, writeCost: 1 },
-      { name: 'rollup-retention', table: 'analytics_daily', keys: 'day', condition: "day < date('now','-400 days')", cap: 150, writeCost: 1 },
+      { name: 'rollup-retention', table: 'analytics_daily', keys: 'day', condition: "day < date('now','-400 days')", cap: 150, writeCost: MAX_ROLLUP_PAGES },
     )
     // A shared budget includes index amplification, even when several historical
     // tables expire together. Rotate priority hourly so backlog cannot starve a table.

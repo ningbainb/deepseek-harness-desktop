@@ -6,6 +6,16 @@ English | [中文](README.zh.md)
 
 Provides a lightweight, zero-native-dependency 4-channel domestic IM gateway (**Feishu WebSocket**, **DingTalk Stream**, **WeCom Webhook & App Callback**, and **Generic HMAC Webhook**) with a unified semantic core, per-conversation serialization, slash commands (`/new`, `/stop`, `/status`, `/workspace`, `/approve`, `/reject`, `/help`), and dual-side tool approval sync alongside built-in `@tencent-connect/dsh-qqbot`.
 
+Feishu and Lark long connections use the official Feishu Node.js SDK for binary events, heartbeats, and acknowledgements. WeCom app callbacks validate the signature and recipient before accepting a text message. Accepted callbacks and duplicate deliveries receive a prompt acknowledgement, while an overloaded queue returns HTTP 503 so the sender can retry. Acknowledgement indicates queue admission. The assistant's reply arrives separately.
+
+## Security model
+
+IM turns use a workspace registered in the desktop host and accessible to the local desktop profile. The configured default and `/workspace <path>` must match a registered directory. With no default, IM selects the first registered directory the profile can access. Workspace access is checked again before each turn.
+
+Desktop encrypts `im-hub.json` in the selected `DSH_HOME` with a key protected by the operating system. This covers channel secrets, webhook URLs and outbound headers. On first read, Desktop replaces an older settings file atomically. A failed replacement leaves the previous file in place for retry. Keep `desktop-credential-key.json` with the encrypted settings on the original OS account. Standalone Hosts retain their private JSON format.
+
+**Reinstalling an older build after successful migration** requires a separate Home with older-format settings. Saving settings in the older build can overwrite the encrypted records. If installation fails before credential migration, the legacy file is still in its original format.
+
 ## Approval review
 
 An explicitly allowlisted sender can approve from the bound conversation after delivery of a complete review. The Host matches the tool name, call ID and open approval against the original session. With several pending notifications, use the ID in the notification. A desktop or mobile decision withdraws the matching IM request.
@@ -16,4 +26,4 @@ The channel can display a small set of complete, literal arguments, including `n
 
 ## Attribution
 
-Unified semantic core and native lightweight channel adapter architecture creatively adapted from [`xmanrui/dsh-im`](https://github.com/xmanrui/dsh-im) (MIT License) for first-party Community DSH Desktop integration with zero external runtime dependencies.
+Unified semantic core and lightweight channel adapter architecture adapted from [`xmanrui/dsh-im`](https://github.com/xmanrui/dsh-im) (MIT License) for Community DSH Desktop integration.

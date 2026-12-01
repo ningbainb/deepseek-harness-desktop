@@ -158,7 +158,7 @@ function updatePrivateSettings(filename, platform, prepare) {
 	});
 }
 /** Replace a settings file; a Windows filesystem can require moving the previous file aside. */
-async function replacePrivateJson(target, value, platform, move = rename) {
+async function replacePrivateJson(target, value, platform, move = rename, { backupOnWindows = true } = {}) {
 	const content = JSON.stringify(value, null, 2) + "\n";
 	const suffix = randomUUID();
 	const temporary = target + ".tmp-" + suffix;
@@ -168,6 +168,7 @@ async function replacePrivateJson(target, value, platform, move = rename) {
 	try {
 		try {
 			await file.writeFile(content, "utf8");
+			if (!backupOnWindows) await file.sync();
 		} finally {
 			await file.close();
 		}
@@ -175,7 +176,7 @@ async function replacePrivateJson(target, value, platform, move = rename) {
 			await move(temporary, target);
 			return;
 		} catch (error) {
-			if (platform !== "win32" || !windowsReplaceErrors.has(error.code ?? "")) throw error;
+			if (!backupOnWindows || platform !== "win32" || !windowsReplaceErrors.has(error.code ?? "")) throw error;
 			const existing = await lstat(target).catch((statError) => {
 				if (statError.code === "ENOENT") throw error;
 				throw statError;
@@ -208,6 +209,151 @@ async function readSettings(home = resolveSettingsHome()) {
 }
 async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform = process.platform) {
 	return updatePrivateSettings(settingsFilePath(home), platform, () => normalizeSettings(input));
+}
+//#endregion
+//#region src/host/safe-child-environment.ts
+const systemKeys = new Set("PATH HOME SHELL USER LOGNAME LANG TERM COLORTERM TMPDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME SYSTEMROOT COMSPEC SYSTEMDRIVE WINDIR TEMP TMP PATHEXT USERPROFILE APPDATA LOCALAPPDATA PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 COMMONPROGRAMFILES COMMONPROGRAMFILES(X86) COMMONPROGRAMW6432 PSMODULEPATH NUMBER_OF_PROCESSORS OS PROCESSOR_ARCHITECTURE PROCESSOR_ARCHITEW6432 HOMEDRIVE HOMEPATH".split(" "));
+function isUnauthenticatedProxy(value) {
+	try {
+		const url = new URL(value);
+		return !!url.hostname && !url.username && !url.password;
+	} catch {
+		return false;
+	}
+}
+/** Minimal standalone child environment when the host has no privacy service. */
+function safeChildEnvironment(explicit = {}, parent = process.env) {
+	return {
+		...Object.fromEntries(Object.entries(parent).filter(([key, value]) => {
+			if (value === void 0) return false;
+			const upper = key.toUpperCase();
+			const systemKey = process.platform === "win32" ? upper : key;
+			return systemKeys.has(systemKey) || /^LC_[A-Z_]+$/u.test(systemKey) || upper === "NO_PROXY" || /^(?:HTTP|HTTPS|ALL)_PROXY$/u.test(upper) && isUnauthenticatedProxy(value);
+		})),
+		...explicit
+	};
+}
+//#endregion
+//#region src/host/desktop-probe.ts
+const UPSTREAM_UIA_ISSUE = "https://github.com/CursorTouch/Windows-MCP/issues/607";
+const PROBE_TIMEOUT_MS = 6e3;
+const MAX_PROBE_OUTPUT = 16 * 1024;
+const PROBE_SCRIPT = [
+	"$ErrorActionPreference = 'SilentlyContinue'",
+	"$uia = -1",
+	"try { Add-Type -AssemblyName UIAutomationClient | Out-Null; $root = [System.Windows.Automation.AutomationElement]::RootElement; $uia = @($root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)).Count } catch { $uia = -1 }",
+	"$win = -1",
+	"try { $win = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 }).Count } catch { $win = -1 }",
+	"$scale = -1",
+	"try { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class DshDpiProbe { [DllImport(\"user32.dll\")] public static extern uint GetDpiForSystem(); }' | Out-Null; $scale = [math]::Round([DshDpiProbe]::GetDpiForSystem() / 96.0, 3) } catch { $scale = -1 }",
+	"Write-Output ('{\"uia\":' + $uia + ',\"windows\":' + $win + ',\"scale\":' + $scale + '}')"
+].join("; ");
+/** Read the last valid JSON metrics object from probe stdout. */
+function parseProbeOutput(text) {
+	if (typeof text !== "string" || text === "") return null;
+	const lines = text.split(/\r?\n/u);
+	for (let i = lines.length - 1; i >= 0; i--) {
+		const trimmed = lines[i].trim();
+		if (!trimmed.startsWith("{")) continue;
+		let parsed;
+		try {
+			parsed = JSON.parse(trimmed);
+		} catch {
+			continue;
+		}
+		if (parsed === null || typeof parsed !== "object") continue;
+		const record = parsed;
+		const uia = Number(record.uia);
+		const windows = Number(record.windows);
+		const scale = Number(record.scale);
+		if (!Number.isInteger(uia) || !Number.isInteger(windows) || !Number.isFinite(scale)) continue;
+		return {
+			uiaWindows: uia >= 0 ? uia : null,
+			windowHandles: windows >= 0 ? windows : null,
+			displayScale: scale > 0 ? scale : null
+		};
+	}
+	return null;
+}
+/** Format a probe outcome and emit actionable UIA/DPI advisories. */
+function describeProbe(probe) {
+	if (!probe) return {
+		line: "未检测",
+		notes: []
+	};
+	if ("error" in probe) return {
+		line: `未检测（${probe.error}）`,
+		notes: []
+	};
+	if ("skipped" in probe) return {
+		line: `未检测（${probe.skipped}）`,
+		notes: []
+	};
+	const parts = [probe.uiaWindows === null ? "UI Automation 不可用" : `UI Automation 可见 ${probe.uiaWindows} 个顶层窗口`];
+	if (probe.windowHandles !== null) parts.push(`${probe.windowHandles} 个 Win32 窗口句柄`);
+	if (probe.displayScale !== null) parts.push(`系统缩放 ${Math.round(probe.displayScale * 100)}%`);
+	const notes = [];
+	if (probe.windowHandles !== null && probe.windowHandles >= 3 && probe.uiaWindows !== null && probe.uiaWindows <= 1) notes.push(`检测到 UI Automation 仅可见 ${probe.uiaWindows} 个窗口，但系统存在 ${probe.windowHandles} 个窗口句柄（上游已知问题 ${UPSTREAM_UIA_ISSUE}）。注销 Windows 会话或重启可恢复 UIA 服务。`);
+	if (probe.displayScale !== null && probe.displayScale >= 1.25) notes.push(`主显示器当前缩放为 ${Math.round(probe.displayScale * 100)}%（上游 #607 存在高 DPI 绝对坐标缩放偏差）。建议优先使用 Snapshot 无障碍树节点定位而非纯屏幕坐标点击。`);
+	return {
+		line: parts.join("，"),
+		notes
+	};
+}
+/** Run the read-only desktop UIA & DPI probe once without throwing. */
+function probeDesktop(options = {}) {
+	const platform = options.platform ?? process.platform;
+	if (platform !== "win32") return Promise.resolve({ skipped: `非 Windows 平台 (${platform})` });
+	const timeoutMs = Number.isFinite(options.timeoutMs) && (options.timeoutMs ?? 0) > 0 ? options.timeoutMs : PROBE_TIMEOUT_MS;
+	const launcher = options.spawnImpl ?? spawn;
+	return new Promise((resolve) => {
+		let settled = false;
+		let timer = null;
+		let child = null;
+		const finish = (outcome) => {
+			if (settled) return;
+			settled = true;
+			if (timer !== null) clearTimeout(timer);
+			resolve(outcome);
+		};
+		try {
+			timer = setTimeout(() => {
+				try {
+					child?.kill();
+				} catch {}
+				finish({ error: `超时 (${timeoutMs}ms)` });
+			}, timeoutMs);
+			child = launcher("powershell.exe", [
+				"-NoProfile",
+				"-NonInteractive",
+				"-ExecutionPolicy",
+				"Bypass",
+				"-Command",
+				PROBE_SCRIPT
+			], {
+				env: options.environment ?? safeChildEnvironment(),
+				windowsHide: true,
+				stdio: [
+					"ignore",
+					"pipe",
+					"pipe"
+				]
+			});
+		} catch (error) {
+			finish({ error: error instanceof Error ? error.message : String(error) });
+			return;
+		}
+		let stdout = "";
+		child.stdout?.setEncoding("utf8");
+		child.stdout?.on("data", (chunk) => {
+			if (stdout.length < MAX_PROBE_OUTPUT) stdout += chunk;
+		});
+		child.on("error", (error) => finish({ error: error.message }));
+		child.on("close", () => {
+			const parsed = parseProbeOutput(stdout);
+			finish(parsed ?? { error: "未解析到探测结果" });
+		});
+	});
 }
 //#endregion
 //#region src/host/mirrors.ts
@@ -530,6 +676,7 @@ function listProcesses(options = {}) {
 				"-Command",
 				SCAN_SCRIPT
 			], {
+				env: options.environment ?? safeChildEnvironment(),
 				windowsHide: true,
 				stdio: [
 					"ignore",
@@ -784,7 +931,7 @@ function createToolchainInstaller(options = {}) {
 	function runUvInstall(version, indexUrl, toolDir, logs) {
 		return new Promise((resolve) => {
 			const env = {
-				...process.env,
+				...options.getEnvironment?.() ?? safeChildEnvironment(),
 				UV_TOOL_DIR: toolDir,
 				UV_PYTHON_INSTALL_DIR: join(home, "win-control", "python")
 			};
@@ -857,7 +1004,7 @@ function createToolchainInstaller(options = {}) {
 		runningPromise = (async () => {
 			try {
 				const targetToolRoot = versionToolRoot(toolchainRoot, version);
-				const running = processesUnder(targetToolRoot, await listProcessesImpl());
+				const running = processesUnder(targetToolRoot, await listProcessesImpl({ environment: options.getEnvironment?.() }));
 				if (running.length > 0) {
 					const msg = `检测到 windows-mcp 仍在运行（PID: ${running.map((p) => p.pid).join(", ")}），请先停止后再安装或覆盖。`;
 					appendLog(logs, msg);
@@ -989,127 +1136,6 @@ function createToolchainInstaller(options = {}) {
 		cancel,
 		toolchainRoot
 	};
-}
-//#endregion
-//#region src/host/desktop-probe.ts
-const UPSTREAM_UIA_ISSUE = "https://github.com/CursorTouch/Windows-MCP/issues/607";
-const PROBE_TIMEOUT_MS = 6e3;
-const MAX_PROBE_OUTPUT = 16 * 1024;
-const PROBE_SCRIPT = [
-	"$ErrorActionPreference = 'SilentlyContinue'",
-	"$uia = -1",
-	"try { Add-Type -AssemblyName UIAutomationClient | Out-Null; $root = [System.Windows.Automation.AutomationElement]::RootElement; $uia = @($root.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)).Count } catch { $uia = -1 }",
-	"$win = -1",
-	"try { $win = @(Get-Process | Where-Object { $_.MainWindowHandle -ne 0 }).Count } catch { $win = -1 }",
-	"$scale = -1",
-	"try { Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class DshDpiProbe { [DllImport(\"user32.dll\")] public static extern uint GetDpiForSystem(); }' | Out-Null; $scale = [math]::Round([DshDpiProbe]::GetDpiForSystem() / 96.0, 3) } catch { $scale = -1 }",
-	"Write-Output ('{\"uia\":' + $uia + ',\"windows\":' + $win + ',\"scale\":' + $scale + '}')"
-].join("; ");
-/** Read the last valid JSON metrics object from probe stdout. */
-function parseProbeOutput(text) {
-	if (typeof text !== "string" || text === "") return null;
-	const lines = text.split(/\r?\n/u);
-	for (let i = lines.length - 1; i >= 0; i--) {
-		const trimmed = lines[i].trim();
-		if (!trimmed.startsWith("{")) continue;
-		let parsed;
-		try {
-			parsed = JSON.parse(trimmed);
-		} catch {
-			continue;
-		}
-		if (parsed === null || typeof parsed !== "object") continue;
-		const record = parsed;
-		const uia = Number(record.uia);
-		const windows = Number(record.windows);
-		const scale = Number(record.scale);
-		if (!Number.isInteger(uia) || !Number.isInteger(windows) || !Number.isFinite(scale)) continue;
-		return {
-			uiaWindows: uia >= 0 ? uia : null,
-			windowHandles: windows >= 0 ? windows : null,
-			displayScale: scale > 0 ? scale : null
-		};
-	}
-	return null;
-}
-/** Format a probe outcome and emit actionable UIA/DPI advisories. */
-function describeProbe(probe) {
-	if (!probe) return {
-		line: "未检测",
-		notes: []
-	};
-	if ("error" in probe) return {
-		line: `未检测（${probe.error}）`,
-		notes: []
-	};
-	if ("skipped" in probe) return {
-		line: `未检测（${probe.skipped}）`,
-		notes: []
-	};
-	const parts = [probe.uiaWindows === null ? "UI Automation 不可用" : `UI Automation 可见 ${probe.uiaWindows} 个顶层窗口`];
-	if (probe.windowHandles !== null) parts.push(`${probe.windowHandles} 个 Win32 窗口句柄`);
-	if (probe.displayScale !== null) parts.push(`系统缩放 ${Math.round(probe.displayScale * 100)}%`);
-	const notes = [];
-	if (probe.windowHandles !== null && probe.windowHandles >= 3 && probe.uiaWindows !== null && probe.uiaWindows <= 1) notes.push(`检测到 UI Automation 仅可见 ${probe.uiaWindows} 个窗口，但系统存在 ${probe.windowHandles} 个窗口句柄（上游已知问题 ${UPSTREAM_UIA_ISSUE}）。注销 Windows 会话或重启可恢复 UIA 服务。`);
-	if (probe.displayScale !== null && probe.displayScale >= 1.25) notes.push(`主显示器当前缩放为 ${Math.round(probe.displayScale * 100)}%（上游 #607 存在高 DPI 绝对坐标缩放偏差）。建议优先使用 Snapshot 无障碍树节点定位而非纯屏幕坐标点击。`);
-	return {
-		line: parts.join("，"),
-		notes
-	};
-}
-/** Run the read-only desktop UIA & DPI probe once without throwing. */
-function probeDesktop(options = {}) {
-	const platform = options.platform ?? process.platform;
-	if (platform !== "win32") return Promise.resolve({ skipped: `非 Windows 平台 (${platform})` });
-	const timeoutMs = Number.isFinite(options.timeoutMs) && (options.timeoutMs ?? 0) > 0 ? options.timeoutMs : PROBE_TIMEOUT_MS;
-	const launcher = options.spawnImpl ?? spawn;
-	return new Promise((resolve) => {
-		let settled = false;
-		let timer = null;
-		let child = null;
-		const finish = (outcome) => {
-			if (settled) return;
-			settled = true;
-			if (timer !== null) clearTimeout(timer);
-			resolve(outcome);
-		};
-		try {
-			timer = setTimeout(() => {
-				try {
-					child?.kill();
-				} catch {}
-				finish({ error: `超时 (${timeoutMs}ms)` });
-			}, timeoutMs);
-			child = launcher("powershell.exe", [
-				"-NoProfile",
-				"-NonInteractive",
-				"-ExecutionPolicy",
-				"Bypass",
-				"-Command",
-				PROBE_SCRIPT
-			], {
-				windowsHide: true,
-				stdio: [
-					"ignore",
-					"pipe",
-					"pipe"
-				]
-			});
-		} catch (error) {
-			finish({ error: error instanceof Error ? error.message : String(error) });
-			return;
-		}
-		let stdout = "";
-		child.stdout?.setEncoding("utf8");
-		child.stdout?.on("data", (chunk) => {
-			if (stdout.length < MAX_PROBE_OUTPUT) stdout += chunk;
-		});
-		child.on("error", (error) => finish({ error: error.message }));
-		child.on("close", () => {
-			const parsed = parseProbeOutput(stdout);
-			finish(parsed ?? { error: "未解析到探测结果" });
-		});
-	});
 }
 //#endregion
 //#region src/host/tool-gate.ts
@@ -1519,13 +1545,16 @@ function apply(ctx) {
 		cachedSettings = loaded;
 		gate.reapply();
 	}).catch(() => {});
+	const getEnvironment = () => getHostService(ctx, "desktopPrivacyShield")?.childEnvironment();
 	const installer = createToolchainInstaller({
 		home,
-		getSettings: () => cachedSettings
+		getSettings: () => cachedSettings,
+		getEnvironment
 	});
 	const gate = new WinControlGate({
 		ctx,
 		getSettings: () => cachedSettings,
+		probeImpl: () => probeDesktop({ environment: getEnvironment() }),
 		home
 	});
 	const buildStatePayload = (sessionId) => {

@@ -36,7 +36,9 @@
     "test": "vitest run",
     "prepare": "tsdown --config-loader native"
   },
-  "dependencies": {},
+  "dependencies": {
+    "@larksuiteoapi/node-sdk": "1.77.0"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",
     "@ningbainb/dsh-user-scope": "workspace:*",

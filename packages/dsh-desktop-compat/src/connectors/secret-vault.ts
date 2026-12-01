@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
@@ -139,6 +139,12 @@ export class ConnectorSecretVault {
   async hasSecret(connectorId: string, profileId: string, fieldKey: string): Promise<boolean> {
     await this.ensureLoaded()
     return Boolean(this.entries[makeRecordKey(connectorId, profileId, fieldKey)])
+  }
+
+  async secretRevision(connectorId: string, profileId: string, fieldKey: string): Promise<string | undefined> {
+    await this.ensureLoaded()
+    const blob = this.entries[makeRecordKey(connectorId, profileId, fieldKey)]
+    return blob && createHash('sha256').update(JSON.stringify(blob)).digest('hex')
   }
 
   async getSecret(connectorId: string, profileId: string, fieldKey: string): Promise<string | undefined> {

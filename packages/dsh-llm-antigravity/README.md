@@ -30,6 +30,8 @@ Model availability depends on the CLI and the signed-in account. The settings ca
 
 Use the official executable or a trusted local installation. Personal and business OAuth are restricted to direct local interaction. The CLI can fall back to a saved OAuth login, so Desktop keeps Antigravity out of ordinary model routing, remote mobile sessions, Value Mode, and scheduled tasks.
 
+Desktop Privacy Shield filters the environment for direct CLI launches, including model checks and both provider transports. Gemini API key mode passes the supported Gemini key variables. Agent Platform mode passes the configured ADC path, Google Cloud project and region. OAuth uses the official CLI's saved session. Standalone runs keep normal process environment inheritance.
+
 The ACP routes require an authenticated loopback desktop owner. In Electron, each interactive-only session start and prompt also requires a fresh proof from the desktop interaction that initiated it. External tools can request confirmation in the chat. Persistent approvals and security-sensitive settings require a native session that explicitly permits full unattended access. The desktop profile stores bounded, redacted turn excerpts for review after switching engines. An engine can continue its provider session when it advertises session loading.
 
 ## Upstream references

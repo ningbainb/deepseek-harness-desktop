@@ -95,6 +95,8 @@ export interface SshRoutesDeps {
     xterm: string
     fitAddon: string
   }
+  /** Available only when the Desktop pipe can prove the local scope. */
+  legacyImport?: { isDesktopOwner: () => boolean; sourcePath?: string }
 }
 
 /** Decode one bounded, text-only terminal client frame. */
@@ -130,6 +132,7 @@ interface CachedVendorAsset {
  */
 export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: WebUpgradeRoute } {
   const { store, engine } = deps
+  const { legacyImport } = deps
   const staging = deps.stagingDir ?? join(tmpdir(), 'dsh-ssh-uploads')
   const maxUploadBytes = deps.maxUploadBytes ?? MAX_UPLOAD_BYTES
   const runtimeRequire = createRequire(import.meta.url)
@@ -215,7 +218,11 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
         }
         const url = new URL(req.url ?? '/', 'http://localhost')
         if (method === 'GET') {
-          writeJson(res, 200, { hosts: engine.list(queryParam(url, 'query')) })
+          try {
+            writeJson(res, 200, { hosts: engine.list(queryParam(url, 'query')) })
+          } catch (error) {
+            writeJson(res, 500, { error: error instanceof Error ? error.message : String(error) })
+          }
           return
         }
         if (method === 'POST') {
@@ -280,6 +287,33 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
         }
       },
     },
+    ...(legacyImport === undefined ? [] : [{
+      kind: 'exact',
+      path: SSH_API.importLegacyHosts,
+      auth: 'required',
+      handler: (req, res, peer) => {
+        res.setHeader('cache-control', 'no-store')
+        if (peer?.principal.kind !== 'owner' || !legacyImport.isDesktopOwner()
+          || req.socket.remoteAddress !== '127.0.0.1' || req.headers['sec-fetch-site'] === 'cross-site'
+          || req.headers['x-dsh-ssh-legacy-import'] !== '1') {
+          writeJson(res, 403, { error: 'forbidden' })
+          return
+        }
+        if (req.method !== 'POST') {
+          writeJson(res, 405, { error: 'method not allowed' })
+          return
+        }
+        if (req.url !== SSH_API.importLegacyHosts) {
+          writeJson(res, 400, { error: 'invalid import request' })
+          return
+        }
+        try {
+          writeJson(res, 200, { result: store.importLegacyHosts(legacyImport.sourcePath) })
+        } catch {
+          writeJson(res, 503, { error: 'Could not import legacy SSH hosts' })
+        }
+      },
+    } satisfies WebRoute]),
     // ------------------------------------------------------------ ops
     {
       kind: 'exact',

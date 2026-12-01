@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { safeChildEnvironment } from "./safe-child-environment.js";
 export const UPSTREAM_UIA_ISSUE = 'https://github.com/CursorTouch/Windows-MCP/issues/607';
 export const PROBE_TIMEOUT_MS = 6000;
 const MAX_PROBE_OUTPUT = 16 * 1024;
@@ -98,7 +99,7 @@ export function probeDesktop(options = {}) {
                 catch { }
                 finish({ error: `超时 (${timeoutMs}ms)` });
             }, timeoutMs);
-            child = launcher('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PROBE_SCRIPT], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+            child = launcher('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PROBE_SCRIPT], { env: options.environment ?? safeChildEnvironment(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
         }
         catch (error) {
             finish({ error: error instanceof Error ? error.message : String(error) });

@@ -8,7 +8,7 @@ Built on the capability list of [badseal/ssh-skill](https://github.com/badseal/s
 
 | Capability | Description |
 | --- | --- |
-| Host management | CRUD, search, connection test; config stored in `~/.dsh/dsh-ssh.json`; supports key / password auth, passphrase keys, ProxyJump jump hosts (multi-level) |
+| Host management | CRUD, search, connection test; config stored in `$DSH_HOME/dsh-ssh.json`; supports key / password auth, passphrase keys, ProxyJump jump hosts (multi-level) |
 | Config import | One-click parse of a standard `~/.ssh/config` (Host/HostName/User/Port/IdentityFile/ProxyJump etc.); existing aliases are skipped |
 | Persistent connection pool | Reuses a long-lived connection per host (opposite of the ssh-skill daemon), automatically disconnects after 30 minutes idle, auto-reconnects on disconnect (up to 3 times) |
 | Command execution | exec with a timeout (default 60s), stdout/stderr separated, output truncation guard (2MB) |
@@ -26,7 +26,9 @@ Every SSH handshake checks the destination's public key, including each ProxyJum
 The config importer resolves multiple explicit aliases, wildcard defaults and exclusions in file order. It ignores conditional Match blocks and skips aliases that require ProxyCommand, HostKeyAlias or a nonstandard known-hosts file. Include files and executable directives are outside its supported subset.
 
 - All `/api/dsh-ssh/*` routes are loopback-only (with same-origin checks) — the interfaces that execute commands against remote servers are not exposed to the LAN.
-- Passwords / key passphrases are stored in plain text in `~/.dsh/dsh-ssh.json`, file mode 0600, directory 0700 (the same trust model as ssh-skill writing passwords into ssh-config comments).
+- Desktop encrypts the SSH configuration with a key protected by the operating system. The first read replaces an older JSON file in the selected `DSH_HOME` atomically. If encryption or replacement fails, the previous file stays in place so the operation can be retried. A standalone Host keeps its private JSON format (file mode 0600, directory 0700) and may store passwords and passphrases in plaintext. Its default Home is `~/.dsh`.
+- To transfer SSH configuration from an earlier Desktop that used `~/.dsh/dsh-ssh.json`, select **Import older SSH hosts** in the desktop SSH Hosts panel. Only missing aliases are added to the selected Home. The import leaves the source file and existing aliases in place. Keep the OS-protected key file `desktop-credential-key.json` together with the encrypted configuration on the original OS account.
+- **Reinstalling an older build after successful migration** requires a separate Home with its own older-format configuration. The older build can move encrypted records and create a replacement file when it saves. If installation fails before credential migration, the legacy file is still in its original format.
 - Tunnels only listen on `127.0.0.1`.
 - Before the Agent uses a tool, the host must first be configured in the GUI (or imported from ~/.ssh/config).
 - `ssh_upload` / `ssh_download` read/write arbitrary local paths on this machine with host-process privileges (not through the bash sandbox) — same host-local-path semantics as ssh-skill, be aware of that permission surface.
@@ -56,7 +58,7 @@ The settings panel (plugin config) toggles `announceToAgent` (whether to announc
 
 ## Data
 
-- Host config: `~/.dsh/dsh-ssh.json` (versioned JSON, atomic write)
+- Host config: `$DSH_HOME/dsh-ssh.json` (versioned, atomic write)
 - Transfer staging: `os.tmpdir()/dsh-ssh-uploads/`
 
 ## Development

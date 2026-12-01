@@ -10,6 +10,9 @@ export class ConversationQueue {
     isBusy(key) {
         return this.lanes.get(key)?.busy ?? false;
     }
+    isFull(key) {
+        return this.depth(key) >= this.maxQueued;
+    }
     clear(key) {
         this.lanes.delete(key);
     }

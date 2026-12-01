@@ -9,6 +9,13 @@ import type {
   WebhookHttpOutput,
 } from './../core/types.ts'
 
+const MAX_PENDING_CALLBACKS = 128
+const CALLBACK_ACK = {
+  status: 200,
+  headers: { 'content-type': 'text/plain; charset=utf-8' },
+  body: 'success',
+}
+
 export interface WeComAdapterOptions {
   getConfig: () => WeComChannelConfig
   onMessage: (message: InboundMessage) => Promise<void> | void
@@ -56,7 +63,7 @@ function decodeWeComAesKey(encodingAesKey: string): { key: Buffer; iv: Buffer } 
 function pkcs7Unpad(buf: Buffer): Buffer {
   if (buf.length === 0) throw new Error('empty plaintext buffer')
   const pad = buf[buf.length - 1]
-  if (pad < 1 || pad > 32 || pad > buf.length) {
+  if (pad < 1 || pad > 32 || pad > buf.length || !buf.subarray(-pad).every(byte => byte === pad)) {
     throw new Error('invalid PKCS#7 padding')
   }
   return buf.subarray(0, buf.length - pad)
@@ -127,8 +134,9 @@ export class WeComAdapter implements ChannelAdapter {
   private readonly onEvent?: WeComAdapterOptions['onEvent']
   private readonly fetchImpl: FetchLike
 
-  private tokenCache: { token: string; expiresAt: number } | null = null
+  private tokenCache: { corpId: string; corpSecret: string; token: string; expiresAt: number } | null = null
   private readonly dedupIds = new Set<string>()
+  private readonly pendingIds = new Set<string>()
   private status: ChannelStatusSnapshot = {
     id: 'wecom',
     enabled: false,
@@ -209,7 +217,7 @@ export class WeComAdapter implements ChannelAdapter {
       throw new Error('wecom corpId and corpSecret are required')
     }
     const now = Date.now()
-    if (this.tokenCache && now < this.tokenCache.expiresAt) {
+    if (this.tokenCache?.corpId === cfg.corpId && this.tokenCache.corpSecret === cfg.corpSecret && now < this.tokenCache.expiresAt) {
       return this.tokenCache.token
     }
     const url = `https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=${encodeURIComponent(cfg.corpId)}&corpsecret=${encodeURIComponent(cfg.corpSecret)}`
@@ -227,7 +235,7 @@ export class WeComAdapter implements ChannelAdapter {
       throw new Error(`wecom gettoken error: ${data.errmsg ?? data.errcode ?? 'missing token'}`)
     }
     const ttlMs = Math.max(60, (data.expires_in ?? 7200) - 300) * 1000
-    this.tokenCache = { token: data.access_token, expiresAt: now + ttlMs }
+    this.tokenCache = { corpId: cfg.corpId, corpSecret: cfg.corpSecret, token: data.access_token, expiresAt: now + ttlMs }
     return data.access_token
   }
 
@@ -289,8 +297,8 @@ export class WeComAdapter implements ChannelAdapter {
     if (cfg.mode !== 'app') {
       return { status: 400, body: JSON.stringify({ error: 'callback only supported in app mode' }) }
     }
-    if (!cfg.token || !cfg.encodingAesKey) {
-      return { status: 500, body: JSON.stringify({ error: 'wecom token/encodingAesKey not configured' }) }
+    if (!cfg.corpId || !cfg.token || !cfg.encodingAesKey) {
+      return { status: 500, body: JSON.stringify({ error: 'wecom corpId/token/encodingAesKey not configured' }) }
     }
 
     const url = new URL(req.url, 'http://localhost')
@@ -306,7 +314,7 @@ export class WeComAdapter implements ChannelAdapter {
       }
       try {
         const decrypted = decryptWeComPayload(cfg.encodingAesKey, echostr)
-        if (cfg.corpId && decrypted.receiveId && decrypted.receiveId !== cfg.corpId) {
+        if (decrypted.receiveId !== cfg.corpId) {
           return { status: 403, body: 'corpId mismatch' }
         }
         return {
@@ -326,8 +334,8 @@ export class WeComAdapter implements ChannelAdapter {
     let encrypted = extractXmlTag(req.rawBody, 'Encrypt')
     if (!encrypted && req.rawBody.trim().startsWith('{')) {
       try {
-        const parsed = JSON.parse(req.rawBody) as { Encrypt?: string }
-        encrypted = parsed.Encrypt
+        const parsed = JSON.parse(req.rawBody) as { Encrypt?: unknown } | null
+        if (typeof parsed?.Encrypt === 'string') encrypted = parsed.Encrypt
       } catch {
         // Ignore invalid JSON.
       }
@@ -339,43 +347,62 @@ export class WeComAdapter implements ChannelAdapter {
       return { status: 401, body: 'invalid signature' }
     }
 
+    let decrypted: ReturnType<typeof decryptWeComPayload>
     try {
-      const { message, receiveId } = decryptWeComPayload(cfg.encodingAesKey, encrypted)
-      if (cfg.corpId && receiveId && receiveId !== cfg.corpId) {
-        return { status: 403, body: 'corpId mismatch' }
-      }
-
-      const msgId = extractXmlTag(message, 'MsgId') ?? `${timestamp}:${nonce}`
-      if (!this.recordSeen(msgId)) {
-        const fromUser = extractXmlTag(message, 'FromUserName') ?? 'unknown'
-        const chatId = extractXmlTag(message, 'ChatId')
-        const content = (extractXmlTag(message, 'Content') ?? '').trim()
-        const isGroup = Boolean(chatId)
-
-        this.status.lastEventAt = Date.now()
-        this.status.messageCount += 1
-
-        await this.onMessage({
-          channel: 'wecom',
-          messageId: msgId,
-          conversationId: isGroup ? `group:${chatId}` : fromUser,
-          chatType: isGroup ? 'group' : 'direct',
-          senderId: fromUser,
-          text: content,
-          mentioned: true,
-          replyContext: chatId ? { chatId } : undefined,
-          receivedAt: Date.now(),
-        })
-      }
-
-      return {
-        status: 200,
-        headers: { 'content-type': 'text/plain; charset=utf-8' },
-        body: 'success',
-      }
+      decrypted = decryptWeComPayload(cfg.encodingAesKey, encrypted)
     } catch (error) {
       this.onEvent?.('error', `wecom callback decrypt failed: ${error instanceof Error ? error.message : String(error)}`)
       return { status: 400, body: 'invalid encrypted payload' }
+    }
+    const { message, receiveId } = decrypted
+    if (receiveId !== cfg.corpId) {
+      return { status: 403, body: 'corpId mismatch' }
+    }
+    if (!/^\s*(?:<\?xml[^>]*\?>\s*)?<xml>[\s\S]*<\/xml>\s*$/i.test(message)) {
+      return { status: 400, body: 'invalid callback message' }
+    }
+    const agentId = extractXmlTag(message, 'AgentID')?.trim()
+    if (cfg.agentId && agentId && agentId !== cfg.agentId) return { status: 403, body: 'agentId mismatch' }
+    const messageType = extractXmlTag(message, 'MsgType')?.trim()
+    if (messageType && messageType !== 'text') return CALLBACK_ACK
+
+    const fromUser = extractXmlTag(message, 'FromUserName')?.trim()
+    const chatId = extractXmlTag(message, 'ChatId')?.trim()
+    const content = extractXmlTag(message, 'Content')?.trim()
+    const msgId = extractXmlTag(message, 'MsgId')?.trim()
+      || createHash('sha256').update(message).digest('hex')
+    if (!fromUser || !content || fromUser.length > 256 || (chatId?.length ?? 0) > 256 || msgId.length > 256) {
+      return { status: 400, body: 'invalid callback message' }
+    }
+
+    const dedupKey = JSON.stringify([receiveId, cfg.agentId, msgId])
+    if (this.pendingIds.has(dedupKey) || this.dedupIds.has(dedupKey)) return CALLBACK_ACK
+    if (this.pendingIds.size >= MAX_PENDING_CALLBACKS) return { status: 503, body: 'callback queue full' }
+
+    const receivedAt = Date.now()
+    this.pendingIds.add(dedupKey)
+    try {
+      const completion = this.onMessage({
+        channel: 'wecom',
+        messageId: msgId,
+        conversationId: chatId ? `group:${chatId}` : fromUser,
+        chatType: chatId ? 'group' : 'direct',
+        senderId: fromUser,
+        text: content,
+        mentioned: true,
+        replyContext: chatId ? { chatId } : undefined,
+        receivedAt,
+      })
+      this.recordSeen(dedupKey)
+      this.status.lastEventAt = receivedAt
+      this.status.messageCount += 1
+      void Promise.resolve(completion)
+        .catch(() => { this.onEvent?.('error', 'wecom callback processing failed') })
+        .finally(() => { this.pendingIds.delete(dedupKey) })
+      return CALLBACK_ACK
+    } catch {
+      this.pendingIds.delete(dedupKey)
+      return { status: 503, body: 'callback queue unavailable' }
     }
   }
 
@@ -408,13 +435,11 @@ export class WeComAdapter implements ChannelAdapter {
     }
   }
 
-  private recordSeen(messageId: string): boolean {
-    if (this.dedupIds.has(messageId)) return true
+  private recordSeen(messageId: string): void {
     this.dedupIds.add(messageId)
     if (this.dedupIds.size > 512) {
       const oldest = this.dedupIds.values().next().value
       if (oldest !== undefined) this.dedupIds.delete(oldest)
     }
-    return false
   }
 }

@@ -39,6 +39,7 @@ export declare function listProcesses(options?: {
     timeoutMs?: number;
     platform?: NodeJS.Platform;
     spawnImpl?: typeof spawn;
+    environment?: NodeJS.ProcessEnv;
 }): Promise<ProcessEntry[]>;
 export declare function buildBridgeOverrideBlock(executable: string, settings: WinControlSettings, version?: string): string;
 /** Idempotently insert or replace the machine-managed bridge override block in a profile patch YAML. */
@@ -57,6 +58,7 @@ export interface ToolchainInstallerOptions {
     /** Current Host settings when publishing a completed install's profile. */
     getSettings?: () => WinControlSettings;
     spawnImpl?: typeof spawn;
+    getEnvironment?: () => NodeJS.ProcessEnv | undefined;
     probeMirrorsImpl?: typeof probeMirrors;
     listProcessesImpl?: typeof listProcesses;
     writeOverrideImpl?: typeof writeBridgeOverrideFile;

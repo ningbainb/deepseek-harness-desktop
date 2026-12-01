@@ -10,6 +10,7 @@ import {
   type ExecResult,
   type HostPayload,
   type ImportResult,
+  type LegacyHostImportResult,
   type RemoteDirEntry,
   type SshHostSummary,
   type TerminalClientFrame,
@@ -115,6 +116,14 @@ export class SshApi {
   async importSshConfig(): Promise<ImportResult> {
     const response = await fetch(SSH_API.importSshConfig, { method: 'POST' })
     const body = await readJson<{ result: ImportResult }>(response)
+    return body.result
+  }
+
+  async importLegacyHosts(): Promise<LegacyHostImportResult> {
+    const response = await fetch(SSH_API.importLegacyHosts, {
+      method: 'POST', headers: { 'x-dsh-ssh-legacy-import': '1' },
+    })
+    const body = await readJson<{ result: LegacyHostImportResult }>(response)
     return body.result
   }
 

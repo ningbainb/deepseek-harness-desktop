@@ -79,11 +79,17 @@ describe('dsh-win-control toolchain', () => {
       }
     }
     const child = new FakeChild()
+    const scanEnvironments: Array<NodeJS.ProcessEnv | undefined> = []
+    let installEnvironment: NodeJS.ProcessEnv | undefined
     const installer = createToolchainInstaller({
       home,
-      listProcessesImpl: async () => [],
+      getEnvironment: () => ({ PATH: 'isolated-tool-path' }),
+      listProcessesImpl: async options => { scanEnvironments.push(options?.environment); return [] },
       probeMirrorsImpl: async () => [{ id: 'ustc', label: 'USTC', indexUrl: 'https://mirrors.ustc.edu.cn/pypi/simple', official: false, ok: true }],
-      spawnImpl: (() => child) as unknown as typeof import('node:child_process').spawn,
+      spawnImpl: ((_bin: unknown, _args: unknown, options: { env: NodeJS.ProcessEnv }) => {
+        installEnvironment = options.env
+        return child
+      }) as unknown as typeof import('node:child_process').spawn,
     })
 
     const run = installer.start({ version: '0.8.8', settings: defaultSettings(), profileDir: null })
@@ -91,6 +97,8 @@ describe('dsh-win-control toolchain', () => {
     installer.cancel()
     const outcome = await run
     expect(child.killed).toBe(true)
+    expect(scanEnvironments).toEqual([{ PATH: 'isolated-tool-path' }])
+    expect(installEnvironment).toEqual({ PATH: 'isolated-tool-path', UV_TOOL_DIR: expect.any(String), UV_PYTHON_INSTALL_DIR: expect.any(String) })
     expect(outcome.state).toBe('cancelled')
   })
 

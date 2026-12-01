@@ -15,7 +15,8 @@ export declare class FeishuAdapter implements ChannelAdapter {
     private readonly onMessage;
     private readonly onEvent?;
     private readonly fetchImpl;
-    private readonly webSocketFactory;
+    private readonly webSocketFactory?;
+    private sdkClient?;
     private tokenCache;
     private readonly stream;
     private readonly dedupIds;
@@ -24,6 +25,9 @@ export declare class FeishuAdapter implements ChannelAdapter {
     getStatus(): ChannelStatusSnapshot;
     start(): Promise<void>;
     stop(): Promise<void>;
+    private closeSdkClient;
+    private markConnected;
+    private openSdkConnection;
     fetchTenantAccessToken(cfg?: FeishuChannelConfig): Promise<string>;
     send(conversationId: string, reply: OutboundReply): Promise<void>;
     testConnection(): Promise<{
@@ -33,6 +37,7 @@ export declare class FeishuAdapter implements ChannelAdapter {
     private requestWsEndpoint;
     private openWebSocket;
     private handleWsFrame;
+    private dispatchEvent;
     private recordSeen;
 }
 //# sourceMappingURL=feishu.d.ts.map

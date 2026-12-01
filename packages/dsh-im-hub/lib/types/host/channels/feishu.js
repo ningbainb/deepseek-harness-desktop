@@ -1,6 +1,22 @@
+import { createRequire } from 'node:module';
 import { StreamConnection } from "./stream-connection.js";
-function defaultWebSocketFactory(url) {
-    return new WebSocket(url);
+const require = createRequire(import.meta.url);
+function loadFeishuSdk() {
+    const entry = require.resolve('@larksuiteoapi/node-sdk');
+    const sdkRequire = createRequire(entry);
+    const protobuf = sdkRequire('protobufjs/minimal');
+    const existingLong = protobuf.util.Long;
+    try {
+        return require(entry);
+    }
+    finally {
+        // The SDK sets a process-wide protobuf preference on load. Keep the host's
+        // existing uint64 representation for other plugins using this dependency.
+        if (protobuf.util.Long !== existingLong) {
+            protobuf.util.Long = existingLong;
+            protobuf.configure();
+        }
+    }
 }
 export function resolveFeishuBaseUrl(domain) {
     return domain === 'lark' ? 'https://open.larksuite.com' : 'https://open.feishu.cn';
@@ -25,6 +41,7 @@ export class FeishuAdapter {
     onEvent;
     fetchImpl;
     webSocketFactory;
+    sdkClient;
     tokenCache = null;
     stream = new StreamConnection();
     dedupIds = new Set();
@@ -39,13 +56,14 @@ export class FeishuAdapter {
         this.onMessage = options.onMessage;
         this.onEvent = options.onEvent;
         this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
-        this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory;
+        this.webSocketFactory = options.webSocketFactory;
     }
     getStatus() {
         return { ...this.status };
     }
     async start() {
         const signal = this.stream.reset();
+        this.closeSdkClient();
         this.tokenCache = null;
         const cfg = this.getConfig();
         if (!cfg.enabled) {
@@ -62,6 +80,10 @@ export class FeishuAdapter {
             };
             return;
         }
+        if (!this.webSocketFactory && !/^cli_[0-9a-f]{16}$/i.test(cfg.appId)) {
+            this.status = { ...this.status, enabled: true, state: 'error', lastError: 'invalid feishu appId' };
+            return;
+        }
         this.status = {
             id: 'feishu',
             enabled: true,
@@ -70,10 +92,14 @@ export class FeishuAdapter {
             messageCount: this.status.messageCount,
         };
         try {
+            if (!this.webSocketFactory) {
+                await this.openSdkConnection(cfg, signal);
+                return;
+            }
             const wsUrl = await this.requestWsEndpoint(cfg, signal);
             if (signal.aborted)
                 return;
-            this.openWebSocket(wsUrl, signal);
+            this.openWebSocket(this.webSocketFactory(wsUrl), signal);
         }
         catch (error) {
             if (signal.aborted)
@@ -92,6 +118,7 @@ export class FeishuAdapter {
     }
     async stop() {
         this.stream.reset();
+        this.closeSdkClient();
         this.tokenCache = null;
         const cfg = this.getConfig();
         this.status = {
@@ -100,6 +127,72 @@ export class FeishuAdapter {
             state: cfg.enabled ? 'idle' : 'disabled',
             messageCount: this.status.messageCount,
         };
+    }
+    closeSdkClient() {
+        const client = this.sdkClient;
+        this.sdkClient = undefined;
+        client?.close({ force: true });
+    }
+    markConnected() {
+        this.status = {
+            id: 'feishu', enabled: true, state: 'connected', detail: 'websocket connected',
+            lastEventAt: Date.now(), messageCount: this.status.messageCount,
+        };
+        this.onEvent?.('info', 'feishu websocket connected');
+    }
+    async openSdkConnection(cfg, signal) {
+        const { EventDispatcher, LoggerLevel, WSClient } = loadFeishuSdk();
+        const ignore = () => { };
+        const logger = { error: ignore, warn: ignore, info: ignore, debug: ignore, trace: ignore };
+        const client = new WSClient({
+            appId: cfg.appId,
+            appSecret: cfg.appSecret,
+            domain: resolveFeishuBaseUrl(cfg.domain),
+            logger,
+            loggerLevel: LoggerLevel.error,
+            handshakeTimeoutMs: 15_000,
+            wsConfig: { pingTimeout: 15 },
+            // WSClient only invokes request for endpoint discovery.
+            httpInstance: {
+                request: async ({ url, method, headers, data, timeout }) => {
+                    if (!url)
+                        throw new Error('missing Feishu discovery URL');
+                    const response = await this.fetchImpl(url, {
+                        method,
+                        headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
+                        body: JSON.stringify(data),
+                        signal: timeout ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : signal,
+                    });
+                    if (!response.ok)
+                        throw new Error(`feishu ws endpoint HTTP ${response.status}`);
+                    return await response.json();
+                },
+            },
+            onReady: () => { if (!signal.aborted)
+                this.markConnected(); },
+            onReconnected: () => { if (!signal.aborted)
+                this.markConnected(); },
+            onReconnecting: () => {
+                if (!signal.aborted)
+                    this.status = { ...this.status, state: 'connecting', detail: 'reconnecting' };
+            },
+            onError: () => {
+                if (signal.aborted)
+                    return;
+                const message = 'feishu long connection failed';
+                this.status = { ...this.status, state: 'error', lastError: message };
+                this.onEvent?.('error', message);
+            },
+        });
+        this.sdkClient = client;
+        await client.start({
+            eventDispatcher: new EventDispatcher({ logger }).register({
+                'im.message.receive_v1': async (event) => {
+                    if (!signal.aborted)
+                        this.dispatchEvent(cfg.appId, event);
+                },
+            }),
+        });
     }
     async fetchTenantAccessToken(cfg = this.getConfig()) {
         if (!cfg.appId || !cfg.appSecret) {
@@ -203,17 +296,10 @@ export class FeishuAdapter {
         }
         return url;
     }
-    openWebSocket(url, signal) {
-        const ws = this.webSocketFactory(url);
+    openWebSocket(ws, signal) {
         this.stream.attach(signal, ws, {
-            open: () => {
-                this.status = {
-                    id: 'feishu', enabled: true, state: 'connected', detail: 'websocket connected',
-                    lastEventAt: Date.now(), messageCount: this.status.messageCount,
-                };
-                this.onEvent?.('info', 'feishu websocket connected');
-            },
-            message: data => { void this.handleWsFrame(ws, data); },
+            open: () => this.markConnected(),
+            message: data => { this.handleWsFrame(ws, data); },
             error: () => { this.status = { ...this.status, state: 'error', lastError: 'feishu websocket error' }; },
             close: () => {
                 this.status = { ...this.status, state: 'connecting', detail: 'reconnecting' };
@@ -227,73 +313,84 @@ export class FeishuAdapter {
             },
         });
     }
-    async handleWsFrame(ws, rawData) {
+    handleWsFrame(ws, rawData) {
         const text = decodeFrameText(rawData);
         if (!text)
             return;
         let frame;
         try {
             frame = JSON.parse(text);
+            if (!frame || typeof frame !== 'object')
+                return;
         }
         catch {
             return;
         }
-        // Acknowledge event frame if it carries a message_id/seq/headers.
+        let code = 200;
+        const header = frame.header;
+        const eventType = header?.event_type ?? frame.event_type;
+        if (eventType === 'im.message.receive_v1') {
+            const event = (frame.event ?? frame.data ?? frame);
+            try {
+                this.dispatchEvent(this.getConfig().appId, event, header?.event_id);
+            }
+            catch {
+                code = 500;
+                this.onEvent?.('warn', 'feishu callback queue unavailable');
+            }
+        }
         const frameId = frame.message_id ?? frame.seq ?? frame.headers?.message_id;
         if (frameId !== undefined && frame.type !== 'pong') {
             try {
-                ws.send(JSON.stringify({ code: 200, message_id: frameId, data: '{}' }));
+                ws.send(JSON.stringify({ code, message_id: frameId, data: '{}' }));
             }
             catch {
                 // Ignore send errors.
             }
         }
-        const header = frame.header;
-        const eventType = header?.event_type ?? frame.event_type;
-        if (eventType !== 'im.message.receive_v1')
-            return;
-        const event = (frame.event ?? frame.data ?? frame);
+    }
+    dispatchEvent(appId, event, eventId = event.event_id) {
         const msg = event.message;
         const sender = event.sender;
         const senderIds = sender?.sender_id;
         if (!msg)
             return;
-        const messageId = String(msg.message_id ?? header?.event_id ?? '');
+        const messageId = String(msg.message_id ?? eventId ?? '');
         const chatId = String(msg.chat_id ?? '');
-        if (!messageId || !chatId)
-            return;
-        if (this.recordSeen(messageId))
-            return;
-        const chatType = msg.chat_type === 'group' ? 'group' : 'direct';
-        const senderId = String(senderIds?.open_id ?? senderIds?.user_id ?? senderIds?.union_id ?? 'unknown');
+        const senderId = String(senderIds?.open_id ?? senderIds?.user_id ?? senderIds?.union_id ?? '');
         const rawContent = typeof msg.content === 'string' ? msg.content : undefined;
         const textContent = extractFeishuTextContent(rawContent);
+        if (!messageId || !chatId || !senderId || !textContent)
+            return;
+        const key = JSON.stringify([appId, messageId]);
+        if (this.dedupIds.has(key))
+            return;
+        const chatType = msg.chat_type === 'group' ? 'group' : 'direct';
         const mentions = Array.isArray(msg.mentions) ? msg.mentions : [];
-        this.status.lastEventAt = Date.now();
-        this.status.messageCount += 1;
-        await this.onMessage({
+        const receivedAt = Date.now();
+        const completion = this.onMessage({
             channel: 'feishu',
             messageId,
             conversationId: chatId,
             chatType,
             senderId,
-            senderName: typeof sender?.sender_type === 'string' ? undefined : undefined,
             text: textContent,
             mentioned: mentions.length > 0,
             replyContext: { chatId, messageId },
-            receivedAt: Date.now(),
+            receivedAt,
         });
+        this.recordSeen(key);
+        this.status.lastEventAt = receivedAt;
+        this.status.messageCount += 1;
+        void Promise.resolve(completion).catch(() => { this.onEvent?.('error', 'feishu callback processing failed'); });
     }
     recordSeen(messageId) {
-        if (this.dedupIds.has(messageId))
-            return true;
         this.dedupIds.add(messageId);
         if (this.dedupIds.size > 512) {
             const oldest = this.dedupIds.values().next().value;
             if (oldest !== undefined)
                 this.dedupIds.delete(oldest);
         }
-        return false;
     }
 }
 function decodeFrameText(raw) {

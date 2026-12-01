@@ -5,12 +5,25 @@ import { foldHome } from '../src/prompt-privacy.ts'
 
 describe('content privacy', () => {
   const scope = { home: '/home/alex', cwd: '/home/alex/work', dshHome: '/srv/dsh' }
-  it.each(['~/.ssh/id_test', '~/.aws/config', '~/.docker/config.json', '/srv/dsh/.credentials.yaml', './.env.local', 'test-data/x', 'key.pem', 'server.key',
+  it.each(['~/.ssh/id_test', '~/.aws/config', '~/.docker/config.json', '/srv/dsh/.credentials.yaml', './.env.local', '/srv/dsh/test-data/x', 'key.pem', 'server.key',
     'id_rsa', 'id_ed25519', 'chrome/Default/Network/Cookies', 'chrome/Profile 1/Login Data'])('identifies %s', path => {
     expect(sensitivePath(path, scope)).toBeTruthy()
   })
-  it.each(['./.env.example', '.env.template', '/var/www/index.html', '/home/alex-other/.ssh/id'])('allows %s', path => {
+  it.each(['./.env.example', '.env.template', '/var/www/index.html', '/home/alex-other/.ssh/id', 'test-data/x'])('allows %s', path => {
     expect(sensitivePath(path, scope)).toBeUndefined()
+  })
+  it('protects connector credential files only in Desktop storage and the legacy SSH Home', () => {
+    expect(sensitivePath('/srv/dsh/im-hub.json', scope)).toBe('dsh-credentials')
+    expect(sensitivePath('/srv/dsh/desktop-credential-key.json', scope)).toBe('dsh-credentials')
+    expect(sensitivePath('~/.dsh/dsh-ssh.json', scope)).toBe('dsh-credentials')
+    expect(sensitivePath('./dsh-ssh.json', scope)).toBeUndefined()
+    expect(sensitivePath('./im-hub.json', scope)).toBeUndefined()
+  })
+  it('protects a staged Desktop test-data directory and both of its data stores', () => {
+    const staged = { ...scope, dshHome: '/opt/desktop-test/test-data/dsh-home' }
+    expect(sensitivePath('/opt/desktop-test/test-data', staged)).toBe('test-data')
+    expect(sensitivePath('/opt/desktop-test/test-data/user-data/preferences.json', staged)).toBe('test-data')
+    expect(sensitivePath('/opt/other/test-data/preferences.json', staged)).toBeUndefined()
   })
   it('matches Windows canonical forms and folds JSON escaped home prefixes', () => {
     const home = 'C:\\Users\\Alex'

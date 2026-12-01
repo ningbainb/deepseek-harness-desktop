@@ -1,7 +1,8 @@
 import { asSessionId } from '@ningbainb/dsh-user-scope';
 import { privacyRoute } from "./core/types.js";
 import { installSensitiveReads } from "./sensitive-reads.js";
-import { createOutboundPromptDlp, installPromptPrivacy, isSessionLoopback } from "./prompt-privacy.js";
+import { createOutboundPromptDlp, installPromptPrivacy, isSessionLoopback, loopback, sessionLlmSelection } from "./prompt-privacy.js";
+import { createOriginalSendGrants, installGlobalOutboundDlp } from "./host/outbound-dlp.js";
 export const inject = ['desktopPrivacyShield', 'webServer', 'userScope'];
 async function readObject(request) {
     const chunks = [];
@@ -19,9 +20,12 @@ async function readObject(request) {
     return value;
 }
 export function apply(ctx) {
-    ctx.provide('outboundPromptDlp', createOutboundPromptDlp(ctx));
+    const grants = createOriginalSendGrants();
+    const guard = createOutboundPromptDlp(ctx);
+    ctx.provide('outboundPromptDlp', guard);
     installSensitiveReads(ctx);
     installPromptPrivacy(ctx);
+    installGlobalOutboundDlp(ctx, grants, request => loopback(ctx, request), guard.shouldRestore);
     if (ctx.webServer.port !== 0)
         return;
     const service = ctx.desktopPrivacyShield;
@@ -62,7 +66,23 @@ export function apply(ctx) {
                     const id = asSessionId(url.searchParams.get('sessionId') ?? '');
                     const loopback = id !== undefined && ctx.userScope.canAccess(local, { kind: 'session', sessionId: id }).allowed
                         && await isSessionLoopback(ctx, id);
-                    send(200, { dlp: service.getConfig().dlp, loopback });
+                    send(200, { dlp: service.getConfig().dlp, loopback, hostProjection: true });
+                    return;
+                }
+                case 'POST authorize-prompt': {
+                    const body = await readObject(req);
+                    const id = asSessionId(typeof body.sessionId === 'string' ? body.sessionId : '');
+                    if (!id || typeof body.digest !== 'string' || !ctx.userScope.canAccess(local, { kind: 'session', sessionId: id }).allowed) {
+                        send(403, { error: 'forbidden' });
+                        return;
+                    }
+                    const route = await sessionLlmSelection(ctx, id);
+                    if (!route?.provider || !route.model || service.getConfig().dlp.mode !== 'warn-confirm') {
+                        send(409, { error: 'unavailable' });
+                        return;
+                    }
+                    grants.authorize(id, route.provider, route.model, body.digest);
+                    send(200, { accepted: true });
                     return;
                 }
                 case 'POST dlp-event': {

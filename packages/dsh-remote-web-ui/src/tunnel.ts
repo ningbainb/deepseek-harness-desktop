@@ -119,6 +119,7 @@ export class TunnelManager {
   private urlTimer: unknown | undefined
   private restartTimer: unknown | undefined
   private attempts = 0
+  private generation = 0
   private stopping = false
   private readonly urlListeners = new Set<(url: string) => void>()
   private readonly phaseListeners = new Set<(info: TunnelInfo) => void>()
@@ -153,6 +154,14 @@ export class TunnelManager {
   start(targetUrl: string): void {
     if (this.targetUrl === targetUrl && (this.phase === 'starting' || this.phase === 'running')) return
     this.teardown()
+    const origin = URL.parse(targetUrl)
+    if (origin === null || !['http:', 'https:'].includes(origin.protocol) || origin.port === '0') {
+      this.targetUrl = undefined
+      this.url = undefined
+      this.error = 'Automatic tunnel requires a local HTTP listener'
+      this.setPhase('failed')
+      return
+    }
     this.stopping = false
     this.targetUrl = targetUrl
     this.attempts = 0
@@ -185,14 +194,16 @@ export class TunnelManager {
   }
 
   private attempt(): void {
-    if (this.stopping || this.targetUrl === undefined) return
-    this.setPhase('starting')
+    const targetUrl = this.targetUrl
+    if (this.stopping || targetUrl === undefined) return
+    const generation = this.generation
     this.handle = undefined
     this.url = undefined
     this.error = undefined
+    this.setPhase('starting')
     void this.ensureBinary().then(() => {
-      if (this.stopping || this.targetUrl === undefined) return
-      const handle = this.factory(this.targetUrl)
+      if (generation !== this.generation) return
+      const handle = this.factory(targetUrl)
       this.handle = handle
       this.urlTimer = this.timer.setTimeout(() => {
         // The tunnel never reported a URL: kill it and retry with backoff.
@@ -214,7 +225,7 @@ export class TunnelManager {
       })
     }).catch((value: unknown) => {
       // Binary install failed (no network, no platform build): report it.
-      if (this.stopping || this.targetUrl === undefined) return
+      if (generation !== this.generation) return
       const message = value instanceof Error ? value.message : String(value)
       this.fail(`could not obtain the cloudflared binary: ${message}`)
     })
@@ -269,6 +280,7 @@ export class TunnelManager {
   /** Stop the current process and cancel every pending timer (no phase change). */
   private teardown(): void {
     this.stopping = true
+    this.generation++
     if (this.urlTimer !== undefined) {
       this.timer.clearTimeout(this.urlTimer)
       this.urlTimer = undefined

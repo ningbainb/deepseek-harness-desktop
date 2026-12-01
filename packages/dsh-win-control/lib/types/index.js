@@ -1,6 +1,7 @@
 import { getHostService } from "./core/get-host-service.js";
 import { BRIDGE_SYNC_PENDING, PINNED_WINDOWS_MCP_VERSION, ROUTE_PREFIX, defaultSettings, } from "./core/settings.js";
 import { readSettings, resolveDshHome, writeSettingsAtomic, } from "./host/settings-store.js";
+import { probeDesktop } from "./host/desktop-probe.js";
 import { probeMirrors } from "./host/mirrors.js";
 import { BridgeProfileLinkError, BridgeProfileRecoveryError, createToolchainInstaller, listManagedVersions, managedToolchainRoot, resolveActiveProfileDirectory, writeBridgeOverrideFile, } from "./host/toolchain.js";
 import { WinControlGate, collectBridgedCatalog } from "./host/tool-gate.js";
@@ -62,10 +63,12 @@ export function apply(ctx) {
         cachedSettings = loaded;
         gate.reapply();
     }).catch(() => { });
-    const installer = createToolchainInstaller({ home, getSettings: () => cachedSettings });
+    const getEnvironment = () => getHostService(ctx, 'desktopPrivacyShield')?.childEnvironment();
+    const installer = createToolchainInstaller({ home, getSettings: () => cachedSettings, getEnvironment });
     const gate = new WinControlGate({
         ctx,
         getSettings: () => cachedSettings,
+        probeImpl: () => probeDesktop({ environment: getEnvironment() }),
         home,
     });
     const buildStatePayload = (sessionId) => {

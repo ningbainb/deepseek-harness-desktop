@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process'
 import { lstat, open, realpath } from 'node:fs/promises'
 import { relative, resolve, isAbsolute, sep } from 'node:path'
+import { safeChildEnvironment } from './safe-child-environment.ts'
 import type { Change, DiffPreview } from '../core/types.ts'
 
 const limit = 256 * 1024
 
-async function git(cwd: string, args: string[], allowDifferent = false, config: string[] = []): Promise<string> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.toUpperCase().startsWith('GIT_')))
+async function git(cwd: string, parent: NodeJS.ProcessEnv, args: string[], allowDifferent = false, config: string[] = []): Promise<string> {
+  const env = Object.fromEntries(Object.entries(parent).filter(([key]) => !key.toUpperCase().startsWith('GIT_')))
   return new Promise((resolve, reject) => {
     execFile('git', ['--no-pager', '--literal-pathspecs', '-c', 'core.fsmonitor=false', ...config, ...args], {
       cwd, env: { ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
@@ -18,8 +19,8 @@ async function git(cwd: string, args: string[], allowDifferent = false, config: 
   })
 }
 
-async function filterOverrides(cwd: string): Promise<string[]> {
-  const names = await git(cwd, ['config', '--includes', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$'], true)
+async function filterOverrides(cwd: string, parent: NodeJS.ProcessEnv): Promise<string[]> {
+  const names = await git(cwd, parent, ['config', '--includes', '--null', '--name-only', '--get-regexp', '^filter\\..*\\.(clean|smudge|process|required)$'], true)
   // A worktree's configured filters may invoke external programs. Neutralize
   // them before commands that compare the index with the working directory.
   return names.split('\0').filter(Boolean).flatMap(name => ['-c', name + (name.endsWith('.required') ? '=false' : '=')])
@@ -53,25 +54,25 @@ async function untrackedLineCount(cwd: string, path: string): Promise<number | u
   } finally { await handle.close() }
 }
 
-async function workspaceStatus(cwd: string, path: string) {
+async function workspaceStatus(cwd: string, path: string, parent: NodeJS.ProcessEnv) {
   if (relative(cwd, await realpath(cwd)) !== '') throw Error('Workspace directory changed')
-  const [config, rawPrefix] = await Promise.all([filterOverrides(cwd), git(cwd, ['rev-parse', '--show-prefix'])])
+  const [config, rawPrefix] = await Promise.all([filterOverrides(cwd, parent), git(cwd, parent, ['rev-parse', '--show-prefix'])])
   const prefix = rawPrefix.replace(/\r?\n$/, '')
-  const status = await git(cwd, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all', '--', path], false, config)
+  const status = await git(cwd, parent, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--ignore-submodules=all', '--', path], false, config)
   const files = parseStatus(status).filter(file => file.path.startsWith(prefix))
     .map(file => ({ ...file, path: file.path.slice(prefix.length) }))
   return { files, config }
 }
 
-export async function changes(cwd: string): Promise<{ files: Change[]; truncated: boolean }> {
-  const { files, config } = await workspaceStatus(cwd, '.')
+export async function changes(cwd: string, parent = safeChildEnvironment()): Promise<{ files: Change[]; truncated: boolean }> {
+  const { files, config } = await workspaceStatus(cwd, '.', parent)
   const counts = new Map<string, { added?: number; removed?: number }>()
   let truncated = files.length > 500
   try {
-    const head = await git(cwd, ['rev-parse', '--verify', 'HEAD']).then(() => ['HEAD'], () => [])
+    const head = await git(cwd, parent, ['rev-parse', '--verify', 'HEAD']).then(() => ['HEAD'], () => [])
     const views = head.length ? [head] : [[], ['--cached']]
     for (const view of views) {
-      const stats = await git(cwd, ['diff', ...diffOptions, '--relative', '--numstat', '-z', ...view, '--', '.'], false, config)
+      const stats = await git(cwd, parent, ['diff', ...diffOptions, '--relative', '--numstat', '-z', ...view, '--', '.'], false, config)
       for (const entry of stats.split('\0')) {
         const match = /^(\d+)\t(\d+)\t([\s\S]+)$/.exec(entry)
         if (!match) continue
@@ -89,12 +90,12 @@ export async function changes(cwd: string): Promise<{ files: Change[]; truncated
   return { files: visible.map(file => ({ ...file, ...counts.get(file.path) })), truncated }
 }
 
-export async function preview(cwd: string, path: string): Promise<DiffPreview | undefined> {
+export async function preview(cwd: string, path: string, parent = safeChildEnvironment()): Promise<DiffPreview | undefined> {
   if (!path || path.length > 4096 || isAbsolute(path) || path.includes('\0')) return
   const absolute = resolve(cwd, path)
   const rel = relative(cwd, absolute)
   if (!rel || rel === '..' || rel.startsWith('..' + sep) || isAbsolute(rel) || rel.split(sep).join('/') !== path) return
-  const { files, config } = await workspaceStatus(cwd, path)
+  const { files, config } = await workspaceStatus(cwd, path, parent)
   const file = files.find(item => item.path === path)
   if (!file) return
   try {
@@ -104,10 +105,10 @@ export async function preview(cwd: string, path: string): Promise<DiffPreview | 
     }
     if (file.status === '??') {
       const empty = process.platform === 'win32' ? 'NUL' : '/dev/null'
-      return { text: await git(cwd, ['diff', ...diffOptions, '--no-index', '--', empty, absolute], true, config), truncated: false }
+      return { text: await git(cwd, parent, ['diff', ...diffOptions, '--no-index', '--', empty, absolute], true, config), truncated: false }
     }
-    const diff = (view: string[]) => git(cwd, ['diff', ...diffOptions, '--relative', ...view, '--', path], false, config)
-    const hasHead = await git(cwd, ['rev-parse', '--verify', 'HEAD']).then(() => true, () => false)
+    const diff = (view: string[]) => git(cwd, parent, ['diff', ...diffOptions, '--relative', ...view, '--', path], false, config)
+    const hasHead = await git(cwd, parent, ['rev-parse', '--verify', 'HEAD']).then(() => true, () => false)
     const text = hasHead ? await diff(['HEAD']) : (await Promise.all([diff(['--cached']), diff([])])).join('')
     return { text: text.slice(0, limit), truncated: text.length > limit }
   } catch (error) {

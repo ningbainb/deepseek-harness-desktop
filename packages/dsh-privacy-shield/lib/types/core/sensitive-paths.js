@@ -15,6 +15,7 @@ export function sensitivePath(path, scope) {
     };
     const full = normalize(path);
     const home = normalize(scope.home);
+    const dshHome = normalize(scope.dshHome);
     const name = full.slice(full.lastIndexOf('/') + 1).split(':')[0];
     for (const directory of ['.ssh', '.aws', '.gnupg', '.kube']) {
         if (full === home + '/' + directory || full.startsWith(home + '/' + directory + '/'))
@@ -25,9 +26,14 @@ export function sensitivePath(path, scope) {
         return 'home-credentials';
     if (full === home + '/.docker/config.json' || full.startsWith(home + '/.docker/config.json:'))
         return 'docker-credentials';
-    if (full.split('/').includes('test-data'))
+    const homeParts = dshHome.split('/');
+    const stagedDataIndex = homeParts.lastIndexOf('test-data');
+    const testDataRoot = stagedDataIndex === -1 ? dshHome + '/test-data' : homeParts.slice(0, stagedDataIndex + 1).join('/');
+    if (full === testDataRoot || full.startsWith(testDataRoot + '/') || full.startsWith(testDataRoot + ':'))
         return 'test-data';
-    if (full === normalize(scope.dshHome) + '/.credentials.yaml' || full.startsWith(normalize(scope.dshHome) + '/.credentials.yaml:'))
+    const dshCredentials = ['.credentials.yaml', 'dsh-ssh.json', 'im-hub.json', 'desktop-credential-key.json'];
+    if (dshCredentials.some(file => full === dshHome + '/' + file || full.startsWith(dshHome + '/' + file + ':'))
+        || full === home + '/.dsh/dsh-ssh.json' || full.startsWith(home + '/.dsh/dsh-ssh.json:'))
         return 'dsh-credentials';
     if (/^\.env(?:\.|$)/.test(name) && !['.env.example', '.env.template'].includes(name))
         return 'dotenv';

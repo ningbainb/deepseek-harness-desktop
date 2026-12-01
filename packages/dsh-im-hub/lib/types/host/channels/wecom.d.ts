@@ -22,6 +22,7 @@ export declare class WeComAdapter implements ChannelAdapter {
     private readonly fetchImpl;
     private tokenCache;
     private readonly dedupIds;
+    private readonly pendingIds;
     private status;
     constructor(options: WeComAdapterOptions);
     getStatus(): ChannelStatusSnapshot;

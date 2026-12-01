@@ -377,7 +377,12 @@ export function apply(ctx: Context, config?: LiveConfig): void {
           errorCode: code,
         }
       }
-      return runUpdate({ profileDir: target.profileDir, packages: target.packages })
+      const privacy = ctx.get('desktopPrivacyShield') as {
+        childEnvironment(explicit?: Record<string, string>): NodeJS.ProcessEnv
+      } | undefined
+      const token = process.env.NPM_TOKEN
+      const environment = privacy?.childEnvironment(token?.trim() ? { NPM_TOKEN: token } : undefined)
+      return runUpdate({ profileDir: target.profileDir, packages: target.packages, environment })
     },
   })
   const hostRegistry = new DshHostRegistry(localHostAdapter(() => ctx.get('agentWorkbench'), () => disposeRoutes !== undefined))

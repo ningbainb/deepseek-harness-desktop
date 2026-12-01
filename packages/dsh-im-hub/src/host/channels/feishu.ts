@@ -1,3 +1,5 @@
+import { createRequire } from 'node:module'
+import type { WSClient } from '@larksuiteoapi/node-sdk'
 import { StreamConnection } from './stream-connection.ts'
 import type { ChannelStatusSnapshot, FeishuChannelConfig } from '../../core/settings.ts'
 import type {
@@ -9,16 +11,34 @@ import type {
   WebSocketLike,
 } from './../core/types.ts'
 
+type FeishuHttpInstance = NonNullable<ConstructorParameters<typeof WSClient>[0]['httpInstance']>
+type FeishuDiscoveryRequest = Parameters<FeishuHttpInstance['request']>[0]
+
+const require = createRequire(import.meta.url)
+
+function loadFeishuSdk(): typeof import('@larksuiteoapi/node-sdk') {
+  const entry = require.resolve('@larksuiteoapi/node-sdk')
+  const sdkRequire = createRequire(entry)
+  const protobuf = sdkRequire('protobufjs/minimal') as { util: { Long: unknown }; configure(): void }
+  const existingLong = protobuf.util.Long
+  try {
+    return require(entry)
+  } finally {
+    // The SDK sets a process-wide protobuf preference on load. Keep the host's
+    // existing uint64 representation for other plugins using this dependency.
+    if (protobuf.util.Long !== existingLong) {
+      protobuf.util.Long = existingLong
+      protobuf.configure()
+    }
+  }
+}
+
 export interface FeishuAdapterOptions {
   getConfig: () => FeishuChannelConfig
   onMessage: (message: InboundMessage) => Promise<void> | void
   onEvent?: (level: 'info' | 'warn' | 'error', message: string) => void
   fetchImpl?: FetchLike
   webSocketFactory?: WebSocketFactory
-}
-
-function defaultWebSocketFactory(url: string): WebSocketLike {
-  return new WebSocket(url) as unknown as WebSocketLike
 }
 
 export function resolveFeishuBaseUrl(domain: FeishuChannelConfig['domain']): string {
@@ -43,7 +63,8 @@ export class FeishuAdapter implements ChannelAdapter {
   private readonly onMessage: FeishuAdapterOptions['onMessage']
   private readonly onEvent?: FeishuAdapterOptions['onEvent']
   private readonly fetchImpl: FetchLike
-  private readonly webSocketFactory: WebSocketFactory
+  private readonly webSocketFactory?: WebSocketFactory
+  private sdkClient?: WSClient
 
   private tokenCache: { token: string; expiresAt: number } | null = null
   private readonly stream = new StreamConnection()
@@ -60,7 +81,7 @@ export class FeishuAdapter implements ChannelAdapter {
     this.onMessage = options.onMessage
     this.onEvent = options.onEvent
     this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init))
-    this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory
+    this.webSocketFactory = options.webSocketFactory
   }
 
   getStatus(): ChannelStatusSnapshot {
@@ -69,6 +90,7 @@ export class FeishuAdapter implements ChannelAdapter {
 
   async start(): Promise<void> {
     const signal = this.stream.reset()
+    this.closeSdkClient()
     this.tokenCache = null
     const cfg = this.getConfig()
     if (!cfg.enabled) {
@@ -85,6 +107,10 @@ export class FeishuAdapter implements ChannelAdapter {
       }
       return
     }
+    if (!this.webSocketFactory && !/^cli_[0-9a-f]{16}$/i.test(cfg.appId)) {
+      this.status = { ...this.status, enabled: true, state: 'error', lastError: 'invalid feishu appId' }
+      return
+    }
 
     this.status = {
       id: 'feishu',
@@ -95,9 +121,13 @@ export class FeishuAdapter implements ChannelAdapter {
     }
 
     try {
+      if (!this.webSocketFactory) {
+        await this.openSdkConnection(cfg, signal)
+        return
+      }
       const wsUrl = await this.requestWsEndpoint(cfg, signal)
       if (signal.aborted) return
-      this.openWebSocket(wsUrl, signal)
+      this.openWebSocket(this.webSocketFactory(wsUrl), signal)
     } catch (error) {
       if (signal.aborted) return
       const message = error instanceof Error ? error.message : String(error)
@@ -115,6 +145,7 @@ export class FeishuAdapter implements ChannelAdapter {
 
   async stop(): Promise<void> {
     this.stream.reset()
+    this.closeSdkClient()
     this.tokenCache = null
     const cfg = this.getConfig()
     this.status = {
@@ -123,6 +154,68 @@ export class FeishuAdapter implements ChannelAdapter {
       state: cfg.enabled ? 'idle' : 'disabled',
       messageCount: this.status.messageCount,
     }
+  }
+
+  private closeSdkClient(): void {
+    const client = this.sdkClient
+    this.sdkClient = undefined
+    client?.close({ force: true })
+  }
+
+  private markConnected(): void {
+    this.status = {
+      id: 'feishu', enabled: true, state: 'connected', detail: 'websocket connected',
+      lastEventAt: Date.now(), messageCount: this.status.messageCount,
+    }
+    this.onEvent?.('info', 'feishu websocket connected')
+  }
+
+  private async openSdkConnection(cfg: FeishuChannelConfig, signal: AbortSignal): Promise<void> {
+    const { EventDispatcher, LoggerLevel, WSClient } = loadFeishuSdk()
+    const ignore = () => {}
+    const logger = { error: ignore, warn: ignore, info: ignore, debug: ignore, trace: ignore }
+    const client = new WSClient({
+      appId: cfg.appId,
+      appSecret: cfg.appSecret,
+      domain: resolveFeishuBaseUrl(cfg.domain),
+      logger,
+      loggerLevel: LoggerLevel.error,
+      handshakeTimeoutMs: 15_000,
+      wsConfig: { pingTimeout: 15 },
+      // WSClient only invokes request for endpoint discovery.
+      httpInstance: {
+        request: async <T, R = T>({ url, method, headers, data, timeout }: FeishuDiscoveryRequest): Promise<R> => {
+          if (!url) throw new Error('missing Feishu discovery URL')
+          const response = await this.fetchImpl(url, {
+            method,
+            headers: { ...headers, 'content-type': 'application/json; charset=utf-8' },
+            body: JSON.stringify(data),
+            signal: timeout ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : signal,
+          })
+          if (!response.ok) throw new Error(`feishu ws endpoint HTTP ${response.status}`)
+          return await response.json() as R
+        },
+      } as FeishuHttpInstance,
+      onReady: () => { if (!signal.aborted) this.markConnected() },
+      onReconnected: () => { if (!signal.aborted) this.markConnected() },
+      onReconnecting: () => {
+        if (!signal.aborted) this.status = { ...this.status, state: 'connecting', detail: 'reconnecting' }
+      },
+      onError: () => {
+        if (signal.aborted) return
+        const message = 'feishu long connection failed'
+        this.status = { ...this.status, state: 'error', lastError: message }
+        this.onEvent?.('error', message)
+      },
+    })
+    this.sdkClient = client
+    await client.start({
+      eventDispatcher: new EventDispatcher({ logger }).register({
+        'im.message.receive_v1': async event => {
+          if (!signal.aborted) this.dispatchEvent(cfg.appId, event)
+        },
+      }),
+    })
   }
 
   async fetchTenantAccessToken(cfg: FeishuChannelConfig = this.getConfig()): Promise<string> {
@@ -244,17 +337,10 @@ export class FeishuAdapter implements ChannelAdapter {
     return url
   }
 
-  private openWebSocket(url: string, signal: AbortSignal): void {
-    const ws = this.webSocketFactory(url)
+  private openWebSocket(ws: WebSocketLike, signal: AbortSignal): void {
     this.stream.attach(signal, ws, {
-      open: () => {
-        this.status = {
-          id: 'feishu', enabled: true, state: 'connected', detail: 'websocket connected',
-          lastEventAt: Date.now(), messageCount: this.status.messageCount,
-        }
-        this.onEvent?.('info', 'feishu websocket connected')
-      },
-      message: data => { void this.handleWsFrame(ws, data) },
+      open: () => this.markConnected(),
+      message: data => { this.handleWsFrame(ws, data) },
       error: () => { this.status = { ...this.status, state: 'error', lastError: 'feishu websocket error' } },
       close: () => {
         this.status = { ...this.status, state: 'connecting', detail: 'reconnecting' }
@@ -267,73 +353,83 @@ export class FeishuAdapter implements ChannelAdapter {
     })
   }
 
-  private async handleWsFrame(ws: WebSocketLike, rawData: unknown): Promise<void> {
+  private handleWsFrame(ws: WebSocketLike, rawData: unknown): void {
     const text = decodeFrameText(rawData)
     if (!text) return
 
     let frame: Record<string, unknown>
     try {
       frame = JSON.parse(text) as Record<string, unknown>
+      if (!frame || typeof frame !== 'object') return
     } catch {
       return
     }
 
-    // Acknowledge event frame if it carries a message_id/seq/headers.
+    let code = 200
+    const header = frame.header as Record<string, unknown> | undefined
+    const eventType = header?.event_type ?? frame.event_type
+    if (eventType === 'im.message.receive_v1') {
+      const event = (frame.event ?? frame.data ?? frame) as Record<string, unknown>
+      try {
+        this.dispatchEvent(this.getConfig().appId, event, header?.event_id)
+      } catch {
+        code = 500
+        this.onEvent?.('warn', 'feishu callback queue unavailable')
+      }
+    }
+
     const frameId = frame.message_id ?? frame.seq ?? (frame.headers as Record<string, unknown> | undefined)?.message_id
     if (frameId !== undefined && frame.type !== 'pong') {
       try {
-        ws.send(JSON.stringify({ code: 200, message_id: frameId, data: '{}' }))
+        ws.send(JSON.stringify({ code, message_id: frameId, data: '{}' }))
       } catch {
         // Ignore send errors.
       }
     }
 
-    const header = frame.header as Record<string, unknown> | undefined
-    const eventType = header?.event_type ?? frame.event_type
-    if (eventType !== 'im.message.receive_v1') return
+  }
 
-    const event = (frame.event ?? frame.data ?? frame) as Record<string, unknown>
+  private dispatchEvent(appId: string, event: Record<string, unknown>, eventId: unknown = event.event_id): void {
     const msg = event.message as Record<string, unknown> | undefined
     const sender = event.sender as Record<string, unknown> | undefined
     const senderIds = sender?.sender_id as Record<string, unknown> | undefined
     if (!msg) return
 
-    const messageId = String(msg.message_id ?? header?.event_id ?? '')
+    const messageId = String(msg.message_id ?? eventId ?? '')
     const chatId = String(msg.chat_id ?? '')
-    if (!messageId || !chatId) return
-    if (this.recordSeen(messageId)) return
-
-    const chatType = msg.chat_type === 'group' ? 'group' : 'direct'
-    const senderId = String(senderIds?.open_id ?? senderIds?.user_id ?? senderIds?.union_id ?? 'unknown')
+    const senderId = String(senderIds?.open_id ?? senderIds?.user_id ?? senderIds?.union_id ?? '')
     const rawContent = typeof msg.content === 'string' ? msg.content : undefined
     const textContent = extractFeishuTextContent(rawContent)
+    if (!messageId || !chatId || !senderId || !textContent) return
+    const key = JSON.stringify([appId, messageId])
+    if (this.dedupIds.has(key)) return
+    const chatType = msg.chat_type === 'group' ? 'group' : 'direct'
     const mentions = Array.isArray(msg.mentions) ? msg.mentions : []
 
-    this.status.lastEventAt = Date.now()
-    this.status.messageCount += 1
-
-    await this.onMessage({
+    const receivedAt = Date.now()
+    const completion = this.onMessage({
       channel: 'feishu',
       messageId,
       conversationId: chatId,
       chatType,
       senderId,
-      senderName: typeof sender?.sender_type === 'string' ? undefined : undefined,
       text: textContent,
       mentioned: mentions.length > 0,
       replyContext: { chatId, messageId },
-      receivedAt: Date.now(),
+      receivedAt,
     })
+    this.recordSeen(key)
+    this.status.lastEventAt = receivedAt
+    this.status.messageCount += 1
+    void Promise.resolve(completion).catch(() => { this.onEvent?.('error', 'feishu callback processing failed') })
   }
 
-  private recordSeen(messageId: string): boolean {
-    if (this.dedupIds.has(messageId)) return true
+  private recordSeen(messageId: string): void {
     this.dedupIds.add(messageId)
     if (this.dedupIds.size > 512) {
       const oldest = this.dedupIds.values().next().value
       if (oldest !== undefined) this.dedupIds.delete(oldest)
     }
-    return false
   }
 }
 

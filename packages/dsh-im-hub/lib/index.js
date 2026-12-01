@@ -1,6 +1,8 @@
+import { createRequire } from "node:module";
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { realpathSync, statSync } from "node:fs";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
@@ -303,7 +305,7 @@ var StreamConnection = class {
 };
 //#endregion
 //#region src/host/channels/dingtalk.ts
-function defaultWebSocketFactory$1(url) {
+function defaultWebSocketFactory(url) {
 	return new WebSocket(url);
 }
 var DingTalkAdapter = class {
@@ -327,7 +329,7 @@ var DingTalkAdapter = class {
 		this.onMessage = options.onMessage;
 		this.onEvent = options.onEvent;
 		this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
-		this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory$1;
+		this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory;
 	}
 	getStatus() {
 		return { ...this.status };
@@ -616,8 +618,19 @@ var DingTalkAdapter = class {
 };
 //#endregion
 //#region src/host/channels/feishu.ts
-function defaultWebSocketFactory(url) {
-	return new WebSocket(url);
+const require = createRequire(import.meta.url);
+function loadFeishuSdk() {
+	const entry = require.resolve("@larksuiteoapi/node-sdk");
+	const protobuf = createRequire(entry)("protobufjs/minimal");
+	const existingLong = protobuf.util.Long;
+	try {
+		return require(entry);
+	} finally {
+		if (protobuf.util.Long !== existingLong) {
+			protobuf.util.Long = existingLong;
+			protobuf.configure();
+		}
+	}
 }
 function resolveFeishuBaseUrl(domain) {
 	return domain === "lark" ? "https://open.larksuite.com" : "https://open.feishu.cn";
@@ -637,6 +650,7 @@ var FeishuAdapter = class {
 	onEvent;
 	fetchImpl;
 	webSocketFactory;
+	sdkClient;
 	tokenCache = null;
 	stream = new StreamConnection();
 	dedupIds = /* @__PURE__ */ new Set();
@@ -651,13 +665,14 @@ var FeishuAdapter = class {
 		this.onMessage = options.onMessage;
 		this.onEvent = options.onEvent;
 		this.fetchImpl = options.fetchImpl ?? ((input, init) => fetch(input, init));
-		this.webSocketFactory = options.webSocketFactory ?? defaultWebSocketFactory;
+		this.webSocketFactory = options.webSocketFactory;
 	}
 	getStatus() {
 		return { ...this.status };
 	}
 	async start() {
 		const signal = this.stream.reset();
+		this.closeSdkClient();
 		this.tokenCache = null;
 		const cfg = this.getConfig();
 		if (!cfg.enabled) {
@@ -679,6 +694,15 @@ var FeishuAdapter = class {
 			};
 			return;
 		}
+		if (!this.webSocketFactory && !/^cli_[0-9a-f]{16}$/i.test(cfg.appId)) {
+			this.status = {
+				...this.status,
+				enabled: true,
+				state: "error",
+				lastError: "invalid feishu appId"
+			};
+			return;
+		}
 		this.status = {
 			id: "feishu",
 			enabled: true,
@@ -687,9 +711,13 @@ var FeishuAdapter = class {
 			messageCount: this.status.messageCount
 		};
 		try {
+			if (!this.webSocketFactory) {
+				await this.openSdkConnection(cfg, signal);
+				return;
+			}
 			const wsUrl = await this.requestWsEndpoint(cfg, signal);
 			if (signal.aborted) return;
-			this.openWebSocket(wsUrl, signal);
+			this.openWebSocket(this.webSocketFactory(wsUrl), signal);
 		} catch (error) {
 			if (signal.aborted) return;
 			const message = error instanceof Error ? error.message : String(error);
@@ -706,6 +734,7 @@ var FeishuAdapter = class {
 	}
 	async stop() {
 		this.stream.reset();
+		this.closeSdkClient();
 		this.tokenCache = null;
 		const cfg = this.getConfig();
 		this.status = {
@@ -714,6 +743,83 @@ var FeishuAdapter = class {
 			state: cfg.enabled ? "idle" : "disabled",
 			messageCount: this.status.messageCount
 		};
+	}
+	closeSdkClient() {
+		const client = this.sdkClient;
+		this.sdkClient = void 0;
+		client?.close({ force: true });
+	}
+	markConnected() {
+		this.status = {
+			id: "feishu",
+			enabled: true,
+			state: "connected",
+			detail: "websocket connected",
+			lastEventAt: Date.now(),
+			messageCount: this.status.messageCount
+		};
+		this.onEvent?.("info", "feishu websocket connected");
+	}
+	async openSdkConnection(cfg, signal) {
+		const { EventDispatcher, LoggerLevel, WSClient } = loadFeishuSdk();
+		const ignore = () => {};
+		const logger = {
+			error: ignore,
+			warn: ignore,
+			info: ignore,
+			debug: ignore,
+			trace: ignore
+		};
+		const client = new WSClient({
+			appId: cfg.appId,
+			appSecret: cfg.appSecret,
+			domain: resolveFeishuBaseUrl(cfg.domain),
+			logger,
+			loggerLevel: LoggerLevel.error,
+			handshakeTimeoutMs: 15e3,
+			wsConfig: { pingTimeout: 15 },
+			httpInstance: { request: async ({ url, method, headers, data, timeout }) => {
+				if (!url) throw new Error("missing Feishu discovery URL");
+				const response = await this.fetchImpl(url, {
+					method,
+					headers: {
+						...headers,
+						"content-type": "application/json; charset=utf-8"
+					},
+					body: JSON.stringify(data),
+					signal: timeout ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : signal
+				});
+				if (!response.ok) throw new Error(`feishu ws endpoint HTTP ${response.status}`);
+				return await response.json();
+			} },
+			onReady: () => {
+				if (!signal.aborted) this.markConnected();
+			},
+			onReconnected: () => {
+				if (!signal.aborted) this.markConnected();
+			},
+			onReconnecting: () => {
+				if (!signal.aborted) this.status = {
+					...this.status,
+					state: "connecting",
+					detail: "reconnecting"
+				};
+			},
+			onError: () => {
+				if (signal.aborted) return;
+				const message = "feishu long connection failed";
+				this.status = {
+					...this.status,
+					state: "error",
+					lastError: message
+				};
+				this.onEvent?.("error", message);
+			}
+		});
+		this.sdkClient = client;
+		await client.start({ eventDispatcher: new EventDispatcher({ logger }).register({ "im.message.receive_v1": async (event) => {
+			if (!signal.aborted) this.dispatchEvent(cfg.appId, event);
+		} }) });
 	}
 	async fetchTenantAccessToken(cfg = this.getConfig()) {
 		if (!cfg.appId || !cfg.appSecret) throw new Error("feishu appId and appSecret are required");
@@ -812,20 +918,9 @@ var FeishuAdapter = class {
 		if (json.code !== void 0 && json.code !== 0 || !url) throw new Error(`feishu ws endpoint error: ${json.msg ?? json.code ?? "missing URL"}`);
 		return url;
 	}
-	openWebSocket(url, signal) {
-		const ws = this.webSocketFactory(url);
+	openWebSocket(ws, signal) {
 		this.stream.attach(signal, ws, {
-			open: () => {
-				this.status = {
-					id: "feishu",
-					enabled: true,
-					state: "connected",
-					detail: "websocket connected",
-					lastEventAt: Date.now(),
-					messageCount: this.status.messageCount
-				};
-				this.onEvent?.("info", "feishu websocket connected");
-			},
+			open: () => this.markConnected(),
 			message: (data) => {
 				this.handleWsFrame(ws, data);
 			},
@@ -854,64 +949,77 @@ var FeishuAdapter = class {
 			}
 		});
 	}
-	async handleWsFrame(ws, rawData) {
+	handleWsFrame(ws, rawData) {
 		const text = decodeFrameText(rawData);
 		if (!text) return;
 		let frame;
 		try {
 			frame = JSON.parse(text);
+			if (!frame || typeof frame !== "object") return;
 		} catch {
 			return;
+		}
+		let code = 200;
+		const header = frame.header;
+		if ((header?.event_type ?? frame.event_type) === "im.message.receive_v1") {
+			const event = frame.event ?? frame.data ?? frame;
+			try {
+				this.dispatchEvent(this.getConfig().appId, event, header?.event_id);
+			} catch {
+				code = 500;
+				this.onEvent?.("warn", "feishu callback queue unavailable");
+			}
 		}
 		const frameId = frame.message_id ?? frame.seq ?? frame.headers?.message_id;
 		if (frameId !== void 0 && frame.type !== "pong") try {
 			ws.send(JSON.stringify({
-				code: 200,
+				code,
 				message_id: frameId,
 				data: "{}"
 			}));
 		} catch {}
-		const header = frame.header;
-		if ((header?.event_type ?? frame.event_type) !== "im.message.receive_v1") return;
-		const event = frame.event ?? frame.data ?? frame;
+	}
+	dispatchEvent(appId, event, eventId = event.event_id) {
 		const msg = event.message;
-		const sender = event.sender;
-		const senderIds = sender?.sender_id;
+		const senderIds = event.sender?.sender_id;
 		if (!msg) return;
-		const messageId = String(msg.message_id ?? header?.event_id ?? "");
+		const messageId = String(msg.message_id ?? eventId ?? "");
 		const chatId = String(msg.chat_id ?? "");
-		if (!messageId || !chatId) return;
-		if (this.recordSeen(messageId)) return;
-		const chatType = msg.chat_type === "group" ? "group" : "direct";
-		const senderId = String(senderIds?.open_id ?? senderIds?.user_id ?? senderIds?.union_id ?? "unknown");
+		const senderId = String(senderIds?.open_id ?? senderIds?.user_id ?? senderIds?.union_id ?? "");
 		const textContent = extractFeishuTextContent(typeof msg.content === "string" ? msg.content : void 0);
+		if (!messageId || !chatId || !senderId || !textContent) return;
+		const key = JSON.stringify([appId, messageId]);
+		if (this.dedupIds.has(key)) return;
+		const chatType = msg.chat_type === "group" ? "group" : "direct";
 		const mentions = Array.isArray(msg.mentions) ? msg.mentions : [];
-		this.status.lastEventAt = Date.now();
-		this.status.messageCount += 1;
-		await this.onMessage({
+		const receivedAt = Date.now();
+		const completion = this.onMessage({
 			channel: "feishu",
 			messageId,
 			conversationId: chatId,
 			chatType,
 			senderId,
-			senderName: typeof sender?.sender_type === "string" ? void 0 : void 0,
 			text: textContent,
 			mentioned: mentions.length > 0,
 			replyContext: {
 				chatId,
 				messageId
 			},
-			receivedAt: Date.now()
+			receivedAt
+		});
+		this.recordSeen(key);
+		this.status.lastEventAt = receivedAt;
+		this.status.messageCount += 1;
+		Promise.resolve(completion).catch(() => {
+			this.onEvent?.("error", "feishu callback processing failed");
 		});
 	}
 	recordSeen(messageId) {
-		if (this.dedupIds.has(messageId)) return true;
 		this.dedupIds.add(messageId);
 		if (this.dedupIds.size > 512) {
 			const oldest = this.dedupIds.values().next().value;
 			if (oldest !== void 0) this.dedupIds.delete(oldest);
 		}
-		return false;
 	}
 };
 function decodeFrameText(raw) {
@@ -1188,6 +1296,12 @@ var GenericWebhookAdapter = class {
 };
 //#endregion
 //#region src/host/channels/wecom.ts
+const MAX_PENDING_CALLBACKS = 128;
+const CALLBACK_ACK = {
+	status: 200,
+	headers: { "content-type": "text/plain; charset=utf-8" },
+	body: "success"
+};
 function computeWeComSignature(token, timestamp, nonce, encrypt = "") {
 	const parts = encrypt ? [
 		token,
@@ -1222,7 +1336,7 @@ function decodeWeComAesKey(encodingAesKey) {
 function pkcs7Unpad(buf) {
 	if (buf.length === 0) throw new Error("empty plaintext buffer");
 	const pad = buf[buf.length - 1];
-	if (pad < 1 || pad > 32 || pad > buf.length) throw new Error("invalid PKCS#7 padding");
+	if (pad < 1 || pad > 32 || pad > buf.length || !buf.subarray(-pad).every((byte) => byte === pad)) throw new Error("invalid PKCS#7 padding");
 	return buf.subarray(0, buf.length - pad);
 }
 function pkcs7Pad(buf, blockSize = 32) {
@@ -1276,6 +1390,7 @@ var WeComAdapter = class {
 	fetchImpl;
 	tokenCache = null;
 	dedupIds = /* @__PURE__ */ new Set();
+	pendingIds = /* @__PURE__ */ new Set();
 	status = {
 		id: "wecom",
 		enabled: false,
@@ -1353,7 +1468,7 @@ var WeComAdapter = class {
 	async fetchAccessToken(cfg = this.getConfig()) {
 		if (!cfg.corpId || !cfg.corpSecret) throw new Error("wecom corpId and corpSecret are required");
 		const now = Date.now();
-		if (this.tokenCache && now < this.tokenCache.expiresAt) return this.tokenCache.token;
+		if (this.tokenCache?.corpId === cfg.corpId && this.tokenCache.corpSecret === cfg.corpSecret && now < this.tokenCache.expiresAt) return this.tokenCache.token;
 		const url = `https://qyapi.weixin.qq.com/cgi-bin/gettoken?corpid=${encodeURIComponent(cfg.corpId)}&corpsecret=${encodeURIComponent(cfg.corpSecret)}`;
 		const response = await this.fetchImpl(url, { method: "GET" });
 		if (!response.ok) throw new Error(`wecom gettoken HTTP ${response.status}`);
@@ -1361,6 +1476,8 @@ var WeComAdapter = class {
 		if (data.errcode !== void 0 && data.errcode !== 0 || !data.access_token) throw new Error(`wecom gettoken error: ${data.errmsg ?? data.errcode ?? "missing token"}`);
 		const ttlMs = Math.max(60, (data.expires_in ?? 7200) - 300) * 1e3;
 		this.tokenCache = {
+			corpId: cfg.corpId,
+			corpSecret: cfg.corpSecret,
 			token: data.access_token,
 			expiresAt: now + ttlMs
 		};
@@ -1417,9 +1534,9 @@ var WeComAdapter = class {
 			status: 400,
 			body: JSON.stringify({ error: "callback only supported in app mode" })
 		};
-		if (!cfg.token || !cfg.encodingAesKey) return {
+		if (!cfg.corpId || !cfg.token || !cfg.encodingAesKey) return {
 			status: 500,
-			body: JSON.stringify({ error: "wecom token/encodingAesKey not configured" })
+			body: JSON.stringify({ error: "wecom corpId/token/encodingAesKey not configured" })
 		};
 		const url = new URL(req.url, "http://localhost");
 		const msgSignature = url.searchParams.get("msg_signature") ?? "";
@@ -1434,7 +1551,7 @@ var WeComAdapter = class {
 			};
 			try {
 				const decrypted = decryptWeComPayload(cfg.encodingAesKey, echostr);
-				if (cfg.corpId && decrypted.receiveId && decrypted.receiveId !== cfg.corpId) return {
+				if (decrypted.receiveId !== cfg.corpId) return {
 					status: 403,
 					body: "corpId mismatch"
 				};
@@ -1456,7 +1573,8 @@ var WeComAdapter = class {
 		};
 		let encrypted = extractXmlTag(req.rawBody, "Encrypt");
 		if (!encrypted && req.rawBody.trim().startsWith("{")) try {
-			encrypted = JSON.parse(req.rawBody).Encrypt;
+			const parsed = JSON.parse(req.rawBody);
+			if (typeof parsed?.Encrypt === "string") encrypted = parsed.Encrypt;
 		} catch {}
 		if (!encrypted) return {
 			status: 400,
@@ -1466,42 +1584,78 @@ var WeComAdapter = class {
 			status: 401,
 			body: "invalid signature"
 		};
+		let decrypted;
 		try {
-			const { message, receiveId } = decryptWeComPayload(cfg.encodingAesKey, encrypted);
-			if (cfg.corpId && receiveId && receiveId !== cfg.corpId) return {
-				status: 403,
-				body: "corpId mismatch"
-			};
-			const msgId = extractXmlTag(message, "MsgId") ?? `${timestamp}:${nonce}`;
-			if (!this.recordSeen(msgId)) {
-				const fromUser = extractXmlTag(message, "FromUserName") ?? "unknown";
-				const chatId = extractXmlTag(message, "ChatId");
-				const content = (extractXmlTag(message, "Content") ?? "").trim();
-				const isGroup = Boolean(chatId);
-				this.status.lastEventAt = Date.now();
-				this.status.messageCount += 1;
-				await this.onMessage({
-					channel: "wecom",
-					messageId: msgId,
-					conversationId: isGroup ? `group:${chatId}` : fromUser,
-					chatType: isGroup ? "group" : "direct",
-					senderId: fromUser,
-					text: content,
-					mentioned: true,
-					replyContext: chatId ? { chatId } : void 0,
-					receivedAt: Date.now()
-				});
-			}
-			return {
-				status: 200,
-				headers: { "content-type": "text/plain; charset=utf-8" },
-				body: "success"
-			};
+			decrypted = decryptWeComPayload(cfg.encodingAesKey, encrypted);
 		} catch (error) {
 			this.onEvent?.("error", `wecom callback decrypt failed: ${error instanceof Error ? error.message : String(error)}`);
 			return {
 				status: 400,
 				body: "invalid encrypted payload"
+			};
+		}
+		const { message, receiveId } = decrypted;
+		if (receiveId !== cfg.corpId) return {
+			status: 403,
+			body: "corpId mismatch"
+		};
+		if (!/^\s*(?:<\?xml[^>]*\?>\s*)?<xml>[\s\S]*<\/xml>\s*$/i.test(message)) return {
+			status: 400,
+			body: "invalid callback message"
+		};
+		const agentId = extractXmlTag(message, "AgentID")?.trim();
+		if (cfg.agentId && agentId && agentId !== cfg.agentId) return {
+			status: 403,
+			body: "agentId mismatch"
+		};
+		const messageType = extractXmlTag(message, "MsgType")?.trim();
+		if (messageType && messageType !== "text") return CALLBACK_ACK;
+		const fromUser = extractXmlTag(message, "FromUserName")?.trim();
+		const chatId = extractXmlTag(message, "ChatId")?.trim();
+		const content = extractXmlTag(message, "Content")?.trim();
+		const msgId = extractXmlTag(message, "MsgId")?.trim() || createHash("sha256").update(message).digest("hex");
+		if (!fromUser || !content || fromUser.length > 256 || (chatId?.length ?? 0) > 256 || msgId.length > 256) return {
+			status: 400,
+			body: "invalid callback message"
+		};
+		const dedupKey = JSON.stringify([
+			receiveId,
+			cfg.agentId,
+			msgId
+		]);
+		if (this.pendingIds.has(dedupKey) || this.dedupIds.has(dedupKey)) return CALLBACK_ACK;
+		if (this.pendingIds.size >= MAX_PENDING_CALLBACKS) return {
+			status: 503,
+			body: "callback queue full"
+		};
+		const receivedAt = Date.now();
+		this.pendingIds.add(dedupKey);
+		try {
+			const completion = this.onMessage({
+				channel: "wecom",
+				messageId: msgId,
+				conversationId: chatId ? `group:${chatId}` : fromUser,
+				chatType: chatId ? "group" : "direct",
+				senderId: fromUser,
+				text: content,
+				mentioned: true,
+				replyContext: chatId ? { chatId } : void 0,
+				receivedAt
+			});
+			this.recordSeen(dedupKey);
+			this.status.lastEventAt = receivedAt;
+			this.status.messageCount += 1;
+			Promise.resolve(completion).catch(() => {
+				this.onEvent?.("error", "wecom callback processing failed");
+			}).finally(() => {
+				this.pendingIds.delete(dedupKey);
+			});
+			return CALLBACK_ACK;
+		} catch {
+			this.pendingIds.delete(dedupKey);
+			return {
+				status: 503,
+				body: "callback queue unavailable"
 			};
 		}
 	}
@@ -1548,13 +1702,11 @@ var WeComAdapter = class {
 		}
 	}
 	recordSeen(messageId) {
-		if (this.dedupIds.has(messageId)) return true;
 		this.dedupIds.add(messageId);
 		if (this.dedupIds.size > 512) {
 			const oldest = this.dedupIds.values().next().value;
 			if (oldest !== void 0) this.dedupIds.delete(oldest);
 		}
-		return false;
 	}
 };
 //#endregion
@@ -2012,6 +2164,9 @@ var ConversationQueue = class {
 	isBusy(key) {
 		return this.lanes.get(key)?.busy ?? false;
 	}
+	isFull(key) {
+		return this.depth(key) >= this.maxQueued;
+	}
 	clear(key) {
 		this.lanes.delete(key);
 	}
@@ -2041,6 +2196,50 @@ var ConversationQueue = class {
 		return run;
 	}
 };
+//#endregion
+//#region src/host/core/workspace-admission.ts
+var ImWorkspaceUnavailableError = class extends Error {
+	constructor() {
+		super("没有可用的已登记工作区。请在桌面端检查工作区和访问权限。");
+	}
+};
+function getWorkspaceScope(ctx) {
+	const service = getHostService(ctx, "userScope");
+	if (!service?.canAccess || !service.run) throw new ImWorkspaceUnavailableError();
+	return service;
+}
+function canonicalDirectory(path) {
+	if (!isAbsolute(path)) return void 0;
+	try {
+		const resolved = realpathSync.native(path);
+		return statSync(resolved).isDirectory() ? resolved : void 0;
+	} catch {
+		return;
+	}
+}
+function admitWorkspace(ctx, requested) {
+	const service = getWorkspaceScope(ctx);
+	const desktop = service.desktopScope?.();
+	const scope = service.currentScope?.() ?? desktop;
+	if (!scope || scope.source !== "desktop" || scope.principalId !== desktop?.principalId) throw new ImWorkspaceUnavailableError();
+	const registry = getHostService(ctx, "workspaceRegistry");
+	const requestedPath = requested ? canonicalDirectory(requested) : void 0;
+	if (requested && !requestedPath) throw new ImWorkspaceUnavailableError();
+	for (const workspace of registry?.list?.() ?? []) {
+		const workspaceId = workspace.id;
+		if (!service.canAccess(scope, {
+			kind: "workspace",
+			workspaceId
+		}).allowed) continue;
+		const path = canonicalDirectory(workspace.path);
+		if (path === resolve(workspace.path) && (!requestedPath || path === requestedPath)) return {
+			path,
+			scope,
+			service
+		};
+	}
+	throw new ImWorkspaceUnavailableError();
+}
 //#endregion
 //#region src/host/core/harness-bridge.ts
 function extractTextBlocks(content) {
@@ -2106,19 +2305,18 @@ var HarnessBridge = class {
 		for (const binding of this.bindings.values()) if (binding.agentId === agentId || binding.sessionId === agentId) return binding;
 	}
 	resolveWorkspacePath(conversationKey) {
-		const override = this.workspaceOverrides.get(conversationKey);
-		if (override) return override;
-		const configured = this.getDefaultWorkspacePath().trim();
-		if (configured) return configured;
-		if (this.ctx) {
-			const first = getHostService(this.ctx, "workspaceRegistry")?.list?.()?.[0]?.path;
-			if (first) return first;
-		}
-		return process.cwd();
+		const requested = this.workspaceOverrides.get(conversationKey) ?? this.getDefaultWorkspacePath().trim();
+		if (this.ctx) return admitWorkspace(this.ctx, requested).path;
+		if (this.customTurnRunner) return requested || process.cwd();
+		throw new ImWorkspaceUnavailableError();
 	}
-	async setWorkspace(conversationKey, nextPath) {
-		const resolved = nextPath.trim();
-		if (!resolved) return this.resolveWorkspacePath(conversationKey);
+	async setWorkspace(conversationKey, nextPath, signal) {
+		const requested = nextPath.trim();
+		if (!requested) return this.resolveWorkspacePath(conversationKey);
+		if (!this.ctx) throw new ImWorkspaceUnavailableError();
+		await getWorkspaceScope(this.ctx).ready?.();
+		signal?.throwIfAborted();
+		const resolved = admitWorkspace(this.ctx, requested).path;
 		this.workspaceOverrides.set(conversationKey, resolved);
 		await this.resetConversation(conversationKey);
 		return resolved;
@@ -2130,8 +2328,13 @@ var HarnessBridge = class {
 		return true;
 	}
 	async resetConversation(conversationKey) {
+		const inflight = this.inflightOpen.get(conversationKey);
+		if (inflight) {
+			this.inflightOpen.delete(conversationKey);
+			inflight.controller.abort();
+		}
 		const binding = this.bindings.get(conversationKey);
-		if (!binding) return false;
+		if (!binding) return Boolean(inflight);
 		this.bindings.delete(conversationKey);
 		this.sessionToKey.delete(binding.sessionId);
 		this.sessionToKey.delete(binding.agentId);
@@ -2140,20 +2343,25 @@ var HarnessBridge = class {
 		await binding.handle?.dispose().catch(() => {});
 		return true;
 	}
-	async runTurn(message, sendReply) {
+	async runTurn(message, sendReply, signal) {
 		const key = buildConversationKey(message.channel, message.conversationId);
+		if (this.ctx) await getWorkspaceScope(this.ctx).ready?.();
+		signal?.throwIfAborted();
 		const workspacePath = this.resolveWorkspacePath(key);
 		let replyText = "";
 		if (this.customTurnRunner) replyText = await this.customTurnRunner(message, key, workspacePath);
 		else {
-			const binding = await this.getOrCreateBinding(key, workspacePath);
+			const binding = await this.getOrCreateBinding(key, workspacePath, signal);
+			signal?.throwIfAborted();
+			if (!this.ctx || this.resolveWorkspacePath(key) !== binding.workspacePath || this.bindings.get(key) !== binding) throw new ImWorkspaceUnavailableError();
+			const { service, scope } = admitWorkspace(this.ctx, binding.workspacePath);
 			binding.lastActivity = Date.now();
 			binding.lastReplyContext = message.replyContext;
 			binding.audience = {
 				chatType: message.chatType,
 				senderId: message.senderId
 			};
-			replyText = await this.executeAgentTurn(binding, message);
+			replyText = await service.run(scope, () => this.executeAgentTurn(binding, message));
 		}
 		const chunks = splitMessageChunks(replyText, this.getMaxReplyChars());
 		for (const chunk of chunks) await sendReply({
@@ -2161,21 +2369,40 @@ var HarnessBridge = class {
 			replyContext: message.replyContext
 		});
 	}
+	async resetChannel(channel, onReset) {
+		const prefix = `${channel}:`;
+		const keys = /* @__PURE__ */ new Set([
+			...this.bindings.keys(),
+			...this.inflightOpen.keys(),
+			...this.workspaceOverrides.keys()
+		]);
+		await Promise.all([...keys].filter((key) => key.startsWith(prefix)).map(async (key) => {
+			this.workspaceOverrides.delete(key);
+			onReset(key);
+			await this.resetConversation(key);
+		}));
+	}
 	async disposeAll() {
-		const keys = [...this.bindings.keys()];
+		const keys = /* @__PURE__ */ new Set([...this.bindings.keys(), ...this.inflightOpen.keys()]);
 		for (const key of keys) await this.resetConversation(key);
 	}
-	async getOrCreateBinding(conversationKey, workspacePath) {
+	async getOrCreateBinding(conversationKey, workspacePath, signal) {
 		const existing = this.bindings.get(conversationKey);
-		if (existing) return existing;
+		if (existing?.workspacePath === workspacePath) return existing;
+		if (existing) await this.resetConversation(conversationKey);
+		signal?.throwIfAborted();
 		const inflight = this.inflightOpen.get(conversationKey);
-		if (inflight) return inflight;
-		const task = this.createBinding(conversationKey, workspacePath);
-		this.inflightOpen.set(conversationKey, task);
+		if (inflight) return inflight.task;
+		const controller = new AbortController();
+		const task = this.createBinding(conversationKey, workspacePath, controller.signal);
+		this.inflightOpen.set(conversationKey, {
+			controller,
+			task
+		});
 		try {
 			return await task;
 		} finally {
-			this.inflightOpen.delete(conversationKey);
+			if (this.inflightOpen.get(conversationKey)?.controller === controller) this.inflightOpen.delete(conversationKey);
 		}
 	}
 	async resolveDefaultAgentOptions() {
@@ -2200,16 +2427,28 @@ var HarnessBridge = class {
 			} catch {}
 		}
 	}
-	async createBinding(conversationKey, workspacePath) {
-		const agents = this.ctx ? getHostService(this.ctx, "agents") : void 0;
-		if (!agents?.create) throw new Error("DSH agents service is unavailable");
+	async createBinding(conversationKey, workspacePath, signal) {
+		const ctx = this.ctx;
+		const agents = ctx ? getHostService(ctx, "agents") : void 0;
+		if (!ctx || !agents?.create) throw new Error("DSH agents service is unavailable");
+		const create = agents.create.bind(agents);
 		const sessionId = `session-${randomUUID()}`;
 		const agentOptions = await this.resolveDefaultAgentOptions();
-		const created = await agents.create({
+		signal.throwIfAborted();
+		if (this.resolveWorkspacePath(conversationKey) !== workspacePath) throw new ImWorkspaceUnavailableError();
+		const { service, scope } = admitWorkspace(ctx, workspacePath);
+		const created = await service.run(scope, () => create({
 			sessionId,
 			meta: { cwd: workspacePath },
 			...agentOptions ? { agentOptions } : {}
-		});
+		}));
+		try {
+			signal.throwIfAborted();
+			if (this.resolveWorkspacePath(conversationKey) !== workspacePath) throw new ImWorkspaceUnavailableError();
+		} catch (error) {
+			await created.dispose().catch(() => {});
+			throw error;
+		}
 		const binding = {
 			conversationKey,
 			sessionId,
@@ -2231,7 +2470,7 @@ var HarnessBridge = class {
 		};
 		this.turnCollectors.set(binding.sessionId, collector);
 		const promptText = `${message.chatType === "group" ? `[${message.senderName ?? message.senderId} (${message.senderId})] ` : ""}${message.text}`;
-		try {
+		const run = async () => {
 			binding.agent.followup({
 				id: randomUUID(),
 				role: "user",
@@ -2242,6 +2481,11 @@ var HarnessBridge = class {
 				source: { kind: "user" }
 			});
 			await binding.agent.whenIdle();
+		};
+		const privacy = this.ctx && getHostService(this.ctx, "outboundPromptDlp");
+		try {
+			if (privacy?.withExternalDelivery) await privacy.withExternalDelivery(binding.sessionId, run);
+			else await run();
 		} catch (error) {
 			this.onLog?.("warn", `turn interrupted for ${binding.conversationKey}: ${error instanceof Error ? error.message : String(error)}`);
 			if (collector.chunks.length === 0) return `执行中断: ${error instanceof Error ? error.message : String(error)}`;
@@ -2256,17 +2500,53 @@ var HarnessBridge = class {
 };
 //#endregion
 //#region src/host/hub.ts
+function integrationIdentity(settings, channel) {
+	const { feishu, dingtalk, wecom, webhook } = settings.channels;
+	const fields = {
+		feishu: [
+			feishu.domain,
+			feishu.appId,
+			feishu.appSecret
+		],
+		dingtalk: [
+			dingtalk.clientId,
+			dingtalk.clientSecret,
+			dingtalk.robotCode
+		],
+		wecom: [
+			wecom.mode,
+			wecom.corpId,
+			wecom.corpSecret,
+			wecom.agentId,
+			wecom.token,
+			wecom.encodingAesKey,
+			wecom.webhookUrl
+		],
+		webhook: [
+			webhook.signingSecret,
+			webhook.outboundUrl,
+			Object.entries(webhook.outboundHeaders).sort()
+		]
+	};
+	return JSON.stringify([settings.enabled && settings.channels[channel].enabled, fields[channel]]);
+}
 var ImHubManager = class {
 	settings;
 	queue = new ConversationQueue(16);
 	events = [];
 	adapters;
+	generations;
 	approvalBridge;
 	harnessBridge;
 	lastContextByConversation = /* @__PURE__ */ new Map();
 	disposed = false;
 	constructor(options = {}) {
 		this.settings = options.initialSettings ?? defaultSettings();
+		this.generations = Object.fromEntries(CHANNEL_IDS.map((channel) => [channel, {
+			identity: integrationIdentity(this.settings, channel),
+			revision: 0,
+			controller: new AbortController()
+		}]));
 		this.harnessBridge = new HarnessBridge({
 			ctx: options.ctx,
 			getDefaultWorkspacePath: () => this.settings.defaultWorkspacePath,
@@ -2284,16 +2564,20 @@ var ImHubManager = class {
 				const conversationId = rest.join(":");
 				const adapter = this.adapters[channel];
 				if (!adapter) return void 0;
+				const { signal } = this.generations[channel].controller;
 				const replyContext = binding.lastReplyContext;
 				const { notify, reviewerId } = approvalDestination(this.settings, channel, conversationId, binding);
 				if (!notify) return void 0;
 				return {
 					conversationKey: binding.conversationKey,
 					reviewerId,
-					sendPrompt: (text) => adapter.send(conversationId, {
-						text,
-						replyContext
-					})
+					sendPrompt: async (text) => {
+						signal.throwIfAborted();
+						await adapter.send(conversationId, {
+							text,
+							replyContext
+						});
+					}
 				};
 			}
 		});
@@ -2301,7 +2585,7 @@ var ImHubManager = class {
 		this.adapters = {
 			feishu: new FeishuAdapter({
 				getConfig: () => this.settings.channels.feishu,
-				onMessage: onInbound,
+				onMessage: (msg) => this.dispatchInbound(msg),
 				onEvent: (level, message) => this.pushEvent("feishu", level, message),
 				fetchImpl: options.fetchImpl,
 				webSocketFactory: options.webSocketFactory
@@ -2315,7 +2599,7 @@ var ImHubManager = class {
 			}),
 			wecom: new WeComAdapter({
 				getConfig: () => this.settings.channels.wecom,
-				onMessage: onInbound,
+				onMessage: (msg) => this.dispatchInbound(msg),
 				onEvent: (level, message) => this.pushEvent("wecom", level, message),
 				fetchImpl: options.fetchImpl
 			}),
@@ -2344,6 +2628,19 @@ var ImHubManager = class {
 		if (this.disposed) return;
 		this.settings = next;
 		this.approvalBridge.setDualApproval(next.dualApproval);
+		for (const channel of CHANNEL_IDS) {
+			const generation = this.generations[channel];
+			const identity = integrationIdentity(next, channel);
+			if (generation.identity === identity) continue;
+			generation.controller.abort();
+			this.generations[channel] = {
+				identity,
+				revision: generation.revision + 1,
+				controller: new AbortController()
+			};
+			for (const key of this.lastContextByConversation.keys()) if (key.startsWith(`${channel}:`)) this.lastContextByConversation.delete(key);
+			this.harnessBridge.resetChannel(channel, (key) => this.approvalBridge.cancelConversation(key)).catch(() => this.pushEvent(channel, "warn", "could not reset previous IM conversation"));
+		}
 		if (!next.enabled) {
 			await Promise.all(CHANNEL_IDS.map((id) => this.adapters[id].stop()));
 			if (!this.disposed && this.settings === next) this.pushEvent("hub", "info", "IM Hub disabled; all channels stopped");
@@ -2380,7 +2677,10 @@ var ImHubManager = class {
 		return adapter.handleWebhook(req);
 	}
 	async handleInbound(message) {
-		if (this.disposed || !this.settings.enabled) return;
+		return this.dispatchInbound(message);
+	}
+	dispatchInbound(message) {
+		if (this.disposed || !this.settings.enabled || !this.settings.channels[message.channel].enabled) return;
 		const policy = this.settings.channels[message.channel].access;
 		const access = evaluateAccess(message, policy);
 		if (!access.allowed) {
@@ -2388,67 +2688,100 @@ var ImHubManager = class {
 			return;
 		}
 		const key = buildConversationKey(message.channel, message.conversationId);
+		const generation = this.generations[message.channel];
+		const { signal } = generation.controller;
+		const lane = `${generation.revision}:${key}`;
+		const cmd = parseControlCommand(message.text);
+		if (!cmd && this.queue.isFull(lane)) throw new Error("conversation queue full");
 		if (message.replyContext) this.lastContextByConversation.set(key, message.replyContext);
 		const adapter = this.adapters[message.channel];
+		const deliver = async (reply) => {
+			if (!signal.aborted) await adapter.send(message.conversationId, reply);
+		};
 		const sendReply = async (text) => {
-			await adapter.send(message.conversationId, {
+			await deliver({
 				text,
 				replyContext: message.replyContext ?? this.lastContextByConversation.get(key)
 			});
 		};
-		const cmd = parseControlCommand(message.text);
-		if (cmd) switch (cmd.kind) {
-			case "help":
-				await sendReply(formatHelpMessage(message.channel));
-				return;
-			case "status": {
-				const binding = this.harnessBridge.getBinding(key);
-				const wsPath = this.harnessBridge.resolveWorkspacePath(key);
-				const pending = this.approvalBridge.pendingForConversation(key);
-				await sendReply([
-					`IM Hub 状态 (${message.channel})`,
-					`- 会话绑定: ${binding ? `已连接 (${binding.sessionId})` : "未启动（发送消息后自动创建）"}`,
-					`- 当前工作区: \`${wsPath}\``,
-					`- 队列忙碌: ${this.queue.isBusy(key) ? "是" : "否"} (深度 ${this.queue.depth(key)})`,
-					`- 待审工具调用: ${pending.length}`
-				].join("\n"));
-				return;
-			}
-			case "stop":
-				await sendReply(await this.harnessBridge.stopConversation(key) ? "已请求中止当前回复。" : "当前没有正在执行的回复。");
-				return;
-			case "new":
-				this.approvalBridge.cancelConversation(key);
-				await this.harnessBridge.resetConversation(key);
-				await sendReply("已开启新对话上下文。");
-				return;
-			case "workspace":
-				if (!cmd.path) {
-					await sendReply(`当前绑定工作区: \`${this.harnessBridge.resolveWorkspacePath(key)}\``);
-					return;
-				}
-				await sendReply(`已切换工作区为 \`${await this.harnessBridge.setWorkspace(key, cmd.path)}\` 并重置会话上下文。`);
-				return;
-			case "approve":
-			case "reject": {
-				const destination = approvalDestination(this.settings, message.channel, message.conversationId, {
-					audience: message,
-					lastReplyContext: message.replyContext ?? this.lastContextByConversation.get(key)
-				});
-				if (cmd.kind === "approve" && destination.reviewerId !== message.senderId) {
-					if (destination.notify) await sendReply("请在原会话查看完整审批。Open the original session to review this request.");
-					return;
-				}
-				const result = this.approvalBridge.resolveFromIm(key, cmd.approvalId, cmd.kind === "approve" ? "allowed-once" : "rejected", message.senderId, policy);
-				if (destination.notify) await sendReply(result.confirmation && !await result.confirmation ? checkApprovalOutcome : result.message);
-				return;
-			}
-		}
-		if (this.settings.busyMode === "steer" && this.queue.isBusy(key)) await this.harnessBridge.stopConversation(key);
-		await this.queue.enqueue(key, async () => {
+		const workspaceLabel = () => {
 			try {
-				await this.harnessBridge.runTurn(message, (reply) => adapter.send(message.conversationId, reply));
+				return `\`${this.harnessBridge.resolveWorkspacePath(key)}\``;
 			} catch (error) {
+				if (error instanceof ImWorkspaceUnavailableError) return "无可用的已登记工作区";
+				throw error;
+			}
+		};
+		if (cmd) return (async () => {
+			switch (cmd.kind) {
+				case "help":
+					await sendReply(formatHelpMessage(message.channel));
+					return;
+				case "status": {
+					const binding = this.harnessBridge.getBinding(key);
+					const pending = this.approvalBridge.pendingForConversation(key);
+					await sendReply([
+						`IM Hub 状态 (${message.channel})`,
+						`- 会话绑定: ${binding ? `已连接 (${binding.sessionId})` : "未启动（发送消息后自动创建）"}`,
+						`- 当前工作区: ${workspaceLabel()}`,
+						`- 队列忙碌: ${this.queue.isBusy(lane) ? "是" : "否"} (深度 ${this.queue.depth(lane)})`,
+						`- 待审工具调用: ${pending.length}`
+					].join("\n"));
+					return;
+				}
+				case "stop": {
+					const stopped = await this.harnessBridge.stopConversation(key);
+					await sendReply(stopped ? "已请求中止当前回复。" : "当前没有正在执行的回复。");
+					return;
+				}
+				case "new":
+					this.approvalBridge.cancelConversation(key);
+					await this.harnessBridge.resetConversation(key);
+					await sendReply("已开启新对话上下文。");
+					return;
+				case "workspace":
+					if (!cmd.path) {
+						await sendReply(`当前绑定工作区: ${workspaceLabel()}`);
+						return;
+					}
+					try {
+						const updated = await this.harnessBridge.setWorkspace(key, cmd.path, signal);
+						await sendReply(`已切换工作区为 \`${updated}\` 并重置会话上下文。`);
+					} catch (error) {
+						if (signal.aborted) return;
+						if (!(error instanceof ImWorkspaceUnavailableError)) throw error;
+						await sendReply(error.message);
+					}
+					return;
+				case "approve":
+				case "reject": {
+					const destination = approvalDestination(this.settings, message.channel, message.conversationId, {
+						audience: message,
+						lastReplyContext: message.replyContext ?? this.lastContextByConversation.get(key)
+					});
+					if (cmd.kind === "approve" && destination.reviewerId !== message.senderId) {
+						if (destination.notify) await sendReply("请在原会话查看完整审批。Open the original session to review this request.");
+						return;
+					}
+					const result = this.approvalBridge.resolveFromIm(key, cmd.approvalId, cmd.kind === "approve" ? "allowed-once" : "rejected", message.senderId, policy);
+					if (destination.notify) {
+						const text = result.confirmation && !await result.confirmation ? checkApprovalOutcome : result.message;
+						await sendReply(text);
+					}
+					return;
+				}
+			}
+		})();
+		if (this.settings.busyMode === "steer" && this.queue.isBusy(lane)) this.harnessBridge.stopConversation(key).catch(() => {
+			this.pushEvent(message.channel, "warn", "could not interrupt active IM turn");
+		});
+		return this.queue.enqueue(lane, async () => {
+			const config = this.settings.channels[message.channel];
+			if (signal.aborted || !evaluateAccess(message, config.access).allowed) return;
+			try {
+				await this.harnessBridge.runTurn(message, deliver, signal);
+			} catch (error) {
+				if (signal.aborted) return;
 				const msg = error instanceof Error ? error.message : String(error);
 				this.pushEvent(message.channel, "error", `turn failed: ${msg}`);
 				await sendReply(`处理消息时出现异常: ${msg}`).catch(() => {});
@@ -2475,6 +2808,7 @@ var ImHubManager = class {
 	async dispose() {
 		if (this.disposed) return;
 		this.disposed = true;
+		for (const channel of CHANNEL_IDS) this.generations[channel].controller.abort();
 		this.approvalBridge.disposeAll();
 		await Promise.all(CHANNEL_IDS.map((id) => this.adapters[id].stop()));
 		await this.harnessBridge.disposeAll();
@@ -2513,15 +2847,8 @@ function withSettingsFile(filename, operation) {
 		if (pending.get(key) === tail) pending.delete(key);
 	});
 }
-function updatePrivateSettings(filename, platform, prepare) {
-	return withSettingsFile(filename, async (target) => {
-		const update = await prepare(target);
-		await replacePrivateJson(target, update.settings, platform);
-		return update;
-	});
-}
 /** Replace a settings file; a Windows filesystem can require moving the previous file aside. */
-async function replacePrivateJson(target, value, platform, move = rename) {
+async function replacePrivateJson(target, value, platform, move = rename, { backupOnWindows = true } = {}) {
 	const content = JSON.stringify(value, null, 2) + "\n";
 	const suffix = randomUUID();
 	const temporary = target + ".tmp-" + suffix;
@@ -2531,6 +2858,7 @@ async function replacePrivateJson(target, value, platform, move = rename) {
 	try {
 		try {
 			await file.writeFile(content, "utf8");
+			if (!backupOnWindows) await file.sync();
 		} finally {
 			await file.close();
 		}
@@ -2538,7 +2866,7 @@ async function replacePrivateJson(target, value, platform, move = rename) {
 			await move(temporary, target);
 			return;
 		} catch (error) {
-			if (platform !== "win32" || !windowsReplaceErrors.has(error.code ?? "")) throw error;
+			if (!backupOnWindows || platform !== "win32" || !windowsReplaceErrors.has(error.code ?? "")) throw error;
 			const existing = await lstat(target).catch((statError) => {
 				if (statError.code === "ENOENT") throw error;
 				throw statError;
@@ -2562,6 +2890,18 @@ async function replacePrivateJson(target, value, platform, move = rename) {
 	}
 }
 //#endregion
+//#region src/host/desktop-credential-storage.ts
+function desktopCredentialStorage(ctx) {
+	return ctx.get?.("desktopCredentialStorage");
+}
+function isDesktopCredentialEnvelope(value) {
+	return typeof value === "object" && value !== null && "format" in value && value.format === "dsh-desktop-credentials";
+}
+function openDesktopCredentialEnvelope(storage, scope, envelope) {
+	if (storage === void 0) throw new Error("Desktop credential data requires the Desktop credential store");
+	return storage.open(scope, envelope);
+}
+//#endregion
 //#region src/host/settings-store.ts
 function settingsFilePath(home = resolveSettingsHome()) {
 	return join(home, SETTINGS_FILE);
@@ -2573,15 +2913,20 @@ async function readSettings(home = resolveSettingsHome()) {
 		return defaultSettings();
 	}
 }
-function loadSettings(home) {
-	return withSettingsFile(settingsFilePath(home), readStoredSettings);
+function loadSettings(home, storage) {
+	return withSettingsFile(settingsFilePath(home), async (target) => {
+		const { settings, legacy } = await readStoredSettings(target, storage);
+		if (storage && legacy !== void 0) await writeStoredSettings(target, legacy, process.platform, storage);
+		return settings;
+	});
 }
-async function readStoredSettings(target) {
+async function readStoredSettings(target, storage) {
 	let raw;
 	try {
+		if (storage && !(await lstat(target)).isFile()) throw new Error("Desktop IM Hub settings path must be a regular file");
 		raw = await readFile(target, "utf8");
 	} catch (error) {
-		if (error.code === "ENOENT") return defaultSettings();
+		if (error.code === "ENOENT") return { settings: defaultSettings() };
 		throw error;
 	}
 	let parsed;
@@ -2590,11 +2935,25 @@ async function readStoredSettings(target) {
 	} catch {
 		throw new Error("Invalid IM Hub settings file");
 	}
+	const encrypted = isDesktopCredentialEnvelope(parsed);
+	if (encrypted) parsed = openDesktopCredentialEnvelope(storage, "im-hub", parsed);
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid IM Hub settings file");
-	return normalizeSettings(parsed).settings;
+	if (storage && "version" in parsed && parsed.version !== 1) throw new Error("Unsupported IM Hub settings file version");
+	return {
+		settings: normalizeSettings(parsed).settings,
+		legacy: encrypted ? void 0 : parsed
+	};
 }
-async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform = process.platform) {
-	return updatePrivateSettings(settingsFilePath(home), platform, async (target) => normalizeSettings(input, await readStoredSettings(target)));
+async function writeStoredSettings(target, value, platform, storage) {
+	await replacePrivateJson(target, storage ? storage.seal("im-hub", value) : value, platform, void 0, { backupOnWindows: storage === void 0 });
+}
+async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform = process.platform, storage) {
+	return withSettingsFile(settingsFilePath(home), async (target) => {
+		const { settings } = await readStoredSettings(target, storage);
+		const updated = normalizeSettings(input, settings);
+		await writeStoredSettings(target, updated.settings, platform, storage);
+		return updated;
+	});
 }
 //#endregion
 //#region src/index.ts
@@ -2640,6 +2999,7 @@ function isChannelId(value) {
 }
 function apply(ctx, options = {}) {
 	const home = options.home ?? resolveSettingsHome();
+	const credentialStorage = desktopCredentialStorage(ctx);
 	const hub = new ImHubManager({
 		ctx,
 		initialSettings: options.initialSettings ?? defaultSettings(),
@@ -2648,7 +3008,7 @@ function apply(ctx, options = {}) {
 		turnRunner: options.turnRunner,
 		nowMs: options.nowMs
 	});
-	if (!options.initialSettings) loadSettings(home).then((loaded) => hub.applySettings(loaded)).catch(() => {});
+	if (!options.initialSettings) loadSettings(home, credentialStorage).then((loaded) => hub.applySettings(loaded)).catch(() => {});
 	else hub.applySettings(options.initialSettings).catch(() => {});
 	const handleRequest = async (request, response, peer) => {
 		const url = new URL(request.url ?? "/", "http://localhost");
@@ -2701,14 +3061,12 @@ function apply(ctx, options = {}) {
 				return;
 			}
 			if (method === "GET" && url.pathname === `/api/dsh-im-hub/settings`) {
-				const loaded = await loadSettings(home);
-				await hub.applySettings(loaded);
-				sendJson(response, 200, { settings: hub.getStateSnapshot().settings });
+				sendJson(response, 200, { settings: redactSettingsForClient(await loadSettings(home, credentialStorage)) });
 				return;
 			}
 			if (method === "POST" && url.pathname === `/api/dsh-im-hub/settings`) {
 				const rawText = await readTextBody(request);
-				const saved = await writeSettingsAtomic(rawText.trim() === "" ? {} : JSON.parse(rawText), home);
+				const saved = await writeSettingsAtomic(rawText.trim() === "" ? {} : JSON.parse(rawText), home, process.platform, credentialStorage);
 				await hub.applySettings(saved.settings);
 				sendJson(response, 200, {
 					settings: hub.getStateSnapshot().settings,

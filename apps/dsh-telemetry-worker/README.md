@@ -14,11 +14,11 @@ Use the existing authenticated Cloudflare CLI or Wrangler account for this Worke
 
 1. Confirm access to the existing Worker, database and Workers Analytics Engine on the account. Review current [AE pricing](https://developers.cloudflare.com/analytics/analytics-engine/pricing/); availability and limits depend on the account.
 2. Create an account-scoped token with Account Analytics: Read and store it as the Worker secret ANALYTICS_READ_TOKEN. Do not use an expiring CLI OAuth token as a deployed secret or put credentials in files committed to Git.
-3. Apply D1 migration 0006 with Wrangler: pnpm exec wrangler d1 migrations apply dsh-desktop-telemetry --remote. This creates the summary/failure tables and compatibility views and removes five redundant indexes. It does not drop historical event data.
-4. Inspect the intended deployment with node scripts/deploy-with-cf.mjs --inspect. Then explicitly deploy with node scripts/deploy-with-cf.mjs --apply. The script requires the correct D1 database, the new tables/views and the analytics read secret. It preserves administrator secrets, adds the AE dataset binding and sets both cron schedules.
+3. Apply D1 migrations through 0008 with `pnpm exec wrangler d1 migrations apply dsh-desktop-telemetry --remote`. These migrations create the summary, failure, and snapshot page tables and preserve historical event data.
+4. Inspect the intended deployment with node scripts/deploy-with-cf.mjs --inspect. Then explicitly deploy with node scripts/deploy-with-cf.mjs --apply. The script requires the correct D1 database, the new tables/views and the analytics read secret. It preserves administrator secrets, sets the AE and rate-limit bindings, sets both cron schedules, and disables the Worker development and preview addresses.
 5. Run node scripts/deploy-with-cf.mjs --verify. Verify a real hourly rollup and the protected dashboard before distributing the schema 6 Desktop build. The verification command sends no synthetic product events.
 
-Wrangler is an alternative deployment path: wrangler.toml declares the D1/AE bindings and schedules; supply INGEST_ENABLED=1 explicitly and preserve administrator secrets. The repository's Desktop telemetry config remains disabled for local/development/Fork builds. Official release builds obtain their endpoint through the existing DSH_TELEMETRY_ENDPOINT variable.
+Wrangler 4.36.0 or later is an alternative deployment path. `wrangler.toml` declares the bindings, schedules, and custom hostname. Supply `INGEST_ENABLED=1` explicitly and preserve administrator secrets. The repository's Desktop telemetry config remains disabled for local/development/Fork builds. Official release builds obtain their endpoint through the existing `DSH_TELEMETRY_ENDPOINT` variable.
 
 ## Config
 
@@ -29,6 +29,7 @@ Wrangler is an alternative deployment path: wrangler.toml declares the D1/AE bin
 | ANALYTICS_ACCOUNT_ID | Account for the AE SQL endpoint |
 | ANALYTICS_READ_TOKEN | Worker secret; Account Analytics Read |
 | INGEST_ENABLED | Exactly 1 enables ingestion; otherwise valid endpoints return 204 without storage |
+| INGEST_VISITOR_LIMIT / INGEST_ROUTE_LIMIT | Edge admissions for both public write routes |
 | ADMIN_PASSWORD_SHA256 / ADMIN_SESSION_SECRET | Existing protected dashboard credentials |
 
 Schema 5 cost events contain the fixed product context, anonymous actor hashes, eventId, timestamp and params. The exact contract is in ../dsh-desktop/src/cost-mode-events.mjs and is bundled into the Worker deployment. Entry source is hero/header/settings or unknown for old clients; strategies are saving/balanced/stronger or unknown; roles are main/subagent; route results are started/success/failure/cancelled.
@@ -37,7 +38,7 @@ The AE blob layout is: 1 server UTC day, 2 event, 3 version, 4 channel, 5 OS, 6 
 
 ## Operations and validation
 
-Hourly rollups recompute the current UTC day and two preceding days. One absolute JSON snapshot per day avoids incremental retry double counting and per-dimension D1 INSERTs. Older snapshots cannot overwrite newer ones. Each snapshot has at most 4,000 groups and 1.5 MB; incomplete, oversized or failed queries leave the previous snapshot intact. The dashboard exposes the last snapshot time. Expected maximum summary writes are 75 rows/day across both cron schedules, independent of event volume within those dimensional bounds.
+Hourly rollups recompute the current UTC day and two preceding days. Absolute snapshots avoid counting retries twice. Workers Analytics Engine returns the groups in a fixed order with at most 1,200 groups per page. Each day can contain up to 16 pages of 1.5 MB each, and a complete snapshot becomes visible in one D1 transaction. An incomplete response leaves the previous snapshot intact. The dashboard exposes the committed snapshot time. A day with one page still uses one write per scheduled run. [Analytics Engine SQL reference](https://developers.cloudflare.com/analytics/analytics-engine/sql-reference/statements/)
 
 Run node scripts/audit-d1.mjs for a read-only schema/source audit. Optional --probe creates a uniquely named scratch table, measures actual meta.rows_written with zero/one/two indexes, and drops it in finally. Storage operations log only source and rowsWritten; failures log source without private exception contents. Audit all operation classes, including cleanup, when comparing daily write totals.
 
@@ -48,6 +49,8 @@ The completed implementation evidence and before/after budget are in [the audit 
 ## Security model
 
 Ingestion accepts only fixed fields and bounded values, with at most 20 events and 16,384 bytes per batch. Desktop endpoints reject browser Origin headers; download Beacons accept only the existing official origins. Admin endpoints retain password/session validation. The public telemetry endpoint is not an authenticated or billing-grade usage meter.
+
+Before parsing request bodies, each write route applies an approximate 120 requests per visitor and 1,800 requests per minute within each Cloudflare location. Both windows are 60 seconds. Cloudflare's connecting IP is used only as a transient rate-limit key and is never sent to Analytics Engine or D1. Missing or unavailable bindings on the deployed Worker return HTTP 503. The production Worker keeps its existing custom hostname. [Cloudflare Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
 
 Failure records retain event ID, occurrence time, received day, event name, error category, bounded model identifier, role, strategy and version. They exclude prompts, session IDs, paths, LAN addresses, credentials and raw error messages. Old clients have unknown fields where collection was absent. Diagnostic rows have only a primary key; no timestamp/event/user/model secondary indexes are added. Retention/cohort indexes remain because the dashboard uses them.
 

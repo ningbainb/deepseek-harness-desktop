@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
 
-import worker from '../src/index.mjs'
+import worker, { __test as workerTest } from '../src/index.mjs'
 import { __test as dashboardTest } from '../src/admin-dashboard.mjs'
 import { ProductTelemetryClient } from '../../dsh-desktop/src/telemetry-client.mjs'
 import { normalizeProductContext } from '../../dsh-desktop/src/telemetry-events.mjs'
@@ -183,6 +183,44 @@ test('returns no-content without touching D1 when ingestion is disabled', async 
   })
   assert.equal(response.status, 204)
   assert.deepEqual(database.batches, [])
+})
+
+test('throttles public ingest before touching either storage backend and keeps download CORS', async () => {
+  const database = new FakeDatabase()
+  const calls = []
+  const environment = {
+    ...enabledEnvironment(database),
+    INGEST_VISITOR_LIMIT: { async limit({ key }) { calls.push(key); return { success: !key.startsWith('download/') } } },
+    INGEST_ROUTE_LIMIT: { async limit({ key }) { calls.push(key); return { success: false } } },
+  }
+  const headers = { 'content-type': 'application/json', 'cf-connecting-ip': '192.0.2.1', 'x-forwarded-for': '192.0.2.2' }
+  const product = await worker.fetch(requestFor({ schema: 2, events: [VALID_EVENT] }, { headers }), environment)
+  assert.equal(product.status, 429)
+  assert.equal(product.headers.get('retry-after'), '60')
+  const download = await worker.fetch(downloadClickRequest(VALID_DOWNLOAD_CLICK, { headers }), environment)
+  assert.equal(download.status, 429)
+  assert.equal(download.headers.get('access-control-allow-origin'), OFFICIAL_WEBSITE_ORIGIN)
+  assert.deepEqual(calls, ['product/192.0.2.1', 'product', 'download/192.0.2.1'])
+  assert.deepEqual(database.batches, [])
+  assert.deepEqual(database.points, [])
+})
+
+test('production ingest requires working limiters while disabled ingest stays inert', async () => {
+  const database = new FakeDatabase()
+  const environment = enabledEnvironment(database)
+  const request = new Request(`https://${workerTest.ADMIN_HOSTNAME}/v1/events`, {
+    method: 'POST', body: 'must not be parsed',
+  })
+  assert.equal((await worker.fetch(request, environment)).status, 503)
+  const broken = {
+    ...environment,
+    INGEST_VISITOR_LIMIT: { async limit() { throw new Error('binding unavailable') } },
+    INGEST_ROUTE_LIMIT: { async limit() { return { success: true } } },
+  }
+  assert.equal((await worker.fetch(request, broken)).status, 503)
+  assert.equal((await worker.fetch(request, { ...broken, INGEST_ENABLED: '0' })).status, 204)
+  assert.deepEqual(database.batches, [])
+  assert.deepEqual(database.points, [])
 })
 
 test('rejects oversized, malformed, and unknown input', async () => {

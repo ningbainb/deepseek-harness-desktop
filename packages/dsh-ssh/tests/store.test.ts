@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, rmSync, statSync, readdirSync, r
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HostStore, expandHome, validateAlias, validateHostPayload } from '../src/store.ts'
+import { HostStore, expandHome, storePath, validateAlias, validateHostPayload } from '../src/store.ts'
 import type { HostPayload } from '../src/protocol.ts'
 
 const dirs: string[] = []
@@ -65,6 +65,67 @@ describe('validation', () => {
 })
 
 describe('CRUD', () => {
+  it('imports a bounded legacy SSH store only into encrypted storage and keeps existing aliases', () => {
+    const legacy = makeStore()
+    const target = makeStore()
+    const fixture = 'legacy-import-fixture-only'
+    legacy.create({ ...basePayload, host: 'legacy.example.invalid' })
+    legacy.create({ ...basePayload, alias: 'old-01', auth: { kind: 'password', password: fixture } })
+    legacy.create({ ...basePayload, alias: 'old-02', proxyJump: ['web-01'] })
+    target.create({ ...basePayload, host: 'target.example.invalid' })
+    const originalSource = readFileSync(legacy.path, 'utf8')
+    let sealedValue: unknown
+    const desktop = new HostStore(target.path, undefined, {
+      seal(_scope, value) {
+        sealedValue = value
+        return { format: 'dsh-desktop-credentials', version: 1, payload: 'synthetic ciphertext' }
+      },
+      open: () => structuredClone(sealedValue),
+    })
+    expect(() => target.importLegacyHosts(legacy.path)).toThrow(/Desktop credential/i)
+    expect(desktop.importLegacyHosts(legacy.path)).toEqual({ added: 1, skipped: 2 })
+    expect(desktop.find('old-01')?.auth.password === fixture).toBe(true)
+    expect(desktop.find('web-01')?.host).toBe('target.example.invalid')
+    expect(desktop.importLegacyHosts(legacy.path)).toEqual({ added: 0, skipped: 3 })
+    expect(readFileSync(target.path, 'utf8').includes(fixture)).toBe(false)
+    expect(readFileSync(legacy.path, 'utf8') === originalSource).toBe(true)
+    writeFileSync(legacy.path, Buffer.alloc(1024 * 1024 + 1))
+    expect(() => desktop.importLegacyHosts(legacy.path)).toThrow(/too large/i)
+    expect(desktop.list()).toHaveLength(2)
+  })
+
+  it('migrates legacy credentials atomically in the selected Desktop Home and retries a failed seal', () => {
+    const legacy = makeStore()
+    const credential = 'synthetic-ssh-migration-value'
+    legacy.create({ ...basePayload, auth: { kind: 'password', password: credential } })
+    const before = readFileSync(legacy.path, 'utf8')
+    let available = false
+    let sealedValue: unknown
+    const desktop = new HostStore(legacy.path, undefined, {
+      seal(_scope: string, value: unknown) {
+        if (!available) throw new Error('Desktop credential storage is unavailable')
+        sealedValue = value
+        return { format: 'dsh-desktop-credentials', version: 1, payload: 'synthetic ciphertext' }
+      },
+      open: () => structuredClone(sealedValue),
+    })
+    expect(() => desktop.list()).toThrow(/unavailable/i)
+    expect(readFileSync(legacy.path, 'utf8') === before).toBe(true)
+    available = true
+    expect(desktop.find('web-01')?.auth.password === credential).toBe(true)
+    expect(readFileSync(legacy.path, 'utf8').includes(credential)).toBe(false)
+    expect(() => legacy.list()).toThrow(/Desktop credential/i)
+    expect(readdirSync(join(legacy.path, '..'))).toEqual(['hosts.json'])
+    desktop.update('web-01', { description: 'changed' })
+    expect(desktop.find('web-01')?.auth.password === credential).toBe(true)
+  })
+
+  it('uses DSH_HOME for the default SSH store when provided', () => {
+    const home = join(tmpdir(), 'isolated-ssh-home')
+    expect(storePath({ DSH_HOME: home })).toBe(join(home, 'dsh-ssh.json'))
+    expect(storePath({})).toBe(join(homedir(), '.dsh', 'dsh-ssh.json'))
+  })
+
   it('creates, lists, finds and summarizes', () => {
     const store = makeStore()
     expect(store.list()).toHaveLength(0)

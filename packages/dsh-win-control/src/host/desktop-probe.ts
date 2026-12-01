@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process'
+import { safeChildEnvironment } from './safe-child-environment.ts'
 
 export const UPSTREAM_UIA_ISSUE = 'https://github.com/CursorTouch/Windows-MCP/issues/607'
 export const PROBE_TIMEOUT_MS = 6000
@@ -88,6 +89,7 @@ export function probeDesktop(options: {
   timeoutMs?: number
   platform?: NodeJS.Platform
   spawnImpl?: typeof spawn
+  environment?: NodeJS.ProcessEnv
 } = {}): Promise<DesktopProbeOutcome> {
   const platform = options.platform ?? process.platform
   if (platform !== 'win32') return Promise.resolve({ skipped: `非 Windows 平台 (${platform})` })
@@ -113,7 +115,7 @@ export function probeDesktop(options: {
       child = launcher(
         'powershell.exe',
         ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', PROBE_SCRIPT],
-        { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
+        { env: options.environment ?? safeChildEnvironment(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
       )
     } catch (error) {
       finish({ error: error instanceof Error ? error.message : String(error) })

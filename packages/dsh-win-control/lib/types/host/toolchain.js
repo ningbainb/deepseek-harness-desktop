@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { safeChildEnvironment } from "./safe-child-environment.js";
 import { BRIDGE_ROW_ID, PINNED_WINDOWS_MCP_VERSION, } from "../core/settings.js";
 import { resolveDshHome } from "./settings-store.js";
 import { MIRROR_CANDIDATES, probeMirrors } from "./mirrors.js";
@@ -160,7 +161,7 @@ export function listProcesses(options = {}) {
             finish([]);
         }, timeoutMs);
         try {
-            child = launcher('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCAN_SCRIPT], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+            child = launcher('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCAN_SCRIPT], { env: options.environment ?? safeChildEnvironment(), windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
             child.stdout?.setEncoding('utf8');
             child.stdout?.on('data', (chunk) => {
                 if (stdout.length < 64 * 1024)
@@ -430,7 +431,7 @@ export function createToolchainInstaller(options = {}) {
     function runUvInstall(version, indexUrl, toolDir, logs) {
         return new Promise((resolve) => {
             const env = {
-                ...process.env,
+                ...(options.getEnvironment?.() ?? safeChildEnvironment()),
                 UV_TOOL_DIR: toolDir,
                 UV_PYTHON_INSTALL_DIR: join(home, 'win-control', 'python'),
             };
@@ -483,7 +484,7 @@ export function createToolchainInstaller(options = {}) {
         runningPromise = (async () => {
             try {
                 const targetToolRoot = versionToolRoot(toolchainRoot, version);
-                const running = processesUnder(targetToolRoot, await listProcessesImpl());
+                const running = processesUnder(targetToolRoot, await listProcessesImpl({ environment: options.getEnvironment?.() }));
                 if (running.length > 0) {
                     const msg = `检测到 windows-mcp 仍在运行（PID: ${running.map(p => p.pid).join(', ')}），请先停止后再安装或覆盖。`;
                     appendLog(logs, msg);

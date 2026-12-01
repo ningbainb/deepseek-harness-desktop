@@ -11,6 +11,7 @@ import {
   CHANNEL_IDS,
   ROUTE_PREFIX,
   defaultSettings,
+  redactSettingsForClient,
   type ChannelId,
   type ImHubSettings,
 } from './core/settings.ts'
@@ -18,6 +19,7 @@ import { ImHubManager } from './host/hub.ts'
 import type { TurnRunner } from './host/core/harness-bridge.ts'
 import type { FetchLike, WebSocketFactory } from './host/core/types.ts'
 import { loadSettings, resolveDshHome, writeSettingsAtomic } from './host/settings-store.ts'
+import { desktopCredentialStorage } from './host/desktop-credential-storage.ts'
 
 export {
   CHANNEL_IDS,
@@ -126,6 +128,7 @@ function isChannelId(value: unknown): value is ChannelId {
 
 export function apply(ctx: Context, options: ApplyImHubOptions = {}): ImHubManager {
   const home = options.home ?? resolveDshHome()
+  const credentialStorage = desktopCredentialStorage(ctx)
   const hub = new ImHubManager({
     ctx,
     initialSettings: options.initialSettings ?? defaultSettings(),
@@ -136,7 +139,7 @@ export function apply(ctx: Context, options: ApplyImHubOptions = {}): ImHubManag
   })
 
   if (!options.initialSettings) {
-    void loadSettings(home)
+    void loadSettings(home, credentialStorage)
       .then((loaded) => hub.applySettings(loaded))
       .catch(() => {})
   } else {
@@ -203,15 +206,14 @@ export function apply(ctx: Context, options: ApplyImHubOptions = {}): ImHubManag
         return
       }
       if (method === 'GET' && url.pathname === `${ROUTE_PREFIX}/settings`) {
-        const loaded = await loadSettings(home)
-        await hub.applySettings(loaded)
-        sendJson(response, 200, { settings: hub.getStateSnapshot().settings })
+        const loaded = await loadSettings(home, credentialStorage)
+        sendJson(response, 200, { settings: redactSettingsForClient(loaded) })
         return
       }
       if (method === 'POST' && url.pathname === `${ROUTE_PREFIX}/settings`) {
         const rawText = await readTextBody(request)
         const body = rawText.trim() === '' ? {} : JSON.parse(rawText)
-        const saved = await writeSettingsAtomic(body, home)
+        const saved = await writeSettingsAtomic(body, home, process.platform, credentialStorage)
         await hub.applySettings(saved.settings)
         sendJson(response, 200, {
           settings: hub.getStateSnapshot().settings,

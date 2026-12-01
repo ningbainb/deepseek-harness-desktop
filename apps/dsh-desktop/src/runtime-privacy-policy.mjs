@@ -36,7 +36,7 @@ const choices = {
   mode: ['warn-confirm', 'reversible-redact', 'off'],
 }
 const keyName = /^[A-Za-z_][A-Za-z0-9_().-]{0,126}$/u
-export const privateDesktopEnvKey = /^(?:DSH_DESKTOP_(?:PIPE_.+|SHUTDOWN_CONTROL|WORKSPACE_FILE_OPEN_TOKEN|PRIVACY_(?:MCP_ENV|LAUNCH_ENV))|DSH_WEB_CONTROL_TOKEN)$/iu
+export const privateDesktopEnvKey = /^(?:DSH_DESKTOP_(?:PIPE_.+|SHUTDOWN_CONTROL|CREDENTIAL_HANDOFF|WORKSPACE_FILE_OPEN_TOKEN|PRIVACY_(?:MCP_ENV|LAUNCH_ENV))|DSH_WEB_CONTROL_TOKEN)$/iu
 const hostName = /^(?:\*\.)?(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?|\[[a-f0-9:]+\])$/iu
 const envGlob = /^[A-Za-z0-9_.*?()-]{1,128}$/u
 function validList(key, entries) {
