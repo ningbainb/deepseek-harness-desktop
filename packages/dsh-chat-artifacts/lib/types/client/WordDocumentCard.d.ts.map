@@ -1,0 +1,1 @@
+{"version":3,"file":"WordDocumentCard.d.ts","sourceRoot":"","sources":["../../../src/client/WordDocumentCard.tsx"],"names":[],"mappings":"AACA,OAAO,EAAyD,KAAK,iBAAiB,EAAE,MAAM,0BAA0B,CAAA;AAExH,OAAO,EAA8B,KAAK,WAAW,EAAE,MAAM,kBAAkB,CAAA;AAI/E,wBAAgB,gBAAgB,CAAC,EAAE,KAAK,EAAE,CAAC,EAAE,EAAE;IAAE,KAAK,EAAE,iBAAiB,CAAA;CAAE,GAAG,WAAW,CAAC,gBAAgB,CAAC,+BAiD1G"}

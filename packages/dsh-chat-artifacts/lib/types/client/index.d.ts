@@ -17,6 +17,13 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
                 children?: never;
             };
         };
+        'sidebar.footer.action': {
+            kind: 'list';
+            scope: 'root';
+            owner: {
+                wide: boolean;
+            };
+        };
     }
     interface LocaleNamespaceMap {
         'chat-artifacts': ChatArtifactsKey;

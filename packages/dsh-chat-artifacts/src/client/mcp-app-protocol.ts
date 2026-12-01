@@ -3,6 +3,7 @@ import {
   asObject, McpAppError, MCP_APP_PROTOCOL, MCP_APP_TIMEOUT,
   type JsonRecord,
 } from '../core/mcp-apps.ts'
+import { APP_STORAGE_QUOTA, appStorageInput, type AppStorageOperation } from '../core/private-app.ts'
 
 type Mode = 'inline' | 'fullscreen' | 'pip'
 type RequestId = string | number
@@ -24,6 +25,7 @@ interface McpAppProtocolOptions {
   openLink(url: string, signal: AbortSignal): Operation
   message: JsonOperation
   read(uri: string, signal: AbortSignal): Operation
+  storage?(operation: AppStorageOperation, params: JsonRecord, signal: AbortSignal): Operation
   resize(height: number): void
   display(mode: Mode): Mode
   initialized?(): void
@@ -82,15 +84,20 @@ export function createMcpAppProtocol(options: McpAppProtocolOptions) {
       phase = 'initializing'
       return {
         protocolVersion: MCP_APP_PROTOCOL,
-        hostInfo: { name: 'DeepSeek Harness Desktop', version: '5.7.0' },
+        hostInfo: { name: 'DeepSeek Harness Desktop', version: '6.0.0' },
         hostCapabilities: {
           openLinks: {}, serverTools: {}, serverResources: {},
           sandbox: { csp: options.network ?? { connectDomains: [], resourceDomains: [] } },
+          ...(options.storage ? { experimental: { 'dsh.storage': { quotaBytes: APP_STORAGE_QUOTA } } } : {}),
         },
         hostContext,
       } satisfies McpUiInitializeResult
     }
     if (phase !== 'ready') throw new McpAppError(-32000, 'App is not initialized')
+    if (method.startsWith('ui/storage.') && options.storage) {
+      const name = method.slice('ui/storage.'.length)
+      return options.storage(name as AppStorageOperation, appStorageInput(name, params), signal)
+    }
     switch (method) {
       case 'tools/call':
       case 'ui/callServerTool': {

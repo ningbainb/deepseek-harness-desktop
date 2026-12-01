@@ -21,6 +21,7 @@ import type { GenericCallView } from '@deepseek-ai/dsh-tools'
 import { registerAttachRoute } from './attach-routes.ts'
 import { DEFAULT_MAX_BYTES } from './media.ts'
 import { Config, DESCRIBE_IMAGE_SETTINGS_NAMESPACE, resolveApiKey, resolveConfig, type ResolvedConfig } from './config-resolve.ts'
+import { createDocumentVision } from './document-vision.ts'
 import { callVision, createVisionCache, loadImage } from './vision-client.ts'
 import { createImageCapabilityProbe } from './model-capability.ts'
 
@@ -118,6 +119,7 @@ export function apply(ctx: Context, config: Config = {}): void {
     resolveConfig(current())
   }
   const spec = (): ResolvedConfig => resolveConfig(current())
+  ctx.provide('documentVision', createDocumentVision(ctx, spec))
   // Short-lived semantic cache scoped to this mount: identical image + prompt
   // within the TTL reuse the prior answer instead of a second fetch.
   const visionCache = createVisionCache()

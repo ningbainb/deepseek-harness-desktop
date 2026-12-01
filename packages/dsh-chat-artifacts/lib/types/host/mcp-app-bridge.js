@@ -1,5 +1,7 @@
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
 import { asObject, McpAppError, mcpAppResourceUri, MCP_APP_TIMEOUT, MCP_APP_USER_REJECTED, readMcpAppResource, } from "../core/mcp-apps.js";
+import { appStorageInput } from "../core/private-app.js";
+import { privateAppOwner } from "./private-app-store.js";
 const HANDLE_TTL = 60 * 60 * 1000;
 const MAX_HANDLES = 128;
 const MAX_RESOURCE_BYTES = 16 * 1024 * 1024;
@@ -88,6 +90,7 @@ function modelData(content, structured) {
 export class McpAppsBridge {
     ctx;
     approvalKey;
+    store;
     handles = new Map();
     resources = new Map();
     resourceIds = new Map();
@@ -95,9 +98,10 @@ export class McpAppsBridge {
     contexts = new Map();
     providerIds = new WeakMap();
     challenges = new Map();
-    constructor(ctx, approvalKey = desktopApprovalKey()) {
+    constructor(ctx, approvalKey = desktopApprovalKey(), store) {
         this.ctx = ctx;
         this.approvalKey = approvalKey;
+        this.store = store;
     }
     getScope() {
         return this.ctx.userScope.currentScope() ?? this.ctx.userScope.desktopScope();
@@ -229,7 +233,24 @@ export class McpAppsBridge {
         const readOnlyTools = [...binding.provider.tools.values()]
             .filter(tool => mcpToolVisibility(tool, 'app') && mcpToolRisk(tool, binding.provider.readOnlyTools) === 'L0')
             .map(tool => tool.name);
-        return { html, connectDomains, resourceDomains, input: binding.input, result: binding.result, readOnlyTools };
+        return { html, connectDomains, resourceDomains, input: binding.input, result: binding.result, readOnlyTools,
+            ...(this.store && binding.provider.storageNamespace ? { storageAvailable: true } : {}) };
+    }
+    async storage(data, signal) {
+        const { binding } = this.lookup(data.handle, data.sessionId);
+        const owner = privateAppOwner(this.ctx);
+        if (owner !== binding.principalId || !this.store || !binding.provider.storageNamespace) {
+            throw new McpAppError(-32004, 'MCP App storage is unavailable');
+        }
+        if (typeof data.operation !== 'string')
+            throw new McpAppError(-32602, 'Unknown storage operation');
+        const input = appStorageInput(data.operation, asObject(data.data) ?? {});
+        const appId = 'mcp_' + createHash('sha256').update(JSON.stringify([
+            binding.provider.storageNamespace, binding.descriptor.resourceUri,
+        ])).digest('hex');
+        this.consume(binding);
+        signal.throwIfAborted();
+        return this.store.mcpStorage(owner, appId, data.operation, input);
     }
     consume(binding) {
         const now = Date.now();

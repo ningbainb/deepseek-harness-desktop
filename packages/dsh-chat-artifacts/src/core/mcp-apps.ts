@@ -33,6 +33,7 @@ export interface McpAppPayload extends McpAppResource {
   input: JsonRecord
   result: JsonRecord
   readOnlyTools: string[]
+  storageAvailable?: true
 }
 
 export function isMcpAppDescriptor(input: unknown): input is McpAppDescriptor {
@@ -121,11 +122,15 @@ export function readMcpAppPayload(value: unknown): McpAppPayload | undefined {
   const result = asObject(input.result)
   if (!args || !result || !Array.isArray(result.content) || !Array.isArray(input.readOnlyTools)) return
   const readOnlyTools = input.readOnlyTools.slice(0, 256).filter((tool): tool is string => typeof tool === 'string')
-  return { html: input.html, ...normalizeMcpAppPolicy(input), input: args, result, readOnlyTools }
+  return { html: input.html, ...normalizeMcpAppPolicy(input), input: args, result, readOnlyTools,
+    ...(input.storageAvailable === true ? { storageAvailable: true as const } : {}) }
 }
 
 export class McpAppError extends Error {
-  constructor(readonly code: number, message: string) {
+  readonly code: number
+
+  constructor(code: number, message: string) {
     super(message)
+    this.code = code
   }
 }

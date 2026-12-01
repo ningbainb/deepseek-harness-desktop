@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; img-src blob:; base-uri 'none'; form-action 'none'">
+    <link rel="stylesheet" href="screenshot-selection.css">
+    <title>框选截图</title>
+  </head>
+  <body>
+    <img id="screenshot-preview" alt="" draggable="false">
+    <div id="screenshot-shade" aria-hidden="true"></div>
+    <div id="screenshot-selection" aria-hidden="true" hidden></div>
+    <aside>
+      <span id="screenshot-instructions">拖动框选截图区域</span>
+      <button id="screenshot-cancel" type="button">取消</button>
+    </aside>
+  </body>
+</html>

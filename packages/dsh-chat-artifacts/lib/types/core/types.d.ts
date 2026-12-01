@@ -5,7 +5,7 @@
  * before a replayed value reaches an iframe. Keeping it DOM-free means the
  * host and browser halves cannot drift on the security boundary.
  */
-export declare const ARTIFACT_KINDS: readonly ["architecture", "flow", "timeline", "comparison", "roadmap", "dashboard", "table", "wireframe", "report", "other"];
+export declare const ARTIFACT_KINDS: readonly ["architecture", "flow", "mindmap", "timeline", "comparison", "roadmap", "dashboard", "table", "wireframe", "report", "other"];
 export type ArtifactKind = (typeof ARTIFACT_KINDS)[number];
 export declare const ARTIFACT_MODES: readonly ["static", "interactive"];
 export type ArtifactMode = (typeof ARTIFACT_MODES)[number];

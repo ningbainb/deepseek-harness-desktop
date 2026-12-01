@@ -153,10 +153,12 @@ export async function loadImage(ctx: Context, input: string, signal: AbortSignal
   if (/^https?:\/\//i.test(trimmed)) {
     const response = await fetch(trimmed, { signal, redirect: 'error' })
     if (!response.ok) {
+      await response.body?.cancel().catch(() => {})
       throw new Error(`describe-image: image fetch returned HTTP ${response.status}`)
     }
     const declared = Number(response.headers.get('content-length'))
     if (Number.isSafeInteger(declared) && declared > maxBytes) {
+      await response.body?.cancel().catch(() => {})
       throw new Error(`describe-image: image is ${declared} bytes, above the ${maxBytes}-byte bound`)
     }
     const bytes = await readBoundedBody(response, maxBytes)
@@ -199,7 +201,10 @@ export async function readBoundedBody(response: Response, cap: number): Promise<
       if (done) break
       const chunk = Buffer.from(value)
       total += chunk.length
-      if (total > cap) throw new Error(`describe-image: response exceeds the ${cap}-byte bound`)
+      if (total > cap) {
+        await reader.cancel().catch(() => {})
+        throw new Error(`describe-image: response exceeds the ${cap}-byte bound`)
+      }
       chunks.push(chunk)
     }
   } finally {
@@ -224,7 +229,10 @@ export async function readBoundedText(response: Response, cap: number): Promise<
       const { done, value } = await reader.read()
       if (done) break
       text += decoder.decode(value, { stream: true })
-      if (text.length > cap) return text.slice(0, cap)
+      if (text.length >= cap) {
+        await reader.cancel().catch(() => {})
+        return text.slice(0, cap)
+      }
     }
     text += decoder.decode()
   } finally {
@@ -368,19 +376,13 @@ export function semanticRequestKey(spec: ResolvedConfig, prompt: string, image: 
   ])
 }
 
-/** Call the configured vision endpoint and return its text answer, with short-lifetime caching for repeats. */
-export async function callVision(
+async function requestVision(
   spec: ResolvedConfig,
   apiKey: string,
   prompt: string,
   image: LoadedImage,
   signal: AbortSignal,
-  cache?: VisionCache,
-): Promise<string> {
-  if (cache !== undefined) {
-    const cached = cache.get(semanticRequestKey(spec, prompt, image))
-    if (cached !== undefined) return cached
-  }
+): Promise<unknown> {
   const { path, body } = buildVisionRequest(spec, prompt, image)
   const response = await fetch(path, {
     method: 'POST',
@@ -394,13 +396,57 @@ export async function callVision(
     throw new Error(`describe-image: vision endpoint returned HTTP ${response.status}: ${excerpt}`)
   }
   const payloadBytes = await readBoundedBody(response, spec.maxOutputTokens * 8 + 64 * 1024)
-  let payload: unknown
   try {
-    payload = JSON.parse(payloadBytes.toString('utf8'))
+    return JSON.parse(payloadBytes.toString('utf8'))
   } catch {
     throw new Error('describe-image: vision endpoint returned invalid JSON')
   }
+}
+
+/** Call the configured vision endpoint and return its text answer, with short-lifetime caching for repeats. */
+export async function callVision(
+  spec: ResolvedConfig,
+  apiKey: string,
+  prompt: string,
+  image: LoadedImage,
+  signal: AbortSignal,
+  cache?: VisionCache,
+): Promise<string> {
+  if (cache !== undefined) {
+    const cached = cache.get(semanticRequestKey(spec, prompt, image))
+    if (cached !== undefined) return cached
+  }
+  const payload = await requestVision(spec, apiKey, prompt, image, signal)
   const text = spec.apiStyle === 'responses' ? extractResponsesContent(payload) : extractChatCompletionsContent(payload)
   if (cache !== undefined) cache.set(semanticRequestKey(spec, prompt, image), text)
   return text
+}
+
+export class IncompleteVisionTranscriptionError extends Error {
+  constructor(outputLimit: boolean) {
+    super(outputLimit
+      ? 'The vision service reached its output limit while transcribing the PDF page. Increase the vision output token limit or split the page and retry.'
+      : 'The vision service stopped before completing the PDF page. Retry the page with a different vision model.')
+  }
+}
+
+export async function transcribeVisionPage(
+  spec: ResolvedConfig,
+  apiKey: string,
+  prompt: string,
+  image: LoadedImage,
+  signal: AbortSignal,
+): Promise<string> {
+  const payload = await requestVision(spec, apiKey, prompt, image, signal)
+  const root = asRecord(payload)
+  if (spec.apiStyle === 'responses') {
+    if (root?.status === 'incomplete') {
+      throw new IncompleteVisionTranscriptionError(asRecord(root.incomplete_details)?.reason === 'max_output_tokens')
+    }
+    return extractResponsesContent(payload)
+  }
+  if (Array.isArray(root?.choices) && asRecord(root.choices[0])?.finish_reason === 'length') {
+    throw new IncompleteVisionTranscriptionError(true)
+  }
+  return extractChatCompletionsContent(payload)
 }

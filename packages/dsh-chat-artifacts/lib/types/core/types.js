@@ -6,9 +6,11 @@
  * host and browser halves cannot drift on the security boundary.
  */
 import { ARTIFACT_URL_ATTRIBUTE, HTML_ATTRIBUTE, HTML_TAG, isArtifactAttributeUrl, isArtifactResourceUrl, isLegacyRelativeMediaUrl, } from "./html.js";
+import { extractMindmapMarkup } from "./mindmap.js";
 export const ARTIFACT_KINDS = [
     'architecture',
     'flow',
+    'mindmap',
     'timeline',
     'comparison',
     'roadmap',
@@ -134,7 +136,13 @@ export function normalizeArtifactArgs(args) {
     if (description !== undefined && Array.from(description).length > ARTIFACT_MAX_DESCRIPTION_LENGTH) {
         issues.push('description must be at most ' + ARTIFACT_MAX_DESCRIPTION_LENGTH + ' characters');
     }
-    issues.push(...validateArtifactHtml(html, mode));
+    if (kind === 'mindmap') {
+        if (mode === 'interactive' || extractMindmapMarkup(html) === undefined) {
+            issues.push('mindmap requires static mode and escaped Markdown in a single <pre class="markmap"> block of at most 32 KiB characters');
+        }
+    }
+    else
+        issues.push(...validateArtifactHtml(html, mode));
     if (issues.length > 0)
         throw new ArtifactValidationError(issues);
     return {
@@ -164,7 +172,9 @@ export function isArtifactRecord(value) {
         && typeof candidate.kind === 'string'
         && ARTIFACT_KINDS.includes(candidate.kind)
         && typeof candidate.html === 'string'
-        && validateArtifactHtml(candidate.html, candidate.mode).length === 0
+        && (candidate.kind === 'mindmap'
+            ? candidate.mode !== 'interactive' && extractMindmapMarkup(candidate.html) !== undefined
+            : validateArtifactHtml(candidate.html, candidate.mode).length === 0)
         && typeof candidate.height === 'number'
         && Number.isSafeInteger(candidate.height)
         && candidate.height >= ARTIFACT_MIN_HEIGHT

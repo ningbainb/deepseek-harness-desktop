@@ -101,6 +101,44 @@ afterEach(async () => {
 })
 
 describe('describe-image profile form', () => {
+  it('keeps the document sender bound to the endpoint and credentials captured for approval', async () => {
+    const { ctx, server } = await boot()
+    const signal = new AbortController().signal
+    const sender = await ctx.documentVision.prepare(signal)
+    expect(sender.origin).toBe(server.url)
+    expect(server.requests).toHaveLength(0)
+    await ctx.settings.update(tool.DESCRIBE_IMAGE_SETTINGS_NAMESPACE, {
+      baseURL: 'http://127.0.0.1:9/v1', model: 'changed-model', apiKey: 'changed-key',
+    })
+    await expect(sender.transcribe(Uint8Array.of(0xff, 0xd8, 0xff, 0xd9), signal)).resolves.toBe('ok')
+    expect(server.request(0)).toMatchObject({
+      path: '/chat/completions', authorization: 'Bearer sk-entry', body: { model: 'entry-model' },
+    })
+  })
+
+  it('disables external document vision in strict offline mode', async () => {
+    const { ctx } = await boot({ 'describe-image': { baseURL: 'https://vision.example.com/v1' } })
+    ctx.provide('desktopPrivacyShield' as never, { getConfig: () => ({ network: { strictOfflineMode: true } }) } as never)
+    await expect(ctx.documentVision.prepare(new AbortController().signal)).rejects.toThrow(/offline mode/i)
+  })
+
+  it.each([
+    { apiStyle: 'chat-completions', payload: { choices: [{ finish_reason: 'length', message: { content: 'Partial fixture text' } }] } },
+    { apiStyle: 'responses', payload: {
+      status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' },
+      output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'Partial fixture text' }] }],
+    } },
+  ])('rejects truncated $apiStyle scan output while preserving image descriptions', async ({ apiStyle, payload }) => {
+    const { ctx } = await boot({ 'describe-image': { apiStyle } }, (_request, res) => jsonReply(res, 200, payload))
+    const signal = new AbortController().signal
+    const sender = await ctx.documentVision.prepare(signal)
+    await expect(sender.transcribe(Uint8Array.of(0xff, 0xd8, 0xff, 0xd9), signal)).rejects.toThrow(
+      /^The vision service reached its output limit while transcribing the PDF page\. Increase the vision output token limit or split the page and retry\.$/u,
+    )
+    const legacy = await callDescribe(ctx, await tempPng())
+    expect(legacy).toMatchObject({ isError: false, value: { text: 'Partial fixture text' } })
+  })
+
   it('persists the image interception switch through a profile form commit', async () => {
     const { ctx } = await boot()
     await ctx.settings.update(tool.DESCRIBE_IMAGE_SETTINGS_NAMESPACE, { interceptImageSend: false })

@@ -1,0 +1,339 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { asObject, McpAppError, type JsonRecord } from '../core/mcp-apps.ts'
+import {
+  APP_STORAGE_QUOTA, PRIVATE_APP_API, PRIVATE_APP_STATE_KEY, flashcardGrades, privateAppCardData,
+  type FlashcardGrade, type PrivateAppCardData,
+} from '../core/private-app.ts'
+import type { ChatArtifactsKey } from './locales.ts'
+import { downloadDiagram } from './diagram-export.ts'
+import css from './artifact.module.css'
+
+type Translate = (key: ChatArtifactsKey) => string
+const UPDATE = 'dsh-private-app-pin-changed'
+const OWNER_HEADER = { 'x-dsh-private-apps': '1', 'content-type': 'application/json' }
+const storageKey = PRIVATE_APP_STATE_KEY
+const canUseApps = () => typeof window !== 'undefined' && window.self === window.top && window.location.protocol === 'dsh-runtime:'
+
+interface Entry {
+  id: string
+  text: string
+  detail?: string
+  cents?: number
+  stage?: number
+  due?: number
+  repetitions?: number
+  fsrs?: JsonRecord
+}
+
+interface AppState { entries: Entry[]; deadline?: number }
+function appState(raw: unknown): AppState {
+  const value = asObject(raw)
+  const entries: Entry[] = []
+  if (Array.isArray(value?.entries)) {
+    for (const input of value.entries.slice(0, 128)) {
+      const item = asObject(input)
+      if (typeof item?.id !== 'string' || typeof item.text !== 'string' || !item.text.trim()) continue
+      const fsrs = asObject(item.fsrs)
+      entries.push({
+        id: item.id.slice(0, 64), text: item.text.slice(0, 250),
+        ...(typeof item.detail === 'string' ? { detail: item.detail.slice(0, 350) } : {}),
+        ...(typeof item.cents === 'number' && Number.isSafeInteger(item.cents) ? { cents: item.cents } : {}),
+        ...(item.stage === 0 || item.stage === 1 || item.stage === 2 ? { stage: item.stage } : {}),
+        ...(typeof item.due === 'number' && Number.isSafeInteger(item.due) ? { due: item.due } : {}),
+        ...(typeof item.repetitions === 'number' && Number.isSafeInteger(item.repetitions) ? { repetitions: item.repetitions } : {}),
+        ...(fsrs ? { fsrs } : {}),
+      })
+    }
+  }
+  return {
+    entries,
+    ...(typeof value?.deadline === 'number' && Number.isSafeInteger(value.deadline) ? { deadline: value.deadline } : {}),
+  }
+}
+
+async function action(path: string, body?: JsonRecord, signal?: AbortSignal): Promise<unknown> {
+  const request = { headers: OWNER_HEADER, signal, cache: 'no-store' as const, credentials: 'same-origin' as const }
+  const response = await fetch(PRIVATE_APP_API + path,
+    body === undefined ? request : { ...request, method: 'POST', body: JSON.stringify(body) })
+  const value = asObject(await response.json())
+  if (!response.ok) {
+    const error = asObject(value?.error)
+    throw new McpAppError(typeof error?.code === 'number' ? error.code : -32000, 'Private app action failed')
+  }
+  return value?.result
+}
+
+export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t: Translate }) {
+  const [app, setApp] = useState(initial)
+  const [state, setState] = useState<AppState>({ entries: [] })
+  const [revision, setRevision] = useState<string | null>(null)
+  const [pinned, setPinned] = useState(false)
+  const [pending, setPending] = useState(false)
+  const [ready, setReady] = useState(false)
+  const [notice, setNotice] = useState<ChatArtifactsKey>()
+  const [withData, setWithData] = useState(false)
+  const [showAnswer, setShowAnswer] = useState<string>()
+  const [now, setNow] = useState(Date.now)
+  const form = useRef<HTMLFormElement>(null)
+  const base = '/' + initial.appId
+  const local = canUseApps()
+  const loadState = useCallback(async (signal?: AbortSignal) => {
+    const raw = asObject(await action(base + '/storage', { operation: 'get', data: { key: storageKey } }, signal))
+    if (signal?.aborted) return
+    setState(appState(raw?.value))
+    setRevision(typeof raw?.revision === 'string' ? raw.revision : null)
+    setNow(Date.now())
+  }, [base])
+
+  useEffect(() => {
+    if (!local) return
+    const abort = new AbortController()
+    const load = async () => {
+      try {
+        const raw = asObject(await action(base, undefined, abort.signal))
+        const latest = privateAppCardData(raw?.card)
+        if (!latest || abort.signal.aborted) return
+        setApp(latest)
+        setPinned(raw?.pinned === true)
+        await loadState(abort.signal)
+        if (!abort.signal.aborted) setReady(true)
+      } catch {
+        if (!abort.signal.aborted) setNotice('private.failed')
+      }
+    }
+    setReady(false)
+    void load()
+    return () => abort.abort()
+  }, [initial.revision, local, base, loadState])
+
+  useEffect(() => {
+    if (!state.deadline || state.deadline <= Date.now()) return
+    const tick = () => setNow(Date.now())
+    tick()
+    const timer = setInterval(() => {
+      tick()
+      if (Date.now() >= state.deadline!) clearInterval(timer)
+    }, 500)
+    return () => clearInterval(timer)
+  }, [state.deadline])
+
+  useEffect(() => {
+    if (app.kind !== 'flashcards') return
+    let nextDue = Infinity
+    for (const entry of state.entries) {
+      const due = entry.due ?? 0
+      if (due > now) nextDue = Math.min(due, nextDue)
+    }
+    if (!Number.isFinite(nextDue)) return
+    const timer = setTimeout(() => setNow(Date.now()), Math.max(0, Math.min(2_147_483_647, nextDue - Date.now())))
+    return () => clearTimeout(timer)
+  }, [app.kind, now, state.entries])
+
+  async function run(task: () => Promise<void>) {
+    if (!ready || pending) return
+    setPending(true)
+    setNotice(undefined)
+    try { await task() } catch (error) {
+      if (error instanceof McpAppError && error.code === -32009) {
+        setNotice('private.conflict')
+        await loadState().catch(() => setNotice('private.failed'))
+      } else setNotice('private.failed')
+    } finally { setPending(false) }
+  }
+
+  function save(next: AppState) {
+    return run(async () => {
+      const raw = asObject(await action(base + '/storage', {
+        operation: 'set', data: { key: storageKey, value: next, expected: revision },
+      }))
+      if (typeof raw?.revision !== 'string') throw new McpAppError(-32000, 'Missing app data revision')
+      setState(next)
+      setRevision(raw.revision)
+      form.current?.reset()
+    })
+  }
+
+  function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const fields = new FormData(event.currentTarget)
+    if (app.kind === 'timer') {
+      const minutes = Number(fields.get('value'))
+      if (Number.isFinite(minutes) && minutes > 0 && minutes <= 1440) {
+        setNow(Date.now())
+        void save({ entries: [], deadline: Date.now() + Math.ceil(minutes * 60_000) })
+      }
+      return
+    }
+    const text = String(fields.get('label') ?? '').trim()
+    if (!text || state.entries.length >= 128) return
+    const entry: Entry = { id: crypto.randomUUID(), text }
+    if (app.kind === 'ledger') {
+      const amount = Number(fields.get('value'))
+      if (!Number.isFinite(amount) || Math.abs(amount) > 10_000_000) return
+      entry.cents = Math.round(amount * 100)
+    }
+    if (app.kind === 'checklist' || app.kind === 'kanban') entry.stage = 0
+    if (app.kind === 'flashcards') {
+      const answer = String(fields.get('value') ?? '').trim()
+      if (!answer) return
+      entry.detail = answer
+      entry.due = 0
+      entry.repetitions = 0
+    }
+    void save({ entries: [...state.entries, entry] })
+  }
+
+  function update(item: Entry, changes: Partial<Entry>) {
+    void save({ entries: state.entries.map(entry => entry.id === item.id ? { ...entry, ...changes } : entry) })
+  }
+
+  function review(item: Entry, grade: FlashcardGrade) {
+    if (!revision) return
+    void run(async () => {
+      const raw = asObject(await action(base + '/review', { cardId: item.id, grade, expected: revision }))
+      if (typeof raw?.revision !== 'string') throw new McpAppError(-32000, 'Missing app data revision')
+      setState(appState(raw.value))
+      setRevision(raw.revision)
+      setShowAnswer(undefined)
+      setNow(Date.now())
+    })
+  }
+
+  function exportApp() {
+    return run(async () => {
+      const bundle = await action(base + '/export', { withData })
+      const name = app.title.replace(/[<>:"/\\|?*\u0000-\u001f]/gu, '_').replace(/[ .]+$/u, '') || 'private-app'
+      downloadDiagram(name + '.dshapp', new Blob([JSON.stringify(bundle)], { type: 'application/json' }))
+    })
+  }
+
+  const remaining = Math.max(0, Math.ceil(((state.deadline ?? 0) - now) / 1000))
+  const timer = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0')
+  const total = state.entries.reduce((sum, entry) => sum + (entry.cents ?? 0), 0)
+  const due = state.entries.find(item => (item.due ?? 0) <= now)
+  const rows = app.kind === 'flashcards' ? due ? [due] : [] : state.entries
+  const disabled = !ready || pending
+
+  return <section className={css.privateApp} data-private-app-id={app.appId} aria-label={app.title}>
+    <header className={css.privateAppHeader}>
+      <strong>{app.title}</strong>
+      {local && <button type="button" className={css.actionButton} disabled={disabled} onClick={() => void run(async () => {
+        const desired = !pinned
+        await action(base + '/pin', { pinned: desired })
+        setPinned(desired)
+        window.dispatchEvent(new Event(UPDATE))
+      })}>{t(pinned ? 'private.unpin' : 'private.pin')}</button>}
+    </header>
+    {app.description && <p>{app.description}</p>}
+    {!local ? <p>{t('private.desktop')}</p> : <>
+      {app.kind === 'timer' && <output className={css.privateTimer} aria-label={t('private.remaining')}>{timer}</output>}
+      {app.kind === 'ledger' && <output>{t('private.balance')} {(total / 100).toFixed(2)}</output>}
+      {app.kind === 'flashcards' && ready && rows.length === 0 && <p>{t('private.noDue')}</p>}
+      {rows.length > 0 && <ul className={css.privateItems}>{rows.map(item => <li key={item.id}>
+        {app.kind === 'checklist' ? <label>
+          <input type="checkbox" checked={item.stage === 1} disabled={disabled} onChange={() => update(item, { stage: item.stage === 1 ? 0 : 1 })} />
+          {item.text}
+        </label> : <span>{item.text}</span>}
+        {app.kind === 'ledger' && <span>{((item.cents ?? 0) / 100).toFixed(2)}</span>}
+        {app.kind === 'kanban' && <select aria-label={t('private.status')} disabled={disabled} value={item.stage ?? 0}
+          onChange={event => update(item, { stage: Number(event.currentTarget.value) })}>
+          <option value="0">{t('private.todo')}</option>
+          <option value="1">{t('private.doing')}</option>
+          <option value="2">{t('private.done')}</option>
+        </select>}
+        {app.kind === 'flashcards' && (showAnswer !== item.id ? <button type="button" className={css.actionButton}
+          onClick={() => setShowAnswer(item.id)}>{t('private.answer')}</button> : <>
+          <p>{item.detail}</p>
+          {flashcardGrades.map(grade => <button type="button" key={grade} className={css.actionButton} disabled={disabled}
+            onClick={() => review(item, grade)}>{t(grade === 'good' ? 'private.remembered' : `private.${grade}`)}</button>)}
+        </>)}
+        <button type="button" className={css.actionButton} disabled={disabled}
+          onClick={() => void save({ entries: state.entries.filter(entry => entry.id !== item.id) })}>{t('private.remove')}</button>
+      </li>)}</ul>}
+      <form className={css.privateControls} ref={form} onSubmit={add}>
+        {app.kind !== 'timer' && <input required disabled={disabled} name="label" maxLength={250}
+          aria-label={t(app.kind === 'flashcards' ? 'private.question' : 'private.entry')}
+          placeholder={t(app.kind === 'flashcards' ? 'private.question' : 'private.entry')} />}
+        {app.kind === 'ledger' && <input required disabled={disabled} name="value" type="number" step="0.01" aria-label={t('private.amount')} placeholder={t('private.amount')} />}
+        {app.kind === 'timer' && <input required disabled={disabled} name="value" type="number" min="0.1" max="1440" step="0.1" aria-label={t('private.minutes')} placeholder={t('private.minutes')} />}
+        {app.kind === 'flashcards' && <input required disabled={disabled} name="value" maxLength={350} aria-label={t('private.answer')} placeholder={t('private.answer')} />}
+        <button type="submit" className={css.actionButton} disabled={disabled}>{t(app.kind === 'timer' ? 'private.start' : 'private.add')}</button>
+        {app.kind === 'timer' && state.deadline !== undefined && <button type="button" disabled={disabled}
+          className={css.actionButton} onClick={() => void save({ entries: [] })}>{t('private.reset')}</button>}
+      </form>
+      <footer className={css.privateControls}>
+        <label><input type="checkbox" checked={withData} onChange={event => setWithData(event.currentTarget.checked)} />{t('private.includeData')}</label>
+        <button type="button" className={css.actionButton} disabled={disabled} onClick={() => void exportApp()}>{t('private.export')}</button>
+      </footer>
+      {notice && <p role="status">{t(notice)}</p>}
+    </>}
+  </section>
+}
+
+export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const fileInput = useRef<HTMLInputElement>(null)
+  const [open, setOpen] = useState(false)
+  const [apps, setApps] = useState<PrivateAppCardData[]>([])
+  const [selected, setSelected] = useState<PrivateAppCardData>()
+  const [error, setError] = useState(false)
+  const [importing, setImporting] = useState(false)
+
+  const load = useCallback(async () => {
+    try {
+      const value = await action('/pinned')
+      if (Array.isArray(value)) setApps(value.flatMap(item => privateAppCardData(item) ?? []))
+    } catch { setError(true) }
+  }, [])
+
+  useEffect(() => {
+    if (!open) return
+    void load()
+    const refresh = () => { void load() }
+    window.addEventListener(UPDATE, refresh)
+    return () => window.removeEventListener(UPDATE, refresh)
+  }, [open, load])
+
+  async function importFile(file?: File) {
+    if (!file || importing) return
+    setImporting(true)
+    setError(false)
+    try {
+      if (file.size > APP_STORAGE_QUOTA + 256 * 1024) throw new Error('Oversized app')
+      const bundle = asObject(JSON.parse(await file.text()))
+      if (!bundle) throw new Error('Invalid app')
+      const result = asObject(await action('/import', bundle))
+      const card = privateAppCardData(result?.card)
+      if (!card) throw new Error('Invalid imported app')
+      setSelected(card)
+    } catch { setError(true) }
+    finally { setImporting(false); if (fileInput.current) fileInput.current.value = '' }
+  }
+
+  if (!canUseApps()) return null
+  return <>
+    <button type="button" className={css.actionButton} data-private-app-sidebar="" title={t('private.sidebar')} aria-label={t('private.sidebar')} onClick={() => {
+      setSelected(undefined)
+      setError(false)
+      dialog.current?.showModal()
+      setOpen(true)
+    }}>{wide ? t('private.sidebar') : 'App'}</button>
+    <dialog className={css.privateDialog} ref={dialog} onClose={() => { setOpen(false); setSelected(undefined) }} aria-label={t('private.sidebar')}>
+      <header className={css.privateAppHeader}>
+        <strong>{t('private.sidebar')}</strong>
+        <button type="button" className={css.actionButton} onClick={() => dialog.current?.close()}>{t('card.close')}</button>
+      </header>
+      <input type="file" accept=".dshapp" ref={fileInput} hidden onChange={event => void importFile(event.currentTarget.files?.[0])} />
+      <div className={css.privateControls}>
+        <button type="button" disabled={importing} className={css.actionButton} onClick={() => fileInput.current?.click()}>{t('private.import')}</button>
+        {selected && <button type="button" className={css.actionButton} onClick={() => setSelected(undefined)}>{t('private.back')}</button>}
+      </div>
+      {error && <p role="status">{t('private.failed')}</p>}
+      {selected ? <PrivateAppCard key={selected.appId} initial={selected} t={t} /> : <ul className={css.privateItems}>
+        {apps.map(app => <li key={app.appId}>
+          <button type="button" className={css.actionButton} onClick={() => setSelected(app)}>{app.title}</button>
+        </li>)}
+      </ul>}
+    </dialog>
+  </>
+}

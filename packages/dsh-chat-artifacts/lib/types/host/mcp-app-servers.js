@@ -96,8 +96,12 @@ async function openServer(ctx, bridge, server, config, lifecycle) {
     const registrations = [];
     let tools = new Map();
     let connected = false;
+    const connectionIdentity = config.transport === 'stdio'
+        ? [server, config.transport, config.command, config.args ?? [], config.cwd ?? '']
+        : [server, config.transport, config.url];
     const provider = {
         server,
+        storageNamespace: createHash('sha256').update(JSON.stringify(connectionIdentity)).digest('hex'),
         get tools() { return tools; },
         readOnlyTools: new Set(config.readOnlyTools),
         active: () => connected && !lifecycle.aborted,
@@ -156,7 +160,7 @@ async function openServer(ctx, bridge, server, config, lifecycle) {
         throw error;
     }
 }
-export function mountMcpApps(ctx, raw) {
+export function mountMcpApps(ctx, raw, store) {
     const configuration = asObject(raw);
     if (!configuration || Object.keys(configuration).length === 0)
         return;
@@ -166,7 +170,7 @@ export function mountMcpApps(ctx, raw) {
         return;
     }
     ctx.inject(['webServer', 'approval', 'userScope'], (scoped) => {
-        const bridge = new McpAppsBridge(scoped);
+        const bridge = new McpAppsBridge(scoped, undefined, store);
         scoped.effect(() => registerMcpAppRoutes(scoped, bridge), 'chat-artifacts: MCP App routes');
         scoped.effect(() => scoped.systemPrompt.context({
             name: 'plugin:chat-artifacts:mcp-apps',

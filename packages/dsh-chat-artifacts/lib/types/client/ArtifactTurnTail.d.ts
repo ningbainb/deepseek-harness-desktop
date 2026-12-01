@@ -1,6 +1,6 @@
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { AppAdapterDirectory, AppRenderSlot } from './app-adapter.ts';
-export declare function ArtifactTurnTail({ turn, useChat, inputActions, t, adapters, renderSlot }: TailProps & {
+export declare function ArtifactTurnTail({ sessionId, turn, useChat, inputActions, t, adapters, renderSlot }: TailProps & {
     adapters: AppAdapterDirectory;
     renderSlot: AppRenderSlot;
 }): import("react").JSX.Element | null;

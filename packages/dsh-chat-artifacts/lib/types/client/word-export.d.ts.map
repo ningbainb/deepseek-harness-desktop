@@ -1,0 +1,1 @@
+{"version":3,"file":"word-export.d.ts","sourceRoot":"","sources":["../../../src/client/word-export.ts"],"names":[],"mappings":"AACA,OAAO,EAAuB,KAAK,iBAAiB,EAAE,MAAM,0BAA0B,CAAA;AAEtF,eAAO,MAAM,kBAAkB,4EAA4E,CAAA;AAoC3G,wBAAgB,oBAAoB,CAAC,KAAK,EAAE,MAAM,GAAG,MAAM,CAK1D;AAED,4EAA4E;AAC5E,wBAAgB,kBAAkB,CAAC,KAAK,EAAE,iBAAiB,GAAG,UAAU,CAAC,WAAW,CAAC,CA4BpF"}

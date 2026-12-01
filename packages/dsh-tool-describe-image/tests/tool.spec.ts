@@ -793,6 +793,17 @@ describe('resolveConfig, sniffing, and bounded reads', () => {
     expect(await tool.readBoundedBody(new Response(null), 10)).toEqual(Buffer.alloc(0))
   })
 
+  it('cancels unfinished bodies when binary and text response limits are reached', async () => {
+    let cancellations = 0
+    const streaming = () => new Response(new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('fixture response')) },
+      cancel() { cancellations++ },
+    }))
+    await expect(tool.readBoundedBody(streaming(), 10)).rejects.toThrow('exceeds the 10-byte bound')
+    expect(await tool.readBoundedText(streaming(), 10)).toBe('fixture re')
+    expect(cancellations).toBe(2)
+  })
+
   it('truncates mid-stream and at the final decode for bounded text reads', async () => {
     const chunked = new Response(new ReadableStream<Uint8Array>({
       start(controller) {

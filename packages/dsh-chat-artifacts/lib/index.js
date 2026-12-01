@@ -1,240 +1,222 @@
-import { CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_PLUGIN_ID, CHAT_ARTIFACTS_TOOL_NAME } from "./invariant.js";
+import { A as isArtifactId, C as ARTIFACT_KINDS, D as ARTIFACT_MODES, E as ARTIFACT_MIN_HEIGHT, F as MINDMAP_RUNTIME_PATH, I as ARTIFACT_URL_ATTRIBUTE, L as HTML_ATTRIBUTE, M as normalizeArtifactArgs, N as utf8ByteLength, O as ArtifactValidationError, P as validateArtifactHtml, R as HTML_TAG, S as ARTIFACT_DEFAULT_HEIGHT, T as ARTIFACT_MAX_HEIGHT, _ as MCP_APP_USER_REJECTED, b as mcpAppResourceUri, c as appStorageInput, d as parsePrivateAppSyncRecords, f as privateAppDefinition, g as MCP_APP_TIMEOUT, h as MCP_APP_MIME, j as isArtifactRecord, k as artifactSourceFromMeta, l as parseFlashcardReview, m as MCP_APP_API, o as PRIVATE_APP_TOOL, p as privateAppKinds, r as PRIVATE_APP_API, s as appIdValid, t as APP_STORAGE_QUOTA, u as parsePrivateAppBundle, v as McpAppError, w as ARTIFACT_MAX_BYTES, x as readMcpAppResource, y as asObject, z as isArtifactAttributeUrl } from "./private-app-B7kzb4KX.js";
+import { CHAT_ARTIFACTS_DOCX_TOOL_NAME, CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_PLUGIN_ID, CHAT_ARTIFACTS_TOOL_NAME, CHAT_ARTIFACTS_XLSX_TOOL_NAME } from "./invariant.js";
 import { createRequire } from "node:module";
-import { createHash, createPublicKey, randomUUID, verify } from "node:crypto";
+import { createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from "node:crypto";
 import { z } from "zod";
-import { readFile, stat } from "node:fs/promises";
-import { defineTool } from "@deepseek-ai/dsh-tools";
-//#region src/core/html.ts
-/** Recognize complete, quote-aware HTML tags and their attributes without a DOM. */
-const HTML_TAG = /<(\/?)([a-z][\w:-]*)(?=[\s/>])((?:[^<>"']|"[^"]*"|'[^']*')*)>/gi;
-const HTML_ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'`=<>]+)))?/g;
-const ARTIFACT_URL_ATTRIBUTE = /^(?:src|href|action|formaction|poster|cite|xlink:href|background|longdesc|manifest|profile|usemap|lowsrc|dynsrc|ping|srcset|imagesrcset|datasrc|itemid)$/i;
-function isArtifactResourceUrl(value) {
-	return /^(?:#|blob:|data:(?:image|font|audio|video)\/)/i.test(value.trim());
-}
-function isArtifactAttributeUrl(name, value) {
-	if (/^(?:ping|srcset|imagesrcset|datasrc)$/i.test(name)) return false;
-	if (!value.trim()) return !/^(?:action|formaction)$/i.test(name);
-	if (/^(?:action|formaction)$/i.test(name)) return value.trim().startsWith("#");
-	return isArtifactResourceUrl(value);
-}
-/** Relative media in older static records remains blocked by the frame's resource CSP. */
-function isLegacyRelativeMediaUrl(tag, attribute, value) {
-	if (!(/^(?:img|audio|video|source|track|image|use|feimage|input)$/.test(tag) && /^(?:src|poster|href|xlink:href)$/.test(attribute))) return false;
-	const url = value.trim();
-	return url.length > 0 && !/^(?:\/\/|&)/.test(url) && !/[:\\\u0000-\u001f\u007f]/.test(url);
-}
-//#endregion
-//#region src/core/types.ts
-/**
-* Shared, DOM-free contracts and validation for Chat Artifact.
-*
-* The same validator runs before a value enters the session log and again
-* before a replayed value reaches an iframe. Keeping it DOM-free means the
-* host and browser halves cannot drift on the security boundary.
-*/
-const ARTIFACT_KINDS = [
-	"architecture",
-	"flow",
-	"timeline",
-	"comparison",
-	"roadmap",
-	"dashboard",
-	"table",
-	"wireframe",
-	"report",
-	"other"
-];
-const ARTIFACT_MODES = ["static", "interactive"];
-const ARTIFACT_MAX_BYTES = 512 * 1024;
-const ARTIFACT_DEFAULT_HEIGHT = 420;
-const ARTIFACT_MIN_HEIGHT = 240;
-const ARTIFACT_MAX_HEIGHT = 720;
-var ArtifactValidationError = class extends Error {
-	issues;
-	constructor(issues) {
-		super(issues.join("; "));
-		this.name = "ArtifactValidationError";
-		this.issues = [...issues];
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { Worker } from "node:worker_threads";
+import { link, lstat, mkdir, open, readFile, stat, unlink, writeFile } from "node:fs/promises";
+import { constants } from "node:fs";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { defineTool, defineTool as defineTool$1 } from "@deepseek-ai/dsh-tools";
+//#region src/host/sqlite-worker.ts
+var SqliteWorkerError = class extends Error {
+	code;
+	constructor(code = "unavailable") {
+		super("Local database operation failed");
+		this.code = code;
+		this.name = "SqliteWorkerError";
 	}
 };
-/** Return UTF-8 byte length without relying on a Node-only Buffer API. */
-function utf8ByteLength(value) {
-	return new TextEncoder().encode(value).byteLength;
-}
-/** Validate artifact markup before it enters the isolated iframe. */
-function validateArtifactHtml(html, mode = "static") {
-	const issues = [];
-	const reasons = /* @__PURE__ */ new Set();
-	const add = (message, index) => {
-		if (reasons.has(message)) return;
-		reasons.add(message);
-		if (index === void 0) {
-			issues.push("html: " + message);
-			return;
+const MAX_PENDING$1 = 128;
+const poolKey = Symbol.for("ningbainb.dsh.shared-sqlite-worker.v1");
+const globalWorkers = globalThis;
+var WorkerPool = class {
+	worker;
+	channels = /* @__PURE__ */ new Set();
+	pending = /* @__PURE__ */ new Map();
+	nextId = 0;
+	dead = false;
+	constructor(url) {
+		this.worker = new Worker(url, {
+			env: {},
+			execArgv: [],
+			stdout: true,
+			stderr: true,
+			resourceLimits: {
+				maxOldGenerationSizeMb: 192,
+				maxYoungGenerationSizeMb: 24
+			}
+		});
+		this.worker.stdout.resume();
+		this.worker.stderr.resume();
+		this.worker.on("message", (reply) => {
+			const callback = this.pending.get(reply.id);
+			if (callback === void 0) return;
+			this.pending.delete(reply.id);
+			if (reply.ok) callback.resolve(reply.result);
+			else callback.reject(new SqliteWorkerError(reply.code));
+			this.releaseIfIdle();
+		});
+		this.worker.once("error", () => this.rejectPending());
+		this.worker.once("exit", () => this.rejectPending());
+		this.worker.unref();
+	}
+	call(command) {
+		if (this.dead || this.pending.size >= MAX_PENDING$1 && command.operation !== "$close") return Promise.reject(new SqliteWorkerError("busy"));
+		if (command.operation === "$close") {
+			if (!this.channels.delete(command.channel)) return Promise.resolve(void 0);
+		} else this.channels.add(command.channel);
+		const id = this.nextId++;
+		this.worker.ref();
+		return new Promise((resolve, reject) => {
+			this.pending.set(id, {
+				resolve,
+				reject
+			});
+			try {
+				this.worker.postMessage({
+					id,
+					...command
+				});
+			} catch {
+				this.pending.delete(id);
+				this.releaseIfIdle();
+				reject(new SqliteWorkerError());
+			}
+		});
+	}
+	releaseIfIdle() {
+		if (this.pending.size !== 0) return;
+		if (this.channels.size > 0) this.worker.unref();
+		else {
+			this.rejectPending();
+			this.worker.terminate();
 		}
-		const line = html.slice(0, index).split(/\r\n?|\n/).length;
-		issues.push("html (line " + line + "): " + message);
-	};
-	if (html.length > 524288 || utf8ByteLength(html) > 524288) {
-		add("HTML exceeds the 524288-byte limit");
-		return issues;
 	}
-	if (html.trim().length === 0) add("HTML must not be empty");
-	const reject = (pattern, message) => {
-		const match = pattern.exec(html);
-		if (match) add(message, match.index);
-	};
-	reject(/\u0000/, "NUL characters are not allowed");
-	reject(/<\s*\/?\s*(?:iframe|frame|frameset|object|embed|applet|portal|fencedframe|base|link)\b/i, "nested frame, object, embed, base, and link elements are not allowed");
-	reject(/<\s*(?:\/?\s*(?:html|head|body)\b|!doctype\b)/i, "document shell elements are not allowed");
-	reject(/<\s*meta\b/i, "meta elements are not allowed");
-	reject(/\bsrcdoc\s*=/i, "srcdoc attributes are not allowed");
-	if (mode === "static") {
-		reject(/<\s*\/?\s*(?:script|form)\b/i, "script and form elements are not allowed in static mode");
-		reject(/\bon[a-z][\w:-]*\s*=/i, "inline event-handler attributes are not allowed in static mode");
+	rejectPending() {
+		this.dead = true;
+		if (globalWorkers[poolKey] === this) delete globalWorkers[poolKey];
+		for (const { reject } of this.pending.values()) reject(new SqliteWorkerError());
+		this.pending.clear();
 	}
-	reject(/(?:javascript|vbscript)\s*:/i, "script URL schemes are not allowed");
-	reject(/@import\b/i, "CSS @import is not allowed");
-	reject(/(?:expression\s*\(|-moz-binding\b|behavior\s*:)/i, "legacy CSS execution hooks are not allowed");
-	reject(/(?:\bfetch\s*\(|\bXMLHttpRequest\b|\bWebSocket\s*\(|\bEventSource\s*\(|\bsendBeacon\s*\(|\bwindow\s*\.\s*open\b|\bdocument\s*\.\s*cookie\b|\b(?:parent|top)\s*[.\[]|\bopener\b|\belectron\b|\brequire\s*\(|\bprocess\s*[.\[]|\b(?:window|document|self)\s*\.\s*location\b|\blocation\s*(?:=|\.\s*(?:assign|replace|href)\b)|\b(?:SharedWorker|Worker|ServiceWorker|RTCPeerConnection|WebTransport|BroadcastChannel)\s*\(|\bimport\s*\()/i, "network, navigation, parent-window, Electron, and Node execution APIs are not allowed");
-	for (const tag of html.matchAll(HTML_TAG)) {
-		if (tag[1]) continue;
-		const tagName = tag[2].toLowerCase();
-		const attributes = tag[3];
-		for (const attribute of attributes.matchAll(HTML_ATTRIBUTE)) {
-			const name = attribute[1].toLowerCase();
-			const value = attribute[2] ?? attribute[3] ?? attribute[4] ?? "";
-			const start = tag.index + 1 + tagName.length + attribute.index;
-			const localUrl = isArtifactAttributeUrl(name, value) || mode === "static" && isLegacyRelativeMediaUrl(tagName, name, value);
-			if (ARTIFACT_URL_ATTRIBUTE.test(name) && (!localUrl || tagName === "script" && name === "src")) add("external URLs, executable resources, and non-media data URLs are not allowed in " + name, start);
-			if (mode === "interactive" && /^(?:set|animate|animatecolor|animatetransform)$/i.test(tagName) && name === "attributename" && (ARTIFACT_URL_ATTRIBUTE.test(value.trim()) || /^on/i.test(value.trim()))) add("SVG animation targeting a URL or event handler is not allowed", start);
-		}
+};
+/** One lazily opened connection group in the process-wide SQLite Worker. */
+var SqliteWorkerClient = class {
+	channel = randomUUID();
+	used = false;
+	closed = false;
+	runtime;
+	endpoint;
+	options;
+	constructor(runtime, endpoint, options) {
+		this.runtime = runtime;
+		this.endpoint = endpoint;
+		this.options = options;
 	}
-	for (const match of html.matchAll(/\burl\s*\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]+))\s*\)/gi)) if (!isArtifactResourceUrl(match[1] ?? match[2] ?? match[3] ?? "")) {
-		add("CSS resource URLs must be local fragment, blob, or media data URLs", match.index);
-		break;
+	call(operation, ...args) {
+		if (this.closed) return Promise.reject(new SqliteWorkerError());
+		const pool = globalWorkers[poolKey] ??= new WorkerPool(this.runtime);
+		this.used = true;
+		return pool.call({
+			channel: this.channel,
+			endpoint: this.endpoint.href,
+			options: this.options,
+			operation,
+			args
+		});
 	}
-	return issues;
-}
-/** Normalize and validate the tool arguments before producing a durable record. */
-function normalizeArtifactArgs(args) {
-	const issues = [];
-	const title = typeof args.title === "string" ? args.title.trim() : "";
-	const html = typeof args.html === "string" ? args.html : "";
-	const kind = args.kind;
-	const height = args.height ?? 420;
-	const mode = args.mode;
-	const description = args.description === void 0 ? void 0 : typeof args.description === "string" ? args.description.trim() : "";
-	if (title.length === 0) issues.push("title must not be empty");
-	if (Array.from(title).length > 160) issues.push("title must be at most 160 characters");
-	if (!ARTIFACT_KINDS.includes(kind)) issues.push("kind must be one of " + ARTIFACT_KINDS.join(", "));
-	if (mode !== void 0 && !ARTIFACT_MODES.includes(mode)) issues.push("mode must be static or interactive");
-	if (!Number.isSafeInteger(height) || height < 240 || height > 720) issues.push("height must be an integer between 240 and 720");
-	if (description !== void 0 && Array.from(description).length > 500) issues.push("description must be at most 500 characters");
-	issues.push(...validateArtifactHtml(html, mode));
-	if (issues.length > 0) throw new ArtifactValidationError(issues);
-	return {
-		title,
-		kind,
-		html,
-		height,
-		...mode === void 0 ? {} : { mode },
-		...description === void 0 || description.length === 0 ? {} : { description }
-	};
-}
-function isArtifactId(value) {
-	return typeof value === "string" && value.length <= 80 && /^artifact_[A-Za-z0-9_-]+$/.test(value);
-}
-/** Softly validate a presentationMeta value received from a durable session. */
-function isArtifactRecord(value) {
-	if (typeof value !== "object" || value === null) return false;
-	const candidate = value;
-	return isArtifactId(candidate.artifactId) && (candidate.parentArtifactId === void 0 || isArtifactId(candidate.parentArtifactId)) && (candidate.version === void 0 || Number.isSafeInteger(candidate.version) && candidate.version >= 1) && (candidate.mode === void 0 || ARTIFACT_MODES.includes(candidate.mode)) && typeof candidate.title === "string" && candidate.title.trim().length > 0 && Array.from(candidate.title).length <= 160 && typeof candidate.kind === "string" && ARTIFACT_KINDS.includes(candidate.kind) && typeof candidate.html === "string" && validateArtifactHtml(candidate.html, candidate.mode).length === 0 && typeof candidate.height === "number" && Number.isSafeInteger(candidate.height) && candidate.height >= 240 && candidate.height <= 720 && Number.isSafeInteger(candidate.bytes) && candidate.bytes === utf8ByteLength(candidate.html) && typeof candidate.sha256 === "string" && /^[a-f0-9]{64}$/.test(candidate.sha256) && (candidate.description === void 0 || typeof candidate.description === "string" && Array.from(candidate.description).length <= 500);
-}
-/** Extract bounded source text from malformed metadata for the error fallback. */
-function artifactSourceFromMeta(value) {
-	if (typeof value !== "object" || value === null) return void 0;
-	const html = value.html;
-	if (typeof html !== "string" || utf8ByteLength(html) > 524288) return void 0;
-	return html;
-}
+	async close() {
+		if (this.closed) return;
+		this.closed = true;
+		if (!this.used || !globalWorkers[poolKey]) return;
+		await globalWorkers[poolKey].call({
+			channel: this.channel,
+			endpoint: this.endpoint.href,
+			options: void 0,
+			operation: "$close",
+			args: []
+		});
+	}
+};
 //#endregion
-//#region src/core/mcp-apps.ts
-const MCP_APP_API = "/api/mcp-apps";
-const MCP_APP_MIME = "text/html;profile=mcp-app";
-const MCP_APP_TIMEOUT = 3e4;
-const MCP_APP_USER_REJECTED = -32001;
-function asObject(value) {
-	return value !== null && typeof value === "object" && !Array.isArray(value) ? value : void 0;
+//#region src/host/private-app-store.ts
+const newId = () => "app_" + randomUUID().replaceAll("-", "");
+const noApp = "app_" + "0".repeat(32);
+const IDLE_MS = 12e3;
+function privateAppOwner(ctx) {
+	const desktop = ctx.userScope.desktopScope();
+	const scope = ctx.userScope.currentScope() ?? desktop;
+	if (ctx.userScope.availabilityState() !== "ready" || scope?.source !== "desktop" || scope.principalId !== desktop?.principalId) throw new McpAppError(-32001, "Private apps are available in the owner Desktop profile");
+	return String(scope.principalId);
 }
-function uiUri(value) {
-	if (typeof value !== "string" || value.length > 4096 || !/^ui:\/\/[^\s?#]+(?:[?#][^\s]*)?$/u.test(value)) return false;
-	try {
-		const uri = new URL(value);
-		return uri.protocol === "ui:" && uri.hostname.length > 0 && !uri.username && !uri.password;
-	} catch {
-		return false;
+var PrivateAppStore = class {
+	path;
+	worker;
+	idle;
+	active = 0;
+	constructor(path = resolve(process.env.DSH_HOME || join(homedir(), ".dsh"), "private-apps", "apps.v1.sqlite")) {
+		this.path = path;
 	}
-}
-function mcpAppResourceUri(metadata) {
-	const data = asObject(metadata);
-	const uri = asObject(data?.ui)?.resourceUri ?? data?.["ui/resourceUri"];
-	return uiUri(uri) ? uri : void 0;
-}
-function declaredOrigins(input, connect) {
-	if (!Array.isArray(input)) return [];
-	const valid = /* @__PURE__ */ new Set();
-	for (const candidate of input.slice(0, 32)) {
-		if (typeof candidate !== "string" || candidate.length > 253 || !/^(?:https|wss):\/\/[a-zA-Z0-9.-]+(?::[0-9]+)?\/?$/u.test(candidate)) continue;
+	open() {
+		if (this.worker) return this.worker;
+		const ext = import.meta.url.endsWith(".ts") ? ".ts" : ".js";
+		return this.worker = new SqliteWorkerClient(new URL("./sqlite-worker-runtime" + ext, import.meta.url), new URL("./private-app-endpoint" + ext, import.meta.url), { path: this.path });
+	}
+	async call(name, ...args) {
+		clearTimeout(this.idle);
+		this.active += 1;
 		try {
-			const url = new URL(candidate);
-			if (url.protocol !== "https:" && !(connect && url.protocol === "wss:") || !url.hostname.includes(".") || /^[\d.]+$/u.test(url.hostname) || /(?:^|\.)(?:local|localhost|internal|home|lan)$/u.test(url.hostname)) continue;
-			valid.add(url.origin);
-		} catch {
-			continue;
+			return await this.open().call(name, ...args);
+		} catch (error) {
+			const code = error instanceof SqliteWorkerError ? error.code : "unavailable";
+			if (code === "not-found") throw new McpAppError(-32004, "Private app is unavailable");
+			if (code === "quota" || code === "app-limit") throw new McpAppError(-32005, "Private app storage is full");
+			if (code === "revision-conflict" || code === "kind-conflict") throw new McpAppError(-32009, "Private app changed or its original kind differs");
+			if (code === "value-too-large" || code === "invalid") throw new McpAppError(-32602, "Invalid or oversized app data");
+			if (code === "busy") throw new McpAppError(-32029, "Private app storage is busy");
+			throw new McpAppError(-32e3, "Private app storage is unavailable");
+		} finally {
+			this.active -= 1;
+			if (!this.active) {
+				this.idle = setTimeout(() => void this.close().catch(() => {}), IDLE_MS);
+				this.idle.unref();
+			}
 		}
 	}
-	return [...valid];
-}
-function normalizeMcpAppPolicy(value) {
-	const csp = asObject(value);
-	return {
-		connectDomains: declaredOrigins(csp?.connectDomains, true),
-		resourceDomains: declaredOrigins(csp?.resourceDomains, false)
-	};
-}
-function resourceHtml(item) {
-	if (typeof item.text === "string") return item.text;
-	if (typeof item.blob !== "string" || item.blob.length > 4 * Math.ceil(2097152 / 3)) return;
-	try {
-		const bytes = Uint8Array.from(atob(item.blob), (character) => character.charCodeAt(0));
-		if (bytes.length <= 2097152) return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-	} catch {}
-}
-function readMcpAppResource(uri, result) {
-	if (!uiUri(uri)) return;
-	const contents = asObject(result)?.contents;
-	if (!Array.isArray(contents)) return;
-	for (const raw of contents.slice(0, 32)) {
-		const item = asObject(raw);
-		if (item?.uri !== uri || typeof item.mimeType !== "string") continue;
-		const mime = item.mimeType.toLowerCase().replace(/\s+/gu, "");
-		if (mime !== "text/html;profile=mcp-app" && mime !== "text/html") continue;
-		const html = resourceHtml(item);
-		if (!html || html.length > 2097152 || utf8ByteLength(html) > 2097152) return;
-		const csp = asObject(asObject(item._meta)?.ui)?.csp;
-		return {
-			html,
-			...normalizeMcpAppPolicy(csp)
-		};
+	describe(principal, app) {
+		return this.call("describe", principal, app);
 	}
-}
-var McpAppError = class extends Error {
-	code;
-	constructor(code, message) {
-		super(message);
-		this.code = code;
+	create(principal, definition) {
+		return this.call("create", principal, newId(), definition);
+	}
+	revise(principal, app, definition, revision) {
+		return this.call("revise", principal, app, definition, revision);
+	}
+	pin(principal, app, pinned) {
+		return this.call("pin", principal, app, pinned);
+	}
+	pinned(principal) {
+		return this.call("list-pinned", principal, noApp);
+	}
+	exportApp(principal, app, withData) {
+		return this.call("export", principal, app, withData);
+	}
+	importApp(principal, bundle) {
+		return this.call("import", principal, newId(), bundle);
+	}
+	exportSync(principal) {
+		return this.call("sync-export", principal, noApp);
+	}
+	restoreSync(principal, records) {
+		return this.call("sync-restore", principal, noApp, records);
+	}
+	storage(principal, app, operation, data) {
+		return this.call("storage", principal, app, operation, data);
+	}
+	reviewFlashcard(principal, app, review) {
+		return this.call("review-flashcard", principal, app, review);
+	}
+	mcpStorage(principal, app, operation, data) {
+		return this.call("mcp-storage", principal, app, operation, data);
+	}
+	async close() {
+		clearTimeout(this.idle);
+		const worker = this.worker;
+		this.worker = void 0;
+		await worker?.close();
 	}
 };
 //#endregion
@@ -246,7 +228,7 @@ const MAX_RESPONSE_RESOURCE_BYTES = 2 * 1024 * 1024;
 const MAX_RESULT_BYTES = 256 * 1024;
 const MAX_CONTEXT_CHARS = 8e3;
 const RATE_WINDOW = 1e4;
-const APPROVAL_KEY = "DSH_DESKTOP_ACP_GESTURE_PUBLIC_KEY";
+const APPROVAL_KEY$1 = "DSH_DESKTOP_ACP_GESTURE_PUBLIC_KEY";
 const APPROVAL_KIND = "mcp-app-tool-approval";
 const APPROVAL_OUTSIDE_TURN = "approval.request() outside an open turn: ";
 var McpAppApprovalRequired = class extends McpAppError {
@@ -256,7 +238,7 @@ var McpAppApprovalRequired = class extends McpAppError {
 		this.challengeId = challengeId;
 	}
 };
-function desktopApprovalKey(encoded = process.env[APPROVAL_KEY]) {
+function desktopApprovalKey(encoded = process.env[APPROVAL_KEY$1]) {
 	if (!encoded || encoded.length > 256) return;
 	try {
 		const key = createPublicKey({
@@ -327,6 +309,7 @@ function modelData(content, structured) {
 var McpAppsBridge = class {
 	ctx;
 	approvalKey;
+	store;
 	handles = /* @__PURE__ */ new Map();
 	resources = /* @__PURE__ */ new Map();
 	resourceIds = /* @__PURE__ */ new Map();
@@ -334,9 +317,10 @@ var McpAppsBridge = class {
 	contexts = /* @__PURE__ */ new Map();
 	providerIds = /* @__PURE__ */ new WeakMap();
 	challenges = /* @__PURE__ */ new Map();
-	constructor(ctx, approvalKey = desktopApprovalKey()) {
+	constructor(ctx, approvalKey = desktopApprovalKey(), store) {
 		this.ctx = ctx;
 		this.approvalKey = approvalKey;
+		this.store = store;
 	}
 	getScope() {
 		return this.ctx.userScope.currentScope() ?? this.ctx.userScope.desktopScope();
@@ -471,8 +455,20 @@ var McpAppsBridge = class {
 			resourceDomains,
 			input: binding.input,
 			result: binding.result,
-			readOnlyTools
+			readOnlyTools,
+			...this.store && binding.provider.storageNamespace ? { storageAvailable: true } : {}
 		};
+	}
+	async storage(data, signal) {
+		const { binding } = this.lookup(data.handle, data.sessionId);
+		const owner = privateAppOwner(this.ctx);
+		if (owner !== binding.principalId || !this.store || !binding.provider.storageNamespace) throw new McpAppError(-32004, "MCP App storage is unavailable");
+		if (typeof data.operation !== "string") throw new McpAppError(-32602, "Unknown storage operation");
+		const input = appStorageInput(data.operation, asObject(data.data) ?? {});
+		const appId = "mcp_" + createHash("sha256").update(JSON.stringify([binding.provider.storageNamespace, binding.descriptor.resourceUri])).digest("hex");
+		this.consume(binding);
+		signal.throwIfAborted();
+		return this.store.mcpStorage(owner, appId, data.operation, input);
 	}
 	consume(binding) {
 		const now = Date.now();
@@ -618,7 +614,7 @@ const local = /* @__PURE__ */ new Set([
 	"::ffff:127.0.0.1"
 ]);
 const MAX_REQUEST_BYTES = 128 * 1024;
-function authorized(req, peer) {
+function authorized$1(req, peer) {
 	if (peer?.principal.kind !== "owner" || !local.has(req.socket.remoteAddress ?? "") || req.headers["x-dsh-mcp-apps"] !== "1" || req.headers["sec-fetch-site"] === "cross-site") return false;
 	if (req.headers.origin === void 0) return true;
 	try {
@@ -627,7 +623,7 @@ function authorized(req, peer) {
 		return false;
 	}
 }
-function respond(res, status, value) {
+function respond$1(res, status, value) {
 	if (res.destroyed || res.writableEnded) return;
 	res.writeHead(status, {
 		"content-type": "application/json; charset=utf-8",
@@ -636,7 +632,7 @@ function respond(res, status, value) {
 	});
 	res.end(JSON.stringify(value));
 }
-async function readBody(req) {
+async function readBody$1(req) {
 	if (!req.headers["content-type"]?.startsWith("application/json")) throw new McpAppError(-32602, "Expected a JSON body");
 	const chunks = [];
 	let bytes = 0;
@@ -658,15 +654,15 @@ function registerMcpAppRoutes(ctx, bridge) {
 		path: MCP_APP_API,
 		auth: "required",
 		async handler(req, res, peer) {
-			if (!authorized(req, peer)) {
-				respond(res, 403, { error: {
+			if (!authorized$1(req, peer)) {
+				respond$1(res, 403, { error: {
 					code: -32003,
 					message: "Access denied"
 				} });
 				return;
 			}
 			const url = new URL(req.url ?? "/", "http://127.0.0.1");
-			const path = url.pathname.slice(13);
+			const path = url.pathname.slice(MCP_APP_API.length);
 			const controller = new AbortController();
 			const close = () => controller.abort();
 			req.once("aborted", close);
@@ -675,20 +671,21 @@ function registerMcpAppRoutes(ctx, bridge) {
 			try {
 				const resource = /^\/resource\/([0-9a-f]{32})$/u.exec(path);
 				const approval = /^\/approval\/([0-9a-f-]{36})$/u.exec(path);
-				if (resource && req.method === "GET") respond(res, 200, { result: await bridge.resource(resource[1], url.searchParams.get("sessionId"), signal) });
-				else if (approval && req.method === "GET") respond(res, 200, bridge.describeApproval(approval[1]));
-				else if (path === "/call-tool" && req.method === "POST") respond(res, 200, { result: await bridge.call(await readBody(req), signal) });
-				else if (path === "/read-resource" && req.method === "POST") respond(res, 200, { result: await bridge.readResource(await readBody(req), signal) });
+				if (resource && req.method === "GET") respond$1(res, 200, { result: await bridge.resource(resource[1], url.searchParams.get("sessionId"), signal) });
+				else if (approval && req.method === "GET") respond$1(res, 200, bridge.describeApproval(approval[1]));
+				else if (path === "/call-tool" && req.method === "POST") respond$1(res, 200, { result: await bridge.call(await readBody$1(req), signal) });
+				else if (path === "/read-resource" && req.method === "POST") respond$1(res, 200, { result: await bridge.readResource(await readBody$1(req), signal) });
+				else if (path === "/storage" && req.method === "POST") respond$1(res, 200, { result: await bridge.storage(await readBody$1(req), signal) });
 				else if (path === "/context" && req.method === "POST") {
-					bridge.updateContext(await readBody(req));
-					respond(res, 200, { result: {} });
-				} else respond(res, 404, { error: {
+					bridge.updateContext(await readBody$1(req));
+					respond$1(res, 200, { result: {} });
+				} else respond$1(res, 404, { error: {
 					code: -32601,
 					message: "Unknown MCP App request"
 				} });
 			} catch (error) {
 				if (error instanceof McpAppApprovalRequired) {
-					respond(res, 409, {
+					respond$1(res, 409, {
 						error: {
 							code: error.code,
 							message: error.message
@@ -699,7 +696,7 @@ function registerMcpAppRoutes(ctx, bridge) {
 				}
 				const code = error instanceof McpAppError ? error.code : -32e3;
 				const message = error instanceof McpAppError ? error.message : "MCP App request failed";
-				respond(res, code === -32004 ? 404 : code === -32001 ? 403 : code === -32029 ? 429 : code === -32602 ? 400 : 500, { error: {
+				respond$1(res, code === -32004 ? 404 : code === -32001 ? 403 : code === -32029 ? 429 : code === -32005 ? 409 : code === -32602 ? 400 : 500, { error: {
 					code,
 					message
 				} });
@@ -818,8 +815,20 @@ async function openServer(ctx, bridge, server, config, lifecycle) {
 	const registrations = [];
 	let tools = /* @__PURE__ */ new Map();
 	let connected = false;
+	const connectionIdentity = config.transport === "stdio" ? [
+		server,
+		config.transport,
+		config.command,
+		config.args ?? [],
+		config.cwd ?? ""
+	] : [
+		server,
+		config.transport,
+		config.url
+	];
 	const provider = {
 		server,
+		storageNamespace: createHash("sha256").update(JSON.stringify(connectionIdentity)).digest("hex"),
 		get tools() {
 			return tools;
 		},
@@ -882,7 +891,7 @@ async function openServer(ctx, bridge, server, config, lifecycle) {
 		throw error;
 	}
 }
-function mountMcpApps(ctx, raw) {
+function mountMcpApps(ctx, raw, store) {
 	const configuration = asObject(raw);
 	if (!configuration || Object.keys(configuration).length === 0) return;
 	const servers = Object.entries(configuration);
@@ -895,7 +904,7 @@ function mountMcpApps(ctx, raw) {
 		"approval",
 		"userScope"
 	], (scoped) => {
-		const bridge = new McpAppsBridge(scoped);
+		const bridge = new McpAppsBridge(scoped, void 0, store);
 		scoped.effect(() => registerMcpAppRoutes(scoped, bridge), "chat-artifacts: MCP App routes");
 		scoped.effect(() => scoped.systemPrompt.context({
 			name: "plugin:chat-artifacts:mcp-apps",
@@ -919,35 +928,905 @@ function mountMcpApps(ctx, raw) {
 	});
 }
 //#endregion
+//#region src/core/visualization.ts
+const VISUALIZATION_RUNTIME = {
+	echarts: "/api/dsh-artifacts/echarts-runtime",
+	excalidraw: "/api/dsh-artifacts/excalidraw-runtime"
+};
+//#endregion
 //#region src/host/diagram-runtime.ts
 const require = createRequire(import.meta.url);
-let bundledRuntime;
-async function readRuntime() {
-	const location = require.resolve("@mermaid-js/tiny");
-	if ((await stat(location)).size > 8 * 1024 * 1024) throw new Error("Diagram runtime exceeds its size limit.");
-	return readFile(location, "utf8");
-}
-function mountDiagramRuntime(ctx) {
-	ctx.inject(["webServer"], (scope) => scope.webServer.register({
+function registerRuntime(ctx, path, locate, sizeLimit, keepInMemory = true) {
+	let bundledRuntime;
+	async function readRuntime() {
+		const location = locate();
+		if ((await stat(location)).size > sizeLimit) throw new Error("Diagram runtime exceeds its size limit.");
+		return readFile(location, "utf8");
+	}
+	return ctx.webServer.register({
 		kind: "exact",
-		path: "/api/dsh-artifacts/mermaid-runtime",
+		path,
 		async handler(request, response, route) {
 			if (request.method !== "GET" || route?.principal?.kind !== "owner" || request.headers["x-dsh-artifact-runtime"] !== "1" || request.headers["sec-fetch-site"] === "cross-site") {
 				response.writeHead(403).end();
 				return;
 			}
 			try {
-				const source = await (bundledRuntime ??= readRuntime());
+				const source = await (keepInMemory ? bundledRuntime ??= readRuntime() : readRuntime());
 				response.writeHead(200, {
 					"content-type": "text/javascript; charset=utf-8",
 					"x-content-type-options": "nosniff",
 					"cache-control": "private, max-age=3600"
 				}).end(source);
 			} catch {
+				bundledRuntime = void 0;
 				response.writeHead(503).end();
 			}
 		}
-	}));
+	});
+}
+function mountDiagramRuntime(ctx) {
+	ctx.inject(["webServer"], (scope) => {
+		scope.effect(() => registerRuntime(scope, "/api/dsh-artifacts/mermaid-runtime", () => require.resolve("@mermaid-js/tiny"), 8 * 1024 * 1024));
+		scope.effect(() => registerRuntime(scope, MINDMAP_RUNTIME_PATH, () => new URL("./markmap-renderer.js", import.meta.url), 1024 * 1024));
+		for (const kind of ["echarts", "excalidraw"]) scope.effect(() => registerRuntime(scope, VISUALIZATION_RUNTIME[kind], () => new URL(`./${kind}-renderer.js`, import.meta.url), 5 * 1024 * 1024, false));
+	});
+}
+//#endregion
+//#region src/core/file-organizer-undo.ts
+const FILE_ORGANIZER_API = "/api/dsh-file-organizer";
+function isMoveJournalId(value) {
+	return typeof value === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/u.test(value);
+}
+//#endregion
+//#region src/host/file-organizer-routes.ts
+const APPROVAL_KEY = "DSH_DESKTOP_ACP_GESTURE_PUBLIC_KEY";
+const MAX_PENDING = 32;
+const MAX_REQUEST = 2048;
+const LOOPBACK = /* @__PURE__ */ new Set([
+	"127.0.0.1",
+	"::1",
+	"::ffff:127.0.0.1"
+]);
+function desktopKey(encoded = process.env[APPROVAL_KEY]) {
+	if (!encoded || encoded.length > 256) return;
+	try {
+		const key = createPublicKey({
+			key: Buffer.from(encoded, "base64"),
+			format: "der",
+			type: "spki"
+		});
+		return key.asymmetricKeyType === "ed25519" ? key : void 0;
+	} catch {
+		return;
+	}
+}
+function validApproval(value, id, key, now) {
+	if (typeof value !== "string" || value.length > 512 || !/^[\w-]+\.[\w-]+$/u.test(value)) return false;
+	try {
+		const [payload, signature] = value.split(".");
+		const bytes = Buffer.from(payload, "base64url");
+		if (!verify(null, bytes, key, Buffer.from(signature, "base64url"))) return false;
+		const proof = JSON.parse(bytes.toString("utf8"));
+		return proof.kind === "file-organizer-undo-approval" && proof.challengeId === id && typeof proof.issuedAt === "number" && Number.isSafeInteger(proof.issuedAt) && proof.issuedAt <= now + 1e3 && now - proof.issuedAt <= 1e4;
+	} catch {
+		return false;
+	}
+}
+function authorized(req, peer) {
+	if (peer?.principal.kind !== "owner" || !LOOPBACK.has(req.socket.remoteAddress ?? "") || req.headers["x-dsh-file-organizer"] !== "1" || req.headers["sec-fetch-site"] === "cross-site") return false;
+	if (req.headers.origin === void 0) return true;
+	try {
+		return new URL(req.headers.origin).host === req.headers.host;
+	} catch {
+		return false;
+	}
+}
+function send(res, status, body) {
+	if (res.destroyed || res.writableEnded) return;
+	res.writeHead(status, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store",
+		"x-content-type-options": "nosniff"
+	}).end(JSON.stringify(body));
+}
+async function readBody(req) {
+	if (!req.headers["content-type"]?.startsWith("application/json")) throw new TypeError("JSON required");
+	const chunks = [];
+	let total = 0;
+	for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+		const part = Buffer.from(chunk);
+		total += part.length;
+		if (total > MAX_REQUEST) throw new TypeError("Request too large");
+		chunks.push(part);
+	}
+	const value = JSON.parse(Buffer.concat(chunks, total).toString("utf8"));
+	if (!value || typeof value !== "object" || Array.isArray(value)) throw new TypeError("JSON object required");
+	return value;
+}
+function fileOrganizerUndoRoute(ctx, key = desktopKey(), now = Date.now) {
+	const challenges = /* @__PURE__ */ new Map();
+	const getService = () => ctx.get("documentIngest", false)?.fileUndo;
+	return {
+		kind: "prefix",
+		path: FILE_ORGANIZER_API,
+		auth: "required",
+		async handler(req, res, peer) {
+			if (!authorized(req, peer)) {
+				send(res, 403, { error: "forbidden" });
+				return;
+			}
+			if (!key) {
+				send(res, 503, { error: "unavailable" });
+				return;
+			}
+			const service = getService();
+			if (!service) {
+				send(res, 503, { error: "unavailable" });
+				return;
+			}
+			const url = new URL(req.url ?? "/", "http://127.0.0.1");
+			const path = url.pathname.slice(23);
+			const isStatus = req.method === "GET" && path === "/status";
+			if (!isStatus && !(req.method === "POST" && (path === "/prepare" || path === "/restore"))) {
+				send(res, 404, { error: "unavailable" });
+				return;
+			}
+			const controller = new AbortController();
+			const close = () => controller.abort();
+			req.once("aborted", close);
+			res.once("close", close);
+			const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(2e4)]);
+			try {
+				let body;
+				try {
+					body = isStatus ? Object.fromEntries(url.searchParams) : await readBody(req);
+				} catch {
+					send(res, 400, { error: "invalid" });
+					return;
+				}
+				if (path === "/restore") {
+					const { challengeId, approvalProof } = body;
+					const challenge = isMoveJournalId(challengeId) ? challenges.get(challengeId) : void 0;
+					if (!challenge || challenge.expires <= now() || typeof challengeId !== "string" || !validApproval(approvalProof, challengeId, key, now())) {
+						send(res, 403, { error: "approval-required" });
+						return;
+					}
+					challenges.delete(challengeId);
+					const { sessionId, session, journalId, moves: approved } = challenge;
+					if (challenge.service !== service || ctx.sessions.get(sessionId) !== session) {
+						send(res, 409, { error: "unavailable" });
+						return;
+					}
+					const moves = await service.inspect(session, journalId, signal);
+					if (ctx.sessions.get(sessionId) !== session || getService() !== service) {
+						send(res, 409, { error: "unavailable" });
+						return;
+					}
+					if (!moves.length) {
+						send(res, 200, { restored: 0 });
+						return;
+					}
+					if (approved.length !== moves.length || approved.some((move, i) => move.from !== moves[i]?.from || move.to !== moves[i]?.to)) {
+						send(res, 409, { error: "changed" });
+						return;
+					}
+					const { restored } = await service.restore(session, journalId, signal, approved);
+					send(res, 200, { restored });
+					return;
+				}
+				const { sessionId, journalId } = body;
+				if (typeof sessionId !== "string" || sessionId.length < 1 || sessionId.length > 160 || !isMoveJournalId(journalId)) {
+					send(res, 400, { error: "invalid" });
+					return;
+				}
+				const id = sessionId;
+				const session = ctx.sessions.get(id);
+				if (!session) {
+					send(res, 409, { error: "unavailable" });
+					return;
+				}
+				const moves = await service.inspect(session, journalId, signal);
+				if (ctx.sessions.get(id) !== session || getService() !== service) {
+					send(res, 409, { error: "unavailable" });
+					return;
+				}
+				if (isStatus || !moves.length) {
+					send(res, 200, { pending: moves.length });
+					return;
+				}
+				for (const [nonce, challenge] of challenges) if (challenge.expires <= now() || challenge.sessionId === id && challenge.journalId === journalId) challenges.delete(nonce);
+				if (challenges.size >= MAX_PENDING) {
+					send(res, 429, { error: "busy" });
+					return;
+				}
+				const challengeId = randomUUID();
+				challenges.set(challengeId, {
+					sessionId: id,
+					session,
+					service,
+					journalId,
+					moves: moves.map(({ from, to }) => ({
+						from,
+						to
+					})),
+					expires: now() + 6e4
+				});
+				send(res, 200, {
+					challengeId,
+					pending: moves.length,
+					moves: moves.slice(0, 6)
+				});
+			} catch {
+				send(res, 409, { error: "unavailable" });
+			} finally {
+				req.off("aborted", close);
+				res.off("close", close);
+			}
+		}
+	};
+}
+function mountFileOrganizerUndo(ctx) {
+	ctx.inject(["webServer"], (scope) => scope.webServer.register(fileOrganizerUndoRoute(scope)));
+}
+const UTILITY_DOWNLOAD_PATH = "/api/dsh-utility-file";
+function plainFile(value) {
+	if (!value || typeof value !== "object") return false;
+	const { attachmentId, name, bytes } = value;
+	return typeof attachmentId === "string" && /^sha256:[a-f0-9]{64}$/u.test(attachmentId) && typeof name === "string" && name.length >= 1 && name.length <= 240 && name.isWellFormed() && !/[\\/:*?"<>|\u0000-\u001f\u007f]/u.test(name) && !/[. ]$/u.test(name) && Number.isSafeInteger(bytes) && bytes >= 0 && bytes <= 41943040;
+}
+function readUtilityDelivery(value) {
+	if (!value || typeof value !== "object") return;
+	const { version, proof, files } = value;
+	if (version !== 1 || typeof proof !== "string" || !/^[0-9a-f]{64}$/u.test(proof) || !Array.isArray(files) || files.length < 1 || files.length > 40 || !files.every(plainFile)) return;
+	return {
+		version,
+		proof,
+		files
+	};
+}
+//#endregion
+//#region src/host/utility-download-route.ts
+const utilityIndex = {
+	key: "utilityDownloads",
+	stateVersion: 1,
+	stateSchema: z.object({
+		calls: z.record(z.string(), z.literal(true)),
+		results: z.record(z.string(), z.object({
+			callId: z.string(),
+			delivery: z.custom((value) => !!readUtilityDelivery(value))
+		}))
+	}),
+	init: () => ({
+		calls: {},
+		results: {}
+	}),
+	apply(state, event) {
+		if (event.type === "tool/call") {
+			const { name, turn, step, callId } = event.data;
+			if (name !== "utility_kit") return state;
+			return {
+				...state,
+				calls: {
+					...state.calls,
+					[[
+						turn,
+						step,
+						callId
+					].join("/")]: true
+				}
+			};
+		}
+		if (event.type !== "tool/result") return state;
+		const { message, meta, turn, step } = event.data;
+		const key = [
+			turn,
+			step,
+			message.toolCallId
+		].join("/");
+		if (!Object.hasOwn(state.calls, key)) return state;
+		const calls = { ...state.calls };
+		delete calls[key];
+		const delivery = message.isError ? void 0 : readUtilityDelivery(meta);
+		return delivery ? {
+			calls,
+			results: {
+				...state.results,
+				[event.seq]: {
+					callId: message.toolCallId,
+					delivery
+				}
+			}
+		} : {
+			...state,
+			calls
+		};
+	}
+};
+async function keyBytes(path) {
+	const parent = dirname(path);
+	await mkdir(parent, {
+		recursive: true,
+		mode: 448
+	});
+	if (!(await lstat(parent)).isDirectory()) throw new Error("Utility delivery storage is unavailable.");
+	const flags = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	const read = async () => {
+		const before = await lstat(path, { bigint: true });
+		if (!before.isFile() || before.nlink !== 1n || before.size !== 32n) throw new Error("Utility delivery storage is unavailable.");
+		const file = await open(path, flags);
+		try {
+			const actual = await file.stat({ bigint: true });
+			if (!actual.isFile() || actual.dev !== before.dev || actual.ino !== before.ino || actual.size !== 32n) throw new Error("Utility delivery storage is unavailable.");
+			const bytes = Buffer.alloc(33);
+			const { bytesRead } = await file.read(bytes, 0, bytes.length, 0);
+			if (bytesRead !== 32) throw new Error("Utility delivery storage is unavailable.");
+			return bytes.subarray(0, 32);
+		} finally {
+			await file.close();
+		}
+	};
+	try {
+		return await read();
+	} catch (error) {
+		if (error.code !== "ENOENT") throw error;
+	}
+	const temporary = path + "." + randomUUID();
+	await writeFile(temporary, randomBytes(32), {
+		mode: 384,
+		flag: "wx",
+		flush: true
+	});
+	try {
+		await link(temporary, path).catch((error) => {
+			if (error.code !== "EEXIST") throw error;
+		});
+	} finally {
+		await unlink(temporary);
+	}
+	return read();
+}
+var UtilityGrants = class {
+	path;
+	#key;
+	constructor(path) {
+		this.path = path;
+	}
+	async issue(sessionId, principal, callId, files) {
+		this.#key ??= keyBytes(this.path).catch((error) => {
+			this.#key = void 0;
+			throw error;
+		});
+		return createHmac("sha256", await this.#key).update(JSON.stringify([
+			"utility-delivery-v1",
+			sessionId,
+			principal,
+			callId,
+			files.map(({ attachmentId, name, bytes }) => [
+				attachmentId,
+				name,
+				bytes
+			])
+		])).digest("hex");
+	}
+};
+const LOCAL = /* @__PURE__ */ new Set([
+	"127.0.0.1",
+	"::1",
+	"::ffff:127.0.0.1"
+]);
+function utilityDownloadRoute(ctx, grants, stateOf) {
+	function owner(session) {
+		const authority = ctx.userScope;
+		if (authority.availabilityState() !== "ready" || session.header.origin === "subagent") return;
+		const scope = authority.desktopScope();
+		if (!scope || scope.source !== "desktop" || authority.localPrincipal().id !== scope.principalId || !authority.canAccess(scope, {
+			kind: "session",
+			sessionId: String(session.id)
+		}).allowed || !authority.visibleSessions(scope).some((entry) => String(entry.sessionId) === String(session.id) && entry.createdByPrincipalId === scope.principalId)) return;
+		return scope.principalId;
+	}
+	return {
+		kind: "exact",
+		path: UTILITY_DOWNLOAD_PATH,
+		auth: "required",
+		async handler(req, res, peer) {
+			if (peer?.principal.kind !== "owner" || !LOCAL.has(req.socket.remoteAddress ?? "") || req.headers["x-dsh-utility-file"] !== "1" || req.headers["sec-fetch-site"] === "cross-site") {
+				res.writeHead(403).end();
+				return;
+			}
+			const params = new URL(req.url ?? "/", "http://127.0.0.1").searchParams;
+			const sessionId = params.get("sessionId");
+			const seq = params.get("seq");
+			const ordinal = params.get("file");
+			if (req.method !== "GET" || !sessionId || sessionId.length > 160 || !seq || !/^(0|[1-9][0-9]{0,15})$/u.test(seq) || ordinal === null || !/^(0|[1-9][0-9]?)$/u.test(ordinal)) {
+				res.writeHead(404).end();
+				return;
+			}
+			const abort = new AbortController();
+			const cancel = () => abort.abort();
+			req.once("aborted", cancel);
+			res.once("close", cancel);
+			const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(25e3)]);
+			try {
+				if (req.headers.origin !== void 0 && new URL(req.headers.origin).host !== req.headers.host) {
+					res.writeHead(403).end();
+					return;
+				}
+				const session = ctx.sessions.get(sessionId);
+				const principal = session && owner(session);
+				if (!session || !principal) {
+					res.writeHead(404).end();
+					return;
+				}
+				const record = stateOf(session).results[seq];
+				const file = record?.delivery.files[Number(ordinal)];
+				if (!file) {
+					res.writeHead(404).end();
+					return;
+				}
+				const proof = await grants.issue(String(session.id), principal, record.callId, record.delivery.files);
+				if (!timingSafeEqual(Buffer.from(proof, "hex"), Buffer.from(record.delivery.proof, "hex")) || ctx.sessions.get(session.id) !== session || owner(session) !== principal) {
+					res.writeHead(404).end();
+					return;
+				}
+				const attachments = ctx.get("attachments", false);
+				if (!attachments) {
+					res.writeHead(404).end();
+					return;
+				}
+				res.writeHead(200, {
+					"content-type": "application/octet-stream",
+					"content-length": file.bytes,
+					"cache-control": "no-store",
+					"x-content-type-options": "nosniff"
+				});
+				await pipeline(Readable.from(attachments.readFileStream(file, signal)), res, { signal });
+			} catch {
+				if (res.destroyed || res.writableEnded) return;
+				if (res.headersSent) res.destroy();
+				else res.writeHead(404).end();
+			} finally {
+				req.off("aborted", cancel);
+				res.off("close", cancel);
+			}
+		}
+	};
+}
+function mountUtilityDownloads(ctx) {
+	const profile = process.env.DSH_PROFILE ?? "desktop";
+	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return;
+	const home = process.env.DSH_HOME ?? join(homedir(), ".dsh");
+	ctx.inject(["webServer", "userScope"], async (scope) => {
+		const index = await scope.sessionProjections.register(utilityIndex);
+		const grants = new UtilityGrants(join(home, "profiles", profile, "state", "utility-download.key"));
+		const stop = scope.webServer.register(utilityDownloadRoute(scope, grants, index.stateOf.bind(index)));
+		const release = scope.provide("utilityDownloadGrants", grants);
+		return async () => {
+			stop();
+			await release();
+			await index.dispose();
+		};
+	});
+}
+//#endregion
+//#region src/core/spreadsheet-formula.ts
+const TOKEN = /\s*(\$?[A-Z]{1,3}\$?[1-9]\d*|[A-Z][A-Z0-9]*|(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?|<=|>=|<>|[+\-*/^<>=(),:])/iy;
+const CELL = /^(\$?)([A-Z]{1,3})(\$?)([1-9]\d*)$/u;
+const FUNCTIONS = /* @__PURE__ */ new Set([
+	"SUM",
+	"AVERAGE",
+	"COUNT",
+	"COUNTA",
+	"MIN",
+	"MAX",
+	"ROUND",
+	"ABS",
+	"IF",
+	"AND",
+	"OR"
+]);
+const COMPARISON = /* @__PURE__ */ new Set([
+	"=",
+	"<",
+	">",
+	"<=",
+	">=",
+	"<>"
+]);
+const ADDITION = /* @__PURE__ */ new Set(["+", "-"]);
+const PRODUCT = /* @__PURE__ */ new Set(["*", "/"]);
+const POWER = /* @__PURE__ */ new Set(["^"]);
+const NUMBER = /^(?:\d+(?:\.\d*)?|\.\d+)(?:E[+-]?\d+)?$/u;
+function cellPosition(value) {
+	const match = CELL.exec(value);
+	if (!match) return void 0;
+	let column = 0;
+	for (const letter of match[2]) column = column * 26 + letter.charCodeAt(0) - 64;
+	const row = Number(match[4]);
+	return column <= 64 && row <= 2e3 ? {
+		column,
+		row
+	} : void 0;
+}
+function normalizeSheetRange(value) {
+	const range = value.trim().toUpperCase();
+	const endpoints = range.split(":");
+	const start = cellPosition(endpoints[0]);
+	const stop = cellPosition(endpoints[1] ?? endpoints[0]);
+	if (!start || !stop || endpoints.length > 2 || range.includes("$") || start.row > stop.row || start.column > stop.column) throw new Error("Use a forward A1 range within the workbook row and column limits.");
+	return range;
+}
+function normalizeSpreadsheetFormula(value) {
+	const source = value.trim().toUpperCase();
+	if (source.length < 2 || source.length > 160 || !source.startsWith("=")) throw new Error("Use an Excel formula beginning with = and at most 160 characters.");
+	const invalid = () => /* @__PURE__ */ new Error("Unsupported spreadsheet formula. Use arithmetic, comparisons, local A1 references and the documented functions.");
+	const tokens = [];
+	TOKEN.lastIndex = 1;
+	while (TOKEN.lastIndex < source.length) {
+		const token = TOKEN.exec(source)?.[1];
+		if (!token) throw invalid();
+		tokens.push(token);
+	}
+	let cursor = 0;
+	const peek = () => tokens[cursor] ?? "";
+	const consume = (expected) => {
+		if (peek() !== expected) return false;
+		cursor += 1;
+		return true;
+	};
+	const requireToken = (expected) => {
+		if (!consume(expected)) throw invalid();
+	};
+	const operands = (next, operators) => {
+		next();
+		while (operators.has(peek())) {
+			cursor += 1;
+			next();
+		}
+	};
+	const expression = () => operands(sum, COMPARISON);
+	const sum = () => operands(product, ADDITION);
+	const product = () => operands(power, PRODUCT);
+	const power = () => operands(unary, POWER);
+	const unary = () => {
+		while (consume("+") || consume("-"));
+		atom();
+	};
+	const argument = () => {
+		if (cellPosition(peek()) && tokens[cursor + 1] === ":") {
+			cursor += 2;
+			if (!cellPosition(peek())) throw invalid();
+			cursor += 1;
+			return;
+		}
+		expression();
+	};
+	const atom = () => {
+		if (consume("(")) {
+			expression();
+			requireToken(")");
+			return;
+		}
+		const token = peek();
+		cursor += 1;
+		if (cellPosition(token) || NUMBER.test(token) && Number.isFinite(Number(token)) || token === "TRUE" || token === "FALSE") return;
+		if (!FUNCTIONS.has(token)) throw invalid();
+		requireToken("(");
+		let count = 0;
+		do {
+			if (token === "IF" || token === "ROUND" || token === "ABS") expression();
+			else argument();
+			count += 1;
+		} while (consume(","));
+		requireToken(")");
+		const arity = token === "IF" ? 3 : token === "ROUND" ? 2 : token === "ABS" ? 1 : void 0;
+		if (arity !== void 0 && count !== arity) throw invalid();
+	};
+	expression();
+	if (cursor !== tokens.length) throw invalid();
+	return "=" + tokens.join("");
+}
+//#endregion
+//#region src/core/office-drafts.ts
+const INVALID_XML_TEXT$1 = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u;
+const WORKBOOK_BYTE_LIMIT = 512 * 1024;
+const WORKBOOK_CELL_LIMIT = 3e4;
+function isObject(value) {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function text(value, max, label, multiline = false) {
+	if (typeof value !== "string" || value.length > max || !value.isWellFormed() || INVALID_XML_TEXT$1.test(value) || !multiline && /[\r\n\t]/u.test(value)) throw new Error(label + " must contain at most " + max + " characters of valid text.");
+	return value;
+}
+function nonemptyLine(value, max, label) {
+	const line = text(value, max, label).trim();
+	if (!line) throw new Error(label + " cannot be empty.");
+	return line;
+}
+function normalizeCell(value) {
+	if (!isObject(value)) throw new Error("Each Excel cell must be an object.");
+	const keys = Object.keys(value);
+	if (keys.length === 0) return {};
+	if (keys.length !== 1) throw new Error("Each Excel cell requires one value type.");
+	switch (keys[0]) {
+		case "text": return { text: text(value.text, 4096, "Cell text", true) };
+		case "number":
+			if (typeof value.number === "number" && Number.isFinite(value.number)) return { number: value.number };
+			break;
+		case "boolean":
+			if (typeof value.boolean === "boolean") return { boolean: value.boolean };
+			break;
+		case "formula":
+			if (typeof value.formula === "string") return { formula: normalizeSpreadsheetFormula(value.formula) };
+			break;
+	}
+	throw new Error("Use text, a finite number, a boolean or a supported formula in an Excel cell.");
+}
+function normalizeValidation(value) {
+	if (!isObject(value) || typeof value.range !== "string" || value.range.length > 32 || !Array.isArray(value.choices) || value.choices.length < 1 || value.choices.length > 32) throw new Error("An Excel dropdown requires one A1 range and 1 to 32 choices.");
+	const range = normalizeSheetRange(value.range);
+	const choices = value.choices.map((choice) => nonemptyLine(choice, 80, "Dropdown choice"));
+	if (choices.some((choice) => /[",]/u.test(choice)) || choices.join(",").length > 253) throw new Error("Excel dropdown choices must fit within 253 characters and exclude quotes and commas.");
+	return {
+		range,
+		choices
+	};
+}
+function normalizeWorkbookDraft(value) {
+	if (!isObject(value) || !Array.isArray(value.rows) || value.rows.length < 1 || value.rows.length > 2e3) throw new Error("An Excel workbook requires 1 to 2000 rows.");
+	const title = nonemptyLine(value.title, 160, "Workbook title");
+	let cells = 0;
+	let bytes = 0;
+	const encoder = new TextEncoder();
+	const rows = value.rows.map((row) => {
+		if (!Array.isArray(row) || row.length > 64) throw new Error("Excel rows may have up to 64 columns.");
+		cells += row.length;
+		if (cells > WORKBOOK_CELL_LIMIT) throw new Error("An Excel workbook may contain up to 30000 cells.");
+		const normalized = row.map(normalizeCell);
+		bytes += encoder.encode(JSON.stringify(normalized)).byteLength;
+		if (bytes > WORKBOOK_BYTE_LIMIT) throw new Error("Excel row data exceeds 512 KiB.");
+		return normalized;
+	});
+	if (value.validations === void 0) return {
+		title,
+		rows
+	};
+	if (!Array.isArray(value.validations) || value.validations.length > 32) throw new Error("Use at most 32 Excel dropdown rules.");
+	return {
+		title,
+		rows,
+		validations: value.validations.map(normalizeValidation)
+	};
+}
+//#endregion
+//#region src/host/office-tools.ts
+const title = {
+	type: "string",
+	required: true,
+	description: "File title and suggested filename without extension."
+};
+const rows = {
+	type: "array",
+	required: true,
+	description: "Worksheet rows. At most 2000 rows, 64 columns, 30000 cells and 512 KiB of row data. Use {} for a blank cell or one property text, number, boolean or formula.",
+	items: {
+		type: "array",
+		items: {
+			type: "object",
+			additionalProperties: false,
+			properties: {
+				text: { type: "string" },
+				number: { type: "number" },
+				boolean: { type: "boolean" },
+				formula: {
+					type: "string",
+					description: "Begins with =. Use arithmetic, comparisons, local A1 references, SUM, AVERAGE, COUNT, COUNTA, MIN, MAX, ROUND, ABS, IF, AND or OR."
+				}
+			}
+		}
+	}
+};
+const validations = {
+	type: "array",
+	description: "Up to 32 optional dropdown rules with one local A1 range and up to 32 literal choices each.",
+	items: {
+		type: "object",
+		additionalProperties: false,
+		properties: {
+			range: {
+				type: "string",
+				required: true
+			},
+			choices: {
+				type: "array",
+				required: true,
+				items: { type: "string" }
+			}
+		}
+	}
+};
+function registerOfficeTools(ctx) {
+	ctx.effect(() => ctx.tools.register(defineTool({
+		name: CHAT_ARTIFACTS_XLSX_TOOL_NAME,
+		description: "Deliver an editable Excel workbook (.xlsx) with native formulas and dropdowns in the current conversation.",
+		parameters: {
+			title,
+			rows,
+			validations
+		},
+		output: {
+			schema: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					title,
+					rows,
+					validations
+				}
+			},
+			render: (_args, value) => [{
+				type: "text",
+				text: "Editable Excel workbook \"" + value.title + "\" is ready to download in the conversation."
+			}],
+			presentationMeta: (_args, value) => value
+		},
+		async execute(args, exec) {
+			exec.signal.throwIfAborted();
+			const session = exec.agent?.session;
+			if (!session || ctx.sessions.get(session.id) !== session) throw new Error("Creating an Excel workbook requires the current session to be live.");
+			return normalizeWorkbookDraft(args);
+		},
+		presentCall: (args) => ({
+			card: "generic",
+			title: "Create Excel workbook",
+			rawInput: { title: args.title }
+		})
+	})), "dsh-chat-artifacts: Excel workbook tool");
+}
+//#endregion
+//#region src/host/private-app-routes.ts
+const LOCAL_ADDRESSES = /* @__PURE__ */ new Set([
+	"127.0.0.1",
+	"::1",
+	"::ffff:127.0.0.1"
+]);
+function allowed(req, peer) {
+	if (peer?.principal.kind !== "owner" || !LOCAL_ADDRESSES.has(req.socket.remoteAddress ?? "") || req.headers["x-dsh-private-apps"] !== "1" || req.headers["sec-fetch-site"] === "cross-site") return false;
+	const origin = req.headers.origin;
+	if (origin === void 0) return true;
+	try {
+		return new URL(origin).host === req.headers.host;
+	} catch {
+		return false;
+	}
+}
+function respond(res, status, payload) {
+	if (res.destroyed || res.writableEnded) return;
+	res.writeHead(status, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store",
+		"x-content-type-options": "nosniff"
+	});
+	res.end(JSON.stringify(payload));
+}
+async function body(req, limit = 128 * 1024) {
+	if (!/^application\/json(?:;|$)/iu.test(req.headers["content-type"] ?? "")) throw new McpAppError(-32602, "Expected JSON");
+	const chunks = [];
+	let bytes = 0;
+	for await (const chunk of req) {
+		const item = Buffer.from(chunk);
+		bytes += item.byteLength;
+		if (bytes > limit) throw new McpAppError(-32602, "App input is too large");
+		chunks.push(item);
+	}
+	try {
+		const parsed = asObject(JSON.parse(Buffer.concat(chunks, bytes).toString("utf8")));
+		if (parsed) return parsed;
+	} catch {}
+	throw new McpAppError(-32602, "Invalid JSON");
+}
+function registerPrivateAppRoutes(ctx, store) {
+	return ctx.webServer.register({
+		kind: "prefix",
+		path: PRIVATE_APP_API,
+		auth: "required",
+		async handler(req, res, peer) {
+			try {
+				if (!allowed(req, peer)) throw new McpAppError(-32001, "Access denied");
+				const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname.slice(PRIVATE_APP_API.length);
+				const owner = privateAppOwner(ctx);
+				const app = /^\/(app_[a-f0-9]{32})(?:\/(pin|export|storage|review))?$/u.exec(path);
+				let result;
+				if (req.method === "GET" && path === "/pinned") result = await store.pinned(owner);
+				else if (req.method === "POST" && path === "/import") result = await store.importApp(owner, parsePrivateAppBundle(await body(req, APP_STORAGE_QUOTA + 256 * 1024)));
+				else if (app && req.method === "GET" && !app[2]) result = await store.describe(owner, app[1]);
+				else if (app?.[2] && req.method === "POST") {
+					const data = await body(req);
+					const appId = app[1];
+					const route = app[2];
+					if (route === "pin" && typeof data.pinned === "boolean") result = await store.pin(owner, appId, data.pinned);
+					else if (route === "export") result = await store.exportApp(owner, appId, data.withData === true);
+					else if (route === "review") result = await store.reviewFlashcard(owner, appId, parseFlashcardReview(data));
+					else if (route === "storage" && typeof data.operation === "string") {
+						const args = appStorageInput(data.operation, asObject(data.data) ?? {});
+						result = await store.storage(owner, appId, data.operation, args);
+					} else throw new McpAppError(-32602, "Invalid app action");
+				} else throw new McpAppError(-32004, "Private app route is unavailable");
+				respond(res, 200, { result });
+			} catch (error) {
+				const code = error instanceof McpAppError ? error.code : -32e3;
+				const message = error instanceof McpAppError ? error.message : "Private app request failed";
+				respond(res, code === -32004 ? 404 : code === -32001 ? 403 : code === -32029 ? 429 : code === -32005 || code === -32009 ? 409 : code === -32602 ? 400 : 500, { error: {
+					code,
+					message
+				} });
+			}
+		}
+	});
+}
+//#endregion
+//#region src/host/private-app-tool.ts
+function mountPrivateApps(ctx) {
+	const store = new PrivateAppStore();
+	ctx.inject(["webServer", "userScope"], (scoped) => {
+		scoped.effect(() => registerPrivateAppRoutes(scoped, store), "chat-artifacts: private apps routes");
+		scoped.effect(() => scoped.tools.register(defineTool$1({
+			name: PRIVATE_APP_TOOL,
+			description: "Create an inline private app for a personal ledger, countdown timer, checklist, Kanban board or flashcards. Use appId with the current revision to update its title or description while retaining all stored data. App data stays local and is not read by this tool.",
+			parameters: {
+				kind: {
+					type: "string",
+					required: true,
+					enum: privateAppKinds
+				},
+				title: {
+					type: "string",
+					required: true,
+					description: "Short title in the user’s language"
+				},
+				description: {
+					type: "string",
+					description: "Optional short instructions for using the app"
+				},
+				appId: {
+					type: "string",
+					description: "Existing private app ID from a prior tool result"
+				},
+				revision: {
+					type: "integer",
+					description: "Current revision of the existing app"
+				}
+			},
+			output: {
+				schema: {
+					type: "object",
+					additionalProperties: true
+				},
+				render: (_args, value) => [{
+					type: "text",
+					text: "Private app " + value.title + " (" + value.appId + ", revision " + value.revision + ") is ready."
+				}],
+				presentationMeta: (_args, value) => value
+			},
+			async execute(args, execution) {
+				execution.signal.throwIfAborted();
+				const owner = privateAppOwner(scoped);
+				const agent = execution.agent;
+				const scope = scoped.userScope.currentScope() ?? scoped.userScope.desktopScope();
+				if (!agent || !scope || !scoped.userScope.canAccess(scope, {
+					kind: "session",
+					sessionId: agent.session.id
+				}).allowed) throw new McpAppError(-32001, "App creation requires an authorized local conversation");
+				const definition = privateAppDefinition(args);
+				if (args.appId === void 0) return { ...(await store.create(owner, definition)).card };
+				if (!appIdValid(args.appId) || typeof args.revision !== "number" || !Number.isSafeInteger(args.revision) || args.revision < 1) throw new McpAppError(-32602, "An app ID and its current revision are required");
+				return { ...(await store.revise(owner, args.appId, definition, args.revision)).card };
+			}
+		})), "chat-artifacts: private app tool");
+	});
+	ctx.effect(() => () => store.close(), "chat-artifacts: private app database");
+	return store;
 }
 //#endregion
 //#region src/core/artifact-index.ts
@@ -1044,22 +1923,65 @@ function applyArtifactEdits(html, edits) {
 		const start = html.indexOf(oldString);
 		if (start === -1) throw new ArtifactValidationError([field + " was not found in the current HTML"]);
 		if (html.indexOf(oldString, start + 1) !== -1) throw new ArtifactValidationError([field + " must be unique in the current HTML"]);
-		if (newString.length > 524288) throw new ArtifactValidationError(["edits[" + index + "].newString exceeds the 524288-byte limit"]);
+		if (newString.length > 524288) throw new ArtifactValidationError(["edits[" + index + "].newString exceeds the " + ARTIFACT_MAX_BYTES + "-byte limit"]);
 		html = html.slice(0, start) + newString + html.slice(start + oldString.length);
-		if (utf8ByteLength(html) > 524288) throw new ArtifactValidationError(["edits[" + index + "] makes HTML exceed the 524288-byte limit"]);
+		if (utf8ByteLength(html) > 524288) throw new ArtifactValidationError(["edits[" + index + "] makes HTML exceed the " + ARTIFACT_MAX_BYTES + "-byte limit"]);
 	}
 	return html;
+}
+const WORD_DOCUMENT_LINE_LIMIT = 1e3;
+const WORD_REVIEW_SECTION_LIMIT = 120;
+const INVALID_XML_TEXT = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u;
+function validXmlText(text) {
+	return text.isWellFormed() && !INVALID_XML_TEXT.test(text);
+}
+function validTitle(title) {
+	return title.length > 0 && title.length <= 320 && Array.from(title).length <= 160 && !/[\r\n\t]/u.test(title) && validXmlText(title);
+}
+function validBody(body) {
+	return body.length <= 65536 && body.trim().length > 0 && new TextEncoder().encode(body).byteLength <= 65536 && !body.includes("\r") && body.split("\n", 1001).length <= WORD_DOCUMENT_LINE_LIMIT && validXmlText(body);
+}
+function normalizeWordDocumentDraft(draft) {
+	const title = draft.title.trim();
+	if (!validTitle(title)) throw new Error(`The Word document title must contain 1 to 160 characters on one line.`);
+	if (draft.body.length > 65536) throw new Error("The Word document body exceeds 64 KiB.");
+	const body = draft.body.replace(/\r\n?/gu, "\n");
+	if (!validBody(body)) throw new Error(`The Word document body requires 1 to ${WORD_DOCUMENT_LINE_LIMIT} lines of valid text within 64 KiB.`);
+	if (draft.review && splitWordDocumentSections(body).length > WORD_REVIEW_SECTION_LIMIT) throw new Error("Use at most 120 sections in a reviewable Word document.");
+	return draft.review ? {
+		title,
+		body,
+		review: true
+	} : {
+		title,
+		body
+	};
+}
+const reviewHeading = /^#{1,3} +\S/u;
+function splitWordDocumentSections(body) {
+	const lines = body.split("\n").filter((line) => line.trim());
+	if (!lines.some((line) => reviewHeading.test(line))) return lines;
+	const sections = [];
+	for (const line of lines) {
+		if (!sections.length || reviewHeading.test(line)) sections.push([]);
+		sections.at(-1).push(line);
+	}
+	return sections.map((section) => section.join("\n"));
 }
 //#endregion
 //#region src/prompt.ts
 /** Order inside the model tool-guidance band. */
 const CHAT_ARTIFACTS_SECTION_ORDER = 230;
 const CHAT_ARTIFACTS_GUIDANCE = [
+	"When the user requests an editable Word document or DOCX, write the complete draft with create_docx so they can download it from the conversation. Use the relevant conversation and any authorized material already read for the draft. Give the document a title and use one paragraph per line, with #, ## or ### for section headings. If the user asks to review or approve the draft before exporting, set review to true for an accept or decline control on each section.",
+	"For an editable Excel file, call create_xlsx. Use typed cells, formulas for calculations that should update, and dropdown validation for controlled choices.",
 	"Proactively call render_artifact when a visual materially improves understanding, even if the user did not explicitly ask for a diagram. When explaining a project, diagram its components, dependencies, data flow, or request lifecycle if those relationships are central to the answer. When teaching a concept, illustrate its parts, sequence, cause and effect, or comparisons when prose alone would be harder to follow. If the user asks to visualize or illustrate something, call the tool directly. Use labels in the language of the conversation and pair one focused diagram with a short explanation. Dashboards, timelines, roadmaps, UI prototypes, sortable tables, calculators, and teaching simulations also fit. Answer greetings, quick factual questions, simple lists, and routine coding edits in their normal format.",
 	"Read the latest request together with the earlier turns. A conversation can build up enough pieces, steps, dependencies, or alternatives to benefit from a diagram even when the latest message is only a short follow-up. Interpret references such as “that part”, “what happens next?”, or “把这一步展开” using the surrounding discussion. Once the explanation has a grounded structure the user needs to understand, call the tool while answering. Use patch_artifact to extend or clarify the same subject or to reflect a correction. Create a fresh diagram for a different subject or a distinct view that benefits from a separate figure. When the existing figure already answers the follow-up, refer to it and explain the relevant point. A text-only request takes precedence.",
 	"For a follow-up on an existing artifact, use patch_artifact with the artifactId from the tool result. Send small literal oldString/newString edits. Each oldString must match uniquely in the latest HTML after preceding edits. Combine changes to the same artifact into one call and include a short summary when useful. Prior versions remain available. When validation fails, use the field and line in the diagnostic to fix the markup and retry. When the user sends an artifact runtime diagnostic, patch the named artifact and address the reported line.",
 	"Default to static for diagrams and reports. Static mode does not run JavaScript. Set mode to interactive when the controls require JavaScript, such as filtering, canvas rendering, or local calculations. Send a self-contained HTML fragment with inline CSS/SVG and, in interactive mode, inline JavaScript. Use in-memory data, media data/blob URLs, and links to local fragments. Keep network calls, external URLs and CDNs, external form actions, navigation, nested frames, and host or Electron APIs out of the artifact. Use window.dshUi.sendAction(action, payload) from an explicit user interaction to propose a small structured response for the conversation composer.",
 	"For a requested Mermaid diagram, put the escaped source in <pre class=\"mermaid\"> inside a static Artifact so the local viewer can render it on demand.",
+	"For a mind map, choose kind mindmap and mode static. Put a Markdown heading and nested lists in a single <pre class=\"markmap\"> block. Escape & and < in the Markdown as HTML entities. The local viewer renders the map on demand with collapsible branches.",
+	"For an interactive data chart, emit an echarts fenced block with JSON {title,type,labels,series:[{name,values}]}. Types are line, bar, pie and scatter. Values are numbers or null, or [x,y] pairs for scatter. For a pannable architecture diagram, emit an excalidraw fenced block with JSON {title,nodes:[{id,label,shape,x,y}],edges:[{from,to,label}]}. Shapes are rectangle, ellipse and diamond. Both previews open on demand in the conversation.",
 	"Design the visualization as part of the reply. Use the host theme tokens --ui-bg, --ui-surface, --ui-surface-elevated, --ui-text, --ui-text-muted, --ui-border, --ui-accent, --ui-accent-soft, --ui-success, --ui-warning, --ui-danger, and --ui-radius. Use natural height, a transparent outer canvas, fluid widths, readable contrast, and restrained padding. Keep the full content visible at narrow widths using wrapping or a vertical layout. For SVG, include a viewBox with space for all labels. Avoid fixed-height scrolling panels and viewport-sized wrappers. Use simple SVG icons without emoji. Pick the most precise kind and keep HTML within 512 KiB."
 ].join("\n\n");
 //#endregion
@@ -1272,8 +2194,12 @@ function renderArtifactCallView(args) {
 }
 /** Register the native tools and the automatic-use guidance section. */
 async function apply(ctx, config = {}) {
-	mountMcpApps(ctx, config.mcpAppServers);
+	const privateApps = mountPrivateApps(ctx);
+	mountMcpApps(ctx, config.mcpAppServers, privateApps);
 	mountDiagramRuntime(ctx);
+	mountFileOrganizerUndo(ctx);
+	mountUtilityDownloads(ctx);
+	registerOfficeTools(ctx);
 	const index = await ctx.sessionProjections.register(artifactIndex);
 	ctx.effect(() => ctx.tools.register(defineTool({
 		name: CHAT_ARTIFACTS_TOOL_NAME,
@@ -1293,7 +2219,7 @@ async function apply(ctx, config = {}) {
 			html: {
 				type: "string",
 				required: true,
-				description: "Self-contained HTML fragment with inline CSS and SVG. Interactive mode also permits inline JavaScript. External resources and network calls are prohibited."
+				description: "Self-contained HTML fragment with inline CSS and SVG. For kind mindmap, send one <pre class=\"markmap\"> block containing HTML-escaped Markdown. Interactive mode also permits inline JavaScript. External resources and network calls are prohibited."
 			},
 			mode: {
 				type: "string",
@@ -1407,6 +2333,59 @@ async function apply(ctx, config = {}) {
 			title: "Update artifact"
 		})
 	})), "dsh-chat-artifacts: patch tool");
+	ctx.effect(() => ctx.tools.register(defineTool({
+		name: CHAT_ARTIFACTS_DOCX_TOOL_NAME,
+		description: "Deliver an editable Word document (.docx) as a download in the current conversation, optionally with per-section review.",
+		parameters: {
+			title: {
+				type: "string",
+				required: true,
+				description: "Document title and suggested filename, without the DOCX extension."
+			},
+			body: {
+				type: "string",
+				required: true,
+				description: "Complete document text, up to 64 KiB and 1000 lines. Use one paragraph per line and #, ## or ### followed by a space for section headings. Blank lines are skipped. Other characters are literal text."
+			},
+			review: {
+				type: "boolean",
+				description: "If true, let the user accept or decline each section before exporting. Use up to 120 sections, with headings to group related paragraphs."
+			}
+		},
+		output: {
+			schema: {
+				type: "object",
+				additionalProperties: false,
+				properties: {
+					title: {
+						type: "string",
+						required: true
+					},
+					body: {
+						type: "string",
+						required: true
+					},
+					review: { type: "boolean" }
+				}
+			},
+			render: (_args, value) => [{
+				type: "text",
+				text: value.review ? `Word draft "${value.title}" is ready for section review in the conversation.` : `Editable Word document "${value.title}" is ready to download in the conversation.`
+			}],
+			presentationMeta: (_args, value) => value
+		},
+		async execute(args, exec) {
+			exec.signal.throwIfAborted();
+			const session = exec.agent?.session;
+			if (!session || ctx.sessions.get(session.id) !== session) throw new Error("Creating a Word document requires the current session to be live.");
+			return normalizeWordDocumentDraft(args);
+		},
+		presentCall: (args) => ({
+			card: "generic",
+			title: "Create Word document",
+			rawInput: { title: args.title }
+		})
+	})), "dsh-chat-artifacts: Word document tool");
 	ctx.effect(() => ctx.systemPrompt.section({
 		name: "plugin:chat-artifacts",
 		order: 230,
@@ -1419,4 +2398,4 @@ async function apply(ctx, config = {}) {
 	}), "dsh-chat-artifacts: recent diagrams");
 }
 //#endregion
-export { ARTIFACT_DEFAULT_HEIGHT, ARTIFACT_KINDS, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_HEIGHT, ARTIFACT_MIN_HEIGHT, ARTIFACT_MODES, ArtifactValidationError, CHAT_ARTIFACTS_GUIDANCE, CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_PLUGIN_ID, CHAT_ARTIFACTS_SECTION_ORDER, CHAT_ARTIFACTS_TOOL_NAME, apply, applyArtifactEdits, artifactSourceFromMeta, createArtifactRecord, inject, isArtifactId, isArtifactRecord, name, normalizeArtifactArgs, renderArtifactCallView, sanitizeStreamingHtml, utf8ByteLength, validateArtifactHtml };
+export { ARTIFACT_DEFAULT_HEIGHT, ARTIFACT_KINDS, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_HEIGHT, ARTIFACT_MIN_HEIGHT, ARTIFACT_MODES, ArtifactValidationError, CHAT_ARTIFACTS_DOCX_TOOL_NAME, CHAT_ARTIFACTS_GUIDANCE, CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_PLUGIN_ID, CHAT_ARTIFACTS_SECTION_ORDER, CHAT_ARTIFACTS_TOOL_NAME, CHAT_ARTIFACTS_XLSX_TOOL_NAME, PrivateAppStore, apply, applyArtifactEdits, artifactSourceFromMeta, createArtifactRecord, inject, isArtifactId, isArtifactRecord, name, normalizeArtifactArgs, parsePrivateAppSyncRecords, renderArtifactCallView, sanitizeStreamingHtml, utf8ByteLength, validateArtifactHtml };

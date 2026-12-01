@@ -11,16 +11,23 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mountMcpApps } from "./host/mcp-app-servers.js";
 import { mountDiagramRuntime } from "./host/diagram-runtime.js";
+import { mountFileOrganizerUndo } from "./host/file-organizer-routes.js";
+import { mountUtilityDownloads } from "./host/utility-download-route.js";
+import { registerOfficeTools } from "./host/office-tools.js";
+import { mountPrivateApps } from "./host/private-app-tool.js";
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { artifactIndex, recentArtifactReferences } from "./core/artifact-index.js";
 import { applyArtifactEdits } from "./core/patch.js";
 import { ARTIFACT_DEFAULT_HEIGHT, ARTIFACT_KINDS, ARTIFACT_MAX_DESCRIPTION_LENGTH, ARTIFACT_MODES, ArtifactValidationError, isArtifactId, normalizeArtifactArgs, } from "./core/types.js";
-import { CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_TOOL_NAME } from "./invariant.js";
+import { normalizeWordDocumentDraft } from "./core/word-document.js";
+import { CHAT_ARTIFACTS_DOCX_TOOL_NAME, CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_TOOL_NAME } from "./invariant.js";
 import { CHAT_ARTIFACTS_GUIDANCE, CHAT_ARTIFACTS_SECTION_ORDER } from "./prompt.js";
 export { ARTIFACT_DEFAULT_HEIGHT, ARTIFACT_KINDS, ARTIFACT_MAX_BYTES, ARTIFACT_MAX_HEIGHT, ARTIFACT_MIN_HEIGHT, ARTIFACT_MODES, ArtifactValidationError, artifactSourceFromMeta, isArtifactId, isArtifactRecord, normalizeArtifactArgs, utf8ByteLength, validateArtifactHtml, } from "./core/types.js";
 export { applyArtifactEdits } from "./core/patch.js";
 export { sanitizeStreamingHtml } from "./core/streaming.js";
-export { CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_PLUGIN_ID, CHAT_ARTIFACTS_TOOL_NAME } from "./invariant.js";
+export { parsePrivateAppSyncRecords } from "./core/private-app.js";
+export { PrivateAppStore } from "./host/private-app-store.js";
+export { CHAT_ARTIFACTS_DOCX_TOOL_NAME, CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_PLUGIN_ID, CHAT_ARTIFACTS_TOOL_NAME, CHAT_ARTIFACTS_XLSX_TOOL_NAME, } from "./invariant.js";
 export { CHAT_ARTIFACTS_GUIDANCE, CHAT_ARTIFACTS_SECTION_ORDER } from "./prompt.js";
 export const name = 'chat-artifacts';
 export const inject = ['tools', 'systemPrompt', 'sessions', 'sessionProjections'];
@@ -93,8 +100,12 @@ export function renderArtifactCallView(args) {
 }
 /** Register the native tools and the automatic-use guidance section. */
 export async function apply(ctx, config = {}) {
-    mountMcpApps(ctx, config.mcpAppServers);
+    const privateApps = mountPrivateApps(ctx);
+    mountMcpApps(ctx, config.mcpAppServers, privateApps);
     mountDiagramRuntime(ctx);
+    mountFileOrganizerUndo(ctx);
+    mountUtilityDownloads(ctx);
+    registerOfficeTools(ctx);
     const index = await ctx.sessionProjections.register(artifactIndex);
     ctx.effect(() => ctx.tools.register(defineTool({
         name: CHAT_ARTIFACTS_TOOL_NAME,
@@ -114,7 +125,7 @@ export async function apply(ctx, config = {}) {
             html: {
                 type: 'string',
                 required: true,
-                description: 'Self-contained HTML fragment with inline CSS and SVG. Interactive mode also permits inline JavaScript. External resources and network calls are prohibited.',
+                description: 'Self-contained HTML fragment with inline CSS and SVG. For kind mindmap, send one <pre class="markmap"> block containing HTML-escaped Markdown. Interactive mode also permits inline JavaScript. External resources and network calls are prohibited.',
             },
             mode: {
                 type: 'string',
@@ -205,6 +216,38 @@ export async function apply(ctx, config = {}) {
         presentCall: args => ({ card: 'generic', title: 'Update artifact', kind: 'other', rawInput: { artifactId: args.artifactId, title: args.title } }),
         presentResult: () => ({ card: 'generic', title: 'Update artifact' }),
     })), 'dsh-chat-artifacts: patch tool');
+    ctx.effect(() => ctx.tools.register(defineTool({
+        name: CHAT_ARTIFACTS_DOCX_TOOL_NAME,
+        description: 'Deliver an editable Word document (.docx) as a download in the current conversation, optionally with per-section review.',
+        parameters: {
+            title: { type: 'string', required: true, description: 'Document title and suggested filename, without the DOCX extension.' },
+            body: { type: 'string', required: true, description: 'Complete document text, up to 64 KiB and 1000 lines. Use one paragraph per line and #, ## or ### followed by a space for section headings. Blank lines are skipped. Other characters are literal text.' },
+            review: { type: 'boolean', description: 'If true, let the user accept or decline each section before exporting. Use up to 120 sections, with headings to group related paragraphs.' },
+        },
+        output: {
+            schema: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                    title: { type: 'string', required: true },
+                    body: { type: 'string', required: true },
+                    review: { type: 'boolean' },
+                },
+            },
+            render: (_args, value) => [{ type: 'text', text: value.review
+                        ? `Word draft "${value.title}" is ready for section review in the conversation.`
+                        : `Editable Word document "${value.title}" is ready to download in the conversation.` }],
+            presentationMeta: (_args, value) => value,
+        },
+        async execute(args, exec) {
+            exec.signal.throwIfAborted();
+            const session = exec.agent?.session;
+            if (!session || ctx.sessions.get(session.id) !== session)
+                throw new Error('Creating a Word document requires the current session to be live.');
+            return normalizeWordDocumentDraft(args);
+        },
+        presentCall: args => ({ card: 'generic', title: 'Create Word document', rawInput: { title: args.title } }),
+    })), 'dsh-chat-artifacts: Word document tool');
     ctx.effect(() => ctx.systemPrompt.section({
         name: 'plugin:chat-artifacts',
         order: CHAT_ARTIFACTS_SECTION_ORDER,

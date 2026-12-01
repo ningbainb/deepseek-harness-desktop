@@ -51,7 +51,12 @@
   },
   "dependencies": {
     "@modelcontextprotocol/client": "2.2.0",
+    "fflate": "0.8.3",
+    "markmap-common": "0.18.9",
+    "markmap-lib": "0.18.13",
+    "markmap-view": "0.18.13",
     "schemastery": "^3.18.0",
+    "ts-fsrs": "5.4.2",
     "zod": "4.6.6"
   },
   "optionalDependencies": {
@@ -97,11 +102,14 @@
     "@deepseek-ai/dsh-system-prompt": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-tools": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-user-approval": "0.2.3-alpha.2",
+    "@excalidraw/excalidraw": "0.18.1",
     "@modelcontextprotocol/ext-apps": "2.1.0",
     "@ningbainb/dsh-user-scope": "workspace:*",
     "@types/node": "^22.20.0",
     "@types/react": "~18.3.1",
+    "echarts": "6.1.0",
     "react": "^18.3.1",
+    "react-dom": "18.3.1",
     "tsdown": "^0.22.2",
     "typescript": "^6.0.3",
     "vitest": "^4.1.8"

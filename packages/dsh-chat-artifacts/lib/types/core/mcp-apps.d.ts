@@ -24,6 +24,7 @@ export interface McpAppPayload extends McpAppResource {
     input: JsonRecord;
     result: JsonRecord;
     readOnlyTools: string[];
+    storageAvailable?: true;
 }
 export declare function isMcpAppDescriptor(input: unknown): input is McpAppDescriptor;
 export declare function mcpAppResourceUri(metadata: unknown): string | undefined;

@@ -56,6 +56,7 @@ describe('render_artifact registration', () => {
     expect((properties.kind as { enum?: readonly string[] }).enum).toEqual([
       'architecture',
       'flow',
+      'mindmap',
       'timeline',
       'comparison',
       'roadmap',
@@ -106,6 +107,37 @@ describe('render_artifact registration', () => {
     expect(related?.text).not.toContain('First diagram')
     expect((await ctx.systemPrompt.assemble({ session: other })).contexts
       .some(value => value.name === 'plugin:chat-artifacts:recent' && value.text.includes(firstId))).toBe(false)
+  })
+})
+
+describe('create_docx execution and replay', () => {
+  it('keeps the editable draft in the owning conversation and returns a short model result', async () => {
+    const ctx = await setup()
+    const session = ctx.sessions.create()
+    const body = '## 决定\r\n\r\nReview the original notes & confirm the owner.'
+    const result = await renderArtifact(ctx, { title: '  会议纪要  ', body }, session, 'create_docx')
+
+    expect(result.isError).toBe(false)
+    expect(result.meta).toEqual({ title: '会议纪要', body: body.replaceAll('\r\n', '\n') })
+    expect(textContent(result)).toContain('会议纪要')
+    expect(textContent(result)).not.toContain('original notes')
+  })
+
+  it('rejects empty or oversized drafts and invalid XML characters', async () => {
+    const ctx = await setup()
+    const session = ctx.sessions.create()
+    for (const body of [' \r\n ', '审'.repeat(22_000), 'Draft\u0000text']) {
+      const result = await renderArtifact(ctx, { title: 'Review notes', body }, session, 'create_docx')
+      expect(result.isError).toBe(true)
+      expect(result.meta).toBeUndefined()
+    }
+  })
+
+  it('requires a live conversation for a downloadable draft', async () => {
+    const ctx = await setup()
+    const result = await renderArtifact(ctx, { title: 'Notes', body: 'Draft text.' }, undefined, 'create_docx')
+    expect(result.isError).toBe(true)
+    expect(textContent(result)).toMatch(/current session/)
   })
 })
 
@@ -246,4 +278,25 @@ describe('render_artifact execution and replay payload', () => {
     expect(result.isError).toBe(true)
     expect(result.meta).toBeUndefined()
   })
+})
+
+
+describe('editable spreadsheet tool delivery', () => {
+  it('stores workbook cells only in presentation metadata', async () => {
+    const ctx = await setup()
+    const session = ctx.sessions.create()
+    const rows = [[{ text: 'Private budget' }, { formula: '=sum(1,2)' }, { number: 5 }]]
+    const result = await renderArtifact(ctx, { title: 'Workbook', rows }, session, 'create_xlsx')
+    expect(result.isError).toBe(false)
+    expect(result.meta).toEqual({
+      title: 'Workbook',
+      rows: [[{ text: 'Private budget' }, { formula: '=SUM(1,2)' }, { number: 5 }]],
+    })
+    expect(textContent(result)).toContain('Workbook')
+    expect(textContent(result)).not.toContain('Private budget')
+    const invalid = await renderArtifact(ctx, { title: 'Workbook', rows: [[{ formula: '=WEBSERVICE(A1)' }]] }, session, 'create_xlsx')
+    expect(invalid.isError).toBe(true)
+    expect(invalid.meta).toBeUndefined()
+  })
+
 })

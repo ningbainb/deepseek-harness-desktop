@@ -1,4 +1,5 @@
 import { asObject, McpAppError, MCP_APP_PROTOCOL, MCP_APP_TIMEOUT, } from "../core/mcp-apps.js";
+import { APP_STORAGE_QUOTA, appStorageInput } from "../core/private-app.js";
 const MAX_PARAMS_CHARACTERS = 120 * 1024;
 const TEARDOWN_ID = 'dsh-host:teardown';
 const TEARDOWN_TIMEOUT = 250;
@@ -63,16 +64,21 @@ export function createMcpAppProtocol(options) {
             phase = 'initializing';
             return {
                 protocolVersion: MCP_APP_PROTOCOL,
-                hostInfo: { name: 'DeepSeek Harness Desktop', version: '5.7.0' },
+                hostInfo: { name: 'DeepSeek Harness Desktop', version: '6.0.0' },
                 hostCapabilities: {
                     openLinks: {}, serverTools: {}, serverResources: {},
                     sandbox: { csp: options.network ?? { connectDomains: [], resourceDomains: [] } },
+                    ...(options.storage ? { experimental: { 'dsh.storage': { quotaBytes: APP_STORAGE_QUOTA } } } : {}),
                 },
                 hostContext,
             };
         }
         if (phase !== 'ready')
             throw new McpAppError(-32000, 'App is not initialized');
+        if (method.startsWith('ui/storage.') && options.storage) {
+            const name = method.slice('ui/storage.'.length);
+            return options.storage(name, appStorageInput(name, params), signal);
+        }
         switch (method) {
             case 'tools/call':
             case 'ui/callServerTool': {

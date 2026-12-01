@@ -87,6 +87,22 @@ describe('artifact HTML boundary', () => {
       height: ARTIFACT_MAX_HEIGHT + 1,
     })).toThrow(String(ARTIFACT_MAX_HEIGHT))
   })
+
+  it('accepts an escaped Markdown mind map as a static conversation artifact', () => {
+    const html = '<pre class="markmap"># Plan &amp; milestones\n- Design &lt;2 weeks</pre>'
+    const mindmap = normalizeArtifactArgs({ title: 'Plan', kind: 'mindmap', html })
+    expect(mindmap).toMatchObject({ kind: 'mindmap', html, height: ARTIFACT_DEFAULT_HEIGHT })
+    expect(isArtifactRecord({ ...mindmap, artifactId: 'artifact_plan', bytes: utf8ByteLength(html), sha256: 'a'.repeat(64) })).toBe(true)
+  })
+
+  it.each([
+    ['missing Markdown wrapper', '<p>Outline</p>', undefined],
+    ['active mode', '<pre class="markmap"># Outline</pre>', 'interactive'],
+    ['raw HTML', '<pre class="markmap"># <a>Outline</a></pre>', undefined],
+    ['oversized Markdown', '<pre class="markmap">' + 'x'.repeat(32_769) + '</pre>', undefined],
+  ] as const)('rejects an invalid mind map with %s', (_case, html, mode) => {
+    expect(() => normalizeArtifactArgs({ title: 'Plan', kind: 'mindmap', html, mode })).toThrow(/mindmap/iu)
+  })
 })
 
 describe('durable artifact metadata', () => {

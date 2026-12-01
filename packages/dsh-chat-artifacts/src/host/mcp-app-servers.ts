@@ -6,6 +6,7 @@ import { z } from 'zod'
 import { asObject, MCP_APP_MIME, MCP_APP_TIMEOUT, type JsonRecord } from '../core/mcp-apps.ts'
 import { boundedMcpResult, McpAppsBridge, mcpToolVisibility, type McpAppProvider, type McpAppTool } from './mcp-app-bridge.ts'
 import { registerMcpAppRoutes } from './mcp-app-routes.ts'
+import type { PrivateAppStore } from './private-app-store.ts'
 
 const MAX_SERVERS = 8
 const MAX_TOOLS = 256
@@ -107,8 +108,12 @@ async function openServer(ctx: Context, bridge: McpAppsBridge, server: string, c
   const registrations: (() => void)[] = []
   let tools = new Map<string, McpAppTool>()
   let connected = false
+  const connectionIdentity = config.transport === 'stdio'
+    ? [server, config.transport, config.command, config.args ?? [], config.cwd ?? '']
+    : [server, config.transport, config.url]
   const provider: RunningServer = {
     server,
+    storageNamespace: createHash('sha256').update(JSON.stringify(connectionIdentity)).digest('hex'),
     get tools() { return tools },
     readOnlyTools: new Set(config.readOnlyTools),
     active: () => connected && !lifecycle.aborted,
@@ -159,7 +164,7 @@ async function openServer(ctx: Context, bridge: McpAppsBridge, server: string, c
   }
 }
 
-export function mountMcpApps(ctx: Context, raw: unknown): void {
+export function mountMcpApps(ctx: Context, raw: unknown, store?: PrivateAppStore): void {
   const configuration = asObject(raw)
   if (!configuration || Object.keys(configuration).length === 0) return
   const servers = Object.entries(configuration)
@@ -168,7 +173,7 @@ export function mountMcpApps(ctx: Context, raw: unknown): void {
     return
   }
   ctx.inject(['webServer', 'approval', 'userScope'], (scoped) => {
-    const bridge = new McpAppsBridge(scoped)
+    const bridge = new McpAppsBridge(scoped, undefined, store)
     scoped.effect(() => registerMcpAppRoutes(scoped, bridge), 'chat-artifacts: MCP App routes')
     scoped.effect(() => scoped.systemPrompt.context({
       name: 'plugin:chat-artifacts:mcp-apps',

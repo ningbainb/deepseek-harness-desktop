@@ -14,6 +14,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { ArtifactToolRow } from './ArtifactToolRow.tsx'
 import { ArtifactTurnTail } from './ArtifactTurnTail.tsx'
+import { PrivateAppsSidebar } from './PrivateAppCard.tsx'
 import { createElement } from 'react'
 import { ConversationShare, createShareSelection, ShareOverlay } from './ConversationShare.tsx'
 import { readShare } from './share-reader.ts'
@@ -26,6 +27,7 @@ import { CHAT_ARTIFACTS_PATCH_TOOL_NAME, CHAT_ARTIFACTS_TOOL_NAME } from '../inv
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
     'shell.overlay': { kind: 'list'; scope: 'root'; owner: { children?: never } }
+    'sidebar.footer.action': { kind: 'list'; scope: 'root'; owner: { wide: boolean } }
   }
   interface LocaleNamespaceMap {
     'chat-artifacts': ChatArtifactsKey
@@ -53,6 +55,9 @@ export function apply(ctx: ClientContext): void {
     name: 'shell.overlay', id: 'dsh-conversation-share', locale: NS,
   }, ({ t }) => createElement(ShareOverlay, { selection, read, t })))
   ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-chat-artifacts: dictionaries')
+  ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+    name: 'sidebar.footer.action', id: 'dsh-private-apps', locale: NS,
+  }, PrivateAppsSidebar))
   ctx.effect(() => registerArtifactLiveNode(ctx), 'dsh-chat-artifacts: live conversation preview')
   ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
     name: 'conversation.chat.node', key: ARTIFACT_LIVE_NODE, locale: NS,
@@ -67,7 +72,7 @@ export function apply(ctx: ClientContext): void {
     children: { [APP_ADAPTER_SLOT]: { kind: 'keyed', scope: 'session' } },
     inject: () => ({ adapters: createAppAdapterDirectory(ctx.slots) }),
   }, ArtifactTurnTail))
-  ctx.slots.inject('conversation.chat.markdown.fence', () => ['html-live', 'html'].map(key => ctx.slots.register({
+  ctx.slots.inject('conversation.chat.markdown.fence', () => ['html-live', 'html', 'markmap', 'echarts', 'excalidraw'].map(key => ctx.slots.register({
     name: 'conversation.chat.markdown.fence', id: NS, key, locale: NS,
   }, ArtifactFenceEnhancer)))
 }

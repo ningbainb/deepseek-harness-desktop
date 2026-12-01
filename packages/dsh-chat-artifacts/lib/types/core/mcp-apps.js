@@ -104,7 +104,8 @@ export function readMcpAppPayload(value) {
     if (!args || !result || !Array.isArray(result.content) || !Array.isArray(input.readOnlyTools))
         return;
     const readOnlyTools = input.readOnlyTools.slice(0, 256).filter((tool) => typeof tool === 'string');
-    return { html: input.html, ...normalizeMcpAppPolicy(input), input: args, result, readOnlyTools };
+    return { html: input.html, ...normalizeMcpAppPolicy(input), input: args, result, readOnlyTools,
+        ...(input.storageAvailable === true ? { storageAvailable: true } : {}) };
 }
 export class McpAppError extends Error {
     code;

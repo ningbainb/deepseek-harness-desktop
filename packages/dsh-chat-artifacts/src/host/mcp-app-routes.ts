@@ -67,6 +67,8 @@ export function registerMcpAppRoutes(ctx: Context, bridge: McpAppsBridge): () =>
         } else if (path === '/read-resource' && req.method === 'POST') {
           const result = await bridge.readResource(await readBody(req), signal)
           respond(res, 200, { result })
+        } else if (path === '/storage' && req.method === 'POST') {
+          respond(res, 200, { result: await bridge.storage(await readBody(req), signal) })
         } else if (path === '/context' && req.method === 'POST') {
           bridge.updateContext(await readBody(req))
           respond(res, 200, { result: {} })
@@ -80,7 +82,8 @@ export function registerMcpAppRoutes(ctx: Context, bridge: McpAppsBridge): () =>
         }
         const code = error instanceof McpAppError ? error.code : -32000
         const message = error instanceof McpAppError ? error.message : 'MCP App request failed'
-        const status = code === -32004 ? 404 : code === -32001 ? 403 : code === -32029 ? 429 : code === -32602 ? 400 : 500
+        const status = code === -32004 ? 404 : code === -32001 ? 403 : code === -32029 ? 429
+          : code === -32005 ? 409 : code === -32602 ? 400 : 500
         respond(res, status, { error: { code, message } })
       } finally {
         req.off('aborted', close)

@@ -10,6 +10,8 @@ Use **Render Mermaid locally** on a static artifact containing an escaped `<pre 
 
 - `render_artifact` streams a script-free preview while the model generates HTML. When the turn finishes, each artifact's latest version remains visible beneath the assistant's response. If the plugin renderer is unavailable, the standard Tool Card shows a short text result.
 - `patch_artifact` takes an artifact ID and a sequence of literal `oldString` and `newString` replacements. Each `oldString` must match exactly once after the preceding edits. The tool saves a complete snapshot, so earlier versions remain selectable after reopening the conversation.
+- `create_docx` delivers an editable Word document with paragraphs and up to three heading levels. When section review is requested, accept or decline each section before exporting the accepted content.
+- `create_xlsx` downloads an editable Excel workbook with typed cells, native formulas, and optional dropdown validation. Excel recalculates formulas when opening and editing the workbook.
 - The assistant uses the surrounding conversation to decide when a diagram adds clarity. Follow-ups on the same subject can update the existing diagram. The model receives a short, session-local list of recent artifact identifiers for this purpose.
 - The card offers preview, source, and split views, plus a fullscreen workspace with desktop, tablet, and phone widths. The preview follows the DSH theme.
 - Settled Desktop previews size to their content in the conversation. The conversation handles scrolling for ordinary diagrams and reports.
@@ -55,6 +57,9 @@ Set `mcpAppServers` on the Chat Artifact plugin's profile configuration. An app 
 
 - A fragment can contain up to 512 KiB of UTF-8 HTML. Titles are limited to 160 characters and descriptions to 500 characters. The initial height hint ranges from 240 to 720 pixels and defaults to 420. The Desktop can expand a settled preview to 3200 pixels. Taller content remains scrollable.
 - **Export static HTML** downloads a static `.html` preview. **Copy HTML** copies the original source, including inline scripts from interactive artifacts.
+- Word drafts support up to 64 KiB of text and 1,000 lines, with up to 120 reviewable sections. Bullets, tables, inline formatting, and links are exported as literal text.
+- Excel exports have one sheet, up to 2,000 rows, 64 columns, 30,000 cells, and 512 KiB of row data. Formulas support arithmetic, comparison, local cell references, and a fixed set of common functions.
+- Office files are generated locally from drafts saved in the conversation.
 - Offscreen frames can unload in long conversations. When a frame reloads, its in-memory state resets. The saved artifact and version history remain available.
 - MCP App cards keep their original result for fallback. Interactive views depend on the current Desktop host and originating server and can expire when the host restarts, the server disconnects, or the app binding expires.
 

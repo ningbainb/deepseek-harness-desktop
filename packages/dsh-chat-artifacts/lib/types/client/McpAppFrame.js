@@ -214,6 +214,7 @@ function McpAppView({ app, resource, network, fullscreen, setFullscreen, setColl
             send: message => sendMcpAppFrameMessage(frame.current?.contentWindow, token, message),
             input: resource.input, result: resource.result, hostContext: hostContext.current,
             network: network ? { connectDomains: resource.connectDomains, resourceDomains: resource.resourceDomains } : undefined,
+            storage: resource.storageAvailable && !network ? (operation, params, signal) => post('/storage', { operation, data: params }, signal) : undefined,
             initialized: () => { clearTimeout(readyTimer); setStatus('ready'); },
             scriptFailed(message) {
                 clearTimeout(readyTimer);

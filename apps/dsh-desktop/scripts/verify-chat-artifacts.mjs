@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { constants as zlibConstants, zstdCompressSync, zstdDecompressSync } from 'node:zlib'
 import electronPath from 'electron'
+import { strFromU8, unzipSync } from 'fflate'
 import { _electron as electron } from 'playwright'
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -23,10 +24,12 @@ const userData = join(temporary, 'user-data')
 const fastOpsWorkspace = join(temporary, 'fast-ops-workspace')
 const documentsDir = join(temporary, 'documents')
 const artifactWorkspace = join(temporary, 'artifact-workspace')
+const organizerWorkspace = join(temporary, 'organizer-workspace')
 const timeout = 45_000
 let app, page
 let firstUserCalls = 0
 let followUpCalls = 0
+let organizerModelCalls = 0
 let diagramId
 const fixtureErrors = []
 const releaseRender = Promise.withResolvers()
@@ -44,8 +47,22 @@ const html = [
   'document.getElementById("diagnostic").addEventListener("click", () => { throw new Error("Fixture diagnostic"); });',
   '</script></main>',
 ].join('\n')
-const prompt = 'Explain how the quarterly reporting project turns filter selections into results, including the flow from input to output.'
+const prompt = 'Explain how the quarterly reporting project turns filter selections into results, including the flow from input to output. Deliver an editable DOCX of the decision notes and an editable XLSX of the reporting totals.'
 const finish = 'Interactive filter updated.'
+const docxTitle = 'Quarterly reporting notes'
+const docxBody = '# 决定\n\nReview A&B <2026> before the next report.'
+const xlsxTitle = 'Quarterly reporting totals'
+const xlsxDraft = {
+  title: xlsxTitle,
+  rows: [[{ text: 'Quarter' }, { text: 'Revenue' }], [{ text: 'Q1' }, { number: 12.5 }], [{ text: 'Total' }, { formula: '=SUM(B2:B2)' }]],
+  validations: [{ range: 'A2:A4', choices: ['Q1', 'Q2 & rest'] }],
+}
+const organizePrompt = 'Organize the two fixture files in this workspace and show the undo control.'
+const organizeFinish = 'The fixture files were organized.'
+const filesToOrganize = [
+  { name: 'decision-notes.txt', folder: 'Documents', contents: 'Synthetic notes to organize.\n' },
+  { name: 'reporting-totals.csv', folder: 'Spreadsheets', contents: 'quarter,revenue\nQ1,12.5\n' },
+]
 const followUpPrompt = 'What changes when that filter has no matching rows?'
 const followUpFinish = 'The existing diagram now includes the empty-result path.'
 const fastOpsPrompt = 'Run the syntax and terminal output verification in this project.'
@@ -64,6 +81,8 @@ const rawTerminalOutput = 'fast-ops:start\n'
 const staticFence = 'Static fallback sample'
 const fullHtmlFence = 'Full document fallback'
 const legacyTitle = 'Previously saved static artifact'
+const mindmapTitle = 'Project mind map'
+const mindmapSource = '# Local plan\n## Research\n- Inspect\n  - Deep check\n## Deliver\n- Offline notes ![external](https://example.invalid/markmap.png)'
 const legacyHtml = '<section><p>Saved static chart</p>'
   + Array.from({ length: 18 }, (_, index) => '<p style="min-height:48px">Report stage ' + (index + 1) + '</p>').join('')
   + '<p>End of saved chart</p></section>'
@@ -94,6 +113,38 @@ const server = createServer(async (req, res) => {
       role: 'assistant', tool_calls: [{ index, id, type: 'function', function: { name, arguments: prefix } }],
     })
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+    if (toolNames.size > 0 && body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(organizePrompt))) {
+      organizerModelCalls++
+      const result = id => {
+        const content = recentTools.find(message => message.tool_call_id === id)?.content
+        if (!content) return undefined
+        return JSON.parse(typeof content === 'string' ? content : content.map(item => item.text).join(''))
+      }
+      const capability = result('call_organize_capability')
+      const plan = result('call_organize_plan')
+      const applied = result('call_organize_apply')
+      if (!capability) {
+        assert.ok(toolNames.has('capability_request'))
+        assert.ok(!toolNames.has('fs_apply_organize'), 'the move tool must be gated until approval')
+        writeCall('capability_request', 'call_organize_capability', JSON.stringify({ capability: 'file-organize', action: 'enable' }))
+      } else if (!plan) {
+        assert.equal(capability.state, 'connected')
+        assert.ok(toolNames.has('fs_plan_organize'))
+        writeCall('fs_plan_organize', 'call_organize_plan', JSON.stringify({ folder: '.' }))
+      } else if (!applied) {
+        assert.ok(toolNames.has('fs_apply_organize'))
+        assert.deepEqual(plan.moves, filesToOrganize.map(({ name, folder }) => ({ from: name, to: folder + '/' + name })))
+        assert.match(plan.id, /^[0-9a-f-]{36}$/u)
+        writeCall('fs_apply_organize', 'call_organize_apply', JSON.stringify({ id: plan.id }))
+      } else {
+        assert.equal(applied.id, plan.id)
+        assert.equal(applied.moved, filesToOrganize.length)
+        write({ role: 'assistant', content: organizeFinish })
+      }
+      write({}, applied ? 'stop' : 'tool_calls')
+      res.end('data: [DONE]\n\n')
+      return
+    }
     const fastOpsTurn = toolNames.size > 0 && body.messages.some(message =>
       message.role === 'user' && JSON.stringify(message.content).includes(fastOpsPrompt))
     if (fastOpsTurn) {
@@ -254,6 +305,9 @@ const server = createServer(async (req, res) => {
         .map(message => JSON.stringify(message.content)).join('\n')
       assert.match(instructions, /Proactively call render_artifact.*even if the user did not explicitly ask for a diagram/u)
       assert.match(instructions, /explaining a project.*teaching a concept/u)
+      assert.ok(toolNames.has('create_docx'))
+      assert.ok(toolNames.has('create_xlsx'))
+      assert.match(instructions, /Word document or DOCX.*create_docx/u)
       const args = JSON.stringify({ title, kind: 'dashboard', mode: 'interactive', html })
       const initial = args.indexOf('<h2>')
       const split = args.indexOf('<button')
@@ -264,8 +318,17 @@ const server = createServer(async (req, res) => {
       writeCall('render_artifact', 'call_artifact_legacy', JSON.stringify({
         title: legacyTitle, kind: 'report', html: legacyHtml,
       }), 1)
+      writeCall('create_docx', 'call_artifact_docx', JSON.stringify({ title: docxTitle, body: docxBody }), 2)
+      writeCall('render_artifact', 'call_artifact_mindmap', JSON.stringify({
+        title: mindmapTitle, kind: 'mindmap', html: '<pre class="markmap">' + mindmapSource + '</pre>',
+      }), 3)
+      writeCall('create_xlsx', 'call_artifact_xlsx', JSON.stringify(xlsxDraft), 4)
       write({}, 'tool_calls')
     } else if (!alreadyPatched) {
+      const docxResult = recentTools.find(message => message.tool_call_id === 'call_artifact_docx')
+      assert.match(JSON.stringify(docxResult?.content), /Editable Word document.*ready to download/u)
+      const xlsxResult = recentTools.find(message => message.tool_call_id === 'call_artifact_xlsx')
+      assert.match(JSON.stringify(xlsxResult?.content), /Editable Excel workbook.*ready to download/u)
       const artifactId = JSON.stringify(rendered.content).match(/artifact_[a-f0-9]{32}/u)?.[0]
       assert.ok(artifactId, 'native tool reply exposes the artifact ID')
       diagramId = artifactId
@@ -280,6 +343,16 @@ const server = createServer(async (req, res) => {
         fence + 'html-live\n<p>' + staticFence + '</p>\n' + fence,
         fence + 'html\n<html><body><p>' + fullHtmlFence + '</p></body></html>\n' + fence,
         fence + 'html\n<p>Ordinary snippet</p>\n' + fence,
+        fence + 'markmap\n# Fenced outline\n- Offline branch\n' + fence,
+        fence + 'echarts\n' + JSON.stringify({
+          title: 'Local quarterly totals', type: 'bar', labels: ['Q1', 'Q2'],
+          series: [{ name: 'Synthetic net', values: [5, 12] }, { name: 'Synthetic gross', values: [8, 20] }],
+        }) + '\n' + fence,
+        fence + 'excalidraw\n' + JSON.stringify({
+          title: 'Local architecture',
+          nodes: [{ id: 'worker', label: '本地计算', shape: 'rectangle' }, { id: 'client', label: '对话卡片', shape: 'ellipse' }],
+          edges: [{ from: 'worker', to: 'client', label: '结果' }],
+        }) + '\n' + fence,
       ].join('\n\n') })
       write({}, 'stop')
     }
@@ -308,6 +381,9 @@ async function launch() {
   await useChineseFixtureLocale(app)
   page = await app.firstWindow({ timeout: 600_000 })
   page.on('pageerror', error => console.error('Renderer:', error.message))
+  page.on('console', message => {
+    if (message.type() === 'warning' && message.text().includes('@ningbainb/dsh-chat-artifacts')) console.error('Renderer:', message.text())
+  })
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
   await dismissFirstRunModelChooserWhenShown(page)
   await page.locator('[data-conversation-content][data-conversation-session] [data-composer-card] button[data-dsh-relay-model-entry]').waitFor({ timeout })
@@ -315,17 +391,19 @@ async function launch() {
   if (await nudge.isVisible()) await nudge.click()
 }
 
-async function verifyFastOps() {
-  await (await app.browserWindow(page)).evaluate(window => window.setSize(1280, 820))
-  await page.waitForFunction(() => innerWidth >= 1100)
-  const workspaceId = await createFixtureWorkspace(page, fastOpsWorkspace)
-  const id = await createSessionInWorkspace(page, workspaceId)
-  const active = page.locator('[data-conversation-content][data-conversation-session="' + id + '"]')
-  const composer = active.locator('[data-composer-card]')
+async function selectArtifactFixtureModel(composer) {
   await composer.locator('button[data-dsh-relay-model-entry]').click({ timeout })
   await page.getByRole('menuitem', { name: /^(模型|Models)(?:\s|$)/u }).click({ timeout })
   await page.locator('[role="menuitemradio"][data-dsh-relay-provider="artifact-test"]').first().click({ timeout })
   await composer.getByRole('button', { name: /Artifact Fixture/u }).waitFor({ timeout })
+}
+
+async function verifyFastOps() {
+  const workspaceId = await createFixtureWorkspace(page, fastOpsWorkspace)
+  const id = await createSessionInWorkspace(page, workspaceId)
+  const active = page.locator('[data-conversation-content][data-conversation-session="' + id + '"]')
+  const composer = active.locator('[data-composer-card]')
+  await selectArtifactFixtureModel(composer)
   await composer.getByRole('textbox').fill(fastOpsPrompt)
   await composer.locator('button[aria-busy]').click({ timeout })
   await active.getByText(fastOpsFinish, { exact: true }).waitFor({ timeout })
@@ -439,8 +517,157 @@ async function verifyExpandedStaticArtifact(artifact, timeout) {
   assert.equal(await artifact.evaluate(element => getComputedStyle(element).boxShadow), 'none')
 }
 
+async function readOfficeDownload(card, buttonName, suggestedName, savedAs) {
+  const download = card.getByRole('button', { name: buttonName })
+  await download.waitFor({ timeout })
+  assert.equal(await card.count(), 1)
+  const filePath = join(temporary, savedAs)
+  await app.evaluate(({ dialog }, path) => {
+    const original = dialog.showSaveDialog
+    dialog.showSaveDialog = async (_window, options) => {
+      dialog.showSaveDialog = original
+      globalThis.__artifactOfficeDownloadPath = options.defaultPath
+      return { canceled: false, filePath: path }
+    }
+  }, filePath)
+  await download.click({ timeout })
+  const deadline = Date.now() + timeout
+  let parts
+  while (!parts) {
+    try { parts = unzipSync(await readFile(filePath)) }
+    catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 13 || Date.now() >= deadline) throw error
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+  }
+  const defaultPath = await app.evaluate(() => globalThis.__artifactOfficeDownloadPath)
+  assert.equal(defaultPath.split(/[\\/]/u).at(-1), suggestedName)
+  return parts
+}
+
+async function verifyWordDocumentDownload(conversation, savedAs) {
+  const card = conversation.locator('[data-artifact-turn-tail] [data-docx-artifact]').filter({ hasText: docxTitle })
+  const parts = await readOfficeDownload(card, /下载 DOCX|Download DOCX/u, docxTitle + '.docx', savedAs)
+  const document = strFromU8(parts['word/document.xml'])
+  assert.match(document, /<w:pStyle w:val="Title"\/>.*Quarterly reporting notes/u)
+  assert.match(document, /<w:pStyle w:val="Heading1"\/>.*决定/u)
+  assert.match(document, /<w:pStyle w:val="Normal"\/>.*Review A&amp;B &lt;2026&gt;/u)
+  assert.ok(parts['word/styles.xml'])
+}
+
+async function verifyExcelWorkbookDownload(conversation, savedAs) {
+  const card = conversation.locator('[data-artifact-turn-tail] [data-office-artifact="xlsx"]').filter({ hasText: xlsxTitle })
+  const parts = await readOfficeDownload(card, /下载 XLSX|Download XLSX/u, xlsxTitle + '.xlsx', savedAs)
+  assert.match(strFromU8(parts['xl/workbook.xml']), /fullCalcOnLoad="1"/u)
+  const sheet = strFromU8(parts['xl/worksheets/sheet1.xml'])
+  assert.ok(sheet.includes('<c r="B2"><v>12.5</v></c>'), 'the amount is an editable numeric cell')
+  assert.ok(sheet.includes('<c r="B3"><f>SUM(B2:B2)</f></c>'), 'the total is an editable native formula')
+  assert.ok(sheet.includes('sqref="A2:A4"><formula1>"Q1,Q2 &amp; rest"</formula1>'), 'a native dropdown holds the expected choices')
+}
+
+async function verifyFileOrganization() {
+  const workspaceId = await createFixtureWorkspace(page, organizerWorkspace)
+  const sessionId = await createSessionInWorkspace(page, workspaceId)
+  const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
+  const composer = conversation.locator('[data-composer-card]')
+  await selectArtifactFixtureModel(composer)
+  await composer.getByRole('textbox').fill(organizePrompt)
+  await composer.locator('button[aria-busy]').click({ timeout })
+
+  const approvals = conversation.locator('[data-approval-key]')
+  const enable = approvals.filter({ hasText: /启用可撤回的文件整理|Enable organize files with undo/u })
+  await enable.getByRole('button', { name: /^(允许一次|Allow once)$/u }).click({ timeout })
+  const apply = approvals.filter({ hasText: /整理并移动|Move 2 workspace files/u })
+  await apply.waitFor({ timeout })
+  for (const { name, folder, contents } of filesToOrganize) {
+    assert.equal(await readFile(join(organizerWorkspace, name), 'utf8'), contents)
+    await assert.rejects(readFile(join(organizerWorkspace, folder, name)), { code: 'ENOENT' })
+    assert.ok((await apply.innerText()).includes(name), 'the approval lists the exact fixture file')
+  }
+  await apply.getByRole('button', { name: /^(允许一次|Allow once)$/u }).click({ timeout })
+  await conversation.getByText(organizeFinish, { exact: true }).waitFor({ timeout })
+  const card = conversation.locator('[data-artifact-turn-tail] [data-file-organization-undo]')
+  const undo = card.getByRole('button', { name: /一键撤回|Undo organization/u })
+  await undo.waitFor({ timeout })
+  assert.equal(await card.count(), 1)
+  async function assertOrganizedFiles() {
+    for (const { name, folder, contents } of filesToOrganize) {
+      await assert.rejects(readFile(join(organizerWorkspace, name)), { code: 'ENOENT' })
+      assert.equal(await readFile(join(organizerWorkspace, folder, name), 'utf8'), contents)
+    }
+  }
+  await assertOrganizedFiles()
+  const callsBeforeUndo = organizerModelCalls
+
+  await app.evaluate(({ dialog }) => {
+    const original = dialog.showMessageBox
+    const fixture = { original, prompts: [], finish: undefined }
+    globalThis.__artifactUndoFixture = fixture
+    dialog.showMessageBox = (...args) => {
+      const options = args.at(-1)
+      if (!/撤回文件整理|Undo file organization/u.test(options?.title ?? '')) return original.apply(dialog, args)
+      fixture.prompts.push({ detail: options.detail, defaultId: options.defaultId, cancelId: options.cancelId })
+      return new Promise(resolve => { fixture.finish = resolve })
+    }
+  })
+
+  async function decideNativeUndo(response, expectedCount) {
+    const window = await app.browserWindow(page)
+    const focused = await window.evaluate(async browserWindow => {
+      browserWindow.focus()
+      const deadline = Date.now() + 5_000
+      while (!browserWindow.isFocused() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25))
+      return browserWindow.isFocused()
+    })
+    assert.equal(focused, true, 'the isolated Desktop window owns the undo gesture')
+    await undo.click({ timeout })
+    const prompts = await app.evaluate(async () => {
+      const fixture = globalThis.__artifactUndoFixture
+      const deadline = Date.now() + 10_000
+      while (!fixture.finish && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25))
+      return fixture.prompts
+    })
+    assert.equal(prompts.length, expectedCount, 'each undo requires its own native dialog')
+    const prompt = prompts.at(-1)
+    assert.equal(prompt.defaultId, 0)
+    assert.equal(prompt.cancelId, 0)
+    for (const { name, folder } of filesToOrganize) assert.ok(prompt.detail.includes(`${folder}/${name} → ${name}`))
+    await assertOrganizedFiles()
+    await app.evaluate((_, response) => {
+      const fixture = globalThis.__artifactUndoFixture
+      const finish = fixture.finish
+      fixture.finish = undefined
+      finish({ response, checkboxChecked: false })
+    }, response)
+  }
+
+  try {
+    await decideNativeUndo(0, 1)
+    await card.getByRole('status').filter({ hasText: /已取消撤回|Undo cancelled/u }).waitFor({ timeout })
+    await assertOrganizedFiles()
+    await decideNativeUndo(1, 2)
+    await card.getByRole('status').filter({ hasText: /已恢复到原位置|Restored to original locations/u }).waitFor({ timeout })
+    assert.equal(await undo.count(), 0)
+    assert.equal(organizerModelCalls, callsBeforeUndo, 'undo runs locally without another model turn')
+    for (const { name, folder, contents } of filesToOrganize) {
+      assert.equal(await readFile(join(organizerWorkspace, name), 'utf8'), contents)
+      await assert.rejects(readFile(join(organizerWorkspace, folder, name)), { code: 'ENOENT' })
+    }
+  } finally {
+    await app.evaluate(({ dialog }) => {
+      const fixture = globalThis.__artifactUndoFixture
+      fixture.finish?.({ response: 0, checkboxChecked: false })
+      dialog.showMessageBox = fixture.original
+      delete globalThis.__artifactUndoFixture
+    })
+  }
+  console.log('PASS file organization preview and one-time approval, conversation undo card, cancel and confirmed restore of 2 files')
+}
+
 try {
-  await Promise.all([mkdir(home), mkdir(userData), mkdir(fastOpsWorkspace), mkdir(documentsDir, { recursive: true }), mkdir(artifactWorkspace)])
+  await Promise.all([mkdir(home), mkdir(userData), mkdir(fastOpsWorkspace), mkdir(documentsDir, { recursive: true }),
+    mkdir(artifactWorkspace), mkdir(organizerWorkspace)])
+  await Promise.all(filesToOrganize.map(({ name, contents }) => writeFile(join(organizerWorkspace, name), contents)))
   await writeFile(join(fastOpsWorkspace, 'sample.ts'), fastOpsSource)
   await writeFile(join(fastOpsWorkspace, searchPath), pageMarker + '\r\n' + searchLine + '\r\n')
   await writeFile(join(fastOpsWorkspace, 'second-candidate.txt'), pageMarker)
@@ -470,10 +697,7 @@ try {
   await conversation.waitFor({ state: 'visible', timeout })
   const composer = conversation.locator('[data-composer-card]')
   const editor = composer.getByRole('textbox')
-  await composer.locator('button[data-dsh-relay-model-entry]').click({ timeout })
-  await page.getByRole('menuitem', { name: /^(模型|Models)(?:\s|$)/u }).click({ timeout })
-  await page.locator('[role="menuitemradio"][data-dsh-relay-provider="artifact-test"]').first().click({ timeout })
-  await composer.getByRole('button', { name: /Artifact Fixture/u }).waitFor({ timeout })
+  await selectArtifactFixtureModel(composer)
   assert.equal(await page.evaluate(() => window.__dshArtifactSandboxGuarded), true, 'native guard is installed before rendering artifacts')
   await editor.fill(prompt)
   await composer.locator('button[aria-busy]').click({ timeout })
@@ -491,6 +715,9 @@ try {
   const frameSelector = 'iframe[data-artifact-frame-mode="interactive"]'
   const frame = artifact.frameLocator(frameSelector)
   await conversation.getByText(finish, { exact: true }).waitFor({ timeout })
+  await verifyWordDocumentDownload(conversation, 'decision-notes.docx')
+  await verifyExcelWorkbookDownload(conversation, 'reporting-totals.xlsx')
+  console.log('PASS live editable DOCX and XLSX downloads with native formatting, formulas and dropdown validation')
   await conversation.locator('[data-dsh-share-message]').last().click({ timeout })
   const share = page.getByRole('dialog').filter({ has: page.locator('[data-dsh-share-preview]') })
   await page.locator('[data-dsh-share-preview], [data-dsh-share-error]').first().waitFor({ timeout })
@@ -522,6 +749,7 @@ try {
   assert.ok(exported.events.some(row => row.kind === 'assistant' && row.text.includes(finish)))
   assert.ok(exported.events.some(row => row.kind === 'toolCompleted'))
   assert.ok(!JSON.stringify(exported).includes('window.dshUi.sendAction'), 'raw artifact and tool data stay private')
+  assert.ok(!JSON.stringify(exported).includes('Review A&B'), 'Word draft body is omitted from conversation share')
   await share.getByRole('combobox', { name: /分享范围|Scope/u }).selectOption('range')
   const range = share.getByRole('spinbutton')
   await range.nth(0).fill('1')
@@ -531,8 +759,26 @@ try {
   await share.getByRole('button', { name: /关闭|Close/u }).click()
   console.log('PASS conversation share single/range/full preview, local JSON download and read-only tool timeline')
   await artifact.scrollIntoViewIfNeeded({ timeout })
-  assert.equal(await tail.locator('[data-artifact-id]').count(), 2, 'each distinct artifact stays attached exactly once')
+  assert.equal(await tail.locator('[data-artifact-id]').count(), 3, 'each distinct artifact stays attached exactly once')
   assert.equal(await artifact.count(), 1, 'one tail frame survives the render and patch in the same turn')
+  const mapCard = tail.locator('[data-artifact-id]').filter({ hasText: mindmapTitle })
+  const mapFrame = 'iframe[data-mindmap-frame]'
+  assert.equal(await mapCard.locator(mapFrame).count(), 0, 'the mind map renderer does not mount until opened')
+  await mapCard.getByRole('button', { name: /打开思维导图|Open mind map/u }).click({ timeout })
+  const map = mapCard.frameLocator(mapFrame)
+  const branch = map.getByRole('button', { name: 'Research', exact: true })
+  await branch.waitFor({ timeout })
+  assert.equal(await mapCard.locator(mapFrame).getAttribute('sandbox'), 'allow-scripts')
+  assert.equal(await branch.getAttribute('aria-expanded'), 'false')
+  assert.equal(await map.getByText('Inspect', { exact: true }).count(), 0)
+  await branch.press('Enter')
+  await map.getByText('Inspect', { exact: true }).waitFor({ timeout })
+  await branch.click({ timeout })
+  await map.getByText('Inspect', { exact: true }).waitFor({ state: 'detached', timeout })
+  await map.getByRole('button', { name: 'Deliver', exact: true }).press('Enter')
+  await map.getByText('Offline notes', { exact: true }).waitFor({ timeout })
+  assert.equal(await map.locator('img, a').count(), 0, 'mind map labels omit media and navigation')
+  await artifact.scrollIntoViewIfNeeded({ timeout })
   await frame.getByText('Updated version', { exact: true }).waitFor({ timeout })
   assert.equal(await artifact.getAttribute('data-artifact-version'), '2')
   assert.equal(await artifact.locator(frameSelector).getAttribute('sandbox'), 'allow-scripts allow-forms')
@@ -605,13 +851,42 @@ try {
   await artifact.scrollIntoViewIfNeeded({ timeout })
   await page.screenshot({ path: join(temporary, 'artifact-conversation.png') })
   const previewableFences = conversation.locator('[data-artifact-fence]')
-  assert.equal(await previewableFences.count(), 2, 'ordinary HTML snippets keep their source-only view')
+  assert.equal(await previewableFences.count(), 5, 'ordinary HTML snippets keep their source-only view')
   for (const [language, content] of [['html-live', staticFence], ['html', fullHtmlFence]]) {
     const fenceBlock = conversation.locator('[data-artifact-fence="' + language + '"]')
     await fenceBlock.getByRole('button', { name: /预览 HTML|Preview HTML/u }).click({ timeout })
     await fenceBlock.frameLocator(previewSelector).getByText(content, { exact: true }).waitFor({ timeout })
     await fenceBlock.getByRole('button', { name: /返回代码|Back to code/u }).click({ timeout })
   }
+  const mapFence = conversation.locator('[data-artifact-fence="markmap"]')
+  await mapFence.getByRole('button', { name: /打开思维导图|Open mind map/u }).click({ timeout })
+  await mapFence.frameLocator(mapFrame).getByText('Offline branch', { exact: true }).waitFor({ timeout })
+  console.log('PASS offline Markmap artifact and fenced preview, keyboard and mouse branch controls and sanitized labels')
+  const chart = conversation.locator('[data-interactive-visualization="echarts"]')
+  const drawing = conversation.locator('[data-interactive-visualization="excalidraw"]')
+  assert.equal(await chart.locator('iframe').count() + await drawing.locator('iframe').count(), 0)
+  await chart.getByRole('button', { name: /打开交互图表|Open interactive chart/u }).click({ timeout })
+  const chartFrame = chart.frameLocator('iframe')
+  await chartFrame.getByText('Local quarterly totals', { exact: true }).waitFor({ timeout })
+  const chartSeries = chartFrame.getByText('Synthetic net', { exact: true })
+  await chartSeries.click({ timeout })
+  await chartFrame.getByText('Synthetic gross', { exact: true }).waitFor({ timeout })
+  await drawing.getByRole('button', { name: /打开架构图|Open architecture diagram/u }).click({ timeout })
+  const drawingFrame = drawing.frameLocator('iframe')
+  const sheet = drawingFrame.getByRole('img', { name: 'Local architecture' })
+  await sheet.getByText('本地计算', { exact: true }).waitFor({ timeout })
+  await sheet.getByText('对话卡片', { exact: true }).waitFor({ timeout })
+  const fitBox = await sheet.getAttribute('viewBox')
+  await drawingFrame.getByRole('button', { name: /放大|Zoom in/u }).click({ timeout })
+  assert.notEqual(await sheet.getAttribute('viewBox'), fitBox)
+  await drawingFrame.getByRole('button', { name: /适应视图|Fit to view/u }).click({ timeout })
+  assert.equal(await sheet.getAttribute('viewBox'), fitBox)
+  for (const card of [chart, drawing]) {
+    assert.equal(await card.locator('iframe').getAttribute('sandbox'), 'allow-scripts')
+    await card.getByRole('button', { name: /返回代码|Back to code/u }).click({ timeout })
+    assert.equal(await card.locator('iframe').count(), 0)
+  }
+  console.log('PASS lazy ECharts chart and isolated Excalidraw diagram with zoom and fit controls')
   await closeIsolatedElectron(app)
   app = undefined
   await seedLegacyPresentationMeta(sessionId)
@@ -646,6 +921,9 @@ try {
     await page.waitForTimeout(250)
   }
   const reloaded = restored.locator('[data-artifact-turn-tail] [data-artifact-id]').filter({ hasText: title })
+  await verifyWordDocumentDownload(restored, 'decision-notes-replayed.docx')
+  await verifyExcelWorkbookDownload(restored, 'reporting-totals-replayed.xlsx')
+  console.log('PASS editable DOCX and XLSX downloads after reopening the conversation')
   await reloaded.scrollIntoViewIfNeeded({ timeout })
   await reloaded.frameLocator(frameSelector).getByText('Updated version', { exact: true }).waitFor({ timeout })
   await reloaded.getByRole('combobox', { name: /查看版本|View version/u }).selectOption('1')
@@ -665,9 +943,12 @@ try {
   await revised.scrollIntoViewIfNeeded({ timeout })
   await revised.frameLocator(frameSelector).getByText('No matching rows', { exact: true }).waitFor({ timeout })
   assert.equal(followUpCalls, 1)
+  await (await app.browserWindow(page)).evaluate(window => window.setSize(1280, 820))
+  await page.waitForFunction(() => innerWidth >= 1100)
+  await verifyFileOrganization()
   await verifyFastOps()
   assert.deepEqual(fixtureErrors, [])
-  console.log('PASS Artifact streaming, inline sizing, natural follow-up patch, sandboxed actions, versions, themes, fullscreen, fences and legacy replay')
+  console.log('PASS Artifact streaming, inline sizing, natural follow-up patch, sandboxed actions, versions, themes, fullscreen, mind maps, fences and legacy replay')
   console.log('PASS grep file overview, match-centered excerpt and revision-checked follow-up through the composer')
   console.log('PASS nbfast compact find and automatic follow recover original CRLF text and a narrower match')
   console.log('PASS browsing the bilingual nbfast catalog leaves schemas unchanged')

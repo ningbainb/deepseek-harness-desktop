@@ -8,6 +8,7 @@
  */
 import { ArtifactToolRow } from "./ArtifactToolRow.js";
 import { ArtifactTurnTail } from "./ArtifactTurnTail.js";
+import { PrivateAppsSidebar } from "./PrivateAppCard.js";
 import { createElement } from 'react';
 import { ConversationShare, createShareSelection, ShareOverlay } from "./ConversationShare.js";
 import { readShare } from "./share-reader.js";
@@ -35,6 +36,9 @@ export function apply(ctx) {
         name: 'shell.overlay', id: 'dsh-conversation-share', locale: NS,
     }, ({ t }) => createElement(ShareOverlay, { selection, read, t })));
     ctx.effect(() => ctx.locale.register(NS, dictionaries), 'dsh-chat-artifacts: dictionaries');
+    ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
+        name: 'sidebar.footer.action', id: 'dsh-private-apps', locale: NS,
+    }, PrivateAppsSidebar));
     ctx.effect(() => registerArtifactLiveNode(ctx), 'dsh-chat-artifacts: live conversation preview');
     ctx.slots.inject('conversation.chat.node', () => ctx.slots.register({
         name: 'conversation.chat.node', key: ARTIFACT_LIVE_NODE, locale: NS,
@@ -49,7 +53,7 @@ export function apply(ctx) {
         children: { [APP_ADAPTER_SLOT]: { kind: 'keyed', scope: 'session' } },
         inject: () => ({ adapters: createAppAdapterDirectory(ctx.slots) }),
     }, ArtifactTurnTail));
-    ctx.slots.inject('conversation.chat.markdown.fence', () => ['html-live', 'html'].map(key => ctx.slots.register({
+    ctx.slots.inject('conversation.chat.markdown.fence', () => ['html-live', 'html', 'markmap', 'echarts', 'excalidraw'].map(key => ctx.slots.register({
         name: 'conversation.chat.markdown.fence', id: NS, key, locale: NS,
     }, ArtifactFenceEnhancer)));
 }

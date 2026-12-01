@@ -1,5 +1,6 @@
 import type { McpUiHostContext } from '@modelcontextprotocol/ext-apps';
 import { type JsonRecord } from '../core/mcp-apps.ts';
+import { type AppStorageOperation } from '../core/private-app.ts';
 type Mode = 'inline' | 'fullscreen' | 'pip';
 type RequestId = string | number;
 type RpcMessage = JsonRecord & {
@@ -23,6 +24,7 @@ interface McpAppProtocolOptions {
     openLink(url: string, signal: AbortSignal): Operation;
     message: JsonOperation;
     read(uri: string, signal: AbortSignal): Operation;
+    storage?(operation: AppStorageOperation, params: JsonRecord, signal: AbortSignal): Operation;
     resize(height: number): void;
     display(mode: Mode): Mode;
     initialized?(): void;

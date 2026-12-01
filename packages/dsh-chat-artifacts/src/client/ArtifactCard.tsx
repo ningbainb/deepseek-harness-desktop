@@ -4,9 +4,11 @@ import {
   IconFullscreenOutlineMedium, IconRefreshOutlineMedium, Tooltip, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsRuntime, TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
+import { extractMindmapMarkup } from '../core/mindmap.ts'
 import { utf8ByteLength, type ArtifactKind, type ArtifactRecord } from '../core/types.ts'
 import { sanitizeStreamingHtml } from '../core/streaming.ts'
 import { ArtifactFullscreenModal } from './ArtifactFullscreenModal.tsx'
+import { decodeMindmapMarkup, MindmapPreview } from './MindmapPreview.tsx'
 import {
   MAX_PREVIEW_HEIGHT, MIN_PREVIEW_HEIGHT, SafeArtifactFrame, buildSafeArtifactDocument,
   type ArtifactActionRequest, type ArtifactFrameDiagnostic,
@@ -94,6 +96,8 @@ function ArtifactContents({ artifact, t, inputActions, expanded = false, onFulls
   const statusTimer = useRef<ReturnType<typeof setTimeout>>()
   const currentHeight = height ?? automaticHeight
   const mermaid = artifact.mode !== 'interactive' ? findMermaidBlock(artifact.html) : undefined
+  const mindmapMarkup = artifact.kind === 'mindmap' ? extractMindmapMarkup(artifact.html) : undefined
+  const mindmap = mindmapMarkup === undefined ? undefined : decodeMindmapMarkup(mindmapMarkup)
   const previewHtml = diagram && mermaid ? artifact.html.replace(mermaid.markup, () => diagram) : artifact.html
   const exportableSvg = diagram ?? findInlineSvg(artifact.html)
 
@@ -171,11 +175,12 @@ function ArtifactContents({ artifact, t, inputActions, expanded = false, onFulls
     {!expanded && artifact.description && <p className={css.description}>{artifact.description}</p>}
     <div data-artifact-view={view} className={css.canvas}>
       <div hidden={view === 'source'} className={css.previewPane}>
-        <SafeArtifactFrame html={previewHtml} title={artifact.title} height={artifact.height}
+        {mindmap === undefined ? <SafeArtifactFrame html={previewHtml} title={artifact.title} height={artifact.height}
           mode={artifact.mode} runNonce={runNonce} manualHeight={height} expanded={expanded}
           unloadedLabel={t('card.frameUnloaded')} onAutoHeight={setAutomaticHeight} onDiagnostic={setDiagnostic} onAction={setAction} />
+          : <MindmapPreview source={mindmap} title={artifact.title} height={expanded ? 540 : currentHeight} t={t} />}
       </div>
-      {view !== 'preview' && <pre className={css.source} aria-label={t('card.source')}><code>{artifact.html}</code></pre>}
+      {view !== 'preview' && <pre className={css.source} aria-label={t('card.source')}><code>{mindmap ?? artifact.html}</code></pre>}
     </div>
     {!expanded && view !== 'source' && <ResizeHandle height={currentHeight} onHeight={next => setHeight(next)} t={t} />}
     {diagnostic && <details className={css.diagnostic}>
@@ -235,7 +240,7 @@ export function StreamingArtifactCard({ title, kind, html, t }: { title: string;
         </div>
       </div>
     </header>
-    {html ? <SafeArtifactFrame html={html} title={title} mode="static" phase="streaming" height={320}
+    {html && kind !== 'mindmap' ? <SafeArtifactFrame html={html} title={title} mode="static" phase="streaming" height={320}
       expanded={false} unloadedLabel={t('card.frameUnloaded')} /> : <div className={css.skeleton} />}
     <div className={css.progress} role="status">{t('card.building', { size: (bytes / 1024).toFixed(1) })}</div>
   </section>
