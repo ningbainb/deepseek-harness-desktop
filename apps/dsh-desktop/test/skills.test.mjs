@@ -92,6 +92,11 @@ test('skill import copies a valid bundle without overwriting and rejects symboli
     assert.equal(await readFile(join(target, 'imported-skill', 'reference.md'), 'utf8'), 'reference')
     await assert.rejects(importSkill({ sourceDirectory: source, targetRoot: target }), /already exists/)
 
+    const linkedTarget = join(root, 'linked-target')
+    await mkdir(linkedTarget)
+    await symlink(join(root, 'missing'), join(linkedTarget, 'imported-skill'), 'junction')
+    await assert.rejects(importSkill({ sourceDirectory: source, targetRoot: linkedTarget }), /already exists/)
+
     const unsafe = join(root, 'unsafe')
     await mkdir(unsafe)
     await writeFile(join(unsafe, 'SKILL.md'), validSkill('unsafe-skill'))

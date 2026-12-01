@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 
 import { parse } from 'yaml'
+import { pathExists } from '../profile-files.mjs'
 
 const SKILL_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 const FRONTMATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u
@@ -117,22 +118,12 @@ async function assertSafeBundle(path, budget = { files: 0, bytes: 0 }) {
   return budget
 }
 
-async function exists(path) {
-  try {
-    await lstat(path)
-    return true
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false
-    throw error
-  }
-}
-
 export async function importSkill({ sourceDirectory, targetRoot }) {
   const metadata = parseSkillFrontmatter(await readFile(join(sourceDirectory, 'SKILL.md'), 'utf8'))
   await assertSafeBundle(sourceDirectory)
   await mkdir(targetRoot, { recursive: true })
   const target = join(targetRoot, metadata.name)
-  if (await exists(target)) throw new Error(`skill ${metadata.name} already exists`)
+  if (await pathExists(target)) throw new Error(`skill ${metadata.name} already exists`)
   const temporary = join(targetRoot, `.import-${metadata.name}-${process.pid}-${Date.now()}`)
   try {
     await cp(sourceDirectory, temporary, { recursive: true, dereference: false, errorOnExist: true, force: false })

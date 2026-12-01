@@ -29,16 +29,6 @@ async function fixture({ onPhase } = {}) {
   return { root, profileDir, transactionRoot, archiveDir, profileArchive, manager }
 }
 
-async function exists(path) {
-  try {
-    await lstat(path)
-    return true
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false
-    throw error
-  }
-}
-
 async function prepareChangedStage(value, { version = '2.0.0' } = {}) {
   const staged = await value.manager.begin({ operation: 'plugin-install', pluginIds: ['community-plugin'] })
   const stagePackageRoot = join(staged.stageDir, 'node_modules', 'community-plugin')
@@ -144,10 +134,10 @@ test('staged activation commits only after post-activation validation and health
     await transaction.markRuntimeHealthy()
     assert.deepEqual(validations, [value.profileDir])
     assert.equal((await value.manager.list())[0].phase, 'RUNTIME_HEALTHY')
-    assert.equal(await exists(value.manager.backupDirectory(staged.transactionId)), true)
+    await assert.doesNotReject(lstat(value.manager.backupDirectory(staged.transactionId)))
     assert.equal(await transaction.commit(), true)
     assert.deepEqual(await value.manager.list(), [])
-    assert.equal(await exists(value.manager.backupDirectory(staged.transactionId)), false)
+    await assert.rejects(lstat(value.manager.backupDirectory(staged.transactionId)), { code: 'ENOENT' })
     assert.equal((await value.profileArchive.getState()).active, undefined)
   } finally {
     await rm(value.root, { recursive: true, force: true })
@@ -165,7 +155,7 @@ test('activation rollback restores the exact manifest, lockfile, and dependency 
     assert.equal(await readFile(join(value.profileDir, 'package.json'), 'utf8'), originalManifest)
     assert.equal(await readFile(join(value.profileDir, 'pnpm-lock.yaml'), 'utf8'), originalLock)
     assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
-    assert.equal(await exists(value.manager.backupDirectory(staged.transactionId)), false)
+    await assert.rejects(lstat(value.manager.backupDirectory(staged.transactionId)), { code: 'ENOENT' })
     assert.equal((await value.profileArchive.getState()).active, undefined)
   } finally {
     await rm(value.root, { recursive: true, force: true })
@@ -198,7 +188,7 @@ test('activation relocates absolute pnpm package and transitive links before rem
     assert.equal(JSON.parse(await readFile(join(live, '.pnpm', 'linked-plugin@1.0.0', 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '2.0.0')
     assert.equal(await readlink(join(live, 'external-sdk')), externalLink)
     assert.equal(await readFile(join(external, 'unchanged.txt'), 'utf8'), 'external data')
-    assert.equal(await exists(staged.stageDir), false)
+    await assert.rejects(lstat(staged.stageDir), { code: 'ENOENT' })
   } finally {
     await rm(value.root, { recursive: true, force: true })
   }
@@ -214,7 +204,7 @@ test('relocated plugin links remain inside the transaction rollback boundary', a
     assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'linked-plugin', 'package.json'), 'utf8')).version, '2.0.0')
     await transaction.rollback()
     assert.equal(await readFile(join(value.profileDir, 'package.json'), 'utf8'), originalManifest)
-    assert.equal(await exists(join(value.profileDir, 'node_modules', 'linked-plugin')), false)
+    await assert.rejects(lstat(join(value.profileDir, 'node_modules', 'linked-plugin')), { code: 'ENOENT' })
     assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
   } finally {
     await rm(value.root, { recursive: true, force: true })
@@ -233,7 +223,7 @@ test('activation rejects an unresolved internal package link and restores the pr
     assert.equal(await readFile(join(value.profileDir, 'pnpm-lock.yaml'), 'utf8'), originalLock)
     assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
     assert.equal((await value.manager.list())[0].phase, 'ROLLED_BACK')
-    assert.equal(await exists(join(value.profileDir, 'node_modules', 'missing-package')), false)
+    await assert.rejects(lstat(join(value.profileDir, 'node_modules', 'missing-package')), { code: 'ENOENT' })
   } finally {
     await rm(value.root, { recursive: true, force: true })
   }
@@ -245,7 +235,7 @@ test('commit is rejected until Runtime health is durable and rollback remains av
     const staged = await prepareChangedStage(value)
     const transaction = await staged.activate({ profileArchive: value.profileArchive })
     await assert.rejects(transaction.commit(), /cannot commit from NEW_ENV_ACTIVATED/u)
-    assert.equal(await exists(value.manager.backupDirectory(staged.transactionId)), true)
+    await assert.doesNotReject(lstat(value.manager.backupDirectory(staged.transactionId)))
     assert.equal(await transaction.rollback(), true)
     assert.equal(
       JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version,
@@ -332,7 +322,7 @@ test('restart recovery reports a damaged staged archive without clearing either 
       phase: 'archived',
       source: 'staged-plugin-transaction',
     })
-    assert.equal(await exists(join(value.profileDir, 'node_modules')), false)
+    await assert.rejects(lstat(join(value.profileDir, 'node_modules')), { code: 'ENOENT' })
     assert.equal((await transactionArchive.getState()).active?.phase, 'archived')
     assert.equal((await recoveredManager.list())[0]?.phase, 'OLD_ENV_ARCHIVED')
 
@@ -388,7 +378,7 @@ test('restart recovery commits an environment already proven Runtime healthy', a
     assert.equal(result.previousPhase, 'RUNTIME_HEALTHY')
     assert.equal(result.outcome, 'committed')
     assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '2.0.0')
-    assert.equal(await exists(value.manager.backupDirectory(staged.transactionId)), false)
+    await assert.rejects(lstat(value.manager.backupDirectory(staged.transactionId)), { code: 'ENOENT' })
   } finally {
     await rm(value.root, { recursive: true, force: true })
   }

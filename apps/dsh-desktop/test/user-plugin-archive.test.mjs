@@ -25,16 +25,6 @@ function sha256(bytes) {
   return createHash('sha256').update(bytes).digest('hex')
 }
 
-async function exists(path) {
-  try {
-    await lstat(path)
-    return true
-  } catch (error) {
-    if (error?.code === 'ENOENT') return false
-    throw error
-  }
-}
-
 async function createProfileFixture(root) {
   const profileDir = join(root, 'profile')
   const nodeModules = join(profileDir, 'node_modules')
@@ -79,7 +69,7 @@ test('archives raw profile artifacts and hand-edited node_modules bytes, then ro
     const archive = new UserPluginArchive({ profileDir: fixture.profileDir })
     const transaction = await archive.begin({ operation: 'test-profile-mutation' })
 
-    assert.equal(await exists(fixture.nodeModules), false, 'same-volume archive moves the full node_modules tree')
+    await assert.rejects(lstat(fixture.nodeModules), { code: 'ENOENT' }, 'same-volume archive moves the full node_modules tree')
     const snapshot = await archive.inspect(transaction.snapshotId)
     assert.equal(snapshot.nodeModules.present, true)
     assert.equal(snapshot.nodeModules.storage, 'moved')
@@ -117,7 +107,7 @@ test('archives raw profile artifacts and hand-edited node_modules bytes, then ro
     }
     assert.deepEqual(await readFile(fixture.pluginFile), fixture.pluginSource, 'hand-edited plugin source restores byte-for-byte')
     assert.deepEqual(await readFile(fixture.hiddenFile), fixture.hiddenBytes, 'manifest-external package bytes restore byte-for-byte')
-    assert.equal(await exists(join(fixture.nodeModules, 'new-package.js')), false)
+    await assert.rejects(lstat(join(fixture.nodeModules, 'new-package.js')), { code: 'ENOENT' })
     assert.deepEqual(
       await readFile(join(archive.archiveDir, 'snapshots', transaction.snapshotId, 'node_modules', '@community', 'hand-edited-plugin', 'index.mjs')),
       fixture.pluginSource,
@@ -166,7 +156,7 @@ test('safe copy transfer retains a fallback archive and can roll back modified p
       nodeModulesTransfer: 'copy',
     })
 
-    assert.equal(await exists(fixture.nodeModules), true, 'copy fallback leaves the current tree in place until mutation')
+    await assert.doesNotReject(lstat(fixture.nodeModules), 'copy fallback leaves the current tree in place until mutation')
     assert.equal((await archive.inspect(transaction.snapshotId)).nodeModules.storage, 'copied')
     await writeFile(fixture.pluginFile, Buffer.from('export const handEdited = "changed after copy"\n'))
     await transaction.markApplied()
@@ -361,7 +351,7 @@ test('startup recovery reports a blocked node_modules archive without mutating e
       snapshotId: transaction.snapshotId,
       phase: 'archived',
     })
-    assert.equal(await exists(fixture.nodeModules), false)
+    await assert.rejects(lstat(fixture.nodeModules), { code: 'ENOENT' })
     assert.deepEqual(await readFile(archivedPlugin), damaged)
     assert.equal((await archive.getState()).active?.transactionId, transaction.transactionId)
 
