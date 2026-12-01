@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { sendJson } from './host/no-store-json-response.ts'
 import {
   getHostService,
   type UserScopeServiceLike,
@@ -75,14 +76,6 @@ export interface ApplyImHubOptions {
   turnRunner?: TurnRunner
   nowMs?: () => number
   initialSettings?: ImHubSettings
-}
-
-function sendJson(response: WebRouteResponseLike, status: number, body: unknown): void {
-  response.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-  })
-  response.end(JSON.stringify(body))
 }
 
 async function readTextBody(request: WebRouteRequestLike, maxBytes = 256 * 1024): Promise<string> {

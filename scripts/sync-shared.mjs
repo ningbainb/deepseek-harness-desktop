@@ -60,6 +60,14 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'no-store-json-response.ts',
+    source: 'shared/host/no-store-json-response.ts',
+    targets: [
+      'packages/dsh-desktop-compat/src/json-response.ts',
+      ...['dsh-im-hub', 'dsh-win-control', 'nbfast'].map(pkg => `packages/${pkg}/src/host/no-store-json-response.ts`),
+    ],
+  },
+  {
     file: 'private-json-response.ts',
     source: 'shared/host/private-json-response.ts',
     targets: ['dsh-live-stats', 'dsh-memory', 'dsh-task-board', 'dsh-web-ui-settings']

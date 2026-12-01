@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
+import { sendJson } from './host/no-store-json-response.ts'
 import {
   getHostService,
   type UserScopeServiceLike,
@@ -52,14 +53,6 @@ export {
 } from './host/tool-registry.ts'
 
 const routePrefixes = [ROUTE_PREFIX, '/api/dsh-fast-ops'] as const
-
-function sendJson(response: WebRouteResponseLike, status: number, body: unknown): void {
-  response.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-  })
-  response.end(JSON.stringify(body))
-}
 
 async function readJsonBody(request: WebRouteRequestLike): Promise<unknown> {
   const chunks: Buffer[] = []
