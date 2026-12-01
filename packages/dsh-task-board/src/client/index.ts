@@ -9,7 +9,7 @@
  * plugin must not take the GUI down.
  */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-import type { ISessions, SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -48,11 +48,6 @@ const NS = 'task-board'
 
 /** Settings namespace the settings card edits (the Host plugin registers it). */
 const TASK_BOARD_NS = 'task-board'
-
-function mainViewSessionId(byId: SessionListState['byId']): SessionId | undefined {
-  return Object.values(byId).find(row => Object.entries(row.retainedBy)
-    .some(([source, count]) => source === 'mainView' && count > 0))?.id
-}
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -187,7 +182,7 @@ export function apply(ctx: ClientContext): void {
           list: {
             getSnapshot: () => {
               const snapshot = workspaces.list.getSnapshot()
-              const currentSessionId = mainViewSessionId(sessions.list.getSnapshot().byId)
+              const currentSessionId = mainSessionId(sessions.list.getSnapshot())
               const recentWorkspaceId = currentSessionId === undefined
                 ? undefined
                 : snapshot.items.find(item => item.sessionIds.includes(currentSessionId))?.workspaceId
@@ -213,7 +208,7 @@ export function apply(ctx: ClientContext): void {
         reviewService: store === v3Store ? new EvidenceReviewService({ store: v3Store, worktrees: new RemoteWorktreeReviewClient() }) : undefined,
         sessions: {
           list: {
-            getSnapshot: () => ({ current: mainViewSessionId(sessions.list.getSnapshot().byId) }),
+            getSnapshot: () => ({ current: mainSessionId(sessions.list.getSnapshot()) }),
             subscribe: fn => sessions.list.subscribe(fn),
           },
           open: id => ctx.uiWorkspace.openSession(id as SessionId),
