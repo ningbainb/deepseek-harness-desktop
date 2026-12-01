@@ -30,7 +30,7 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 82)
+  assert.equal(entries.length, 85)
   for (const [file, directory, consumers] of [
     ['aside-messages.ts', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
     ['SessionAside.tsx', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
@@ -61,6 +61,8 @@ test('copies cover each client and host helper and its consuming plugins', () =>
       .map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/host/private-json-response.ts')))
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/loopback-hostname.ts').map(entry => entry.target),
     ['dsh-remote-web-ui', 'dsh-web-ui-settings'].map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/loopback-hostname.ts')))
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/config-field.ts').map(entry => entry.target),
+    ['dsh-live-stats', 'dsh-remote-web-ui', 'dsh-task-board'].map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/host/config-field.ts')))
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/no-store-json-response.ts').map(entry => entry.target), [
     join(REPO_ROOT, 'packages/dsh-desktop-compat/src/json-response.ts'),
     ...['dsh-im-hub', 'dsh-win-control', 'nbfast'].map(pkg =>
@@ -86,7 +88,7 @@ test('copies cover each client and host helper and its consuming plugins', () =>
     join(REPO_ROOT, 'packages/dsh-aionui-panel/src/client/feature-telemetry.ts'),
   ])
   const hostCopies = entries.filter(entry => /[\\/]src[\\/]host[\\/]/.test(entry.target) || /[\\/]src[\\/]dsh-home\.ts$/.test(entry.target))
-  assert.equal(hostCopies.length, 23)
+  assert.equal(hostCopies.length, 26)
   for (const file of ['preset-schema.ts', 'preset-registry.ts', 'sync.ts']) {
     const copies = entries.filter(entry => entry.sourceRel === `shared/host/presets/${file}`)
     assert.deepEqual(copies.map(copy => copy.target), [

@@ -20,6 +20,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type { UserScopeService } from '@ningbainb/dsh-user-scope'
 import { isSafePairingCookieName, isSecurePublicBaseUrl, PairingService } from './pairing.ts'
 import { makeGateListener, type RemoteApiMode } from './gate.ts'
+import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { isTrustedApiRequest, makeRoutes } from './routes.ts'
 import { makeMobileRoutes } from './mobile-routes.ts'
 import { makeMobileApiRoutes } from './mobile-api.ts'
@@ -161,13 +162,7 @@ export const Config = z.object({
   enabled: z.boolean().default(true).volatile(),
 })
 
-type ConfigField<T> = T | { get(): T | undefined }
 type LiveConfig = { [K in keyof Config]?: ConfigField<NonNullable<Config[K]>> }
-
-function fieldValue<T>(field: ConfigField<T> | undefined, fallback: T): T {
-  if (field === undefined) return fallback
-  return typeof field === 'object' && field !== null && 'get' in field ? field.get() ?? fallback : field
-}
 
 function optionalFieldValue<T>(field: ConfigField<T> | undefined): T | undefined {
   if (field === undefined) return undefined

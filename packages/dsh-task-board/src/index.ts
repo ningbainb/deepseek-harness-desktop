@@ -21,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-host-webserver'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import { HostTaskFileStore, resolveTaskBoardStatePath } from './host/file-store.ts'
 import { makeTaskBoardRoutes } from './host/routes.ts'
+import { fieldValue, type ConfigField } from './host/config-field.ts'
 import { makeTaskBoardV3Routes } from './host/v3-routes.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
@@ -87,13 +88,7 @@ export const Config = z.object({
   profileName: z.string().default(process.env.DSH_PROFILE ?? 'web'),
 })
 
-type ConfigField<T> = T | { get(): T | undefined }
 type LiveConfig = { announceToAgent?: ConfigField<boolean>; enabled?: ConfigField<boolean>; profileName?: string }
-
-function fieldValue<T>(field: ConfigField<T> | undefined, fallback: T): T {
-  if (field === undefined) return fallback
-  return typeof field === 'object' && field !== null && 'get' in field ? field.get() ?? fallback : field
-}
 
 /** Schema default, re-read for hand-built test contexts (the loader applies them normally). */
 const DEFAULT_ANNOUNCE = true
