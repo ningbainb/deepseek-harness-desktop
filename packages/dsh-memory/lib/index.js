@@ -1692,6 +1692,16 @@ function createMemoryTool(service, options) {
 	});
 }
 //#endregion
+//#region src/host/private-json-response.ts
+function writeJson(response, status, value) {
+	response.writeHead(status, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store",
+		"referrer-policy": "no-referrer"
+	});
+	response.end(JSON.stringify(value));
+}
+//#endregion
 //#region src/loopback-request.ts
 /** Validate the socket, loopback Host and browser site/origin before route-specific authorization. */
 function isLoopbackRequest(request) {
@@ -1723,14 +1733,6 @@ function isLoopbackRequest(request) {
 //#region src/routes.ts
 const MEMORY_API_PREFIX = "/api/dsh-memory";
 const MAX_BODY_BYTES = 256 * 1024;
-function writeJson(response, status, value) {
-	response.writeHead(status, {
-		"content-type": "application/json; charset=utf-8",
-		"cache-control": "no-store",
-		"referrer-policy": "no-referrer"
-	});
-	response.end(JSON.stringify(value));
-}
 async function readBody(request) {
 	const chunks = [];
 	let size = 0;

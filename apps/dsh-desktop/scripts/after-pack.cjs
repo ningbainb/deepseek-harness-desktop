@@ -1018,6 +1018,32 @@ async function refreshAuditedSkinAsset(assetsRoot, skinRoot, entry) {
   return true
 }
 
+async function verifyBundledSkinAssets({
+  assetsRoot = BUNDLED_SKIN_ASSETS_ROOT,
+  manifestPath = BUNDLED_SKIN_ASSETS_MANIFEST,
+} = {}, { validateEntry, sourceCandidates } = {}) {
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  if (!Array.isArray(manifest.files)) throw new Error('bundled Skin Center asset manifest is invalid')
+  const pending = []
+  for (const entry of manifest.files) {
+    if (typeof entry.path !== 'string' || typeof entry.sha256 !== 'string'
+      || !/^[a-z0-9-]+\/.+/u.test(entry.path) || entry.path.includes('..') || entry.path.includes('\\')) {
+      throw new Error('bundled Skin Center asset path is invalid')
+    }
+    validateEntry?.(entry)
+    const path = resolve(assetsRoot, entry.path)
+    const difference = relative(assetsRoot, path)
+    if (difference.startsWith('..') || isAbsolute(difference)) throw new Error('bundled Skin Center asset escapes source root')
+    const bytes = await readFile(path)
+    const matchesHash = value => createHash('sha256').update(value).digest('hex') === entry.sha256
+    if (matchesHash(bytes)) continue
+    const canonical = sourceCandidates?.(bytes).find(matchesHash)
+    if (!canonical) throw new Error(`bundled Skin Center asset hash mismatch: ${entry.path}`)
+    pending.push({ path, canonical })
+  }
+  return { files: manifest.files, pending }
+}
+
 async function restoreBundledSkinAssets(nodeModulesRoot, {
   assetsRoot = BUNDLED_SKIN_ASSETS_ROOT,
   manifestPath = BUNDLED_SKIN_ASSETS_MANIFEST,
@@ -1033,24 +1059,13 @@ async function restoreBundledSkinAssets(nodeModulesRoot, {
   if (packageManifest.version !== '0.4.4') {
     throw new Error(`Skin Center asset supplement requires version 0.4.4, found ${packageManifest.version}`)
   }
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
-  if (!Array.isArray(manifest.files)) throw new Error('bundled Skin Center asset manifest is invalid')
-  const expectedFiles = []
-  const skinIds = new Set()
-  for (const entry of manifest.files) {
-    if (typeof entry.path !== 'string' || typeof entry.sha256 !== 'string'
-      || !/^[a-z0-9-]+\/.+/u.test(entry.path) || entry.path.includes('..') || entry.path.includes('\\')) {
-      throw new Error('bundled Skin Center asset path is invalid')
-    }
-    if (entry.previousSha256 !== undefined || entry.previousSha256s !== undefined) auditedPreviousSkinHashes(entry)
-    const source = resolve(assetsRoot, entry.path)
-    const difference = relative(assetsRoot, source)
-    if (difference.startsWith('..') || isAbsolute(difference)) throw new Error('bundled Skin Center asset escapes source root')
-    const actualHash = createHash('sha256').update(await readFile(source)).digest('hex')
-    if (actualHash !== entry.sha256) throw new Error(`bundled Skin Center asset hash mismatch: ${entry.path}`)
-    expectedFiles.push(entry.path)
-    skinIds.add(entry.path.split('/')[0])
-  }
+  const { files } = await verifyBundledSkinAssets({ assetsRoot, manifestPath }, {
+    validateEntry(entry) {
+      if (entry.previousSha256 !== undefined || entry.previousSha256s !== undefined) auditedPreviousSkinHashes(entry)
+    },
+  })
+  const expectedFiles = files.map(entry => entry.path)
+  const skinIds = new Set(expectedFiles.map(path => path.split('/')[0]))
   const actualFiles = (await listFiles(assetsRoot))
     .map(path => relative(assetsRoot, path).replaceAll('\\', '/')).sort()
   if (JSON.stringify(actualFiles) !== JSON.stringify(expectedFiles.toSorted())) {
@@ -1068,7 +1083,7 @@ async function restoreBundledSkinAssets(nodeModulesRoot, {
     }
     if (exists) {
       let refreshed = false
-      for (const entry of manifest.files) {
+      for (const entry of files) {
         if (entry.previousSha256 === undefined || entry.path.split('/')[0] !== skinId) continue
         if (await refreshAuditedSkinAsset(assetsRoot, join(packageRoot, 'skins'), entry)) refreshed = true
       }
@@ -1242,6 +1257,7 @@ module.exports.restoreRequiredNativeBindings = restoreRequiredNativeBindings
 module.exports.restoreWindowsAstPayload = restoreWindowsAstPayload
 module.exports.verifyWindowsAstPayload = verifyWindowsAstPayload
 module.exports.restoreBundledSkinAssets = restoreBundledSkinAssets
+module.exports.verifyBundledSkinAssets = verifyBundledSkinAssets
 module.exports.refreshAuditedSkinAsset = refreshAuditedSkinAsset
 module.exports.restoreAllBundledSkinAssets = restoreAllBundledSkinAssets
 module.exports.packingTargetFromContext = packingTargetFromContext

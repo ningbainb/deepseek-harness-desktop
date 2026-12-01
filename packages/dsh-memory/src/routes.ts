@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { writeJson } from './host/private-json-response.ts'
 import { isLoopbackRequest } from './loopback-request.ts'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import {
@@ -20,15 +21,6 @@ export const MEMORY_PENDING_PATH = MEMORY_API_PREFIX + '/pending'
 const MAX_BODY_BYTES = 256 * 1024
 
 export { isLoopbackRequest as isTrustedMemoryRequest }
-
-function writeJson(response: ServerResponse, status: number, value: unknown): void {
-  response.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'referrer-policy': 'no-referrer',
-  })
-  response.end(JSON.stringify(value))
-}
 
 async function readBody(request: IncomingMessage): Promise<Record<string, unknown> | undefined> {
   const chunks: Buffer[] = []

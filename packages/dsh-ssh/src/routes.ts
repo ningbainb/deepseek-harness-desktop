@@ -18,6 +18,7 @@ import { createRequire } from 'node:module'
 import { WebSocket, WebSocketServer } from 'ws'
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { SshEngine, ShellSession } from './engine.ts'
+import { writeJson } from './host/no-referrer-json-response.ts'
 import { SSH_API, type HostPayload, type TerminalClientFrame, type TerminalServerFrame } from './protocol.ts'
 import type { HostStore } from './store.ts'
 
@@ -48,13 +49,6 @@ const BACKPRESSURE_HIGH_WATER = 1024 * 1024
 
 /** …and resume once it drains below this. */
 const BACKPRESSURE_LOW_WATER = 512 * 1024
-
-/** One JSON response. */
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body)
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'referrer-policy': 'no-referrer' })
-  res.end(payload)
-}
 
 /** Read a JSON request body (undefined when too large or unparseable). */
 async function readJsonBody(req: IncomingMessage): Promise<Record<string, unknown> | undefined> {

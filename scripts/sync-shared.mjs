@@ -46,6 +46,17 @@ const MANIFEST = [
     targets: ['dsh-agent-inbox', 'dsh-remote-web-ui', 'dsh-pet'].map(pkg => `packages/${pkg}/src/workbench/use-activity.ts`),
   },
   {
+    file: 'config-field.ts',
+    source: 'shared/host/config-field.ts',
+    targets: ['dsh-live-stats', 'dsh-remote-web-ui', 'dsh-task-board']
+      .map(pkg => `packages/${pkg}/src/host/config-field.ts`),
+  },
+  {
+    file: 'loopback-hostname.ts',
+    source: 'shared/host/loopback-hostname.ts',
+    targets: ['dsh-remote-web-ui', 'dsh-web-ui-settings'].map(pkg => `packages/${pkg}/src/loopback-hostname.ts`),
+  },
+  {
     file: 'loopback-request.ts',
     source: 'shared/host/loopback-request.ts',
     targets: [
@@ -53,6 +64,28 @@ const MANIFEST = [
         .map(pkg => `packages/${pkg}/src/host/loopback-request.ts`),
       ...['dsh-ssh', 'dsh-desktop-compat', 'dsh-memory'].map(pkg => `packages/${pkg}/src/loopback-request.ts`),
     ],
+  },
+  {
+    file: 'no-referrer-json-response.ts',
+    source: 'shared/host/no-referrer-json-response.ts',
+    targets: [
+      'packages/dsh-remote-web-ui/src/json-response.ts',
+      ...['dsh-web-ui-settings', 'dsh-ssh'].map(pkg => `packages/${pkg}/src/host/no-referrer-json-response.ts`),
+    ],
+  },
+  {
+    file: 'no-store-json-response.ts',
+    source: 'shared/host/no-store-json-response.ts',
+    targets: [
+      'packages/dsh-desktop-compat/src/json-response.ts',
+      ...['dsh-im-hub', 'dsh-win-control', 'nbfast'].map(pkg => `packages/${pkg}/src/host/no-store-json-response.ts`),
+    ],
+  },
+  {
+    file: 'private-json-response.ts',
+    source: 'shared/host/private-json-response.ts',
+    targets: ['dsh-live-stats', 'dsh-memory', 'dsh-task-board', 'dsh-web-ui-settings']
+      .map(pkg => `packages/${pkg}/src/host/private-json-response.ts`),
   },
   {
     file: 'private-settings-file.ts',

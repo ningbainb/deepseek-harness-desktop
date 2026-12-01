@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { cp, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 
 import { applyWindowIcon, resolveAppIconPath } from './app-icon.mjs'
 import { createAcpInteractionSigner } from './acp-interaction.mjs'
@@ -14,6 +14,7 @@ import { createFileOrganizationUndo } from './file-organization-undo.mjs'
 import { resolveDesktopVersion } from './app-version.mjs'
 import { createDesktopDataMigration } from './desktop-data-migration.mjs'
 import { resolveDesktopDataLocation } from './desktop-data-location.mjs'
+import { pathExists } from './profile-files.mjs'
 import { recoverPowerLossStartupState } from './startup-crash-recovery.mjs'
 import {
   CLOSE_BEHAVIORS,
@@ -778,7 +779,7 @@ export async function startElectronApp(metadata) {
     dshHome,
     log: line => void logStore.append(line).catch(() => {}),
   })
-  const legacyHomeExists = await lstat(legacyHome).then(() => true, error => { if (error.code === 'ENOENT') return false; throw error })
+  const legacyHomeExists = await pathExists(legacyHome)
   const explicitlySelectedHome = dataLocation.relocated || (['selected', 'persisted'].includes(dataLocation.source) && !legacyHomeExists)
   const communityHomeMigration = process.env.DSH_HOME || explicitlySelectedHome
     ? undefined

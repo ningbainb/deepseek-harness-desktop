@@ -1,3 +1,4 @@
+import { sendJson } from "./host/no-store-json-response.js";
 import { getHostService, } from "./core/host-types.js";
 import { REQUEST_HEADER, ROUTE_PREFIX, defaultSettings, } from "./core/settings.js";
 import { readSettings, resolveDshHome, writeSettingsAtomic } from "./host/settings-store.js";
@@ -9,13 +10,6 @@ export { ResultCache } from "./host/result-cache.js";
 export { buildCompactDiff, diffPreview, editFilesBatch, parseDelimitedTable, readFilesBatch, readTableFile, replaceAcrossFiles, searchWorkspace, statFile, } from "./host/file-ops.js";
 export { ALL_FAST_OPS_TOOLS, FAST_OPS_RESULTS_SERVICE, FastOpsController, RESIDENT_TOOLS, SPECIALIZED_TOOLS, } from "./host/tool-registry.js";
 const routePrefixes = [ROUTE_PREFIX, '/api/dsh-fast-ops'];
-function sendJson(response, status, body) {
-    response.writeHead(status, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-    });
-    response.end(JSON.stringify(body));
-}
 async function readJsonBody(request) {
     const chunks = [];
     let total = 0;

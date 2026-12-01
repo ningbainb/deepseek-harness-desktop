@@ -4,6 +4,15 @@ import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
 import { spawn } from "node:child_process";
 import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+//#region src/host/no-store-json-response.ts
+function sendJson(response, statusCode, body) {
+	response.writeHead(statusCode, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store"
+	});
+	response.end(JSON.stringify(body));
+}
+//#endregion
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -1498,13 +1507,6 @@ var WinControlGate = class {
 };
 //#endregion
 //#region src/index.ts
-function sendJson(response, status, body) {
-	response.writeHead(status, {
-		"content-type": "application/json; charset=utf-8",
-		"cache-control": "no-store"
-	});
-	response.end(JSON.stringify(body));
-}
 async function readJsonBody(request) {
 	const chunks = [];
 	let total = 0;

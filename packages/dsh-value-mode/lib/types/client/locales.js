@@ -144,3 +144,6 @@ export const en = {
     purpose: 'Purpose',
     tokens: 'Tokens',
 };
+export function currentValueModeDictionary() {
+    return typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? en : zh;
+}

@@ -13,6 +13,7 @@ import { BalanceService } from './balance-service.ts'
 import { LedgerStore } from './ledger-store.ts'
 import type { RecordUsageOptions } from './ledger-store.ts'
 import { makeLiveStatsRoutes } from './routes.ts'
+import { fieldValue, type ConfigField } from './host/config-field.ts'
 
 /** Services required by the host projection plugin. */
 export const inject = ['sessionProjections']
@@ -43,13 +44,7 @@ export const Config = z.object({
   priceMode: (z.string().pattern(/^(auto|peak|offpeak)$/).default('auto') as unknown as z<PriceMode>).volatile(),
 })
 
-type ConfigField<T> = T | { get(): T | undefined }
 type LiveConfig = { [K in keyof Config]?: ConfigField<NonNullable<Config[K]>> }
-
-function fieldValue<T>(field: ConfigField<T> | undefined, fallback: T): T {
-  if (field === undefined) return fallback
-  return typeof field === 'object' && field !== null && 'get' in field ? field.get() ?? fallback : field
-}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

@@ -12,6 +12,15 @@ import ignore from "ignore";
 import { Buffer as Buffer$1, isUtf8 } from "node:buffer";
 import { isDeepStrictEqual, promisify, stripVTControlCharacters } from "node:util";
 import { Worker } from "node:worker_threads";
+//#region src/host/no-store-json-response.ts
+function sendJson(response, statusCode, body) {
+	response.writeHead(statusCode, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store"
+	});
+	response.end(JSON.stringify(body));
+}
+//#endregion
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -4674,13 +4683,6 @@ var FastOpsController = class {
 //#endregion
 //#region src/index.ts
 const routePrefixes = [ROUTE_PREFIX, "/api/dsh-fast-ops"];
-function sendJson(response, status, body) {
-	response.writeHead(status, {
-		"content-type": "application/json; charset=utf-8",
-		"cache-control": "no-store"
-	});
-	response.end(JSON.stringify(body));
-}
 async function readJsonBody(request) {
 	const chunks = [];
 	let total = 0;

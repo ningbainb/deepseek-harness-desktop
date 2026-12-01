@@ -1,3 +1,4 @@
+import { sendJson } from "./host/no-store-json-response.js";
 import { getHostService, } from "./core/host-types.js";
 import { CHANNEL_IDS, ROUTE_PREFIX, defaultSettings, redactSettingsForClient, } from "./core/settings.js";
 import { ImHubManager } from "./host/hub.js";
@@ -15,13 +16,6 @@ export { DingTalkAdapter } from "./host/channels/dingtalk.js";
 export { WeComAdapter, computeWeComSignature, decryptWeComPayload, encryptWeComPayload, extractXmlTag, verifyWeComSignature, } from "./host/channels/wecom.js";
 export { GenericWebhookAdapter, signWebhookPayload, verifyWebhookSignature, } from "./host/channels/webhook.js";
 export { ImHubManager } from "./host/hub.js";
-function sendJson(response, status, body) {
-    response.writeHead(status, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-    });
-    response.end(JSON.stringify(body));
-}
 async function readTextBody(request, maxBytes = 256 * 1024) {
     const chunks = [];
     let total = 0;

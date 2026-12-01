@@ -4,6 +4,15 @@ import { realpathSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { lstat, mkdir, open, readFile, rename, rm } from "node:fs/promises";
 import { homedir } from "node:os";
+//#region src/host/no-store-json-response.ts
+function sendJson(response, statusCode, body) {
+	response.writeHead(statusCode, {
+		"content-type": "application/json; charset=utf-8",
+		"cache-control": "no-store"
+	});
+	response.end(JSON.stringify(body));
+}
+//#endregion
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -2957,13 +2966,6 @@ async function writeSettingsAtomic(input, home = resolveSettingsHome(), platform
 }
 //#endregion
 //#region src/index.ts
-function sendJson(response, status, body) {
-	response.writeHead(status, {
-		"content-type": "application/json; charset=utf-8",
-		"cache-control": "no-store"
-	});
-	response.end(JSON.stringify(body));
-}
 async function readTextBody(request, maxBytes = 256 * 1024) {
 	const chunks = [];
 	let total = 0;

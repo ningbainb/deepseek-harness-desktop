@@ -9,6 +9,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { writeJson } from './host/private-json-response.ts'
 import type { CredentialProvider } from '@deepseek-ai/dsh-credentials'
 import { credentialKeyScope, credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { RedactedSecret, SettingsPathOp } from '@deepseek-ai/dsh-settings'
@@ -78,15 +79,6 @@ interface RecordLike {
 
 function isRecord(value: unknown): value is RecordLike {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function writeJson(response: ServerResponse, status: number, value: unknown): void {
-  response.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'referrer-policy': 'no-referrer',
-  })
-  response.end(JSON.stringify(value))
 }
 
 async function readJson(request: IncomingMessage): Promise<RecordLike | undefined> {

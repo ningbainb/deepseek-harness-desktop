@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
+import { exactFields, exactKeys } from '../src/cost-mode-events.mjs'
 import {
   createProductEvent,
   normalizeProductContext,
@@ -13,6 +14,21 @@ const ACTORS = Object.freeze({
   installationActor: 'c'.repeat(64),
   dailyActor: 'a'.repeat(64),
   monthlyActor: 'b'.repeat(64),
+})
+
+test('wire field names match own enumerable string keys regardless of order', () => {
+  const fields = ['first', 'second']
+  const record = Object.assign(Object.create({ inherited: true }), { second: 2, first: 1 })
+  Object.defineProperty(record, 'hidden', { value: true })
+  record[Symbol('symbol')] = true
+  assert.equal(exactFields(record, fields), true)
+  assert.equal(exactFields(record, ['first', 'inherited']), false)
+  assert.equal(exactFields(record, ['first', 'first']), false)
+  assert.equal(exactFields(['first', 'second'], ['0', '1']), false)
+
+  // The cost schema checks ownership and count, including non-enumerable keys.
+  assert.equal(exactKeys(record, ['first', 'hidden']), true)
+  assert.equal(exactFields(record, ['first', 'hidden']), false)
 })
 
 test('normalizes only coarse product context dimensions', () => {

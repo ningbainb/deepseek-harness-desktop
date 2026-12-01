@@ -73,4 +73,5 @@ export declare const zh: {
 };
 export type ValueModeLocaleKey = keyof typeof zh;
 export declare const en: Record<ValueModeLocaleKey, string>;
+export declare function currentValueModeDictionary(): Record<ValueModeLocaleKey, string>;
 //# sourceMappingURL=locales.d.ts.map

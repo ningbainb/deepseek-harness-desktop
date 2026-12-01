@@ -1,3 +1,4 @@
+import { sendJson } from "./host/no-store-json-response.js";
 import { getHostService } from "./core/get-host-service.js";
 import { BRIDGE_SYNC_PENDING, PINNED_WINDOWS_MCP_VERSION, ROUTE_PREFIX, defaultSettings, } from "./core/settings.js";
 import { readSettings, resolveDshHome, writeSettingsAtomic, } from "./host/settings-store.js";
@@ -11,13 +12,6 @@ export { MIRROR_CANDIDATES, parseSimpleIndex, pickWheelEntry, probeMirrors } fro
 export { PROBE_TIMEOUT_MS, UPSTREAM_UIA_ISSUE, describeProbe, parseProbeOutput, probeDesktop } from "./host/desktop-probe.js";
 export { PROFILE_BLOCK_BEGIN, PROFILE_BLOCK_END, buildBridgeOverrideBlock, createToolchainInstaller, executableIn, listManagedVersions, managedExecutable, managedToolchainRoot, parseProcessLines, processesUnder, upsertBridgeOverride, } from "./host/toolchain.js";
 export { BRIDGE_TOOL_PREFIX, DOCTOR_TOOL_NAME, REVEAL_TOOL_NAME, WinControlGate, collectBridgedCatalog, isBridgedToolName, } from "./host/tool-gate.js";
-function sendJson(response, status, body) {
-    response.writeHead(status, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-    });
-    response.end(JSON.stringify(body));
-}
 async function readJsonBody(request) {
     const chunks = [];
     let total = 0;

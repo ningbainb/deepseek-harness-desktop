@@ -18,6 +18,8 @@ import type { SettingsNamespace, SettingsDescriptor, SettingsPathOp, SettingsFor
 import { SettingsConflictError } from '@deepseek-ai/dsh-settings'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { composeAllowlist, extractWebSettingsNamespaces, PROFILE_SETTINGS_NAMESPACE_ALIASES } from './allowlist.ts'
+import { writeJson } from './host/no-referrer-json-response.ts'
+import { isLoopbackHostname } from './loopback-hostname.ts'
 import { WEB_UI_SETTINGS_BRIDGE_PREFIX } from './protocol.ts'
 import type { BridgeDescribeResult, BridgeMutateRequest, BridgeMutateResult, BridgeNamespaceView } from './protocol.ts'
 
@@ -43,15 +45,6 @@ interface ResolvedBridgeAccess {
 /** Whether a socket address is a literal loopback peer. */
 function isLoopbackAddress(address: string | undefined): boolean {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
-}
-
-/** Whether a normalized hostname is a literal loopback authority. */
-function isLoopbackHostname(hostname: string): boolean {
-  if (hostname === 'localhost' || hostname === '[::1]') return true
-  const parts = hostname.split('.')
-  return parts.length === 4
-    && parts[0] === '127'
-    && parts.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255)
 }
 
 interface ParsedAuthority {
@@ -154,13 +147,6 @@ export function createBridgeRouteGuard(access?: BridgeAccess): (req: IncomingMes
     }
     return true
   }
-}
-
-/** One JSON response. */
-function writeJson(res: ServerResponse, status: number, body: unknown): void {
-  const payload = JSON.stringify(body)
-  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'referrer-policy': 'no-referrer' })
-  res.end(payload)
 }
 
 /** Read a JSON request body (undefined when too large or unparseable). */

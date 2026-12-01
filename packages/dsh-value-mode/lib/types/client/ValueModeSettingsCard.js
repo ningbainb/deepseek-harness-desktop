@@ -8,11 +8,11 @@ import layout from './value-mode-polish.module.css';
 import a11y from './value-mode-a11y.module.css';
 import dockStyles from './value-mode-dock.module.css';
 import { reportValueModeTelemetry } from "./telemetry.js";
-import { en, zh } from "./locales.js";
+import { currentValueModeDictionary } from "./locales.js";
 import { formatValueModeModelLabel } from "./model-label.js";
 export const ValueModeSettingsCard = ({ config, settingsScope, defaultModelScope, onChange, fetchModels, }) => {
     const dock = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('desktop-dock-setting');
-    const copy = typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? en : zh;
+    const copy = currentValueModeDictionary();
     const liveConfig = useValueModeConfig(settingsScope, config);
     const defaultExpert = useSettingsValue(defaultModelScope, undefined);
     const resolved = resolveResolvedConfig(liveConfig, defaultExpert);

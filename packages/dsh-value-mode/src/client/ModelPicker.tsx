@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { ModelCatalogFailure, ModelProviderGroup } from '@deepseek-ai/dsh-api-remotes/client'
 import { BAI_PROVIDER_ID, isPendingBaiModel, type ModelRouteSelection } from '../core/config.ts'
-import { en, zh, type ValueModeLocaleKey } from './locales.ts'
+import { currentValueModeDictionary } from './locales.ts'
 import { CODEX_MODEL_CATALOG_CHANGED, ModelCatalogChangedError, type ModelCatalogLoader } from './model-catalog.ts'
 import styles from './value-mode.module.css'
 import layout from './value-mode-polish.module.css'
@@ -28,14 +28,10 @@ export function sortValueModeProviderGroups(groups: readonly ModelProviderGroup[
     .map(item => item.group)
 }
 
-function catalogText(key: ValueModeLocaleKey): string {
-  return (typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? en : zh)[key]
-}
-
 function errorText(reason: unknown): string {
   if (reason instanceof Error && reason.message.trim()) return reason.message.trim()
   if (typeof reason === 'string' && reason.trim()) return reason.trim()
-  return catalogText('catalogLoadFailed')
+  return currentValueModeDictionary().catalogLoadFailed
 }
 
 export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSelect, onClose, fetchModels }) => {
@@ -95,7 +91,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
     setFailures([])
 
     if (!fetchModels) {
-      setError(catalogText('catalogUnavailable'))
+      setError(currentValueModeDictionary().catalogUnavailable)
       setLoading(false)
       return () => { active = false }
     }
@@ -104,7 +100,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
     const timer = setTimeout(() => {
       if (!active) return
       active = false
-      setError(catalogText('catalogTimeout'))
+      setError(currentValueModeDictionary().catalogTimeout)
       setLoading(false)
     }, 12_000)
     void Promise.resolve().then(async () => {
@@ -155,7 +151,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
           <button type="button" className={styles.button} aria-label="关闭模型选择器" onClick={onClose}>×</button>
         </div>
 
-        {document.querySelector('[data-dsh-relay-access-root]') && <button type="button" className={styles.button} data-dsh-relay-connect="true">{catalogText('baiAccess')}</button>}
+        {document.querySelector('[data-dsh-relay-access-root]') && <button type="button" className={styles.button} data-dsh-relay-connect="true">{currentValueModeDictionary().baiAccess}</button>}
 
         {loading && <div className={styles.desc} role="status">加载已配置模型列表中...</div>}
 

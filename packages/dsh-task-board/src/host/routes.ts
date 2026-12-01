@@ -1,5 +1,6 @@
 /** Safe same-origin Host routes for the profile-isolated Task Board ledger. */
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { writeJson } from './private-json-response.ts'
 import { isLoopbackRequest } from './loopback-request.ts'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 
@@ -13,15 +14,6 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024
 const KEEPALIVE_MS = 15_000
 
 export { isLoopbackRequest as isTrustedTaskBoardRequest }
-
-function writeJson(response: ServerResponse, status: number, value: unknown): void {
-  response.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'referrer-policy': 'no-referrer',
-  })
-  response.end(JSON.stringify(value))
-}
 
 async function readTasks(request: IncomingMessage): Promise<TaskRecord[] | undefined> {
   const chunks: Buffer[] = []

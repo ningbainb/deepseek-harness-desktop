@@ -1,3 +1,4 @@
+import { exactFields } from './cost-mode-events.mjs'
 import { FEATURE_EVENT_POLICY } from './feature-telemetry.mjs'
 import { UPDATE_DIAGNOSTIC_EVENTS, validUpdateEventDiagnostic } from './update-diagnostics.mjs'
 
@@ -183,13 +184,6 @@ const EVENT_POLICY = Object.freeze({
     buckets: new Set(['under-5m', '5-30m', '30-120m', 'over-120m']),
   }),
 })
-
-function exactFields(value, fields) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const keys = Object.keys(value).toSorted()
-  const expected = [...fields].toSorted()
-  return keys.length === expected.length && keys.every((key, index) => key === expected[index])
-}
 
 function operatingSystemFamily(platform, release) {
   if (platform === 'darwin') return 'macos'

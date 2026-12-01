@@ -6,21 +6,13 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { writeJson } from './host/private-json-response.ts'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { BalanceService } from './balance-service.ts'
 import type { LedgerStore } from './ledger-store.ts'
 
 export const BALANCE_API_PATH = '/api/live-stats/balance'
 export const STATS_API_PATH = '/api/live-stats/stats'
-
-function writeJson(response: ServerResponse, status: number, value: unknown): void {
-  response.writeHead(status, {
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'referrer-policy': 'no-referrer',
-  })
-  response.end(JSON.stringify(value))
-}
 
 export function makeLiveStatsRoutes(options: {
   service: BalanceService

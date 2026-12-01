@@ -113,8 +113,20 @@ test('workspace imports follow the installed link and exclude registry copies wi
   const registry = join(cwd, 'node_modules', '.pnpm', 'theme@1.0.0', 'node_modules', '@example', 'theme')
   for (const [directory, name] of [[settings, 'settings'], [theme, 'theme'], [desktop, 'desktop'], [registry, 'theme']]) {
     mkdirSync(join(directory, 'src'), { recursive: true })
-    writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: '@example/' + name, exports: { './src/*': './src/*' } }))
+    writeFileSync(join(directory, 'package.json'), JSON.stringify({
+      name: '@example/' + name,
+      exports: {
+        '.': { types: './lib/index.d.ts', default: './dist/index.js' },
+        './runtime': './dist/index.js',
+        './src/*': './src/*',
+        './redirect': './redirect/index.d.ts',
+      },
+    }))
     writeFileSync(join(directory, 'src/index.ts'), 'export const value = 1\n')
+    mkdirSync(join(directory, 'lib'))
+    mkdirSync(join(directory, 'dist'))
+    writeFileSync(join(directory, 'lib/index.d.ts'), 'export declare const value: number\n')
+    writeFileSync(join(directory, 'dist/index.js'), 'export const value = 1\n')
   }
   function linkDependency(importer, name, installedPackage) {
     const scope = join(importer, 'node_modules', '@example')
@@ -124,9 +136,21 @@ test('workspace imports follow the installed link and exclude registry copies wi
   linkDependency(settings, 'theme', theme)
   linkDependency(theme, 'settings', settings)
   linkDependency(desktop, 'theme', registry)
-  const consumer = "export { value } from '@example/theme/src/index.ts'\n"
+  // A registry package can point an export at a workspace artifact, and vice versa.
+  symlinkSync(join(theme, 'lib'), join(registry, 'redirect'), 'junction')
+  symlinkSync(join(registry, 'lib'), join(theme, 'redirect'), 'junction')
+  const consumer = [
+    "export { value } from '@example/theme/src/index.ts'",
+    "export type { value as Compiled } from '@example/theme'",
+    "export const load = () => import('@example/theme/runtime')",
+    "export type { value as Redirected } from '@example/theme/redirect'",
+  ].join('\n')
   writeFileSync(join(settings, 'src/index.ts'), consumer)
   writeFileSync(join(desktop, 'src/index.ts'), consumer)
+  writeFileSync(join(theme, 'src/index.ts'), [
+    "export { value } from '@example/theme'",
+    "export { value as relativeValue } from '../dist/index.js'",
+  ].join('\n'))
   writeFileSync(join(cwd, '.gitignore'), 'node_modules/\n')
   execFileSync('git', ['init', '--quiet'], { cwd })
   const script = fileURLToPath(new URL('./architecture-map.mjs', import.meta.url))
@@ -134,6 +158,11 @@ test('workspace imports follow the installed link and exclude registry copies wi
   const report = JSON.parse(execFileSync(process.execPath, [script], options))
   assert.deepEqual(report.localImports, [
     { file: 'packages/settings/src/index.ts', target: 'packages/theme/src/index.ts', kind: 'static' },
+  ])
+  assert.deepEqual(report.workspaceArtifactImports, [
+    { file: 'packages/settings/src/index.ts', specifier: '@example/theme', packageName: '@example/theme', target: 'packages/theme/lib/index.d.ts', kind: 'type' },
+    { file: 'packages/settings/src/index.ts', specifier: '@example/theme/runtime', packageName: '@example/theme', target: 'packages/theme/dist/index.js', kind: 'dynamic' },
+    { file: 'packages/theme/src/index.ts', specifier: '@example/theme', packageName: '@example/theme', target: 'packages/theme/lib/index.d.ts', kind: 'static' },
   ])
   execFileSync(process.execPath, [script, '--check'], options)
   writeFileSync(join(theme, 'src/index.ts'), "export type { value } from '@example/settings/src/index.ts'\n")

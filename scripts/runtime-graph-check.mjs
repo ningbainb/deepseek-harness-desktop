@@ -91,8 +91,11 @@ export function parseLockfileResolutions(lockfileText) {
   if (typeof lockfileText !== 'string' || lockfileText.length === 0) return resolutions
   // Scope the scan to the `packages:` section; ignores `importers:` and
   // `snapshots:` which repeat the same names in a different shape.
-  const header = /^packages:\s*$/m.exec(lockfileText)
-  const section = header ? lockfileText.slice(header.index + header[0].length) : lockfileText
+  const header = /^packages:[ \t]*(?:#.*)?\r?$/m.exec(lockfileText)
+  if (!header) return resolutions
+  const body = lockfileText.slice(header.index + header[0].length)
+  const nextSection = body.search(/^[^\s#]/m)
+  const section = nextSection === -1 ? body : body.slice(0, nextSection)
   for (const match of section.matchAll(PACKAGE_ENTRY)) {
     const [, name, version] = match
     if (!resolutions.has(name)) resolutions.set(name, new Set())
