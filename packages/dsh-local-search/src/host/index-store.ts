@@ -188,8 +188,16 @@ function bestVectors(candidates: Iterable<{ document: SearchDocument; bytes: Int
     if (bytes.length !== vector.length) continue
     const score = vectorSimilarity(bytes, vector)
     if (score <= 0 || (best.length === MAX_CHANNEL_RESULTS && score < best.at(-1)!.score)) continue
-    best.push({ document, score })
-    best.sort((a, b) => b.score - a.score || byRecency(a.document, b.document))
+    // Insert after existing ties so the first equally ranked candidate keeps its place at the cutoff.
+    let low = 0, high = best.length
+    while (low < high) {
+      const middle = Math.floor((low + high) / 2)
+      const other = best[middle]!
+      if (score > other.score || (score === other.score && byRecency(document, other.document) < 0)) high = middle
+      else low = middle + 1
+    }
+    if (low === MAX_CHANNEL_RESULTS) continue
+    best.splice(low, 0, { document, score })
     if (best.length > MAX_CHANNEL_RESULTS) best.pop()
   }
   return best.map(row => row.document)

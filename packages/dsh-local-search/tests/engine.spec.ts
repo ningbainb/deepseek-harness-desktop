@@ -92,6 +92,27 @@ test('retains BM25 and quantized vector ranking without native SQLite', () => {
   }
 })
 
+test('retains the first equally ranked vector at the top-50 cutoff', () => {
+  const index = new PrincipalIndex('.', 'vector-cutoff', { forceFallback: true })
+  const base = { scope: 'global' as const, title: '', text: '', updatedAt: 1, vector: [1, 0] }
+  const recentIds = Array.from({ length: 48 }, (_, n) => 'recent-' + String(n).padStart(2, '0'))
+  const composed = 'caf\u00e9', decomposed = 'cafe\u0301'
+  try {
+    for (const [first, second] of [[composed, decomposed], [decomposed, composed]] as const) {
+      index.replace('knowledge', 'docs', first, [
+        { ...base, id: 'low-similarity', vector: [1, 1], pinned: true },
+        { ...base, id: 'z' }, { ...base, id: first }, { ...base, id: second },
+        ...recentIds.toReversed().map(id => ({ ...base, id, updatedAt: 2 })),
+        { ...base, id: 'pinned', pinned: true },
+        { ...base, id: 'orthogonal', vector: [0, 1] },
+        { ...base, id: 'other-dimension', vector: [1, 0, 0] },
+      ])
+      expect(index.search('unmatched', { namespace: 'knowledge', vector: [1, 0], now: 1, limit: 50 })
+        .map(hit => hit.id)).toEqual(['pinned', ...recentIds, first])
+    }
+  } finally { index.close() }
+})
+
 test('backfills a true dimension-specific vec0 table and filters before the nearest-neighbor cutoff', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-vec0-'))
   const first = new PrincipalIndex(root, 'alpha', { nativeVector: false })
