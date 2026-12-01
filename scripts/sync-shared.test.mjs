@@ -30,7 +30,7 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 107)
+  assert.equal(entries.length, 109)
   for (const [file, directory, consumers] of [
     ['aside-messages.ts', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
     ['SessionAside.tsx', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
@@ -92,6 +92,10 @@ test('copies cover each client and host helper and its consuming plugins', () =>
   assert.deepEqual(entries.filter(entry => entry.file === 'repair-path.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/repair-path.mjs'),
     join(REPO_ROOT, 'packages/dsh-desktop-repair/src/repair-path.mjs'),
+  ])
+  assert.deepEqual(entries.filter(entry => entry.file === 'plain-record.mjs').map(entry => entry.target), [
+    join(REPO_ROOT, 'apps/dsh-desktop/src/plain-record.mjs'),
+    join(REPO_ROOT, 'packages/dsh-desktop-compat/src/plain-record.mjs'),
   ])
   const clientTrio = entries.filter(entry => entry.sourceRel.startsWith('shared/client/settings/'))
   assert.equal(clientTrio.length, 18)

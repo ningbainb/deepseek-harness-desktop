@@ -1,5 +1,8 @@
 import { createCipheriv, createDecipheriv, pbkdf2, randomBytes } from 'node:crypto'
 import { promisify } from 'node:util'
+import { isPlainRecord as isRecord } from '../plain-record.mjs'
+
+export { isRecord }
 
 export const SYNC_DOMAINS = Object.freeze(['memory', 'plays', 'apps'])
 export const MAX_SYNC_PLAINTEXT = 32 * 1024 * 1024
@@ -21,12 +24,6 @@ export class SyncError extends Error {
     this.code = code
     if (details !== undefined) this.details = details
   }
-}
-
-export function isRecord(value) {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
 }
 
 function validateData(value, forbidden, depth = 0, budget = { nodes: 500_000 }) {

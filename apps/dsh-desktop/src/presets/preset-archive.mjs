@@ -1,4 +1,5 @@
 import { zipCentralEntries } from '../zip-central-directory.mjs'
+import { isPlainRecord } from '../plain-record.mjs'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, writeFile } from 'node:fs/promises'
@@ -67,14 +68,8 @@ function parseJson(bytes, path) {
   }
 }
 
-function isPlainObject(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
-
 function assertExactKeys(value, allowed, label) {
-  if (!isPlainObject(value)) throw new TypeError(`${label} must be an object`)
+  if (!isPlainRecord(value)) throw new TypeError(`${label} must be an object`)
   for (const key of Object.keys(value)) {
     if (!allowed.has(key)) throw new TypeError(`${label} contains unsupported field ${key}`)
   }
@@ -99,7 +94,7 @@ function assertNoSecretsOrUnsafeValues(value, label, depth = 0) {
     value.forEach((item, index) => assertNoSecretsOrUnsafeValues(item, `${label}[${index}]`, depth + 1))
     return
   }
-  if (isPlainObject(value)) {
+  if (isPlainRecord(value)) {
     for (const [key, item] of Object.entries(value)) {
       if (SECRET_NAME_PATTERN.test(key)) throw new TypeError(`${label} contains secret field ${key}`)
       assertNoSecretsOrUnsafeValues(item, `${label}.${key}`, depth + 1)
@@ -170,7 +165,7 @@ export function inspectPresetZip(raw, limits = PRESET_LIMITS) {
 }
 
 function validateManifest(value) {
-  if (!isPlainObject(value)) throw new TypeError('dsh-preset.json must be an object')
+  if (!isPlainRecord(value)) throw new TypeError('dsh-preset.json must be an object')
   if (!Number.isInteger(value.formatVersion) || value.formatVersion < 1) throw new TypeError('preset formatVersion is invalid')
   if (value.formatVersion !== PRESET_FORMAT_VERSION) {
     const direction = value.formatVersion > PRESET_FORMAT_VERSION
@@ -183,7 +178,7 @@ function validateManifest(value) {
     throw new TypeError('preset description is invalid')
   }
   if (typeof value.createdAt !== 'string' || Number.isNaN(Date.parse(value.createdAt))) throw new TypeError('preset createdAt is invalid')
-  if (!isPlainObject(value.source)) throw new TypeError('preset source must be an object')
+  if (!isPlainRecord(value.source)) throw new TypeError('preset source must be an object')
   if (semver.valid(value.source.desktopVersion) === null || semver.valid(value.source.runtimeVersion) === null) {
     throw new TypeError('preset source versions must be exact semantic versions')
   }
@@ -231,7 +226,7 @@ function validatePackages(value) {
 }
 
 function validateSettings(value) {
-  if (!isPlainObject(value)) throw new TypeError('settings.json must be an object')
+  if (!isPlainRecord(value)) throw new TypeError('settings.json must be an object')
   for (const key of Object.keys(value)) {
     if (!ALLOWED_SETTINGS.has(key)) throw new TypeError(`settings.json field is not allowlisted: ${key}`)
   }
@@ -241,7 +236,7 @@ function validateSettings(value) {
 
 /** Select only portable settings and report every field intentionally omitted from export. */
 export function selectPortableSettings(value) {
-  if (!isPlainObject(value)) throw new TypeError('desktop settings must be an object')
+  if (!isPlainRecord(value)) throw new TypeError('desktop settings must be an object')
   const settings = {}
   const skipped = []
   for (const [key, item] of Object.entries(value)) {
@@ -320,7 +315,7 @@ export function readPresetBuffer(raw) {
 
   const integrity = parseJson(files['integrity.json'], 'integrity.json')
   assertExactKeys(integrity, new Set(['algorithm', 'files']), 'integrity.json')
-  if (integrity.algorithm !== 'sha256' || !isPlainObject(integrity.files)) throw new TypeError('preset integrity schema is invalid')
+  if (integrity.algorithm !== 'sha256' || !isPlainRecord(integrity.files)) throw new TypeError('preset integrity schema is invalid')
   const payloadPaths = Object.keys(files).filter((path) => path !== 'integrity.json').toSorted()
   if (JSON.stringify(Object.keys(integrity.files).toSorted()) !== JSON.stringify(payloadPaths)) {
     throw new TypeError('preset integrity file list does not match archive contents')

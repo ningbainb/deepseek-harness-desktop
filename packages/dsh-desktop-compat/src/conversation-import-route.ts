@@ -8,6 +8,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { desktopJsonPost, writeJson } from './desktop-json-post.ts'
+import { isPlainRecord } from './plain-record.mjs'
 import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV } from './workspace-file-open-policy.ts'
 
 export const DESKTOP_CONVERSATION_IMPORT_PATH = '/desktop/conversation-import'
@@ -100,12 +101,6 @@ function failure(code: string, message: string): ImportFailure {
   return { ok: false, error: { code, message } }
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
-
 function persistSessionTitle(
   ctx: ConversationImportContext,
   session: unknown,
@@ -153,7 +148,7 @@ function normalizeRequest(value: unknown): {
   createdAt?: number
   seed: readonly SessionEvent[]
 } | undefined {
-  if (!isPlainObject(value)) return undefined
+  if (!isPlainRecord(value)) return undefined
   const allowed = new Set(['projectCwd', 'title', 'importId', 'sessionId', 'createdAt', 'seed'])
   if (Object.keys(value).some((key) => !allowed.has(key))) return undefined
 
@@ -185,7 +180,7 @@ function normalizeRequest(value: unknown): {
   }
 
   if (!Array.isArray(value.seed) || value.seed.length > MAX_SEED_EVENTS) return undefined
-  if (value.seed.some((event) => !isPlainObject(event))) return undefined
+  if (value.seed.some((event) => !isPlainRecord(event))) return undefined
 
   return { projectCwd, title, importId, sessionId, createdAt, seed: value.seed as readonly SessionEvent[] }
 }

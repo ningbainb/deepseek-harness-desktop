@@ -1,4 +1,5 @@
 import { zipCentralEntries } from './zip-central-directory.mjs'
+import { isPlainRecord } from './plain-record.mjs'
 import { spawn as nodeSpawn } from 'node:child_process'
 import { createHash as nodeCreateHash } from 'node:crypto'
 import { createReadStream as nodeCreateReadStream } from 'node:fs'
@@ -48,14 +49,8 @@ const NORMALIZED_MANIFESTS = new WeakSet()
 const NORMALIZED_RELEASES = new WeakSet()
 const NORMALIZED_INSTALL_STATES = new WeakSet()
 
-function isRecord(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const prototype = Object.getPrototypeOf(value)
-  return prototype === Object.prototype || prototype === null
-}
-
 function assertExactKeys(value, keys, label) {
-  if (!isRecord(value)) throw new TypeError(`${label} must be an object`)
+  if (!isPlainRecord(value)) throw new TypeError(`${label} must be an object`)
   const actual = Object.keys(value).toSorted()
   const expected = [...keys].toSorted()
   if (actual.length !== expected.length || actual.some((key, index) => key !== expected[index])) {
@@ -614,7 +609,7 @@ export async function verifyManagedGitArchive({
 }
 
 function normalizeZipLimits(value) {
-  if (!isRecord(value)) throw new TypeError('managed Git ZIP limits must be an object')
+  if (!isPlainRecord(value)) throw new TypeError('managed Git ZIP limits must be an object')
   const keys = ['archiveBytes', 'entries', 'entryBytes', 'totalBytes', 'compressionRatio']
   for (const key of keys) {
     if (!Number.isSafeInteger(value[key]) || value[key] <= 0) throw new TypeError(`managed Git ZIP limit ${key} is invalid`)
@@ -866,7 +861,7 @@ async function renameManagedGitDirectory(fs, source, destination) {
 }
 
 function assertFsDependencies(fs, required) {
-  if (!isRecord(fs) || required.some((name) => typeof fs[name] !== 'function')) {
+  if (!isPlainRecord(fs) || required.some((name) => typeof fs[name] !== 'function')) {
     throw new TypeError('managed Git filesystem dependencies are invalid')
   }
 }

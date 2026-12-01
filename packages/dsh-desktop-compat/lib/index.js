@@ -3813,6 +3813,14 @@ function desktopJsonPost(capabilityToken, maxBodyBytes, handleBody) {
 	};
 }
 //#endregion
+//#region src/plain-record.mjs
+/** Accept ordinary records and dictionaries created with a null prototype. */
+function isPlainRecord(value) {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+}
+//#endregion
 //#region src/conversation-import-route.ts
 /** Loopback-only Host route for importing an external transcript as a DSH session. */
 const DESKTOP_CONVERSATION_IMPORT_PATH = "/desktop/conversation-import";
@@ -3863,11 +3871,6 @@ function failure$1(code, message) {
 		}
 	};
 }
-function isPlainObject$1(value) {
-	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-	const prototype = Object.getPrototypeOf(value);
-	return prototype === Object.prototype || prototype === null;
-}
 function persistSessionTitle(ctx, session, title) {
 	let titleService;
 	if (typeof ctx.get === "function") try {
@@ -3888,7 +3891,7 @@ function persistSessionTitle(ctx, session, title) {
 	return title;
 }
 function normalizeRequest$1(value) {
-	if (!isPlainObject$1(value)) return void 0;
+	if (!isPlainRecord(value)) return void 0;
 	const allowed = /* @__PURE__ */ new Set([
 		"projectCwd",
 		"title",
@@ -3921,7 +3924,7 @@ function normalizeRequest$1(value) {
 		createdAt = value.createdAt;
 	}
 	if (!Array.isArray(value.seed) || value.seed.length > MAX_SEED_EVENTS) return void 0;
-	if (value.seed.some((event) => !isPlainObject$1(event))) return void 0;
+	if (value.seed.some((event) => !isPlainRecord(event))) return void 0;
 	return {
 		projectCwd,
 		title,
