@@ -1,12 +1,11 @@
-import { spawn } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
+import { APP_DIRECTORY, runPackageCommand } from './package-command.mjs'
 import { prepareReleaseDirectory } from './prepare-release-directory.mjs'
 import { defaultReleaseChannel } from '../src/release-manifest.mjs'
 
-const APP_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const ELECTRON_BUILDER_BIN = join(APP_DIRECTORY, 'node_modules', '.bin', 'electron-builder')
 const PACKAGE_MANIFEST = JSON.parse(await readFile(resolve(APP_DIRECTORY, 'package.json'), 'utf8'))
 const RELEASE_CHANNEL = defaultReleaseChannel({
@@ -54,33 +53,10 @@ export function packEnvironment(env = process.env) {
   }
 }
 
-function spawnProcess(command, args, env) {
-  return spawn(command, args, {
-    cwd: APP_DIRECTORY,
-    env,
-    stdio: 'inherit',
-    shell: false,
-  })
-}
-
-function run(command, args, env = process.env) {
-  return new Promise((resolveRun, reject) => {
-    const child = spawnProcess(command, args, env)
-    child.once('error', reject)
-    child.once('exit', (code, signal) => {
-      if (code === 0) {
-        resolveRun()
-        return
-      }
-      reject(new Error(`${command} ${args.join(' ')} exited with ${signal || `code ${code}`}`))
-    })
-  })
-}
-
 export async function packLinux({
   argv = process.argv.slice(2),
   platform = process.platform,
-  runCommand = run,
+  runCommand = runPackageCommand,
   prepare = prepareReleaseDirectory,
   releaseChannel = RELEASE_CHANNEL,
 } = {}) {
