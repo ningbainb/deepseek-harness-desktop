@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { json } from 'node:stream/consumers'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, realpathSync } from 'node:fs'
 import { relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { visitSourceImports } from './source-imports.mjs'
@@ -26,27 +26,53 @@ const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--
   .filter(file => existsSync(file))
   .sort()
 const sourceFiles = new Set(files)
-const names = new Set(workspaces.map(({ manifest }) => manifest.name))
+const workspaceRoots = new Map(workspaces.map(({ directory, manifest }) => [manifest.name, realpathSync(directory)]))
 const edgeKinds = { 'static-import': 'static', 'static-export': 'static', 'dynamic-import': 'dynamic', require: 'require' }
 const localImports = []
+const workspaceArtifactImports = []
 const bodies = new Map()
 const options = { allowJs: true, moduleResolution: ts.ModuleResolutionKind.Bundler }
 const moduleCache = ts.createModuleResolutionCache(process.cwd(), ts.sys.useCaseSensitiveFileNames ? s => s : s => s.toLowerCase(), options)
 
+function workspaceArtifactTarget(packageName, resolvedModule) {
+  const workspaceRoot = workspaceRoots.get(packageName)
+  const physicalFile = realpathSync(resolvedModule.resolvedFileName)
+  const subpath = relative(workspaceRoot, physicalFile).split(sep).join('/')
+  if (!/^(?:lib|dist)\//u.test(subpath) || subpath.split('/').includes('node_modules')) return
+
+  // Check the installed package itself too: a registry copy can symlink an
+  // individual export into the workspace without being a workspace link.
+  const lookupPath = resolvedModule.originalPath ?? resolvedModule.resolvedFileName
+  const marker = '/node_modules/' + packageName + '/'
+  const start = lookupPath.lastIndexOf(marker)
+  if (start >= 0) {
+    const installedRoot = lookupPath.slice(0, start + marker.length - 1)
+    if (relative(workspaceRoot, realpathSync(installedRoot)) !== '') return
+  } else {
+    // A package self-reference can resolve without going through node_modules.
+    const lookupSubpath = relative(workspaceRoot, lookupPath).split(sep).join('/')
+    if (!/^(?:lib|dist)\//u.test(lookupSubpath)) return
+  }
+  return relative(process.cwd(), physicalFile).split(sep).join('/')
+}
+
 for (const file of files) {
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
   visitSourceImports(source, (_node, specifier, kind, typeOnly) => {
-    if (!specifier.startsWith('.')) {
-      const packageName = specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/')
-      if (!names.has(packageName)) return
-    }
+    const packageName = specifier.startsWith('.') ? undefined : specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/')
+    if (packageName !== undefined && !workspaceRoots.has(packageName)) return
     // The containing file's installed link determines whether a package reference
     // reaches workspace source. Registry copies resolve outside the source set.
     const result = ts.resolveModuleName(specifier, resolve(file), options, ts.sys, moduleCache)
     if (!result.resolvedModule) return
     const target = relative(process.cwd(), result.resolvedModule.resolvedFileName).split(sep).join('/')
-    if (!sourceFiles.has(target)) return
-    localImports.push({ file, target, kind: typeOnly ? 'type' : edgeKinds[kind] })
+    const edgeKind = typeOnly ? 'type' : edgeKinds[kind]
+    if (sourceFiles.has(target)) {
+      localImports.push({ file, target, kind: edgeKind })
+    } else if (packageName !== undefined) {
+      const artifact = workspaceArtifactTarget(packageName, result.resolvedModule)
+      if (artifact) workspaceArtifactImports.push({ file, specifier, packageName, target: artifact, kind: edgeKind })
+    }
   })
   for (const statement of source.statements) {
     if (!ts.isFunctionDeclaration(statement) || !statement.name || !statement.body) continue
@@ -63,7 +89,7 @@ const packages = workspaces.map(({ directory, manifest }) => {
   const dependencies = []
   for (const kind of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
     for (const [name, specifier] of Object.entries(manifest[kind] ?? {})) {
-      if (names.has(name)) dependencies.push({ name, kind, specifier })
+      if (workspaceRoots.has(name)) dependencies.push({ name, kind, specifier })
     }
   }
   return { directory, name: manifest.name, dependencies }
@@ -155,6 +181,6 @@ if (process.argv.includes('--check')) {
     if (independent.length > 1) independentDuplicateFunctions.push({ name, files: independent })
   }
   process.stdout.write(JSON.stringify({
-    packages, files, localImports, duplicateFunctions, independentDuplicateFunctions, mirroredDuplicateFunctions,
+    packages, files, localImports, workspaceArtifactImports, duplicateFunctions, independentDuplicateFunctions, mirroredDuplicateFunctions,
   }, null, 2) + '\n')
 }
