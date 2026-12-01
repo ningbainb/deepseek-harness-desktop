@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve, sep } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -8,6 +10,49 @@ import ts from 'typescript'
 // These packages export ./src/*. A consumer can import a single module without
 // loading the plugin entry point and its Cordis or slot type augmentations.
 const packages = fileURLToPath(new URL('../packages/', import.meta.url))
+
+function missingDeclarationSources(root) {
+  const maps = execFileSync('git', ['ls-files', '-z', '--',
+    ':(glob)packages/*/lib/**/*.d.ts.map', ':(glob)packages/skins/*/lib/**/*.d.ts.map',
+  ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean)
+  const missing = []
+  for (const map of maps) {
+    if (map.split('/').some(segment => ['fixtures', 'node_modules', 'vendor'].includes(segment))) continue
+    const file = join(root, map)
+    if (!existsSync(file)) continue
+    const { sourceRoot = '', sources } = JSON.parse(readFileSync(file, 'utf8'))
+    const sourceDirectory = join(root, map.slice(0, map.indexOf('/lib/')), 'src')
+    for (const source of sources) {
+      const target = resolve(dirname(file), sourceRoot, source)
+      if (target.startsWith(sourceDirectory + sep) && !statSync(target, { throwIfNoEntry: false })?.isFile()) {
+        missing.push(`${map} -> ${source}`)
+      }
+    }
+  }
+  return missing
+}
+
+test('tracked declaration maps point to existing package sources', () => {
+  assert.deepEqual(missingDeclarationSources(resolve(packages, '..')), [])
+})
+
+test('a missing package source is reported only for a tracked declaration map', t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-declaration-map-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const pkg = join(root, 'packages', 'example')
+  mkdirSync(join(pkg, 'src'), { recursive: true })
+  mkdirSync(join(pkg, 'lib'), { recursive: true })
+  const source = join(pkg, 'src', 'feature.ts')
+  writeFileSync(source, 'export {}')
+  writeFileSync(join(pkg, 'lib', 'feature.d.ts.map'), JSON.stringify({ sourceRoot: '../src', sources: ['feature.ts', '../vendor/external.ts'] }))
+  writeFileSync(join(pkg, 'lib', 'untracked.d.ts.map'), JSON.stringify({ sources: ['../src/never-present.ts'] }))
+  execFileSync('git', ['init', '--quiet'], { cwd: root })
+  execFileSync('git', ['add', 'packages/example/lib/feature.d.ts.map', 'packages/example/src/feature.ts'], { cwd: root })
+  assert.deepEqual(missingDeclarationSources(root), [])
+  rmSync(source)
+  assert.deepEqual(missingDeclarationSources(root), ['packages/example/lib/feature.d.ts.map -> feature.ts'])
+})
+
 const cases = [
   ['dsh-git-graph/tsconfig.client.json', ['src/client/chips/BranchChip.tsx', 'src/css-modules.d.ts']],
   ['dsh-tool-describe-image/tsconfig.host.json', ['src/model-capability.ts']],
