@@ -5,9 +5,10 @@
  * actions arrive through props from the entry's behavior component.
  */
 import clsx from 'clsx'
+import { useRef } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import {
-  IconCloseOutlineMedium, IconCopyOutlineMedium, IconLinkOutlineMedium, IconRefreshOutlineMedium, IconStopFillMedium,
+  IconCloseOutlineMedium, IconCopyOutlineMedium, IconLinkOutlineMedium, IconRefreshOutlineMedium, IconStopFillMedium, useModalLayer,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import type { DesktopAvailability, LocalLanGatewayStatus } from '@ningbainb/dsh-desktop-client'
@@ -98,16 +99,18 @@ export function RemotePanel({
   onEnableLan = () => {},
   onDisableLan = () => {},
 }: RemotePanelProps) {
+  const dialog = useRef<HTMLDivElement>(null)
+  useModalLayer(dialog, true, onClose)
   const localGateway = lanGateway !== undefined && !('available' in lanGateway) ? lanGateway : undefined
   return (
-    <div className={css.panel} role="dialog" aria-modal="true" aria-label={t('title')}>
+    <div ref={dialog} className={css.panel} role="dialog" aria-modal="true" aria-label={t('title')}>
       <div className={css.header}>
         <div className={css.heading}>
           <h2 className={css.title}>{t('title')}</h2>
           <p className={css.subtitle}>{t('subtitle')}</p>
         </div>
         {state.kind !== 'loopback-required' && <DshHostSelector t={t} showLabel />}
-        <button type="button" className={css.close} aria-label={t('close.label')} onClick={onClose}>
+        <button type="button" className={css.close} data-modal-autofocus="" aria-label={t('close.label')} onClick={onClose}>
           <IconCloseOutlineMedium size={14} />
         </button>
       </div>

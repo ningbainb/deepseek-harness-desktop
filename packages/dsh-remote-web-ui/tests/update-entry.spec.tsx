@@ -6,18 +6,6 @@ import type { UpdateStatus } from '../src/update.ts'
 import { UpdateEntry, type UpdateEntryProps } from '../src/client/UpdateEntry.tsx'
 import { en } from '../src/client/locales.ts'
 
-// The npm SDK's client half is a closure-factory bundle (not importable
-// under vitest); the ui-primitives icons used by the panel resolve through
-// the platform module table, so stub the value import minimally.
-vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
-  IconCloseOutline16: () => null,
-  IconCloseOutlineMedium: () => null,
-  IconRefreshOutline16: () => null,
-  IconRefreshOutlineMedium: () => null,
-  IconDownloadOutline16: () => null,
-  IconDownloadOutlineMedium: () => null,
-}))
-
 // English dictionary translate stub with {param} interpolation.
 const messages: Readonly<Record<string, string>> = en
 const t: UpdateEntryProps['t'] = (key, params) => {
@@ -82,6 +70,17 @@ afterEach(() => {
 })
 
 describe("UpdateEntry", () => {
+  it('focuses the update dialog and returns focus to its trigger on Escape', async () => {
+    mount(upToDateStatus())
+    const trigger = screen.getByRole('button', { name: 'Check for updates' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    expect(document.activeElement).toBe(await screen.findByRole('button', { name: 'Close update panel' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+  })
+
   it("delegates to the desktop updater when the Electron bridge is present", async () => {
     const checkForUpdates = vi.fn(async () => true)
     Object.defineProperty(window, 'dshDesktop', {

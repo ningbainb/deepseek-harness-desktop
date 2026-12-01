@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** The sidebar entry + panel: issue flow, status stream, and the three actions. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { WorkspaceSnapshot } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { ConfigFormSnapshot } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { GlobalStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
@@ -33,6 +33,7 @@ const t: RemoteEntryProps['t'] = (key, params) => {
 
 const neverHook = (): never => { throw new Error('shell must not read this hook') }
 const unusedStandardHooks: Omit<GlobalStandardProps, 'useWorkspaces'> = {
+  useContextMenu: neverHook,
   useSessions: neverHook,
   useRemoteAccess: neverHook,
   usePanelInfo: neverHook,
@@ -106,6 +107,49 @@ afterEach(() => {
 })
 
 describe('RemoteEntry', () => {
+  it('does not open a status stream when Escape dismisses a pending pairing request', async () => {
+    const { fetch } = mount()
+    const pending = Promise.withResolvers<Response>()
+    fetch.mockImplementationOnce(() => pending.promise)
+    const trigger = screen.getByRole('button', { name: 'Mobile remote control' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    expect(trigger.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(trigger.getAttribute('aria-expanded')).toBe('false')
+    await act(async () => pending.resolve(Response.json({
+      ok: true, token: 'one', url: 'http://localhost/?pair=one', expiresAt: Date.now() + 60000, lanAddresses: ['127.0.0.1'],
+    })))
+    expect(FakeEventSource.instances).toHaveLength(0)
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('keeps keyboard focus in the pairing dialog and dismisses nested host settings first', async () => {
+    mount()
+    const trigger = screen.getByRole('button', { name: 'Mobile remote control' })
+    trigger.focus()
+    fireEvent.click(trigger)
+    const close = screen.getByRole('button', { name: 'Close mobile remote control panel' })
+    expect(document.activeElement).toBe(close)
+    const hosts = screen.getByRole('button', { name: 'DSH hosts' })
+    const last = await screen.findByRole('button', { name: 'Copy link' })
+    last.focus()
+    fireEvent.keyDown(last, { key: 'Tab' })
+    expect(document.activeElement).toBe(hosts)
+    fireEvent.keyDown(hosts, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(last)
+    hosts.focus()
+    fireEvent.click(hosts)
+    expect(screen.getAllByRole('dialog')).toHaveLength(2)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.getAllByRole('dialog')).toHaveLength(1)
+    expect(document.activeElement).toBe(hosts)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(trigger)
+    expect(FakeEventSource.instances[0]?.closed).toBe(true)
+  })
+
   it('opens the panel on trigger click: title, subtitle, QR card, hint, actions', async () => {
     const { fetch } = mount()
     fireEvent.click(screen.getByRole('button', { name: 'Mobile remote control' }))

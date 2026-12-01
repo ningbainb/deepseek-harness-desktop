@@ -86,6 +86,7 @@ export function RemoteEntry({ wide, sessions, workspaces, useWorkspaces, t }: Re
   const [lanGatewayBusy, setLanGatewayBusy] = useState(false)
   const [selectedLanAddress, setSelectedLanAddress] = useState<string | undefined>(undefined)
   const eventSource = useRef<EventSource | undefined>(undefined)
+  const opening = useRef(0)
 
   // The current workspace (the recent-workspace projection the shell's New
   // Session flow targets) — the deep-link target for the phone.
@@ -109,6 +110,7 @@ export function RemoteEntry({ wide, sessions, workspaces, useWorkspaces, t }: Re
   const workspaceId = currentWorkspaceId ?? workspaceList.items[0]?.workspaceId ?? legacyWorkspaceId
 
   const closeEventSource = useCallback(() => {
+    opening.current++
     eventSource.current?.close()
     eventSource.current = undefined
   }, [])
@@ -150,8 +152,10 @@ export function RemoteEntry({ wide, sessions, workspaces, useWorkspaces, t }: Re
   }, [workspaceId])
 
   const openPanel = useCallback(async (): Promise<void> => {
+    const attempt = ++opening.current
     setOpen(true)
     const [next, gateway] = await Promise.all([mint(), desktopClient.getLocalLanGatewayStatus()])
+    if (attempt !== opening.current) return
     setLanGateway(gateway)
     if (!('available' in gateway)) setSelectedLanAddress(gateway.address ?? gateway.availableAddresses[0])
     setState(next)
@@ -257,7 +261,7 @@ export function RemoteEntry({ wide, sessions, workspaces, useWorkspaces, t }: Re
     <>
       <div className={css.entryRow} data-rail={wide ? undefined : 'rail'}>
         <UpdateEntry wide={wide} t={t} />
-        <TooltipAnchor wide={wide} label={t('entry.label')} onClick={openPanel} />
+        <TooltipAnchor wide={wide} label={t('entry.label')} open={open} onClick={openPanel} />
       </div>
       {open && createPortal((
         <div className={css.overlay} role="presentation">
@@ -286,13 +290,15 @@ export function RemoteEntry({ wide, sessions, workspaces, useWorkspaces, t }: Re
 }
 
 /** The trigger: an icon button matching the settings rail/row geometry. */
-function TooltipAnchor({ wide, label, onClick }: { wide: boolean; label: string; onClick: () => void }) {
+function TooltipAnchor({ wide, label, open, onClick }: { wide: boolean; label: string; open: boolean; onClick: () => void }) {
   return (
     <button
       type="button"
       className={css.trigger}
       data-wide={wide ? undefined : 'rail'}
       aria-label={label}
+      aria-haspopup="dialog"
+      aria-expanded={open}
       title={label}
       onClick={onClick}
     >

@@ -556,6 +556,7 @@
       "desktopMount": "via-legacy-web-all",
       "desktopPatchId": "web-ui-remote-web-ui",
       "features": [
+        "pairing-and-update-dialogs-own-keyboard-focus-and-restore-the-invoking-control",
         "paired-workbench-scope-and-stable-prompt-request-identity",
         "mobile-approval-reconciles-uncertain-receipts-before-explicit-retry",
         "mobile-activity-navigation-disposes-superseded-workspace-lookups",

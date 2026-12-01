@@ -5,7 +5,8 @@
  * through props from the entry behavior component.
  */
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
-import { IconCloseOutlineMedium, IconRefreshOutlineMedium } from '@deepseek-ai/dsh-client-ui-primitives'
+import { useRef } from 'react'
+import { IconCloseOutlineMedium, IconRefreshOutlineMedium, useModalLayer } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { UpdateRunResult, UpdateStatus } from '../update.ts'
 import css from "./remote.module.css"
 
@@ -42,11 +43,13 @@ function anchorLatest(status: UpdateStatus | undefined): string | undefined {
  * @returns the panel element tree.
  */
 export function UpdatePanel({ t, view, onClose, onRecheck }: UpdatePanelProps) {
+  const dialog = useRef<HTMLDivElement>(null)
+  useModalLayer(dialog, true, onClose)
   const status = view.kind === "result" || view.kind === "updating" ? view.status : undefined
   const title = view.kind === "done" && view.result.ok ? t("update.done") : t("update.title")
   const subtitle = subtitleOf(t, view)
   return (
-    <div className={css.panel} role="dialog" aria-modal="true" aria-label={title}>
+    <div ref={dialog} className={css.panel} role="dialog" aria-modal="true" aria-label={title}>
       <div className={css.header}>
         <div className={css.heading}>
           <h2 className={css.title}>{title}</h2>
