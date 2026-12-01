@@ -632,7 +632,7 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
             item.append(shortcut);
           }
           item.addEventListener('click', () => {
-            closeMenus();
+            closeMenus({ restoreFocus: entry.action === 'updates' });
             void Promise.resolve(invoke(entry.action)).catch(() => {});
           });
           menu.append(item);

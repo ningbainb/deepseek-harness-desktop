@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import vm from 'node:vm'
+import { chromium } from 'playwright'
+import { createWindowChromeScript } from '../src/window-chrome.mjs'
 
 import {
   applyUpdateSurface,
@@ -41,6 +43,72 @@ test('update surface is an accessible Harness-themed dialog driven by desktop up
   assert.match(script, /checkForUpdates\(\)\.catch\(\(\) => \{\}\)/u)
   assert.match(script, /dismissUpdate\?\.\(\)\.catch\(\(\) => \{\}\)/u)
   assert.match(script, /installUpdate\(\)\.catch\(\(\) => \{\}\)\.finally/u)
+})
+
+test('the update card contains keyboard focus through progress updates and returns it to Help', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.setContent('<button id="outside">Background</button>')
+  await page.evaluate(() => {
+    window.dshDesktop = {
+      getUpdateStatus: async () => ({}),
+      onUpdateStatus: callback => { window.reportUpdate = callback },
+      getContract: () => new Promise(resolve => { window.enableChannel = () => resolve({ capabilities: ['updates.channel.manage'] }) }),
+      getUpdateChannel: async () => ({ channel: 'stable' }),
+      setUpdateChannel: async () => {},
+      helpAction: async () => window.reportUpdate({ phase: 'checking', visible: true }),
+      dismissUpdate: async () => {},
+    }
+  })
+  await page.evaluate(createWindowChromeScript({ showHelpMenu: true }))
+  await page.addStyleTag({ content: UPDATE_SURFACE_CSS })
+  await page.evaluate(createUpdateSurfaceScript())
+  const help = page.getByRole('button', { name: '帮助' })
+  await help.click()
+  await page.getByRole('menuitem', { name: '检查更新' }).click()
+  const dialog = page.getByRole('dialog')
+  const close = dialog.getByRole('button', { name: '关闭更新窗口' })
+  const later = dialog.locator('[data-action="later"]')
+  const focused = locator => locator.evaluate(element => element === document.activeElement)
+  assert.equal(await focused(close), true)
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await focused(later), true)
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(close), true)
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(later), true)
+  await page.evaluate(() => window.enableChannel())
+  await close.focus()
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(dialog.locator('#dsh-update-channel')), true)
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(later), true)
+  await page.evaluate(() => window.reportUpdate({ phase: 'ready', visible: true }))
+  assert.equal(await focused(later), true)
+  await dialog.locator('[data-action="install"]').evaluate(button => { button.disabled = true })
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(close), true)
+  await page.evaluate(() => window.reportUpdate({ phase: 'installing', visible: true }))
+  await page.keyboard.press('Tab')
+  assert.equal(await focused(close), true)
+  await page.locator('#outside').focus()
+  await page.keyboard.press('Shift+Tab')
+  assert.equal(await focused(close), true)
+  await page.evaluate(() => {
+    const nested = document.createElement('dialog')
+    nested.innerHTML = '<button>Nested control</button>'
+    document.querySelector('.dsh-update-panel').append(nested)
+    nested.showModal()
+    window.reportUpdate({ phase: 'current', visible: true })
+  })
+  assert.equal(await focused(page.getByRole('button', { name: 'Nested control' })), true)
+  await page.keyboard.press('Escape')
+  assert.equal(await dialog.isVisible(), true)
+  assert.equal(await focused(close), true)
+  await page.keyboard.press('Escape')
+  assert.equal(await dialog.isVisible(), false)
+  assert.equal(await focused(help), true)
 })
 
 test('desktop owns the sidebar download trigger across plugin replacement', async () => {

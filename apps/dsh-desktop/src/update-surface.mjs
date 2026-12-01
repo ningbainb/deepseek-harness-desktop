@@ -253,8 +253,8 @@ html[data-dsh-desktop-chrome-theme="dark"] #${UPDATE_SURFACE_ID} {
 
 @keyframes dsh-update-spin { to { transform: rotate(360deg); } }
 
-#${UPDATE_SURFACE_ID} button:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d78e8);
+#${UPDATE_SURFACE_ID} :is(button, select):focus-visible {
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d78e8));
   outline-offset: 2px;
 }
 
@@ -284,6 +284,7 @@ export function createUpdateSurfaceScript() {
     mask.className = 'dsh-update-mask';
     const panel = document.createElement('section');
     panel.className = 'dsh-update-panel';
+    panel.tabIndex = -1;
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
     panel.setAttribute('aria-labelledby', 'dsh-update-title');
@@ -379,16 +380,21 @@ export function createUpdateSurfaceScript() {
 
     let currentPhase = 'idle';
     let restoreFocus = null;
+    const available = element => !element.closest('[hidden], [inert], [aria-hidden="true"]')
+      && !element.matches(':disabled') && element.checkVisibility({ visibilityProperty: true });
     const hide = () => {
       root.hidden = true;
+      document.removeEventListener('keydown', recoverFocus);
       void api.dismissUpdate?.().catch(() => {});
-      if (restoreFocus?.isConnected) restoreFocus.focus();
+      if (restoreFocus?.isConnected) restoreFocus.focus({ preventScroll: true });
       restoreFocus = null;
     };
     const show = () => {
-      if (root.hidden && document.activeElement instanceof HTMLElement) restoreFocus = document.activeElement;
+      if (!root.hidden) return;
+      restoreFocus = document.activeElement;
       root.hidden = false;
-      close.focus();
+      document.addEventListener('keydown', recoverFocus);
+      close.focus({ preventScroll: true });
     };
     const renderChannel = (value = {}) => {
       const selected = value.channel === 'beta' ? 'beta' : 'stable';
@@ -408,6 +414,8 @@ export function createUpdateSurfaceScript() {
       downloadRoute.disabled = ['downloading', 'ready', 'installing'].includes(currentPhase);
     };
     const render = (value = {}) => {
+      const active = document.activeElement;
+      const hadFocus = panel.contains(active);
       const phase = value.phase || 'idle';
       currentPhase = phase;
       const percent = Math.max(0, Math.min(100, Number(value.percent) || 0));
@@ -477,6 +485,10 @@ export function createUpdateSurfaceScript() {
       if (phase === 'checking' || phase === 'installing') status.prepend(spinner);
       else spinner.remove();
       if (value.visible || phase === 'ready') show();
+      if (hadFocus && document.activeElement === document.body) {
+        // Replacing action nodes or disabling a select can drop focus during progress updates.
+        (panel.contains(active) && available(active) ? active : close).focus({ preventScroll: true });
+      }
     };
 
     close.addEventListener('click', hide);
@@ -505,7 +517,32 @@ export function createUpdateSurfaceScript() {
         });
       });
     });
-    document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !root.hidden) hide(); });
+    const dialogSelector = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"]';
+    const handleKey = (event) => {
+      if (root.hidden || !root.isConnected || event.defaultPrevented || event.isComposing) return;
+      const owner = event.target.closest?.(dialogSelector);
+      if (owner && owner !== panel) return;
+      if (event.key === 'Escape' && owner === panel) {
+        event.preventDefault();
+        event.stopPropagation();
+        hide();
+      }
+      if (event.key !== 'Tab' || event.altKey || event.ctrlKey || event.metaKey) return;
+      const controls = [...panel.querySelectorAll('button, select, pre')].filter(control =>
+        control.closest(dialogSelector) === panel && available(control)
+        && (control === notes ? notes.scrollHeight > notes.clientHeight : control.tabIndex >= 0));
+      const first = controls[0] ?? panel, last = controls.at(-1) ?? panel;
+      const active = document.activeElement;
+      event.stopPropagation();
+      if (!panel.contains(active) || active === panel || active === (event.shiftKey ? first : last)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+      }
+    };
+    panel.addEventListener('keydown', handleKey);
+    function recoverFocus(event) {
+      if (event.key === 'Tab' && !root.contains(event.target)) handleKey(event);
+    }
     api.onUpdateStatus?.(render);
     api.onDeepLink?.((link) => {
       if (link?.kind !== 'updates') return;
