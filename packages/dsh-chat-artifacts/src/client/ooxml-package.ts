@@ -2,7 +2,7 @@ import { strToU8, zipSync } from 'fflate/browser'
 
 export const XML_HEADER = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
 export const OFFICE_RELS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
-const PACKAGE_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships'
+export const PACKAGE_RELS = 'http://schemas.openxmlformats.org/package/2006/relationships'
 
 export function escapeXml(text: string): string {
   return text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
