@@ -149,6 +149,11 @@ protocols:
       - dsh-community
 
 fileAssociations:
+  - ext: dshpack
+    name: DeepSeek Harness Desktop Scene Pack
+    description: Reviewable DeepSeek Harness Desktop scene pack
+    icon: build/icon.ico
+    role: Editor
   - ext: dshpreset
     name: DeepSeek Harness Desktop Preset
     description: Reviewable DeepSeek Harness Desktop environment preset

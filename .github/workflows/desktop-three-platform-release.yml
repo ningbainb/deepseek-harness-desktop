@@ -115,6 +115,10 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.verified_run == ''
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        previous: ['5.3.5', '5.5.0', '5.6.0']
     env:
       DSH_DESKTOP_UPDATE_CHANNEL: stable
       DSH_DESKTOP_SMOKE_DIAGNOSTICS: ${{ github.workspace }}/.tmp/release-qa/packaged-smoke
@@ -148,17 +152,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          $env:DSH_DESKTOP_PREVIOUS_RELEASE_VERSION = '5.3.5'
-          $env:DSH_DESKTOP_PREVIOUS_RELEASE_DIRECTORY = Join-Path $env:RUNNER_TEMP 'dsh-previous-release-5.3.5'
-          $env:DSH_DESKTOP_SETUP_RECEIPT = Join-Path $env:GITHUB_WORKSPACE '.tmp/release-qa/setup-from-5.3.5.json'
+          $env:DSH_DESKTOP_PREVIOUS_RELEASE_VERSION = '${{ matrix.previous }}'
+          $previous = $env:DSH_DESKTOP_PREVIOUS_RELEASE_VERSION
+          $env:DSH_DESKTOP_PREVIOUS_RELEASE_DIRECTORY = Join-Path $env:RUNNER_TEMP "dsh-previous-release-$previous"
+          $env:DSH_DESKTOP_SETUP_RECEIPT = Join-Path $env:GITHUB_WORKSPACE ".tmp/release-qa/setup-from-$previous.json"
           New-Item -ItemType Directory -Path $env:DSH_DESKTOP_PREVIOUS_RELEASE_DIRECTORY -Force | Out-Null
-          gh release download desktop-v5.3.5 --repo ningbainb/deepseek-harness-desktop --pattern 'DeepSeek-Harness-Desktop-Setup-5.3.5-x64.exe' --pattern SHA256SUMS.txt --dir $env:DSH_DESKTOP_PREVIOUS_RELEASE_DIRECTORY
+          gh release download "desktop-v$previous" --repo ningbainb/deepseek-harness-desktop --pattern "DeepSeek-Harness-Desktop-Setup-$previous-x64.exe" --pattern SHA256SUMS.txt --dir $env:DSH_DESKTOP_PREVIOUS_RELEASE_DIRECTORY
           node apps/dsh-desktop/scripts/verify-release-installer.mjs
       - name: Preserve Windows setup acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: desktop-qa-${{ needs.metadata.outputs.version }}-windows-x64-setup
+          name: desktop-qa-${{ needs.metadata.outputs.version }}-windows-x64-setup-${{ matrix.previous }}
           if-no-files-found: warn
           include-hidden-files: true
           retention-days: 14
@@ -304,6 +309,10 @@ jobs:
       - run: pnpm --filter @ningbainb/dsh-desktop pack:verify:mac
       - run: node apps/dsh-desktop/scripts/verify-office-runtime.mjs --resources "apps/dsh-desktop/dist/mac-arm64/DeepSeek Harness Desktop.app/Contents/Resources" --output apps/dsh-desktop/dist/office-runtime-verification
       - run: pnpm --filter @ningbainb/dsh-desktop pack:smoke:mac
+      - name: Verify packaged scanned PDF on macOS
+        env:
+          DSH_DESKTOP_E2E_EXECUTABLE: "${{ github.workspace }}/apps/dsh-desktop/dist/mac-arm64/DeepSeek Harness Desktop.app/Contents/MacOS/DeepSeek Harness Desktop"
+        run: node apps/dsh-desktop/scripts/verify-scanned-pdf.mjs
       - name: Verify unsigned Preview and checksums
         working-directory: apps/dsh-desktop/dist
         run: |
@@ -368,6 +377,10 @@ jobs:
           sudo chown root:root apps/dsh-desktop/dist/linux-unpacked/chrome-sandbox
           sudo chmod 4755 apps/dsh-desktop/dist/linux-unpacked/chrome-sandbox
           xvfb-run -a pnpm --filter @ningbainb/dsh-desktop pack:smoke:linux
+      - name: Verify packaged scanned PDF on Linux
+        env:
+          DSH_DESKTOP_E2E_EXECUTABLE: "${{ github.workspace }}/apps/dsh-desktop/dist/linux-unpacked/deepseek-harness-desktop"
+        run: xvfb-run -a node apps/dsh-desktop/scripts/verify-scanned-pdf.mjs
       - name: Verify archives and checksums
         working-directory: apps/dsh-desktop/dist
         run: |

@@ -1,0 +1,81 @@
+/** The package manager still owns configuration, operation feedback and persistence. Only
+ * its native page presents Desktop's composed rows as the switches for shipped features. */
+export function featurePanelFace(face, inventory) {
+    const store = face.hooks.pluginManager;
+    let previous;
+    let lastRows;
+    let shown;
+    const getSnapshot = () => {
+        const state = store.getSnapshot();
+        const rows = inventory.getSnapshot();
+        if (state === previous && rows === lastRows)
+            return shown;
+        previous = state;
+        lastRows = rows;
+        const busy = new Set(state.busy);
+        const packages = state.packages.map(pkg => {
+            if (!inventory.has(pkg.name))
+                return pkg;
+            const live = rows[pkg.name];
+            if (!live)
+                return { ...pkg, readOnlyReason: pkg.readOnlyReason ?? 'unaddressable' };
+            if (busy.has('row:' + live.entryId))
+                busy.add(pkg.name);
+            const declared = pkg.rows.filter(row => row.moduleName === pkg.name);
+            const match = declared.find(row => row.entryId === live.entryId)
+                ?? (declared.length === 1 && !declared[0].entryId ? declared[0] : undefined);
+            const readOnlyReason = pkg.readOnlyReason ?? live.readOnlyReason ?? match?.readOnlyReason;
+            const composed = { ...match, ...live, rowId: match?.rowId ?? live.rowId, moduleName: pkg.name, phase: live.phase ?? null, readOnlyReason };
+            return { ...pkg, enabled: live.enabled, readOnlyReason,
+                rows: match ? pkg.rows.map(row => row === match ? composed : row) : [...pkg.rows, composed] };
+        });
+        shown = { ...state, packages, busy: [...busy] };
+        return shown;
+    };
+    return { ...face, hooks: { ...face.hooks, pluginManager: { ...store, getSnapshot, subscribe(listener) {
+                    const offPanel = store.subscribe(listener);
+                    const offRows = inventory.subscribe(listener);
+                    return () => { offRows(); offPanel(); };
+                } } }, setEnabled(name, enabled) {
+            if (!inventory.has(name))
+                return face.setEnabled(name, enabled);
+            const row = inventory.getSnapshot()[name];
+            const state = getSnapshot();
+            const pkg = state.packages.find(item => item.name === name);
+            if (row && pkg && !pkg.readOnlyReason && !state.busy.includes(name) && row.enabled !== enabled) {
+                face.setRowEnabled(row.entryId, enabled);
+            }
+        } };
+}
+/** Scope the adapter to the official Plugins main panel. External SDK consumers retain the
+ * top-level bundle semantics. The registration is replaced on HMR and restored on disposal. */
+export function bindNativeFeatureSwitches(slots, inventory) {
+    let current;
+    let restore;
+    const bind = () => {
+        const entry = slots.entriesOfSlot('main').find(item => item.options.key === 'plugins' && item.locale === 'pluginManager'
+            && item.module === '@deepseek-ai/dsh-client-ui-plugin-manager');
+        if (entry === current)
+            return;
+        restore?.();
+        restore = undefined;
+        current = entry;
+        const inject = entry?.inject;
+        if (!entry || typeof inject !== 'function')
+            return;
+        const decorated = function (...args) {
+            const original = inject(...args);
+            const face = original;
+            if (typeof face.hooks?.pluginManager?.getSnapshot !== 'function' || typeof face.hooks.pluginManager.subscribe !== 'function'
+                || typeof face.setRowEnabled !== 'function' || typeof face.setEnabled !== 'function')
+                return original;
+            return { ...original, ...featurePanelFace(face, inventory) };
+        };
+        entry.inject = decorated;
+        restore = () => { if (entry.inject === decorated)
+            entry.inject = inject; };
+    };
+    const off = slots.subscribe('main', bind);
+    bind();
+    return () => { off(); restore?.(); };
+}

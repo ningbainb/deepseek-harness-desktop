@@ -209,6 +209,8 @@
     "@ningbainb/dsh-web-ui-all": "workspace:*",
     "@ningbainb/ningbainbdsh": "workspace:*",
     "@ningbainb/dsh-chat-artifacts": "workspace:*",
+    "@ningbainb/dsh-council": "workspace:*",
+    "@ningbainb/dsh-utility-kit": "workspace:*",
     "@ningbainb/dsh-checkpoints": "workspace:*",
     "@ningbainb/dsh-memory": "workspace:*",
     "@ningbainb/dsh-local-search": "workspace:*",

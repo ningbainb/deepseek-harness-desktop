@@ -10,6 +10,7 @@ import { NS, zh, en, type LocaleKey } from './locales.ts'
 import { VISIBILITY_KEY, readVisible, writeVisible, installVisibility, companionVisibleInDocument, notifyCompanionLifecycle } from './visibility.ts'
 import { openPluginSettings } from './settings-navigation.ts'
 import { installDafeiyuClearance } from './dafeiyu-clearance.ts'
+import { bindNativeFeatureSwitches, type FeatureInventory } from './native-feature-switches.ts'
 import css from './adapter.module.css'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
@@ -53,6 +54,8 @@ export function ReleasePluginsPanel({ t, preference }: PanelProps) {
 export const inject = ['slots', 'locale']
 
 export function apply(ctx: Context): void {
+  const inventory = (globalThis as typeof globalThis & { __DSH_TRANSPORT__?: { workbenchFeatures?: FeatureInventory } }).__DSH_TRANSPORT__?.workbenchFeatures
+  if (inventory) ctx.effect(() => bindNativeFeatureSwitches(ctx.slots, inventory), 'release plugins: native feature switches')
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'release plugins: dictionaries')
   ctx.effect(() => installDafeiyuClearance(window, document), 'release plugins: companion composer clearance')
   const storage = {

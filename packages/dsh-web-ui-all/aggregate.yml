@@ -24,6 +24,8 @@ children:
   - ../dsh-ssh
   - ../dsh-tool-describe-image
   - ../dsh-chat-artifacts
+  - ../dsh-council
+  - ../dsh-utility-kit
   - ../dsh-win-control
   - ../dsh-privacy-shield
   - ../nbfast

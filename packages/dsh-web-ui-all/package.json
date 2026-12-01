@@ -55,6 +55,8 @@
     "@ningbainb/dsh-ssh": "workspace:*",
     "@ningbainb/dsh-tool-describe-image": "workspace:*",
     "@ningbainb/dsh-chat-artifacts": "workspace:*",
+    "@ningbainb/dsh-council": "workspace:*",
+    "@ningbainb/dsh-utility-kit": "workspace:*",
     "@ningbainb/dsh-win-control": "workspace:*",
     "@ningbainb/dsh-privacy-shield": "workspace:*",
     "@ningbainb/nbfast": "workspace:*",

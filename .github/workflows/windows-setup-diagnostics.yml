@@ -8,9 +8,9 @@ on:
         type: string
       previous_release:
         description: Public version to exercise before overlay
-        default: '4.3.0'
+        default: '5.6.0'
         type: choice
-        options: ['4.3.0', '5.0.0', '5.0.1', '5.1.0', '5.2.0']
+        options: ['4.3.0', '5.0.0', '5.0.1', '5.1.0', '5.2.0', '5.5.0', '5.6.0']
       runtime_provider:
         description: Run the native Runtime provider and shutdown check from this ref
         default: false
@@ -69,7 +69,7 @@ jobs:
           New-Item -ItemType Directory -Path 'apps/dsh-desktop/dist' -Force | Out-Null
           Copy-Item -LiteralPath $download -Destination (Join-Path 'apps/dsh-desktop/dist' $asset)
           $previous = $env:DSH_DESKTOP_PREVIOUS_RELEASE_VERSION
-          if ($previous -cnotin @('4.3.0', '5.0.0', '5.0.1', '5.1.0', '5.2.0')) { throw 'Unexpected previous Desktop version.' }
+          if ($previous -cnotin @('4.3.0', '5.0.0', '5.0.1', '5.1.0', '5.2.0', '5.5.0', '5.6.0')) { throw 'Unexpected previous Desktop version.' }
           $env:DSH_DESKTOP_PREVIOUS_RELEASE_DIRECTORY = Join-Path $env:RUNNER_TEMP "dsh-previous-release-$previous"
           $env:DSH_DESKTOP_SETUP_RECEIPT = Join-Path $env:GITHUB_WORKSPACE ".tmp/release-qa/setup-from-$previous.json"
           New-Item -ItemType Directory -Path $env:DSH_DESKTOP_PREVIOUS_RELEASE_DIRECTORY -Force | Out-Null

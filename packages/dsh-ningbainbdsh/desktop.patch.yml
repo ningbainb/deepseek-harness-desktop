@@ -42,6 +42,10 @@
       name: '@ningbainb/dsh-tool-describe-image'
     - id: chat-artifacts
       name: '@ningbainb/dsh-chat-artifacts'
+    - id: council
+      name: '@ningbainb/dsh-council'
+    - id: utility-kit
+      name: '@ningbainb/dsh-utility-kit'
     - id: win-control
       name: '@ningbainb/dsh-win-control'
     - id: privacy-shield

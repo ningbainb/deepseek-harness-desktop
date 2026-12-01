@@ -14,7 +14,7 @@
     "website:check": "node scripts/validate-website.mjs",
     "aggregate:check": "node scripts/aggregate.mjs --check && node scripts/ningbainbdsh.mjs --check",
     "gallery:check": "node scripts/gallery-build --check",
-    "skin-center:check": "node scripts/skin-center-bundles --check",
+    "skin-center:check": "node scripts/skin-center-bundles --check && node scripts/verify-skin-layout-css.mjs",
     "community:check": "node scripts/community-index --check",
     "runtime-deps:check": "node scripts/runtime-deps-check.mjs",
     "architecture:map": "pnpm -r list --depth -1 --json | node scripts/architecture-map.mjs",

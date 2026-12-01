@@ -169,6 +169,16 @@ export const suiteCopy = {
     '在聊天中预览 HTML、SVG 和图表等工具结果。',
     'Preview HTML, SVG and diagrams returned by tools inside a conversation.',
   ],
+  '@ningbainb/dsh-council': [
+    '多模型议会', 'Model Council',
+    '从对话里并行征询模型意见，开展匿名评审或红蓝辩论。',
+    'Ask models for parallel opinions, anonymous reviews, or a red-and-blue debate in the conversation.',
+  ],
+  '@ningbainb/dsh-utility-kit': [
+    '本地文件工具', 'Local File Tools',
+    '在对话中压缩文件、导出电子书和日程、生成或识别二维码，以及起草技能文件。',
+    'Archive files, export ebooks and calendars, work with QR codes, and draft skills from the conversation.',
+  ],
   '@ningbainb/dsh-checkpoints': [
     '工作区检查点', 'Workspace Checkpoints',
     '查看工作区的检查点和差异，选择要恢复的改动。',

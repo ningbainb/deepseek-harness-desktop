@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { DESKTOP_PATCH_CONFIG, createDesktopProfileManifest } from '../apps/dsh-desktop/src/profile.mjs'
+import { DESKTOP_PATCH_CONFIG, createDesktopProfileManifest, ensureDesktopProfile } from '../apps/dsh-desktop/src/profile.mjs'
 
 const desktop = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))
 const { parse } = desktop('yaml')
@@ -58,6 +58,29 @@ test('Desktop applies the suite at the existing patch layer and removes duplicat
   assert.equal(upgraded.dsh.profile.bundles.includes(suite), false)
   assert.equal(upgraded.dsh.profile.desktopOptionalPlugins.mine, true)
   assert.ok(JSON.parse(read('catalog.json')).members.some(member => member.name === '@ningbainb/dsh-client-ui-mode-switcher' && member.desktopIds.includes('web-ui-mode-switcher')))
+})
+
+test('fresh Desktop profiles enable every shipped first-party feature at its own mount', async t => {
+  const { loadProfileDirectory, loadOptionalPatches, composeEntries } = await import(pathToFileURL(desktop.resolve('@deepseek-ai/dsh-app-boot')).href)
+  const home = mkdtempSync(join(tmpdir(), 'dsh-suite-desktop-'))
+  t.after(() => rmSync(home, { recursive: true, force: true }))
+  await ensureDesktopProfile({ dshHome: home })
+  const profile = loadProfileDirectory('dsh', join(home, 'profiles', 'desktop'), desktop.resolve('@deepseek-ai/dsh/package.json'))
+  assert.deepEqual(profile.skippedBundles, [])
+  const entries = composeEntries([
+    ...profile.layers.flatMap(layer => layer.patches),
+    ...profile.patches,
+    ...(loadOptionalPatches('dsh', join(home, 'cordis.patch.yml')) ?? []),
+  ])
+  const { members } = JSON.parse(read('catalog.json'))
+  const features = members.filter(member => member.role === 'feature' && member.name.startsWith('@ningbainb/'))
+  assert.ok(features.length > 0)
+  for (const { name, desktopIds } of features) {
+    // The upstream aggregate mounts some packages through a named module wrapper.
+    const active = entries.filter(row => desktopIds.includes(row.id) && row.disabled !== true
+      && (row.config?.plugin === name || row.name === name))
+    assert.equal(active.length, 1, name + ' must have exactly one enabled Desktop entry')
+  }
 })
 
 test('the SDK loads the suite as a single bundle and honors independent user overrides', async t => {

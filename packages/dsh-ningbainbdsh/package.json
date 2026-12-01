@@ -60,6 +60,7 @@
     "@ningbainb/dsh-client-ui-model-preferences": "workspace:*",
     "@ningbainb/dsh-client-ui-task-board": "workspace:*",
     "@ningbainb/dsh-client-ui-web-ui-settings": "workspace:*",
+    "@ningbainb/dsh-council": "workspace:*",
     "@ningbainb/dsh-data-location": "workspace:*",
     "@ningbainb/dsh-doc-ingest": "workspace:*",
     "@ningbainb/dsh-im-hub": "workspace:*",
@@ -73,6 +74,7 @@
     "@ningbainb/dsh-ssh": "workspace:*",
     "@ningbainb/dsh-tool-describe-image": "workspace:*",
     "@ningbainb/dsh-user-scope": "workspace:*",
+    "@ningbainb/dsh-utility-kit": "workspace:*",
     "@ningbainb/dsh-value-mode": "workspace:*",
     "@ningbainb/dsh-win-control": "workspace:*",
     "@ningbainb/nbfast": "workspace:*"

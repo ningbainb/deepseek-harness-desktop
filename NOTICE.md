@@ -8,11 +8,17 @@ nbfast (`@ningbainb/nbfast`) adapts architectural ideas from `T-Auto/dsh-ops` (M
 
 nbfast also uses ast-grep, its optional grammar packages, and node-ignore. Repomix, Aider and RTK informed the repository map and command output rules. [nbfast notices](packages/nbfast/NOTICE.md)
 
-`@ningbainb/dsh-doc-ingest` uses officeParser, unpdf, PDF.js, Defuddle, LinkeDOM, yauzl and ipaddr.js to extract content locally. [Document ingest notices](packages/dsh-doc-ingest/NOTICE.md)
+`@ningbainb/dsh-doc-ingest` uses officeParser, unpdf, PDF.js, Defuddle, LinkeDOM, yauzl and ipaddr.js to extract content locally. Its local media worker uses Cantoo PDF Lib, Fontkit, PDFium, qpdf and Sharp. [Document ingest notices](packages/dsh-doc-ingest/NOTICE.md)
 
 The ACP workbench interoperates with the Agent Client Protocol and locally installed agents. [ACP notices](packages/dsh-llm-antigravity/NOTICE.md)
 
-`@ningbainb/dsh-chat-artifacts` implements the MCP Apps protocol and uses the Model Context Protocol TypeScript client. [MCP Apps notices](packages/dsh-chat-artifacts/NOTICE.md)
+`@ningbainb/dsh-desktop-compat` uses the Model Context Protocol TypeScript client for session-scoped connector activation. [Desktop compatibility notices](packages/dsh-desktop-compat/NOTICE.md)
+
+`@ningbainb/dsh-chat-artifacts` implements the MCP Apps protocol and uses the Model Context Protocol TypeScript client. Interactive conversation cards use Markmap, Apache ECharts, Excalidraw and ts-fsrs. [Chat artifact notices](packages/dsh-chat-artifacts/NOTICE.md)
+
+`@ningbainb/dsh-council` takes inspiration from the layered Together Mixture-of-Agents design. [Model council notices](packages/dsh-council/NOTICE.md)
+
+`@ningbainb/dsh-utility-kit` uses fflate, zip.js, epub-gen-memory, ics, node-qrcode and zxing-wasm for local file operations. [Utility kit notices](packages/dsh-utility-kit/NOTICE.md)
 
 `@ningbainb/dsh-local-search` uses SQLite FTS5 and the optional sqlite-vec extension. Orama, QMD and claude-mem informed the local search and memory design. [Local search notices](packages/dsh-local-search/NOTICE.md)
 

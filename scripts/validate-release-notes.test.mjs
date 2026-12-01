@@ -61,6 +61,16 @@ test('accepts release notes for an exact prerelease package version', () => {
   assert.deepEqual(collectReleaseNoteErrors(bilingualNotes('4.0.0-rc.3'), '4.0.0-rc.3'), [])
 })
 
+test('a cumulative guide requires the matching title and entries in each release-note locale', () => {
+  const group = { id: 'sharing', title: 'Share locally', entries: [{ title: 'Preview', description: 'Choose a range.' }] }
+  const guide = { en: { groups: [group] } }
+  const block = '#### Share locally\n\n- **Preview** Choose a range.'
+  assert.deepEqual(collectReleaseNoteErrors(bilingualNotes() + block, '0.1.3', guide), [])
+  const wrongLanguage = bilingualNotes().replace('## English', block + '\n\n## English')
+  assert.ok(collectReleaseNoteErrors(wrongLanguage, '0.1.3', guide).some(error => error.includes('en release notes differ')))
+  assert.ok(collectReleaseNoteErrors(bilingualNotes() + block.replace('range', 'file'), '0.1.3', guide).length)
+})
+
 test('rejects stale versions and placeholder tokens', () => {
   const errors = collectReleaseNoteErrors(`${bilingualNotes('0.1.2')}\nTBD`, '0.1.3')
   assert.ok(errors.some((error) => error.includes('0.1.3')))

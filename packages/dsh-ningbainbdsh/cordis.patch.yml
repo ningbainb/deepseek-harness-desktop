@@ -62,6 +62,12 @@
     - id: chat-artifacts
       name: '@ningbainb/dsh-chat-artifacts'
 - insert:
+    - id: council
+      name: '@ningbainb/dsh-council'
+- insert:
+    - id: utility-kit
+      name: '@ningbainb/dsh-utility-kit'
+- insert:
     - id: win-control
       name: '@ningbainb/dsh-win-control'
     - id: windows-mcp-bridge

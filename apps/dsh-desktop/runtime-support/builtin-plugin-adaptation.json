@@ -1259,6 +1259,60 @@
       }
     },
     {
+      "name": "@ningbainb/dsh-council",
+      "selection": {
+        "version": "0.1.0",
+        "source": "workspace",
+        "path": "packages/dsh-council"
+      },
+      "publicSnapshot": {
+        "status": "not-found",
+        "latest": null,
+        "checkedAt": "2026-12-01T19:19:45.000Z",
+        "url": "https://registry.npmjs.org/%40ningbainb%2Fdsh-council"
+      },
+      "reason": "Provide layered multi-model reviews using the Desktop command, model policy and conversation SDK.",
+      "desktopContracts": [
+        "Independent model requests share the originating Session privacy policy and record provider token usage",
+        "Saved command outcomes replay the collapsible verdict, proposals and anonymous reviews"
+      ],
+      "validation": {
+        "automatedChecks": [
+          "packages/dsh-council/tests/council.spec.ts",
+          "packages/dsh-council/tests/sdk.spec.ts",
+          "apps/dsh-desktop/scripts/verify-council.mjs"
+        ],
+        "desktopAcceptance": [
+          "Use all three modes in one conversation and reopen the anonymous review or debate outcome."
+        ],
+        "results": []
+      }
+    },
+    {
+      "name": "@ningbainb/dsh-utility-kit",
+      "selection": {
+        "version": "0.1.0",
+        "source": "workspace",
+        "path": "packages/dsh-utility-kit"
+      },
+      "publicSnapshot": {
+        "status": "not-found",
+        "latest": null,
+        "checkedAt": "2026-12-01T19:46:46.642Z",
+        "url": "https://registry.npmjs.org/%40ningbainb%2Fdsh-utility-kit"
+      },
+      "reason": "Offer local conversation file tools through the Desktop workspace and attachments SDK.",
+      "desktopContracts": [
+        "Archive, ebook and QR processing runs in a bounded Worker that releases resources after idle",
+        "Workspace output requires the local owner, preserves original files and cannot overwrite an existing destination"
+      ],
+      "validation": {
+        "automatedChecks": ["packages/dsh-utility-kit/test/core.test.mjs"],
+        "desktopAcceptance": ["Generate a local downloadable calendar or skill draft in a conversation and archive synthetic Chinese filenames."],
+        "results": []
+      }
+    },
+    {
       "name": "@ningbainb/dsh-local-search",
       "selection": {
         "version": "0.1.0",

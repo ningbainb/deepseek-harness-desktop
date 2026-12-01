@@ -115,6 +115,16 @@
     - id: chat-artifacts
       name: '@ningbainb/dsh-chat-artifacts'
 
+# from ../dsh-council
+- insert:
+    - id: council
+      name: '@ningbainb/dsh-council'
+
+# from ../dsh-utility-kit
+- insert:
+    - id: utility-kit
+      name: '@ningbainb/dsh-utility-kit'
+
 # from ../dsh-win-control
 - insert:
     - id: win-control

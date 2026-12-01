@@ -193,6 +193,7 @@
         "scoped-agent-activity-cursor-and-single-use-reviewed-mobile-decisions",
         "local-owner-approval-decisions",
         "bounded-workspace-diff",
+        "workspace-diff-git-uses-the-desktop-child-environment",
         "approval-inbox-settings-and-dock-shortcuts"
       ],
       "patchId": "agent-inbox",
@@ -212,7 +213,12 @@
         "im-decision-submission-distinct-from-confirmed-host-receipt",
         "concurrent-im-settings-preserve-unmodified-fields-and-unreadable-files",
         "private-plugin-settings-restore-the-previous-file-on-windows-replacement-failure",
-        "im-stream-restart-and-dispose-release-superseded-channel-connections"
+        "im-stream-restart-and-dispose-release-superseded-channel-connections",
+        "im-settings-read-does-not-restart-channels",
+        "feishu-official-binary-callbacks-and-quick-ack",
+        "wecom-validated-deduplicated-bounded-callback-admission",
+        "im-turns-require-registered-desktop-workspace-scope",
+        "desktop-im-settings-migrate-to-os-protected-storage"
       ],
       "patchId": "im-hub",
       "requiredInAggregate": true,
@@ -226,7 +232,9 @@
       "description": "通过官方 Antigravity CLI 使用已登录订阅的模型",
       "features": [
         "local-cli-model-discovery",
+        "desktop-antigravity-cli-inherits-privacy-policy-and-only-active-authentication-inputs",
         "stream-json-and-acp",
+        "antigravity-reuses-bounded-acp-processes-with-isolated-sessions-and-idle-disposal",
         "dsh-owned-tool-execution",
         "cli-diagnostics-settings-and-dock-shortcuts",
         "four-built-in-acp-engines-and-custom-presets",
@@ -262,7 +270,9 @@
         "cjk-and-code-tokenization",
         "scoped-reciprocal-rank-fusion",
         "recoverable-derived-index",
-        "conversation-turn-search-and-workspace-knowledge"
+        "conversation-turn-search-and-workspace-knowledge",
+        "worker-sqlite-and-scoped-vec0-knn-preselect-authorized-rowids",
+        "knowledge-v2-sqlite-catalog-migrates-independent-of-the-derived-index"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -276,8 +286,11 @@
       "patchId": "checkpoints",
       "features": [
         "shadow-git-checkpoints-with-private-index",
+        "checkpoint-git-uses-the-desktop-child-environment",
+        "windows-long-private-checkpoint-paths-without-user-git-config-changes",
         "changed-turn-diff-with-split-and-unified-review",
-        "scoped-restore-with-desktop-confirmation-and-undo"
+        "scoped-restore-with-desktop-confirmation-and-undo",
+        "shared-watch-fingerprints-and-bounded-git-blob-batches-preserve-restore-validation"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -289,7 +302,13 @@
       "path": "packages/dsh-memory",
       "description": "用户隔离本机长期记忆持久化与显式确认审批",
       "features": [
-        "recent-turn-query-preserves-direct-user-text-and-scope","local-hybrid-recall-with-explicit-memory-write-confirmation"],
+        "recent-turn-query-preserves-direct-user-text-and-scope",
+        "live-memory-query-folds-only-turn-boundaries-and-direct-user-input",
+        "local-hybrid-recall-with-explicit-memory-write-confirmation",
+        "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",
+        "memory-l0-l1-l2-disclosure-is-bounded-and-scoped-to-the-current-session",
+        "new-profile-memory-defaults-on-with-passive-suggestions-off-and-preserves-explicit-choice"
+      ],
       "patchId": "memory",
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -312,7 +331,46 @@
         "latest-turn-artifact-replays-at-the-tail-with-version-controls",
         "sep-1865-mcp-app-theme-and-tool-bridge",
         "mcp-app-session-server-binding-and-write-approval",
-        "offline-mermaid-and-svg-png-export"
+        "private-app-storage-isolates-principal-and-application-with-a-five-mib-quota",
+        "private-app-revisions-preserve-data-and-export-or-import-dshapp",
+        "private-application-conversation-card-pins-to-the-sidebar",
+        "markdown-mind-maps-render-on-demand-with-collapsible-branches",
+        "interactive-echarts-and-excalidraw-render-on-demand-in-isolated-conversation-frames",
+        "flashcard-grades-persist-fsrs-scheduling-in-private-app-storage",
+        "offline-mermaid-and-svg-png-export",
+        "editable-docx-download-and-conversation-replay",
+        "editable-xlsx-download-and-replay-with-native-formulas-and-dropdown-validation",
+        "reviewable-docx-export-respects-per-section-accept-and-decline",
+        "replayed-file-organization-results-offer-native-undo"
+      ],
+      "requiredInAggregate": true,
+      "requiredInCordisPatch": true,
+      "requiredInDesktop": true
+    },
+    {
+      "id": "council",
+      "package": "@ningbainb/dsh-council",
+      "path": "packages/dsh-council",
+      "description": "对话内多模型议会，支持快速综合、匿名评审与红蓝辩论",
+      "patchId": "council",
+      "features": [
+        "council-command-with-concurrent-blind-proposals-and-anonymous-cross-review",
+        "council-red-blue-single-model-roles-with-timeout-and-partial-results",
+        "council-command-card-persisted-in-chat-and-sdk-usage-accounting"
+      ],
+      "requiredInAggregate": true,
+      "requiredInCordisPatch": true,
+      "requiredInDesktop": true
+    },
+    {
+      "id": "utility-kit",
+      "package": "@ningbainb/dsh-utility-kit",
+      "path": "packages/dsh-utility-kit",
+      "description": "对话内的本地压缩、电子书、日程、二维码和技能文件工具",
+      "patchId": "utility-kit",
+      "features": [
+        "local-archive-tools-with-chinese-filenames-and-split-volumes",
+        "conversation-epub-calendar-qr-and-skill-file-deliverables"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -330,6 +388,7 @@
         "oversized-fields-replay-from-scoped-row-and-unicode-cursor",
         "oversized-filtered-pages-report-original-row-with-legacy-projection-intact",
         "csv-page-projection-preserves-columns-and-full-table-spills",
+        "worker-analyzes-up-to-one-hundred-thousand-csv-or-tsv-rows-in-the-authorized-workspace",
         "ast-search-hashes-only-consumed-snapshots",
         "batch-read-ranges-preserve-line-endings-with-a-sparse-line-index",
         "reference-eviction-uses-access-order-within-the-same-clock-tick",
@@ -337,6 +396,7 @@
         "search-match-and-context-references-can-be-paged-together",
         "ast-search-pages-count-each-nonoverlapping-literal-and-preserve-source-coordinates",
         "nbfast-display-name-and-legacy-search",
+        "nbfast-native-grammar-and-repo-map-use-the-desktop-child-environment",
         "fast-discover-preserves-existing-tools",
         "bilingual-discovery-list-keeps-agent-tools-lazy",
         "file-reads-use-the-live-session-workspace-and-activate-owned-spill-references",
@@ -372,8 +432,12 @@
       "features": [
         "work-office-document-inspection-and-markdown-reading",
         "bounded-worker-inline-excerpt-and-paged-document-output",
+        "bounded-idle-parser-pool-and-private-content-keyed-document-cache",
         "workspace-scope-and-approved-public-web-fetch",
-        "approved-document-indexing-in-current-workspace"
+        "approved-document-indexing-in-current-workspace",
+        "selected-pdf-pages-rasterize-with-bounded-vision-input-and-one-time-approval",
+        "scoped-file-organization-previews-approved-moves-and-restores-from-a-durable-journal",
+        "native-file-organization-undo-revalidates-journal-and-workspace-write-admission"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -389,7 +453,8 @@
         "aionui-render-failure-isolation",
         "optional-panels-stay-in-content-row-without-implicit-footer-space",
         "native-collapse-state-remains-authoritative-across-skins",
-        "path-default-and-explicit-session-owned-document-excerpt"
+        "path-default-and-explicit-session-owned-document-excerpt",
+        "region-screenshot-uses-the-initial-conversation-draft-image-lifecycle"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -402,7 +467,11 @@
         "visible-persistence-failure-and-retry",
         "unsaved-task-execution-guard",
         "revision-aware-draft-recovery",
-        "desktop-dock-opens-existing-board-with-web-entry-and-background-scheduler-preserved"
+        "desktop-dock-opens-existing-board-with-web-entry-and-background-scheduler-preserved",
+        "host-scheduler-claims-one-ledger-revision-per-tick",
+        "task-ledger-v3-sqlite-updates-changed-rows-with-revision-admission",
+        "approved-owner-scoped-personal-cron-runs-without-project-binding",
+        "owner-approved-folder-watch-archives-stable-new-files-without-overwriting"
       ],
       "package": "@ningbainb/dsh-client-ui-task-board",
       "path": "packages/dsh-task-board",
@@ -494,7 +563,9 @@
         "ime-composition-enter-guard",
         "desktop-owned-exact-interface-lan-gateway",
         "mobile-page-direct-pair-bootstrap",
-        "paired-mobile-api-only-lan-allowlist"
+        "paired-mobile-api-only-lan-allowlist",
+        "automatic-tunnel-requires-real-local-http-listener",
+        "update-child-environment-is-scoped-to-the-package-manager"
       ],
       "package": "@ningbainb/dsh-remote-web-ui",
       "path": "packages/dsh-remote-web-ui",
@@ -514,6 +585,7 @@
       "requiredInCordisPatch": true,
       "requiredInDesktop": true,
       "features": [
+        "first-party-desktop-default-on-with-persistent-user-override",
         "bounded-balance-query-and-retry",
         "native-primary-stats-with-desktop-disclosure",
         "native-statistics-use-available-office-dock-width",
@@ -535,7 +607,9 @@
         "host-isolated-transfer-browser",
         "active-transfer-target-lock",
         "desktop-ssh-client-host-pair-preserved",
-        "desktop-dock-opens-existing-ssh-panel-with-web-entry-preserved"
+        "desktop-dock-opens-existing-ssh-panel-with-web-entry-preserved",
+        "desktop-ssh-credentials-migrate-within-the-selected-home",
+        "desktop-owner-can-import-legacy-ssh-without-overwriting-hosts"
       ],
       "package": "@ningbainb/dsh-ssh",
       "path": "packages/dsh-ssh",
@@ -611,6 +685,7 @@
         "published-rc2-carrier-with-desktop-profile-overrides",
         "desktop-only-rows-preserved",
         "desktop-task-board-git-graph-and-pet-client-host-pairs-preserved",
+        "pet-state-mutators-require-authenticated-owner",
         "desktop-ssh-client-host-pair-preserved",
         "optional-plugin-failure-isolation"
       ],
@@ -629,7 +704,8 @@
         "native-settings-card-and-per-session-authorization",
         "aggregate-and-standalone-bridge-disabled-by-default",
         "explicit-bridge-enable-preserves-transport-and-user-settings",
-        "bridge-profile-sync-retry-retains-saved-preferences-and-unmanaged-profile-data"
+        "bridge-profile-sync-retry-retains-saved-preferences-and-unmanaged-profile-data",
+        "managed-toolchain-and-powershell-use-the-desktop-child-environment"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -644,8 +720,14 @@
       "features": [
         "native-telemetry-opt-outs",
         "subprocess-environment-and-network-policy",
+        "first-party-child-process-fallbacks-omit-undeclared-ambient-environment",
+        "subprocess-proxy-authenticates-local-clients-and-pins-verified-origin-addresses-through-configured-upstream",
+        "egress-host-matches-with-or-without-authority-port",
         "prompt-dlp-and-sensitive-read-approval",
-        "privacy-dock-settings-and-audit"
+        "global-outbound-model-projection-redacts-detached-text-and-restores-visible-output",
+        "privacy-dock-settings-and-audit",
+        "test-data-path-guard-stays-within-managed-data-roots",
+        "connector-secret-read-approval-is-confined-to-managed-credential-paths"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -698,12 +780,15 @@
       "id": "privacy-shield-egress",
       "name": "Official model request privacy and local collector response",
       "e2eScript": "scripts/verify-privacy-traffic.mjs",
-      "features": ["no-default-hardware-probe", "no-collector-egress", "no-default-session-and-plugin-upload"]
+      "features": ["no-default-hardware-probe", "no-collector-egress", "no-default-session-and-plugin-upload",
+        "provider-never-receives-the-synthetic-secret-and-local-stream-restores-placeholders",
+        "direct-acp-prompt-masking-and-once-only-owner-approval",
+        "external-im-delivery-retains-masked-model-output"]
     },
     {
       "id": "desktop-session-activity",
       "name": "Agent workbench task activity",
-      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets", "role-and-value-bound-form-actions", "post-action-visible-status-from-fresh-native-read", "no-selection-index-on-missing-or-tied-controls", "refined-search-preserves-user-target", "one-use-observation-receipt", "user-requested-bounded-native-visual-preview", "multi-step-advance-on-native-receipt", "bounded-workflow-observation-with-protected-groups"],
+      "features": ["scoped-run-projection", "pending-approval-links-to-originating-session", "ningbaiuse-focused-native-snapshot-and-approved-click", "ningbaiuse-search-by-visible-label-and-exact-number", "intent-on-first-observation", "block-unobserved-focused-targets", "role-and-value-bound-form-actions", "post-action-visible-status-from-fresh-native-read", "no-selection-index-on-missing-or-tied-controls", "refined-search-preserves-user-target", "one-use-observation-receipt", "user-requested-bounded-native-visual-preview", "multi-step-advance-on-native-receipt", "bounded-workflow-observation-with-protected-groups", "verified-parameterized-dshplay-with-batch-replay-and-locator-healing"],
       "e2eScript": "scripts/verify-control-approval.mjs"
     },
     {
@@ -763,6 +848,7 @@
         "optional-tools-collapse-without-moving-native-react-nodes",
         "persistent-accessible-tools-toggle-keeps-workspaces-and-session-actions-visible",
         "office-mode-switch-and-connector-management-keep-native-conversation",
+        "owner-can-confirm-on-demand-activation-of-the-pinned-tencent-docs-connector",
         "skin-rail-footer-grows-to-retain-every-action-and-account-menu",
         "startup-package-resolution-prefers-physical-unpacked-sdk-tree",
         "startup-host-identity-checks-remain-complete-and-bounded-parallel",
@@ -1028,7 +1114,8 @@
       "e2eScript": "scripts/verify-preset-deep-link.mjs",
       "features": [
         "normal-packaged-protocol-registration",
-        "isolated-qa-preserves-system-protocol-association"
+        "isolated-qa-preserves-system-protocol-association",
+        "scene-pack-drop-opens-the-existing-reviewed-import-preview"
       ]
     },
     {
@@ -1042,7 +1129,8 @@
         "persistent-localized-export-result",
         "visible-toast-within-viewport",
         "cancel-preserves-existing-file",
-        "export-failure-and-retry-through-real-ipc"
+        "export-failure-and-retry-through-real-ipc",
+        "scene-pack-and-legacy-preset-share-sanitized-preview-and-export"
       ]
     },
     {
@@ -1123,6 +1211,8 @@
         "final-state-failure-precedes-irreversible-shutdown",
         "terminal-diagnostics-drain-before-window-destruction-with-bounded-visible-deferral",
         "runtime-log-and-startup-diagnostics-share-credential-masking-including-legacy-tails",
+        "runtime-log-reuses-one-append-handle-and-drains-it-before-rotation-or-exit",
+        "runtime-log-keeps-one-write-stream-open-per-rotation",
         "reentrant-window-close-cannot-bypass-terminal-quit-barrier",
         "renderer-finalization-is-synchronous-after-owned-io-drains",
         "failed-quit-retains-windows-and-live-transports",
@@ -1213,8 +1303,13 @@
         "official-sdk-persona-prefix-suffix",
         "official-agent-preset-registry-declaration",
         "route-success-and-failure-observation",
+        "settled-value-mode-routes-record-provider-token-usage",
         "aggregate-only-success-analytics",
         "analytics-failure-isolation",
+        "daily-analytics-rollup-publishes-paged-snapshots-atomically",
+        "value-mode-live-session-and-turn-metrics-have-lru-bounds",
+        "public-analytics-writes-pass-edge-rate-limits-before-storage",
+        "local-session-chat-controls-confirm-value-mode-overrides-and-report-provider-token-usage",
         "native-remote-model-catalog",
         "shared-bounded-catalog-read",
         "picker-refreshes-invalidated-catalog-within-original-deadline",
@@ -1252,6 +1347,10 @@
         "native-dock-settings-view-aligns-with-responsive-sidebar-without-cropping-search",
         "narrow-dock-model-and-expanded-cost-guardrail-controls-remain-reachable",
         "relay-browser-connect",
+        "first-run-explicit-bai-account-action-opens-https-once-and-retains-other-provider-choices",
+        "six-bilingual-starter-prompts-prefill-empty-conversations-without-sending",
+        "dismissed-onboarding-keeps-relay-discoverable-in-the-model-list-and-dock-search",
+        "relay-public-site-is-visible-without-authorization-and-desktop-return-focuses-the-existing-workspace",
         "relay-model-entry-login-and-wallet",
         "relay-only-selected-or-default-bai-login-preserves-other-providers-and-draft",
         "relay-chat-has-no-independent-login-or-promotion-button",
@@ -1382,7 +1481,9 @@
       "features": [
         "fresh-profile-official-skin-without-particle-overlay",
         "overlapping-maid-hook-instances-preserve-active-artwork-and-restore-original-styles",
-        "appearance-initialization-does-not-overwrite-existing-skin-background-or-settings"
+        "appearance-initialization-does-not-overwrite-existing-skin-background-or-settings",
+        "retained-v2-skins-use-an-invariant-last-cascade-layer",
+        "core-regression-runs-four-skin-canaries-and-two-zoom-levels"
       ]
     },
     {
@@ -1521,9 +1622,10 @@
       "uiSelector": "#dsh-desktop-release-guide",
       "features": [
         "bilingual-current-version-cards",
+        "bilingual-cumulative-change-list-with-count-and-keyboard-topic-navigation",
         "shown-once-per-version",
         "reopen-from-help-menu",
-        "native-single-column-highlights-with-responsive-actions",
+        "native-responsive-highlight-cards-with-single-column-on-narrow-windows",
         "keyboard-dismiss-returns-to-opener-without-stealing-action-focus",
         "accessible-unread-indicator-clears-on-display"
       ]
@@ -1541,7 +1643,9 @@
         "cancel-deferred-reveal-on-navigation",
         "combined-star-afdian-support",
         "offline-author-url-qr",
-        "optional-sponsorship-with-dismiss"
+        "optional-sponsorship-with-dismiss",
+        "completed-deliverable-only-turns-count-toward-the-local-star-prompt",
+        "release-star-prompt-waits-for-three-distinct-completed-user-conversations"
       ]
     },
     {
@@ -1554,6 +1658,18 @@
         "decoder-and-canvas-release",
         "twenty-drop-memory-budget",
         "cancel-and-retry"
+      ]
+    },
+    {
+      "id": "conversation-region-screenshot",
+      "name": "框选截图添加到当前会话草稿",
+      "uiSelector": "[data-dsh-region-screenshot]",
+      "e2eScript": "scripts/verify-region-screenshot.mjs",
+      "features": [
+        "region-screenshot-composer-button-and-desktop-shortcut",
+        "region-screenshot-never-appends-to-a-different-session-after-navigation",
+        "region-screenshot-cancel-and-retry",
+        "region-screenshot-preserves-draft-text-without-sending"
       ]
     },
     {
@@ -1591,6 +1707,7 @@
         "nbfast-keeps-existing-dock-route-and-supports-legacy-search",
         "nbfast-profile-rename-preserves-yaml-anchor-and-alias-order",
         "nbfast-core-tools-enabled-by-default",
+        "windows-x64-package-preserves-native-nbfast-ast-and-eight-extra-grammars",
         "nbfast-grep-can-return-merged-context-and-file-revisions",
         "remote-access-opens-exact-plugin-configuration"
       ]
@@ -1603,7 +1720,23 @@
       "features": [
         "settled-inline-artifact-fits-content-height-on-wide-and-narrow-windows",
         "static-measurement-bridge-runs-without-artifact-scripts",
-        "conversational-followup-patches-the-existing-artifact-after-restart"
+        "conversational-followup-patches-the-existing-artifact-after-restart",
+        "editable-docx-download-and-conversation-replay",
+        "file-organization-undo-card-restores-with-native-confirmation-without-a-model-turn",
+        "file-organization-undo-cancel-preserves-moved-files-and-confirm-restores-original-contents",
+        "editable-xlsx-download-and-conversation-replay-with-native-formulas-and-dropdown-validation"
+      ]
+    },
+    {
+      "id": "scanned-pdf-to-docx",
+      "name": "扫描 PDF 选页确认、视觉转写和可编辑 Word 下载",
+      "e2eScript": "scripts/verify-scanned-pdf.mjs",
+      "features": [
+        "one-time-page-approval-before-vision-egress",
+        "pdfium-renders-selected-pages-with-bounded-dimensions-and-size",
+        "current-visual-model-receives-the-approved-page-through-the-llm-runtime",
+        "text-only-model-uses-configured-vision-fallback",
+        "approved-transcription-produces-an-editable-docx"
       ]
     },
     {
@@ -1619,10 +1752,14 @@
       "features": [
         "native-skin-center-preserves-fifteen-offline-skins",
         "source-regression-prepares-hash-verified-offline-skins-before-runtime-start",
+        "daily-skin-canaries-preserve-complete-release-geometry-and-dpi-coverage",
+        "v2-skin-static-gate-blocks-new-layout-intrusions-and-important-declarations",
         "models-use-official-provider-card-slots",
         "usage-and-session-sections-in-unprivileged-dock",
         "dock-native-pages-use-owned-alias-slots-without-redeclaring-official-slots",
         "official-plugin-manager-roster-survives-community-update-patch",
+        "first-party-installed-switches-reflect-live-host-entries-and-preserve-read-only-controls",
+        "first-party-feature-toggle-applies-to-its-existing-entry-and-survives-restart",
         "native-plugin-forms-preserve-inject-store-locale-and-nested-slot-lifecycle",
         "release-plugin-native-settings-are-reachable-through-the-exact-owner",
         "plugin-options-retains-row-forms-drafts-and-live-section-disposal",
@@ -1647,6 +1784,8 @@
         "official-rc-sdk-cohort-and-single-runtime-identity-checked",
         "official-browser-peer-preserves-authenticated-event-and-history-streams",
         "private-websocket-upgrades-share-the-official-browser-session-with-http-without-renderer-credentials",
+        "private-websocket-carrier-bounds-both-directions-and-releases-blocked-streams",
+        "main-only-extension-dock-bridge-and-checkpoint-confirmation-dispose-with-desktop-ipc",
         "client-bundle-watch-is-asynchronous-bounded-and-nonoverlapping-with-original-graph-and-rebuilt-delivery",
         "synchronous-hmr-graph-refresh-rescans-invalidated-pending-bundles-without-full-poll-delay",
         "frontend-assets-use-nonblocking-io-and-share-only-in-flight-reads-with-per-request-index-authorization",
@@ -1770,7 +1909,14 @@
     }
   },
   "freshDefaults": {
-    "profileMarker": "minimal-v1",
+    "profileMarker": "minimal-v2",
+    "firstPartyFeatures": {
+      "catalog": "packages/dsh-ningbainbdsh/catalog.json",
+      "role": "feature",
+      "scope": "@ningbainb/",
+      "defaultEnabled": true,
+      "acceptance": "scripts/ningbainbdsh.test.mjs"
+    },
     "defaultEnabled": [
       "chat",
       "projects",
@@ -1782,12 +1928,12 @@
       "@ningbainb/dsh-data-location",
       "@ningbainb/dsh-agent-inbox",
       "@ningbainb/dsh-llm-antigravity",
-      "@ningbainb/dsh-personal-prompt"
+      "@ningbainb/dsh-personal-prompt",
+      "@ningbainb/dsh-live-stats"
     ],
     "bundledDefaultOff": [
       "pet",
       "dafeiyu-pet",
-      "live-stats",
       "dsh-context-memory",
       "dsh-prompt-customizer"
     ],

@@ -35,7 +35,7 @@ const desktopLayout = [
   ['user-scope'], ['ui-model-preferences'], ['data-location'], ['agent-inbox'], ['llm-antigravity'],
   ['personal-prompt'], ['local-search'], ['checkpoints'], ['memory'], ['ui-mode-switcher', 'web-ui-mode-switcher'],
   ['live-stats'], ['ui-dsh-aionui-panel', 'web-ui-dsh-aionui-panel'], ['ui-chat-recovery', 'web-ui-chat-recovery'],
-  ['desktop-launcher', 'web-ui-desktop-launcher'], ['describe-image', 'web-ui-describe-image'], ['chat-artifacts'],
+  ['desktop-launcher', 'web-ui-desktop-launcher'], ['describe-image', 'web-ui-describe-image'], ['chat-artifacts'], ['council'], ['utility-kit'],
   ['win-control'], ['privacy-shield'], ['fast-ops'], ['doc-ingest'], ['im-hub'], ['windows-mcp-bridge'],
   ['particle-theme'], ['ui-web-ui-compat'],
 ]

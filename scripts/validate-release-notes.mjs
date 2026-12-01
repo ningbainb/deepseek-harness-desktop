@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
+import { getReleaseGuide } from '../apps/dsh-desktop/src/release-guide.mjs'
+
 const REQUIRED_CHINESE_HEADINGS = ['本次亮点', '验证', '下载与校验', '说明']
 const REQUIRED_ENGLISH_HEADINGS = ['Highlights', 'Verification', 'Download and verification', 'Notice']
 const PLACEHOLDER_PATTERN = /\{\{[^}]+\}\}|<(?:VERSION|DATE|HASH|NOTES)>|\b(?:TBD|TODO)\b|待补|待定/iu
@@ -14,7 +16,7 @@ function hasHeading(section, heading) {
   return new RegExp(`^###\\s+${escapePattern(heading)}\\s*$`, 'mu').test(section)
 }
 
-export function collectReleaseNoteErrors(content, version) {
+export function collectReleaseNoteErrors(content, version, guide = getReleaseGuide(version)) {
   const notes = String(content || '').replace(/\r\n?/g, '\n')
   const errors = []
   const expectedTitle = `# DeepSeek Harness Desktop ${version}`
@@ -47,6 +49,16 @@ export function collectReleaseNoteErrors(content, version) {
     if (wordCount < 120) errors.push(`English content is too short (${wordCount} words; need at least 120)`)
   }
 
+  for (const [lang, section] of [['zh', chineseMatch?.[1]], ['en', englishMatch?.[1]]]) {
+    for (const topic of guide?.[lang]?.groups ?? []) {
+      const block = [
+        '#### ' + topic.title,
+        '',
+        ...topic.entries.map(entry => '- **' + entry.title + '** ' + entry.description),
+      ].join('\n')
+      if (!section?.includes(block)) errors.push(lang + ' release notes differ from guide topic ' + topic.id)
+    }
+  }
   return errors
 }
 
