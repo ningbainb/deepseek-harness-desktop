@@ -6,7 +6,7 @@ import {
   RELAY_FEATURED_MODELS,
   isPendingBaiModel,
   type RelayConnection, type RelayConnectResponse,
-  RELAY_KEYS_URL,
+  RELAY_HOME_URL, RELAY_KEYS_URL,
   RELAY_PROVIDER_ID,
   RELAY_REMOVE_PATH,
   RELAY_REFRESH_PATH,
@@ -18,16 +18,11 @@ import {
 } from '../relay-protocol.ts'
 import type { RelayLocaleKey } from './locales.ts'
 import { reportFeatureEvent } from './feature-telemetry.ts'
-import { openExternalUrl } from './open-external.ts'
+import { useRelayBrowser } from './use-relay-browser.ts'
 import { announceRelayModels, postRelay as postJson, RelayClientError } from './relay-client.ts'
 import { chatGptAuthClient } from './chatgpt-auth-client.ts'
+import { RelayModelChoice, type DefaultModelScope } from './RelayModelChoice.tsx'
 import css from './relay-onboarding.module.css'
-
-type DefaultModel = { provider?: string; model?: string }
-type DefaultModelScope = {
-  getSnapshot: () => { value: DefaultModel | undefined; status: 'loading' | 'ready' | 'unavailable' }
-  subscribe: (listener: () => void) => () => void
-}
 
 export type RelayOnboardingCardProps = PropsLocale<'relay-onboarding'> & {
   compact?: boolean
@@ -134,6 +129,7 @@ function statusText(status: RelayStatusResponse | null, loading: boolean, t: (ke
 export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   const { t, compact = false, defaultModelScope, subscribeCodexCredential } = props
   const [expanded, setExpanded] = useState(!compact)
+  const [showModels, setShowModels] = useState(false)
   const [status, setStatus] = useState<RelayStatusResponse | null>(null)
   const [apiKey, setApiKey] = useState('')
   const [loading, setLoading] = useState(true)
@@ -144,6 +140,8 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   const [notice, setNotice] = useState<string | undefined>()
   const [connection, setConnection] = useState<RelayConnection>({ phase: 'idle' })
   const initialStatus = useRef(true)
+  const connectionRevision = useRef(0)
+  const starting = useRef(false)
   const connecting = ['starting', 'pending', 'connecting'].includes(connection.phase)
   const defaultModel = useSyncExternalStore(
     useCallback((listener: () => void) => defaultModelScope?.subscribe(listener) ?? (() => {}), [defaultModelScope]),
@@ -171,45 +169,66 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
     let disposed = false
     reportBaiAcquisition('viewed', 'entry')
     void loadStatus()
-    void postJson<RelayConnectResponse>(RELAY_CONNECT_STATUS_PATH, {}).then(result => { if (!disposed) setConnection(result.connection) }).catch(() => {})
-    return () => { disposed = true }
+    const revision = connectionRevision.current
+    void postJson<RelayConnectResponse>(RELAY_CONNECT_STATUS_PATH, {}).then(result => {
+      if (!disposed && revision === connectionRevision.current) setConnection(result.connection)
+    }).catch(() => {})
+    return () => { disposed = true; connectionRevision.current++ }
   }, [loadStatus])
 
   useEffect(() => {
     if (!connecting) return
     let disposed = false
     let timer: ReturnType<typeof setTimeout>
+    let checking = false
     const poll = async () => {
+      if (disposed || checking) return
+      clearTimeout(timer)
+      if (starting.current) { timer = setTimeout(() => { void poll() }, 1000); return }
+      checking = true
+      const revision = connectionRevision.current
       try {
         const result = await postJson<RelayConnectResponse>(RELAY_CONNECT_STATUS_PATH, {})
-        if (disposed) return
+        if (disposed || revision !== connectionRevision.current) return
         setConnection(result.connection)
         if (result.connection.phase === 'connected') {
           reportBaiAcquisition('succeeded', 'browser')
-          setApiKey(''); setNotice(t('connected')); announceRelayModels(); await loadStatus()
+          setApiKey(''); setNotice(t('connected')); announceRelayModels('browser', result.connection.returnReceipt); await loadStatus()
         }
         if (['pending', 'connecting', 'starting'].includes(result.connection.phase)) timer = setTimeout(() => { void poll() }, 1000)
       } catch { if (!disposed) timer = setTimeout(() => { void poll() }, 2000) }
+      finally { checking = false }
     }
-    timer = setTimeout(() => { void poll() }, 1000)
-    return () => { disposed = true; clearTimeout(timer) }
+    const checkNow = () => { void poll() }
+    window.addEventListener('focus', checkNow)
+    timer = setTimeout(checkNow, 1000)
+    return () => { disposed = true; clearTimeout(timer); window.removeEventListener('focus', checkNow) }
   }, [connecting, loadStatus, t])
 
-  const openBrowser = (href: string) => {
-    if (!openExternalUrl(href, () => setError(t('errorOpenBrowser')))) setError(t('errorOpenBrowser'))
-  }
+  const openBrowser = useRelayBrowser(t('errorOpenBrowser'), setError)
 
   const connect = async () => {
+    if (starting.current || connecting) return
+    starting.current = true
+    const revision = ++connectionRevision.current
     reportBaiAcquisition('started', 'browser')
     setConnection({ phase: 'starting' }); setError(undefined); setNotice(undefined)
     try {
       const result = await postJson<RelayConnectResponse>(RELAY_CONNECT_PATH, {})
+      if (revision !== connectionRevision.current) return
       setConnection(result.connection)
       if (result.connection.url) openBrowser(result.connection.url)
-    } catch { reportBaiAcquisition('failed', 'browser'); setConnection({ phase: 'failed' }); setError(t('errorConnect')) }
+    } catch {
+      if (revision !== connectionRevision.current) return
+      reportBaiAcquisition('failed', 'browser'); setConnection({ phase: 'failed' }); setError(t('errorConnect'))
+    } finally { starting.current = false }
   }
   const cancel = async () => {
-    try { const result = await postJson<RelayConnectResponse>(RELAY_CONNECT_CANCEL_PATH, {}); setConnection(result.connection) }
+    try {
+      const result = await postJson<RelayConnectResponse>(RELAY_CONNECT_CANCEL_PATH, {})
+      connectionRevision.current++
+      setConnection(result.connection)
+    }
     catch { setError(t('errorConnect')) }
   }
 
@@ -257,11 +276,8 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   const isZh = /[\u4e00-\u9fff]/.test(t('title'))
 
   const continueToModels = (): void => {
-    reportBaiAcquisition('continued', 'model-picker')
-    const target = document.querySelector<HTMLElement>('[data-dsh-provider-id="project-relay"]')
-      ?? document.querySelector<HTMLElement>('[data-model-preferences-card="true"]')
-    target?.scrollIntoView({ block: 'start' })
-    target?.focus({ preventScroll: true })
+    if (!showModels) reportBaiAcquisition('continued', 'model-picker')
+    setShowModels(!showModels)
   }
 
   const refresh = (): void => {
@@ -290,18 +306,26 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
         </button>
         <div>
           <h3 className={css.title}>{t('title')}</h3>
-          <p className={css.description}>{t('description')}</p>
+          <p className={css.description}>{t('description')} <a className={css.siteLink} href={RELAY_HOME_URL} target="_blank" rel="noreferrer"
+            onClick={event => { event.preventDefault(); openBrowser(RELAY_HOME_URL) }}>{t('visitSite')}</a></p>
         </div>
         <span className={authorized ? css.badgeReady : css.badge}>{statusText(status, loading, t)}</span>
-        {compact && !expanded && <div className={css.actions}>
+        {!expanded && <div className={css.actions}>
           {authorized
-            ? <button type="button" className={css.secondary} onClick={continueToModels}>{t('chooseModel')}</button>
-            : <button type="button" className={css.primary} disabled={!canWrite || connecting}
-                onClick={() => { setExpanded(true); void connect() }}>{t('connect')}</button>}
+            ? <button type="button" className={css.secondary} aria-expanded={showModels} onClick={continueToModels}>{t('chooseModel')}</button>
+            : <button type="button" className={css.primary} disabled={!canWrite || saving || clearing}
+                onClick={() => {
+                  setExpanded(true)
+                  if (!connecting) void connect()
+                  else if (connection.url) openBrowser(connection.url)
+                }}>
+                {t(connecting ? 'continueBrowser' : 'connect')}
+              </button>}
         </div>}
       </header>
+      {authorized && showModels && <RelayModelChoice models={status.models} scope={status.writable ? defaultModelScope : undefined} snapshot={defaultModel} t={t} />}
       <div id="dsh-relay-content" className={css.body} hidden={!expanded}>
-      {!configured && <>
+      {!configured && !connecting && <>
         <div className={css.featuredSection} data-relay-featured-models="true">
           <span className={css.featuredLabel}>{t('featuredModelsTitle')}</span>
           <div className={css.featuredGrid}>
@@ -321,15 +345,15 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       </>}
 
       <div className={css.actions}>
-        {configured
+        {authorized
           ? <>
-              <button type="button" className={css.primary} onClick={continueToModels}>{t('chooseModel')}</button>
+              <button type="button" className={css.primary} aria-expanded={showModels} onClick={continueToModels}>{t('chooseModel')}</button>
               <button type="button" className={css.secondary} disabled={!canWrite || connecting || saving || clearing || refreshing} onClick={refresh}>{refreshing ? t('refreshing') : t('refreshModels')}</button>
               <button type="button" className={css.secondary} disabled={!canWrite || connecting || saving || clearing} onClick={() => { void connect() }}>{t('reconnect')}</button>
             </>
-          : <button type="button" className={css.primaryWide} disabled={!canWrite || connecting || saving || clearing} onClick={() => { void connect() }}>{t('connect')}</button>}
+          : !connecting && <button type="button" className={css.primaryWide} disabled={!canWrite || saving || clearing} onClick={() => { void connect() }}>{t(configured ? 'reconnect' : 'connect')}</button>}
         {connection.phase === 'pending' && <>
-          <button type="button" className={css.secondary} onClick={() => { if (connection.url) openBrowser(connection.url) }}>{t('continueBrowser')}</button>
+          {connection.url && <button type="button" className={css.primary} onClick={() => { if (connection.url) openBrowser(connection.url) }}>{t('continueBrowser')}</button>}
           <button type="button" className={css.secondary} onClick={() => { void cancel() }}>{t('cancelConnect')}</button>
         </>}
       </div>
@@ -423,8 +447,8 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       {status?.writable === false && <p className={css.muted}>{t('readonly')}</p>}
       {status?.sync?.phase === 'failed' && <p className={css.error} role="alert">{errorText(status.sync.error ?? 'request-failed', t)}</p>}
       {notice !== undefined && <p className={css.success} role="status">{notice}</p>}
-      {error !== undefined && <p className={css.error} role="alert">{error}</p>}
       </div>
+      {error !== undefined && <p className={css.error} role="alert">{error}</p>}
     </section>
   )
 }

@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
+import { type ConversationConnector } from './conversation-connector.ts';
 import { ConnectorSecretVault } from './secret-vault.ts';
 import { type ConnectorCatalogEntry, type ConnectorDiagnosticResult, type ConnectorEnvironmentDiagnostic, type ConnectorInstallResult, type ConnectorLoginSession, type ConnectorRiskMatch, type ConnectorStateSnapshot, type ConnectorStatus } from './types.ts';
 export interface LoginChildProcessLike {
@@ -72,6 +73,7 @@ export declare class ConnectorRegistryService {
     private statuses;
     private diagnostics;
     private mcpDisposers;
+    private conversationConnectorVersion;
     private loginSessions;
     private loginChildren;
     private skillControl?;
@@ -107,6 +109,8 @@ export declare class ConnectorRegistryService {
     verifyConnection(connectorId: string, opts?: {
         simulateOutcome?: 'ok' | string;
     }): Promise<ConnectorDiagnosticResult>;
+    conversationConnector(): Promise<ConversationConnector>;
+    conversationConnectorAuthorization(revision: string): Promise<string | undefined>;
     disconnect(connectorId: string): Promise<ConnectorStateSnapshot>;
     matchToolRisk(toolName: string): ConnectorRiskMatch | undefined;
 }

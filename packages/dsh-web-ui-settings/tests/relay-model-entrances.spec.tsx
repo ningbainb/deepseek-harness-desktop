@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, expect, it, vi } from 'vitest'
 import { installRelayModelEntrances, RelayAccessDialog } from '../src/client/relay-model-entrances.tsx'
 import { relayZh, type RelayLocaleKey } from '../src/client/locales.ts'
-import { RELAY_CONNECT_PATH, RELAY_STATUS_PATH, RELAY_REFRESH_PATH, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
+import { RELAY_CONNECT_PATH, RELAY_CONNECT_STATUS_PATH, RELAY_STATUS_PATH, RELAY_REFRESH_PATH, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
 
 const translate = (key: RelayLocaleKey) => relayZh[key]
 const status = { ok: true, configured: false, profileConfigured: false, credentialConfigured: false, writable: true, modelCount: 0, models: [], firstRun: true }
@@ -22,7 +22,7 @@ function fixture(configured = false) {
   vi.stubGlobal('dshDesktop', { openExternalUrl: open })
   const requests = vi.fn(async (input: unknown) => {
     if (input === RELAY_STATUS_PATH) return new Response(JSON.stringify({ ...status, configured, firstRun: !configured }))
-    if (input === RELAY_CONNECT_PATH) return new Response(JSON.stringify({ ok: true, connection: { phase: 'pending', url: connectionUrl } }))
+    if (input === RELAY_CONNECT_PATH || input === RELAY_CONNECT_STATUS_PATH) return new Response(JSON.stringify({ ok: true, connection: { phase: 'pending', url: connectionUrl } }))
     return new Response(JSON.stringify({ ok: true, modelCount: 1, models: [{ id: 'available-model', name: 'Available Model' }] }))
   })
   vi.stubGlobal('fetch', requests)
@@ -72,6 +72,10 @@ it('an unauthenticated user choosing bai sees featured models first and opens br
   fireEvent.click(connectButton)
   await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(connectionUrl))
   expect(screen.getByText(translate('waitingBrowser'))).toBeTruthy()
+  expect(screen.queryByRole('button', { name: translate('connect') })).toBeNull()
+  expect(dialog.querySelector('[data-relay-featured-models]')).toBeNull()
+  expect(screen.getByRole('button', { name: translate('continueBrowser') })).toBeTruthy()
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_STATUS_PATH)).toHaveLength(1)
   fireEvent.click(screen.getByText('选择模型'))
   expect(open).toHaveBeenCalledTimes(1)
   expect(popup).not.toHaveBeenCalled()
@@ -138,10 +142,71 @@ it('runtime AUTH prompts login even when a rejected Key is still stored locally'
 })
 
 it('retains a usable continue link after the system browser rejects the first open', async () => {
-  const { open } = fixture()
-  open.mockResolvedValue(false)
+  const { open, requests } = fixture()
+  open.mockResolvedValueOnce(false)
   render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect />)
   expect(await screen.findByText(translate('errorOpenBrowser'))).toBeTruthy()
-  expect(screen.getByRole('button', { name: translate('continueBrowser') })).toBeTruthy()
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: translate('continueBrowser') })) })
+  expect(screen.queryByText(translate('errorOpenBrowser'))).toBeNull()
+  expect(open.mock.calls).toEqual([[connectionUrl], [connectionUrl]])
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_PATH)).toHaveLength(1)
   expect(document.body.textContent).not.toContain('private-api-key')
+})
+
+it('reconciles once on return and keeps the authorized state after a delayed profile response', async () => {
+  const { open, requests } = fixture()
+  let releaseStatus!: (response: Response) => void
+  const delayedStatus = new Promise<Response>(resolve => { releaseStatus = resolve })
+  let profileReads = 0
+  requests.mockImplementation(async path => {
+    if (path === RELAY_STATUS_PATH) return ++profileReads === 1 ? Response.json(status) : delayedStatus
+    if (path === RELAY_CONNECT_STATUS_PATH) return Response.json({ ok: true, connection: { phase: 'connected' } })
+    return Response.json({ ok: true, connection: { phase: 'pending', url: connectionUrl } })
+  })
+  document.body.innerHTML = '<button data-dsh-relay-connect="true">bai</button>'
+  const entry = screen.getByRole('button', { name: 'bai' })
+  entry.focus()
+  act(() => { disposers.push(installRelayModelEntrances(document, translate)) })
+  fireEvent.click(entry)
+  await waitFor(() => expect(open).toHaveBeenCalledOnce())
+  act(() => { window.dispatchEvent(new Event('focus')); window.dispatchEvent(new Event('focus')) })
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_STATUS_PATH)).toHaveLength(1)
+  await waitFor(() => expect(profileReads).toBe(2))
+  await act(async () => { releaseStatus(Response.json({ ...status, configured: true })) })
+  expect(screen.getByText(translate('connected'))).toBeTruthy()
+  expect(screen.queryByRole('button', { name: translate('connect') })).toBeNull()
+  expect(screen.getByRole('button', { name: translate('refreshModels') })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: translate('returnToDsh') }))
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(document.activeElement).toBe(entry)
+})
+
+it('includes the connection details disclosure in the modal keyboard loop', async () => {
+  fixture(true)
+  render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect={false} />)
+  await screen.findByText(translate('statusReady'))
+  const close = screen.getByRole('button', { name: translate('closeAccess') })
+  const details = screen.getByText(translate('detailsSummary'))
+  close.focus()
+  fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
+  expect(document.activeElement).toBe(details)
+  fireEvent.keyDown(details, { key: 'Tab' })
+  expect(document.activeElement).toBe(close)
+})
+
+it('opens the handoff once when the host supplies its URL after the initial connect response', async () => {
+  const { open, requests } = fixture()
+  requests.mockImplementation(async path => {
+    if (path === RELAY_STATUS_PATH) return Response.json(status)
+    const connection = path === RELAY_CONNECT_PATH ? { phase: 'starting' } : { phase: 'pending', url: connectionUrl }
+    return Response.json({ ok: true, connection })
+  })
+  render(<RelayAccessDialog t={translate} onClose={() => {}} autoConnect />)
+  await screen.findByText(translate('waitingBrowser'))
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.focus(window)
+  await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(connectionUrl))
+  await act(async () => { fireEvent.focus(window) })
+  expect(open).toHaveBeenCalledTimes(1)
+  expect(requests.mock.calls.filter(([path]) => path === RELAY_CONNECT_PATH)).toHaveLength(1)
 })

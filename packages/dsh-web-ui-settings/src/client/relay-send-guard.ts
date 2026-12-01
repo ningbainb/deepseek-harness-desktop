@@ -26,7 +26,8 @@ export function installRelaySendGuard(
   const conversation = service as ConversationSender
   const original = conversation.sendSession
   let active = true
-  const guarded: ConversationSender['sendSession'] = async function (this: ConversationSender, session, text, attachmentIds, mode, signal) {
+  const guarded: ConversationSender['sendSession'] = async function (this: ConversationSender, session, text, attachmentIds, mode, ...deliveryOptions) {
+    const [signal] = deliveryOptions
     signal?.throwIfAborted()
     let selection: ModelSelection | null | undefined
     if (active) {
@@ -43,7 +44,7 @@ export function installRelaySendGuard(
         return { kind: 'error', text: notSignedIn() }
       }
     }
-    return original.call(this, session, text, attachmentIds, mode, signal)
+    return original.call(this, session, text, attachmentIds, mode, ...deliveryOptions)
   }
   conversation.sendSession = guarded
   return () => {

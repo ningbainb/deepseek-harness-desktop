@@ -1,4 +1,11 @@
-import type { RelayResponse } from '../relay-protocol.ts'
+import { RELAY_CONNECT_CANCEL_PATH, type RelayResponse } from '../relay-protocol.ts'
+
+function notifyDesktopReturn(receipt?: string): void {
+  type Surface = { settleRelayBrowser?: (receipt?: string) => Promise<boolean> }
+  const desktop = window as Window & { dshDesktop?: Surface; dshDesktopTransport?: Surface }
+  const surface = desktop.dshDesktop?.settleRelayBrowser ? desktop.dshDesktop : desktop.dshDesktopTransport
+  try { void surface?.settleRelayBrowser?.(receipt).catch(() => {}) } catch {}
+}
 
 export class RelayClientError extends Error {
   constructor(readonly code: string) { super(code) }
@@ -21,14 +28,17 @@ export async function postRelay<T extends RelayResponse>(path: string, body: unk
     if (value.ok !== true || !response.ok) {
       throw new RelayClientError('code' in value && typeof value.code === 'string' ? value.code : response.status === 403 ? 'forbidden' : 'request-failed')
     }
-    return value as T
+    const result = value as T
+    if (path === RELAY_CONNECT_CANCEL_PATH && 'connection' in result && result.connection?.phase === 'cancelled') notifyDesktopReturn()
+    return result
   } catch (error) {
     if (error instanceof RelayClientError) throw error
     throw new RelayClientError('unreachable')
   } finally { clearTimeout(timer) }
 }
 
-export function announceRelayModels(): void {
+export function announceRelayModels(source?: 'browser', receipt?: string): void {
+  if (source === 'browser' && receipt) notifyDesktopReturn(receipt)
   window.dispatchEvent(new Event('dsh-relay-models-updated'))
   if (typeof BroadcastChannel !== 'function') return
   try {

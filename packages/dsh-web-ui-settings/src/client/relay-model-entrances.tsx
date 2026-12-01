@@ -9,15 +9,27 @@ import {
 import type { RelayLocaleKey } from './locales.ts'
 import { announceRelayModels, postRelay } from './relay-client.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
-import { openExternalUrl } from './open-external.ts'
+import { useRelayBrowser } from './use-relay-browser.ts'
 import css from './relay-onboarding.module.css'
 
 type Translate = (key: RelayLocaleKey) => string
 
-export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAuth = false }: { t: Translate; onClose(): void; autoConnect: boolean; forceAuth?: boolean }) {
-  const [status, setStatus] = useState<RelayStatusResponse | null>(null)
+interface RelayAccessProps {
+  t: Translate
+  onClose(): void
+  autoConnect: boolean
+  forceAuth?: boolean
+  initialStatus?: RelayStatusResponse
+}
+
+function isPending(phase: RelayConnection['phase']): boolean {
+  return phase === 'starting' || phase === 'pending' || phase === 'connecting'
+}
+
+export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAuth = false, initialStatus }: RelayAccessProps) {
+  const [status, setStatus] = useState<RelayStatusResponse | null>(initialStatus ?? null)
   const [connection, setConnection] = useState<RelayConnection>({ phase: 'idle' })
-  const [error, setError] = useState('')
+  const [error, setError] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [authRejected, setAuthRejected] = useState(forceAuth)
   const active = useRef(true)
@@ -25,23 +37,19 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
   const dialog = useRef<HTMLDivElement>(null)
   const opening = useRef(false)
   const openedUrl = useRef('')
+  const pending = isPending(connection.phase)
+  const connected = connection.phase === 'connected'
 
-  const openBrowser = (href: string) => {
-    if (!openExternalUrl(href, () => { if (active.current) setError(translate('errorOpenBrowser')) })) setError(translate('errorOpenBrowser'))
-  }
+  const openBrowser = useRelayBrowser(translate('errorOpenBrowser'), setError)
   const connect = async () => {
     if (opening.current) return
     opening.current = true
     setBusy(true)
-    setError('')
+    setError(undefined)
     try {
       const result = await postRelay<RelayConnectResponse>(RELAY_CONNECT_PATH)
       if (!active.current) return
       setConnection(result.connection)
-      if (result.connection.url && openedUrl.current !== result.connection.url) {
-        openedUrl.current = result.connection.url
-        openBrowser(result.connection.url)
-      }
     } catch { if (active.current) setError(translate('errorConnect')) }
     finally { opening.current = false; if (active.current) setBusy(false) }
   }
@@ -53,12 +61,12 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); onClose() }
       if (event.key !== 'Tab') return
-      const buttons = [...(dialog.current?.querySelectorAll<HTMLButtonElement>('button:not([disabled])') ?? [])]
-      if (event.shiftKey && document.activeElement === buttons[0]) { event.preventDefault(); buttons.at(-1)?.focus() }
-      else if (!event.shiftKey && document.activeElement === buttons.at(-1)) { event.preventDefault(); buttons[0]?.focus() }
+      const controls = [...(dialog.current?.querySelectorAll<HTMLElement>('button:not([disabled]), summary') ?? [])]
+      if (event.shiftKey && document.activeElement === controls[0]) { event.preventDefault(); controls.at(-1)?.focus() }
+      else if (!event.shiftKey && document.activeElement === controls.at(-1)) { event.preventDefault(); controls[0]?.focus() }
     }
     document.addEventListener('keydown', onKey, true)
-    void postRelay<RelayStatusResponse>(RELAY_STATUS_PATH).then(next => {
+    if (!initialStatus) void postRelay<RelayStatusResponse>(RELAY_STATUS_PATH).then(next => {
       if (!active.current) return
       setStatus(next)
       if (autoConnect && next.writable && (forceAuth || !next.configured || next.sync?.error === 'relay-auth') && !started.current) {
@@ -70,32 +78,52 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
   }, [])
 
   useEffect(() => {
-    if (!['starting', 'pending', 'connecting'].includes(connection.phase)) return
+    if (connection.phase === 'pending' && connection.url && openedUrl.current !== connection.url) {
+      openedUrl.current = connection.url
+      openBrowser(connection.url)
+    }
+  }, [connection.phase, connection.url, openBrowser])
+
+  useEffect(() => {
+    if (!pending) return
     let cancelled = false
+    let checking = false
     let timer: ReturnType<typeof setTimeout>
     const poll = async () => {
+      if (cancelled || checking) return
+      checking = true
+      clearTimeout(timer)
       try {
         const result = await postRelay<RelayConnectResponse>(RELAY_CONNECT_STATUS_PATH)
         if (cancelled || !active.current) return
         setConnection(result.connection)
-        if (result.connection.phase === 'connected') {
-          setAuthRejected(false)
-          announceRelayModels()
-          const next = await postRelay<RelayStatusResponse>(RELAY_STATUS_PATH)
-          if (!cancelled && active.current) setStatus(next)
-          return
-        }
-        if (!['starting', 'pending', 'connecting'].includes(result.connection.phase)) return
+        setError(previous => previous === translate('errorLoad') ? undefined : previous)
+        if (!isPending(result.connection.phase)) return
       } catch { if (!cancelled && active.current) setError(translate('errorLoad')) }
+      finally { checking = false }
       if (!cancelled) timer = setTimeout(() => { void poll() }, 1500)
     }
-    timer = setTimeout(() => { void poll() }, 1000)
-    return () => { cancelled = true; clearTimeout(timer) }
-  }, [connection.phase])
+    const checkNow = () => { void poll() }
+    window.addEventListener('focus', checkNow)
+    timer = setTimeout(checkNow, 1000)
+    return () => { cancelled = true; clearTimeout(timer); window.removeEventListener('focus', checkNow) }
+  }, [pending])
+
+  useEffect(() => {
+    if (!connected) return
+    let disposed = false
+    setAuthRejected(false)
+    setError(undefined)
+    announceRelayModels('browser', connection.returnReceipt)
+    void postRelay<RelayStatusResponse>(RELAY_STATUS_PATH)
+      .then(next => { if (!disposed) setStatus(next) })
+      .catch(() => { if (!disposed) setError(translate('errorLoad')) })
+    return () => { disposed = true }
+  }, [connected, connection.returnReceipt])
 
   const refresh = async () => {
     setBusy(true)
-    setError('')
+    setError(undefined)
     try {
       await postRelay(RELAY_REFRESH_PATH)
       announceRelayModels()
@@ -104,15 +132,14 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
     } catch { if (active.current) setError(translate('errorRelayUnavailable')) }
     finally { if (active.current) setBusy(false) }
   }
-  const pending = ['starting', 'pending', 'connecting'].includes(connection.phase)
   const authenticated = !authRejected && status?.configured && status.sync?.error !== 'relay-auth'
   const isZh = /[\u4e00-\u9fff]/.test(translate('accessTitle'))
   const statusLine = status === null
     ? translate('statusLoading')
-    : connection.phase === 'connected'
+    : connected
       ? translate('connected')
       : pending
-        ? translate('waitingBrowser')
+        ? translate(connection.phase === 'connecting' ? 'syncingModels' : 'waitingBrowser')
         : authenticated
           ? translate('statusReady')
           : authRejected
@@ -123,7 +150,7 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
       <header className={css.header}>
         <div>
           <h3 className={css.title}>{translate('accessTitle')}</h3>
-          <p className={css.description}>{translate('description')}</p>
+          {status && !authenticated && !connected && <p className={css.description}>{translate(pending ? 'notSignedIn' : 'description')}</p>}
         </div>
         <button
           type="button"
@@ -138,8 +165,7 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
         </button>
       </header>
       {statusLine && <p role="status" className={css.muted}>{statusLine}</p>}
-      {pending && !authenticated && <p className={css.muted}>{translate('notSignedIn')}</p>}
-      {!authenticated && <div className={css.featuredSection} data-relay-featured-models="true">
+      {status && !authenticated && !connected && !pending && !autoConnect && <div className={css.featuredSection} data-relay-featured-models="true">
         <span className={css.featuredLabel}>{translate('featuredModelsTitle')}</span>
         <div className={css.featuredGrid}>
           {RELAY_FEATURED_MODELS.map(model => (
@@ -152,11 +178,13 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
       </div>}
       {status?.writable === false && <p role="status" className={css.muted}>{translate('readonly')}</p>}
       <div className={css.actions}>
-        <button type="button" className={authenticated ? css.primary : css.primaryWide} disabled={busy || pending || status?.writable !== true} onClick={() => { void connect() }}>{authenticated ? translate('reconnect') : translate('connect')}</button>
+        {connected && <button type="button" className={css.primary} onClick={onClose}>{translate('returnToDsh')}</button>}
+        {!connected && !pending && !authenticated && <button type="button" className={css.primary} disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('connect')}</button>}
+        {connection.phase === 'pending' && connection.url && <button type="button" className={css.primary} onClick={() => openBrowser(connection.url!)}>{translate('continueBrowser')}</button>}
+        {authenticated && !pending && <button type="button" className={connected ? css.secondary : css.primary} disabled={busy || status?.writable !== true} onClick={() => { void refresh() }}>{translate('refreshModels')}</button>}
         <button type="button" className={css.secondary} onClick={() => openBrowser(RELAY_WALLET_URL)}>{translate('openWallet')}</button>
-        {authenticated && <button type="button" className={css.secondary} disabled={busy || pending} onClick={() => { void refresh() }}>{translate('refreshModels')}</button>}
-        {connection.url && <button type="button" className={css.secondary} onClick={() => openBrowser(connection.url!)}>{translate('continueBrowser')}</button>}
-        {pending && <button type="button" className={css.secondary} onClick={() => { void postRelay<RelayConnectResponse>(RELAY_CONNECT_CANCEL_PATH).then(result => { if (active.current) setConnection(result.connection) }).catch(() => { if (active.current) setError(translate('errorConnect')) }) }}>{translate('cancelConnect')}</button>}
+        {authenticated && !pending && <button type="button" className={css.secondary} disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('reconnect')}</button>}
+        {connection.phase === 'pending' && <button type="button" className={css.secondary} onClick={() => { void postRelay<RelayConnectResponse>(RELAY_CONNECT_CANCEL_PATH).then(result => { if (active.current) setConnection(result.connection) }).catch(() => { if (active.current) setError(translate('errorConnect')) }) }}>{translate('cancelConnect')}</button>}
       </div>
       <details className={css.detailsDisclosure}>
         <summary>{translate('detailsSummary')}</summary>
@@ -181,11 +209,11 @@ export function installRelayModelEntrances(doc: Document, translate: Translate):
   let showing = false
   let checking = false
   const close = () => { showing = false; root.render(null) }
-  const show = (autoConnect: boolean, forceAuth = false) => {
+  const show = (autoConnect: boolean, forceAuth = false, initialStatus?: RelayStatusResponse) => {
     if (disposed || showing) return
     showing = true
     doc.body.append(container)
-    root.render(<RelayAccessDialog t={translate} onClose={close} autoConnect={autoConnect} forceAuth={forceAuth} />)
+    root.render(<RelayAccessDialog t={translate} onClose={close} autoConnect={autoConnect} forceAuth={forceAuth} initialStatus={initialStatus} />)
   }
   const onClick = (event: MouseEvent) => {
     if (disposed || event.defaultPrevented || event.button !== 0 || !(event.target instanceof Element)) return
@@ -204,7 +232,7 @@ export function installRelayModelEntrances(doc: Document, translate: Translate):
     checking = true
     void postRelay<RelayStatusResponse>(RELAY_STATUS_PATH).then(status => {
       if (!disposed && (!status.configured || status.sync?.error === 'relay-auth')
-        && entry.dataset.dshRelayProvider === 'project-relay') show(false)
+        && entry.dataset.dshRelayProvider === 'project-relay') show(false, false, status)
     }).catch(() => {}).finally(() => { checking = false })
   }
   const onSignInRequired = (event: Event) => {

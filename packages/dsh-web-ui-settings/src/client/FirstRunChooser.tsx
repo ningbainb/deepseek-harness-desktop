@@ -31,18 +31,30 @@ export function FirstRunChooser({
   const dialogRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
+    const panel = dialogRef.current
+    if (!panel) return
+    const doc = panel.ownerDocument
+    const previous = doc.activeElement
+    panel.querySelector<HTMLButtonElement>('[data-first-run-primary]')?.focus()
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopImmediatePropagation()
         onDismiss()
       }
+      if (event.key !== 'Tab') return
+      const buttons = panel.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')
+      const first = buttons[0]
+      const last = buttons[buttons.length - 1]
+      if (event.shiftKey && doc.activeElement === first) { event.preventDefault(); last?.focus() }
+      if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first?.focus() }
     }
-    document.addEventListener('keydown', onKeyDown, true)
-    return () => document.removeEventListener('keydown', onKeyDown, true)
+    doc.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      doc.removeEventListener('keydown', onKeyDown, true)
+      if (previous instanceof HTMLElement && previous.isConnected && (doc.activeElement === doc.body || panel.contains(doc.activeElement))) previous.focus()
+    }
   }, [onDismiss])
-
-  const isZh = /[\u4e00-\u9fff]/.test(t('firstRunTitle'))
 
   return (
     <div
@@ -54,7 +66,8 @@ export function FirstRunChooser({
       <section
         ref={dialogRef}
         className={css.firstRunDialog}
-        role="region"
+        role="dialog"
+        aria-modal="true"
         aria-label={t('firstRunTitle')}
         data-dsh-first-run-chooser="true"
       >
@@ -84,8 +97,8 @@ export function FirstRunChooser({
             <h3 className={css.firstRunCardTitle}>{t('firstRunOfficialTitle')}</h3>
             <p className={css.firstRunCardDesc}>{t('firstRunOfficialDesc')}</p>
             <div className={css.firstRunChips}>
-              <span>{isZh ? '官方原版' : 'Official'}</span>
-              <span>{isZh ? '直连账号' : 'Direct'}</span>
+              <span>{t('officialModelChip')}</span>
+              <span>{t('directAccountChip')}</span>
             </div>
             <div className={css.firstRunCardActions}>
               <button type="button" className={css.secondary} onClick={onOfficial}>
@@ -128,7 +141,7 @@ export function FirstRunChooser({
             <div className={css.firstRunChips}>
               <span>Gemini CLI</span>
               <span>Codex</span>
-              <span>{isZh ? '自定义 Key' : 'Custom Key'}</span>
+              <span>{t('customKeyChip')}</span>
             </div>
             <div className={css.firstRunCardActions}>
               <button type="button" className={css.secondary} onClick={onLocal}>
@@ -197,7 +210,7 @@ export function installFirstRunChooser(
         }}
         onRelay={() => {
           dismiss()
-          doc.dispatchEvent(new CustomEvent(RELAY_SIGN_IN_REQUIRED_EVENT, { detail: { source: 'first-run-chooser', autoConnect: false } }))
+          doc.dispatchEvent(new CustomEvent(RELAY_SIGN_IN_REQUIRED_EVENT, { detail: { source: 'first-run-chooser', autoConnect: true } }))
         }}
         onLocal={() => {
           dismiss()
@@ -205,17 +218,6 @@ export function installFirstRunChooser(
         }}
       />,
     )
-  }
-
-  const clearContainerPlacement = () => {
-    container.style.cssText = ''
-    const wrapper = container.firstElementChild as HTMLElement | null
-    if (wrapper) {
-      wrapper.style.left = ''
-      wrapper.style.top = ''
-      wrapper.style.width = ''
-      wrapper.style.height = ''
-    }
   }
 
   const updatePlacement = () => {
@@ -230,7 +232,6 @@ export function installFirstRunChooser(
         rendered = true
         renderCard()
       }
-      clearContainerPlacement()
       return
     }
 
@@ -255,7 +256,6 @@ export function installFirstRunChooser(
       return
     }
 
-    clearContainerPlacement()
     if (!rendered) {
       rendered = true
       renderCard()
@@ -276,27 +276,33 @@ export function installFirstRunChooser(
     try { doc.defaultView?.localStorage?.setItem(FIRST_RUN_DISMISSED_KEY, '1') } catch {}
     active = false
     rendered = false
+    stopWatching()
     if (!disposed) root.render(null)
   }
 
   const observer = typeof MutationObserver === 'function'
     ? new MutationObserver(schedulePlacement)
     : undefined
-  observer?.observe(doc.body, {
-    childList: true,
-    subtree: true,
-    attributes: true,
-    attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'aria-modal', 'data-open', 'open'],
-  })
   const win = doc.defaultView
-  win?.addEventListener('resize', schedulePlacement)
-  doc.addEventListener('input', schedulePlacement, true)
+  function stopWatching() {
+    observer?.disconnect()
+    win?.removeEventListener('resize', schedulePlacement)
+    doc.removeEventListener('input', schedulePlacement, true)
+    if (frame && win) win.cancelAnimationFrame(frame)
+    frame = 0
+  }
 
   const readStatus = options.readStatus ?? (() => postRelay<RelayStatusResponse>(RELAY_STATUS_PATH))
   void readStatus().then(status => {
     if (disposed || !status.firstRun || status.configured || status.writable === false) return
     if (doc.querySelector('[data-shortcut-modal="settings"]')) return
     active = true
+    observer?.observe(doc.body, {
+      childList: true, subtree: true, attributes: true,
+      attributeFilter: ['class', 'style', 'hidden', 'aria-hidden', 'aria-modal', 'data-open', 'open'],
+    })
+    win?.addEventListener('resize', schedulePlacement)
+    doc.addEventListener('input', schedulePlacement, true)
     updatePlacement()
   }).catch(() => {})
 
@@ -304,10 +310,7 @@ export function installFirstRunChooser(
     disposed = true
     active = false
     rendered = false
-    if (frame && win && typeof win.cancelAnimationFrame === 'function') win.cancelAnimationFrame(frame)
-    observer?.disconnect()
-    win?.removeEventListener('resize', schedulePlacement)
-    doc.removeEventListener('input', schedulePlacement, true)
+    stopWatching()
     root.unmount()
     container.remove()
   }

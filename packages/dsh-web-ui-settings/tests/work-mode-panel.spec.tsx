@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OfficeAppsComposerTrigger, OfficeStarterDock } from '../src/client/work-mode/OfficeAppsComposerBar.tsx'
+import { StarterPromptDock } from '../src/client/work-mode/StarterPromptDock.tsx'
 import { workModeEn, workModeZh, type WorkModeLocaleKey } from '../src/client/work-mode/locales.ts'
 import { openExternalUrl as openDesktopExternalUrl } from '../src/client/open-external.ts'
 import { EXPERIENCE_MODE_STORAGE_KEY, officeAppsStore, type WorkModeSnapshot } from '../src/client/work-mode/office-apps-store.ts'
@@ -68,6 +69,26 @@ const SAMPLE_SNAPSHOT: WorkModeSnapshot = {
 }
 
 describe('Unified Office Apps Integration & Experience Mode Switcher', () => {
+  it('offers six draft-only example prompts and removes them once the first send is admitted', () => {
+    let awaitingFirstTurn = false
+    const useSession: Parameters<typeof StarterPromptDock>[0]['useSession'] = select => select({
+      blank: true, running: false, awaitingFirstTurn, subagent: null,
+    } as Parameters<typeof select>[0])
+    const draftPrompt = vi.fn()
+    const view = () => <StarterPromptDock useSession={useSession} t={key => workModeZh[key]} draftPrompt={draftPrompt} />
+    const { rerender } = render(view())
+    expect(screen.getAllByRole('button')).toHaveLength(6)
+    for (const name of ['处理 PDF', '生成文档或表格', '多模型会诊', '整理文件', '自动执行任务', '设置定时提醒']) {
+      expect(screen.getByRole('button', { name })).toBeTruthy()
+    }
+    fireEvent.click(screen.getByRole('button', { name: '处理 PDF' }))
+    expect(draftPrompt).toHaveBeenCalledOnce()
+    expect(draftPrompt).toHaveBeenCalledWith(workModeZh.starterPdfPrompt)
+    awaitingFirstTurn = true
+    rerender(view())
+    expect(screen.queryByRole('group', { name: workModeZh.starterPromptGroup })).toBeNull()
+  })
+
   it('releases the native composer dock as soon as the first turn is admitted', () => {
     officeAppsStore.seedSnapshot(SAMPLE_SNAPSHOT)
     officeAppsStore.setExperienceMode('office')

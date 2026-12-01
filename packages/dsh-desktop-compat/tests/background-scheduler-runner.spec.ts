@@ -24,6 +24,7 @@ function fixture({
   persisted = false,
   persistedPrompt = false,
   reasoningEffort = undefined as string | undefined,
+  personalWorkspace = undefined as ((owner: string) => Promise<{ id: string; path: string } | undefined>) | undefined,
 } = {}) {
   const calls: Record<string, unknown[]> = { create: [], resume: [], followup: [], flush: [], dispose: [] }
   const session = {
@@ -82,6 +83,7 @@ function fixture({
         ? { path: 'C:\\workspace', status: async () => workspaceStatus }
         : undefined,
     } as never,
+    personalWorkspace,
     now: () => 500,
     createSessionId: () => 'task-board-session-1',
   })
@@ -110,6 +112,17 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(await fixture({ workspace: false }).runner.canOwnTask({ task: input.task, project: input.project })).toBe(false)
     expect(await fixture({ workspaceStatus: 'unavailable' }).runner.canOwnTask({ task: input.task, project: input.project })).toBe(false)
     expect(await fixture({ model: false }).runner.canOwnTask({ task: input.task, project: input.project })).toBe(false)
+  })
+
+  it('runs opted-in personal routines in the per-owner workspace without a project', async () => {
+    const { calls, runner } = fixture({ personalWorkspace: async (owner?: string) => owner === 'local-owner'
+      ? { id: 'routine-workspace', path: 'C:\\routines' } : undefined })
+    const task = { prompt: input.task.prompt, personalRoutineOwner: 'local-owner' }
+    expect(await runner.canOwnTask({ task })).toBe(true)
+    expect(await runner.canOwnTask({ task: { ...task, personalRoutineOwner: 'another-owner' } })).toBe(false)
+    expect(await runner.canOwnTask({ task, project: input.project })).toBe(false)
+    expect(await runner.run({ ...input, project: undefined, task })).toMatchObject({ outcome: 'succeeded', workspaceId: 'routine-workspace' })
+    expect(calls.create).toEqual([expect.objectContaining({ meta: { cwd: 'C:\\routines' } })])
   })
 
   it('uses a registered workspace and durable DSH session, then retains the canonical TaskRun key', async () => {

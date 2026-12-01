@@ -1,7 +1,11 @@
 import { Context } from '@deepseek-ai/cordis'
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { installNingbaiuse } from '../src/ningbaiuse-tool.ts'
 import { addWindowSnapshotId } from '../src/ningbaiuse-window.ts'
+import { installControlToolApproval } from '../src/control-tool-approval.ts'
 
 const browser = 'mcp__playwright-mcp__browser_snapshot'
 const computer = 'cua_driver_native__get_window_state'
@@ -11,9 +15,9 @@ const accept = { kind: 'accept' }
 const windowText = 'window_id=42 pid=37 elements=1\r\n\r\n- Window "Editor"\r\n  - [18] Button "Save"'
 const snapshot = { window_id: 42, pid: 37, snapshot_id: 's00000001' }
 
-function fixture() {
+function fixture(playRoot?: string) {
   const ctx = new Context()
-  const agent = { id: 'agent', session: {} }, sibling = { id: 'sibling', session: {} }
+  const agent = { id: 'agent', session: { id: 'session', header: { cwd: playRoot } } }, sibling = { id: 'sibling', session: {} }
   const admitted = {}
   const signal = new AbortController().signal
   const defs = [
@@ -23,8 +27,21 @@ function fixture() {
   const register = vi.fn()
   const definitions = vi.fn((owner, step) => owner === agent && (!step || step === admitted) ? defs : [])
   const guard = vi.fn()
-  Object.assign(ctx, { tools: { register, definitions, guard } })
-  installNingbaiuse(ctx)
+  const executable = vi.fn()
+  const checkGuards = (exec: unknown) => {
+    const reason = guard.mock.calls[0]![0](exec)
+    return reason ? { reason } : undefined
+  }
+  Object.assign(ctx, { tools: { register, definitions, guard, executable, checkGuards } })
+  let workspaceAccess = true
+  if (playRoot) {
+    const owner = { principalId: 'owner', source: 'desktop' }
+    ctx.provide('userScope' as never, { availabilityState: () => 'ready', localPrincipal: () => ({ id: 'owner' }),
+      currentScope: () => owner, canAccess: (_scope: unknown, resource: { kind: string }) => ({ allowed: resource.kind !== 'workspace' || workspaceAccess }) } as never)
+    ctx.provide('workspaceRegistry' as never, { archivedSessionIds: [],
+      list: () => [{ id: 'workspace', path: playRoot, sessionIds: [agent.session.id] }] } as never)
+  }
+  installNingbaiuse(ctx, playRoot)
   const [definition, activation] = register.mock.calls[0]!
   const invocation = (name = browser, owner = agent, live = signal) => ({ name, agent: owner, toolSet: admitted, token: Symbol(), signal: live })
   const arm = (args = {}, exec = invocation('ningbaiuse')) => definition.execute({ surface: 'browser', query: 'Action 12', ...args }, exec)
@@ -36,8 +53,173 @@ function fixture() {
   } as never)
   const action = (name: string, args: unknown) => ({ ...invocation(name), arguments: args })
   const check = (call: ReturnType<typeof action>) => guard.mock.calls[0]![0](call)
-  return { ctx, agent, sibling, invocation, arm, run, post, activation, definition, definitions, signal, user, action, check }
+  return { ctx, agent, sibling, invocation, arm, run, post, activation, definition, definitions, signal, user, action, check, executable, defs,
+    setWorkspaceAccess: (allowed: boolean) => { workspaceAccess = allowed } }
 }
+
+function replayTransport(f: ReturnType<typeof fixture>, handle: (name: string, args: Record<string, unknown>) => {
+  isError: boolean; content: { type: string; text: string }[]; value?: object
+}) {
+  const approvals: string[] = []
+  let denied: string | undefined
+  installControlToolApproval(f.ctx)
+  function authorize(toolName: string) {
+    approvals.push(toolName)
+    return toolName === denied ? 'rejected' : 'allowed-once'
+  }
+  f.ctx.provide('approval' as never, { request: async ({ toolName }: { toolName: string }) => authorize(toolName) } as never)
+  f.executable.mockImplementation((name, owner, toolSet) => f.definitions(owner, toolSet).some(tool => tool.name === name) ? {
+    name, output: { schema: { type: 'object', additionalProperties: true }, render: (_args: unknown, value: { content: unknown }) => value.content },
+    execute: async (args: Record<string, unknown>, exec: { parent?: symbol }) => {
+      expect(typeof exec.parent).toBe('symbol')
+      const { value, content } = handle(name, args)
+      return { ...value, content }
+    },
+  } : undefined)
+  async function native(name: string, args: Record<string, unknown> = {}, callId?: string, signal = f.signal) {
+    const exec = { ...f.action(name, args), callId, signal }
+    const accepted = f.check(exec)
+    if (accepted) return { isError: true, content: [{ type: 'text', text: accepted }] }
+    const policy = await f.ctx.waterfall(f.ctx, 'tools/pre-execute', exec as never, async () => ({ kind: 'allow' }) as never)
+    if (policy.kind === 'deny' || policy.kind === 'cancel' || (policy.kind === 'ask' && authorize(name) === 'rejected')) {
+      const failure = { isError: true, content: [{ type: 'text', text: 'Denied by fixture' }] }
+      f.ctx.emit(f.ctx, 'tools/result', exec as never, failure as never)
+      return failure
+    }
+    const result = await f.ctx.waterfall(f.ctx, 'tools/execute', exec as never, async () => handle(name, args) as never)
+    const decision = await f.post(exec, result)
+    const final = { ...result, content: decision.content ?? result.content }
+    f.ctx.emit(f.ctx, 'tools/result', exec as never, final as never)
+    return final
+  }
+  return { native, approvals, refuse: (name: string) => { denied = name } }
+}
+
+it.each([false, true])('records a verified browser workflow and replays fresh, healed locators (explicit record: %s)', async explicit => {
+  const root = await mkdtemp(join(tmpdir(), 'dshplay-test-'))
+  try {
+    const f = fixture(root)
+    const type = 'mcp__playwright-mcp__browser_type'
+    const click = 'mcp__playwright-mcp__browser_click'
+    f.defs.push({ name: type, parameters: { properties: {} } }, { name: click, parameters: { properties: {} } })
+    const calls: { name: string; args: unknown }[] = []
+    let saving = false, completed = 0, ambiguous = false, verify = true, healedRef = 'e9'
+    let page = 'https://notes.example.test/board?customer=private'
+    let visibleNote = 'existing private note'
+    const read = () => ({ isError: false, content: [{ type: 'text', text: [
+      '### Page', `- Page URL: ${page}`, '### Snapshot', '```yaml',
+      '- region "Personal notes"', `  - textbox "Note" [ref=e1]: ${visibleNote}`, `  - button "Save" [ref=${completed < 2 ? 'e2' : healedRef}]`,
+      ...(ambiguous ? ['  - button "Save" [ref=e999]'] : []),
+      ...(saving && verify ? ['  - status: Saved successfully'] : []), '```',
+    ].join('\n') }] })
+    const { native, approvals, refuse } = replayTransport(f, (name, args) => {
+      calls.push({ name, args })
+      if (name === type) { saving = false; visibleNote = String(args.text) }
+      if (name === click) { completed++; saving = true }
+      return name === browser ? read() : { isError: false, content: [] }
+    })
+    const workflow = 'Type "private customer note" into the "Note" field, then click "Save", then verify "Saved successfully".'
+    f.user((explicit ? '/dshplay record\n' : '') + workflow)
+    await native(browser)
+    expect((await native(type, { target: 'e1', text: 'private customer note' })).isError).toBe(false)
+    await native(browser)
+    expect((await native(click, { target: 'e2' })).isError).toBe(false)
+    const verified = await native(browser)
+    const id = /Replay ID: ([a-f0-9]{32})/u.exec(verified.content[0].text)?.[1]
+    expect(id).toBeDefined()
+    const replay = () => f.definition.execute({ surface: 'browser', play: id }, f.invocation('ningbaiuse'))
+    await expect(replay()).rejects.toThrow(/authorized/u)
+    f.user(`/dshplay replay ${id}\n[["plugin request"]]`, 'plugin')
+    await expect(replay()).rejects.toThrow(/authorized/u)
+    saving = false
+    f.user(`/dshplay replay ${id}\n[["row one"],["row two"]]`)
+    expect((await native(click, { target: 'e2' })).isError).toBe(true)
+    expect(await replay()).toMatch(/2\/2.*1 healed/u)
+    expect(calls.filter(call => call.name === type).map(call => call.args)).toEqual([
+      { target: 'e1', text: 'private customer note' }, { target: 'e1', text: 'row one' }, { target: 'e1', text: 'row two' },
+    ])
+    expect(calls.filter(call => call.name === click).map(call => call.args)).toEqual([{ target: 'e2' }, { target: 'e2' }, { target: 'e9' }])
+    expect(approvals).toEqual([type, click, type, click, type, click])
+    await expect(replay()).rejects.toThrow(/authorized/u)
+    const files = await readdir(root, { recursive: true })
+    const playFile = files.find(file => file.endsWith('.dshplay'))!
+    const document = await readFile(join(root, playFile), 'utf8')
+    expect(document).toMatch(/^---\r?\n/u)
+    for (const privateText of ['existing private note', 'private customer note', 'row one', 'row two', 'customer=private', 'Personal notes', 'Saved successfully']) {
+      expect(document).not.toContain(privateText)
+    }
+    saving = false
+    f.user(`/dshplay replay ${id}\n[["row three"]]`)
+    expect(await replay()).toMatch(/1\/1.*0 healed/u)
+    ambiguous = true
+    f.user(`/dshplay replay ${id}\n[["ambiguous row"]]`)
+    expect(await replay()).toMatch(/0\/1.*Stopped before row 1, step 2/u)
+    expect(completed).toBe(4)
+    ambiguous = false
+    f.setWorkspaceAccess(false)
+    f.user(`/dshplay replay ${id}\n[["out of scope"]]`)
+    await expect(replay()).rejects.toThrow(/authorization expired/u)
+    f.setWorkspaceAccess(true)
+    refuse(click)
+    f.user(`/dshplay replay ${id}\n[["approval denied"]]`)
+    expect(await replay()).toMatch(/0\/1.*native action did not confirm success/u)
+    expect(completed).toBe(4)
+    refuse('')
+    verify = false
+    healedRef = 'e18'
+    f.user(`/dshplay replay ${id}\n[["verification failed"]]`)
+    expect(await replay()).toMatch(/0\/1.*0 healed.*result verification unavailable/u)
+    expect(completed).toBe(5)
+    expect(await readFile(join(root, playFile), 'utf8')).toBe(document)
+    page = 'https://other.example.test/board'
+    const before = calls.length
+    f.user(`/dshplay replay ${id}\n[["different surface"]]`)
+    expect(await replay()).toMatch(/0\/1.*Stopped before row 1, step 1/u)
+    expect(calls.slice(before).map(call => call.name)).toEqual([browser])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it('replays a verified desktop action through the same window and a fresh snapshot index', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dshplay-window-test-'))
+  try {
+    const f = fixture(root)
+    const click = 'cua_driver_native__click'
+    f.defs.push({ name: click, parameters: { properties: {} } })
+    const window = { window_id: 42, pid: 37 }
+    const observe = { ...window, include_screenshot: false }
+    let saved = false, index = 18, count = 0
+    const actions: Record<string, unknown>[] = []
+    const { native } = replayTransport(f, (name, args) => {
+      if (name === click) { actions.push(args); saved = true; return { isError: false, content: [] } }
+      const snapshotId = 's' + String(++count).padStart(8, '0')
+      const text = `window_id=42 pid=37 elements=1\n- Window "Editor"\n  - [${index}] Button "Save"`
+        + (saved ? '\n  - Text "Saved successfully"' : '')
+      return { isError: false, content: [{ type: 'text', text }], value: { structuredContent: { ...window, snapshot_id: snapshotId,
+        elements: [{ element_index: index, enabled: true }] } } }
+    })
+    f.user('Click "Save", then verify "Saved successfully".')
+    await native(computer, observe)
+    await native(click, { ...window, element_index: 18, snapshot_id: 's00000001', delivery_mode: 'background' })
+    const verified = await native(computer, observe)
+    const id = /Replay ID: ([a-f0-9]{32})/u.exec(verified.content[0].text)?.[1]
+    expect(id).toBeDefined()
+
+    const replay = () => f.definition.execute({ surface: 'computer', play: id }, f.invocation('ningbaiuse'))
+    f.user(`/dshplay replay ${id} window 99:37\n[[]]`)
+    expect(await replay()).toContain('0/1 rows verified')
+    expect(actions).toHaveLength(1)
+
+    saved = false
+    index = 25
+    f.user(`/dshplay replay ${id} window 42:37\n[[]]`)
+    expect(await replay()).toMatch(/1\/1.*1 healed/u)
+    expect(actions[1]).toEqual({ ...window, snapshot_id: 's00000004', element_index: 25, delivery_mode: 'background' })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 it.each([
   'Click "Open", then type "Ada" into "Name", then click "Apply".',

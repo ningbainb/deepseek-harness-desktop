@@ -313,6 +313,11 @@ export const communityPluginsEn = {
 } satisfies Record<CommunityPluginKey, string>
 
 export const relayZh = {
+  returnToDsh: '返回 DSH',
+  applyDefaultModel: '设为新会话默认模型', defaultSaved: '已保存新会话默认模型。',
+  defaultSaveFailed: '默认模型未保存。请确认当前选择后重试。', chooseInChat: '可在对话输入框的模型菜单中为当前会话选择模型。',
+  officialModelChip: '官方原版', directAccountChip: '直连账号', customKeyChip: '自定义 Key',
+  visitSite: '访问中转站',
   accessTitle: '聚合模型中转（bai）', closeAccess: '关闭',
   notSignedIn: '登录聚合模型中转（bai）后即可解锁全部热门模型；额度按量使用，不自动扣费。',
   autoRefreshNotice: '授权后自动获取模型，启动及每 5 分钟检查更新。网络失败保留已有模型；不会自动充值。',
@@ -409,6 +414,11 @@ export const relayZh = {
 export type RelayLocaleKey = keyof typeof relayZh
 
 export const relayEn: Record<RelayLocaleKey, string> = {
+  returnToDsh: 'Back to DSH',
+  applyDefaultModel: 'Set as default for new chats', defaultSaved: 'Default model saved for new chats.',
+  defaultSaveFailed: 'The default model was not saved. Check your selection and try again.', chooseInChat: 'Use the model menu in the chat composer to choose a model for the current chat.',
+  officialModelChip: 'Official', directAccountChip: 'Direct', customKeyChip: 'Custom Key',
+  visitSite: 'Visit relay website',
   accessTitle: 'Multi-Model Relay (bai)', closeAccess: 'Close',
   notSignedIn: 'Sign in to Multi-Model Relay (bai) to unlock flagship models. Pay-as-you-go with no automatic charges.',
   autoRefreshNotice: 'Models sync after authorization, at startup and every 5 minutes. Failed updates keep the existing catalog. No automatic payments.',

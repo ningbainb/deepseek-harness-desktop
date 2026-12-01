@@ -1,4 +1,5 @@
 import { Readable } from 'node:stream'
+import { createHash } from 'node:crypto'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { credentialKey, type CredentialRef, type CredentialRecordEntry } from '@deepseek-ai/dsh-credentials'
@@ -182,7 +183,8 @@ describe('relay onboarding routes', () => {
       })
       expect(result.status).toBe(200)
       const state = await invoke(routes, RELAY_CONNECT_STATUS_PATH, relayRequest(RELAY_CONNECT_STATUS_PATH, {}))
-      expect(state.body).toEqual({ ok: true, connection: { phase: 'connected' } })
+      const returnReceipt = createHash('sha256').update(parameters.get('state')!).digest('hex')
+      expect(state.body).toEqual({ ok: true, connection: { phase: 'connected', returnReceipt } })
       const status = await invoke(routes, RELAY_STATUS_PATH, relayRequest(RELAY_STATUS_PATH, {}))
       expect(status.body).toMatchObject({ configured: true, modelCount: 1, models: [{ id: 'browser-model' }] })
       expect(settings.writes).toHaveLength(1)

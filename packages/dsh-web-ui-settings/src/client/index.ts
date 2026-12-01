@@ -41,6 +41,7 @@ import { installDesktopAppearance } from './desktop-appearance.ts'
 import { installAccountRelayRecommendation } from './account-relay-recommendation.ts'
 import { installDesktopLinkOpening } from './desktop-link-opening.ts'
 import { installDesktopSkillsCommand } from './desktop-skills-command.ts'
+import { installEncryptedSyncCommand } from './EncryptedSyncCard.tsx'
 import { installDesktopUsageNavigation } from './desktop-usage-navigation.ts'
 import { installDesktopPresetNavigation } from './desktop-preset-navigation.ts'
 import { confirmCustomProviderKey, installCustomProviderKeyPersistence } from './custom-provider-key-persistence.ts'
@@ -60,6 +61,7 @@ import { relayEn, relayZh, type RelayLocaleKey } from './locales.ts'
 import { installRelayModelEntrances } from './relay-model-entrances.tsx'
 import { installRelaySendGuard } from './relay-send-guard.ts'
 import { installRelayAuthFailures } from './relay-auth-failures.ts'
+import { installSuccessfulConversationTracking } from './successful-conversations.ts'
 import { installRelayErrorFallback } from './relay-error-fallback.tsx'
 import { installFirstRunChooser } from './FirstRunChooser.tsx'
 import { installRemoteAccessHintEnhancer } from './remote-access-hint.ts'
@@ -67,7 +69,8 @@ import { registerRemoteAccessPluginRows } from './remote-access-plugin-row.ts'
 import { installSettingsOnboardingPriority, supportsDesktopSettingsPriority } from './settings-onboarding-priority.tsx'
 import { ensureOfficeWorkSession, registerOfficeAppsIntegration, type ConnectionHandle } from './settings-sdk-adapter.ts'
 import { OfficeAppsComposerTrigger, OfficeStarterDock } from './work-mode/OfficeAppsComposerBar.tsx'
-import { workModeEn, workModeZh } from './work-mode/locales.ts'
+import { registerStarterPromptDock } from './work-mode/StarterPromptDock.tsx'
+import { workModeEn, workModeZh, type WorkModeLocaleKey } from './work-mode/locales.ts'
 import { installSidebarModeSwitcher } from './work-mode/sidebar-mode-switcher.ts'
 
 export type { WebUIPluginsSectionProps } from './WebUIPluginsCard.tsx'
@@ -84,6 +87,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
     'chatgpt-auth': ChatGptAuthKey
     /** User-owned relay onboarding card copy. */
     'relay-onboarding': RelayLocaleKey
+    'work-mode': WorkModeLocaleKey
   }
 
   interface SlotMap {
@@ -135,6 +139,7 @@ export function apply(ctx: ClientContext): void {
     ctx.inject(['commandUi'], scope => {
       scope.effect(() => installDesktopSkillsCommand(scope, document), 'web-ui-settings: native skills command')
     })
+    ctx.inject(['commandUi', 'inputTriggers'], installEncryptedSyncCommand)
     ctx.effect(() => installDesktopLinkOpening(ctx, document), 'web-ui-settings: desktop link destination')
     ctx.effect(() => installAccountRelayRecommendation(document), 'web-ui-settings: account relay recommendation')
     ctx.effect(() => protectDirectoryEditorFocus(document), 'web-ui-settings: native directory editor focus')
@@ -163,6 +168,9 @@ export function apply(ctx: ClientContext): void {
         'web-ui-settings: prominent sidebar experience mode switcher',
       )
     })
+    ctx.inject(['slots', 'locale', 'sessions', 'conversation'], scope => {
+      scope.effect(() => registerStarterPromptDock(scope), 'web-ui-settings: example prompts for blank conversations')
+    })
   }
   ctx.effect(() => ctx.locale.register('desktop-project', projectCopy), 'web-ui-settings: project dictionaries')
   ctx.effect(() => ctx.locale.register('web-ui-plugins', { zh, en }), 'web-ui-settings: dictionaries')
@@ -187,6 +195,9 @@ export function apply(ctx: ClientContext): void {
   })
   if (!dockSetting) ctx.inject(['sessions'], scope => {
     scope.effect(() => installRelayAuthFailures(scope.sessions, document), 'web-ui-settings: bai runtime authorization failures')
+    const desktop = (window as Window & { dshDesktop?: { recordStarPromptSuccess?(sessionId: string, turn: number): Promise<boolean> } }).dshDesktop
+    const record = desktop?.recordStarPromptSuccess?.bind(desktop)
+    if (record) scope.effect(() => installSuccessfulConversationTracking(scope.sessions, record), 'web-ui-settings: local successful conversation count')
   })
   if (!dockSetting) ctx.inject(['sessions', 'modelDirectories'], scope => {
     scope.effect(() => installRelayErrorFallback(scope.sessions, scope.modelDirectories, document, ctx.locale.bind('relay-onboarding')), 'web-ui-settings: bai error fallback')
@@ -275,6 +286,7 @@ export function apply(ctx: ClientContext): void {
   if (dockSetting) {
     ctx.slots.inject('web-ui.plugin.item', () => ctx.slots.register({
       name: 'web-ui.plugin.item', id: 'relay', order: 1, locale: 'relay-onboarding',
+      inject: () => ({ defaultModelScope: ctx.configForms.get<{ provider?: string; model?: string }>('agent-default-model') }),
     }, RelayOnboardingCard))
   } else {
     // The official Models page only exposes a footer extension seat. The page
@@ -290,10 +302,8 @@ export function apply(ctx: ClientContext): void {
       locale: 'relay-onboarding',
       inject: () => ({
         compact: nativeDesktopSettings,
-        ...(nativeDesktopSettings && {
-          defaultModelScope: ctx.configForms.get<{ provider?: string; model?: string }>('agent-default-model'),
-          subscribeCodexCredential,
-        }),
+        defaultModelScope: ctx.configForms.get<{ provider?: string; model?: string }>('agent-default-model'),
+        ...(nativeDesktopSettings && { subscribeCodexCredential }),
       }),
     }, RelayOnboardingCard))
   }

@@ -1,8 +1,8 @@
 import { constants, createReadStream, createWriteStream } from "node:fs";
 import { copyFile, open, readFile, rename, rm, stat } from "node:fs/promises";
+import { promisify } from "node:util";
 import { historicalSessionFormatCatalog } from "@deepseek-ai/dsh-session-format-catalog";
 import { pipeline } from "node:stream/promises";
-import { promisify } from "node:util";
 import { constants as constants$1, createZstdCompress, zstdCompress, zstdDecompressSync } from "node:zlib";
 //#region src/byte-batches.ts
 /** Coalesce small stream writes without changing bytes or buffering the input. */

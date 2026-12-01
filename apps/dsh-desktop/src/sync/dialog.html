@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Encrypted backup and restore</title>
+  <link rel="stylesheet" href="dialog.css">
+  <script src="dialog.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1 data-label="title">Encrypted backup and restore</h1>
+    <p data-label="scope">Back up memory, verified scripts from this conversation, and private apps to your own storage.</p>
+    <form autocomplete="off">
+      <div class="row">
+        <label><span data-label="operation">Action</span>
+          <select name="operation">
+            <option value="backup" data-label="backup">Create backup</option>
+            <option value="restore" data-label="restore">Restore backup</option>
+          </select>
+        </label>
+        <label><span data-label="provider">Storage</span>
+          <select name="kind">
+            <option value="webdav">WebDAV</option>
+            <option value="s3">S3</option>
+          </select>
+        </label>
+      </div>
+      <label><span data-label="address">HTTPS address of the .dshsync file</span>
+        <input name="url" type="url" maxlength="2048" placeholder="https://…" spellcheck="false" required>
+      </label>
+      <fieldset id="webdav">
+        <label><span data-label="username">Username</span><input name="username" maxlength="256" spellcheck="false" required></label>
+        <label><span data-label="password">App password</span><input name="password" type="password" autocomplete="new-password" maxlength="4096" required></label>
+      </fieldset>
+      <fieldset id="s3" hidden disabled>
+        <label><span data-label="region">Signing region</span><input name="region" placeholder="us-east-1" maxlength="40" spellcheck="false" required></label>
+        <label><span data-label="accessKey">Access key ID</span><input name="accessKeyId" type="password" autocomplete="new-password" maxlength="128" required></label>
+        <label><span data-label="secretKey">Secret access key</span><input name="secretAccessKey" type="password" autocomplete="new-password" maxlength="256" required></label>
+        <label><span data-label="sessionToken">Session token (optional)</span><input name="sessionToken" type="password" autocomplete="new-password" maxlength="4096"></label>
+      </fieldset>
+      <label><span data-label="phrase">Backup passphrase (at least 12 characters)</span>
+        <input name="passphrase" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required>
+      </label>
+      <p class="hint" data-label="hint">Keep your passphrase for restore. The app clears the passphrase and storage credentials after each attempt.</p>
+      <button type="submit" data-label="review">Review action</button>
+    </form>
+    <p id="result" role="status" aria-live="polite"></p>
+  </main>
+</body>
+</html>

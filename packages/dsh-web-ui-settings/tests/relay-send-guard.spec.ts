@@ -38,11 +38,31 @@ it('does not promote bai or probe authorization on an untouched first send witho
 it('guides an unauthenticated default bai without explicit session selection and retains attachments', async () => {
   const test = fixture(true, undefined, 'project-relay')
   const attachments = ['retained-file'] as unknown as Parameters<Sender['sendSession']>[2]
-  expect(await test.conversation.sendSession(test.session, 'retained draft', attachments, 'queue')).toEqual({ kind: 'error', text: '暂未登录' })
+  const accept = vi.fn()
+  expect(await test.conversation.sendSession(test.session, 'retained draft', attachments, 'queue', undefined, accept)).toEqual({ kind: 'error', text: '暂未登录' })
+  expect(accept).not.toHaveBeenCalled()
   expect(test.state.next).toBeNull()
   expect(attachments).toEqual(['retained-file'])
   expect(test.original).not.toHaveBeenCalled()
   expect(test.required).toHaveBeenCalledTimes(1)
+})
+
+it.each(['official', 'project-relay'])('preserves the SDK acceptance callback and original arguments for %s', async provider => {
+  const test = fixture(false, provider)
+  test.readStatus.mockResolvedValue({ ...status, configured: true })
+  test.original.mockImplementation(async (...args) => {
+    args[5]?.()
+    return { kind: 'success' }
+  })
+  const accept = vi.fn()
+  const args: Parameters<Sender['sendSession']> = [
+    test.session, 'user draft', ['local-file'] as unknown as Parameters<Sender['sendSession']>[2],
+    'steer', new AbortController().signal, accept,
+  ]
+  expect(await test.conversation.sendSession(...args)).toEqual({ kind: 'success' })
+  expect(test.original).toHaveBeenCalledExactlyOnceWith(...args)
+  expect(test.original.mock.contexts[0]).toBe(test.conversation)
+  expect(accept).toHaveBeenCalledOnce()
 })
 
 it.each(['official', 'custom-provider'])('does not probe or block default %s without explicit session selection', async provider => {

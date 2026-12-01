@@ -349,6 +349,13 @@
   font-weight: 500;
   cursor: pointer;
 }
+.siteLink {
+  color: var(--dsw-alias-label-secondary);
+  white-space: nowrap;
+  text-underline-offset: 3px;
+}
+.siteLink:hover { color: var(--dsw-alias-brand-primary); }
+.siteLink:focus-visible, .firstRunLater:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .firstRunFooter { display: flex; justify-content: flex-end; }
 .firstRunLater {
   padding: 5px 10px;
@@ -369,5 +376,6 @@
 @media (max-width: 720px) {
   .steps { grid-template-columns: 1fr; }
   .firstRunGrid { grid-template-columns: 1fr; }
+
   .fallbackBanner { flex-direction: column; align-items: stretch; }
 }

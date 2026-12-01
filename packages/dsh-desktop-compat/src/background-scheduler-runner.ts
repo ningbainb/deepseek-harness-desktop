@@ -19,6 +19,7 @@ import type { WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 
 export interface DesktopScheduledTask {
   prompt: string
+  personalRoutineOwner?: string
   isolationMode?: 'inherit' | 'shared-workspace' | 'git-worktree'
 }
 
@@ -41,6 +42,7 @@ export interface DesktopScheduledRunReference {
 /** Structural counterpart of Task Board's serialized Host ownership boundary. */
 export interface DesktopScheduledTaskOwnership {
   requiresProject: boolean
+  supportsPersonalRoutines?: boolean
   requiresPrompt: boolean
   supportedIsolationModes: readonly ('shared-workspace' | 'git-worktree')[]
 }
@@ -88,6 +90,9 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
    */
   sessionPersistence?: SessionPersistence
   sessionQuery: SessionQueryEngine
+  /** Resolve only an authorized profile owner to the dedicated routine workspace. */
+  personalWorkspace?: (owner: string) => Promise<{ id: string; path: string } | undefined>
+  preparePersonalPrompt?: (selection: { provider: string; model: string }, prompt: string) => string | undefined
   now?: () => number
   createSessionId?: (executionKey: string) => string
 }
@@ -139,7 +144,7 @@ function terminalOutcome(reason: TurnEndReason | undefined): DesktopScheduledRun
   return 'failed'
 }
 
-function hasScheduledPrompt(events: readonly SessionEvent[], prompt: string): boolean {
+function hasScheduledPrompt(events: readonly SessionEvent[], prompt: string | undefined): boolean {
   return events.some((event) => {
     if (event.type !== 'user/message') return false
     const message = event.data
@@ -156,7 +161,8 @@ function hasScheduledPrompt(events: readonly SessionEvent[], prompt: string): bo
       && typeof block === 'object'
       && !Array.isArray(block)
       && block.type === 'text'
-      && block.text === prompt
+      && typeof block.text === 'string'
+      && (prompt === undefined || block.text === prompt)
     ))
   })
 }
@@ -221,17 +227,30 @@ async function canDesktopRunnerOwnTask(
   input: DesktopScheduledTaskEligibilityInput,
   options: DesktopTaskBoardHostScheduleRunnerOptions,
 ): Promise<boolean> {
-  const project = input.project
-  if (project === undefined || input.task.prompt.trim() === '') return false
-  const isolation = input.task.isolationMode === 'inherit' || input.task.isolationMode === undefined
-    ? project.defaultIsolation
-    : input.task.isolationMode
-  if (isolation !== 'shared-workspace') return false
-  const workspace = options.workspaceRegistry.get(project.workspaceId as WorkspaceId)
-  if (workspace === undefined || await workspace.status() !== 'ok') return false
+  if (input.task.prompt.trim() === '') return false
+  if (await resolveScheduledWorkspace(input, options) === undefined) return false
   const selection = options.defaultModel.currentSelection()
   const provider = selection.provider.trim()
   return provider !== '' && selection.model.trim() !== '' && !AUTOMATION_RESTRICTED_PROVIDERS.has(provider)
+}
+
+async function resolveScheduledWorkspace(
+  input: DesktopScheduledTaskEligibilityInput,
+  options: DesktopTaskBoardHostScheduleRunnerOptions,
+): Promise<{ id: string; path: string } | undefined> {
+  const { project, task } = input
+  const isolation = task.isolationMode === 'inherit' || task.isolationMode === undefined
+    ? project?.defaultIsolation ?? 'shared-workspace'
+    : task.isolationMode
+  if (isolation !== 'shared-workspace') return undefined
+  if (task.personalRoutineOwner !== undefined) {
+    return project === undefined ? options.personalWorkspace?.(task.personalRoutineOwner) : undefined
+  }
+  if (project === undefined) return undefined
+  const workspace = options.workspaceRegistry.get(project.workspaceId as WorkspaceId)
+  return workspace !== undefined && await workspace.status() === 'ok'
+    ? { id: project.workspaceId, path: workspace.path }
+    : undefined
 }
 
 /**
@@ -248,25 +267,31 @@ export function createDesktopTaskBoardHostScheduleRunner(
   return Object.freeze({
     provider: 'runtime-provider-host-job' as const,
     evidence: PROVIDER_EVIDENCE,
-    taskOwnership: DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
+    taskOwnership: options.personalWorkspace === undefined ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
+      ...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
+      supportsPersonalRoutines: true,
+    }),
     canOwnTask: (input: DesktopScheduledTaskEligibilityInput) => canDesktopRunnerOwnTask(input, options),
     async run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult> {
       const project = input.project
-      if (project === undefined) {
+      const personal = input.task.personalRoutineOwner !== undefined
+      if (!personal && project === undefined) {
         return failure(input, 'scheduled task has no registered Desktop project')
       }
       const isolation = input.task.isolationMode === 'inherit' || input.task.isolationMode === undefined
-        ? project.defaultIsolation
+        ? project?.defaultIsolation ?? 'shared-workspace'
         : input.task.isolationMode
       if (isolation === 'git-worktree') {
         return failure(input, 'background scheduling requires a Runtime Provider Worktree adapter; this task requests git-worktree isolation')
       }
-      const prompt = input.task.prompt.trim()
-      if (prompt === '') return failure(input, 'scheduled task prompt is empty')
+      const approvedPrompt = input.task.prompt.trim()
+      if (approvedPrompt === '') return failure(input, 'scheduled task prompt is empty')
 
-      const workspace = options.workspaceRegistry.get(project.workspaceId as WorkspaceId)
-      if (workspace === undefined) return failure(input, 'scheduled task workspace is no longer registered')
-      if (await workspace.status() !== 'ok') return failure(input, 'scheduled task workspace directory is unavailable')
+      if (!personal && options.workspaceRegistry.get(project!.workspaceId as WorkspaceId) === undefined) {
+        return failure(input, 'scheduled task workspace is no longer registered')
+      }
+      const workspace = await resolveScheduledWorkspace(input, options)
+      if (!workspace) return failure(input, personal ? 'personal routine workspace is unavailable' : 'scheduled task workspace directory is unavailable')
 
       const selection = options.defaultModel.currentSelection()
       const provider = selection.provider.trim()
@@ -276,6 +301,11 @@ export function createDesktopTaskBoardHostScheduleRunner(
       if (AUTOMATION_RESTRICTED_PROVIDERS.has(provider)) {
         return failure(input, `provider "${provider}" is not permitted for unattended background scheduling`)
       }
+
+      const prompt = personal && options.preparePersonalPrompt !== undefined
+        ? options.preparePersonalPrompt(selection, approvedPrompt)
+        : approvedPrompt
+      if (prompt === undefined) return failure(input, 'personal routine prompt was blocked by the outbound privacy policy')
 
       let handle: Awaited<ReturnType<AgentRegistry['create']>> | undefined
       try {
@@ -290,6 +320,12 @@ export function createDesktopTaskBoardHostScheduleRunner(
           // selection listeners and unwinds them with the handle lifecycle.
           // The SDK owns durable selection; agentOptions supplies the route.
           installModelSelection(agentCtx)
+          if (personal) {
+            const reason = 'Personal routines can generate text and cannot run tools.'
+            agentCtx.tools.restrict({ allow: [] })
+            agentCtx.tools.guard(() => reason)
+            agentCtx.on('tools/pre-execute', async () => ({ kind: 'deny', reason }), { prepend: true })
+          }
         }
         const persisted = options.sessionPersistence === undefined
           ? false
@@ -318,7 +354,7 @@ export function createDesktopTaskBoardHostScheduleRunner(
         // prompt a second time. SessionPersistence cold recovery supplies the
         // terminal boundary if the old process stopped mid-turn.
         const promptAlreadyAccepted = persisted
-          && hasScheduledPrompt((await options.sessionQuery.readSession(agent.session.id)).events, prompt)
+          && hasScheduledPrompt((await options.sessionQuery.readSession(agent.session.id)).events, personal ? undefined : prompt)
         if (!promptAlreadyAccepted) {
           agent.followup(createUserMessage({
             content: [{ type: 'text', text: prompt }],
@@ -344,8 +380,8 @@ export function createDesktopTaskBoardHostScheduleRunner(
           outcome,
           ...(error === undefined ? {} : { error }),
           sessionId: agent.id,
-          workspaceId: project.workspaceId,
-          run: completeRun(input, agent.id, project.workspaceId, outcome, now, error),
+          workspaceId: workspace.id,
+          run: completeRun(input, agent.id, workspace.id, outcome, now, error),
         }
       } catch (error) {
         const message = boundedError(error)
@@ -356,7 +392,7 @@ export function createDesktopTaskBoardHostScheduleRunner(
             ? {}
             : {
                 sessionId,
-                run: completeRun(input, sessionId, project.workspaceId, 'failed', now, message),
+                run: completeRun(input, sessionId, workspace.id, 'failed', now, message),
               }),
         }
       } finally {

@@ -6,6 +6,13 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { createDesktopTaskBoardHostScheduleRunner } from './background-scheduler-runner.ts'
+import { registerFolderWatcher } from './folder-watch-tool.ts'
+import { registerWebChangeWatcher } from './web-change-watch-tool.ts'
+import { createWebChangeTransport, subscribeWebWatchTick } from './web-change-watch-transport.ts'
+import { registerCapabilityRequest } from './capability-request.ts'
+import { registerConversationSettingsTool } from './mcp-sync/conversation-settings.ts'
+import { registerDesktopMcpSyncTool } from './mcp-sync/tool.ts'
+import { createPersonalRoutineWorkspaceResolver, preparePersonalRoutinePrompt, registerPersonalRoutineTool } from './personal-routines.ts'
 import {
   createQueueRecoveryScheduler,
   normalizeCancellationDecision,
@@ -26,6 +33,7 @@ import { registerConnectorRoutes } from './connectors/connector-routes.ts'
 import { registerWorkOfficePreset } from './connectors/work-office-preset.ts'
 import { AcpAgentManager } from './acp/acp-agent-manager.ts'
 import { registerAcpRoutes } from './acp/acp-routes.ts'
+import { registerEncryptedSyncScopeRoute } from './encrypted-sync-scope.ts'
 
 export const name = 'desktop-compat'
 // The import route resolves the optional log-backed title service through
@@ -43,6 +51,9 @@ export function apply(ctx: Context): void {
   })
   ctx.effect(() => () => connectorRegistry.dispose(), 'dsh-desktop-compat: connector registry cleanup')
   ctx.effect(() => registerConnectorRoutes(ctx, connectorRegistry), 'dsh-desktop-compat: connector HTTP routes')
+  ctx.inject(['userScope', 'approval', 'systemPrompt'], ownerCtx => registerCapabilityRequest(ownerCtx, connectorRegistry))
+  ctx.inject(['userScope', 'approval'], registerDesktopMcpSyncTool)
+  ctx.inject(['userScope', 'approval', 'settings'] as never, registerConversationSettingsTool)
   registerWorkOfficePreset(ctx)
   const acpManager = new AcpAgentManager(ctx)
   ctx.effect(() => () => { void acpManager.dispose() }, 'dsh-desktop-compat: ACP agent cleanup')
@@ -59,6 +70,9 @@ export function apply(ctx: Context): void {
     () => registerDesktopWorkspaceFileOpenRoute(ctx),
     'dsh-desktop-compat: workspace native-open authority',
   )
+  ctx.inject(['userScope'] as never, ownerCtx => {
+    ownerCtx.effect(() => registerEncryptedSyncScopeRoute(ownerCtx), 'dsh-desktop-compat: encrypted sync scope')
+  })
   ctx.effect(
     () => registerDesktopConversationImportRoute(ctx),
     'dsh-desktop-compat: conversation import authority',
@@ -77,9 +91,17 @@ export function apply(ctx: Context): void {
         sessionPersistence: schedulerCtx.sessionPersistence,
         sessionQuery: schedulerCtx.sessionQuery,
         workspaceRegistry: schedulerCtx.workspaceRegistry,
+        personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),
+        preparePersonalPrompt: (selection, prompt) => preparePersonalRoutinePrompt(schedulerCtx, selection, prompt),
       })
       return schedulerCtx.provide('taskBoardHostScheduleRunner', runner)
     })
+    ctx.inject(['taskBoardPersonalRoutines', 'userScope'], registerPersonalRoutineTool)
+    ctx.inject(['userScope', 'approval'], registerFolderWatcher)
+    ctx.inject(['userScope', 'approval'], watcherCtx => registerWebChangeWatcher(watcherCtx, {
+      fetcher: createWebChangeTransport(),
+      ticks: { subscribe: subscribeWebWatchTick },
+    }))
   }
 
   const scheduleRecovery = createQueueRecoveryScheduler(queueMicrotask, (error) => {
@@ -133,6 +155,8 @@ export {
   type AcpClientLaunchOptions,
 } from './acp/acp-client.ts'
 export { registerAcpRoutes } from './acp/acp-routes.ts'
+export { NingbaiusePlayStore, parsePlaySyncRecords } from './ningbaiuse-play-store.ts'
+export { ENCRYPTED_SYNC_SCOPE_PATH } from './encrypted-sync-scope.ts'
 export * from './acp/types.ts'
 
 export { installAgentWslTool } from './agent-wsl-tool.ts'

@@ -308,6 +308,10 @@ describe('Generic ACP v1 Adapter and Antigravity compliance', () => {
     expect(switched.status).toBe(200)
     expect(switched.body.modelId).toBe('gemini-pro')
 
+    const protectAcpPrompt = vi.fn(async (text: string, approve: () => Promise<boolean>) =>
+      await approve() ? { text } : undefined)
+    ctx.provide('outboundPromptDlp' as never, { protectAcpPrompt } as never)
+    const dispatch = vi.spyOn(manager, 'sendPrompt')
     const sseReq = Object.assign(new PassThrough(), {
       method: 'POST',
       url: '/api/dsh-acp/session/prompt',
@@ -318,6 +322,7 @@ describe('Generic ACP v1 Adapter and Antigravity compliance', () => {
     let sseEndedResolve!: () => void
     const sseEnded = new Promise<void>(r => { sseEndedResolve = r })
     let permissionResolved = false
+    let privacyResolved = false
     let deniedPersistentChoice: number | undefined
     const sseRes = {
       headersSent: false,
@@ -329,7 +334,16 @@ describe('Generic ACP v1 Adapter and Antigravity compliance', () => {
         sseChunks.push(chunk)
         for (const line of chunk.split('\n')) {
           if (!line.startsWith('data: ')) continue
-          const ev = JSON.parse(line.slice(6)) as { type?: string; permissionId?: string }
+          const ev = JSON.parse(line.slice(6)) as { type?: string; kind?: string; permissionId?: string }
+          if (ev.type === 'permission_request' && ev.kind === 'prompt_privacy' && ev.permissionId) {
+            expect(dispatch).not.toHaveBeenCalled()
+            privacyResolved = true
+            void invoke('POST', '/api/dsh-acp/session/permission', { 'x-dsh-acp': '1' }, 'owner', {
+              permissionId: ev.permissionId,
+              optionId: 'allow',
+            })
+            continue
+          }
           if (ev.type === 'permission_request' && ev.permissionId && !permissionResolved) {
             permissionResolved = true
             void invoke('POST', '/api/dsh-acp/session/permission', { 'x-dsh-acp': '1' }, 'owner', {
@@ -352,6 +366,9 @@ describe('Generic ACP v1 Adapter and Antigravity compliance', () => {
     sseReq.end(Buffer.from(JSON.stringify({ sessionId: 'http-s-1', text: 'run prompt' })))
     await sseEnded
     await promptPromise
+    expect(protectAcpPrompt).toHaveBeenCalledTimes(1)
+    expect(privacyResolved).toBe(true)
+    expect(dispatch).toHaveBeenCalledTimes(1)
     expect(deniedPersistentChoice).toBe(400)
 
     const sseEvents = sseChunks

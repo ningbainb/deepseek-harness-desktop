@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { RelayOnboardingCard } from '../src/client/RelayOnboardingCard.tsx'
 import { relayEn, type RelayLocaleKey } from '../src/client/locales.ts'
 import { chatGptAuthClient } from '../src/client/chatgpt-auth-client.ts'
-import { RELAY_KEYS_URL, RELAY_PENDING_MODEL_ID, RELAY_PROVIDER_ID, RELAY_SIGN_UP_URL, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
+import { RELAY_HOME_URL, RELAY_KEYS_URL, RELAY_PENDING_MODEL_ID, RELAY_PROVIDER_ID, RELAY_SIGN_UP_URL, RELAY_WALLET_URL } from '../src/relay-protocol.ts'
 
 afterEach(() => {
   cleanup()
@@ -60,6 +60,24 @@ describe('RelayOnboardingCard external links', () => {
     const signUpLink = screen.getByRole('link', { name: t('openRegister') })
     fireEvent.click(signUpLink)
     expect(fakePopup.location.href).toBe(RELAY_SIGN_UP_URL)
+  })
+
+  it('clears the browser error on retry and ignores a late failure from a previous click', async () => {
+    let refuse!: () => void
+    const open = vi.fn().mockResolvedValueOnce(false)
+      .mockImplementationOnce(() => new Promise<boolean>(resolve => { refuse = () => resolve(false) }))
+      .mockResolvedValue(true)
+    vi.stubGlobal('dshDesktop', { openExternalUrl: open })
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(() => {})))
+    render(<RelayOnboardingCard t={t} />)
+    const link = screen.getByRole('link', { name: t('openRegister') })
+    fireEvent.click(link)
+    expect(await screen.findByText(t('errorOpenBrowser'))).toBeTruthy()
+    fireEvent.click(link)
+    fireEvent.click(link)
+    await act(async () => { refuse() })
+    expect(screen.queryByText(t('errorOpenBrowser'))).toBeNull()
+    expect(open.mock.calls).toEqual([[RELAY_SIGN_UP_URL], [RELAY_SIGN_UP_URL], [RELAY_SIGN_UP_URL]])
   })
 
   it('uses the trusted Desktop bridge for bai action links without opening popups', () => {
@@ -126,7 +144,58 @@ describe('RelayOnboardingCard external links', () => {
     await waitFor(() => expect(document.getElementById('dsh-relay-content')?.hidden).toBe(true))
     fireEvent.click(screen.getByRole('button', { name: t('expandRelay') }))
     expect(screen.getByRole('button', { name: t('chooseModel') })).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: t('chooseModel') }))
+    const list = screen.getByRole('listbox', { name: t('models') })
+    expect(document.activeElement).toBe(list)
+    expect(screen.getByRole('option', { name: 'Two' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: t('applyDefaultModel') })).toBeNull()
     expect(screen.queryByText(t('benefitSync'))).toBeNull()
+  })
+
+  it('applies a synced model only on explicit confirmation with the selected revision', async () => {
+    const status = { ok: true, configured: true, writable: true, modelCount: 2, models: [{ id: 'one', name: 'One' }, { id: 'two', name: 'Two' }] }
+    vi.stubGlobal('fetch', vi.fn(async path => Response.json(String(path).endsWith('connect/status') ? { ok: true, connection: { phase: 'idle' } } : status)))
+    let revision = 8
+    const mutate = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    const snapshot = { status: 'ready' as const, value: { provider: 'another', model: 'existing' }, writable: true, get revision() { return revision } }
+    const form = { getSnapshot: () => snapshot, subscribe: () => () => {}, mutate }
+    render(<RelayOnboardingCard t={t} compact defaultModelScope={form} />)
+    await screen.findByText(t('statusReady'))
+    fireEvent.click(screen.getByRole('button', { name: t('chooseModel') }))
+    const list = screen.getByRole('listbox', { name: t('models') })
+    const apply = screen.getByRole('button', { name: t('applyDefaultModel') }) as HTMLButtonElement
+    expect(apply.disabled).toBe(true)
+    fireEvent.change(list, { target: { value: 'two' } })
+    expect(mutate).not.toHaveBeenCalled()
+    revision = 9
+    fireEvent.click(apply)
+    expect((await screen.findByRole('alert')).textContent).toBe(t('defaultSaveFailed'))
+    expect((list as HTMLSelectElement).value).toBe('two')
+    expect(mutate.mock.calls[0]).toEqual([[
+      { op: 'set', path: ['provider'], value: RELAY_PROVIDER_ID }, { op: 'set', path: ['model'], value: 'two' },
+      { op: 'unset', path: ['reasoningEffort'] },
+    ], 8])
+    fireEvent.click(apply)
+    await screen.findByText(t('defaultSaved'))
+    expect(mutate.mock.calls[1][1]).toBe(9)
+  })
+
+  it('keeps the new browser authorization when the initial idle read resolves late', async () => {
+    let finishRead!: (response: Response) => void
+    const url = 'https://api.1521003.xyz/dsh-desktop-connect.html#test'
+    vi.stubGlobal('dshDesktop', { openExternalUrl: vi.fn().mockResolvedValue(true) })
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.endsWith('/connect/status')) return new Promise<Response>(resolve => { finishRead = resolve })
+      if (path.endsWith('/connect')) return Response.json({ ok: true, connection: { phase: 'pending', url } })
+      return Response.json({ ok: true, configured: false, writable: true, modelCount: 0, models: [] })
+    }))
+    render(<RelayOnboardingCard t={t} compact />)
+    const button = screen.getByRole('button', { name: t('connect') }) as HTMLButtonElement
+    await waitFor(() => expect(button.disabled).toBe(false))
+    fireEvent.click(button)
+    await screen.findByRole('button', { name: t('continueBrowser') })
+    await act(async () => finishRead(Response.json({ ok: true, connection: { phase: 'idle' } })))
+    expect(screen.getByRole('button', { name: t('cancelConnect') })).toBeTruthy()
   })
 
   it('offers direct bai login in the compact Models row before revealing connection details', async () => {
@@ -150,6 +219,20 @@ describe('RelayOnboardingCard external links', () => {
     expect(await screen.findByRole('button', { name: t('cancelConnect') })).toBeTruthy()
     expect(document.getElementById('dsh-relay-content')?.hidden).toBe(false)
     expect(requests.mock.calls.filter(([url]) => String(url).endsWith('/connect'))).toHaveLength(1)
+  })
+
+  it('opens the public HTTPS homepage directly from a collapsed row without starting authorization', async () => {
+    const open = vi.fn().mockResolvedValue(true)
+    vi.stubGlobal('dshDesktop', { openExternalUrl: open })
+    const requests = vi.fn(() => new Promise<Response>(() => {}))
+    vi.stubGlobal('fetch', requests)
+    render(<RelayOnboardingCard t={t} compact />)
+    const site = screen.getByRole('link', { name: t('visitSite') })
+    expect(site.closest('[hidden]')).toBeNull()
+    expect(site.getAttribute('href')).toBe(RELAY_HOME_URL)
+    fireEvent.click(site)
+    expect(open.mock.calls).toEqual([[RELAY_HOME_URL]])
+    expect(requests.mock.calls.flat().some(url => String(url).endsWith('/connect'))).toBe(false)
   })
 
   it('shows the local session default before opening bai details and follows saved changes', () => {

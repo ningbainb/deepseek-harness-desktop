@@ -15,6 +15,7 @@ import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query';
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace';
 export interface DesktopScheduledTask {
     prompt: string;
+    personalRoutineOwner?: string;
     isolationMode?: 'inherit' | 'shared-workspace' | 'git-worktree';
 }
 export interface DesktopScheduledProject {
@@ -34,6 +35,7 @@ export interface DesktopScheduledRunReference {
 /** Structural counterpart of Task Board's serialized Host ownership boundary. */
 export interface DesktopScheduledTaskOwnership {
     requiresProject: boolean;
+    supportsPersonalRoutines?: boolean;
     requiresPrompt: boolean;
     supportedIsolationModes: readonly ('shared-workspace' | 'git-worktree')[];
 }
@@ -76,6 +78,15 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
      */
     sessionPersistence?: SessionPersistence;
     sessionQuery: SessionQueryEngine;
+    /** Resolve only an authorized profile owner to the dedicated routine workspace. */
+    personalWorkspace?: (owner: string) => Promise<{
+        id: string;
+        path: string;
+    } | undefined>;
+    preparePersonalPrompt?: (selection: {
+        provider: string;
+        model: string;
+    }, prompt: string) => string | undefined;
     now?: () => number;
     createSessionId?: (executionKey: string) => string;
 }

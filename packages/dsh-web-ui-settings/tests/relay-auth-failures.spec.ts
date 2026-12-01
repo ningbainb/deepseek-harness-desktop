@@ -1,5 +1,6 @@
 /** @vitest-environment jsdom */
-import type { ISessions, SessionBinding, SessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ISessions, SessionBinding, SessionEventSource, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import { MutableSessionEventSource } from './settings-sdk-adapter.ts'
 import { afterEach, expect, it, vi } from 'vitest'
 import { installRelayAuthFailures, watchRelayAuthFailures } from '../src/client/relay-auth-failures.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from '../src/client/relay-send-guard.ts'
@@ -11,14 +12,25 @@ function fixture(provider = 'project-relay', historicAuth = false) {
   const entries: unknown[] = [{ type: 'event', event: { seq: 0, type: 'request/context', data: { provider, model: 'deepseek-flash' } } }]
   const failure = (seq: number, code = 'AUTH', status?: number) => ({ type: 'event', event: { seq, type: 'turn/end', data: { turn: seq, reason: { kind: 'error', error: { code, status, message: 'private server details' } } } } })
   if (historicAuth) entries.push(failure(1))
-  let changed = () => {}
+  const feed = new MutableSessionEventSource()
+  feed.replace(entries.slice() as SessionEventLikeEntry[], false)
+  let published = entries.length
+  let invalidated = () => {}
   const unsubscribe = vi.fn()
-  const source = { getSnapshot: () => ({ entries }), subscribe: (listener: () => void) => { changed = listener; return unsubscribe } } as unknown as SessionEventSource
+  const source: SessionEventSource = { getSnapshot: () => feed.getSnapshot(), subscribe: listener => {
+    invalidated = listener
+    unsubscribe.mockImplementation(feed.subscribe(listener))
+    return unsubscribe
+  } }
   const required = vi.fn()
   document.addEventListener(RELAY_SIGN_IN_REQUIRED_EVENT, required)
   disposers.push(() => document.removeEventListener(RELAY_SIGN_IN_REQUIRED_EVENT, required))
   disposers.push(watchRelayAuthFailures(source, document))
-  return { entries, failure, changed: () => changed(), required, unsubscribe }
+  return { entries, failure, feed, changed() {
+    for (const entry of entries.slice(published)) feed.append(entry as SessionEventLikeEntry)
+    published = entries.length
+    invalidated()
+  }, required, unsubscribe }
 }
 
 it('opens bai reauthorization for a newly returned AUTH and exposes no server message', () => {
@@ -36,6 +48,38 @@ it('does not replay historical authentication failures on startup or history rep
   expect(test.required).not.toHaveBeenCalled()
   test.entries.push(test.failure(2))
   test.changed()
+  expect(test.required).toHaveBeenCalledTimes(1)
+})
+
+it('ignores errors in delayed history and reconnect snapshots, but reports a newly appended 401 once', () => {
+  const test = fixture()
+  const context = (seq: number, provider: string) => ({ type: 'event', event: {
+    seq, type: 'request/context', data: { provider },
+  } }) as SessionEventLikeEntry
+  const reject = (seq: number) => test.failure(seq, 'UNKNOWN', 401) as SessionEventLikeEntry
+  test.feed.replace([], false)
+  test.feed.replace([context(4, 'project-relay'), reject(5)], true)
+  test.feed.prepend([context(1, 'deepseek-official'), reject(2)], false)
+  expect(test.required).not.toHaveBeenCalled()
+  test.feed.append(reject(6))
+  test.feed.append(reject(6))
+  expect(test.required).toHaveBeenCalledTimes(1)
+  test.feed.replace([context(7, 'deepseek-official'), reject(8)], false)
+  test.feed.append(reject(9))
+  expect(test.required).toHaveBeenCalledTimes(1)
+  test.feed.replace([context(8, 'project-relay'), reject(10)], false)
+  test.feed.append(reject(11))
+  expect(test.required).toHaveBeenCalledTimes(2)
+})
+
+it('uses prepended request context when the restored tail had no provider, without replaying older failures', () => {
+  const test = fixture()
+  test.feed.replace([test.failure(10) as SessionEventLikeEntry], true)
+  test.feed.append(test.failure(11) as SessionEventLikeEntry)
+  expect(test.required).not.toHaveBeenCalled()
+  test.feed.prepend([test.entries[0], test.failure(1)] as SessionEventLikeEntry[], false)
+  expect(test.required).not.toHaveBeenCalled()
+  test.feed.append(test.failure(12) as SessionEventLikeEntry)
   expect(test.required).toHaveBeenCalledTimes(1)
 })
 
@@ -79,7 +123,7 @@ it('borrows retained bindings, replaces generations and disposes removed session
     const unsubscribe = vi.fn(() => { listener = undefined })
     const binding = {
       sessionId: 'session-a',
-      eventSource: { getSnapshot: () => ({ entries }), subscribe: (next: () => void) => { listener = next; return unsubscribe } },
+      eventSource: { getSnapshot: () => ({ entries, change: { kind: 'append', entries: entries.slice(-1) } }), subscribe: (next: () => void) => { listener = next; return unsubscribe } },
     } as unknown as SessionBinding
     return { binding, unsubscribe, fail: () => {
       entries.push({ type: 'event', event: { seq: 1, type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'AUTH' } } } } })

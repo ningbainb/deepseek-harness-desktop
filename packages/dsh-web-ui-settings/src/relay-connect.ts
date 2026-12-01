@@ -1,10 +1,11 @@
-import { randomBytes, timingSafeEqual } from 'node:crypto'
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { RELAY_HOME_URL, type RelayConnection } from './relay-protocol.ts'
 
 /** Short-lived, single-use browser handoff. Secrets travel only in the POST body. */
 export class RelayConnectionController {
   private server?: Server
+  private starting?: Promise<RelayConnection>
   private timer?: ReturnType<typeof setTimeout>
   private state = ''
   private current: RelayConnection = { phase: 'idle' }
@@ -13,7 +14,14 @@ export class RelayConnectionController {
   status(): RelayConnection { return { ...this.current } }
 
   async start(): Promise<RelayConnection> {
-    if (['starting', 'pending', 'connecting'].includes(this.current.phase)) return this.status()
+    if (this.starting) return this.starting
+    if (this.current.phase === 'pending' || this.current.phase === 'connecting') return this.status()
+    this.starting = this.listen()
+    try { return await this.starting }
+    finally { this.starting = undefined }
+  }
+
+  private async listen(): Promise<RelayConnection> {
     this.dispose()
     this.state = randomBytes(32).toString('hex')
     this.current = { phase: 'starting' }
@@ -25,9 +33,16 @@ export class RelayConnectionController {
     this.server = server
     try {
       await new Promise<void>((resolve, reject) => {
+        const settled = () => {
+          server.off('error', reject)
+          server.off('close', settled)
+          resolve()
+        }
         server.once('error', reject)
-        server.listen(0, '127.0.0.1', () => { server.removeListener('error', reject); resolve() })
+        server.once('close', settled)
+        server.listen(0, '127.0.0.1', settled)
       })
+      if (this.server !== server) return this.status()
       const address = server.address()
       if (!address || typeof address === 'string') throw new Error('listener-unavailable')
       const url = new URL('/dsh-desktop-connect.html', RELAY_HOME_URL)
@@ -68,7 +83,8 @@ export class RelayConnectionController {
 
   private respond(response: ServerResponse, status: number, text: string): void {
     response.writeHead(status, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'referrer-policy': 'no-referrer', 'content-security-policy': "default-src 'none'; frame-ancestors 'none'", 'x-content-type-options': 'nosniff', connection: 'close' })
-    response.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>DeepSeek Harness Desktop</title><h1>' + text + '</h1>' + (status === 200 ? '<p><a href="dsh-community://extensions">返回桌面软件 / Return to Desktop</a></p>' : ''))
+    const returnHint = status === 200 || status === 400 ? '<p>可以关闭此标签页，切回刚才打开的 DSH 窗口继续。 / You can close this tab and switch back to the DSH window you started from.</p>' : ''
+    response.end('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>DeepSeek Harness Desktop</title><h1>' + text + '</h1>' + returnHint)
   }
 
   private async complete(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -95,7 +111,7 @@ export class RelayConnectionController {
     clearTimeout(this.timer)
     try {
       await this.configure(body.get('apiKey'))
-      this.current = { phase: 'connected' }
+      this.current = { phase: 'connected', returnReceipt: createHash('sha256').update(state).digest('hex') }
       this.respond(response, 200, '已连接，请返回桌面软件选择模型。 / Connected. Return to Desktop to choose a model.')
     } catch {
       this.current = { phase: 'failed' }

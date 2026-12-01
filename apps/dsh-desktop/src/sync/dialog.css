@@ -1,0 +1,32 @@
+:root {
+  color-scheme: light dark;
+  font: 15px/1.5 system-ui, sans-serif;
+}
+
+body { margin: 0; }
+main { max-width: 35rem; margin: 0 auto; padding: 1.5rem; }
+h1 { margin: 0 0 .5rem; font-size: 1.5rem; line-height: 1.25; }
+p { margin: 0 0 1rem; }
+form, fieldset { display: grid; gap: .7rem; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+[hidden] { display: none; }
+.row { display: grid; grid-template-columns: 1fr 1fr; gap: .75rem; }
+label { display: grid; gap: .2rem; min-width: 0; font-weight: 600; }
+input, select, button {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 2.3rem;
+  font: inherit;
+  font-weight: 400;
+  border: 1px solid color-mix(in srgb, CanvasText 30%, Canvas);
+  border-radius: .38rem;
+  padding: .28rem .55rem;
+}
+input:focus-visible, select:focus-visible, button:focus-visible {
+  outline: 2px solid Highlight;
+  outline-offset: 2px;
+}
+button { width: fit-content; cursor: pointer; background: Highlight; color: HighlightText; font-weight: 600; }
+button:disabled { cursor: wait; opacity: .7; }
+.hint { margin: 0; font-size: .875rem; }
+#result { margin: 1rem 0 0; overflow-wrap: anywhere; }

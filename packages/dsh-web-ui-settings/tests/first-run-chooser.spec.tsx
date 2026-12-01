@@ -42,16 +42,32 @@ describe('FirstRunChooser', () => {
       }))
     })
 
-    const dialog = await screen.findByRole('region', { name: translate('firstRunTitle') })
+    const dialog = await screen.findByRole('dialog', { name: translate('firstRunTitle') })
+    expect(dialog.getAttribute('aria-modal')).toBe('true')
+    expect(signIn).not.toHaveBeenCalled()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: translate('firstRunRelayAction') })))
+    const close = screen.getByRole('button', { name: translate('closeAccess') })
+    const later = screen.getByRole('button', { name: translate('firstRunLater') })
+    later.focus()
+    fireEvent.keyDown(later, { key: 'Tab' })
+    expect(document.activeElement).toBe(close)
+    fireEvent.keyDown(close, { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(later)
     expect(dialog).toBeTruthy()
+    const cards = [...dialog.querySelectorAll('article')]
+    expect(cards.map(card => card.querySelector('h3')?.textContent)).toEqual([
+      translate('firstRunOfficialTitle'), translate('firstRunRelayTitle'), translate('firstRunLocalTitle'),
+    ])
+    expect(cards[1]?.querySelector('[data-first-run-primary]')).toBeTruthy()
     expect(screen.getByText(translate('firstRunOfficialTitle'))).toBeTruthy()
     expect(screen.getByText(translate('firstRunRelayTitle'))).toBeTruthy()
     expect(screen.getByText(translate('firstRunLocalTitle'))).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: translate('firstRunRelayAction') }))
     await waitFor(() => expect(signIn).toHaveBeenCalledTimes(1))
+    expect((signIn.mock.calls[0]?.[0] as CustomEvent).detail.autoConnect).toBe(true)
     expect(localStorage.getItem(FIRST_RUN_DISMISSED_KEY)).toBe('1')
-    expect(screen.queryByRole('region', { name: translate('firstRunTitle') })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: translate('firstRunTitle') })).toBeNull()
     expect(openModelsSettings).not.toHaveBeenCalled()
   })
 
@@ -64,7 +80,7 @@ describe('FirstRunChooser', () => {
       }))
     })
     await waitFor(() => expect(readNotFirstRun).toHaveBeenCalledTimes(1))
-    expect(screen.queryByRole('region', { name: translate('firstRunTitle') })).toBeNull()
+    expect(screen.queryByRole('dialog', { name: translate('firstRunTitle') })).toBeNull()
 
     localStorage.setItem(FIRST_RUN_DISMISSED_KEY, '1')
     const readShouldSkip = vi.fn(async () => firstRunStatus)
@@ -86,7 +102,7 @@ describe('FirstRunChooser', () => {
         readStatus: async () => firstRunStatus,
       }))
     })
-    await screen.findByRole('region', { name: translate('firstRunTitle') })
+    await screen.findByRole('dialog', { name: translate('firstRunTitle') })
     fireEvent.click(screen.getByRole('button', { name: translate('firstRunLocalAction') }))
     expect(openModelsSettings).toHaveBeenCalledTimes(1)
     expect(localStorage.getItem(FIRST_RUN_DISMISSED_KEY)).toBe('1')

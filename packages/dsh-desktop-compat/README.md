@@ -12,6 +12,12 @@ The implementation is host-only and uses public `agent/status`, agent inbox, `fo
 
 Desktop 5.0 persists acknowledged session title changes through the official `session/event`, `sessions.flush` and projection-cache `write` APIs. Writes are serialized per live session and the authoritative log is flushed before taking a checkpoint. Detached sessions and shutdown do not schedule new writes; failures emit a fixed diagnostic without titles, paths or content. This does not rewrite historical logs or patch official packages.
 
+## Personal routines and folder watches
+
+Enable Desktop background automation to create a daily personal routine in chat. Give it a time and a prompt, for example “Every day at 09:00, draft a planning checklist.” Once approved, it runs with the configured model, uses model quota, and saves its text and run history in **Personal routines** and **Task Board**. The routine uses a dedicated local workspace and only generates text. Completion notifications follow Desktop settings, and results stay local.
+
+To archive new files automatically, open a registered workspace and identify two existing subdirectories in chat. Approve the full paths shown by `watcher_folder_rule`. The watcher moves stable new regular files on the same volume while Desktop background automation is running. Existing files, symbolic links, hidden files, partial downloads, and archive files with conflicting names stay in place. Ask to list or remove your watch rules in chat.
+
 ## ningbaiuse
 
 On Windows CUA, a successful text observation can include a verified `snapshot_id` alongside the original PID, window ID and element indexes. The Agent can target a control in that exact window and snapshot using only the visible text.

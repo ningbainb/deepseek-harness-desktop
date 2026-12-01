@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { RelayConnectionController } from '../src/relay-connect.ts'
 
@@ -24,10 +25,35 @@ it('requires the exact relay origin and unguessable state, then stores once with
   expect(f.configure).not.toHaveBeenCalled()
   const response = await f.post()
   expect(response.status).toBe(200)
-  expect(await response.text()).not.toContain('test-only-key')
+  const receipt = await response.text()
+  expect(receipt).not.toContain('test-only-key')
+  expect(receipt).not.toContain(f.state)
+  expect(receipt).not.toContain('dsh-community://')
+  expect(receipt).toContain('切回刚才打开的 DSH 窗口')
   expect(f.configure).toHaveBeenCalledExactlyOnceWith('test-only-key')
-  expect(f.controller.status()).toEqual({ phase: 'connected' })
+  const returnReceipt = createHash('sha256').update(f.state).digest('hex')
+  expect(f.controller.status()).toEqual({ phase: 'connected', returnReceipt })
+  expect(receipt).not.toContain(returnReceipt)
   await expect(f.post()).rejects.toThrow()
+})
+
+it('returns the same usable browser handoff to overlapping start requests', async () => {
+  const controller = new RelayConnectionController(vi.fn())
+  controllers.push(controller)
+  const [first, second] = await Promise.all([controller.start(), controller.start()])
+  expect(first.phase).toBe('pending')
+  expect(second).toEqual(first)
+  expect(new URL(second.url!).protocol).toBe('https:')
+})
+
+it('does not publish a stale URL when the host stops during listener startup', async () => {
+  const controller = new RelayConnectionController(vi.fn())
+  controllers.push(controller)
+  const starting = controller.start()
+  controller.dispose()
+  expect(await starting).toEqual({ phase: 'idle' })
+  expect(controller.status()).toEqual({ phase: 'idle' })
+  expect((await controller.start()).phase).toBe('pending')
 })
 
 it('rejects concurrent duplicate submissions while the authorized write settles', async () => {
@@ -58,6 +84,9 @@ it('reports only stable failure state when configuration fails', async () => {
   const f = await fixture(vi.fn(async () => { throw new Error('private-provider-detail') }))
   const response = await f.post()
   expect(response.status).toBe(400)
-  expect(await response.text()).not.toContain('private-provider-detail')
+  const receipt = await response.text()
+  expect(receipt).not.toContain('private-provider-detail')
+  expect(receipt).not.toContain('dsh-community://')
+  expect(receipt).toContain('切回刚才打开的 DSH 窗口')
   expect(f.controller.status()).toEqual({ phase: 'failed' })
 })

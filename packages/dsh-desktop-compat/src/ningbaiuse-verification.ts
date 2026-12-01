@@ -15,7 +15,7 @@ type Check = {
   window?: { id: unknown; pid: unknown; previous: unknown }
 }
 
-function statusLine(text: string, expected: string, pattern: RegExp, start: number): string {
+function statusLine(text: string, matches: (label: string) => boolean, pattern: RegExp, start: number): boolean {
   // Inspect whole accessible rows, without splitting a large native tree into an array.
   let fenced = false
   for (let i = start; i < text.length;) {
@@ -27,13 +27,26 @@ function statusLine(text: string, expected: string, pattern: RegExp, start: numb
       if (fenced || i !== start || !/^```(?:yaml|yml)?$/u.test(line)) break
       fenced = true
     }
-    if (line.length <= 1024 && line.includes(expected)) {
+    if (line.length <= 1024) {
       const match = pattern.exec(line)
-      if ((match?.[1] ?? match?.[2]) === expected) return 'Visible status: ' + expected
+      const label = match?.[1] ?? match?.[2]
+      if (label !== undefined && matches(label)) return true
     }
     i = end + 1
   }
-  return 'Requested status was not observed in this snapshot. Read again for the full view.'
+  return false
+}
+
+export function requestedStatus(goal: string): string | undefined {
+  const match = postcondition.exec(goal)
+  const expected = match?.[1] ?? match?.[2] ?? match?.[3]
+  return expected?.trim() ? expected : undefined
+}
+
+export function nativeStatusMatches(text: string, window: boolean, matches: (label: string) => boolean): boolean {
+  const section = window ? /^window_id=[^\r\n]+\r?\nsnapshot_id=s[\da-f]{8}\r?\n/u.exec(text)
+    : /^### Snapshot\r?\n/mu.exec(text)
+  return !!section && statusLine(text, matches, window ? windowRow : webRow, section.index + section[0].length)
 }
 
 /** Bind one explicit status check to the final result of one admitted action and the next native read. */
@@ -41,9 +54,8 @@ export function nativeStatusChecks() {
   const pending = new WeakMap<object, Check>()
   function arm(exec: ToolExecution, goal?: string) {
     if (!exec.agent || !goal) return
-    const match = postcondition.exec(goal)
-    const expected = match?.[1] ?? match?.[2] ?? match?.[3]
-    if (!expected?.trim()) return
+    const expected = requestedStatus(goal)
+    if (!expected) return
     const prefix = windows.find(prefix => exec.name.startsWith(prefix))
     if (!prefix && !exec.name.startsWith(playwright)) return
     const args = exec.arguments as Record<string, unknown>
@@ -81,10 +93,14 @@ export function nativeStatusChecks() {
       const header = /^window_id=(\d+) pid=(\d+) elements=\d+\r?\nsnapshot_id=(s[\da-f]{8})\b/u.exec(native)
       if (!header || header[1] !== String(check.window.id) || header[2] !== String(check.window.pid)
         || header[3] === check.window.previous) return
-      return statusLine(native, check.expected, windowRow, header[0].length)
+      return statusResult(nativeStatusMatches(native, true, label => label === check.expected), check.expected)
     }
     const heading = /^### Snapshot\r?\n/gmu.exec(text)
-    if (heading) return statusLine(text, check.expected, webRow, heading.index + heading[0].length)
+    if (heading) return statusResult(nativeStatusMatches(text, false, label => label === check.expected), check.expected)
   }
   return { arm, start, finish, read, clear: (session: object) => pending.delete(session) }
+}
+
+function statusResult(visible: boolean, expected: string): string {
+  return visible ? 'Visible status: ' + expected : 'Requested status was not observed in this snapshot. Read again for the full view.'
 }

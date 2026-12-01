@@ -24,6 +24,9 @@ const MAX_BODY_BYTES = 128 * 1024
 const PERMISSION_TIMEOUT_MS = 5 * 60_000
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
 
+type PromptDecoder = { push(index: number, text: string): string; flush(index: number): string; clear(): void }
+type ProtectedPrompt = { text: string; decoder?: PromptDecoder }
+
 async function readJsonBody(request: IncomingMessage): Promise<{ data: Record<string, unknown>; raw: string }> {
   const chunks: Buffer[] = []
   let total = 0
@@ -100,7 +103,7 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
     resolve: (decision: AcpPermissionResponse) => void
     timer: ReturnType<typeof setTimeout>
   }>()
-  const pendingFsWrites = new Map<string, {
+  const pendingHostApprovals = new Map<string, {
     sessionId: string
     ownerKey: string
     resolve: (approved: boolean) => void
@@ -114,12 +117,33 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
       pendingPermissions.delete(permissionId)
       entry.resolve({ outcome: { outcome: 'cancelled' } })
     }
-    for (const [permissionId, entry] of pendingFsWrites) {
+    for (const [permissionId, entry] of pendingHostApprovals) {
       if (entry.sessionId !== sessionId) continue
       clearTimeout(entry.timer)
-      pendingFsWrites.delete(permissionId)
+      pendingHostApprovals.delete(permissionId)
       entry.resolve(false)
     }
+  }
+
+  const requestHostApproval = (sessionKey: string, title: string, kind: string, label: string): Promise<boolean> => {
+    const writer = activeStreamWriters.get(sessionKey)
+    if (!writer) return Promise.resolve(false)
+    const permissionId = randomUUID()
+    return new Promise(resolve => {
+      const timer = setTimeout(() => {
+        pendingHostApprovals.delete(permissionId)
+        resolve(false)
+      }, PERMISSION_TIMEOUT_MS)
+      timer.unref()
+      pendingHostApprovals.set(permissionId, { sessionId: sessionKey, ownerKey: manager.sessionKey('permissions'), resolve, timer })
+      writer({
+        type: 'permission_request', permissionId, title, kind,
+        options: [
+          { optionId: 'allow', name: label, kind: 'allow_once' },
+          { optionId: 'deny', name: '拒绝', kind: 'reject_once' },
+        ],
+      })
+    })
   }
 
   const handler: WebRoute['handler'] = async (request, response, peer) => {
@@ -254,34 +278,7 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
           })
         }
 
-        const onFsWriteApprove = (path: string, _content: string): Promise<boolean> => {
-          const writer = activeStreamWriters.get(sessionKey)
-          if (!writer) return Promise.resolve(false)
-          const permissionId = randomUUID()
-          return new Promise<boolean>((resolvePromise) => {
-            const timer = setTimeout(() => {
-              pendingFsWrites.delete(permissionId)
-              resolvePromise(false)
-            }, PERMISSION_TIMEOUT_MS)
-            timer.unref()
-            pendingFsWrites.set(permissionId, {
-              sessionId: sessionKey,
-              ownerKey,
-              resolve: resolvePromise,
-              timer,
-            })
-            writer({
-              type: 'permission_request',
-              permissionId,
-              title: path,
-              kind: 'fs_write',
-              options: [
-                { optionId: 'allow', name: '允许写入', kind: 'allow_once' },
-                { optionId: 'deny', name: '拒绝', kind: 'reject_once' },
-              ],
-            })
-          })
-        }
+        const onFsWriteApprove = (path: string): Promise<boolean> => requestHostApproval(sessionKey, path, 'fs_write', '允许写入')
 
         const info = await manager.startSession({
           agentId,
@@ -351,10 +348,10 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
           sendJson(response, 200, { resolved: true })
           return
         }
-        const writeEntry = pendingFsWrites.get(permissionId)
+        const writeEntry = pendingHostApprovals.get(permissionId)
         if (writeEntry?.ownerKey === ownerKey) {
           clearTimeout(writeEntry.timer)
-          pendingFsWrites.delete(permissionId)
+          pendingHostApprovals.delete(permissionId)
           writeEntry.resolve(!cancel && optionId === 'allow')
           sendJson(response, 200, { resolved: true })
           return
@@ -384,7 +381,10 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
         })
         const controller = new AbortController()
         const onResponseClose = () => {
-          if (!response.writableEnded) controller.abort()
+          if (!response.writableEnded) {
+            controller.abort()
+            cancelSessionPermissions(sessionKey)
+          }
         }
         response.on?.('close', onResponseClose)
         const writeEvent = (event: AcpStreamEvent): void => {
@@ -392,13 +392,46 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
           response.write(`data: ${JSON.stringify(event)}\n\n`)
         }
         activeStreamWriters.set(sessionKey, writeEvent)
+        const privacy = ctx.get?.('outboundPromptDlp' as never, false) as {
+          protectAcpPrompt(text: string, approve: () => Promise<boolean>): Promise<ProtectedPrompt | undefined>
+        } | undefined
+        let decoder: PromptDecoder | undefined
         try {
+          let protectedPrompt: ProtectedPrompt | undefined = { text }
+          if (privacy) {
+            protectedPrompt = await privacy.protectAcpPrompt(text, () => source === 'human-interactive' && !controller.signal.aborted
+              ? requestHostApproval(sessionKey, '本次请求包含敏感内容。是否发送给当前 ACP 模型？', 'prompt_privacy', '仅本次发送')
+              : Promise.resolve(false))
+          } else if (process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION) {
+            const shield = ctx.get?.('desktopPrivacyShield' as never, false) as { getConfig(): { dlp: { mode: string } } } | undefined
+            if (shield?.getConfig().dlp.mode !== 'off') {
+              writeEvent({ type: 'error', code: 'OUTBOUND_DLP_UNAVAILABLE', message: '隐私盾尚未就绪，请稍后重试。' })
+              return
+            }
+          }
+          decoder = protectedPrompt?.decoder
+          if (controller.signal.aborted) return
+          if (!protectedPrompt) {
+            writeEvent({ type: 'error', code: 'OUTBOUND_DLP', message: '隐私盾已拦截本次 ACP 请求。' })
+            return
+          }
           await manager.sendPrompt({
             sessionId,
-            text,
+            text: protectedPrompt.text,
             invocationSource: source,
             signal: controller.signal,
-            onEvent: writeEvent,
+            onEvent(event) {
+              if (event.type === 'message_delta' && decoder) {
+                const localText = decoder.push(0, event.text)
+                if (localText) writeEvent({ ...event, text: localText })
+                return
+              }
+              if (event.type === 'turn_finished') {
+                const tail = decoder?.flush(0)
+                if (tail) writeEvent({ type: 'message_delta', text: tail })
+              }
+              writeEvent(event)
+            },
           })
         } catch (error) {
           writeEvent({
@@ -407,6 +440,7 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
             ...(error instanceof AcpClientError ? { code: error.code } : {}),
           })
         } finally {
+          decoder?.clear()
           response.off?.('close', onResponseClose)
           if (activeStreamWriters.get(sessionKey) === writeEvent) {
             activeStreamWriters.delete(sessionKey)
@@ -445,7 +479,7 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
   return () => {
     for (const sessionId of [...new Set([
       ...[...pendingPermissions.values()].map(e => e.sessionId),
-      ...[...pendingFsWrites.values()].map(e => e.sessionId),
+      ...[...pendingHostApprovals.values()].map(e => e.sessionId),
     ])]) {
       cancelSessionPermissions(sessionId)
     }

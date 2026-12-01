@@ -22,6 +22,7 @@ export declare class ConnectorSecretVault {
     private save;
     setSecret(connectorId: string, profileId: string, fieldKey: string, value: string): Promise<void>;
     hasSecret(connectorId: string, profileId: string, fieldKey: string): Promise<boolean>;
+    secretRevision(connectorId: string, profileId: string, fieldKey: string): Promise<string | undefined>;
     getSecret(connectorId: string, profileId: string, fieldKey: string): Promise<string | undefined>;
     listPresentKeys(connectorId: string, profileId: string): Promise<Record<string, boolean>>;
     deleteConnectorSecrets(connectorId: string): Promise<void>;

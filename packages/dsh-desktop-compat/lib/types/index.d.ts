@@ -13,6 +13,8 @@ export * from './connectors/types.ts';
 export { ANTIGRAVITY_ACP_AGENT, BUILTIN_ACP_PRESETS, AcpAgentManager, AcpComplianceError, assertAcpUsageAllowed, type AcpAgentManagerDeps, } from './acp/acp-agent-manager.ts';
 export { AcpClient, AcpClientError, assertWorkspaceContained, type AcpClientHandlers, type AcpClientLaunchOptions, } from './acp/acp-client.ts';
 export { registerAcpRoutes } from './acp/acp-routes.ts';
+export { NingbaiusePlayStore, parsePlaySyncRecords } from './ningbaiuse-play-store.ts';
+export { ENCRYPTED_SYNC_SCOPE_PATH } from './encrypted-sync-scope.ts';
 export * from './acp/types.ts';
 export { installAgentWslTool } from './agent-wsl-tool.ts';
 export { FRIENDLY_CANCELLED_MESSAGE, createQueueRecoveryScheduler, normalizeCancellationDecision, recoverQueuedTurns, } from './recovery.ts';

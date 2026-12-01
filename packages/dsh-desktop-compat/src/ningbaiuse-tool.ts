@@ -6,7 +6,9 @@ import { isTargetRequest } from './ningbaiuse-intent.ts'
 import { planGoal, type GoalPlan } from './ningbaiuse-sequence.ts'
 import { targetEvidence } from './ningbaiuse-targets.ts'
 import { verifiedWindowText } from './ningbaiuse-window.ts'
-import { nativeStatusChecks } from './ningbaiuse-verification.ts'
+import { nativeStatusChecks, requestedStatus } from './ningbaiuse-verification.ts'
+import { recordingGoal, semanticReplay } from './ningbaiuse-replay.ts'
+import { playId } from './ningbaiuse-play-store.ts'
 
 const snapshots = {
   browser: ['mcp__playwright-mcp__browser_snapshot', 'mcp__chrome-devtools-mcp__take_snapshot',
@@ -31,7 +33,8 @@ function currentGoal(intent?: SessionIntent): string | undefined {
 function nativeRequest(message: UserMessage): string | undefined {
   const blocks = message.content
   if (message.source.kind !== 'user' || blocks.length !== 1 || blocks[0]?.type !== 'text') return
-  const goal = blocks[0].text.trim()
+  const text = blocks[0].text.trim()
+  const goal = text.startsWith('/dshplay ') ? recordingGoal(text) : text
   if (!goal || /ningbaiuse|手动(?:搜索|查找|筛选)|manual (?:search|filter)/i.test(goal)) return
   // A short trimmed claim can otherwise keep a much larger padded input alive.
   return blocks[0].text.length > 4096 && goal.length <= 4096 ? detachObservationText(goal) : goal
@@ -65,7 +68,7 @@ function nativeCallHint(tool: ToolDefinition, options: ObservationOptions, match
 }
 
 /** Prepare one rendering of a native observation. Permission, capture and actions stay with its owning tool. */
-export function installNingbaiuse(ctx: Context): void {
+export function installNingbaiuse(ctx: Context, playRoot?: string): void {
   const requests = new WeakMap<NonNullable<ToolExecution['agent']>, Request>()
   const intents = new WeakMap<object, SessionIntent>()
   // Before durable admission the SDK can request the catalog. Cache the bounded
@@ -75,7 +78,9 @@ export function installNingbaiuse(ctx: Context): void {
   const reading = new WeakMap<NonNullable<ToolExecution['agent']>, { token: ToolExecutionToken; goal: string }>()
   const targets = targetEvidence()
   const status = nativeStatusChecks()
+  const plays = semanticReplay(ctx, playRoot)
   function guardMode(exec: ToolExecution) {
+    if (plays.current(exec)) return 'ordered'
     if (!exec.agent) return
     const intent = intents.get(exec.agent.session)
     if (intent && typeof intent !== 'string') return intent.pending === undefined ? intent.kind : 'blocked'
@@ -92,6 +97,7 @@ export function installNingbaiuse(ctx: Context): void {
     else automaticOnly.delete(agent.session)
   })
   ctx.on('session/event', (session, event) => {
+    if (['permission/preset'].includes(event.type)) plays.clear(session)
     if (event.type !== 'turn/start' && event.type !== 'turn/end'
       && (event.type !== 'user/message' || event.data.source.kind !== 'user')) return
     const claim = claims.get(session)
@@ -100,40 +106,57 @@ export function installNingbaiuse(ctx: Context): void {
     automaticOnly.delete(session)
     targets.revoke(session)
     status.clear(session)
+    plays.clear(session)
     if (event.type !== 'user/message') return
     const goal = nativeRequest(event.data)
+    const blocks = event.data.content
+    const userText = blocks.length === 1 && blocks[0]?.type === 'text' ? blocks[0].text.trim() : ''
     if (goal) {
       const plan = claim?.goal === goal ? claim.plan : planGoal(goal)
+      const single = !plan
+        && /^(?:(?:please\s+)?(?:click|tap|press|type|enter|fill|set|select|choose)\b|(?:请)?(?:点击|按下|在|向|将|把))/iu.test(goal)
+      const recordSteps = plan?.kind === 'ordered' && goal.length <= 4096 ? plan.steps.length : single ? 1 : undefined
+      if (recordSteps) plays.admit(session, userText, recordSteps, requestedStatus(goal))
       if (plan?.kind !== 'planned') automaticOnly.add(session)
       if (plan) {
         if (plan.kind === 'ordered') plan.steps = plan.steps.map(detachObservationText)
         else if (plan.kind === 'planned') plan.goal = detachObservationText(plan.goal)
         intents.set(session, plan)
       } else if (isTargetRequest(goal)) intents.set(session, detachObservationText(goal))
+    } else if (userText.startsWith('/dshplay replay ')) {
+      intents.set(session, { kind: 'blocked' })
+      plays.admit(session, userText)
     }
   })
-  ctx.tools.guard(exec => targets.check(exec, false, guardMode(exec)))
+  ctx.tools.guard(exec => plays.guard(exec) ?? targets.check(exec, false, guardMode(exec)))
   ctx.on('tools/pre-execute', async (exec, next) => {
-    const reason = targets.check(exec, false, guardMode(exec))
+    const reason = plays.guard(exec) ?? targets.check(exec, false, guardMode(exec))
     return reason ? { kind: 'deny', reason } : next()
   }, { prepend: true })
 
   ctx.tools.register(defineTool({
     name: 'ningbaiuse',
-    description: 'Filter a large browser or desktop snapshot, then call the named native tool. For small pages use the native snapshot directly. For CUA use get_window_state with query and include_screenshot=false directly. Refresh after actions or window changes and use the new refs.',
+    description: 'Filter a large browser or desktop snapshot, then call the named native tool. For small pages use the native snapshot directly. For CUA use get_window_state with query and include_screenshot=false directly. Refresh after actions or window changes and use the new refs. Explicit user workflows with a verified visible status can save a local replay automatically. To replay, the user sends /dshplay replay ID followed by a newline and JSON rows of replacement values in action order. For desktop, append window WINDOW_ID:PID to the first line. Call this tool with surface and play set to that ID.',
     parameters: {
       surface: { type: 'string', enum: ['browser', 'computer'], required: true },
       query: { type: 'string', description: 'Optional control name or role.' },
       offset: { type: 'integer', description: 'Matching rows to skip (default 0).' },
       limit: { type: 'integer', description: 'Maximum matching rows to show.' },
       tool: { type: 'string', description: 'Optional exact native observation tool to use.' },
+      play: { type: 'string', description: 'Replay ID from an explicit user /dshplay replay command.' },
     },
     output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
-    async execute({ surface, query, offset, limit, tool }, exec) {
+    async execute({ surface, query, offset, limit, tool, play }, exec) {
       const agent = exec.agent
       if (!agent) throw new Error('Open an Agent session to use ningbaiuse.')
       exec.signal.throwIfAborted()
       requests.delete(agent)
+      if (play !== undefined) {
+        if (!playId.test(play) || query !== undefined || offset !== undefined || limit !== undefined || tool !== undefined) {
+          throw new Error('Use a valid replay ID and surface for an authorized replay.')
+        }
+        return plays.execute(exec, play, surface, () => targets.revoke(agent.session))
+      }
       if (query !== undefined && query.length > 240) throw new Error('query exceeds 240 characters.')
       if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) throw new Error('offset must be a non-negative integer.')
       if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > MAX_OBSERVATION_ROWS)) {
@@ -157,6 +180,16 @@ export function installNingbaiuse(ctx: Context): void {
   // Claim by invocation token at dispatch, after normal approval and guards. Parallel observations cannot share a query.
   ctx.on('tools/execute', async (exec, next) => {
     const agent = exec.agent
+    const replayGuard = plays.guard(exec)
+    if (replayGuard) return { isError: true, content: [{ type: 'text', text: replayGuard }], error: { message: replayGuard } }
+    if (plays.current(exec)) {
+      if (allSnapshots.has(exec.name.toLowerCase())) targets.start(exec, true)
+      else {
+        const reason = targets.check(exec, true, 'ordered')
+        if (reason) return { isError: true, content: [{ type: 'text', text: reason }], error: { message: reason } }
+      }
+      return next()
+    }
     status.start(exec)
     const request = agent && requests.get(agent)
     if (agent && request && request.name === exec.name && request.token === undefined) {
@@ -164,6 +197,7 @@ export function installNingbaiuse(ctx: Context): void {
       else request.token = exec.token
     }
     if (allSnapshots.has(exec.name.toLowerCase())) {
+      plays.start(exec)
       const goal = agent && currentGoal(intents.get(agent.session))
       const prepared = request?.token === exec.token
       if (goal && agent) reading.set(agent, { goal, token: exec.token })
@@ -172,6 +206,7 @@ export function installNingbaiuse(ctx: Context): void {
       const reason = targets.check(exec, true, guardMode(exec))
       if (reason) return { isError: true, content: [{ type: 'text', text: reason }], error: { message: reason } }
       if (agent && agent.session && targets.consumed(exec)) {
+        plays.action(exec)
         const session = agent.session
         const intent = intents.get(session)
         const goal = currentGoal(intent)
@@ -188,6 +223,7 @@ export function installNingbaiuse(ctx: Context): void {
           targets.revoke(session)
         }
       }
+      plays.start(exec)
     }
     return next()
   })
@@ -206,6 +242,13 @@ export function installNingbaiuse(ctx: Context): void {
     const windowState = exec.name === 'cua_driver_native__get_window_state' || exec.name === 'mcp__cua-driver-mcp__get_window_state'
     if (exec.signal.aborted || result.isError || decision.kind !== 'accept' || decision.content !== undefined
       || decision.value !== undefined || !result.content.every(block => block.type === 'text')) return decision
+    if (plays.current(exec)) {
+      if (allSnapshots.has(exec.name.toLowerCase())) {
+        const grounded = result.content.length === 1 ? plays.read(exec, result.content[0]!.text, result.value) : {}
+        targets.finish(exec, grounded.view ?? { state: 'none', refs: [], selectors: [] }, grounded.native?.text, result.value)
+      }
+      return decision
+    }
     // A model-selected subtree can hide an equally named sibling. Use the
     // full native view to validate intent before granting one-action evidence.
     const scopeKey = windowState ? 'query' : exec.name === 'mcp__playwright-mcp__browser_snapshot' ? 'target' : undefined
@@ -219,7 +262,8 @@ export function installNingbaiuse(ctx: Context): void {
       const checked = status.read(exec, result.content[0]!.text, result.value)
       if (checked !== undefined) {
         targets.finish(exec, { state: 'none', refs: [], selectors: [] })
-        return { ...decision, content: [{ type: 'text', text: checked }] }
+        const id = checked.startsWith('Visible status: ') ? plays.verify(exec, result.content[0]!.text, result.value) : undefined
+        return { ...decision, content: [{ type: 'text', text: id ? `${checked}\nReplay ID: ${id}` : checked }] }
       }
     }
     if (!options && !goal && allSnapshots.has(exec.name.toLowerCase()) && result.content.some(block => block.text.length > 1200)) {
@@ -239,7 +283,7 @@ export function installNingbaiuse(ctx: Context): void {
       const planned = typeof intent !== 'string' && intent?.kind === 'planned'
       const text = planned && goal
         ? capture ? projectPlannedObservation(native, options, capture, goal) : native
-        : options || goal ? projectObservation(native, options, capture, goal) : native
+        : options || goal ? projectObservation(native, options, capture, goal, plays.capturing(exec)) : native
       if (text === block.text) return block
       changed = true
       return { ...block, text }
@@ -247,10 +291,13 @@ export function installNingbaiuse(ctx: Context): void {
     if (allSnapshots.has(exec.name.toLowerCase())) {
       if (goal && selection?.state !== 'ready') automaticOnly.delete(agent.session)
       targets.finish(exec, selection ?? (goal || options?.query ? { state: 'none', refs: [], selectors: [] } : undefined), source, result.value)
+      if (source !== undefined && result.content.length === 1) plays.observe(exec, selection, result.content[0]!.text, result.value)
     }
     return changed ? { ...decision, content } : decision
   }, { prepend: true })
   ctx.on('tools/result', (exec, result) => {
+    if (plays.current(exec)) return
+    plays.finish(exec, result.isError !== false || exec.signal.aborted)
     status.finish(exec, result.isError === true)
     const agent = exec.agent
     const session = agent?.session

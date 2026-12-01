@@ -23,7 +23,11 @@ export interface TargetView {
   field?: FieldRequest
   checked?: boolean
   plannedGoal?: string
+  semantic?: SemanticControl
 }
+
+export interface SemanticControl { label: string; group: string }
+type ControlScore = ((label: string, group: string) => number) & { field?: FieldRequest; requiredNumber?: string }
 
 const nativeRef = /^(?:\[\d+\]\s|uid=[\w.-]+\s)|\[ref=[\w.-]+\]/
 const landmark = /^(?:(?:uid=[\w.-]+|\[\d+\])\s+)?(?:Window|Group|dialog|alertdialog|navigation|form|region|tabpanel|menu|toolbar|main|heading)\b/i
@@ -111,8 +115,8 @@ function rowMatcher(query: string, format: Format): (row: string, group: string)
 
 /** Match only explicit native formats. Unknown output, notices and image blocks remain with their provider. */
 export function projectObservation(text: string, options: ObservationOptions = {},
-  selection?: (view: TargetView) => void, goal?: string): string {
-  return renderObservation(text, options, selection, goal)
+  selection?: (view: TargetView) => void, goal?: string, captureSemantic = false): string {
+  return renderObservation(text, options, selection, goal, undefined, captureSemantic ? {} : undefined)
 }
 
 export function projectPlannedObservation(text: string, options: ObservationOptions | undefined,
@@ -120,12 +124,19 @@ export function projectPlannedObservation(text: string, options: ObservationOpti
   return renderObservation(text, options ?? {}, selection, undefined, plannedControls(goal))
 }
 
+export function findSemanticControl(text: string, matches: (control: SemanticControl) => boolean, field?: FieldRequest): TargetView | undefined {
+  let view: TargetView | undefined
+  const score = Object.assign((label: string, group: string) => matches({ label, group }) ? 1 : 0, { field })
+  renderObservation(text, {}, result => { view = result }, undefined, undefined, { score })
+  return view?.state === 'ready' ? view : undefined
+}
+
 function renderObservation(text: string, options: ObservationOptions, selection?: (view: TargetView) => void,
-  goal?: string, plan?: ReturnType<typeof plannedControls>): string {
+  goal?: string, plan?: ReturnType<typeof plannedControls>, semantic?: { score?: ControlScore }): string {
   const query = options.query?.trim().toLowerCase() ?? ''
   const offset = Math.max(0, Math.trunc(options.offset ?? 0))
   const limit = Math.max(1, Math.min(MAX_OBSERVATION_ROWS, Math.trunc(options.limit ?? 12)))
-  if ((!plan && !goal && !query && !offset && options.limit === undefined && text.length <= 1200) || hasNativeNotice(text)) return text
+  if ((!semantic && !plan && !goal && !query && !offset && options.limit === undefined && text.length <= 1200) || hasNativeNotice(text)) return text
 
   const prefix = text.slice(0, 2048)
   const builtin = /^URL: /m.test(prefix)
@@ -136,16 +147,18 @@ function renderObservation(text: string, options: ObservationOptions, selection?
 
   const format = builtin ? 'browser' : desktop ? 'windows' : devtools ? 'devtools' : 'playwright'
   const matchRow = query ? rowMatcher(query, format) : undefined
-  const score = goal ? intentMatcher(goal) : undefined
+  const score = semantic?.score ?? (goal ? intentMatcher(goal) : undefined)
   const skipFlat = builtin && !plan ? skipUnmatchedFlatRows(text, score ? '' : query, score?.requiredNumber) : undefined
   const proposed = plan ? [] as { line: number; key?: string; locator?: string; label: string; ref: string; selector?: string }[] : undefined
   const refs: string[] = [], selectors: string[] = []
   let best = 0, tied = false, bestRow = '', bestGroup = '', matchesFilter = true
+  let bestControl: SemanticControl | undefined
   const header: string[] = []
   const body: string[] = []
   const pageChars = 16_384
-  const parents: { indent: number; text: string; searchable: string }[] = []
+  const parents: { indent: number; text: string; searchable: string; semanticName?: string }[] = []
   let groupContext: string | undefined
+  let semanticGroup: string | undefined
   let previousGroup = ''
   let matches = 0
   let candidates = 0
@@ -182,6 +195,7 @@ function renderObservation(text: string, options: ObservationOptions, selection?
     while (parents.length && parents[parents.length - 1]!.indent >= indent) {
       parents.pop()
       groupContext = undefined
+      semanticGroup = undefined
     }
     const parts = format === 'playwright' ? playwrightRow.exec(key) : null
     const playwrightRefId = parts ? playwrightRef.exec(parts[2]!)?.[1] : undefined
@@ -198,13 +212,20 @@ function renderObservation(text: string, options: ObservationOptions, selection?
       ? plan!.note(plannedLabel, parents.at(-1)?.searchable ?? '') : undefined
     if (score && ref) {
       const label = parts ? parts[1]! + (parts[3] ?? '') : visibleText(key, format)
-      const disabled = score.field && / \[(?:disabled|readonly)\](?: |:|$)/u.test(key)
-      const weight = !disabled && actionable.test(label) ? score(label, parents.at(-1)?.searchable ?? '') : 0
+      // Playwright appends current input contents after an already named control.
+      const semanticLabel = semantic && parts?.[1]?.includes(' "') ? parts[1] : label
+      const disabled = semantic ? / \[(?:disabled|readonly)(?:=true)?\](?: |:|$)/u.test(key)
+        : score.field && / \[(?:disabled|readonly)\](?: |:|$)/u.test(key)
+      const group = semantic ? semanticGroup ??= JSON.stringify(parents.map(parent => parent.semanticName)) : undefined
+      const scoringLabel = semantic?.score ? semanticLabel : label
+      const scoringGroup = semantic?.score ? group! : parents.at(-1)?.searchable ?? ''
+      const weight = !disabled && actionable.test(label) ? score(scoringLabel, scoringGroup) : 0
       if (weight > best) {
         best = weight
         tied = false
         bestRow = row
         bestGroup = parents.at(-1)?.text ?? ''
+        if (semantic) bestControl = { label: detachObservationText(semanticLabel), group: group! }
         // A model's follow-up query can narrow a confirmed match. Rank the
         // whole native view first so the filter cannot turn a tie into authority.
         matchesFilter = !matchRow || matchRow(key, parents.at(-1)?.searchable ?? '')
@@ -249,8 +270,9 @@ function renderObservation(text: string, options: ObservationOptions, selection?
     }
     if ((landmark.test(key) || (plan && desktop && /^(?:\[\d+\] )?(?:TitleBar|MenuBar)\b/iu.test(key))) && parents.length < 12) {
       const searchable = matchRow || score || plan ? (parents.at(-1)?.searchable ?? '') + ' ' + visibleText(key, format).toLowerCase() : ''
-      parents.push({ indent, text: row, searchable })
+      parents.push({ indent, text: row, searchable, semanticName: semantic ? visibleText(key, format) : undefined })
       groupContext = undefined
+      semanticGroup = undefined
     }
   }
   if (!seenRefs && !(score && /\(no (?:interactive elements|accessible interactive nodes)\)|^window_id=\S+ pid=\S+ elements=0\b/m.test(text))) return text
@@ -267,7 +289,7 @@ function renderObservation(text: string, options: ObservationOptions, selection?
     const checkable = score.field?.kind === 'checkbox' || score.field?.kind === 'radio'
     const checked = checkable && format === 'playwright' && !bestRow.includes('[checked=mixed]')
       ? /\[checked(?:=true)?\]/u.test(playwrightRow.exec(playwrightKey(bestRow) ?? '')?.[2] ?? '') : undefined
-    selection?.({ state: 'ready', refs, selectors, ...(score.field ? { field: score.field, checked } : {}) })
+    selection?.({ state: 'ready', refs, selectors, ...(score.field ? { field: score.field, checked } : {}), ...(bestControl ? { semantic: bestControl } : {}) })
     // Windows actions require the published snapshot identity. Keep it alongside the native row.
     const identity = desktop ? header.filter(line => /^(window_id|snapshot_id)=/.test(line)) : []
     // A join of just one substring returns the same sliced string in V8.

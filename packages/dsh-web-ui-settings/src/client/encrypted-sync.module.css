@@ -1,0 +1,22 @@
+.card {
+  display: grid;
+  gap: 0.5rem;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.8rem;
+  font-size: 0.875rem;
+}
+
+.card p { margin: 0.2rem 0 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.actions button {
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 0.375rem;
+  padding: 0.25rem 0.55rem;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+}
+.actions button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.actions button:disabled { opacity: 0.6; cursor: wait; }

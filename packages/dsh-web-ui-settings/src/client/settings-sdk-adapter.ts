@@ -1,7 +1,7 @@
 import { createElement, type ComponentType } from 'react'
 import { openExternalUrl as openDesktopExternalUrl } from './open-external.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
+export type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 export type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'

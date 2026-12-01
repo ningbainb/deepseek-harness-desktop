@@ -53,6 +53,8 @@ export interface RelayConnection {
   phase: 'idle' | 'starting' | 'pending' | 'connecting' | 'connected' | 'failed' | 'expired' | 'cancelled'
   url?: string
   expiresAt?: number
+  /** Correlates a completed handoff with its originating desktop window. */
+  returnReceipt?: string
 }
 export type RelayConnectResponse = { ok: true; connection: RelayConnection }
 
