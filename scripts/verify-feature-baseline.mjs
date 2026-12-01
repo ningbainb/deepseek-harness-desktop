@@ -18,15 +18,21 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { dirname, join, resolve as resolvePath } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { collectPatchBlocks, parseManifest, parsePatchRows, resolveEntries } from './aggregate-manifest.mjs'
 import { desktopFamilyPackage } from '../apps/dsh-desktop/src/desktop-package-identity.mjs'
+import { mergeDesktopPatch } from '../apps/dsh-desktop/src/profile.mjs'
 import * as desktopCatalog from '../apps/dsh-desktop/src/profile-bundle-catalog.mjs'
+import { adaptDesktopRemoteWebPatches, composeEntries } from '../apps/dsh-desktop/src/runtime-remote-web-patches.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolvePath(SCRIPT_DIR, '..')
 const AGGREGATE_DIR = join(REPO_ROOT, 'packages', 'dsh-web-ui-all')
+const LEGACY_WEB_ALL = '@linxin666/dsh-web-all'
+const desktopRequire = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))
+const { parse } = desktopRequire('yaml')
 
 function mountedRows(rows, errors) {
   const mounts = new Map()
@@ -50,6 +56,15 @@ function hasEnabledMount(mounts, plugin) {
   return row?.name === plugin.package && !row.disabled
 }
 
+function readDesktopPatch(source) {
+  const patch = parse(source ?? '', {
+    customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: value => value }],
+  })
+  if (patch === null) return []
+  if (!Array.isArray(patch)) throw new TypeError('Desktop patch must be a list')
+  return patch
+}
+
 /**
  * Pure validation logic for feature baseline consistency.
  *
@@ -58,7 +73,7 @@ function hasEnabledMount(mounts, plugin) {
  * @param {string} cordisPatchContent Raw cordis.patch.yml
  * @param {object} aggregatePkgJson Parsed packages/dsh-web-ui-all/package.json
  * @param {object} desktopPackageJson Parsed apps/dsh-desktop/package.json
- * @param {object} profile Desktop profile bundle and skin catalog
+ * @param {object} profile Desktop profile bundle and skin catalog and default managed patch
  * @param {(relativePath: string) => boolean} fileExistsFn Function to check file existence
  * @returns {{ errors: string[], warnings: string[] }}
  */
@@ -88,8 +103,22 @@ export function validateFeatureBaseline(
     block => block.rows.map(row => ({ ...row, directory: block.directory }))), errors)
   const dependencyNames = new Map(aggregateManifest.resolvedDeps?.map(({ entry, name }) => [resolvePath(AGGREGATE_DIR, entry), name]))
   const inserted = mountedRows(parsePatchRows(cordisPatchContent, 'cordis.patch.yml', errors), errors)
+  const desktopPatches = [
+    ...readDesktopPatch(profile.LEGACY_WEB_ALL_PATCH),
+    ...readDesktopPatch(profile.DESKTOP_MANAGED_PATCH),
+  ]
+  const enabledDesktopRows = composeEntries(adaptDesktopRemoteWebPatches(desktopPatches, 'desktop'), () => {})
+    .filter(row => !row.disabled)
+  const enabledDesktopPackages = new Set(enabledDesktopRows.map(row => row.name))
   const teamPackages = baseline.runtimeMigrations?.['desktop-v5.3.0']?.replacementPackages ?? []
-  const hasDesktopMount = name => {
+  const hasDesktopMount = (name, plugin) => {
+    if (plugin?.requiredInAggregate) {
+      if (plugin.desktopMount !== 'via-legacy-web-all') return enabledDesktopPackages.has(name)
+      if (!profile.BUILTIN_BUNDLES.includes(LEGACY_WEB_ALL)) return false
+      const row = enabledDesktopRows.find(entry => entry.id === plugin.desktopPatchId)
+      return Boolean(row && (row.name === name
+        || (plugin.desktopWrapper && row.name === plugin.desktopWrapper && row.config?.plugin === name)))
+    }
     if (teamPackages.includes(name)) return profile.AGENT_TEAM_RUNTIME_PACKAGES.includes(name)
     if (name === aggregatePkgJson.name || baseline.plugins.some(plugin => plugin.package === name && plugin.desktopMount === 'composed')) {
       return desktopDeps.has(name) && profile.DEPENDENCY_ONLY_BUNDLES.includes(name)
@@ -147,11 +176,8 @@ export function validateFeatureBaseline(
       }
     }
 
-    const registered = plugin.requiredInAggregate
-      ? profile.AGGREGATED_BUNDLES.includes(desktopName) || (desktopDeps.has(desktopName) && profile.DEPENDENCY_ONLY_BUNDLES.includes(desktopName))
-      : hasDesktopMount(desktopName)
-    if (!registered) {
-      errors.push(`[PROFILE BUNDLE MISSING] Core plugin ${plugin.package} is not registered in apps/dsh-desktop profile.mjs!`)
+    if (!hasDesktopMount(desktopName, plugin)) {
+      errors.push(`[PROFILE BUNDLE MISSING] Desktop profile does not enable the declared mount for ${plugin.package}!`)
     }
   }
 
@@ -206,6 +232,7 @@ export function runBaselineCheck() {
   const cordisPatchContent = readFileSync(cordisPatchPath, 'utf8')
   const aggregatePkg = JSON.parse(readFileSync(aggregatePkgPath, 'utf8'))
   const desktopPkg = JSON.parse(readFileSync(desktopPkgPath, 'utf8'))
+  const legacyRoot = dirname(desktopRequire.resolve(LEGACY_WEB_ALL + '/package.json'))
 
   const { errors, warnings } = validateFeatureBaseline(
     baseline,
@@ -213,7 +240,11 @@ export function runBaselineCheck() {
     cordisPatchContent,
     aggregatePkg,
     desktopPkg,
-    desktopCatalog
+    {
+      ...desktopCatalog,
+      LEGACY_WEB_ALL_PATCH: readFileSync(join(legacyRoot, 'cordis.patch.yml'), 'utf8'),
+      DESKTOP_MANAGED_PATCH: mergeDesktopPatch(),
+    }
   )
   errors.push(...manifestErrors)
 

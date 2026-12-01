@@ -51,6 +51,7 @@ const mockDesktopProfile = {
   DEPENDENCY_ONLY_BUNDLES: [],
   AGENT_TEAM_RUNTIME_PACKAGES: [],
   BUILTIN_SKIN_IDS: ['mock-theme'],
+  DESKTOP_MANAGED_PATCH: mockCordisPatch,
 }
 
 test('validates complete baseline successfully', () => {
@@ -69,6 +70,58 @@ test('validates complete baseline successfully', () => {
 function errorsFor({ aggregate = mockAggregate, patch = mockCordisPatch, profile = mockDesktopProfile } = {}) {
   return validateFeatureBaseline(mockBaseline, aggregate, patch, mockAggregatePkg, mockDesktopPkg, profile, () => true).errors
 }
+
+test('the aggregate and dependency declarations cannot cover a missing Desktop mount', () => {
+  for (const desktopPatch of [
+    '# This package is still installed',
+    mockCordisPatch.replace('@linxin666/dsh-mock-plugin', '@linxin666/dsh-similar-plugin'),
+    mockCordisPatch + '\n- id: mock-plugin\n  disabled: true',
+  ]) {
+    const errors = errorsFor({ profile: { ...mockDesktopProfile, DESKTOP_MANAGED_PATCH: desktopPatch } })
+    assert.ok(errors.some(error => error.includes('[PROFILE BUNDLE MISSING]')), desktopPatch)
+  }
+  const aliasedId = mockCordisPatch.replace('id: mock-plugin', 'id: desktop-mock-plugin')
+  assert.deepEqual(errorsFor({ profile: { ...mockDesktopProfile, DESKTOP_MANAGED_PATCH: aliasedId } }), [])
+})
+
+test('a legacy association requires its carrier, enabled row, and configured plugin', () => {
+  const workspacePackage = '@ningbainb/dsh-liangshen'
+  const pinnedPackage = '@linxin666/dsh-liangshen'
+  const baseline = { ...mockBaseline, plugins: [{
+    ...mockBaseline.plugins[0], package: workspacePackage, desktopMount: 'via-legacy-web-all',
+    desktopPatchId: 'legacy-mock', desktopWrapper: 'legacy-web-all/mock',
+  }] }
+  const standalone = mockCordisPatch.replace('@linxin666/dsh-mock-plugin', workspacePackage)
+  const aggregatePackage = { dependencies: { [workspacePackage]: 'workspace:*' } }
+  const desktopPackage = { dependencies: { ...mockDesktopPkg.dependencies, [pinnedPackage]: '0.4.4' } }
+  const legacyPatch = [
+    '- insert:',
+    '    - id: legacy-mock',
+    '      name: legacy-web-all/mock',
+    '      config:',
+    '        plugin: "' + pinnedPackage + '"',
+    '- id: legacy-mock',
+    '  disabled: true',
+  ].join('\n')
+  const managed = '- id: legacy-mock\n  disabled: false'
+  const profile = {
+    ...mockDesktopProfile,
+    BUILTIN_BUNDLES: [...mockDesktopProfile.BUILTIN_BUNDLES, '@linxin666/dsh-web-all'],
+    LEGACY_WEB_ALL_PATCH: legacyPatch,
+    DESKTOP_MANAGED_PATCH: managed,
+  }
+  const check = value => validateFeatureBaseline(baseline, mockAggregate, standalone, aggregatePackage, desktopPackage, value, () => true).errors
+  const missing = value => check(value).some(error => error.includes('[PROFILE BUNDLE MISSING]'))
+  assert.deepEqual(check(profile), [])
+  assert.equal(missing({ ...profile, BUILTIN_BUNDLES: mockDesktopProfile.BUILTIN_BUNDLES }), true)
+  assert.equal(missing({ ...profile, DESKTOP_MANAGED_PATCH: '' }), true)
+  const disable = managed + '\n- id: legacy-mock\n  disabled: true'
+  assert.equal(missing({ ...profile, DESKTOP_MANAGED_PATCH: disable }), true)
+  const change = managed + '\n- id: legacy-mock\n  config:\n    plugin: "other-package"'
+  assert.equal(missing({ ...profile, DESKTOP_MANAGED_PATCH: change }), true)
+  const workspaceOverride = change.replace('other-package', workspacePackage)
+  assert.equal(missing({ ...profile, DESKTOP_MANAGED_PATCH: workspaceOverride }), true)
+})
 
 test('requires the actual aggregate directory for both patch sources and installed children', () => {
   for (const section of ['patchFrom', 'deps']) {
@@ -95,6 +148,7 @@ test('requires an enabled insert row containing the exact id and package togethe
 test('comments, retired registrations and other profile roles do not preserve a missing entry', () => {
   const profile = {
     ...mockDesktopProfile, BUILTIN_BUNDLES: [], AGGREGATED_BUNDLES: [], BUILTIN_SKIN_IDS: [],
+    DESKTOP_MANAGED_PATCH: '# The original mount was removed',
     RETIRED_MANAGED_PACKAGES: ['mock-builtin-bundle', '@linxin666/dsh-mock-plugin', 'mock-theme'],
     AGENT_TEAM_RUNTIME_PACKAGES: ['mock-builtin-bundle'],
   }

@@ -484,6 +484,8 @@
     },
     {
       "id": "remote-web-ui",
+      "desktopMount": "via-legacy-web-all",
+      "desktopPatchId": "web-ui-remote-web-ui",
       "features": [
         "paired-workbench-scope-and-stable-prompt-request-identity",
         "mobile-approval-reconciles-uncertain-receipts-before-explicit-retry",
@@ -563,6 +565,9 @@
     },
     {
       "id": "liangshen",
+      "desktopMount": "via-legacy-web-all",
+      "desktopPatchId": "web-ui-liangshen",
+      "desktopWrapper": "@linxin666/dsh-web-all/liangshen",
       "package": "@ningbainb/dsh-liangshen",
       "path": "packages/dsh-liangshen",
       "description": "梁神 Agent 预设与会话切换入口",
@@ -581,6 +586,8 @@
     },
     {
       "id": "ui-skin-center",
+      "desktopMount": "via-legacy-web-all",
+      "desktopPatchId": "web-ui-skin-center",
       "package": "@linxin666/dsh-client-ui-skin-center",
       "path": "packages/skins/skin-center",
       "description": "皮肤中心面板与离线主题试穿应用",
