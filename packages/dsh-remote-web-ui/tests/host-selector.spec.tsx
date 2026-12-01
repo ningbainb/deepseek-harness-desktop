@@ -4,9 +4,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { DshHostCatalog, DshHostSummary } from '../src/hosts/contract.ts'
 import { DshHostSelector } from '../src/client/DshHostSelector.tsx'
 import { en } from '../src/client/locales.ts'
-import type { TranslateNS } from '../src/client/slot-contracts.ts'
+import { t } from './english-translation.ts'
 
-const t: TranslateNS<'remote'> = (key, values) => en[key].replace(/{(\w+)}/g, (_, name) => String(values?.[name] ?? ''))
 const local: DshHostSummary = {
   id: 'local', name: 'Laptop', kind: 'local', state: 'running', connection: 'connected',
   platform: 'win32', version: '5.7.0', trust: 'local-process', capabilities: [],

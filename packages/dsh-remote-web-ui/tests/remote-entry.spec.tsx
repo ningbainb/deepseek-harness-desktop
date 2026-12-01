@@ -18,18 +18,8 @@ vi.mock('@deepseek-ai/dsh-client-store', () => ({
 }))
 import { RemoteEntry, type RemoteEntryProps } from '../src/client/RemoteEntry.tsx'
 import { FooterRemoteEntry } from '../src/client/FooterRemoteEntry.tsx'
-import { en } from '../src/client/locales.ts'
 import { apply } from '../src/client/index.ts'
-
-// English dictionary translate stub with {param} interpolation.
-const messages: Readonly<Record<string, string>> = en
-const t: RemoteEntryProps['t'] = (key, params) => {
-  let text = messages[key] ?? key
-  for (const [name, value] of Object.entries(params ?? {})) {
-    text = text.replaceAll(`{${name}}`, String(value))
-  }
-  return text
-}
+import { t } from './english-translation.ts'
 
 const neverHook = (): never => { throw new Error('shell must not read this hook') }
 const unusedStandardHooks: Omit<GlobalStandardProps, 'useWorkspaces'> = {

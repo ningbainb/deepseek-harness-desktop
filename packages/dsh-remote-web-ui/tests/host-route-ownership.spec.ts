@@ -59,7 +59,7 @@ describe('remote host update-route ownership', () => {
   it('refuses foreign browser requests and LAN Host headers on the catalog HTTP route', async () => {
     const { ctx, web } = await fixture()
     const server = createServer((request, response) => {
-      void web.exact.get('/api/remote/dsh-hosts')!.handler(request, response, new URL('http://127.0.0.1/api/remote/dsh-hosts'))
+      void web.exact.get('/api/remote/dsh-hosts')!.handler(request, response)
     })
     try {
       await ctx.plugin(remote)

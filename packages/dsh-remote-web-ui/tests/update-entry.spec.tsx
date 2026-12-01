@@ -3,18 +3,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { UpdateStatus } from '../src/update.ts'
-import { UpdateEntry, type UpdateEntryProps } from '../src/client/UpdateEntry.tsx'
-import { en } from '../src/client/locales.ts'
-
-// English dictionary translate stub with {param} interpolation.
-const messages: Readonly<Record<string, string>> = en
-const t: UpdateEntryProps['t'] = (key, params) => {
-  let text = messages[key] ?? key
-  for (const [name, value] of Object.entries(params ?? {})) {
-    text = text.replaceAll(`{${name}}`, String(value))
-  }
-  return text
-}
+import { UpdateEntry } from '../src/client/UpdateEntry.tsx'
+import { t } from './english-translation.ts'
 
 /** The standard npm-mode up-to-date status. */
 function upToDateStatus(): UpdateStatus {
