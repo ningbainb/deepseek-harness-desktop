@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { pdfWithStreams } from '../../../packages/dsh-doc-ingest/tests/pdf-fixture.ts'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
@@ -37,19 +38,10 @@ const events = new Set()
 let app, page
 let stage = 'setup'
 
-function send(res, delta, finish) {
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-  for (const [part, reason] of [[delta, null], [{}, finish]]) {
-    res.write('data: ' + JSON.stringify({
-      id: 'capability-fixture', object: 'chat.completion.chunk', created: 0, model: 'capability-fixture',
-      choices: [{ index: 0, delta: part, finish_reason: reason }],
-    }) + '\n\n')
-  }
-  res.end('data: [DONE]\n\n')
-}
+const completion = { id: 'capability-fixture', model: 'capability-fixture' }
 
 function call(res, id, name, args) {
-  send(res, { role: 'assistant', tool_calls: [{ index: 0, id, type: 'function',
+  writeFixtureCompletion(res, completion, { role: 'assistant', tool_calls: [{ index: 0, id, type: 'function',
     function: { name, arguments: JSON.stringify(args) } }] }, 'tool_calls')
 }
 
@@ -63,7 +55,7 @@ const server = createServer(async (req, res) => {
     const names = body.tools?.map(entry => entry.function?.name) ?? []
     const attempt = names.length && attempts.findLast(item => body.messages.some(message =>
       message.role === 'user' && JSON.stringify(message.content).includes(item.prompt)))
-    if (!attempt) return send(res, { role: 'assistant', content: 'Capability test provider ready.' }, 'stop')
+    if (!attempt) return writeFixtureCompletion(res, completion, { role: 'assistant', content: 'Capability test provider ready.' }, 'stop')
     assert.ok(names.includes('capability_request'), 'Desktop owner must see its capability request tool')
     assert.ok(body.messages.some(message => message.role === 'system' && JSON.stringify(message.content).includes('pdf-image=')),
       'registered local media must appear in the capability catalog')
@@ -104,7 +96,7 @@ const server = createServer(async (req, res) => {
       events.add('admitted-same-turn')
       return call(res, 'pdf-rotate', 'pdf_process', { operation: 'rotate', paths: ['fixture.pdf'], pages: '1', degrees: 90 })
     }
-    send(res, { role: 'assistant', content: attempt.answer }, 'stop')
+    writeFixtureCompletion(res, completion, { role: 'assistant', content: attempt.answer }, 'stop')
   } catch (error) {
     failure.resolve(error)
     if (!res.headersSent) res.writeHead(500)

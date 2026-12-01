@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
 import childProcess from 'node:child_process'
@@ -39,11 +40,8 @@ const server = createServer(async (req, res) => {
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Synthetic image description.' } }] }))
     return
   }
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-  for (const [delta, finish_reason] of [[{ role: 'assistant', content: 'Synthetic image verification complete.' }, null], [{}, 'stop']]) {
-    res.write(`data: ${JSON.stringify({ id: 'image-fixture', object: 'chat.completion.chunk', created: 0, model: body.model, choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
-  }
-  res.end('data: [DONE]\n\n')
+  writeFixtureCompletion(res, { id: 'image-fixture', model: body.model },
+    { role: 'assistant', content: 'Synthetic image verification complete.' }, 'stop')
 })
 
 async function installClientProbe() {

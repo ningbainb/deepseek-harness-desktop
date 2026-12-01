@@ -7,6 +7,7 @@ import { _electron as electron } from 'playwright'
 import { parseDocument } from 'yaml'
 import { setTimeout as delay } from 'node:timers/promises'
 
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -185,12 +186,8 @@ export async function createInstalledUpgradeFixture() {
         originalReplyPresent: messages.some(message => message.role === 'assistant' && text(message.content).includes(expectation.originalReplyText ?? '\0')),
         foreignContextPresent: messages.some(message => (expectation.forbiddenTexts ?? []).some(marker => text(message.content).includes(marker))) }
       calls.push(evidence)
-      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-      const chunk = (delta, finish_reason = null) => ({ id: 'setup-upgrade-model', object: 'chat.completion.chunk', created: 0, model: modelId,
-        choices: [{ index: 0, delta, finish_reason }] })
-      response.write('data: ' + JSON.stringify(chunk({ role: 'assistant', content: expectation.replyText ?? 'Fixture title' })) + '\n\n')
-      response.write('data: ' + JSON.stringify(chunk({}, 'stop')) + '\n\n')
-      response.end('data: [DONE]\n\n')
+      writeFixtureCompletion(response, { id: 'setup-upgrade-model', model: modelId },
+        { role: 'assistant', content: expectation.replyText ?? 'Fixture title' }, 'stop')
     } catch {
       if (!response.headersSent) response.writeHead(400, { 'content-type': 'application/json' })
       response.end('{"error":{"message":"invalid fixture request"}}')

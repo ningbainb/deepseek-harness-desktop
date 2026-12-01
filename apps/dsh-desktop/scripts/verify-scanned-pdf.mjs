@@ -9,6 +9,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import { _electron as electron } from 'playwright'
 import { imageSize } from '../../../packages/dsh-doc-ingest/src/host/media-image.ts'
 import { pdfWithStreams, SCAN_IMAGE } from '../../../packages/dsh-doc-ingest/tests/pdf-fixture.ts'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
@@ -83,12 +84,8 @@ const server = createServer(async (req, res) => {
       const image = /^data:image\/jpeg;base64,([A-Za-z0-9+/=]+)$/u.exec(visualPart.image_url.url)
       assert.ok(image)
       measuredPage(image[1])
-      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-      for (const [delta, finish_reason] of [[{ role: 'assistant', content: mainTranscript }, null], [{}, 'stop']]) {
-        res.write('data: ' + JSON.stringify({ id: 'scan-main-fixture', object: 'chat.completion.chunk', created: 0,
-          model: body.model, choices: [{ index: 0, delta, finish_reason }] }) + '\n\n')
-      }
-      res.end('data: [DONE]\n\n')
+      writeFixtureCompletion(res, { id: 'scan-main-fixture', model: body.model },
+        { role: 'assistant', content: mainTranscript }, 'stop')
       return
     }
     if (req.url === '/vision/v1/chat/completions') {
@@ -142,12 +139,7 @@ const server = createServer(async (req, res) => {
         assert.equal(visionRequests, 0)
       }
     }
-    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-    for (const [part, finish_reason] of [[delta, null], [{}, finish]]) {
-      res.write(`data: ${JSON.stringify({ id: 'pdf-fixture', object: 'chat.completion.chunk', created: 0, model: body.model,
-        choices: [{ index: 0, delta: part, finish_reason }] })}\n\n`)
-    }
-    res.end('data: [DONE]\n\n')
+    writeFixtureCompletion(res, { id: 'pdf-fixture', model: body.model }, delta, finish)
   } catch (error) {
     failures.push(error.message)
     fixtureFailure.resolve(error)

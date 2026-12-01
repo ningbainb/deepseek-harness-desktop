@@ -8,6 +8,7 @@ import electronPath from 'electron'
 import { unzipSync, strFromU8 } from 'fflate'
 import { _electron as electron } from 'playwright'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
@@ -43,16 +44,7 @@ const fixtureFailure = Promise.withResolvers()
 const checks = []
 let app, attempt
 
-function send(res, delta, finish) {
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-  for (const [part, reason] of [[delta, null], [{}, finish]]) {
-    res.write('data: ' + JSON.stringify({
-      id: provider, object: 'chat.completion.chunk', created: 0, model: provider,
-      choices: [{ index: 0, delta: part, finish_reason: reason }],
-    }) + '\n\n')
-  }
-  res.end('data: [DONE]\n\n')
-}
+const completion = { id: provider, model: provider }
 
 const server = createServer(async (req, res) => {
   try {
@@ -64,11 +56,11 @@ const server = createServer(async (req, res) => {
     const tools = body.tools?.map(entry => entry.function?.name) ?? []
     const activated = attempt && tools.length && body.messages.some(message => message.role === 'user'
       && JSON.stringify(message.content).includes('Run the fixture check ' + attempt.id))
-    if (!activated) return send(res, { role: 'assistant', content: 'Test provider ready.' }, 'stop')
+    if (!activated) return writeFixtureCompletion(res, completion, { role: 'assistant', content: 'Test provider ready.' }, 'stop')
     assert.ok(tools.includes(tool), 'utility_kit must be mounted in the live local work-office session')
     const callId = 'call-' + attempt.id
     const result = body.messages.find(message => message.role === 'tool' && message.tool_call_id === callId)
-    if (!result) return send(res, {
+    if (!result) return writeFixtureCompletion(res, completion, {
       role: 'assistant',
       tool_calls: [{ index: 0, id: callId, type: 'function', function: { name: tool, arguments: JSON.stringify(attempt.args) } }],
     }, 'tool_calls')
@@ -82,7 +74,7 @@ const server = createServer(async (req, res) => {
     assert.ok(summary.files[0].bytes > 0)
     attempt.byteLength = summary.files[0].bytes
     if (attempt.id === 'skill-draft') assert.deepEqual(summary.paths, ['fixture-handoff/SKILL.md'])
-    send(res, { role: 'assistant', content: 'Verified ' + attempt.id + '.' }, 'stop')
+    writeFixtureCompletion(res, completion, { role: 'assistant', content: 'Verified ' + attempt.id + '.' }, 'stop')
   } catch (error) {
     fixtureFailure.resolve(error)
     if (!res.headersSent) res.writeHead(500)

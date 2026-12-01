@@ -7,6 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
@@ -56,30 +57,22 @@ const model = createServer(async (request, response) => {
     const diagramTurn = toolNames.length && input.includes(diagramPrompt)
     modelRequests.push({ prompt: diagramTurn ? diagramPrompt : chatTurn ? prompt : undefined, toolCount: toolNames.length,
       hasFixtureTool: toolNames.includes(toolName), roleSequence: body.messages.map(message => message.role).join(',') })
-    const chunk = (delta, finishReason = null) => ({
-      id: 'mcp-apps-fixture-response', object: 'chat.completion.chunk', created: 0,
-      model: 'mcp-apps-fixture', choices: [{ index: 0, delta, finish_reason: finishReason }],
-    })
-    let chunks
+    const completion = { id: 'mcp-apps-fixture-response', model: 'mcp-apps-fixture' }
     const hasResult = id => body.messages.some(message => message.role === 'tool' && message.tool_call_id === id)
     if (chatTurn && !hasResult(callId)) {
       assert.ok(toolNames.includes(toolName), 'the MCP Apps adapter exposes the fixture tool to the real session')
       modelCalls++
-      chunks = [chunk({ role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function',
-        function: { name: toolName, arguments: '{}' } }] }), chunk({}, 'tool_calls')]
+      return writeFixtureCompletion(response, completion, { role: 'assistant', tool_calls: [{ index: 0, id: callId, type: 'function',
+        function: { name: toolName, arguments: '{}' } }] }, 'tool_calls')
     } else if (diagramTurn && !hasResult('render_local_diagram')) {
       assert.ok(toolNames.includes('render_artifact'), 'ordinary artifact rendering remains available')
       diagramCalls++
-      chunks = [chunk({ role: 'assistant', tool_calls: [{ index: 0, id: 'render_local_diagram', type: 'function',
-        function: { name: 'render_artifact', arguments: JSON.stringify({ title: diagramTitle, kind: 'flow', mode: 'static', html: diagramHtml }) } }] }),
-      chunk({}, 'tool_calls')]
+      return writeFixtureCompletion(response, completion, { role: 'assistant', tool_calls: [{ index: 0, id: 'render_local_diagram', type: 'function',
+        function: { name: 'render_artifact', arguments: JSON.stringify({ title: diagramTitle, kind: 'flow', mode: 'static', html: diagramHtml }) } }] }, 'tool_calls')
     } else {
       const content = diagramTurn ? diagramFinished : chatTurn ? finished : 'MCP Apps verification'
-      chunks = [chunk({ role: 'assistant', content }), chunk({}, 'stop')]
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content }, 'stop')
     }
-    response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-    for (const event of chunks) response.write(`data: ${JSON.stringify(event)}\n\n`)
-    response.end('data: [DONE]\n\n')
   } catch (error) {
     modelErrors.push(error.message)
     if (!response.headersSent) response.writeHead(500)

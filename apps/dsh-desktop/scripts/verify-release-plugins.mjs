@@ -11,6 +11,7 @@ import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { ensureDesktopProfile } from '../src/profile.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
@@ -119,12 +120,8 @@ async function serve(request, response) {
         choices: [{ index: 0, message: { role: 'assistant', content: text }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 8, completion_tokens: 8, total_tokens: 16 } }))
     } else {
-      response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-      for (const [delta, finish_reason] of [[{ role: 'assistant', content: text }, null], [{}, 'stop']]) {
-        response.write(`data: ${JSON.stringify({ id: 'local-fixture', object: 'chat.completion.chunk', created: 0, model: MODEL,
-          choices: [{ index: 0, delta, finish_reason }] })}\n\n`)
-      }
-      response.end('data: [DONE]\n\n')
+      writeFixtureCompletion(response, { id: 'local-fixture', model: MODEL },
+        { role: 'assistant', content: text }, 'stop')
     }
   }
   row.completed = true

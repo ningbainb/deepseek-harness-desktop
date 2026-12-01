@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
@@ -38,15 +39,7 @@ const modelErrors = []
 const completedWrites = new Set()
 let app, page
 
-function completion(response, deltas) {
-  response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-  for (const [delta, finish_reason = null] of deltas) {
-    const frame = { id: 'checkpoint-fixture', object: 'chat.completion.chunk', created: 0, model: fixtureProvider,
-      choices: [{ index: 0, delta, finish_reason }] }
-    response.write(`data: ${JSON.stringify(frame)}\n\n`)
-  }
-  response.end('data: [DONE]\n\n')
-}
+const completion = { id: 'checkpoint-fixture', model: fixtureProvider }
 
 const model = createServer(async (request, response) => {
   try {
@@ -58,21 +51,21 @@ const model = createServer(async (request, response) => {
     const latestFixturePrompt = body.messages.findLast(message => message.role === 'user'
       && turns.some(turn => JSON.stringify(message.content).includes(turn.input)))
     const index = body.tools?.length ? turns.findIndex(turn => JSON.stringify(latestFixturePrompt?.content ?? '').includes(turn.input)) : -1
-    if (index < 0) return completion(response, [[{ role: 'assistant', content: 'Workspace checkpoint fixture' }], [{}, 'stop']])
+    if (index < 0) return writeFixtureCompletion(response, completion, { role: 'assistant', content: 'Workspace checkpoint fixture' }, 'stop')
     const turn = turns[index]
     const write = body.messages.find(message => message.role === 'tool' && message.tool_call_id === turn.id)
     if (write) {
       assert.equal(await readFile(note, 'utf8'), revisions[index + 1], 'the real nbfast tool performed the edit')
       completedWrites.add(turn.id)
-      return completion(response, [[{ role: 'assistant', content: turn.output }], [{}, 'stop']])
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content: turn.output }, 'stop')
     }
     assert.ok(body.tools.some(tool => tool.function?.name === 'fast_edit_batch'), 'the workspace provides the normal nbfast write tool')
-    return completion(response, [[{ role: 'assistant', tool_calls: [{ index: 0, id: turn.id, type: 'function', function: {
+    return writeFixtureCompletion(response, completion, { role: 'assistant', tool_calls: [{ index: 0, id: turn.id, type: 'function', function: {
       name: 'fast_edit_batch', arguments: JSON.stringify({
         path: filename, expectedRevision: createHash('sha256').update(revisions[index]).digest('hex'),
         edits: [{ oldText: revisions[index], newText: revisions[index + 1] }],
       }),
-    } }] }], [{}, 'tool_calls']])
+    } }] }, 'tool_calls')
   } catch (error) {
     modelErrors.push(error.message)
     if (!response.headersSent) response.writeHead(500)

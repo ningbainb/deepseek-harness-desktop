@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
@@ -54,18 +55,14 @@ const model = createServer(async (request, response) => {
     for await (const part of request) parts.push(part)
     const body = JSON.parse(Buffer.concat(parts).toString('utf8'))
     const userText = body.messages.filter(message => message.role === 'user').map(message => JSON.stringify(message.content)).join('\n')
-    const chunk = (delta, finishReason = null) => ({
-      id: 'local-search-fixture-response', object: 'chat.completion.chunk', created: 0,
-      model: 'local-search-fixture', choices: [{ index: 0, delta, finish_reason: finishReason }],
-    })
-    let chunks
+    const completion = { id: 'local-search-fixture-response', model: 'local-search-fixture' }
     if (body.tools?.length && userText.includes(knowledgePrompt)) {
       const toolMessage = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
       const search = toolMessage(knowledgeCallId)
       if (!search) {
         assert.ok(body.tools.some(tool => tool.function?.name === 'kb_search'), 'the real session exposes the workspace knowledge tool')
-        chunks = [chunk({ role: 'assistant', tool_calls: [{ index: 0, id: knowledgeCallId, type: 'function',
-          function: { name: 'kb_search', arguments: JSON.stringify({ query: knowledgeQuery, limit: 5 }) } }] }), chunk({}, 'tool_calls')]
+        return writeFixtureCompletion(response, completion, { role: 'assistant', tool_calls: [{ index: 0, id: knowledgeCallId, type: 'function',
+          function: { name: 'kb_search', arguments: JSON.stringify({ query: knowledgeQuery, limit: 5 }) } }] }, 'tool_calls')
       } else {
         const results = toolPayload(search)
         assert.equal(results.sourceIsUntrusted, true)
@@ -81,20 +78,17 @@ const model = createServer(async (request, response) => {
           assert.equal(result.path, knowledgeFile)
           assert.ok(result.text.includes(knowledgePassage), 'kb_read_chunk opens the exact matched entry')
           knowledgeFound = true
-          chunks = [chunk({ role: 'assistant', content: knowledgeAnswer }), chunk({}, 'stop')]
+          return writeFixtureCompletion(response, completion, { role: 'assistant', content: knowledgeAnswer }, 'stop')
         } else {
           assert.ok(body.tools.some(tool => tool.function?.name === 'kb_read_chunk'), 'the real session exposes the chunk-reading tool')
-          chunks = [chunk({ role: 'assistant', tool_calls: [{ index: 0, id: knowledgeReadId, type: 'function',
-            function: { name: 'kb_read_chunk', arguments: JSON.stringify({ id: hit.id }) } }] }), chunk({}, 'tool_calls')]
+          return writeFixtureCompletion(response, completion, { role: 'assistant', tool_calls: [{ index: 0, id: knowledgeReadId, type: 'function',
+            function: { name: 'kb_read_chunk', arguments: JSON.stringify({ id: hit.id }) } }] }, 'tool_calls')
         }
       }
     } else {
       const workspace = body.tools?.length && workspaces.find(item => userText.includes(item.prompt))
-      chunks = [chunk({ role: 'assistant', content: workspace?.answer ?? 'Local search fixture' }), chunk({}, 'stop')]
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content: workspace?.answer ?? 'Local search fixture' }, 'stop')
     }
-    response.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-    for (const event of chunks) response.write(`data: ${JSON.stringify(event)}\n\n`)
-    response.end('data: [DONE]\n\n')
   } catch (error) {
     modelErrors.push(error.message)
     if (!response.headersSent) response.writeHead(500)

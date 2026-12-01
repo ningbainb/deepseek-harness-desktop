@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
@@ -48,16 +49,7 @@ let app, attempt, transactionId
 const fixtureFailure = Promise.withResolvers()
 const checks = new Set()
 
-function send(res, delta, finish) {
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-  for (const [part, reason] of [[delta, null], [{}, finish]]) {
-    res.write('data: ' + JSON.stringify({
-      id: provider, object: 'chat.completion.chunk', created: 0, model: provider,
-      choices: [{ index: 0, delta: part, finish_reason: reason }],
-    }) + '\n\n')
-  }
-  res.end('data: [DONE]\n\n')
-}
+const completion = { id: provider, model: provider }
 
 const server = createServer(async (req, res) => {
   try {
@@ -69,13 +61,13 @@ const server = createServer(async (req, res) => {
     const tools = body.tools?.map(entry => entry.function?.name) ?? []
     const triggered = attempt && tools.length && body.messages.some(message => message.role === 'user'
       && JSON.stringify(message.content).includes('Run the fixture check ' + attempt.id))
-    if (!triggered) return send(res, { role: 'assistant', content: 'Test provider ready.' }, 'stop')
+    if (!triggered) return writeFixtureCompletion(res, completion, { role: 'assistant', content: 'Test provider ready.' }, 'stop')
     assert.ok(tools.includes(settingsTool) && tools.includes(mcpTool), 'Both tools must be mounted in the live local owner session')
     const id = 'call-' + attempt.id
     const result = body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
     if (!result) {
       const args = attempt.id === 'mcp-rollback' ? { ...attempt.args, transactionId } : attempt.args
-      return send(res, {
+      return writeFixtureCompletion(res, completion, {
         role: 'assistant',
         tool_calls: [{ index: 0, id, type: 'function', function: { name: attempt.tool, arguments: JSON.stringify(args) } }],
       }, 'tool_calls')
@@ -87,7 +79,7 @@ const server = createServer(async (req, res) => {
       assert.ok(transactionId)
     }
     checks.add(attempt.id)
-    send(res, { role: 'assistant', content: 'Verified ' + attempt.id + '.' }, 'stop')
+    writeFixtureCompletion(res, completion, { role: 'assistant', content: 'Verified ' + attempt.id + '.' }, 'stop')
   } catch (error) {
     fixtureFailure.resolve(error)
     if (!res.headersSent) res.writeHead(500)
