@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import afterPack from './after-pack.cjs'
+import { assertSkinLayoutCss } from '../../../scripts/verify-skin-layout-css.mjs'
 
 const appDirectory = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -38,6 +39,7 @@ export async function canonicalizeSourceSkinAssets({
 
 export async function prepareSourceSkins(nodeModulesRoot = join(appDirectory, 'node_modules')) {
   await canonicalizeSourceSkinAssets()
+  assertSkinLayoutCss()
   return afterPack.restoreAllBundledSkinAssets(nodeModulesRoot)
 }
 

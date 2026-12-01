@@ -16,8 +16,11 @@ import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permissio
 import { openNativeSettings } from './native-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { visualViewportExtentForDomRect } from './viewport-coordinate-fixture.mjs'
+import { selectSkinRegression, waitForSkinFrame } from './skin-regression-fixture.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const args = process.argv.slice(2)
+const { mode: matrix, scales: relaunchScaleFactors, saveSnapshots } = selectSkinRegression(args, { worktree: resolve(appDir, '../..') })
 const mainEntry = resolve(appDir, 'src', 'main.mjs')
 const configuredExecutable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
 const packagedExecutable = configuredExecutable === undefined ? undefined : resolve(configuredExecutable)
@@ -30,7 +33,7 @@ const userData = join(temporary, 'user-data')
 const dshHome = join(temporary, 'dsh-home')
 const defaultRuntimeReadyTimeoutMs = process.env.CI ? 180_000 : 120_000
 const runtimeReadyTimeoutMs = Math.max(defaultRuntimeReadyTimeoutMs, Number(process.env.DSH_DESKTOP_E2E_TIMEOUT_MS) || defaultRuntimeReadyTimeoutMs)
-const relaunchScaleFactors = [1, 1.25, 1.5, 1.25, 1]
+const evidenceDirectory = resolve(process.env.DSH_DESKTOP_SKIN_SCREENSHOTS ?? join(appDir, '../../.tmp/release-qa/skin-center'))
 let activeApp
 let failure
 
@@ -48,6 +51,7 @@ async function launch(scaleFactor) {
       DSH_DESKTOP_USER_DATA: userData,
       DSH_DESKTOP_DISABLE_UPDATES: '1',
       DSH_DESKTOP_VERIFY_UPDATER: '0',
+      DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
       DSH_HOME: dshHome,
       DSH_AGENTS_HOME: join(userData, 'agents'),
     },
@@ -105,8 +109,15 @@ async function assertCssVariableRemains(page, property, expected, quietMs = 500)
     name: property,
     value: expected,
   }, { timeout: 30_000 })
-  await page.waitForTimeout(quietMs)
-  assert.equal(await page.evaluate(name => document.body.style.getPropertyValue(name).trim(), property), expected)
+  const actual = await page.evaluate(({ name, value, interval }) => new Promise(resolve => {
+    const read = () => document.body.style.getPropertyValue(name).trim()
+    const finish = actualValue => { clearTimeout(timer); observer.disconnect(); resolve(actualValue) }
+    const observer = new MutationObserver(() => { if (read() !== value) finish(read()) })
+    const timer = setTimeout(() => finish(read()), interval)
+    observer.observe(document.body, { attributes: true, attributeFilter: ['style'] })
+    if (read() !== value) finish(read())
+  }), { name: property, value: expected, interval: quietMs })
+  assert.equal(actual, expected)
 }
 
 async function visualState(page, dialog) {
@@ -247,6 +258,12 @@ async function waitForBlueFantasyMedia(page) {
   }, undefined, { timeout: 30_000 })
 }
 
+async function snapshot(page, name) {
+  if (!saveSnapshots) return
+  await mkdir(evidenceDirectory, { recursive: true })
+  await page.screenshot({ path: join(evidenceDirectory, `${name}.png`) })
+}
+
 try {
   const first = await launch(1)
   activeApp = first.instance
@@ -265,6 +282,7 @@ try {
   assert.equal(officialDisk.initialized, true)
   const official = await visualState(first.page, firstCenter.dialog)
   assert.equal(official.activeSkin, null)
+  await snapshot(first.page, 'official')
 
   const tryOn = firstCenter.card.getByRole('button', { name: /^(?:试穿|Try on)$/iu })
   await tryOn.click()
@@ -293,6 +311,7 @@ try {
   assert.notEqual(tried.brand.toLowerCase(), official.brand.toLowerCase())
   assert.notEqual(tried.conversationBrand.toLowerCase(), official.conversationBrand.toLowerCase())
   assertGeometry(tried)
+  await snapshot(first.page, 'blue-fantasy-try-on')
 
   const backgroundRange = firstCenter.dialog.locator('#skin-center-background-opacity')
   await backgroundRange.fill('80')
@@ -345,11 +364,15 @@ try {
     const payload = await response.json().catch(() => null)
     return response.ok && payload?.ok === true && payload.active === 'blue-fantasy'
   }, undefined, { timeout: 30_000 })
-  await first.page.waitForTimeout(1_000)
+  await waitForBlueFantasyMedia(first.page)
+  await waitForSkinFrame(first.page)
   const applied = await skinState(first.page)
   assert.equal(applied.status, 200, JSON.stringify(applied))
   assert.equal(applied.payload?.ok, true, JSON.stringify(applied))
   assert.equal(applied.payload?.active, 'blue-fantasy', JSON.stringify(applied))
+  const appliedDisk = JSON.parse(await readFile(join(dshHome, 'skin-center-active.json'), 'utf8'))
+  assert.equal(appliedDisk.active, 'blue-fantasy')
+  await snapshot(first.page, 'blue-fantasy-applied')
   assert.deepEqual(first.rendererErrors, [])
   await closeIsolatedElectron(activeApp)
   activeApp = undefined
@@ -389,6 +412,7 @@ try {
       devicePixelRatio: visual.devicePixelRatio,
       viewport: visual.viewport,
     })
+    await snapshot(current.page, `relaunch-${index + 1}-${requestedScale}`)
     await closeIsolatedElectron(activeApp)
     activeApp = undefined
     assert.deepEqual(current.rendererErrors, [])
@@ -398,6 +422,7 @@ try {
 
   console.log(JSON.stringify({
     mode: packagedExecutable === undefined ? 'development-electron' : 'packaged-electron',
+    matrix,
     liveTryOn: true,
     zeroScrimKeepsArtwork: true,
     settingsOverlayHasNoBackdropFilterAncestor: true,
@@ -406,7 +431,6 @@ try {
   }, null, 2))
 } catch (error) {
   failure = error
-  const evidenceDirectory = resolve(process.env.DSH_DESKTOP_SKIN_SCREENSHOTS ?? join(appDir, '../../.tmp/release-qa/skin-center'))
   try {
     await mkdir(evidenceDirectory, { recursive: true })
     const page = activeApp?.windows().find(candidate => /^dsh-runtime:\/\/app\//u.test(candidate.url()))

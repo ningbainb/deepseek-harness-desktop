@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 import YAML from 'yaml'
 import sharp from 'sharp'
@@ -19,9 +20,37 @@ const {
   prunePackagedRuntime,
   restoreRequiredNativeBindings,
   restoreRequiredPackagedPeers,
+  restoreWindowsAstPayload,
+  verifyWindowsAstPayload,
 } = afterPack
 
 const execFileAsync = promisify(execFile)
+
+test('Windows AST packaging recovers the nbfast native runtime and all eight pinned grammar packages', {
+  skip: process.platform !== 'win32' || process.arch !== 'x64',
+}, async t => {
+  const temporary = await mkdtemp(join(tmpdir(), 'dsh-ast-closure-'))
+  t.after(() => rm(temporary, { recursive: true, force: true, maxRetries: 5 }))
+  const root = join(temporary, 'node_modules')
+  const nbfastRoot = join(root, '@ningbainb', 'nbfast')
+  await mkdir(nbfastRoot, { recursive: true })
+  await writeFile(join(nbfastRoot, 'package.json'), JSON.stringify({ name: '@ningbainb/nbfast' }))
+  assert.deepEqual(await restoreWindowsAstPayload(root, { platform: 'linux', arch: 'x64' }), [])
+  await assert.rejects(verifyWindowsAstPayload(root), /@ast-grep\/napi/u)
+  const restored = await restoreWindowsAstPayload(root)
+  assert.equal(restored.length, 11)
+  // The Windows loader holds the native parser files open until process exit.
+  const verifier = fileURLToPath(new URL('../scripts/after-pack.cjs', import.meta.url))
+  const { stdout } = await execFileAsync(process.execPath, ['-e', `
+    require(process.argv[1]).verifyWindowsAstPayload(process.argv[2])
+      .then(packages => console.log(packages.length))
+      .catch(error => { console.error(error); process.exitCode = 1 })
+  `, verifier, root], { windowsHide: true, timeout: 15_000 })
+  assert.equal(stdout.trim(), '11')
+  assert.deepEqual(await restoreWindowsAstPayload(root), [])
+  await assert.rejects(access(join(root, '@ast-grep', 'lang-c', 'src', 'parser.c')), { code: 'ENOENT' })
+  await assert.rejects(access(join(root, '@ast-grep', 'lang-c', 'prebuilds', 'prebuild-Linux-X64', 'parser.so')), { code: 'ENOENT' })
+})
 
 test('Windows prunes only reviewed grammar build inputs with an installed Windows parser', async t => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-ast-grammar-'))
@@ -422,7 +451,8 @@ test('release recovery restores pnpm peer snapshots omitted by electron-builder'
 })
 
 test('release recovery restores Windows native optional bindings omitted by electron-builder', { skip: process.platform !== 'win32' }, async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-runtime-native-bindings-'))
+  const temporary = await mkdtemp(join(tmpdir(), 'dsh-runtime-native-bindings-'))
+  const root = join(temporary, 'node_modules')
   try {
     const restored = await restoreRequiredNativeBindings(root, {
       platform: 'win32',
@@ -434,6 +464,8 @@ test('release recovery restores Windows native optional bindings omitted by elec
       '@vscode/ripgrep-win32-x64',
       'lightningcss-win32-x64-msvc',
       'node-addon-require-builtin-win32-x64-msvc',
+      '@napi-rs/canvas',
+      '@napi-rs/canvas-win32-x64-msvc',
     ])
     await access(join(
       root,
@@ -455,12 +487,20 @@ test('release recovery restores Windows native optional bindings omitted by elec
       'prebuilt',
       'win32-x64-msvc-napi-v9.node',
     ))
+    const canvasProbe = `
+      const { createRequire } = require('node:module')
+      const load = createRequire(require('node:path').resolve(process.argv[1], 'probe.cjs'))
+      const { createCanvas } = load('./@napi-rs/canvas')
+      const png = createCanvas(2, 2).toBuffer('image/png')
+      if (png.subarray(1, 4).toString() !== 'PNG') process.exit(1)
+    `
+    await execFileAsync(process.execPath, ['-e', canvasProbe, root], { windowsHide: true })
     assert.deepEqual(await restoreRequiredNativeBindings(root, {
       platform: 'win32',
       arch: 'x64',
     }), [])
   } finally {
-    await rm(root, { recursive: true, force: true })
+    await rm(temporary, { recursive: true, force: true })
   }
 })
 

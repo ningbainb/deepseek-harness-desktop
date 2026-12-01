@@ -30,6 +30,14 @@ const REQUIRED_PACKAGED_PEERS = Object.freeze([
 // from a pnpm install even when the active platform package is present in the
 // store. Runtime loaders resolve these native bindings during startup, so
 // recover only the binding for the artifact's exact platform and architecture.
+function canvasBindings(nativePackage) {
+  const resolveFrom = '@ningbainb/dsh-doc-ingest'
+  return [
+    Object.freeze({ packageName: '@napi-rs/canvas', resolveFrom }),
+    Object.freeze({ packageName: nativePackage, resolveFrom, via: '@napi-rs/canvas' }),
+  ]
+}
+
 const REQUIRED_PACKAGED_NATIVE_BINDINGS = Object.freeze({
   'darwin-arm64': Object.freeze([
     Object.freeze({
@@ -58,6 +66,7 @@ const REQUIRED_PACKAGED_NATIVE_BINDINGS = Object.freeze({
       packageName: 'node-addon-require-builtin-darwin-arm64',
       resolveFrom: '@deepseek-ai/dsh',
     }),
+    ...canvasBindings('@napi-rs/canvas-darwin-arm64'),
   ]),
   'win32-x64': Object.freeze([
     Object.freeze({
@@ -81,6 +90,7 @@ const REQUIRED_PACKAGED_NATIVE_BINDINGS = Object.freeze({
       packageName: 'node-addon-require-builtin-win32-x64-msvc',
       resolveFrom: '@deepseek-ai/dsh',
     }),
+    ...canvasBindings('@napi-rs/canvas-win32-x64-msvc'),
   ]),
   'linux-x64': Object.freeze([
     Object.freeze({
@@ -113,6 +123,7 @@ const REQUIRED_PACKAGED_NATIVE_BINDINGS = Object.freeze({
       packageName: '@deepseek-ai/node-addon-system-linux-x64',
       resolveFrom: '@deepseek-ai/node-addon-system',
     }),
+    ...canvasBindings('@napi-rs/canvas-linux-x64-gnu'),
   ]),
 })
 
@@ -161,6 +172,16 @@ const BUNDLED_SKIN_ASSETS_MANIFEST = join(__dirname, '..', 'build', 'skin-center
 const SKIN_PREVIEW_BOUNDS = Object.freeze({ width: 1440, height: 900 })
 const OFFICE_NATIVE_WINDOWS = '@deepseek-ai/libreoffice-kit-win32-x64'
 const OFFICE_WASM = '@deepseek-ai/libreoffice-kit-wasm'
+const NBFAST_PACKAGE = '@ningbainb/nbfast'
+const AST_NAPI = '@ast-grep/napi'
+const AST_NAPI_VERSION = '0.51.3'
+const AST_WINDOWS_BINDING = '@ast-grep/napi-win32-x64-msvc'
+const AST_SETUP = '@ast-grep/setup-lang'
+const AST_SETUP_VERSION = '0.0.6'
+const AST_WINDOWS_BINARY = 'ast-grep-napi.win32-x64-msvc.node'
+const AST_WINDOWS_PARSER = 'prebuilds/prebuild-Windows-X64/parser.so'
+const AST_GRAMMARS = Object.freeze({ c: '0.0.6', cpp: '0.0.6', csharp: '0.0.6', go: '0.0.6',
+  java: '0.0.7', json: '0.0.7', python: '0.0.6', rust: '0.0.7' })
 
 const DEFAULT_PACKING_TARGET = Object.freeze({ platform: 'win32', arch: 'x64' })
 const ELECTRON_BUILDER_ARCH_NAMES = Object.freeze({
@@ -580,15 +601,13 @@ async function verifyWindowsOfficePayload(nodeModulesRoot) {
 async function windowsAstGrammarBuildFiles(nodeModulesRoot, target) {
   const files = new Map()
   if (target.platform !== 'win32' || target.arch !== 'x64') return files
-  const reviewed = { c: '0.0.6', cpp: '0.0.6', csharp: '0.0.6', go: '0.0.6',
-    java: '0.0.7', json: '0.0.7', python: '0.0.6', rust: '0.0.7' }
-  for (const [language, version] of Object.entries(reviewed)) {
+  for (const [language, version] of Object.entries(AST_GRAMMARS)) {
     const name = '@ast-grep/lang-' + language
     const root = join(nodeModulesRoot, name)
     try {
       const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
       if (manifest.name !== name || manifest.version !== version) continue
-      const native = await lstat(join(root, 'prebuilds', 'prebuild-Windows-X64', 'parser.so'))
+      const native = await lstat(join(root, AST_WINDOWS_PARSER))
       if (!native.isFile() || !native.size) continue
     } catch (error) {
       if (error.code === 'ENOENT' || error instanceof SyntaxError) continue
@@ -793,7 +812,7 @@ async function restoreRequiredNativeBindings(nodeModulesRoot, target = DEFAULT_P
     `${normalizedTarget.platform}-${normalizedTarget.arch}`
   ] ?? []
   const restored = []
-  for (const { packageName, resolveFrom, sourceFromEntry } of bindings) {
+  for (const { packageName, resolveFrom, sourceFromEntry, via } of bindings) {
     const targetPath = join(nodeModulesRoot, ...packageName.split('/'))
     try {
       await stat(targetPath)
@@ -808,6 +827,7 @@ async function restoreRequiredNativeBindings(nodeModulesRoot, target = DEFAULT_P
       if (error?.code !== 'MODULE_NOT_FOUND' && error?.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED') throw error
       resolutionAnchor = require.resolve(`${resolveFrom}/package.json`)
     }
+    if (via) resolutionAnchor = createRequire(resolutionAnchor).resolve(`${via}/package.json`)
     const source = Array.isArray(sourceFromEntry)
       ? resolve(dirname(resolutionAnchor), ...sourceFromEntry)
       : dirname(require.resolve(`${packageName}/package.json`, {
@@ -824,6 +844,127 @@ async function restoreRequiredNativeBindings(nodeModulesRoot, target = DEFAULT_P
     restored.push(packageName)
   }
   return restored
+}
+
+async function windowsAstClosure(nbfastManifest, packagedRoot) {
+  const nbfast = createRequire(nbfastManifest)
+  const packages = new Map()
+  async function checkedPackage(parent, name, version, runtimeFiles) {
+    const manifestPath = parent.resolve(`${name}/package.json`)
+    if (packagedRoot) {
+      const local = relative(packagedRoot, await realpath(manifestPath))
+      if (!local || local === '..' || local.startsWith(`..${sep}`) || isAbsolute(local)) {
+        throw new Error(`Windows AST dependency escaped the packaged Runtime: ${name}`)
+      }
+    }
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    if (manifest.name !== name || manifest.version !== version) throw new Error(`Windows AST dependency mismatch: ${name}@${version}`)
+    const root = dirname(manifestPath)
+    for (const file of runtimeFiles) {
+      const info = await lstat(join(root, file))
+      if (!info.isFile() || info.size === 0) throw new Error(`Windows AST dependency has invalid runtime file: ${name}/${file}`)
+    }
+    const entry = { root, manifest, require: createRequire(manifestPath), runtimeFiles }
+    const previous = packages.get(name)
+    if (previous && previous.root !== root) throw new Error(`Windows AST dependency resolved to multiple copies: ${name}`)
+    packages.set(name, entry)
+    return entry
+  }
+
+  const napi = await checkedPackage(nbfast, AST_NAPI, AST_NAPI_VERSION, ['index.js'])
+  if (napi.manifest.optionalDependencies?.[AST_WINDOWS_BINDING] !== AST_NAPI_VERSION) {
+    throw new Error('Windows AST binding is not pinned by the installed ast-grep loader')
+  }
+  await checkedPackage(napi.require, AST_WINDOWS_BINDING, AST_NAPI_VERSION, [AST_WINDOWS_BINARY])
+  for (const [language, version] of Object.entries(AST_GRAMMARS)) {
+    const grammar = await checkedPackage(nbfast, `@ast-grep/lang-${language}`, version, ['index.js', AST_WINDOWS_PARSER])
+    if (!isDeepStrictEqual(grammar.manifest.dependencies, { [AST_SETUP]: AST_SETUP_VERSION })) {
+      throw new Error(`Windows AST grammar dependencies changed: ${language}`)
+    }
+    await checkedPackage(grammar.require, AST_SETUP, AST_SETUP_VERSION, ['index.js'])
+  }
+  return packages
+}
+
+// nbfast keeps ast-grep optional so platform-independent fallbacks remain
+// usable. Restore the audited Windows closure from nbfast's installed snapshot
+// when electron-builder omits it, retaining only runtime files and licenses.
+async function restoreWindowsAstPayload(nodeModulesRoot, target = DEFAULT_PACKING_TARGET) {
+  const { platform, arch } = normalizePackingTarget(target)
+  if (platform !== 'win32' || arch !== 'x64') return []
+  const nbfast = join(__dirname, '..', '..', '..', 'packages', 'nbfast', 'package.json')
+  const sourceManifest = JSON.parse(await readFile(nbfast, 'utf8'))
+  if (sourceManifest.name !== NBFAST_PACKAGE || !isDeepStrictEqual(sourceManifest.optionalDependencies, {
+    [AST_NAPI]: AST_NAPI_VERSION,
+    ...Object.fromEntries(Object.entries(AST_GRAMMARS).map(([name, version]) => [`@ast-grep/lang-${name}`, version])),
+  })) throw new Error('The Windows AST recovery list does not match nbfast optional dependencies')
+  const packages = await windowsAstClosure(nbfast)
+  const root = resolve(nodeModulesRoot)
+  if (relative(root, await realpath(root)) !== '') throw new Error('Windows AST staging root must be physical')
+  const scope = join(root, '@ast-grep')
+  await mkdir(scope, { recursive: true })
+  if (!(await lstat(scope)).isDirectory()) throw new Error('Windows AST staging scope must be a physical directory')
+
+  const restored = []
+  for (const [name, { root: source, runtimeFiles }] of packages) {
+    const destination = join(root, name)
+    try {
+      if (!(await lstat(destination)).isDirectory()) throw new Error(`Windows AST staging package must be physical: ${name}`)
+      continue
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error
+    }
+    const keep = ['package.json', ...runtimeFiles, ...(await readdir(source)).filter(file => /^licen[cs]e(?:\.|$)/iu.test(file))]
+    await cp(source, destination, {
+      recursive: true,
+      force: false,
+      errorOnExist: true,
+      filter(path) {
+        const local = relative(source, path).replaceAll('\\', '/')
+        return local === '' || keep.some(file => local === file || file.startsWith(local + '/'))
+      },
+    })
+    restored.push(name)
+  }
+  return restored
+}
+
+async function verifyWindowsAstPayload(nodeModulesRoot) {
+  const root = await realpath(nodeModulesRoot)
+  const nbfast = join(root, NBFAST_PACKAGE, 'package.json')
+  const packages = await windowsAstClosure(nbfast, root)
+  if (process.platform === 'win32' && process.arch === 'x64') {
+    const napi = packages.get(AST_NAPI)
+    const api = napi.require(join(napi.root, 'index.js'))
+    const builtIn = api.parse('TypeScript', 'export const score: number = 1').root()
+    if (builtIn.kind() !== 'program' || builtIn.findAll({ rule: { kind: 'lexical_declaration' } }).length !== 1) {
+      throw new Error('Packaged Windows AST failed the built-in TypeScript parser probe')
+    }
+    const registrations = {}
+    for (const language of Object.keys(AST_GRAMMARS)) {
+      const grammar = packages.get(`@ast-grep/lang-${language}`)
+      const registration = grammar.require(join(grammar.root, 'index.js'))
+      const libraryPath = await realpath(registration.libraryPath)
+      if (relative(join(grammar.root, AST_WINDOWS_PARSER), libraryPath) !== '') {
+        throw new Error(`Packaged Windows AST selected an unexpected parser: ${language}`)
+      }
+      registrations[language] = { ...registration, libraryPath }
+    }
+    api.registerDynamicLanguage(registrations)
+    const probes = {
+      c: ['int count = 1;', 'translation_unit'], cpp: ['int count = 1;', 'translation_unit'],
+      csharp: ['class Count {}', 'compilation_unit'], go: ['package count', 'source_file'],
+      java: ['class Count {}', 'program'], json: ['{"count":1}', 'document'],
+      python: ['count = 1', 'module'], rust: ['const COUNT: i32 = 1;', 'source_file'],
+    }
+    for (const [language, [code, kind]] of Object.entries(probes)) {
+      const result = api.parse(language, code).root()
+      if (result.kind() !== kind || result.findAll({ rule: { kind: 'ERROR' } }).length !== 0) {
+        throw new Error(`Packaged Windows AST failed the ${language} parser probe`)
+      }
+    }
+  }
+  return [...packages.keys()]
 }
 
 function auditedPreviousSkinHashes(entry) {
@@ -1062,6 +1203,8 @@ async function restoreOfficialRuntimeManifest(nodeModulesRoot, {
 async function afterPack(context) {
   const platform = context.electronPlatformName
   if (platform !== 'win32' && platform !== 'darwin' && platform !== 'linux') return
+  const { assertSkinLayoutCss } = await import('../../../scripts/verify-skin-layout-css.mjs')
+  assertSkinLayoutCss()
   await writeWindowsUpdateConfiguration(context)
   if (platform === 'win32') require('./build-windows-runtime-console.cjs')(join(context.appOutDir, 'resources'))
   const target = packingTargetFromContext(context)
@@ -1069,12 +1212,14 @@ async function afterPack(context) {
   const restoredOfficialManifest = await restoreOfficialRuntimeManifest(nodeModulesRoot, { stagingRoot: context.appOutDir })
   const restoredPeers = await restoreRequiredPackagedPeers(nodeModulesRoot)
   const restoredNativeBindings = await restoreRequiredNativeBindings(nodeModulesRoot, target)
+  const restoredAstPackages = await restoreWindowsAstPayload(nodeModulesRoot, target)
   const restoredSkinAssets = await restoreAllBundledSkinAssets(nodeModulesRoot)
   const report = await prunePackagedRuntime(nodeModulesRoot, target)
   await externalizeBrowserElectron(nodeModulesRoot, report)
   report.restoredPeers = restoredPeers
   report.restoredOfficialManifest = restoredOfficialManifest
   report.restoredNativeBindings = restoredNativeBindings
+  report.restoredAstPackages = restoredAstPackages
   report.restoredSkinAssets = restoredSkinAssets
   const outputPath = join(context.outDir, 'runtime-prune-report.json')
   await writeFile(outputPath, `${JSON.stringify(report, null, 2)}\n`)
@@ -1094,6 +1239,8 @@ module.exports.pruneEmptyMaterialDirectories = pruneEmptyMaterialDirectories
 module.exports.pruneNestedElectronLocales = pruneNestedElectronLocales
 module.exports.restoreRequiredPackagedPeers = restoreRequiredPackagedPeers
 module.exports.restoreRequiredNativeBindings = restoreRequiredNativeBindings
+module.exports.restoreWindowsAstPayload = restoreWindowsAstPayload
+module.exports.verifyWindowsAstPayload = verifyWindowsAstPayload
 module.exports.restoreBundledSkinAssets = restoreBundledSkinAssets
 module.exports.refreshAuditedSkinAsset = refreshAuditedSkinAsset
 module.exports.restoreAllBundledSkinAssets = restoreAllBundledSkinAssets

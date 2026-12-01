@@ -15,12 +15,17 @@ import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from '.
 import { openNativeSettings } from './native-settings-fixture.mjs'
 import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
 import { assertNativeFixtureStorage } from './native-fixture-storage.mjs'
+import { selectSkinRegression, waitForStableSkinGeometry } from './skin-regression-fixture.mjs'
+import { assertSkinCaption, inspectSkinCaption } from './skin-caption-fixture.mjs'
 
 // Run serially after the maintainer's source install/build. This harness never
 // builds, installs, patches CSS, replaces app.whenReady, or seeds renderer DOM.
 // Its bootstrap is the same real native-ready fixture as verify-release-plugins.
 const args = process.argv.slice(2)
-assert.ok(args.every(argument => argument.startsWith('--output=')), 'Usage: node scripts/verify-sidebar-footer.mjs [--output=E:\\absolute-directory]')
+const flags = ['--daily-skins', '--full', '--skin-assets-changed', '--save-snapshots']
+assert.ok(args.every(argument => flags.includes(argument) || argument.startsWith('--output=')),
+  'Usage: node scripts/verify-sidebar-footer.mjs [--full | --daily-skins] [--skin-assets-changed] [--save-snapshots] [--output=absolute-directory]')
+const skinRegression = selectSkinRegression(args, { worktree: resolve(import.meta.dirname, '../../..') })
 assert.equal(process.platform, 'win32', 'This harness records native Windows source evidence')
 assert.equal(process.env.DSH_DESKTOP_E2E_EXECUTABLE, undefined, 'Source-native evidence must not be reported as packaged acceptance')
 await assertNativeFixtureStorage()
@@ -34,9 +39,9 @@ const temporary = await mkdtemp(join(tmpdir(), 'dsh-sidebar-footer-'))
 const home = join(temporary, 'home')
 const userData = join(temporary, 'user-data')
 const sizes = [{ width: 1000, height: 700 }, { width: 1280, height: 800 }]
-const skins = [null, ...BUILTIN_SKIN_IDS]
+const { mode: matrix, skins, saveSnapshots } = skinRegression
 const report = {
-  schemaVersion: 1, mode: 'source-native-windows-electron', startedAt: new Date().toISOString(),
+  schemaVersion: 2, mode: 'source-native-windows-electron', matrix, startedAt: new Date().toISOString(),
   switching: 'committed controller.switchTo in the isolated home; no preview banner',
   passed: false, output, temporary, sizes, skins, samples: [], checks: [], rendererErrors: [],
   gapAcceptance: 'native bottom row reaches the frame edge; no implicit row; skin footer padding is measured separately',
@@ -59,17 +64,19 @@ async function waitUntil(predicate, label, timeoutMs = 30_000) {
 
 // Self-contained serializer executed in the actual Runtime renderer. All
 // anchors are semantic data attributes or live slot ancestry, never CSS hashes.
-function inspectFooter() {
+function inspectFooter(includeDiagnostics = false) {
   const round = value => Math.round(value * 100) / 100
   const describe = element => {
     if (!element) return null
     const bounds = element.getBoundingClientRect()
+    const rect = Object.fromEntries(['top', 'bottom', 'left', 'right', 'width', 'height'].map(key => [key, round(bounds[key])]))
+    if (!includeDiagnostics) return { rect }
     const style = getComputedStyle(element)
     return {
       tag: element.tagName, id: element.id, classes: typeof element.className === 'string' ? element.className : '',
       slot: element.getAttribute('data-slot'), pane: element.getAttribute('data-pane'), inlineStyle: element.getAttribute('style'),
       collapsed: element.hasAttribute('data-sidebar-collapsed'),
-      rect: Object.fromEntries(['top', 'bottom', 'left', 'right', 'width', 'height'].map(key => [key, round(bounds[key])])),
+      rect,
       style: Object.fromEntries(['display', 'visibility', 'position', 'boxSizing', 'height', 'minHeight', 'maxHeight',
         'paddingTop', 'paddingBottom', 'marginTop', 'marginBottom', 'flex', 'flexDirection', 'flexWrap', 'alignContent',
         'gridTemplateRows', 'gridTemplateColumns', 'gridRow', 'gridColumn', 'overflowX', 'overflowY'].map(key => [key, style[key]])),
@@ -115,18 +122,21 @@ function inspectFooter() {
     slots: { actionCount: sidebar.querySelectorAll('[data-slot="sidebar.footer.action"]').length,
       settingsCount: sidebar.querySelectorAll('[data-slot="sidebar.settings"]').length },
     shellBottom: describe(frame.querySelector('[data-shell-bottom]')),
-    frameChildren: [...frame.children].map(describe), controls,
+    controls,
     gapBelowFooter: footer ? round(sidebarBounds.bottom - footer.getBoundingClientRect().bottom) : null,
     gapBelowLastControl: lastBottom === null ? null : round(sidebarBounds.bottom - lastBottom),
     documentOverflow: { horizontal: document.documentElement.scrollWidth > innerWidth + 1,
       vertical: document.documentElement.scrollHeight > innerHeight + 1 },
-    footerBoxes: footer ? [footer, ...footer.querySelectorAll('*')].filter(element => !element.closest('svg, [role="dialog"], [role="menu"]')).map(describe) : [],
-    bottomHitTests: [8, 24, 48, 80, 120].flatMap(inset => [0.25, 0.75].map(fraction => {
-      const x = sidebarBounds.left + sidebarBounds.width * fraction, y = sidebarBounds.bottom - inset
-      const ancestors = []
-      for (let element = document.elementFromPoint(x, y); element && ancestors.length < 8; element = element.parentElement) ancestors.push(describe(element))
-      return { x: round(x), y: round(y), ancestors }
-    })),
+    ...(includeDiagnostics ? {
+      frameChildren: [...frame.children].map(describe),
+      footerBoxes: footer ? [footer, ...footer.querySelectorAll('*')].filter(element => !element.closest('svg, [role="dialog"], [role="menu"]')).map(describe) : [],
+      bottomHitTests: [8, 24, 48, 80, 120].flatMap(inset => [0.25, 0.75].map(fraction => {
+        const x = sidebarBounds.left + sidebarBounds.width * fraction, y = sidebarBounds.bottom - inset
+        const ancestors = []
+        for (let element = document.elementFromPoint(x, y); element && ancestors.length < 8; element = element.parentElement) ancestors.push(describe(element))
+        return { x: round(x), y: round(y), ancestors }
+      })),
+    } : {}),
   }
 }
 
@@ -165,29 +175,24 @@ function assertStructure(geometry, collapsed, name) {
 }
 
 async function capture(name, { collapsed = false, expectedControls } = {}) {
-  let previous, stable = 0, geometry
-  const deadline = Date.now() + 15_000
-  while (stable < 3 && Date.now() < deadline) {
-    geometry = await main.evaluate(inspectFooter)
-    const key = JSON.stringify([geometry.root?.rect, geometry.frame?.rect, geometry.sidebar?.rect,
-      geometry.footer?.rect, geometry.nativeCollapsed, geometry.controls])
-    stable = key === previous ? stable + 1 : 0
-    previous = key
-    await delay(100)
-  }
-  const screenshot = join(output, `${name}.png`)
-  const json = join(output, `${name}.json`)
-  await main.screenshot({ path: screenshot })
-  const row = { name, screenshot, json, stable: stable >= 3, passed: false, geometry }
+  const { geometry, stable } = await waitForStableSkinGeometry(main, inspectFooter)
+  const { skin, viewport, nativeCollapsed, gapBelowFooter, gapBelowLastControl, controls } = geometry
+  const row = { name, skin, viewport, nativeCollapsed, gapBelowFooter, gapBelowLastControl, controls: controls.length,
+    stable, passed: false }
   report.samples.push(row)
   try {
     assert.ok(row.stable, `${name}: footer geometry did not settle`)
     assertStructure(geometry, collapsed, name)
     if (expectedControls) assert.deepEqual(geometry.controls.map(control => control.key).toSorted(), expectedControls,
       `${name}: footer controls changed after reopening/closing settings`)
+    if (saveSnapshots) {
+      row.screenshot = join(output, `${name}.png`)
+      row.json = join(output, `${name}.json`)
+      await main.screenshot({ path: row.screenshot })
+      await writeFile(row.json, JSON.stringify({ ...row, passed: true, geometry: await main.evaluate(inspectFooter, true) }, null, 2))
+    }
     row.passed = true
   } catch (error) { row.error = error.message; throw error }
-  finally { await writeFile(json, JSON.stringify(row, null, 2)) }
   console.log(`${name}: gapBelowFooter=${geometry.gapBelowFooter}, gapBelowLastControl=${geometry.gapBelowLastControl}, controls=${geometry.controls.length}`)
   return geometry.controls.map(control => control.key).toSorted()
 }
@@ -292,6 +297,10 @@ try {
       await setCollapsed(false)
       stage = `${prefix}-expanded`
       const controls = await capture(stage)
+      stage = `${prefix}-caption`
+      const caption = await main.evaluate(inspectSkinCaption)
+      assertSkinCaption(caption, skin)
+      report.checks.push({ name: stage, passed: true, layers: caption.sheets })
       await setCollapsed(true)
       stage = `${prefix}-collapsed`
       await capture(stage, { collapsed: true })
@@ -308,14 +317,16 @@ try {
     }
   }
   assert.equal(report.samples.length, sizes.length * skins.length * 5, 'Complete size/skin/state matrix')
-  report.checks.push({ name: 'all-15-skins-plus-official-at-two-native-content-sizes', passed: true,
+  report.checks.push({ name: `${matrix === 'full' ? 'all-15-skins-plus-official' : 'daily-skin-matrix'}-at-two-native-content-sizes`, passed: true,
     samples: report.samples.length, nativeBottomRowInvariant: true })
 } catch (error) {
   failure = error
   report.failure = { stage, message: error.message, stack: error.stack }
   if (main && !main.isClosed()) {
-    await main.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
-    await main.evaluate(inspectFooter).then(value => writeFile(join(output, 'failure-geometry.json'), JSON.stringify(value, null, 2))).catch(() => {})
+    await main.screenshot({ path: join(output, 'failure.png'), timeout: 5_000 }).catch(() => {})
+    await main.evaluate(inspectFooter, true).then(value => writeFile(join(output, 'failure-geometry.json'), JSON.stringify(value, null, 2))).catch(() => {})
+    if (stage.endsWith('-caption')) await main.evaluate(inspectSkinCaption)
+      .then(value => writeFile(join(output, 'failure-caption.json'), JSON.stringify(value, null, 2))).catch(() => {})
   }
 } finally {
   const cleanupErrors = []
@@ -353,4 +364,4 @@ try {
   await writeFile(join(output, 'report.json'), JSON.stringify(report, null, 2))
 }
 if (failure) throw failure
-console.log(`Sidebar footer structural acceptance passed: ${report.samples.length} captures; native bottom-row invariant checked. Output: ${output}`)
+console.log(`Sidebar footer ${matrix} matrix passed with ${report.samples.length} measurements. Output: ${output}`)
