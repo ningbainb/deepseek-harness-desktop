@@ -14,6 +14,7 @@ function fixture() {
     sessionProjections: { register, onChanged: (listener: typeof changed) => { changed = listener; return () => {} } },
     effect: (effect: () => () => unknown) => { cleanups.push(effect()) },
     inject: () => {},
+    provide: () => () => {},
     on: (name: string, listener: () => void) => {
       if (name === 'loader/volatile-update') rebuild = listener
       if (name === 'session/event') changed = listener

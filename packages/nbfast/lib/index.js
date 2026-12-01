@@ -1,3 +1,5 @@
+import { t as delimitedRows } from "./delimited-rows-13UuXlhH.js";
+import "./table-analysis-types-05iBZF30.js";
 import { createRequire } from "node:module";
 import { basename, delimiter, dirname, extname, isAbsolute, join, matchesGlob, normalize, relative, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
@@ -7,8 +9,9 @@ import { execFile } from "node:child_process";
 import { constants, existsSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import ignore from "ignore";
-import { isUtf8 } from "node:buffer";
+import { Buffer as Buffer$1, isUtf8 } from "node:buffer";
 import { isDeepStrictEqual, promisify, stripVTControlCharacters } from "node:util";
+import { Worker } from "node:worker_threads";
 //#region src/core/get-host-service.ts
 /** Read the current scoped service or its directly exposed context property. */
 function getHostService(ctx, name) {
@@ -150,7 +153,7 @@ function updatePrivateSettings(filename, platform, prepare) {
 	});
 }
 /** Replace a settings file; a Windows filesystem can require moving the previous file aside. */
-async function replacePrivateJson(target, value, platform, move = rename) {
+async function replacePrivateJson(target, value, platform, move = rename, { backupOnWindows = true } = {}) {
 	const content = JSON.stringify(value, null, 2) + "\n";
 	const suffix = randomUUID();
 	const temporary = target + ".tmp-" + suffix;
@@ -160,6 +163,7 @@ async function replacePrivateJson(target, value, platform, move = rename) {
 	try {
 		try {
 			await file.writeFile(content, "utf8");
+			if (!backupOnWindows) await file.sync();
 		} finally {
 			await file.close();
 		}
@@ -167,7 +171,7 @@ async function replacePrivateJson(target, value, platform, move = rename) {
 			await move(temporary, target);
 			return;
 		} catch (error) {
-			if (platform !== "win32" || !windowsReplaceErrors.has(error.code ?? "")) throw error;
+			if (!backupOnWindows || platform !== "win32" || !windowsReplaceErrors.has(error.code ?? "")) throw error;
 			const existing = await lstat(target).catch((statError) => {
 				if (statError.code === "ENOENT") throw error;
 				throw statError;
@@ -214,6 +218,7 @@ const SPECIALIZED_TOOLS = [
 	"fast_diff",
 	"fast_replace",
 	"fast_read_table",
+	"fast_analyze_table",
 	"fast_result",
 	"fast_outline",
 	"fast_ast_search",
@@ -223,6 +228,29 @@ const SPECIALIZED_TOOLS = [
 	"fast_follow"
 ];
 const ALL_FAST_OPS_TOOLS = [...RESIDENT_TOOLS, ...SPECIALIZED_TOOLS];
+//#endregion
+//#region src/host/safe-child-environment.ts
+const systemKeys = new Set("PATH HOME SHELL USER LOGNAME LANG TERM COLORTERM TMPDIR XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME SYSTEMROOT COMSPEC SYSTEMDRIVE WINDIR TEMP TMP PATHEXT USERPROFILE APPDATA LOCALAPPDATA PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 COMMONPROGRAMFILES COMMONPROGRAMFILES(X86) COMMONPROGRAMW6432 PSMODULEPATH NUMBER_OF_PROCESSORS OS PROCESSOR_ARCHITECTURE PROCESSOR_ARCHITEW6432 HOMEDRIVE HOMEPATH".split(" "));
+function isUnauthenticatedProxy(value) {
+	try {
+		const url = new URL(value);
+		return !!url.hostname && !url.username && !url.password;
+	} catch {
+		return false;
+	}
+}
+/** Minimal standalone child environment when the host has no privacy service. */
+function safeChildEnvironment(explicit = {}, parent = process.env) {
+	return {
+		...Object.fromEntries(Object.entries(parent).filter(([key, value]) => {
+			if (value === void 0) return false;
+			const upper = key.toUpperCase();
+			const systemKey = process.platform === "win32" ? upper : key;
+			return systemKeys.has(systemKey) || /^LC_[A-Z_]+$/u.test(systemKey) || upper === "NO_PROXY" || /^(?:HTTP|HTTPS|ALL)_PROXY$/u.test(upper) && isUnauthenticatedProxy(value);
+		})),
+		...explicit
+	};
+}
 //#endregion
 //#region src/host/workspace-path.ts
 function isInside(baseDir, candidate) {
@@ -522,11 +550,11 @@ function loadNativeCore() {
 async function isNativeAstAvailable() {
 	return await loadNativeCore() !== void 0;
 }
-function preflightDynamicRegistration(registrations) {
+function preflightDynamicRegistration(registrations, environment) {
 	const entry = pathToFileURL(createRequire(import.meta.url).resolve("@ast-grep/napi")).href;
 	const script = ["const napi = await import(process.argv[1])", "napi.registerDynamicLanguage(JSON.parse(process.argv[2]))"].join("\n");
 	const env = {
-		...process.env,
+		...environment,
 		...process.versions.electron ? { ELECTRON_RUN_AS_NODE: "1" } : {}
 	};
 	delete env.NODE_OPTIONS;
@@ -546,7 +574,7 @@ function preflightDynamicRegistration(registrations) {
 		}, (error) => resolve(error === null));
 	});
 }
-function loadSyntaxApi() {
+function loadSyntaxApi(environment = safeChildEnvironment()) {
 	nativeApi ??= loadNativeCore().then(async (api) => {
 		if (!api) return void 0;
 		const results = await Promise.allSettled(Object.entries(GRAMMARS).map(async ([language, pkg]) => {
@@ -560,7 +588,7 @@ function loadSyntaxApi() {
 		}));
 		const registrations = Object.fromEntries(results.flatMap((result) => result.status === "fulfilled" && result.value ? [result.value] : []));
 		let dynamicEnabled = false;
-		if (Object.keys(registrations).length > 0 && await preflightDynamicRegistration(registrations).catch(() => false)) try {
+		if (Object.keys(registrations).length > 0 && await preflightDynamicRegistration(registrations, environment).catch(() => false)) try {
 			api.registerDynamicLanguage(registrations);
 			dynamicEnabled = true;
 		} catch {}
@@ -729,13 +757,13 @@ function outlineSource(path, text, api, max) {
 		symbols: getTextSymbols(text, max)
 	};
 }
-async function outlineWorkspace(root, params, signal) {
+async function outlineWorkspace(root, params, signal, environment) {
 	const { paths, bounded, error } = await selectCodeFiles(root, params, 40, signal);
 	if (error) return {
 		ok: false,
 		error
 	};
-	const api = await loadSyntaxApi();
+	const api = await loadSyntaxApi(environment);
 	let remaining = Math.max(1, Math.min(200, params.maxSymbols ?? 120));
 	const files = [];
 	for (const path of paths) {
@@ -1959,87 +1987,6 @@ async function replaceAcrossFiles(rootDir, params, checkWrite) {
 		files: changed.slice(0, 100)
 	};
 }
-/** CSV/TSV record scanner. Boundaries are always parsed, even for a skipped field. */
-function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) => text.slice(start, end)) {
-	const controls = /["\r\n]/g;
-	const separator = delimiter.length === 1 ? delimiter.charCodeAt(0) : -1;
-	const escaped = separator < 0 ? "" : "\\u" + separator.toString(16).padStart(4, "0");
-	const tokens = new RegExp("[\"\r\n" + escaped + "]", "g");
-	let row = 0;
-	let cells = [];
-	let column = 0;
-	let columns = columnsForRow?.(row);
-	let keep = columns?.has(column) ?? true;
-	let start = 0;
-	let prefix = "";
-	let hasText = false;
-	let quoted = false;
-	let pos = 0;
-	let recordStart = 0;
-	while (pos < text.length) {
-		if (column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
-			controls.lastIndex = pos;
-			if (!controls.test(text)) {
-				yield [];
-				return;
-			}
-			const end = controls.lastIndex - 1;
-			const boundary = text.charCodeAt(end);
-			if (boundary !== 34) {
-				yield [];
-				row++;
-				columns = columnsForRow?.(row);
-				keep = columns?.has(0) ?? true;
-				pos = end + (boundary === 13 && text.charCodeAt(end + 1) === 10 ? 2 : 1);
-				start = pos;
-				recordStart = pos;
-				continue;
-			}
-		}
-		tokens.lastIndex = pos;
-		if (!tokens.test(text)) {
-			hasText = true;
-			break;
-		}
-		let i = tokens.lastIndex - 1;
-		if (i > pos) hasText = true;
-		const code = text.charCodeAt(i);
-		if (quoted && code === 34) {
-			if (keep) prefix += decode(start, i);
-			if (text.charCodeAt(i + 1) === 34) {
-				start = ++i;
-				hasText = true;
-			} else {
-				quoted = false;
-				start = i + 1;
-			}
-		} else if (!quoted && code === 34 && !hasText) {
-			quoted = true;
-			start = i + 1;
-		} else if (!quoted && (code === separator || code === 13 || code === 10)) {
-			if (keep) cells[column] = prefix + decode(start, i);
-			if (code === separator) column++;
-			else {
-				if (code === 13 && text.charCodeAt(i + 1) === 10) i++;
-				yield cells;
-				cells = [];
-				column = 0;
-				recordStart = i + 1;
-				row++;
-				columns = columnsForRow?.(row);
-			}
-			start = i + 1;
-			prefix = "";
-			hasText = false;
-			keep = columns?.has(column) ?? true;
-		} else hasText = true;
-		pos = i + 1;
-	}
-	if (hasText || pos > recordStart) {
-		if (keep) cells[column] = prefix + decode(start, text.length);
-		yield cells;
-	}
-}
 /** RFC-4180 CSV/TSV parser handling quoted commas and embedded newlines. */
 function parseDelimitedTable(text, delimiter) {
 	return Array.from(delimitedRows(text.replace(/^\uFEFF/u, ""), delimiter));
@@ -2153,7 +2100,7 @@ async function readTableFile(rootDir, params, options = {}) {
 }
 //#endregion
 //#region src/host/ast-tools.ts
-async function searchAst(root, params, signal) {
+async function searchAst(root, params, signal, environment) {
 	if (typeof params.pattern !== "string" || !params.pattern.trim() || params.pattern.length > 1e3) return {
 		ok: false,
 		error: "invalid-pattern"
@@ -2163,7 +2110,7 @@ async function searchAst(root, params, signal) {
 		ok: false,
 		error: selected.error
 	};
-	const api = await loadSyntaxApi();
+	const api = await loadSyntaxApi(environment);
 	const nativePaths = selected.paths.filter((path) => {
 		const language = languageFor(path);
 		return language && api?.supports(language);
@@ -2316,7 +2263,7 @@ async function rewriteAst(root, params, options = {}) {
 		ok: false,
 		error: "rewrite-scan-limit-narrow-selection"
 	};
-	const api = await loadSyntaxApi();
+	const api = await loadSyntaxApi(options.environment);
 	if (!api) return {
 		ok: false,
 		error: "ast-unavailable"
@@ -2699,10 +2646,10 @@ function isPassingTest(line) {
 //#endregion
 //#region src/host/repo-map.ts
 const execFileAsync = promisify(execFile);
-async function resolveGitExecutable(workspace) {
+async function resolveGitExecutable(workspace, environment = process.env) {
 	const root = await realpath(workspace).catch(() => void 0);
 	if (!root) return void 0;
-	const path = Object.entries(process.env).find(([key]) => key.toLowerCase() === "path")?.[1];
+	const path = Object.entries(environment).find(([key]) => key.toLowerCase() === "path")?.[1];
 	const executable = process.platform === "win32" ? "git.exe" : "git";
 	for (const entry of (path ?? "").split(delimiter)) {
 		const directory = entry.replace(/^"(.*)"$/u, "$1");
@@ -2718,8 +2665,8 @@ async function resolveGitExecutable(workspace) {
 		} catch {}
 	}
 }
-async function recentChanges(root, signal) {
-	const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)));
+async function recentChanges(root, signal, environment) {
+	const env = Object.fromEntries(Object.entries(environment).filter(([key]) => !/^GIT_/iu.test(key)));
 	env.GIT_CONFIG_NOSYSTEM = "1";
 	env.GIT_CONFIG_GLOBAL = process.platform === "win32" ? "NUL" : "/dev/null";
 	env.GIT_CEILING_DIRECTORIES = normalize(root);
@@ -2727,7 +2674,7 @@ async function recentChanges(root, signal) {
 	env.GIT_NO_LAZY_FETCH = "1";
 	env.GIT_OPTIONAL_LOCKS = "0";
 	try {
-		const git = await resolveGitExecutable(root);
+		const git = await resolveGitExecutable(root, environment);
 		if (!git) return /* @__PURE__ */ new Map();
 		const { stdout } = await execFileAsync(git, [
 			"--no-pager",
@@ -2782,14 +2729,14 @@ function isMapSource(path) {
 	const language = languageFor(path);
 	return language ? language !== "json" : TEXT_OUTLINE_EXTENSIONS.has(extname(path).toLowerCase());
 }
-async function mapRepository(root, params, signal) {
+async function mapRepository(root, params, signal, environment = safeChildEnvironment()) {
 	const selected = await selectCodeFiles(root, params, 700, signal);
 	if (selected.error) return {
 		ok: false,
 		error: selected.error
 	};
 	const maxTokens = Math.max(40, Math.min(12e3, params.maxTokens ?? 4e3));
-	const [api, churn] = await Promise.all([loadSyntaxApi(), recentChanges(root, signal)]);
+	const [api, churn] = await Promise.all([loadSyntaxApi(environment), recentChanges(root, signal, environment)]);
 	const score = (path) => 3 * Math.log2(1 + (churn.get(path) ?? 0)) + (isMapSource(path) ? 2 : 0) - Math.min(5, path.split("/").length) * .5;
 	const ordered = selected.paths.sort((a, b) => score(b) - score(a) || a.localeCompare(b)).slice(0, 200);
 	const names = /* @__PURE__ */ new Map();
@@ -3035,6 +2982,182 @@ async function followSearch(rootDir, params, options) {
 		rowIndex: 0,
 		field: "content"
 	};
+}
+//#endregion
+//#region src/host/table-analysis.ts
+const MAX_ACTIVE_WORKERS = 2;
+const ANALYSIS_TIMEOUT_MS = 25e3;
+const TABLE_EXTENSION = /\.(csv|tsv|parquet|xlsx)$/iu;
+const READ_CHUNK_BYTES = 1024 * 1024;
+let activeWorkers = 0;
+function boundedInteger(value, min, max) {
+	return value === void 0 || Number.isSafeInteger(value) && Number(value) >= min && Number(value) <= max;
+}
+function validColumn(value) {
+	return typeof value === "string" && value.length > 0 && value.length <= 128;
+}
+function sameIdentity(left, right) {
+	return left.dev === right.dev && left.ino === right.ino;
+}
+async function readStableBytes(root, absolutePath, signal) {
+	const target = await realpath(absolutePath);
+	const verified = resolveSafeWorkspacePath(root, target);
+	if (!verified.ok) return {
+		ok: false,
+		error: verified.error
+	};
+	if (protectedPath(verified.relativePath)) return {
+		ok: false,
+		error: "protected-path"
+	};
+	const format = TABLE_EXTENSION.exec(target)?.[1]?.toLowerCase();
+	if (!format) return {
+		ok: false,
+		error: "unsupported-table-extension"
+	};
+	const pathStat = await lstat(target, { bigint: true });
+	if (!pathStat.isFile()) return {
+		ok: false,
+		error: "not-a-table-file"
+	};
+	const flags = constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK);
+	signal.throwIfAborted();
+	const file = await open(target, flags);
+	try {
+		const start = await file.stat({ bigint: true });
+		const current = await realpath(absolutePath);
+		if (!start.isFile() || !sameIdentity(start, pathStat) || relative(target, current) !== "" || !resolveSafeWorkspacePath(root, current).ok) return {
+			ok: false,
+			error: "table-file-changed"
+		};
+		if (start.size > BigInt(33554432)) return {
+			ok: false,
+			error: "table-size-limit"
+		};
+		const size = Number(start.size);
+		const bytes = Buffer$1.allocUnsafeSlow(size);
+		for (let offset = 0; offset < size;) {
+			signal.throwIfAborted();
+			const { bytesRead } = await file.read(bytes, offset, Math.min(READ_CHUNK_BYTES, size - offset), offset);
+			if (bytesRead === 0) return {
+				ok: false,
+				error: "table-file-changed"
+			};
+			offset += bytesRead;
+		}
+		const end = await file.stat({ bigint: true });
+		if (start.size !== end.size || start.mtimeNs !== end.mtimeNs || start.ctimeNs !== end.ctimeNs) return {
+			ok: false,
+			error: "table-file-changed"
+		};
+		return {
+			bytes,
+			format
+		};
+	} finally {
+		await file.close();
+	}
+}
+function parseInWorker(bytes, format, params, signal) {
+	signal.throwIfAborted();
+	const worker = new Worker(new URL(import.meta.url.endsWith(".ts") ? "./table-analysis-worker.ts" : "./table-analysis-worker.js", import.meta.url), {
+		workerData: {
+			bytes,
+			format,
+			params
+		},
+		transferList: [bytes.buffer],
+		execArgv: [],
+		env: {},
+		stdout: true,
+		stderr: true,
+		resourceLimits: {
+			maxOldGenerationSizeMb: 128,
+			maxYoungGenerationSizeMb: 16,
+			stackSizeMb: 3
+		}
+	});
+	worker.stdout.resume();
+	worker.stderr.resume();
+	let rejectOnAbort;
+	return new Promise((resolve, reject) => {
+		rejectOnAbort = () => reject(signal.reason);
+		signal.addEventListener("abort", rejectOnAbort, { once: true });
+		if (signal.aborted) rejectOnAbort();
+		worker.once("message", resolve);
+		worker.once("error", () => resolve({
+			ok: false,
+			error: "table-analysis-failed"
+		}));
+		worker.once("exit", () => resolve({
+			ok: false,
+			error: "table-analysis-failed"
+		}));
+	}).finally(async () => {
+		if (rejectOnAbort) signal.removeEventListener("abort", rejectOnAbort);
+		await worker.terminate();
+	});
+}
+async function analyzeTableFile(root, params, signal) {
+	signal?.throwIfAborted();
+	if (typeof params?.path !== "string" || params.path.length === 0 || params.path.length > 4096 || /[:\u0000-\u001F]/u.test(params.path) || isAbsolute(params.path)) return {
+		ok: false,
+		error: "invalid-path"
+	};
+	if (!TABLE_EXTENSION.test(params.path)) return {
+		ok: false,
+		error: "unsupported-table-extension"
+	};
+	if (Object.keys(params).some((key) => ![
+		"path",
+		"columns",
+		"groupBy",
+		"head",
+		"groupLimit"
+	].includes(key)) || params.columns !== void 0 && (!Array.isArray(params.columns) || params.columns.length > 12 || !Array.from(params.columns).every(validColumn)) || params.groupBy !== void 0 && !validColumn(params.groupBy) || !boundedInteger(params.head, 0, 10) || !boundedInteger(params.groupLimit, 1, 50)) return {
+		ok: false,
+		error: "invalid-table-analysis-parameters"
+	};
+	const resolved = resolveSafeWorkspacePath(root, params.path);
+	if (!resolved.ok) return {
+		ok: false,
+		error: resolved.error
+	};
+	if (protectedPath(resolved.relativePath)) return {
+		ok: false,
+		error: "protected-path"
+	};
+	if (activeWorkers >= MAX_ACTIVE_WORKERS) return {
+		ok: false,
+		error: "table-analysis-busy"
+	};
+	activeWorkers++;
+	const timeout = AbortSignal.timeout(ANALYSIS_TIMEOUT_MS);
+	const combined = signal === void 0 ? timeout : AbortSignal.any([signal, timeout]);
+	try {
+		const input = await readStableBytes(root, resolved.absolutePath, combined);
+		if ("error" in input) return input;
+		const { columns, groupBy, head, groupLimit } = params;
+		const result = await parseInWorker(input.bytes, input.format, {
+			columns,
+			groupBy,
+			head,
+			groupLimit
+		}, combined);
+		combined.throwIfAborted();
+		return result.ok ? {
+			...result,
+			path: resolved.relativePath
+		} : result;
+	} catch (error) {
+		signal?.throwIfAborted();
+		return {
+			ok: false,
+			error: timeout.aborted ? "table-analysis-timeout" : error?.code === "ENOENT" ? "not-found" : "table-analysis-failed"
+		};
+	} finally {
+		activeWorkers--;
+	}
 }
 //#endregion
 //#region src/host/result-cache.ts
@@ -3500,6 +3623,10 @@ const SPECIALIZED_CATALOG = {
 		description: "Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.",
 		keywords: "spreadsheet table columns 表格 读表 列 行"
 	},
+	fast_analyze_table: {
+		description: "Analyze up to 100000 rows of workspace CSV, TSV, Parquet or Excel (.xlsx) data locally with DuckDB. Preview headers, compute column counts, sums, minimum, maximum, average, and optional groups. Excel uses the first worksheet and its first populated row as headers. Use after the user asks to analyze a table.",
+		keywords: "spreadsheet table analyze group aggregate sum average CSV TSV Parquet Excel XLSX 数据分析 大表分析 汇总 分组 求和 平均 列统计 十万行"
+	},
 	fast_result: {
 		description: "Page, filter (equals), project (fields), or release cached ref:// results. On row-exceeds-max-bytes use action field with the returned raw rowIndex and one field name; concatenate text chunks using nextStart until null. For json encoding, parse the joined text.",
 		keywords: "cache cursor chunk 缓存 引用 分页 分段"
@@ -3537,6 +3664,9 @@ var FastOpsController = class {
 	applied = /* @__PURE__ */ new WeakMap();
 	liveAgents = /* @__PURE__ */ new Set();
 	applying = false;
+	childEnvironment() {
+		return getHostService(this.ctx, "desktopPrivacyShield")?.childEnvironment();
+	}
 	ctx;
 	getSettings;
 	constructor(options) {
@@ -3563,6 +3693,16 @@ var FastOpsController = class {
 	}
 	async isAstAvailable() {
 		return isNativeAstAvailable();
+	}
+	tableAnalysisState(agent) {
+		const settings = this.getSettings();
+		if (!settings.enabled || !this.cacheScope(agent, true)) return "unavailable";
+		return settings.lazySpecializedTools && !this.activated.get(agent)?.has("fast_analyze_table") ? "available" : "connected";
+	}
+	enableTableAnalysis(agent) {
+		if (this.tableAnalysisState(agent) === "unavailable") return false;
+		this.revealTool("fast_analyze_table", agent);
+		return true;
 	}
 	putText(input) {
 		const settings = this.getSettings();
@@ -3722,7 +3862,11 @@ var FastOpsController = class {
 				text: () => {
 					const settings = this.getSettings();
 					if (!settings.enabled || !settings.batchingGuidance) return "";
-					return ["nbfast: known lines: fast_read_files. Broad grep: fast_search view:\"find\", then fast_follow by page index. Narrow grep: view:\"matches\".", "Discover fast_outline for declarations or fast_ast_search for syntax. Preview fast_ast_rewrite before applying with revisions."].join("\n");
+					return [
+						"nbfast: known lines: fast_read_files. Broad grep: fast_search view:\"find\", then fast_follow by page index. Narrow grep: view:\"matches\".",
+						"Discover fast_analyze_table for CSV, TSV, Parquet and Excel summaries and grouping.",
+						"Discover fast_outline for declarations or fast_ast_search for syntax. Preview fast_ast_rewrite before applying with revisions."
+					].join("\n");
 				}
 			});
 			if (typeof stopPrompt === "function") disposers.push(stopPrompt);
@@ -4210,6 +4354,88 @@ var FastOpsController = class {
 				}
 			});
 			reg({
+				name: "fast_analyze_table",
+				description: SPECIALIZED_CATALOG.fast_analyze_table.description,
+				parameters: {
+					type: "object",
+					additionalProperties: false,
+					required: ["path"],
+					properties: {
+						path: {
+							type: "string",
+							maxLength: 4096,
+							description: "CSV, TSV, Parquet or XLSX path relative to the current workspace."
+						},
+						columns: {
+							type: "array",
+							maxItems: 12,
+							items: {
+								type: "string",
+								minLength: 1,
+								maxLength: 128
+							},
+							description: "Exact header names for count, sum, minimum, maximum and average. Omit to preview headers and rows."
+						},
+						groupBy: {
+							type: "string",
+							minLength: 1,
+							maxLength: 128,
+							description: "Exact header to group by. Group results are ordered by row count."
+						},
+						head: {
+							type: "integer",
+							minimum: 0,
+							maximum: 10,
+							description: "Preview row count, default 3."
+						},
+						groupLimit: {
+							type: "integer",
+							minimum: 1,
+							maximum: 50,
+							description: "Maximum groups to return, default 20."
+						}
+					}
+				},
+				execute: async (args, exec) => {
+					const agent = exec?.agent;
+					const scope = this.cacheScope(agent, true);
+					if (!scope) return {
+						ok: false,
+						error: "session-unavailable"
+					};
+					const users = getHostService(this.ctx, "userScope");
+					const device = users?.currentScope?.()?.deviceId;
+					const root = await resolveCodeWorkspace(this.ctx, agent, exec?.signal);
+					if (!root) return noWorkspace;
+					const result = await analyzeTableFile(root, args, exec?.signal);
+					if (!result.ok) return result;
+					const currentRoot = await resolveCodeWorkspace(this.ctx, agent, exec?.signal);
+					const currentScope = this.cacheScope(agent, true);
+					if (!currentRoot || relative(root, currentRoot) !== "" || currentScope?.sessionId !== scope.sessionId || currentScope.principalId !== scope.principalId || users?.currentScope?.()?.deviceId !== device) return noWorkspace;
+					const text = JSON.stringify(result);
+					if (Buffer.byteLength(text, "utf8") <= this.getSettings().maxInlineBytes) return result;
+					const ref = this.putText({
+						agent,
+						producerTool: "fast_analyze_table",
+						text
+					});
+					if (!ref) return {
+						ok: false,
+						error: "result-exceeds-cache-capacity"
+					};
+					return {
+						ok: true,
+						path: result.path,
+						totalRows: result.totalRows,
+						columnCount: result.columnCount,
+						...result.groupCount === void 0 ? {} : { groupCount: result.groupCount },
+						sourceIsUntrusted: true,
+						refId: ref.refId,
+						resultEncoding: "json-text"
+					};
+				}
+			}, true);
+			reg({
 				name: "fast_outline",
 				description: SPECIALIZED_CATALOG.fast_outline.description,
 				parameters: {
@@ -4228,7 +4454,7 @@ var FastOpsController = class {
 					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
 					if (!root) return noWorkspace;
 					this.counters.astCalls++;
-					return outlineWorkspace(root, args ?? {}, exec?.signal);
+					return outlineWorkspace(root, args ?? {}, exec?.signal, this.childEnvironment());
 				}
 			});
 			reg({
@@ -4261,7 +4487,7 @@ var FastOpsController = class {
 					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
 					if (!root) return noWorkspace;
 					this.counters.astCalls++;
-					const result = await searchAst(root, args ?? {}, exec?.signal);
+					const result = await searchAst(root, args ?? {}, exec?.signal, this.childEnvironment());
 					if (!result.context?.length) return result;
 					const text = JSON.stringify(result.context);
 					if (Buffer.byteLength(text, "utf8") <= this.getSettings().maxInlineBytes) return result;
@@ -4311,6 +4537,7 @@ var FastOpsController = class {
 					this.counters.astCalls++;
 					return rewriteAst(root, args ?? {}, {
 						signal: exec?.signal,
+						environment: this.childEnvironment(),
 						checkWrite,
 						beforeWrite: async (paths) => {
 							await getHostService(this.ctx, "workspaceCheckpoints")?.beforeWorkspaceWrite({
@@ -4342,7 +4569,7 @@ var FastOpsController = class {
 					const root = await resolveCodeWorkspace(this.ctx, exec?.agent, exec?.signal);
 					if (!root) return noWorkspace;
 					this.counters.astCalls++;
-					return mapRepository(root, args ?? {}, exec?.signal);
+					return mapRepository(root, args ?? {}, exec?.signal, this.childEnvironment());
 				}
 			});
 			reg({
@@ -4493,6 +4720,10 @@ function apply(ctx) {
 		getSettings: () => cachedSettings
 	});
 	ctx.provide(FAST_OPS_RESULTS_SERVICE, { putText: (input) => controller.putText(input) });
+	ctx.provide("fastOpsTableCapability", {
+		state: controller.tableAnalysisState.bind(controller),
+		enable: controller.enableTableAnalysis.bind(controller)
+	});
 	readSettings(home).then((loaded) => {
 		cachedSettings = loaded;
 		controller.reapply();

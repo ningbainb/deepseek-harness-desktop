@@ -12,6 +12,7 @@ import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { extname } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { safeChildEnvironment } from "./safe-child-environment.js";
 import { readWorkspaceCodeFile, selectCodeFiles } from "./code-files.js";
 const LANGUAGES = {
     '.ts': 'TypeScript', '.mts': 'TypeScript', '.cts': 'TypeScript', '.tsx': 'Tsx',
@@ -43,13 +44,13 @@ function loadNativeCore() {
 export async function isNativeAstAvailable() {
     return await loadNativeCore() !== undefined;
 }
-function preflightDynamicRegistration(registrations) {
+function preflightDynamicRegistration(registrations, environment) {
     const entry = pathToFileURL(createRequire(import.meta.url).resolve('@ast-grep/napi')).href;
     const script = [
         'const napi = await import(process.argv[1])',
         'napi.registerDynamicLanguage(JSON.parse(process.argv[2]))',
     ].join('\n');
-    const env = { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
+    const env = { ...environment, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
     // A caller's Node preloads are unrelated to testing whether the bundled grammars can load.
     delete env.NODE_OPTIONS;
     return new Promise(resolve => {
@@ -58,7 +59,7 @@ function preflightDynamicRegistration(registrations) {
         }, error => resolve(error === null));
     });
 }
-export function loadSyntaxApi() {
+export function loadSyntaxApi(environment = safeChildEnvironment()) {
     nativeApi ??= loadNativeCore().then(async (api) => {
         if (!api)
             return undefined;
@@ -72,7 +73,7 @@ export function loadSyntaxApi() {
         }));
         const registrations = Object.fromEntries(results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []));
         let dynamicEnabled = false;
-        if (Object.keys(registrations).length > 0 && await preflightDynamicRegistration(registrations).catch(() => false)) {
+        if (Object.keys(registrations).length > 0 && await preflightDynamicRegistration(registrations, environment).catch(() => false)) {
             try {
                 // The upstream binding stores one process-wide registration snapshot.
                 api.registerDynamicLanguage(registrations);
@@ -242,11 +243,11 @@ export function outlineSource(path, text, api, max) {
     }
     return { parser: 'fallback', symbols: getTextSymbols(text, max) };
 }
-export async function outlineWorkspace(root, params, signal) {
+export async function outlineWorkspace(root, params, signal, environment) {
     const { paths, bounded, error } = await selectCodeFiles(root, params, 40, signal);
     if (error)
         return { ok: false, error };
-    const api = await loadSyntaxApi();
+    const api = await loadSyntaxApi(environment);
     const limit = Math.max(1, Math.min(200, params.maxSymbols ?? 120));
     let remaining = limit;
     const files = [];

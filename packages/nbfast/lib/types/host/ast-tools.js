@@ -6,13 +6,13 @@ import { readWorkspaceCodeFile, selectCodeFiles } from "./code-files.js";
 import { buildCompactDiff, collectSearchContext } from "./file-ops.js";
 import { sha256Hex } from "./workspace-path.js";
 import { withWorkspaceWrite } from "./workspace-writes.js";
-export async function searchAst(root, params, signal) {
+export async function searchAst(root, params, signal, environment) {
     if (typeof params.pattern !== 'string' || !params.pattern.trim() || params.pattern.length > 1000)
         return { ok: false, error: 'invalid-pattern' };
     const selected = await selectCodeFiles(root, params, 500, signal);
     if (selected.error)
         return { ok: false, error: selected.error };
-    const api = await loadSyntaxApi();
+    const api = await loadSyntaxApi(environment);
     const nativePaths = selected.paths.filter(path => {
         const language = languageFor(path);
         return language && api?.supports(language);
@@ -145,7 +145,7 @@ export async function rewriteAst(root, params, options = {}) {
         return { ok: false, error: selected.error };
     if (selected.bounded)
         return { ok: false, error: 'rewrite-scan-limit-narrow-selection' };
-    const api = await loadSyntaxApi();
+    const api = await loadSyntaxApi(options.environment);
     if (!api)
         return { ok: false, error: 'ast-unavailable' };
     const candidates = [];

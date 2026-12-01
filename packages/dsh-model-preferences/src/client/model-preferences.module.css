@@ -153,6 +153,12 @@
   overflow-x: hidden;
   overflow-y: auto;
 }
+.relayFooter {
+  flex: none;
+  margin-top: 4px;
+  padding-top: 3px;
+  border-top: 1px solid var(--dsw-alias-border-l2, rgba(0, 0, 0, .08));
+}
 .group + .group {
   margin-top: 4px;
   padding-top: 4px;

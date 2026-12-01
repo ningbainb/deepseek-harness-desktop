@@ -25,7 +25,9 @@ import { PanelApi, subscribePanelEvents } from './api.ts'
 import { PanelLayoutController } from './layout.ts'
 import { createPanelStores, layoutSetRoot } from './store.ts'
 import { mountPanels } from './mount.tsx'
-import { NS, dictionaries, setLanguage, type AionUiPanelKey } from './locales.ts'
+import { NS, dictionaries, setLanguage, t, type AionUiPanelKey } from './locales.ts'
+import { bindScreenshotComposer, getScreenshotBridge, type ScreenshotTarget } from './desktop-screenshot.ts'
+import { ScreenshotButton } from './ScreenshotButton.tsx'
 import { DragFileInlay, type DragFileInjected } from './drag/DragFileInlay.tsx'
 import { insertPathIntoDraft } from './drag/file-drag.ts'
 import { FileAttachmentQueue, uploadAttachment, checkAttachment, summarizeAttachment } from './drag/attachments.ts'
@@ -154,6 +156,42 @@ export function apply(ctx: ClientContext): void {
       const shell = input.for(actx)
       return attachDraftImages(conversation as unknown as DraftAttachmentConversation, shell, sessionId, files)
     }
+    const desktop = getScreenshotBridge()
+    if (desktop) scope.effect(() => {
+      const screenshot = bindScreenshotComposer(desktop, {
+        current(): ScreenshotTarget | undefined {
+          // Main view retention is authoritative. During a transition there may
+          // be zero or two retained rows, so neither is a safe capture target.
+          const rows = Object.values(sessions.list.getSnapshot().byId ?? {})
+            .filter(row => (row.retainedBy?.mainView ?? 0) > 0)
+          const row = rows.length === 1 ? rows[0] : undefined
+          if (!row || row.origin === 'subagent') return undefined
+          const binding = sessions.binding(row.id)
+          if (!binding || !conversation.input) return undefined
+          const shell = conversation.input.for(binding.ctx)
+          return {
+            sessionId: row.id,
+            generation: binding,
+            canAttach: () => shell.canInsertReferences(),
+            attach: file => {
+              if (!addDraftImages(row.id, [file])) return false
+              shell.focus()
+              return true
+            },
+            notify: message => shell.notify('error', t(message)),
+          }
+        },
+        subscribe: listener => sessions.list.subscribe(listener),
+      })
+      const removeButton = scope.slots.inject('conversation.input.left', () => scope.slots.register({
+        name: 'conversation.input.left', id: 'desktop-region-screenshot', order: 45, locale: NS,
+        inject: sessionId => ({
+          platform: desktop.shellContext?.platform,
+          startScreenshot() { void screenshot.start(sessionId) },
+        }),
+      }, ScreenshotButton))
+      return () => { removeButton(); screenshot.dispose() }
+    }, 'aionui: desktop screenshot composer')
     insertPathIntoCurrentDraft = (path: string): boolean => {
       const sessionId = currentSessionId(sessions.list.getSnapshot())
       return insertPath(sessionId, path)

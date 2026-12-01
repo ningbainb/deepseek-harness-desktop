@@ -30,6 +30,7 @@ A large glob page returns a path preview and a reference to the complete page. R
 | `fast_diff` | Compare proposed text with a file. Distant replacements at aligned line numbers yield separate hunks. A line-ending-only change is identified explicitly. |
 | `fast_replace` | Preview literal replacements in a file or directory. Inspect any `skippedPaths` and `truncationReasons`. Applying with `dryRun: false` rescans the files and checks the observed revisions at write time. |
 | `fast_read_table` | Read CSV or TSV with column selection and zero-based row paging. UTF-8 BOMs, multiline quoted values and a final quoted empty record are supported. A spill retains the full ordered projection within the reference quota. |
+| `fast_analyze_table` | Analyze a workspace UTF-8 CSV or TSV with a header and up to 100,000 data rows and 32 MiB. Preview the first 16 columns and request counts, sums, minimums, maximums, and averages for named columns, optionally grouped by one column. Empty and non-numeric cells are reported separately. Large summaries use a session-scoped result reference. |
 | `fast_result` | Read, filter or project an immutable snapshot in its originating session. `equals` accepts up to 16 keys, `fields` up to 32 names. Use the returned raw row index for a field larger than the page budget. See the cursor example below. |
 
 ## From repository overview to a line of code

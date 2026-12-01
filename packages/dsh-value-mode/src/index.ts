@@ -14,7 +14,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
-import type {} from '@deepseek-ai/dsh-llm'
+import type { TokenUsage } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-agent'
 
 import {
@@ -36,6 +36,7 @@ import {
 } from './core/policy.ts'
 import { createConsultExpertTool } from './core/expert.ts'
 import { valueModeState } from './core/state.ts'
+import { createSessionControlTools, createSessionUsage } from './core/session-controls.ts'
 import { assessValueModeHealth } from './core/model-selection.ts'
 import { routedCallConfig } from './core/routed-call.ts'
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters, type RouteParameters } from './core/runtime-telemetry.ts'
@@ -152,9 +153,22 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   const currentSource = (): ValueModeConfig => Object.fromEntries(Object.entries(initialConfig).map(([key, field]) => [key,
     typeof field === 'object' && field !== null && 'get' in field && typeof field.get === 'function'
       ? field.get() : field]))
-  const routedRequestAttempts = new Map<string, { timestamp: number; params: RouteParameters }>()
-  const streams = new Map<string, string>()
+  type RoutedAttempt = { timestamp: number; params: RouteParameters; sessionId: string }
+  const routedRequestAttempts = new Map<string, RoutedAttempt>()
+  const streams = new Map<string, { key: string; attempt: RoutedAttempt; usage?: TokenUsage }>()
   const presetBySessionId = new Map<string, string | null>()
+
+  ctx.on('session/disposed', session => {
+    const sessionId = String(session.id)
+    valueModeState.releaseSession(sessionId)
+    presetBySessionId.delete(sessionId)
+    for (const [key, attempt] of routedRequestAttempts) {
+      if (attempt.sessionId === sessionId) routedRequestAttempts.delete(key)
+    }
+    for (const [key, { attempt }] of streams) {
+      if (attempt.sessionId === sessionId) streams.delete(key)
+    }
+  })
 
   // Track live preset switches while a session is blank; header.agentPreset is
   // deep-frozen at creation time and becomes stale once the user switches presets.
@@ -195,7 +209,9 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
       if (typeof oldest !== 'string') break
       routedRequestAttempts.delete(oldest)
     }
-    for (const [stream, key] of streams) if (!routedRequestAttempts.has(key)) streams.delete(stream)
+    for (const [stream, { key, attempt }] of streams) {
+      if (routedRequestAttempts.get(key) !== attempt) streams.delete(stream)
+    }
   }
 
   // Register the named agent preset independently of the settings switch so
@@ -207,6 +223,19 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
   // Register the consult_expert tool
   ctx.tools.register(createConsultExpertTool(ctx, () => currentSource()))
 
+  ctx.inject(['userScope', 'sessions', 'approval'], ownerCtx => {
+    const usage = createSessionUsage()
+    ownerCtx.on('session/event', (session, event) => {
+      if (event.type === 'assistant/message') usage.record(session, event.data.usage)
+    })
+    for (const tool of createSessionControlTools(ownerCtx, {
+      config: currentSource,
+      defaultExpert: () => readDefaultExpert(ownerCtx),
+      selected: agent => resolveSessionAgentPreset(ownerCtx, agent, presetBySessionId) === 'value-mode',
+      usage: usage.read,
+    })) ownerCtx.tools.register(tool)
+  })
+
   // Inject concise role-specific guidance for the controller and child agents.
   ctx.systemPrompt.section({
     name: VALUE_MODE_SECTION_NAME,
@@ -215,7 +244,9 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
       if (resolveSessionAgentPreset(ctx, assembly.agent as SessionAwareAgent | undefined, presetBySessionId) !== 'value-mode') {
         return ''
       }
-      const config = resolveEffectiveConfig(currentSource(), readDefaultExpert(ctx))
+      const agent = assembly.agent
+      const source = resolveSessionConfig(currentSource(), agent ? valueModeState.getSessionOverride(agent.session.id) : undefined)
+      const config = resolveEffectiveConfig(source, readDefaultExpert(ctx))
       if (!isEffectivelyActive(config)) {
         return ''
       }
@@ -268,7 +299,7 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     if (key !== undefined) {
       const now = Date.now()
       pruneRoutedRequestAttempts(now)
-      routedRequestAttempts.set(key, { timestamp: now, params })
+      routedRequestAttempts.set(key, { timestamp: now, params, sessionId })
     }
     emitValueModeRuntimeTelemetry({
       event: 'cost_mode_route', params, timestamp: new Date().toISOString(),
@@ -292,17 +323,23 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     const stream = `${agent.id}:${frame.attemptId}`
     if (frame.type === 'start') {
       const key = requestKey({ agent, turn: frame.turn, step: frame.step })
-      if (key && routedRequestAttempts.has(key)) streams.set(stream, key)
+      const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
+      if (key !== undefined && attempt) streams.set(stream, { key, attempt })
       return
     }
-    if (frame.type !== 'end') return
-    const key = streams.get(stream)
+    const active = streams.get(stream)
+    if (!active) return
+    if (frame.type === 'chunk') {
+      if (frame.chunk.type === 'usage') active.usage = frame.chunk.usage
+      return
+    }
     streams.delete(stream)
-    const attempt = key === undefined ? undefined : routedRequestAttempts.get(key)
-    if (!attempt || key === undefined) return
+    const { key, attempt, usage } = active
+    if (routedRequestAttempts.get(key) !== attempt) return
     if (frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/attempt') return
     routedRequestAttempts.delete(key)
     const success = frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message'
+    if (success && usage) valueModeState.recordRouteUsage(agent.id, attempt.params.role, usage)
     emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
       params: { ...attempt.params, result: success ? 'success' : 'cancelled', error_type: success ? 'none' : 'cancelled' } })
   })

@@ -1,4 +1,4 @@
 export declare const RESIDENT_TOOLS: readonly ["fast_read_files", "fast_search", "fast_edit_batch", "fast_discover"];
-export declare const SPECIALIZED_TOOLS: readonly ["fast_stat", "fast_diff", "fast_replace", "fast_read_table", "fast_result", "fast_outline", "fast_ast_search", "fast_ast_rewrite", "fast_repo_map", "fast_find", "fast_follow"];
-export declare const ALL_FAST_OPS_TOOLS: readonly ["fast_read_files", "fast_search", "fast_edit_batch", "fast_discover", "fast_stat", "fast_diff", "fast_replace", "fast_read_table", "fast_result", "fast_outline", "fast_ast_search", "fast_ast_rewrite", "fast_repo_map", "fast_find", "fast_follow"];
+export declare const SPECIALIZED_TOOLS: readonly ["fast_stat", "fast_diff", "fast_replace", "fast_read_table", "fast_analyze_table", "fast_result", "fast_outline", "fast_ast_search", "fast_ast_rewrite", "fast_repo_map", "fast_find", "fast_follow"];
+export declare const ALL_FAST_OPS_TOOLS: readonly ["fast_read_files", "fast_search", "fast_edit_batch", "fast_discover", "fast_stat", "fast_diff", "fast_replace", "fast_read_table", "fast_analyze_table", "fast_result", "fast_outline", "fast_ast_search", "fast_ast_rewrite", "fast_repo_map", "fast_find", "fast_follow"];
 //# sourceMappingURL=tool-names.d.ts.map

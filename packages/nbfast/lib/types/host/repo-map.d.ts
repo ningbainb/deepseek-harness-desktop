@@ -1,8 +1,8 @@
 import { type CodeSelection } from './code-files.ts';
-export declare function resolveGitExecutable(workspace: string): Promise<string | undefined>;
+export declare function resolveGitExecutable(workspace: string, environment?: NodeJS.ProcessEnv): Promise<string | undefined>;
 export declare function mapRepository(root: string, params: CodeSelection & {
     maxTokens?: number;
-}, signal?: AbortSignal): Promise<{
+}, signal?: AbortSignal, environment?: NodeJS.ProcessEnv): Promise<{
     ok: boolean;
     error: string;
     map?: undefined;

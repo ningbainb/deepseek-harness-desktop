@@ -52,6 +52,11 @@ declare class ValueModeStateManager {
         inputTokens?: number;
         outputTokens?: number;
     }): void;
+    recordRouteUsage(sessionId: string, role: 'main' | 'subagent', usage: {
+        inputTokens: number;
+        outputTokens: number;
+    }): void;
+    releaseSession(sessionId: string): void;
     recordConsultation(sessionId: string, record: Omit<ConsultationRecord, 'id' | 'timestamp'>): void;
     getConsultationHistory(sessionId: string): ConsultationRecord[];
     recordExecutorFailure(sessionId: string): void;

@@ -11,6 +11,7 @@ import { resolvePricingConfig } from './pricing.ts'
 import type { PriceMode } from './pricing.ts'
 import { BalanceService } from './balance-service.ts'
 import { LedgerStore } from './ledger-store.ts'
+import type { RecordUsageOptions } from './ledger-store.ts'
 import { makeLiveStatsRoutes } from './routes.ts'
 
 /** Services required by the host projection plugin. */
@@ -51,6 +52,11 @@ function fieldValue<T>(field: ConfigField<T> | undefined, fallback: T): T {
 }
 
 declare module '@deepseek-ai/cordis' {
+  interface Context {
+    communityCouncilUsage: {
+      record(sample: RecordUsageOptions & { model: string; dedupeKey: string }): void
+    }
+  }
   interface Events {
     'loader/volatile-update'(paths: readonly (readonly string[])[]): void
   }
@@ -119,6 +125,15 @@ export async function apply(
       await previous?.dispose()
     })
   }, 'live-stats: projection lifecycle')
+
+  ctx.effect(() => ctx.provide('communityCouncilUsage', {
+    record(sample) {
+      if (disposed || current().enabled === false) return
+      const counts = [sample.inputTokens, sample.outputTokens, sample.cacheReadTokens ?? 0, sample.cacheWriteTokens ?? 0]
+      if (counts.some(count => !Number.isSafeInteger(count) || count < 0)) return
+      ledgerStore.recordUsage({ ...sample, countTurn: false })
+    },
+  }), 'live-stats: council model usage')
 
   // Persist every settled step into the ledger. The projection fold stays
   // pure (it replays on cold loads), so recording lives in this runtime

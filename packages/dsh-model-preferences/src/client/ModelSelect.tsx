@@ -254,6 +254,14 @@ export function ModelSelect(props: ModelSelectProps) {
     setError(null)
   }
 
+  const openRelay = (tier?: 'claude' | 'gpt' | 'multi'): void => {
+    close()
+    triggerRef.current?.focus()
+    document.dispatchEvent(new CustomEvent('dsh-relay-sign-in-required', {
+      detail: { source: 'model-picker', autoConnect: tier === undefined, ...(tier && { tier }) },
+    }))
+  }
+
   const menuControls = {
     locked: locked || busy,
     dismiss: () => {
@@ -471,10 +479,7 @@ export function ModelSelect(props: ModelSelectProps) {
                         type="button"
                         role="menuitem"
                         className={styles.option}
-                        onClick={() => {
-                          close()
-                          document.dispatchEvent(new CustomEvent('dsh-relay-sign-in-required', { detail: { source: 'model-picker', tier, autoConnect: false } }))
-                        }}
+                        onClick={() => openRelay(tier)}
                       >
                         <span className={styles.optionCopy}>
                           <span className={styles.modelName}>{t(`relayShowcase.${tier}Name`)}</span>
@@ -489,6 +494,12 @@ export function ModelSelect(props: ModelSelectProps) {
               {state.status === 'ready' && options.length === 0 && acpModels.length === 0 && !(relayAccessAvailable && !hasConfiguredRelay) && (
                 <div className={styles.empty}>{t('status.empty')}</div>
               )}
+              {relayAccessAvailable && <div className={styles.relayFooter}>
+                <button type="button" role="menuitem" className={styles.cell} disabled={locked || busy} onClick={() => openRelay()}>
+                  <span className={styles.cellLabel}>{t('action.bai')}</span>
+                  <span aria-hidden="true" className={styles.cellChevron} />
+                </button>
+              </div>}
             </>
           )}
 

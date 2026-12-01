@@ -16,7 +16,7 @@ export declare function searchAst(root: string, params: PatternSelection & {
     contextLines?: number;
     offset?: number;
     limit?: number;
-}, signal?: AbortSignal): Promise<{
+}, signal?: AbortSignal, environment?: NodeJS.ProcessEnv): Promise<{
     ok: boolean;
     error: string;
     parser?: undefined;
@@ -52,6 +52,7 @@ interface RewriteParams extends PatternSelection {
 }
 export declare function rewriteAst(root: string, params: RewriteParams, options?: {
     signal?: AbortSignal;
+    environment?: NodeJS.ProcessEnv;
     checkWrite?: WorkspaceWriteCheck;
     beforeWrite?: (paths: string[]) => Promise<void>;
 }): Promise<{

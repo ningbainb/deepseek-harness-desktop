@@ -67,6 +67,8 @@ export interface RecordUsageOptions {
   outputTokens: number
   cacheReadTokens?: number
   cacheWriteTokens?: number
+  /** Auxiliary requests contribute real tokens without adding a conversational step. */
+  countTurn?: boolean
   /** Maximum rolling one-second streamed-output rate for this step. */
   peakTps?: number
   /** @deprecated Use peakTps. Kept for callers using the pre-rolling API. */
@@ -122,7 +124,10 @@ export class LedgerStore {
       }
       if (Array.isArray(data.records)) {
         for (const rec of data.records) {
-          if (rec?.date) this.records.set(rec.date, { ...rec, cacheSavedCost: rec.cacheSavedCost ?? 0 })
+          if (rec?.date) this.records.set(rec.date, {
+            ...rec, cacheSavedCost: rec.cacheSavedCost ?? 0,
+            byModel: Object.assign(Object.create(null), rec.byModel),
+          })
         }
       }
       if (data.peakTpsVersion === PEAK_TPS_ALGORITHM_VERSION
@@ -209,7 +214,7 @@ export class LedgerStore {
         estimatedCost: 0,
         turns: 0,
         cacheSavedCost: 0,
-        byModel: {},
+        byModel: Object.create(null),
       }
       this.records.set(dateStr, rec)
     }
@@ -221,14 +226,15 @@ export class LedgerStore {
     rec.cacheWriteTokens += cacheWrite
     rec.estimatedCost += cost
     rec.cacheSavedCost += cacheSaved
-    rec.turns += 1
+    const steps = options.countTurn === false ? 0 : 1
+    rec.turns += steps
 
     if (!rec.byModel[model]) {
       rec.byModel[model] = { tokens: 0, cost: 0, turns: 0 }
     }
     rec.byModel[model].tokens += total
     rec.byModel[model].cost += cost
-    rec.byModel[model].turns += 1
+    rec.byModel[model].turns += steps
 
     if (options.dedupeKey !== undefined) {
       this.dedupeSet.add(options.dedupeKey)
@@ -251,7 +257,7 @@ export class LedgerStore {
     let cacheSavedTokens = 0
     let cacheSavedCost = 0
 
-    const modelTotals: Record<string, { tokens: number; cost: number; turns: number }> = {}
+    const modelTotals: Record<string, { tokens: number; cost: number; turns: number }> = Object.create(null)
 
     for (const rec of this.records.values()) {
       totalTokens += rec.totalTokens

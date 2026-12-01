@@ -28,6 +28,7 @@ export declare class FastOpsController implements FastOpsResultsService {
     private readonly applied;
     private readonly liveAgents;
     private applying;
+    private childEnvironment;
     private readonly ctx;
     private readonly getSettings;
     constructor(options: {
@@ -36,6 +37,8 @@ export declare class FastOpsController implements FastOpsResultsService {
     });
     private cacheScope;
     isAstAvailable(): Promise<boolean>;
+    tableAnalysisState(agent: AgentLike): 'available' | 'connected' | 'unavailable';
+    enableTableAnalysis(agent: AgentLike): boolean;
     putText(input: Parameters<FastOpsResultsService['putText']>[0]): StorageReference | undefined;
     private recordSpill;
     private revealTool;

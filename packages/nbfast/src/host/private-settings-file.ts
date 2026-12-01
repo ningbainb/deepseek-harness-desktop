@@ -54,7 +54,9 @@ export function updatePrivateSettings<T extends { settings: unknown }>(
 }
 
 /** Replace a settings file; a Windows filesystem can require moving the previous file aside. */
-export async function replacePrivateJson(target: string, value: unknown, platform: NodeJS.Platform, move = rename): Promise<void> {
+export async function replacePrivateJson(
+  target: string, value: unknown, platform: NodeJS.Platform, move = rename, { backupOnWindows = true } = {},
+): Promise<void> {
   const content = JSON.stringify(value, null, 2) + '\n'
   const suffix = randomUUID()
   const temporary = target + '.tmp-' + suffix
@@ -64,6 +66,7 @@ export async function replacePrivateJson(target: string, value: unknown, platfor
   try {
     try {
       await file.writeFile(content, 'utf8')
+      if (!backupOnWindows) await file.sync()
     } finally {
       await file.close()
     }
@@ -71,7 +74,7 @@ export async function replacePrivateJson(target: string, value: unknown, platfor
       await move(temporary, target)
       return
     } catch (error) {
-      if (platform !== 'win32' || !windowsReplaceErrors.has((error as NodeJS.ErrnoException).code ?? '')) throw error
+      if (!backupOnWindows || platform !== 'win32' || !windowsReplaceErrors.has((error as NodeJS.ErrnoException).code ?? '')) throw error
       const existing = await lstat(target).catch((statError: NodeJS.ErrnoException) => {
         if (statError.code === 'ENOENT') throw error
         throw statError

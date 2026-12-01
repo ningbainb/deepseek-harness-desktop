@@ -38,7 +38,13 @@
     "prepare": "tsdown --config-loader native"
   },
   "dependencies": {
-    "ignore": "7.0.17"
+    "@duckdb/duckdb-wasm": "1.32.0",
+    "apache-arrow": "17.0.0",
+    "hyparquet": "1.33.2",
+    "hyparquet-compressors": "1.1.1",
+    "ignore": "7.0.17",
+    "saxes": "6.0.0",
+    "yauzl": "3.4.0"
   },
   "optionalDependencies": {
     "@ast-grep/lang-c": "0.0.6",
@@ -63,6 +69,7 @@
     "@ningbainb/dsh-user-scope": "workspace:*",
     "@types/node": "^22.20.0",
     "@types/react": "~18.3.1",
+    "@types/yauzl": "3.4.0",
     "jsdom": "29.1.1",
     "lightningcss": "^1.32.0",
     "react": "^18.3.1",

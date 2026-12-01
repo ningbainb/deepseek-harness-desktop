@@ -13,6 +13,7 @@ import { isEffectivelyActive, isCompleteModelRoute, resolveEffectiveConfig, reso
 import { buildSystemPromptGuidance, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, } from "./core/policy.js";
 import { createConsultExpertTool } from "./core/expert.js";
 import { valueModeState } from "./core/state.js";
+import { createSessionControlTools, createSessionUsage } from "./core/session-controls.js";
 import { assessValueModeHealth } from "./core/model-selection.js";
 import { routedCallConfig } from "./core/routed-call.js";
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters } from "./core/runtime-telemetry.js";
@@ -104,6 +105,19 @@ export function apply(ctx, initialConfig = {}) {
     const routedRequestAttempts = new Map();
     const streams = new Map();
     const presetBySessionId = new Map();
+    ctx.on('session/disposed', session => {
+        const sessionId = String(session.id);
+        valueModeState.releaseSession(sessionId);
+        presetBySessionId.delete(sessionId);
+        for (const [key, attempt] of routedRequestAttempts) {
+            if (attempt.sessionId === sessionId)
+                routedRequestAttempts.delete(key);
+        }
+        for (const [key, { attempt }] of streams) {
+            if (attempt.sessionId === sessionId)
+                streams.delete(key);
+        }
+    });
     ctx.on('agent-preset/selected', (sessionId, agentPreset) => {
         if (typeof sessionId !== 'string' || sessionId.length === 0)
             return;
@@ -137,9 +151,10 @@ export function apply(ctx, initialConfig = {}) {
                 break;
             routedRequestAttempts.delete(oldest);
         }
-        for (const [stream, key] of streams)
-            if (!routedRequestAttempts.has(key))
+        for (const [stream, { key, attempt }] of streams) {
+            if (routedRequestAttempts.get(key) !== attempt)
                 streams.delete(stream);
+        }
     };
     // Register the named agent preset independently of the settings switch so
     // it appears beside the other modes in dsh-mode-switcher immediately after
@@ -148,6 +163,20 @@ export function apply(ctx, initialConfig = {}) {
     declareBundledPreset(ctx, 'value-mode', join(bundledPresetsRoot(), 'value-mode'));
     // Register the consult_expert tool
     ctx.tools.register(createConsultExpertTool(ctx, () => currentSource()));
+    ctx.inject(['userScope', 'sessions', 'approval'], ownerCtx => {
+        const usage = createSessionUsage();
+        ownerCtx.on('session/event', (session, event) => {
+            if (event.type === 'assistant/message')
+                usage.record(session, event.data.usage);
+        });
+        for (const tool of createSessionControlTools(ownerCtx, {
+            config: currentSource,
+            defaultExpert: () => readDefaultExpert(ownerCtx),
+            selected: agent => resolveSessionAgentPreset(ownerCtx, agent, presetBySessionId) === 'value-mode',
+            usage: usage.read,
+        }))
+            ownerCtx.tools.register(tool);
+    });
     // Inject concise role-specific guidance for the controller and child agents.
     ctx.systemPrompt.section({
         name: VALUE_MODE_SECTION_NAME,
@@ -156,7 +185,9 @@ export function apply(ctx, initialConfig = {}) {
             if (resolveSessionAgentPreset(ctx, assembly.agent, presetBySessionId) !== 'value-mode') {
                 return '';
             }
-            const config = resolveEffectiveConfig(currentSource(), readDefaultExpert(ctx));
+            const agent = assembly.agent;
+            const source = resolveSessionConfig(currentSource(), agent ? valueModeState.getSessionOverride(agent.session.id) : undefined);
+            const config = resolveEffectiveConfig(source, readDefaultExpert(ctx));
             if (!isEffectivelyActive(config)) {
                 return '';
             }
@@ -201,7 +232,7 @@ export function apply(ctx, initialConfig = {}) {
         if (key !== undefined) {
             const now = Date.now();
             pruneRoutedRequestAttempts(now);
-            routedRequestAttempts.set(key, { timestamp: now, params });
+            routedRequestAttempts.set(key, { timestamp: now, params, sessionId });
         }
         emitValueModeRuntimeTelemetry({
             event: 'cost_mode_route', params, timestamp: new Date().toISOString(),
@@ -222,21 +253,29 @@ export function apply(ctx, initialConfig = {}) {
         const stream = `${agent.id}:${frame.attemptId}`;
         if (frame.type === 'start') {
             const key = requestKey({ agent, turn: frame.turn, step: frame.step });
-            if (key && routedRequestAttempts.has(key))
-                streams.set(stream, key);
+            const attempt = key === undefined ? undefined : routedRequestAttempts.get(key);
+            if (key !== undefined && attempt)
+                streams.set(stream, { key, attempt });
             return;
         }
-        if (frame.type !== 'end')
+        const active = streams.get(stream);
+        if (!active)
             return;
-        const key = streams.get(stream);
+        if (frame.type === 'chunk') {
+            if (frame.chunk.type === 'usage')
+                active.usage = frame.chunk.usage;
+            return;
+        }
         streams.delete(stream);
-        const attempt = key === undefined ? undefined : routedRequestAttempts.get(key);
-        if (!attempt || key === undefined)
+        const { key, attempt, usage } = active;
+        if (routedRequestAttempts.get(key) !== attempt)
             return;
         if (frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/attempt')
             return;
         routedRequestAttempts.delete(key);
         const success = frame.outcome.kind === 'committed' && frame.outcome.eventType === 'assistant/message';
+        if (success && usage)
+            valueModeState.recordRouteUsage(agent.id, attempt.params.role, usage);
         emitValueModeRuntimeTelemetry({ event: 'cost_mode_route', timestamp: new Date().toISOString(),
             params: { ...attempt.params, result: success ? 'success' : 'cancelled', error_type: success ? 'none' : 'cancelled' } });
     });

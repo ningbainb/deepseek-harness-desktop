@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { extname } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import type { DynamicLangRegistrations, Edit } from '@ast-grep/napi'
+import { safeChildEnvironment } from './safe-child-environment.ts'
 import { type CodeSelection, readWorkspaceCodeFile, selectCodeFiles } from './code-files.ts'
 
 type BuiltinLanguage = 'TypeScript' | 'Tsx' | 'JavaScript' | 'Html' | 'Css'
@@ -67,13 +68,13 @@ export async function isNativeAstAvailable(): Promise<boolean> {
   return await loadNativeCore() !== undefined
 }
 
-function preflightDynamicRegistration(registrations: DynamicLangRegistrations): Promise<boolean> {
+function preflightDynamicRegistration(registrations: DynamicLangRegistrations, environment: NodeJS.ProcessEnv): Promise<boolean> {
   const entry = pathToFileURL(createRequire(import.meta.url).resolve('@ast-grep/napi')).href
   const script = [
     'const napi = await import(process.argv[1])',
     'napi.registerDynamicLanguage(JSON.parse(process.argv[2]))',
   ].join('\n')
-  const env: NodeJS.ProcessEnv = { ...process.env, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }
+  const env: NodeJS.ProcessEnv = { ...environment, ...(process.versions.electron ? { ELECTRON_RUN_AS_NODE: '1' } : {}) }
   // A caller's Node preloads are unrelated to testing whether the bundled grammars can load.
   delete env.NODE_OPTIONS
   return new Promise(resolve => {
@@ -83,7 +84,7 @@ function preflightDynamicRegistration(registrations: DynamicLangRegistrations): 
   })
 }
 
-export function loadSyntaxApi(): Promise<SyntaxApi | undefined> {
+export function loadSyntaxApi(environment = safeChildEnvironment()): Promise<SyntaxApi | undefined> {
   nativeApi ??= loadNativeCore().then(async api => {
     if (!api) return undefined
     const results = await Promise.allSettled(Object.entries(GRAMMARS).map(async ([language, pkg]) => {
@@ -97,7 +98,7 @@ export function loadSyntaxApi(): Promise<SyntaxApi | undefined> {
       result.status === 'fulfilled' && result.value ? [result.value] : [],
     ))
     let dynamicEnabled = false
-    if (Object.keys(registrations).length > 0 && await preflightDynamicRegistration(registrations).catch(() => false)) {
+    if (Object.keys(registrations).length > 0 && await preflightDynamicRegistration(registrations, environment).catch(() => false)) {
       try {
         // The upstream binding stores one process-wide registration snapshot.
         api.registerDynamicLanguage(registrations)
@@ -275,10 +276,11 @@ export async function outlineWorkspace(
   root: string,
   params: CodeSelection & { maxSymbols?: number },
   signal?: AbortSignal,
+  environment?: NodeJS.ProcessEnv,
 ) {
   const { paths, bounded, error } = await selectCodeFiles(root, params, 40, signal)
   if (error) return { ok: false, error }
-  const api = await loadSyntaxApi()
+  const api = await loadSyntaxApi(environment)
   const limit = Math.max(1, Math.min(200, params.maxSymbols ?? 120))
   let remaining = limit
   const files = []

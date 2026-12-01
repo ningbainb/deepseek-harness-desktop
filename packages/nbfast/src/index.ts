@@ -103,6 +103,10 @@ export function apply(ctx: Context): void {
   })
   const results: FastOpsResultsService = { putText: input => controller.putText(input) }
   ctx.provide(FAST_OPS_RESULTS_SERVICE, results)
+  ctx.provide('fastOpsTableCapability', {
+    state: controller.tableAnalysisState.bind(controller),
+    enable: controller.enableTableAnalysis.bind(controller),
+  })
 
   void readSettings(home).then((loaded) => {
     cachedSettings = loaded

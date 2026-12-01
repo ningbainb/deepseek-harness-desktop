@@ -5,6 +5,21 @@ import { tmpdir } from 'node:os'
 import { readFileSync, unlinkSync, existsSync, writeFileSync } from 'node:fs'
 
 describe('LedgerStore', () => {
+  it('records auxiliary tokens once without counting conversational steps', () => {
+    const tempFile = join(tmpdir(), 'test-council-ledger-' + process.pid + '-' + Date.now() + '.json')
+    try {
+      const store = new LedgerStore({ filePath: tempFile })
+      const sample = { model: 'constructor', inputTokens: 2, outputTokens: 3, cacheReadTokens: 4, countTurn: false, dedupeKey: 'council:fixture' }
+      expect(store.recordUsage(sample)).toBe(true)
+      expect(store.recordUsage(sample)).toBe(false)
+      const reopened = new LedgerStore({ filePath: tempFile })
+      expect(reopened.getSummary()).toMatchObject({ totalTokens: 9, totalTurns: 0 })
+      expect(reopened.recordUsage(sample)).toBe(false)
+    } finally {
+      if (existsSync(tempFile)) unlinkSync(tempFile)
+    }
+  })
+
   it('records usage, aggregates totals, models, and calculates 52-week heatmap', () => {
     const tempFile = join(tmpdir(), `test-ledger-${Date.now()}.json`)
     if (existsSync(tempFile)) unlinkSync(tempFile)

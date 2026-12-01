@@ -11,5 +11,7 @@ export declare function updatePrivateSettings<T extends {
     settings: unknown;
 }>(filename: string, platform: NodeJS.Platform, prepare: (target: string) => T | Promise<T>): Promise<T>;
 /** Replace a settings file; a Windows filesystem can require moving the previous file aside. */
-export declare function replacePrivateJson(target: string, value: unknown, platform: NodeJS.Platform, move?: typeof rename): Promise<void>;
+export declare function replacePrivateJson(target: string, value: unknown, platform: NodeJS.Platform, move?: typeof rename, { backupOnWindows }?: {
+    backupOnWindows?: boolean | undefined;
+}): Promise<void>;
 //# sourceMappingURL=private-settings-file.d.ts.map

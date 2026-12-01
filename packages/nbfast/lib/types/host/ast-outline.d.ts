@@ -36,7 +36,7 @@ interface SyntaxApi {
 }
 export declare function languageFor(path: string): Language | undefined;
 export declare function isNativeAstAvailable(): Promise<boolean>;
-export declare function loadSyntaxApi(): Promise<SyntaxApi | undefined>;
+export declare function loadSyntaxApi(environment?: NodeJS.ProcessEnv): Promise<SyntaxApi | undefined>;
 export interface OutlineSymbol {
     name: string;
     kind: string;
@@ -55,7 +55,7 @@ export declare function outlineSource(path: string, text: string, api: SyntaxApi
 };
 export declare function outlineWorkspace(root: string, params: CodeSelection & {
     maxSymbols?: number;
-}, signal?: AbortSignal): Promise<{
+}, signal?: AbortSignal, environment?: NodeJS.ProcessEnv): Promise<{
     ok: boolean;
     error: string;
     files?: undefined;

@@ -1,0 +1,3 @@
+- insert:
+    - id: council
+      name: '@ningbainb/dsh-council'

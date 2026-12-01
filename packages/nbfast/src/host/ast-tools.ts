@@ -27,11 +27,12 @@ export async function searchAst(
   root: string,
   params: PatternSelection & { contextLines?: number; offset?: number; limit?: number },
   signal?: AbortSignal,
+  environment?: NodeJS.ProcessEnv,
 ) {
   if (typeof params.pattern !== 'string' || !params.pattern.trim() || params.pattern.length > 1000) return { ok: false, error: 'invalid-pattern' }
   const selected = await selectCodeFiles(root, params, 500, signal)
   if (selected.error) return { ok: false, error: selected.error }
-  const api = await loadSyntaxApi()
+  const api = await loadSyntaxApi(environment)
   const nativePaths = selected.paths.filter(path => {
     const language = languageFor(path)
     return language && api?.supports(language)
@@ -165,14 +166,14 @@ async function stillCurrent(root: string, file: RewriteFile, revision: string): 
 export async function rewriteAst(
   root: string,
   params: RewriteParams,
-  options: { signal?: AbortSignal; checkWrite?: WorkspaceWriteCheck; beforeWrite?: (paths: string[]) => Promise<void> } = {},
+  options: { signal?: AbortSignal; environment?: NodeJS.ProcessEnv; checkWrite?: WorkspaceWriteCheck; beforeWrite?: (paths: string[]) => Promise<void> } = {},
 ) {
   if (typeof params.pattern !== 'string' || !params.pattern.trim() || params.pattern.length > 1000
     || typeof params.replacement !== 'string' || params.replacement.length > 8192) return { ok: false, error: 'invalid-rewrite' }
   const selected = await selectCodeFiles(root, params, 160, options.signal)
   if (selected.error) return { ok: false, error: selected.error }
   if (selected.bounded) return { ok: false, error: 'rewrite-scan-limit-narrow-selection' }
-  const api = await loadSyntaxApi()
+  const api = await loadSyntaxApi(options.environment)
   if (!api) return { ok: false, error: 'ast-unavailable' }
   const candidates: RewriteFile[] = []
   const variables = new Set(Array.from(params.pattern.matchAll(METAVARIABLE), match => match[0]))

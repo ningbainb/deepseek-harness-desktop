@@ -1,0 +1,108 @@
+import { describe, expect, it } from 'vitest'
+import { conductCouncil, type CouncilModel, type CouncilRequest } from '../src/core/conduct.ts'
+import { decodeCouncilResult, encodeCouncilResult, parseCouncilInput } from '../src/core/protocol.ts'
+
+const routes = [
+  { provider: 'http-one', model: 'fixture-one' },
+  { provider: 'http-two', model: 'fixture-two' },
+  { provider: 'acp-three', model: 'fixture-three' },
+]
+const verdict = JSON.stringify({ conclusion: 'Final recommendation', consensus: ['Shared view'], differences: ['A material risk'] })
+const run = (mode: 'quick' | 'deep' | 'debate', model: CouncilModel, roster = routes, timeout?: number) =>
+  conductCouncil({ mode, question: 'How should we evaluate the plan?' }, roster, model, new AbortController().signal, timeout)
+
+describe('council orchestration', () => {
+  it('issues concurrent blind proposals and then a single chair request in quick mode', async () => {
+    const calls: CouncilRequest[] = []
+    const pending: (() => void)[] = []
+    const result = await run('quick', async request => {
+      calls.push(request)
+      if (request.phase === 'verdict') return verdict
+      await new Promise<void>(resolve => {
+        pending.push(resolve)
+        if (pending.length === 3) pending.forEach(release => release())
+      })
+      expect(Object.keys(JSON.parse(request.input))).toEqual(['question'])
+      return 'Independent approach'
+    }, routes, 100)
+    expect(calls.map(call => call.phase)).toEqual(['answer', 'answer', 'answer', 'verdict'])
+    expect(result?.conclusion).toBe('Final recommendation')
+    expect(result?.consensus).toEqual(['Shared view'])
+    expect(result?.differences).toEqual(['A material risk'])
+    expect(result && decodeCouncilResult(encodeCouncilResult(result))).toEqual(result)
+  })
+
+  it('withholds route labels and the reviewers own proposal in anonymous ranking', async () => {
+    const result = await run('deep', async request => {
+      if (request.phase === 'answer') return 'Proposal authored by ' + request.route.model + ' on ' + request.route.provider
+      if (request.phase === 'verdict') {
+        expect(JSON.parse(request.input).reviews).toHaveLength(3)
+        return verdict
+      }
+      const data = JSON.parse(request.input)
+      const own = ['A', 'B', 'C'][routes.indexOf(request.route)]
+      expect(data.proposals).toHaveLength(2)
+      expect(data.proposals.map((proposal: { id: string }) => proposal.id)).not.toContain(own)
+      for (const model of routes) {
+        expect(request.input).not.toContain(model.provider)
+        expect(request.input).not.toContain(model.model)
+      }
+      return JSON.stringify({ ranking: [own, data.proposals[0].id, data.proposals[0].id], critique: 'Check requirements' })
+    })
+    expect(result?.reviews.map(review => review.ranking)).toEqual([['B'], ['A'], ['A']])
+    expect(result?.proposals.every(proposal => proposal.text.includes('Proposal authored by'))).toBe(true)
+  })
+
+  it('gives one model two distinct independent roles and one rebuttal per side', async () => {
+    const result = await run('debate', async request => {
+      if (request.phase === 'answer') return request.role === 'red' ? 'In favor' : 'The strongest concern'
+      if (request.phase === 'review') {
+        const input = JSON.parse(request.input)
+        expect(input.proposals[0].role).not.toBe(input.own.role)
+        expect(request.system).toContain('Rebut')
+        return 'My response to the objection'
+      }
+      return verdict
+    }, [routes[2]!])
+    expect(result?.singleModel).toBe(true)
+    expect(result?.proposals.map(proposal => proposal.role)).toEqual(['red', 'blue'])
+    expect(result?.reviews).toHaveLength(2)
+  })
+
+  it('routes around a timed-out model and keeps the round alive', async () => {
+    const calls: CouncilRequest[] = []
+    const result = await run('deep', request => {
+      calls.push(request)
+      if (request.route === routes[0]) return new Promise(() => {})
+      return Promise.resolve(request.phase === 'verdict' ? verdict : 'Retain the available response')
+    }, routes, 12)
+    expect(result?.unavailable).toBe(1)
+    expect(result?.proposals.map(proposal => proposal.id)).toEqual(['B', 'C'])
+    expect(calls.filter(call => call.route === routes[0])).toHaveLength(1)
+    expect(calls.at(-1)?.route).toBe(routes[1])
+  })
+
+  it('falls back to an available response if the chair fails and propagates cancellation', async () => {
+    const result = await run('quick', async request => {
+      if (request.phase === 'verdict') throw new Error('provider down')
+      return 'Usable draft'
+    }, [routes[0]!])
+    expect(result).toMatchObject({ synthesized: false, unavailable: 1, conclusion: 'Usable draft' })
+    const controller = new AbortController()
+    const pending = conductCouncil({ mode: 'quick', question: 'Test' }, routes, () => new Promise(() => {}), controller.signal)
+    controller.abort()
+    await expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+  })
+
+  it('parses explicit existing routes and rejects ambiguous payloads', () => {
+    expect(parseCouncilInput(' deep --models http-one/vendor/model,acp-three/default -- compare the results')).toEqual({
+      mode: 'deep', question: 'compare the results', routes: [
+        { provider: 'http-one', model: 'vendor/model' }, { provider: 'acp-three', model: 'default' },
+      ],
+    })
+    expect(parseCouncilInput(' -- deep learning')).toEqual({ mode: 'quick', question: 'deep learning' })
+    expect(parseCouncilInput('quick --models http-one/model,http-one/model -- duplicate')).toBeUndefined()
+    expect(parseCouncilInput('deep --models bad-route missing-separator')).toBeUndefined()
+    expect(decodeCouncilResult('dsh-council:v1\n{"proposals":[null]}')).toBeUndefined()
+  })
+})

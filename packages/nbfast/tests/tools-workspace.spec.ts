@@ -44,6 +44,17 @@ it('looks up bilingual tools without activating them and preserves legacy select
   expect(discover({ query: 'all' }, exec).activated).toEqual([...SPECIALIZED_TOOLS])
 })
 
+it('enables DuckDB table analysis only for the chosen conversation', () => {
+  const { controller } = mount(fixture())
+  const first = { session: { id: 'local-first' } }
+  const second = { session: { id: 'local-second' } }
+  expect(controller.tableAnalysisState(first)).toBe('available')
+  expect(controller.enableTableAnalysis(first)).toBe(true)
+  expect(controller.tableAnalysisState(first)).toBe('connected')
+  expect(controller.tableAnalysisState(second)).toBe('available')
+  expect(controller.counters.toolsActivated).toBe(1)
+})
+
 it.each([
   ['fast_stat', {path:'data.csv'}, {exists:true, lines:3}],
   ['fast_search', {mode:'grep',pattern:'livevalue'}, {totalMatches:1}],

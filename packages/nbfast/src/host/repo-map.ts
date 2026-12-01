@@ -3,15 +3,16 @@ import { access, realpath, stat } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { delimiter, extname, isAbsolute, join, normalize, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
+import { safeChildEnvironment } from './safe-child-environment.ts'
 import { languageFor, loadSyntaxApi, outlineSource } from './ast-outline.ts'
 import { type CodeSelection, readWorkspaceCodeFile, selectCodeFiles } from './code-files.ts'
 
 const execFileAsync = promisify(execFile)
 
-export async function resolveGitExecutable(workspace: string): Promise<string | undefined> {
+export async function resolveGitExecutable(workspace: string, environment = process.env): Promise<string | undefined> {
   const root = await realpath(workspace).catch(() => undefined)
   if (!root) return undefined
-  const path = Object.entries(process.env).find(([key]) => key.toLowerCase() === 'path')?.[1]
+  const path = Object.entries(environment).find(([key]) => key.toLowerCase() === 'path')?.[1]
   const executable = process.platform === 'win32' ? 'git.exe' : 'git'
   for (const entry of (path ?? '').split(delimiter)) {
     const directory = entry.replace(/^"(.*)"$/u, '$1')
@@ -31,8 +32,8 @@ export async function resolveGitExecutable(workspace: string): Promise<string | 
   return undefined
 }
 
-async function recentChanges(root: string, signal?: AbortSignal): Promise<Map<string, number>> {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)))
+async function recentChanges(root: string, signal: AbortSignal | undefined, environment: NodeJS.ProcessEnv): Promise<Map<string, number>> {
+  const env = Object.fromEntries(Object.entries(environment).filter(([key]) => !/^GIT_/iu.test(key)))
   env.GIT_CONFIG_NOSYSTEM = '1'
   env.GIT_CONFIG_GLOBAL = process.platform === 'win32' ? 'NUL' : '/dev/null'
   env.GIT_CEILING_DIRECTORIES = normalize(root)
@@ -40,7 +41,7 @@ async function recentChanges(root: string, signal?: AbortSignal): Promise<Map<st
   env.GIT_NO_LAZY_FETCH = '1'
   env.GIT_OPTIONAL_LOCKS = '0'
   try {
-    const git = await resolveGitExecutable(root)
+    const git = await resolveGitExecutable(root, environment)
     if (!git) return new Map()
     const { stdout } = await execFileAsync(git, [
       '--no-pager', '-c', 'core.fsmonitor=false', '-c', `core.hooksPath=${env.GIT_CONFIG_GLOBAL}`,
@@ -80,11 +81,11 @@ function isMapSource(path: string): boolean {
   return language ? language !== 'json' : TEXT_OUTLINE_EXTENSIONS.has(extname(path).toLowerCase())
 }
 
-export async function mapRepository(root: string, params: CodeSelection & { maxTokens?: number }, signal?: AbortSignal) {
+export async function mapRepository(root: string, params: CodeSelection & { maxTokens?: number }, signal?: AbortSignal, environment = safeChildEnvironment()) {
   const selected = await selectCodeFiles(root, params, 700, signal)
   if (selected.error) return { ok: false, error: selected.error }
   const maxTokens = Math.max(40, Math.min(12_000, params.maxTokens ?? 4000))
-  const [api, churn] = await Promise.all([loadSyntaxApi(), recentChanges(root, signal)])
+  const [api, churn] = await Promise.all([loadSyntaxApi(environment), recentChanges(root, signal, environment)])
   const score = (path: string) => 3 * Math.log2(1 + (churn.get(path) ?? 0))
     + (isMapSource(path) ? 2 : 0) - Math.min(5, path.split('/').length) * 0.5
   const ordered = selected.paths.sort((a, b) => score(b) - score(a) || a.localeCompare(b)).slice(0, 200)

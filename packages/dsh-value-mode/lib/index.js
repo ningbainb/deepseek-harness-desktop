@@ -125,31 +125,36 @@ function buildExpertSystemPrompt(purpose) {
 }
 //#endregion
 //#region src/core/state.ts
+const MAX_TRACKED_SESSIONS = 4096;
+const MAX_TRACKED_TURNS = 64;
 var ValueModeStateManager = class {
 	sessions = /* @__PURE__ */ new Map();
 	globalExecutorCalls = 0;
 	globalExpertCalls = 0;
 	getSessionState(sessionId) {
 		let state = this.sessions.get(sessionId);
-		if (!state) {
-			state = {
-				executorCalls: 0,
-				expertCalls: 0,
-				executorTokens: {
-					inputTokens: 0,
-					outputTokens: 0
-				},
-				expertTokens: {
-					inputTokens: 0,
-					outputTokens: 0
-				},
-				manualExpertArmed: false,
-				currentDepth: 0,
-				turnExpertCount: /* @__PURE__ */ new Map(),
-				consecutiveFailures: 0,
-				consultations: []
-			};
-			this.sessions.set(sessionId, state);
+		if (!state) state = {
+			executorCalls: 0,
+			expertCalls: 0,
+			executorTokens: {
+				inputTokens: 0,
+				outputTokens: 0
+			},
+			expertTokens: {
+				inputTokens: 0,
+				outputTokens: 0
+			},
+			manualExpertArmed: false,
+			currentDepth: 0,
+			turnExpertCount: /* @__PURE__ */ new Map(),
+			consecutiveFailures: 0,
+			consultations: []
+		};
+		this.sessions.delete(sessionId);
+		this.sessions.set(sessionId, state);
+		if (this.sessions.size > MAX_TRACKED_SESSIONS) {
+			const oldest = this.sessions.keys().next();
+			if (!oldest.done) this.sessions.delete(oldest.value);
 		}
 		return state;
 	}
@@ -179,7 +184,12 @@ var ValueModeStateManager = class {
 			}
 			if (turn !== void 0) {
 				const count = state.turnExpertCount.get(turn) ?? 0;
+				state.turnExpertCount.delete(turn);
 				state.turnExpertCount.set(turn, count + 1);
+				if (state.turnExpertCount.size > MAX_TRACKED_TURNS) {
+					const oldest = state.turnExpertCount.keys().next();
+					if (!oldest.done) state.turnExpertCount.delete(oldest.value);
+				}
 			}
 			state.manualExpertArmed = false;
 		}
@@ -187,6 +197,17 @@ var ValueModeStateManager = class {
 	/** Record a top-level expert-controller call while retaining model metrics compatibility. */
 	recordControllerCall(sessionId, usage) {
 		this.recordExpertCall(sessionId, void 0, usage);
+	}
+	recordRouteUsage(sessionId, role, usage) {
+		const { inputTokens, outputTokens } = usage;
+		if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || !Number.isSafeInteger(outputTokens) || outputTokens < 0) return;
+		const state = this.getSessionState(sessionId);
+		const total = role === "subagent" ? state.executorTokens : state.expertTokens;
+		total.inputTokens += inputTokens;
+		total.outputTokens += outputTokens;
+	}
+	releaseSession(sessionId) {
+		this.sessions.delete(sessionId);
 	}
 	recordConsultation(sessionId, record) {
 		const state = this.getSessionState(sessionId);
@@ -482,6 +503,215 @@ function createConsultExpertTool(ctx, getConfig) {
 			}
 		}
 	});
+}
+//#endregion
+//#region src/core/session-controls.ts
+const VALUE_MODE_STATUS_TOOL = "value_mode_status";
+const VALUE_MODE_SET_SESSION_TOOL = "value_mode_set_session";
+const strategies = [
+	"saver",
+	"balanced",
+	"powerful"
+];
+const count = {
+	type: "integer",
+	required: true
+};
+const statusSchema = {
+	type: "object",
+	additionalProperties: false,
+	properties: {
+		selected: {
+			type: "boolean",
+			required: true
+		},
+		enabled: {
+			type: "boolean",
+			required: true
+		},
+		configured: {
+			type: "boolean",
+			required: true
+		},
+		hasSessionOverride: {
+			type: "boolean",
+			required: true
+		},
+		strategy: {
+			type: "string",
+			enum: strategies,
+			required: true
+		},
+		usage: {
+			type: "object",
+			required: true,
+			additionalProperties: false,
+			properties: {
+				inputTokens: count,
+				outputTokens: count,
+				reportedMessages: count,
+				messagesWithoutUsage: count,
+				coverage: {
+					type: "string",
+					enum: ["committed-since-open"],
+					required: true
+				}
+			}
+		}
+	}
+};
+function isCount(value) {
+	return Number.isSafeInteger(value) && value >= 0;
+}
+function createSessionUsage() {
+	const totals = /* @__PURE__ */ new WeakMap();
+	const empty = {
+		inputTokens: 0,
+		outputTokens: 0,
+		reportedMessages: 0,
+		messagesWithoutUsage: 0,
+		coverage: "committed-since-open"
+	};
+	return {
+		record(session, usage) {
+			const total = totals.get(session) ?? { ...empty };
+			const input = usage === void 0 ? [] : [
+				usage.inputTokens,
+				usage.cacheReadTokens ?? 0,
+				usage.cacheWriteTokens ?? 0
+			];
+			const reportedInput = input.reduce((sum, value) => sum + value, 0);
+			if (usage && input.every(isCount) && isCount(usage.outputTokens) && isCount(total.inputTokens + reportedInput) && isCount(total.outputTokens + usage.outputTokens)) {
+				total.inputTokens += reportedInput;
+				total.outputTokens += usage.outputTokens;
+				total.reportedMessages++;
+			} else total.messagesWithoutUsage++;
+			totals.set(session, total);
+		},
+		read(session) {
+			return { ...totals.get(session) ?? empty };
+		}
+	};
+}
+function requireOwner(ctx, exec) {
+	exec.signal.throwIfAborted();
+	const registry = ctx.get("userScope", false);
+	const desktop = registry?.desktopScope();
+	const scope = registry?.currentScope() ?? desktop;
+	const agent = exec.agent;
+	const session = agent?.session;
+	const sessions = ctx.get("sessions", false);
+	if (!registry || !agent || !session || session.header.origin === "subagent" || sessions?.get?.(session.id) !== session || scope?.source !== "desktop" || desktop?.principalId !== scope.principalId || !registry.canAccess(scope, {
+		kind: "session",
+		sessionId: session.id
+	}).allowed || !registry.visibleSessions(scope).some((entry) => entry.sessionId === session.id && entry.createdByPrincipalId === scope.principalId)) throw new Error("Value Mode controls require the local owner of the current live conversation.");
+	return agent;
+}
+function createSessionControlTools(ctx, source) {
+	function status(agent) {
+		const override = valueModeState.getSessionOverride(agent.session.id);
+		const config = resolveSessionConfig(source.config(), override);
+		const defaultExpert = source.defaultExpert();
+		const { enabled, strategy } = resolveResolvedConfig(config, defaultExpert);
+		return {
+			selected: source.selected(agent),
+			enabled,
+			strategy,
+			configured: isConfigured(config, defaultExpert),
+			hasSessionOverride: override !== void 0,
+			usage: source.usage(agent.session)
+		};
+	}
+	return [defineTool({
+		name: VALUE_MODE_STATUS_TOOL,
+		description: "When asked, report Value Mode settings and actual provider-reported input and output tokens on committed assistant messages in this local conversation since it was opened in the running host. Input includes reported cache reads and writes. Coverage excludes earlier lifecycles, child sessions and estimates. Do not infer monetary savings.",
+		parameters: {},
+		output: {
+			schema: statusSchema,
+			render: (_args, value) => [{
+				type: "text",
+				text: JSON.stringify(value)
+			}]
+		},
+		presentCall: () => ({
+			card: "generic",
+			title: "Read Value Mode session status",
+			kind: "read"
+		}),
+		async execute(_args, exec) {
+			return status(requireOwner(ctx, exec));
+		}
+	}), defineTool({
+		name: VALUE_MODE_SET_SESSION_TOOL,
+		description: "Only when the user explicitly asks, request one-time approval to enable or disable Value Mode or change its routing strategy in the current local conversation. The Value Mode preset must already be selected. The setting expires when this live session closes and does not affect global settings.",
+		parameters: {
+			enabled: {
+				type: "boolean",
+				description: "Enable or disable Value Mode for this session."
+			},
+			strategy: {
+				type: "string",
+				enum: strategies,
+				description: "Routing strategy for this session."
+			}
+		},
+		output: {
+			schema: statusSchema,
+			render: (_args, value) => [{
+				type: "text",
+				text: JSON.stringify(value)
+			}]
+		},
+		presentCall: (args) => ({
+			card: "generic",
+			title: "Change Value Mode for this conversation",
+			rawInput: args
+		}),
+		async execute({ enabled, strategy }, exec) {
+			const agent = requireOwner(ctx, exec);
+			if (!source.selected(agent)) throw new Error("Select Value Mode for this conversation before changing its settings.");
+			if (enabled === void 0 && strategy === void 0) throw new Error("Provide a Value Mode enabled state or strategy.");
+			const sessionId = agent.session.id;
+			const previous = valueModeState.getSessionOverride(sessionId);
+			const current = status(agent);
+			if ((enabled === void 0 || enabled === current.enabled) && (strategy === void 0 || strategy === current.strategy)) return current;
+			const approval = ctx.get("approval", false);
+			const en = [
+				"Apply to this conversation until it closes",
+				enabled === void 0 ? void 0 : enabled ? "Enable Value Mode" : "Disable Value Mode",
+				strategy && "Strategy " + strategy
+			].filter(Boolean).join("\n");
+			const zh = [
+				"仅应用到当前会话，关闭会话后失效",
+				enabled === void 0 ? void 0 : enabled ? "开启性价比模式" : "关闭性价比模式",
+				strategy && "策略 " + {
+					saver: "更省",
+					balanced: "平衡",
+					powerful: "更强"
+				}[strategy]
+			].filter(Boolean).join("\n");
+			if (await approval?.request({
+				agent,
+				callId: exec.callId,
+				toolName: "value_mode_set_session",
+				reason: en,
+				displayReason: {
+					en,
+					zh,
+					"zh-CN": zh
+				},
+				signal: exec.signal
+			}) !== "allowed-once") throw new Error("The Value Mode change was not approved.");
+			requireOwner(ctx, exec);
+			if (!source.selected(agent) || valueModeState.getSessionOverride(sessionId) !== previous) throw new Error("Value Mode settings changed while approval was open. Review the current state before retrying.");
+			valueModeState.setSessionOverride(sessionId, {
+				...previous,
+				...enabled === void 0 ? {} : { enabled },
+				...strategy === void 0 ? {} : { strategy }
+			});
+			return status(agent);
+		}
+	})];
 }
 //#endregion
 //#region src/core/model-selection.ts
@@ -1052,6 +1282,13 @@ function apply(ctx, initialConfig = {}) {
 	const routedRequestAttempts = /* @__PURE__ */ new Map();
 	const streams = /* @__PURE__ */ new Map();
 	const presetBySessionId = /* @__PURE__ */ new Map();
+	ctx.on("session/disposed", (session) => {
+		const sessionId = String(session.id);
+		valueModeState.releaseSession(sessionId);
+		presetBySessionId.delete(sessionId);
+		for (const [key, attempt] of routedRequestAttempts) if (attempt.sessionId === sessionId) routedRequestAttempts.delete(key);
+		for (const [key, { attempt }] of streams) if (attempt.sessionId === sessionId) streams.delete(key);
+	});
 	ctx.on("agent-preset/selected", (sessionId, agentPreset) => {
 		if (typeof sessionId !== "string" || sessionId.length === 0) return;
 		if (typeof agentPreset !== "string" && agentPreset !== null) return;
@@ -1075,17 +1312,34 @@ function apply(ctx, initialConfig = {}) {
 			if (typeof oldest !== "string") break;
 			routedRequestAttempts.delete(oldest);
 		}
-		for (const [stream, key] of streams) if (!routedRequestAttempts.has(key)) streams.delete(stream);
+		for (const [stream, { key, attempt }] of streams) if (routedRequestAttempts.get(key) !== attempt) streams.delete(stream);
 	};
 	syncBundledPreset(ctx);
 	declareBundledPreset(ctx, "value-mode", join(bundledPresetsRoot(), "value-mode"));
 	ctx.tools.register(createConsultExpertTool(ctx, () => currentSource()));
+	ctx.inject([
+		"userScope",
+		"sessions",
+		"approval"
+	], (ownerCtx) => {
+		const usage = createSessionUsage();
+		ownerCtx.on("session/event", (session, event) => {
+			if (event.type === "assistant/message") usage.record(session, event.data.usage);
+		});
+		for (const tool of createSessionControlTools(ownerCtx, {
+			config: currentSource,
+			defaultExpert: () => readDefaultExpert(ownerCtx),
+			selected: (agent) => resolveSessionAgentPreset(ownerCtx, agent, presetBySessionId) === "value-mode",
+			usage: usage.read
+		})) ownerCtx.tools.register(tool);
+	});
 	ctx.systemPrompt.section({
 		name: VALUE_MODE_SECTION_NAME,
 		order: 145,
 		text: (assembly) => {
 			if (resolveSessionAgentPreset(ctx, assembly.agent, presetBySessionId) !== "value-mode") return "";
-			const config = resolveEffectiveConfig(currentSource(), readDefaultExpert(ctx));
+			const agent = assembly.agent;
+			const config = resolveEffectiveConfig(resolveSessionConfig(currentSource(), agent ? valueModeState.getSessionOverride(agent.session.id) : void 0), readDefaultExpert(ctx));
 			if (!isEffectivelyActive(config)) return "";
 			return buildSystemPromptGuidance(config, { role: assembly.agent?.session.header?.origin === "subagent" ? "subagent" : "controller" });
 		}
@@ -1111,7 +1365,8 @@ function apply(ctx, initialConfig = {}) {
 			pruneRoutedRequestAttempts(now);
 			routedRequestAttempts.set(key, {
 				timestamp: now,
-				params
+				params,
+				sessionId
 			});
 		}
 		emitValueModeRuntimeTelemetry({
@@ -1146,17 +1401,26 @@ function apply(ctx, initialConfig = {}) {
 				turn: frame.turn,
 				step: frame.step
 			});
-			if (key && routedRequestAttempts.has(key)) streams.set(stream, key);
+			const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
+			if (key !== void 0 && attempt) streams.set(stream, {
+				key,
+				attempt
+			});
 			return;
 		}
-		if (frame.type !== "end") return;
-		const key = streams.get(stream);
+		const active = streams.get(stream);
+		if (!active) return;
+		if (frame.type === "chunk") {
+			if (frame.chunk.type === "usage") active.usage = frame.chunk.usage;
+			return;
+		}
 		streams.delete(stream);
-		const attempt = key === void 0 ? void 0 : routedRequestAttempts.get(key);
-		if (!attempt || key === void 0) return;
+		const { key, attempt, usage } = active;
+		if (routedRequestAttempts.get(key) !== attempt) return;
 		if (frame.outcome.kind === "committed" && frame.outcome.eventType === "assistant/attempt") return;
 		routedRequestAttempts.delete(key);
 		const success = frame.outcome.kind === "committed" && frame.outcome.eventType === "assistant/message";
+		if (success && usage) valueModeState.recordRouteUsage(agent.id, attempt.params.role, usage);
 		emitValueModeRuntimeTelemetry({
 			event: "cost_mode_route",
 			timestamp: (/* @__PURE__ */ new Date()).toISOString(),

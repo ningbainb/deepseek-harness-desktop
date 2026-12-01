@@ -1,3 +1,5 @@
+const MAX_TRACKED_SESSIONS = 4096;
+const MAX_TRACKED_TURNS = 64;
 class ValueModeStateManager {
     sessions = new Map();
     globalExecutorCalls = 0;
@@ -16,7 +18,15 @@ class ValueModeStateManager {
                 consecutiveFailures: 0,
                 consultations: [],
             };
-            this.sessions.set(sessionId, state);
+        }
+        // Touch successful reads as well as writes. Disposal still releases a
+        // session immediately, while the LRU protects long-lived Hosts.
+        this.sessions.delete(sessionId);
+        this.sessions.set(sessionId, state);
+        if (this.sessions.size > MAX_TRACKED_SESSIONS) {
+            const oldest = this.sessions.keys().next();
+            if (!oldest.done)
+                this.sessions.delete(oldest.value);
         }
         return state;
     }
@@ -46,7 +56,13 @@ class ValueModeStateManager {
             }
             if (turn !== undefined) {
                 const count = state.turnExpertCount.get(turn) ?? 0;
+                state.turnExpertCount.delete(turn);
                 state.turnExpertCount.set(turn, count + 1);
+                if (state.turnExpertCount.size > MAX_TRACKED_TURNS) {
+                    const oldest = state.turnExpertCount.keys().next();
+                    if (!oldest.done)
+                        state.turnExpertCount.delete(oldest.value);
+                }
             }
             // Consume the armed manual flag once an expert call is recorded
             state.manualExpertArmed = false;
@@ -55,6 +71,18 @@ class ValueModeStateManager {
     /** Record a top-level expert-controller call while retaining model metrics compatibility. */
     recordControllerCall(sessionId, usage) {
         this.recordExpertCall(sessionId, undefined, usage);
+    }
+    recordRouteUsage(sessionId, role, usage) {
+        const { inputTokens, outputTokens } = usage;
+        if (!Number.isSafeInteger(inputTokens) || inputTokens < 0 || !Number.isSafeInteger(outputTokens) || outputTokens < 0)
+            return;
+        const state = this.getSessionState(sessionId);
+        const total = role === 'subagent' ? state.executorTokens : state.expertTokens;
+        total.inputTokens += inputTokens;
+        total.outputTokens += outputTokens;
+    }
+    releaseSession(sessionId) {
+        this.sessions.delete(sessionId);
     }
     recordConsultation(sessionId, record) {
         const state = this.getSessionState(sessionId);

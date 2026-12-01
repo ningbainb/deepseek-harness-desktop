@@ -10,10 +10,11 @@
  */
 
 import { mkdir, open, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
-import { watch as watchPath, type Dirent, type FSWatcher } from 'node:fs'
+import type { Dirent, FSWatcher } from 'node:fs'
 import { join, dirname } from 'node:path'
 import type { DirListing, FileRead, FsEntry, PanelError, SearchHit, SearchView } from '../core/types.ts'
 import { isPathInside, type GateVerdict, type WorkspaceGate } from './gate.ts'
+import { nativeWorkspaceWatch } from './native-workspace-watcher.ts'
 
 /** The fs.watch call shape the service needs (constructor seam for tests). */
 export type SpawnWatcher = (
@@ -21,9 +22,6 @@ export type SpawnWatcher = (
   options: { recursive: boolean },
   listener: (event: string, filename: string | Buffer | null) => void,
 ) => FSWatcher
-
-/** Production watcher spawn over node:fs. */
-const defaultSpawnWatcher: SpawnWatcher = (path, options, listener) => watchPath(path, options, listener)
 
 /** Preview text ceiling — mirrors AionUi's single-tab 80k-char cap. */
 export const TEXT_CAP_CHARS = 80_000
@@ -199,7 +197,7 @@ async function readPrefix(path: string, maxBytes: number): Promise<Buffer> {
 export class FsService {
   constructor(
     private readonly gate: WorkspaceGate,
-    private readonly spawnWatcher: SpawnWatcher = defaultSpawnWatcher,
+    private readonly spawnWatcher?: SpawnWatcher,
   ) {}
 
   /** Verify a project root against the workspace gate (used by the SSE layer). */
@@ -435,6 +433,7 @@ export class FsService {
     let timer: NodeJS.Timeout | undefined
     let pollTimer: NodeJS.Timeout | undefined
     let watcher: FSWatcher | undefined
+    let stopNativeWatch: (() => void) | undefined
     const fire = (): void => {
       if (timer !== undefined) return
       timer = setTimeout(() => {
@@ -460,18 +459,18 @@ export class FsService {
     }
     void this.gate(root).then((gated) => {
       if (!gated.ok || disposed) return
+      const changed = (_event: string, filename: string | Buffer | null): void => {
+        const name = Buffer.isBuffer(filename) ? filename.toString('utf8') : filename
+        if (name !== null && isIgnoredWatchPath(name)) return
+        fire()
+      }
+      if (!this.spawnWatcher) {
+        stopNativeWatch = nativeWorkspaceWatch.subscribe(gated.canonical, changed, startPolling)
+        if (!stopNativeWatch) startPolling()
+        return
+      }
       try {
-        watcher = this.spawnWatcher(gated.canonical, { recursive: true }, (_event, filename) => {
-          // Recursive watch sees every directory, including node_modules and
-          // .git. Drop events whose changed path lives there: they are noise
-          // (and the dominant event flood on large workspaces), while events
-          // for real project files keep firing as before.
-          const name = filename === null
-            ? null
-            : Buffer.isBuffer(filename) ? filename.toString('utf8') : filename
-          if (name !== null && isIgnoredWatchPath(name)) return
-          fire()
-        })
+        watcher = this.spawnWatcher(gated.canonical, { recursive: true }, changed)
         watcher.on('error', () => {
           if (disposed) return
           watcher?.close()
@@ -487,6 +486,7 @@ export class FsService {
       disposed = true
       if (timer !== undefined) clearTimeout(timer)
       if (pollTimer !== undefined) clearInterval(pollTimer)
+      stopNativeWatch?.()
       watcher?.close()
     }
   }

@@ -1,3 +1,4 @@
+import { relative } from 'node:path';
 import { getHostService, } from "../core/host-types.js";
 import { ALL_FAST_OPS_TOOLS, SPECIALIZED_TOOLS } from "../core/tool-names.js";
 import { isNativeAstAvailable, outlineWorkspace } from "./ast-outline.js";
@@ -7,6 +8,7 @@ import { denoiseCommandOutput } from "./command-output.js";
 import { diffPreview, editFilesBatch, findWorkspace, readFilesBatch, readTableFile, replaceAcrossFiles, searchWorkspace, statFile, } from "./file-ops.js";
 import { mapRepository } from "./repo-map.js";
 import { followSearch } from "./search-follow.js";
+import { analyzeTableFile } from "./table-analysis.js";
 import { ResultCache } from "./result-cache.js";
 export { ALL_FAST_OPS_TOOLS, RESIDENT_TOOLS, SPECIALIZED_TOOLS } from "../core/tool-names.js";
 const SPECIALIZED_CATALOG = {
@@ -33,6 +35,10 @@ const SPECIALIZED_CATALOG = {
     fast_read_table: {
         description: 'Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.',
         keywords: 'spreadsheet table columns 表格 读表 列 行',
+    },
+    fast_analyze_table: {
+        description: 'Analyze up to 100000 rows of workspace CSV, TSV, Parquet or Excel (.xlsx) data locally with DuckDB. Preview headers, compute column counts, sums, minimum, maximum, average, and optional groups. Excel uses the first worksheet and its first populated row as headers. Use after the user asks to analyze a table.',
+        keywords: 'spreadsheet table analyze group aggregate sum average CSV TSV Parquet Excel XLSX 数据分析 大表分析 汇总 分组 求和 平均 列统计 十万行',
     },
     fast_result: {
         description: 'Page, filter (equals), project (fields), or release cached ref:// results. On row-exceeds-max-bytes use action field with the returned raw rowIndex and one field name; concatenate text chunks using nextStart until null. For json encoding, parse the joined text.',
@@ -71,6 +77,9 @@ export class FastOpsController {
     applied = new WeakMap();
     liveAgents = new Set();
     applying = false;
+    childEnvironment() {
+        return getHostService(this.ctx, 'desktopPrivacyShield')?.childEnvironment();
+    }
     ctx;
     getSettings;
     constructor(options) {
@@ -94,6 +103,18 @@ export class FastOpsController {
     }
     async isAstAvailable() {
         return isNativeAstAvailable();
+    }
+    tableAnalysisState(agent) {
+        const settings = this.getSettings();
+        if (!settings.enabled || !this.cacheScope(agent, true))
+            return 'unavailable';
+        return settings.lazySpecializedTools && !this.activated.get(agent)?.has('fast_analyze_table') ? 'available' : 'connected';
+    }
+    enableTableAnalysis(agent) {
+        if (this.tableAnalysisState(agent) === 'unavailable')
+            return false;
+        this.revealTool('fast_analyze_table', agent);
+        return true;
     }
     putText(input) {
         const settings = this.getSettings();
@@ -273,6 +294,7 @@ export class FastOpsController {
                         return '';
                     return [
                         'nbfast: known lines: fast_read_files. Broad grep: fast_search view:"find", then fast_follow by page index. Narrow grep: view:"matches".',
+                        'Discover fast_analyze_table for CSV, TSV, Parquet and Excel summaries and grouping.',
                         'Discover fast_outline for declarations or fast_ast_search for syntax. Preview fast_ast_rewrite before applying with revisions.',
                     ].join('\n');
                 },
@@ -618,6 +640,52 @@ export class FastOpsController {
                 },
             });
             reg({
+                name: 'fast_analyze_table',
+                description: SPECIALIZED_CATALOG.fast_analyze_table.description,
+                parameters: {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['path'],
+                    properties: {
+                        path: { type: 'string', maxLength: 4096, description: 'CSV, TSV, Parquet or XLSX path relative to the current workspace.' },
+                        columns: { type: 'array', maxItems: 12, items: { type: 'string', minLength: 1, maxLength: 128 }, description: 'Exact header names for count, sum, minimum, maximum and average. Omit to preview headers and rows.' },
+                        groupBy: { type: 'string', minLength: 1, maxLength: 128, description: 'Exact header to group by. Group results are ordered by row count.' },
+                        head: { type: 'integer', minimum: 0, maximum: 10, description: 'Preview row count, default 3.' },
+                        groupLimit: { type: 'integer', minimum: 1, maximum: 50, description: 'Maximum groups to return, default 20.' },
+                    },
+                },
+                execute: async (args, exec) => {
+                    const agent = exec?.agent;
+                    const scope = this.cacheScope(agent, true);
+                    if (!scope)
+                        return { ok: false, error: 'session-unavailable' };
+                    const users = getHostService(this.ctx, 'userScope');
+                    const device = users?.currentScope?.()?.deviceId;
+                    const root = await resolveCodeWorkspace(this.ctx, agent, exec?.signal);
+                    if (!root)
+                        return noWorkspace;
+                    const result = await analyzeTableFile(root, args, exec?.signal);
+                    if (!result.ok)
+                        return result;
+                    const currentRoot = await resolveCodeWorkspace(this.ctx, agent, exec?.signal);
+                    const currentScope = this.cacheScope(agent, true);
+                    if (!currentRoot || relative(root, currentRoot) !== '' || currentScope?.sessionId !== scope.sessionId
+                        || currentScope.principalId !== scope.principalId || users?.currentScope?.()?.deviceId !== device)
+                        return noWorkspace;
+                    const text = JSON.stringify(result);
+                    if (Buffer.byteLength(text, 'utf8') <= this.getSettings().maxInlineBytes)
+                        return result;
+                    const ref = this.putText({ agent, producerTool: 'fast_analyze_table', text });
+                    if (!ref)
+                        return { ok: false, error: 'result-exceeds-cache-capacity' };
+                    return {
+                        ok: true, path: result.path, totalRows: result.totalRows, columnCount: result.columnCount,
+                        ...(result.groupCount === undefined ? {} : { groupCount: result.groupCount }),
+                        sourceIsUntrusted: true, refId: ref.refId, resultEncoding: 'json-text',
+                    };
+                },
+            }, true);
+            reg({
                 name: 'fast_outline',
                 description: SPECIALIZED_CATALOG.fast_outline.description,
                 parameters: {
@@ -629,7 +697,7 @@ export class FastOpsController {
                     if (!root)
                         return noWorkspace;
                     this.counters.astCalls++;
-                    return outlineWorkspace(root, (args ?? {}), exec?.signal);
+                    return outlineWorkspace(root, (args ?? {}), exec?.signal, this.childEnvironment());
                 },
             });
             reg({
@@ -649,7 +717,7 @@ export class FastOpsController {
                     if (!root)
                         return noWorkspace;
                     this.counters.astCalls++;
-                    const result = await searchAst(root, (args ?? {}), exec?.signal);
+                    const result = await searchAst(root, (args ?? {}), exec?.signal, this.childEnvironment());
                     if (!result.context?.length)
                         return result;
                     const text = JSON.stringify(result.context);
@@ -681,7 +749,7 @@ export class FastOpsController {
                 execute: (args, exec) => withEditWorkspace(this.ctx, exec, args?.dryRun !== false, (root, agent, checkWrite) => {
                     this.counters.astCalls++;
                     return rewriteAst(root, (args ?? {}), {
-                        signal: exec?.signal, checkWrite,
+                        signal: exec?.signal, environment: this.childEnvironment(), checkWrite,
                         beforeWrite: async (paths) => {
                             const checkpoints = getHostService(this.ctx, 'workspaceCheckpoints');
                             await checkpoints?.beforeWorkspaceWrite({ agent, workspacePath: root, paths, tool: 'fast_ast_rewrite' });
@@ -701,7 +769,7 @@ export class FastOpsController {
                     if (!root)
                         return noWorkspace;
                     this.counters.astCalls++;
-                    return mapRepository(root, (args ?? {}), exec?.signal);
+                    return mapRepository(root, (args ?? {}), exec?.signal, this.childEnvironment());
                 },
             });
             reg({

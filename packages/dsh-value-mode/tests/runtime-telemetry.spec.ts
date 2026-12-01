@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { apply } from '../src/index.ts'
 import { emitValueModeRuntimeTelemetry, routeErrorType } from '../src/core/runtime-telemetry.ts'
+import { valueModeState } from '../src/core/state.ts'
 vi.mock('../src/core/runtime-telemetry.ts', async (original) => ({ ...await original<typeof import('../src/core/runtime-telemetry.ts')>(), emitValueModeRuntimeTelemetry: vi.fn() }))
 
 function fixture(origin?: string) {
@@ -42,6 +43,30 @@ describe('route settlement telemetry through official SDK events',()=>{
     expect(calls[3]).toMatchObject({params:{result:'success'}})
     expect(JSON.stringify(calls)).not.toContain('secret response body')
   })
+  it.each([['main', 'expertTokens'], ['subagent', 'executorTokens']] as const)(
+    'records final usage for a settled %s attempt without counting a call twice',
+    async (role, tokenField) => {
+      const { ctx, agent, request } = fixture(role === 'subagent' ? role : undefined)
+      const before = valueModeState.getSessionMetrics(agent.id)
+      await request()
+      const attemptId = 'measured-attempt'
+      const emit = (frame: unknown) => ctx.emit('agent/assistant-stream', { agent, frame } as never)
+      emit({ type: 'start', attemptId, revision: 1, turn: 1, step: 1 })
+      emit({ type: 'chunk', attemptId, revision: 1, index: 0, chunk: { type: 'usage', usage: { inputTokens: 11, outputTokens: 2 } } })
+      emit({ type: 'chunk', attemptId, revision: 1, index: 1, chunk: { type: 'usage', usage: { inputTokens: 11, outputTokens: 7 } } })
+      const end = { type: 'end', attemptId, revision: 1, index: 2,
+        outcome: { kind: 'committed', eventType: 'assistant/message', seq: 1 } }
+      emit(end)
+      emit(end)
+      const after = valueModeState.getSessionMetrics(agent.id)
+      expect(after[tokenField]).toEqual({
+        inputTokens: before[tokenField].inputTokens + 11,
+        outputTokens: before[tokenField].outputTokens + 7,
+      })
+      const callField = role === 'subagent' ? 'executorCalls' : 'expertCalls'
+      expect(after[callField]).toBe(before[callField] + 1)
+    },
+  )
   it('treats abandoned streams as cancellation rather than success',async()=>{
     const {ctx,agent,request}=fixture()
     await request()
@@ -50,5 +75,17 @@ describe('route settlement telemetry through official SDK events',()=>{
     expect(vi.mocked(emitValueModeRuntimeTelemetry).mock.calls[1][0]).toMatchObject({params:{result:'cancelled',error_type:'cancelled'}})
     expect(routeErrorType({status:401})).toBe('auth')
     expect(routeErrorType({code:'ETIMEDOUT'})).toBe('timeout')
+  })
+  it('releases per-session counters when the public session lifecycle ends', async () => {
+    const { ctx, agent, request } = fixture()
+    const sessionId = agent.id + '-disposed'
+    agent.id = sessionId
+    const before = valueModeState.getGlobalMetrics()
+    await request()
+    expect(valueModeState.getGlobalMetrics().activeSessions).toBe(before.activeSessions + 1)
+    ctx.emit('session/disposed', { id: sessionId } as never)
+    const after = valueModeState.getGlobalMetrics()
+    expect(after.activeSessions).toBe(before.activeSessions)
+    expect(after.expertCalls).toBe(before.expertCalls + 1)
   })
 })
