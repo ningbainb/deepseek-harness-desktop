@@ -210,6 +210,35 @@ describe('checkRuntimeIdentityGraph', () => {
     assert.equal(problems[0].kind, 'unanalyzable')
   })
 
+  const snapshots = "snapshots:\n  '@deepseek-ai/dsh-tools@0.1.2(peer@1)':\n    dependencies: {}\n"
+
+  test('snapshots alone cannot verify an absent or empty packages section', () => {
+    for (const prefix of ['', 'packages:\n\n', 'packages: {}\n\n']) {
+      const problems = checkRuntimeIdentityGraph({
+        lockfileText: prefix + snapshots,
+        identityPackages: ['@deepseek-ai/dsh-tools'],
+      })
+      assert.deepEqual(problems.map(problem => problem.kind), ['unanalyzable'])
+    }
+  })
+
+  test('a snapshot cannot supply an identity missing from the packages section', () => {
+    const problems = checkRuntimeIdentityGraph({
+      lockfileText: header(entry('@deepseek-ai/dsh-session', '0.1.2')) + snapshots,
+      identityPackages: ['@deepseek-ai/dsh-session', '@deepseek-ai/dsh-tools'],
+    })
+    assert.deepEqual(problems, [{ kind: 'missing-resolution', name: '@deepseek-ai/dsh-tools', versions: [] }])
+  })
+
+  test('only package records are evidence of multiple versions', () => {
+    const lockfile = header('# Runtime dependencies\n' + entry('@deepseek-ai/dsh-tools', '0.1.1')) + snapshots
+    const problems = checkRuntimeIdentityGraph({
+      lockfileText: lockfile.replaceAll('\n', '\r\n'),
+      identityPackages: ['@deepseek-ai/dsh-tools'],
+    })
+    assert.deepEqual(problems, [])
+  })
+
   test('reports every offending package, not just the first', () => {
     const problems = checkRuntimeIdentityGraph({
       lockfileText: header(
