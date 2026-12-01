@@ -102,6 +102,19 @@ test('corrupt persisted metadata fails visibly instead of creating a new Home', 
   await assert.rejects(resolveDesktopDataLocation({ ...f, chooseDirectory: () => { throw Error('must not replace broken selection') } }), /persisted/)
 })
 
+test('a dangling persisted selection is rejected before the directory chooser opens', async t => {
+  const { resolveDesktopDataLocation, DESKTOP_DATA_LOCATION_FILE } = await import(moduleUrl)
+  const f = await fixture(t)
+  const target = join(f.root, 'removed')
+  await mkdir(f.userData)
+  await mkdir(target)
+  await symlink(target, join(f.userData, DESKTOP_DATA_LOCATION_FILE), 'junction')
+  await rm(target, { recursive: true })
+  await assert.rejects(resolveDesktopDataLocation({
+    ...f, chooseDirectory: () => assert.fail('must retain invalid persisted selection'),
+  }), /Invalid persisted Desktop data location metadata/)
+})
+
 test('persisted missing Home stays selected ahead of existing defaults and cannot silently switch accounts', async t => {
   const { resolveDesktopDataLocation, DESKTOP_DATA_LOCATION_FILE } = await import(moduleUrl)
   const f = await fixture(t)

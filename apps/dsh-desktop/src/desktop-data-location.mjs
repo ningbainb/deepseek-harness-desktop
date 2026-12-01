@@ -2,13 +2,10 @@ import { randomUUID } from 'node:crypto'
 import { lstat, stat, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { classifyLegacyHome } from './community-home-migration.mjs'
+import { pathExists } from './profile-files.mjs'
 
 export const DESKTOP_DATA_LOCATION_FILE = 'desktop-data-location.json'
 const owner = 'deepseek-harness-community-desktop'
-
-async function exists(path) {
-  try { await lstat(path); return true } catch (error) { if (error.code === 'ENOENT') return false; throw error }
-}
 
 function contains(directory, path) {
   const rel = relative(directory, path)
@@ -71,7 +68,7 @@ export async function resolveDesktopDataLocation({ env = process.env, userData, 
   }
   userData = await existingLaunchPath(userData)
   const selectionPath = join(userData, DESKTOP_DATA_LOCATION_FILE)
-  if (await exists(selectionPath)) {
+  if (await pathExists(selectionPath)) {
     const info = await lstat(selectionPath)
     if (!info.isFile() || info.isSymbolicLink()) throw Error('Invalid persisted Desktop data location metadata')
     let saved
@@ -82,14 +79,14 @@ export async function resolveDesktopDataLocation({ env = process.env, userData, 
     return result(home, 'persisted', typeof saved.migration?.id === 'string')
   }
   const existingDefault = await existingLaunchPath(defaultHome)
-  if (await exists(existingDefault)) {
+  if (await pathExists(existingDefault)) {
     await checkDesktopDataOwnership(existingDefault)
     return result(existingDefault, 'existing-default')
   }
   const home = await validateDesktopDataPath(defaultHome, forbidden)
   // Do not select legacy Home directly: the established migration must still
   // classify Community, official, mixed and unknown ownership before adoption.
-  if (legacyHome && await exists(legacyHome)) return result(home, 'legacy-migration')
+  if (legacyHome && await pathExists(legacyHome)) return result(home, 'legacy-migration')
   if (!isPackaged || typeof chooseDirectory !== 'function') return result(home, 'default')
   const choice = await chooseDirectory({ defaultPath: home })
   const selected = typeof choice === 'string' ? choice : choice?.canceled === false ? choice.filePaths?.[0] : undefined
@@ -99,7 +96,7 @@ export async function resolveDesktopDataLocation({ env = process.env, userData, 
     throw error
   }
   const chosen = await validateDesktopDataPath(selected, forbidden)
-  if (await exists(chosen)) await checkDesktopDataOwnership(chosen, { selected: true })
+  if (await pathExists(chosen)) await checkDesktopDataOwnership(chosen, { selected: true })
   await mkdir(userData, { recursive: true })
   await writeDesktopDataLocation(userData, chosen)
   return result(chosen, 'selected')
