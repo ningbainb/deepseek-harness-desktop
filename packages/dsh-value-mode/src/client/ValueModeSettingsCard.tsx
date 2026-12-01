@@ -9,7 +9,7 @@ import layout from './value-mode-polish.module.css'
 import a11y from './value-mode-a11y.module.css'
 import dockStyles from './value-mode-dock.module.css'
 import { reportValueModeTelemetry } from './telemetry.ts'
-import { en, zh } from './locales.ts'
+import { currentValueModeDictionary } from './locales.ts'
 import { formatValueModeModelLabel } from './model-label.ts'
 
 export interface ValueModeSettingsCardProps {
@@ -28,7 +28,7 @@ export const ValueModeSettingsCard: React.FC<ValueModeSettingsCardProps> = ({
   fetchModels,
 }) => {
   const dock = typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('desktop-dock-setting')
-  const copy = typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? en : zh
+  const copy = currentValueModeDictionary()
   const liveConfig = useValueModeConfig(settingsScope, config)
   const defaultExpert = useSettingsValue<ModelRouteSelection | undefined>(defaultModelScope, undefined)
   const resolved = resolveResolvedConfig(liveConfig, defaultExpert)

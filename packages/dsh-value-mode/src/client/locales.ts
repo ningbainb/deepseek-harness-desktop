@@ -149,3 +149,7 @@ export const en: Record<ValueModeLocaleKey, string> = {
   purpose: 'Purpose',
   tokens: 'Tokens',
 }
+
+export function currentValueModeDictionary(): Record<ValueModeLocaleKey, string> {
+  return typeof document !== 'undefined' && document.documentElement.lang.startsWith('en') ? en : zh
+}
