@@ -26,6 +26,22 @@ test('the CSS parser protects native footer and chrome layout while allowing ord
   ])
 })
 
+test('native HTML attributes use CSS operator and ASCII case matching', () => {
+  const matches = selector => collectProtectedSkinDeclarations(
+    `@namespace svg url(http://www.w3.org/2000/svg); ${selector} { padding: 2px; }`, 'fixture.css',
+  ).length
+  for (const selector of ['[DATA-PANE]', '[data-pane=SIDEBAR i]', '[data-pane^=side]',
+    '[data-pane$=BAR i]', '[data-pane*=ide]', '[data-pane~=sidebar]', '[data-pane|=sidebar]',
+    '[*|data-slot^="sidebar."]', '[data-skin-chrome$=bar]']) {
+    assert.equal(matches(selector), 1, selector)
+  }
+  for (const selector of ['[data-pane=SIDEBAR]', '[data-pane=SIDEBAR s]', '[data-pane^=other]',
+    '[data-pane~=side]', '[data-pane|=side]', '[data-pane^=""]', '[data-pane$=""]',
+    '[data-pane*=""]', '[data-dsh-frame~="two words"]', '[svg|data-pane=sidebar]']) {
+    assert.equal(matches(selector), 0, selector)
+  }
+})
+
 test('history pins the parsed selector, declaration, at-rule context and permitted count', () => {
   const parse = css => collectProtectedSkinDeclarations(css, 'fixture.css')
   const rule = '#root { display: none !important; }'

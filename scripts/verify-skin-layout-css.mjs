@@ -11,12 +11,40 @@ const surfaceAttributes = new Map([
   ['data-dsh-frame', null],
   ['data-shell-bottom', null],
   ['data-dsh-desktop-window-chrome', null],
-  ['data-pane', new Set(['sidebar'])],
-  ['data-slot', new Set(['sidebar.footer.action', 'sidebar.settings'])],
-  ['data-skin-chrome', new Set(['titlebar', 'statusbar'])],
+  ['data-pane', ['sidebar']],
+  ['data-slot', ['sidebar.footer.action', 'sidebar.settings']],
+  ['data-skin-chrome', ['titlebar', 'statusbar']],
 ])
 const layoutProperty = /^(?:all|box-sizing|display|position|top|right|bottom|left|inset(?:-.+)?|(?:min-|max-)?(?:height|width|block-size|inline-size)|(?:margin|padding|overflow|grid|flex|gap|align|justify|place)(?:-.+)?|(?:column|row)-gap|transform|translate|visibility|z-index|pointer-events)$/u
 const desktopInset = /^--dsh-desktop-skin-(?:top|bottom)-inset$/u
+
+function asciiLower(value) {
+  return value.replace(/[A-Z]/gu, letter => letter.toLowerCase())
+}
+
+function targetsNativeAttribute({ name, namespace, operation }) {
+  if (namespace && namespace.type !== 'any') return false
+  const values = surfaceAttributes.get(asciiLower(name))
+  if (values === undefined) return false
+  if (!operation) return true
+  const { operator, value, caseSensitivity } = operation
+  if (value === '' && ['includes', 'prefix', 'suffix', 'substring'].includes(operator)) return false
+  if (operator === 'includes' && /[\t\n\f\r ]/u.test(value)) return false
+  if (values === null) return true
+  // The registered data attribute values are lowercase ASCII.
+  const needle = caseSensitivity === 'ascii-case-insensitive' ? asciiLower(value) : value
+  return values.some(actual => {
+    switch (operator) {
+      case 'equal': return actual === needle
+      case 'includes': return actual.split(/[\t\n\f\r ]+/u).includes(needle)
+      case 'dash-match': return actual === needle || actual.startsWith(`${needle}-`)
+      case 'prefix': return actual.startsWith(needle)
+      case 'suffix': return actual.endsWith(needle)
+      case 'substring': return actual.includes(needle)
+      default: throw new Error(`Unknown CSS attribute operator: ${operator}`)
+    }
+  })
+}
 
 function targetsNativeSurface(selector, inherited = false) {
   const subject = selector.slice(selector.findLastIndex(component => component.type === 'combinator') + 1)
@@ -24,10 +52,7 @@ function targetsNativeSurface(selector, inherited = false) {
   return subject.some(component => {
     if (component.type === 'nesting') return inherited
     if (component.type === 'id') return surfaceIds.has(component.name)
-    if (component.type === 'attribute' && surfaceAttributes.has(component.name)) {
-      const values = surfaceAttributes.get(component.name)
-      return values === null || !component.operation || values.has(component.operation.value)
-    }
+    if (component.type === 'attribute') return targetsNativeAttribute(component)
     return component.type === 'pseudo-class' && ['is', 'where'].includes(component.kind)
       && component.selectors.some(selector => targetsNativeSurface(selector, inherited))
   })
