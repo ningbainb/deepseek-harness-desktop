@@ -46,6 +46,11 @@ const MANIFEST = [
     targets: ['dsh-agent-inbox', 'dsh-remote-web-ui', 'dsh-pet'].map(pkg => `packages/${pkg}/src/workbench/use-activity.ts`),
   },
   {
+    file: 'loopback-hostname.ts',
+    source: 'shared/host/loopback-hostname.ts',
+    targets: ['dsh-remote-web-ui', 'dsh-web-ui-settings'].map(pkg => `packages/${pkg}/src/loopback-hostname.ts`),
+  },
+  {
     file: 'loopback-request.ts',
     source: 'shared/host/loopback-request.ts',
     targets: [
