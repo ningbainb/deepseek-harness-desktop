@@ -60,6 +60,28 @@ const MANIFEST = [
     targets: ['nbfast', 'dsh-im-hub', 'dsh-win-control'].map(pkg => `packages/${pkg}/src/host/private-settings-file.ts`),
   },
   {
+    file: 'sqlite-worker.ts', source: 'shared/host/sqlite-worker.ts',
+    targets: [
+      'packages/dsh-local-search/src/host/sqlite-worker.ts',
+      'packages/dsh-memory/src/sqlite-worker.ts',
+      'packages/dsh-task-board/src/host/sqlite-worker.ts',
+      'packages/dsh-chat-artifacts/src/host/sqlite-worker.ts',
+    ],
+  },
+  {
+    file: 'sqlite-worker-runtime.ts', source: 'shared/host/sqlite-worker-runtime.ts',
+    targets: ['dsh-local-search', 'dsh-memory', 'dsh-task-board', 'dsh-chat-artifacts'].map(pkg => `packages/${pkg}/src/host/sqlite-worker-runtime.ts`),
+  },
+  {
+    file: 'private-sqlite.ts', source: 'shared/host/private-sqlite.ts',
+    targets: ['dsh-memory', 'dsh-task-board', 'dsh-chat-artifacts'].map(pkg => `packages/${pkg}/src/host/private-sqlite.ts`),
+  },
+  {
+    file: 'desktop-credential-storage.ts',
+    source: 'shared/host/desktop-credential-storage.ts',
+    targets: ['packages/dsh-ssh/src/desktop-credential-storage.ts', 'packages/dsh-im-hub/src/host/desktop-credential-storage.ts'],
+  },
+  {
     file: 'get-host-service.ts',
     source: 'shared/host/get-host-service.ts',
     targets: ['nbfast', 'dsh-im-hub', 'dsh-win-control'].map(pkg => `packages/${pkg}/src/core/get-host-service.ts`),
@@ -116,6 +138,25 @@ const MANIFEST = [
     file: 'workspace-git-env.ts',
     source: 'shared/host/workspace-git-env.ts',
     targets: ['dsh-aionui-panel', 'dsh-git-graph'].map(pkg => `packages/${pkg}/src/host/workspace-git-env.ts`),
+  },
+  {
+    file: 'safe-child-environment.ts',
+    source: 'shared/host/safe-child-environment.ts',
+    targets: [
+      ...['dsh-checkpoints', 'dsh-llm-antigravity']
+        .map(pkg => `packages/${pkg}/src/core/safe-child-environment.ts`),
+      ...['dsh-agent-inbox', 'dsh-win-control', 'nbfast'].map(pkg => `packages/${pkg}/src/host/safe-child-environment.ts`),
+      'packages/dsh-remote-web-ui/src/safe-child-environment.ts',
+    ],
+  },
+  {
+    file: 'native-workspace-watcher.ts',
+    source: 'shared/host/native-workspace-watcher.ts',
+    targets: [
+      'packages/dsh-aionui-panel/src/host/native-workspace-watcher.ts',
+      'packages/dsh-checkpoints/src/core/native-workspace-watcher.ts',
+      'packages/dsh-desktop-compat/src/folder-watch-native.ts',
+    ],
   },
   {
     file: 'poll-guard.ts',
