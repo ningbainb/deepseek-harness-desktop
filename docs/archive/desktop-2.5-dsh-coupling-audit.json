@@ -2625,7 +2625,7 @@
       "path": "packages/dsh-live-stats/src/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 9,
+      "line": 10,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -3174,7 +3174,7 @@
       "path": "packages/dsh-memory/src/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 3,
+      "line": 4,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5109,7 +5109,7 @@
       "path": "packages/dsh-task-board/src/host/routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 4,
+      "line": 5,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6288,7 +6288,7 @@
       "path": "packages/dsh-web-ui-settings/src/relay-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-credentials",
-      "line": 12,
+      "line": 13,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6297,7 +6297,7 @@
       "path": "packages/dsh-web-ui-settings/src/relay-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-credentials",
-      "line": 13,
+      "line": 14,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
@@ -6306,7 +6306,7 @@
       "path": "packages/dsh-web-ui-settings/src/relay-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-settings",
-      "line": 14,
+      "line": 15,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6315,7 +6315,7 @@
       "path": "packages/dsh-web-ui-settings/src/relay-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
-      "line": 15,
+      "line": 16,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -6712,7 +6712,7 @@
     {
       "category": "host-service",
       "path": "packages/dsh-aionui-panel/src/client/index.ts",
-      "line": 47,
+      "line": 46,
       "operation": "locale"
     },
     {
@@ -6808,7 +6808,7 @@
     {
       "category": "host-service",
       "path": "packages/dsh-live-stats/src/index.ts",
-      "line": 17,
+      "line": 18,
       "operation": "live-stats"
     },
     {
@@ -6910,7 +6910,7 @@
     {
       "category": "host-service",
       "path": "packages/dsh-remote-web-ui/src/index.ts",
-      "line": 66,
+      "line": 67,
       "operation": "connection"
     },
     {
@@ -8110,19 +8110,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
-      "line": 67,
+      "line": 64,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
+      "line": 64,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
       "line": 67,
-      "operation": "DSH_HOME"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
-      "line": 70,
       "operation": "DSH_HOME"
     },
     {
@@ -8146,97 +8146,91 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 117,
+      "line": 118,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 119,
+      "line": 120,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 121,
+      "line": 122,
       "operation": "resolveRuntimePackages"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 225,
-      "operation": "runtimeHome"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
       "line": 226,
-      "operation": "DSH_HOME"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 750,
       "operation": "runtimeHome"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 778,
+      "line": 227,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1366,
+      "line": 751,
+      "operation": "runtimeHome"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 779,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 1367,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1395,
+      "line": 1396,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1428,
+      "line": 1429,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1430,
+      "line": 1431,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1433,
+      "line": 1434,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1476,
+      "line": 1477,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1533,
+      "line": 1534,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1621,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1656,
+      "line": 1622,
       "operation": "profileDir"
     },
     {
@@ -8248,67 +8242,73 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1663,
+      "line": 1658,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1711,
+      "line": 1664,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1716,
+      "line": 1712,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1931,
+      "line": 1717,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1939,
+      "line": 1932,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1942,
+      "line": 1940,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2724,
+      "line": 1943,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 2725,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2778,
+      "line": 2779,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2810,
+      "line": 2811,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2874,
+      "line": 2875,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2880,
+      "line": 2881,
       "operation": "profileDir"
     },
     {
@@ -10264,19 +10264,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/desktop-data-location.test.mjs",
-      "line": 123,
-      "operation": "DSH_HOME"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/desktop-data-location.test.mjs",
       "line": 136,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/desktop-data-location.test.mjs",
-      "line": 150,
+      "line": 149,
+      "operation": "DSH_HOME"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/desktop-data-location.test.mjs",
+      "line": 163,
       "operation": "DSH_HOME"
     },
     {
@@ -15988,13 +15988,13 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-remote-web-ui/src/index.ts",
-      "line": 380,
+      "line": 375,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-remote-web-ui/src/index.ts",
-      "line": 380,
+      "line": 375,
       "operation": "profileDir"
     },
     {
@@ -16246,25 +16246,25 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
-      "line": 80,
+      "line": 81,
       "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
-      "line": 87,
+      "line": 88,
       "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
-      "line": 110,
+      "line": 105,
       "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-task-board/src/index.ts",
-      "line": 111,
+      "line": 106,
       "operation": "DSH_HOME"
     },
     {
@@ -16396,19 +16396,19 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-win-control/src/index.ts",
-      "line": 183,
+      "line": 176,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-win-control/src/index.ts",
-      "line": 184,
+      "line": 177,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-win-control/src/index.ts",
-      "line": 185,
+      "line": 178,
       "operation": "profileDir"
     },
     {
@@ -16870,61 +16870,61 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 733,
+      "line": 734,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 738,
+      "line": 739,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1341,
+      "line": 1342,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1933,
+      "line": 1934,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2373,
+      "line": 2374,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2708,
+      "line": 2709,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2710,
+      "line": 2711,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2725,
+      "line": 2726,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 3233,
+      "line": 3234,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 3239,
+      "line": 3240,
       "operation": "start"
     },
     {
@@ -18094,7 +18094,7 @@
     {
       "category": "slot",
       "path": "packages/dsh-aionui-panel/src/client/index.ts",
-      "line": 161,
+      "line": 160,
       "operation": "conversation.input.dock"
     },
     {

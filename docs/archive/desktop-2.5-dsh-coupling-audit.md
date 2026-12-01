@@ -308,7 +308,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-live-stats/src/projection.ts | 10 | static-import | @deepseek-ai/dsh-session-projection | yes | public-stable | no |
 | packages/dsh-live-stats/src/projection.ts | 11 | static-import | @deepseek-ai/dsh-token-meter/client | yes | public-experimental | no |
 | packages/dsh-live-stats/src/projection.ts | 24 | static-export | @deepseek-ai/dsh-token-meter/client | yes | public-experimental | no |
-| packages/dsh-live-stats/src/routes.ts | 9 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-live-stats/src/routes.ts | 10 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-live-stats/tests/estimator.spec.ts | 2 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-live-stats/tests/projection.spec.ts | 6 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-live-stats/tests/projection.spec.ts | 9 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
@@ -369,7 +369,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-memory/src/index.ts | 10 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 11 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
 | packages/dsh-memory/src/index.ts | 12 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-memory/src/routes.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-memory/src/routes.ts | 4 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-memory/src/store.ts | 3 | static-import | @deepseek-ai/dsh-home-paths | no | public-stable | no |
 | packages/dsh-memory/src/store.ts | 4 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | no |
 | packages/dsh-memory/src/tools.ts | 1 | static-import | @deepseek-ai/dsh-session | yes | public-stable | no |
@@ -584,7 +584,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-task-board/src/client/main-session.ts | 3 | static-import | @deepseek-ai/dsh-session/types | yes | public-stable | no |
 | packages/dsh-task-board/src/client/settings-form.ts | 11 | static-import | @deepseek-ai/dsh-client-store | no | public-stable | no |
 | packages/dsh-task-board/src/client/settings-form.ts | 12 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
-| packages/dsh-task-board/src/host/routes.ts | 4 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-task-board/src/host/routes.ts | 5 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-task-board/src/host/v3-routes.ts | 4 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-task-board/src/index.ts | 18 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-task-board/src/index.ts | 20 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
@@ -715,10 +715,10 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-web-ui-settings/src/index.ts | 18 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/index.ts | 19 | static-import | @deepseek-ai/dsh-cmdline | yes | public-stable | no |
 | packages/dsh-web-ui-settings/src/relay-default-on-ready.ts | 1 | static-import | @deepseek-ai/dsh-cmdline | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/relay-routes.ts | 12 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/relay-routes.ts | 13 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | no |
-| packages/dsh-web-ui-settings/src/relay-routes.ts | 14 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
-| packages/dsh-web-ui-settings/src/relay-routes.ts | 15 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/relay-routes.ts | 13 | static-import | @deepseek-ai/dsh-credentials | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/relay-routes.ts | 14 | static-import | @deepseek-ai/dsh-credentials | no | public-stable | no |
+| packages/dsh-web-ui-settings/src/relay-routes.ts | 15 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
+| packages/dsh-web-ui-settings/src/relay-routes.ts | 16 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-web-ui-settings/tests/bridge.spec.ts | 9 | static-import | @deepseek-ai/dsh-settings | no | public-stable | no |
 | packages/dsh-web-ui-settings/tests/bridge.spec.ts | 10 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-web-ui-settings/tests/community-settings.spec.tsx | 3 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
@@ -771,7 +771,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | host-service | apps/dsh-desktop/test/runtime-provider.test.mjs | 176 | task-board |
 | host-service | packages/dsh-agent-inbox/src/client/Panel.tsx | 464 | agent-inbox |
 | host-service | packages/dsh-agent-inbox/src/index.ts | 20 | sessions |
-| host-service | packages/dsh-aionui-panel/src/client/index.ts | 47 | locale |
+| host-service | packages/dsh-aionui-panel/src/client/index.ts | 46 | locale |
 | host-service | packages/dsh-aionui-panel/src/index.ts | 29 | subprocess |
 | host-service | packages/dsh-chat-artifacts/src/client/index.ts | 39 | sessions |
 | host-service | packages/dsh-chat-artifacts/src/index.ts | 65 | object |
@@ -787,7 +787,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | host-service | packages/dsh-im-hub/src/client/index.ts | 9 | im-hub |
 | host-service | packages/dsh-liangshen/presets/liangshen/tool-bootstrap.mjs | 34 | tools |
 | host-service | packages/dsh-live-stats/src/client/index.ts | 69 | remote |
-| host-service | packages/dsh-live-stats/src/index.ts | 17 | live-stats |
+| host-service | packages/dsh-live-stats/src/index.ts | 18 | live-stats |
 | host-service | packages/dsh-live-stats/src/invariant.ts | 14 | invariants |
 | host-service | packages/dsh-llm-antigravity/src/client/SettingsCard.tsx | 427 | locale |
 | host-service | packages/dsh-llm-antigravity/src/index.ts | 33 | stream-json |
@@ -804,7 +804,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | host-service | packages/dsh-release-plugin-adapter/src/client/adapter.tsx | 53 | locale |
 | host-service | packages/dsh-release-plugin-adapter/src/index.ts | 7 | connection |
 | host-service | packages/dsh-remote-web-ui/src/client/index.ts | 102 | workspaces |
-| host-service | packages/dsh-remote-web-ui/src/index.ts | 66 | connection |
+| host-service | packages/dsh-remote-web-ui/src/index.ts | 67 | connection |
 | host-service | packages/dsh-remote-web-ui/src/invariant.ts | 14 | invariants |
 | host-service | packages/dsh-ssh/src/client/index.ts | 36 | locale |
 | host-service | packages/dsh-ssh/src/index.ts | 26 | tools |
@@ -1004,40 +1004,40 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 194 | profileDir |
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 194 | profileDir |
 | profile-home | apps/dsh-desktop/src/conversation-import/ledger.mjs | 15 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 64 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 64 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 67 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 67 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 70 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 126 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 146 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 181 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 117 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 119 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 121 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 225 | runtimeHome |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 226 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 750 | runtimeHome |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 778 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1366 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1395 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1428 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1430 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1433 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1476 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1533 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1621 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1656 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 118 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 120 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 122 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 226 | runtimeHome |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 227 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 751 | runtimeHome |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 779 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1367 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1396 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1429 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1431 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1434 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1477 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1534 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1622 | profileDir |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 1657 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1663 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1711 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1716 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1931 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1939 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1942 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2724 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2778 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2810 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2874 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2880 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1658 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1664 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1712 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1717 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1932 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1940 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1943 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2725 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2779 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2811 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2875 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2881 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 87 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 88 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 89 | profileDir |
@@ -1363,9 +1363,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 143 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 177 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 25 | DSH_HOME |
-| profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 123 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 136 | DSH_HOME |
-| profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 150 | DSH_HOME |
+| profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 149 | DSH_HOME |
+| profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 163 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/desktop-data-migration.test.mjs | 84 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 7 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 105 | ensureDesktopProfile |
@@ -2317,8 +2317,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-pet/src/service.ts | 52 | DSH_HOME |
 | profile-home | packages/dsh-privacy-shield/src/sensitive-reads.ts | 27 | DSH_HOME |
 | profile-home | packages/dsh-remote-web-ui/src/hosts/registry.ts | 49 | DSH_HOME |
-| profile-home | packages/dsh-remote-web-ui/src/index.ts | 380 | profileDir |
-| profile-home | packages/dsh-remote-web-ui/src/index.ts | 380 | profileDir |
+| profile-home | packages/dsh-remote-web-ui/src/index.ts | 375 | profileDir |
+| profile-home | packages/dsh-remote-web-ui/src/index.ts | 375 | profileDir |
 | profile-home | packages/dsh-remote-web-ui/src/tunnel.ts | 89 | DSH_HOME |
 | profile-home | packages/dsh-remote-web-ui/src/update.ts | 210 | profileDir |
 | profile-home | packages/dsh-remote-web-ui/src/update.ts | 231 | profileDir |
@@ -2360,10 +2360,10 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-remote-web-ui/tests/update.spec.ts | 511 | profileDir |
 | profile-home | packages/dsh-remote-web-ui/tests/update.spec.ts | 529 | profileDir |
 | profile-home | packages/dsh-task-board/scripts/dsh-task-board.js | 30 | DSH_HOME |
-| profile-home | packages/dsh-task-board/src/index.ts | 80 | DSH_PROFILE |
-| profile-home | packages/dsh-task-board/src/index.ts | 87 | DSH_PROFILE |
-| profile-home | packages/dsh-task-board/src/index.ts | 110 | DSH_PROFILE |
-| profile-home | packages/dsh-task-board/src/index.ts | 111 | DSH_HOME |
+| profile-home | packages/dsh-task-board/src/index.ts | 81 | DSH_PROFILE |
+| profile-home | packages/dsh-task-board/src/index.ts | 88 | DSH_PROFILE |
+| profile-home | packages/dsh-task-board/src/index.ts | 105 | DSH_PROFILE |
+| profile-home | packages/dsh-task-board/src/index.ts | 106 | DSH_HOME |
 | profile-home | packages/dsh-task-board/tests/cli.spec.ts | 35 | DSH_HOME |
 | profile-home | packages/dsh-task-board/tests/cli.spec.ts | 36 | DSH_HOME |
 | profile-home | packages/dsh-value-mode/src/dsh-home.ts | 3 | DSH_HOME |
@@ -2385,9 +2385,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-win-control/src/host/toolchain.ts | 581 | profileDir |
 | profile-home | packages/dsh-win-control/src/host/toolchain.ts | 582 | profileDir |
 | profile-home | packages/dsh-win-control/src/host/toolchain.ts | 584 | profileDir |
-| profile-home | packages/dsh-win-control/src/index.ts | 183 | profileDir |
-| profile-home | packages/dsh-win-control/src/index.ts | 184 | profileDir |
-| profile-home | packages/dsh-win-control/src/index.ts | 185 | profileDir |
+| profile-home | packages/dsh-win-control/src/index.ts | 176 | profileDir |
+| profile-home | packages/dsh-win-control/src/index.ts | 177 | profileDir |
+| profile-home | packages/dsh-win-control/src/index.ts | 178 | profileDir |
 | profile-home | packages/dsh-win-control/tests/bridge-profile.spec.ts | 27 | DSH_HOME |
 | profile-home | packages/dsh-win-control/tests/settings.spec.ts | 18 | DSH_HOME |
 | profile-home | packages/dsh-win-control/tests/settings.spec.ts | 19 | DSH_HOME |
@@ -2464,16 +2464,16 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/scripts/verify-runtime-pipe.mjs | 77 | start |
 | runtime-lifecycle | apps/dsh-desktop/scripts/verify-runtime-settings-reload.mjs | 233 | start |
 | runtime-lifecycle | apps/dsh-desktop/scripts/verify-runtime-settings-reload.mjs | 292 | restart |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 733 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 738 | start |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 1341 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 1933 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2373 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2708 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2710 | start |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2725 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3233 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3239 | start |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 734 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 739 | start |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 1342 | recover |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 1934 | recover |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2374 | recover |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2709 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2711 | start |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2726 | recover |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3234 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3240 | start |
 | runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 427 | stop |
 | runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 446 | stop |
 | runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1138 | stop |
@@ -2668,7 +2668,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | slot | packages/dsh-agent-inbox/src/client/Panel.tsx | 468 | conversation.session.header.actions |
 | slot | packages/dsh-agent-inbox/src/client/Panel.tsx | 473 | sidebar.footer.action |
 | slot | packages/dsh-agent-inbox/src/client/Panel.tsx | 480 | web-ui.plugin.item |
-| slot | packages/dsh-aionui-panel/src/client/index.ts | 161 | conversation.input.dock |
+| slot | packages/dsh-aionui-panel/src/client/index.ts | 160 | conversation.input.dock |
 | slot | packages/dsh-aionui-panel/src/client/native-browser.tsx | 49 | sidebar.right.pane.tab |
 | slot | packages/dsh-aionui-panel/src/client/native-browser.tsx | 123 | conversation.input.left |
 | slot | packages/dsh-aionui-panel/src/client/native-panels.tsx | 72 | sidebar.right.pane.tab |
