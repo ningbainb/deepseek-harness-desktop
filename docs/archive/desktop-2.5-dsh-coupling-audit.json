@@ -8680,7 +8680,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-skin-caption.mjs",
-      "line": 33,
+      "line": 32,
       "operation": "DSH_HOME"
     },
     {
