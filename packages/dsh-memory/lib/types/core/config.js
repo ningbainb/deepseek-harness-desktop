@@ -1,4 +1,4 @@
-export const DEFAULT_MEMORY_CONFIG = { version: 1, enabled: false };
+export const DEFAULT_MEMORY_CONFIG = { version: 1, enabled: true, suggestAfterTurns: false };
 function isRecord(value) {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }

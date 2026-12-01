@@ -51,6 +51,9 @@ export function proposeTurnMemory(snapshot, passive) {
     if (end === -1)
         return undefined;
     const text = extractCurrentUserQuery({ ...snapshot, events: snapshot.events.slice(0, end + 1) });
+    return proposeMemoryFromUserQuery(text, passive);
+}
+export function proposeMemoryFromUserQuery(text, passive) {
     if (!text)
         return undefined;
     const lines = text.split(/[\r\n]+/u).map(line => line.trim()).filter(Boolean);

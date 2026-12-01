@@ -6,6 +6,7 @@ import {
   createMemoryItem,
   containsSensitiveMemoryContent,
   normalizeMemorySnapshot,
+  normalizeMemoryConfig,
   rankMemories,
   renderMemoryItems,
   type MemoryItem,
@@ -16,6 +17,13 @@ const principalA = 'principal-a' as PrincipalId
 const principalB = 'principal-b' as PrincipalId
 const workspaceA = 'workspace-a' as WorkspaceId
 const sessionA = 'session-a' as SessionId
+
+it('enables reviewed memory by default while preserving every explicit setting', () => {
+  expect(normalizeMemoryConfig(undefined)).toEqual({ version: 1, enabled: true, suggestAfterTurns: false })
+  expect(normalizeMemoryConfig({ version: 1, enabled: false })).toEqual({ version: 1, enabled: false })
+  expect(normalizeMemoryConfig({ version: 1, enabled: true, suggestAfterTurns: true }))
+    .toEqual({ version: 1, enabled: true, suggestAfterTurns: true })
+})
 
 function memory(content: string, extra: Partial<MemoryItem> = {}): MemoryItem {
   return createMemoryItem({

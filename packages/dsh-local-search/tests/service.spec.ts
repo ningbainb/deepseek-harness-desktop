@@ -1,11 +1,12 @@
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { AccessScope } from '@ningbainb/dsh-user-scope'
 import type { EmbeddingConfig } from '../src/host/embeddings.ts'
 import { expect, test, vi } from 'vitest'
-import { PrincipalIndex } from '../src/host/index-store.ts'
-import { KnowledgeSources } from '../src/host/knowledge.ts'
+import { PrincipalIndex, databasePath } from '../src/host/index-store.ts'
+import { sourceKey } from '../src/host/knowledge-database.ts'
+import { WorkerPrincipalIndex } from '../src/host/worker-index.ts'
 import { LocalSearchService, SearchAccessError } from '../src/host/service.ts'
 import { indexSessionTitle } from '../src/host/sdk-adapter.ts'
 
@@ -37,7 +38,7 @@ test('isolates index and knowledge source catalogs even when two principals shar
     await expect(service.readKnowledge(agentB, matches[0]!.id)).rejects.toBeInstanceOf(SearchAccessError)
     await expect(service.searchKnowledge(agentA, '量化向量')).rejects.toBeInstanceOf(SearchAccessError)
   } finally {
-    service.dispose()
+    await service.dispose()
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -68,12 +69,13 @@ test('rejects and reconciles derived chunks after the authoritative source is re
     const before = await service.searchKnowledge(agent, 'volatileIndexFixture')
     expect(before.map(hit => hit.path).sort()).toEqual(['current.md', 'retired.md'])
     const orphan = before.find(hit => hit.path === 'retired.md')!
-    const catalog = new KnowledgeSources(root)
+    const catalog = new WorkerPrincipalIndex(root, scope.principalId)
     // Simulate interruption immediately after the catalog removal is committed.
-    await catalog.change(scope.principalId, 'remove', { kind: 'path', workspaceId: 'workspace', path: 'retired.md' }, () => true)
+    try { await catalog.changeKnowledge('remove', { kind: 'path', workspaceId: 'workspace', path: 'retired.md' }) }
+    finally { await catalog.close() }
     expect((await service.searchKnowledge(agent, 'volatileIndexFixture', 1)).map(hit => hit.path)).toEqual(['current.md'])
     await expect(service.readKnowledge(agent, orphan.id)).rejects.toBeInstanceOf(SearchAccessError)
-    service.dispose()
+    await service.dispose()
     service = openService()
     expect((await service.searchKnowledge(agent, 'volatileIndexFixture')).map(hit => hit.path)).toEqual(['current.md'])
     await expect(service.readKnowledge(agent, orphan.id)).rejects.toBeInstanceOf(SearchAccessError)
@@ -87,7 +89,7 @@ test('rejects and reconciles derived chunks after the authoritative source is re
     }
   } finally {
     vi.unstubAllGlobals()
-    service.dispose()
+    await service.dispose()
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -120,7 +122,7 @@ test('rechecks session ownership after reading the title and before sending inde
     expect((await service.status(scope)).status.counts.sessions).toBe(0)
   } finally {
     vi.unstubAllGlobals()
-    service.dispose()
+    await service.dispose()
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -153,7 +155,7 @@ test('indexes the latest title from the same log, including renames after the fi
     expect(await lookup()).toBe('Renamed by owner')
     expect(query.readTitle).not.toHaveBeenCalled()
   } finally {
-    service.dispose()
+    await service.dispose()
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -161,4 +163,32 @@ test('indexes the latest title from the same log, including renames after the fi
 test('missing and unreadable optional titles keep the empty display fallback', () => {
   expect(indexSessionTitle([])).toBe('')
   expect(indexSessionTitle([{ type: 'session/title', data: { title: 'Damaged metadata' } }] as never)).toBe('')
+})
+
+test('imports legacy knowledge into independent SQLite authority and keeps the original source bytes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-legacy-'))
+  const directory = dirname(databasePath(root, 'alpha'))
+  const filename = join(directory, 'knowledge.v1.json')
+  const original = { kind: 'document' as const, path: 'sample.docx', workspaceId: 'workspace',
+    markdown: '# Local fixture\n\nOwner-owned text.', updatedAt: 12 }
+  const key = sourceKey(original)
+  const bytes = JSON.stringify([original])
+  await mkdir(directory, { recursive: true })
+  await writeFile(filename, bytes, { mode: 0o600 })
+  const first = new WorkerPrincipalIndex(root, 'alpha')
+  try {
+    expect(await first.listKnowledge('workspace')).toEqual([
+      { kind: 'document', path: original.path, workspaceId: original.workspaceId, contentRevision: expect.any(String) },
+    ])
+    expect(await first.knowledgeSource(key)).toEqual(original)
+    await first.changeKnowledge('remove', original)
+  } finally { await first.close() }
+  const reopened = new WorkerPrincipalIndex(root, 'alpha')
+  try {
+    expect(await reopened.listKnowledge()).toEqual([])
+    expect(await readFile(filename, 'utf8')).toBe(bytes)
+  } finally {
+    await reopened.close()
+    await rm(root, { recursive: true, force: true })
+  }
 })

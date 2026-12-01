@@ -1,4 +1,5 @@
-import { type DocumentMetadata, type DocumentResult, type ReadOptions } from '../core/types.ts'
+import { type DocumentMetadata, type DocumentResult, type DocumentSelection, type ReadOptions } from '../core/types.ts'
+import { cacheDocumentKey, cacheDocumentResult, readCachedDocument } from './parse-cache.ts'
 import { runParseWorker } from './worker.ts'
 import { openWorkspaceDocument } from './workspace.ts'
 
@@ -20,11 +21,8 @@ export async function readDocument(
   path: string,
   options: ReadOptions = {},
 ): Promise<DocumentResult> {
-  return withIngestJob(async () => {
-    const { signal, ...selection } = options
-    const { format, bytes } = await openWorkspaceDocument(workspacePath, path, signal)
-    return runParseWorker({ kind: 'document', format, bytes, selection, inspect: false }, { signal })
-  })
+  const { signal, ...selection } = options
+  return withIngestJob(() => parseWorkspaceDocument(workspacePath, path, selection, false, signal))
 }
 
 export async function inspectDocument(
@@ -32,10 +30,21 @@ export async function inspectDocument(
   path: string,
   options: { signal?: AbortSignal } = {},
 ): Promise<DocumentMetadata> {
-  return withIngestJob(async () => {
-    const { signal } = options
-    const { format, bytes } = await openWorkspaceDocument(workspacePath, path, signal)
-    const result = await runParseWorker({ kind: 'document', format, bytes, selection: {}, inspect: true }, { signal })
-    return result.metadata
-  })
+  return withIngestJob(async () => (await parseWorkspaceDocument(workspacePath, path, {}, true, options.signal)).metadata)
+}
+
+async function parseWorkspaceDocument(
+  workspace: string, path: string, selection: DocumentSelection, inspect: boolean, signal?: AbortSignal,
+): Promise<DocumentResult> {
+  const { format, bytes } = await openWorkspaceDocument(workspace, path, signal)
+  // The original file is reread under its normal scope and link checks, so a
+  // cache can never outlive the caller's access or follow a replaced source.
+  const key = process.env.DSH_HOME ? cacheDocumentKey(workspace, format, bytes, selection, inspect) : undefined
+  const cached = key ? await readCachedDocument(key, format) : undefined
+  signal?.throwIfAborted()
+  if (cached) return cached
+  const result = await runParseWorker({ kind: 'document', format, bytes, selection, inspect }, { signal })
+  if (key && !signal?.aborted) await cacheDocumentResult(key, result)
+  signal?.throwIfAborted()
+  return result
 }

@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import electronPath from 'electron'
@@ -18,6 +18,7 @@ import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 
 const runFile = promisify(execFile)
 const appDir = fileURLToPath(new URL('..', import.meta.url))
+const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-workspace-checkpoints-e2e-'))
 const workspace = join(temporary, 'workspace')
 const home = join(temporary, 'dsh-home')
@@ -83,6 +84,14 @@ const cleanGitEnv = Object.fromEntries(Object.entries(process.env).filter(([name
 const git = (...args) => runFile('git', ['-C', workspace, ...args], { cwd: temporary, env: cleanGitEnv, windowsHide: true })
 
 async function decideNativeRestore(confirm, response, expectedCount, expectedContent) {
+  const nativeWindow = await app.browserWindow(page)
+  const focused = await nativeWindow.evaluate(async window => {
+    window.focus()
+    const deadline = Date.now() + 5_000
+    while (!window.isFocused() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25))
+    return window.isFocused()
+  })
+  assert.equal(focused, true, 'the isolated Desktop window has native focus before its confirmation gesture')
   await confirm.click({ timeout })
   const prompts = await app.evaluate(async () => {
     const fixture = globalThis.checkpointApprovalFixture
@@ -126,7 +135,8 @@ try {
   } } }))
   const env = Object.fromEntries(Object.entries(cleanGitEnv).filter(([name]) =>
     !/^(?:DSH_|DEEPSEEK|OPENAI|ANTHROPIC|BAI_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)|(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)(?:_|$)/iu.test(name)))
-  app = await electron.launch({ executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: launchTimeout,
+  app = await electron.launch({ executablePath: executable || electronPath, args: executable ? [] : [join(appDir, 'src/main.mjs')],
+    cwd: executable ? dirname(executable) : appDir, timeout: launchTimeout,
     env: { ...env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(temporary, 'agents-home'),
       DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
       DSH_CHECKPOINT_FIXTURE_KEY: credential } })

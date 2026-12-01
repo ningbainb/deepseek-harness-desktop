@@ -14,6 +14,10 @@
       "types": "./lib/types/invariant.d.ts",
       "default": "./lib/invariant.js"
     },
+    "./host-ledger": {
+      "types": "./lib/types/host/v3-file-store.d.ts",
+      "default": "./lib/host-ledger.js"
+    },
     "./client": {
       "types": "./lib/types/client/index.d.ts",
       "default": "./lib/client.js"

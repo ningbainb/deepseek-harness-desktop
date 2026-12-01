@@ -36,6 +36,7 @@ export type { CheckpointRestoreResult as RestoreResult } from './protocol.ts'
 export interface ShadowGitOptions {
   homePath: string
   gitPath: string
+  getEnvironment?: () => NodeJS.ProcessEnv | undefined
   maxFileBytes?: number
   retention?: { maxItems?: number; maxAgeMs?: number; maxBytes?: number; idleMs?: number }
 }

@@ -1,8 +1,11 @@
 import type { AccessResource, AccessScope, PrincipalId, SessionId, UserScopeService, WorkspaceId } from '@ningbainb/dsh-user-scope';
 import { type MemoryItem, type MemoryPublicItem, type MemoryScope, type MemorySnapshot, type MemorySource } from './schema.ts';
 import { type RankedMemory } from './rank.ts';
+import { type MemoryRecallSummary, type MemorySearchMatch } from './recall.ts';
 import { MemoryStore } from '../store.ts';
-import type { MemoryActivity, MemoryMatchReason } from './activity.ts';
+import { memoryIndexGeneration } from '../memory-index-generation.ts';
+import { type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSelection } from './memory-sync.ts';
+import type { MemoryActivity } from './activity.ts';
 export interface MemoryDraft {
     id?: string;
     scope: MemoryScope;
@@ -63,39 +66,20 @@ export interface MemoryServiceOptions {
     warningSink?: (warning: MemoryWarning) => void;
     search?: () => MemorySearchBridge | undefined;
 }
-interface MemorySearchDocument {
-    id: string;
-    scope: MemoryScope;
+type SearchGeneration = ReturnType<typeof memoryIndexGeneration>;
+interface SearchFilter {
     workspaceId?: string;
     sessionId?: string;
-    title: string;
-    text: string;
-    tags: readonly string[];
-    updatedAt: number;
-    expiresAt?: number;
-    pinned: boolean;
-}
-interface SearchGeneration {
-    revision: string;
-    docs: MemorySearchDocument[];
-}
-interface SearchMatch {
-    id: string;
-    updatedAt: number;
-    reasons: readonly MemoryMatchReason[];
-    score: number;
+    now: number;
+    limit: number;
+    exclude?: ReadonlySet<string>;
 }
 export interface MemorySearchBridge {
     registerMemorySource(source: (scope: AccessScope) => Promise<SearchGeneration>): () => void;
-    syncMemory(scope: AccessScope, revision: string, docs: MemorySearchDocument[]): Promise<void>;
+    syncMemory(scope: AccessScope, revision: string, docs: SearchGeneration['docs']): Promise<void>;
     warmMemoryQuery(scope: AccessScope, query: string): Promise<void>;
-    searchMemory(scope: AccessScope, revision: string, query: string, filter: {
-        workspaceId?: string;
-        sessionId?: string;
-        now: number;
-        limit: number;
-        exclude?: ReadonlySet<string>;
-    }): SearchMatch[] | undefined;
+    preloadMemorySearch?(scope: AccessScope, revision: string, query: string, filter: SearchFilter): Promise<void>;
+    searchMemory(scope: AccessScope, revision: string, query: string, filter: SearchFilter): MemorySearchMatch[] | undefined;
 }
 export interface PendingMemorySuggestion {
     readonly id: string;
@@ -119,6 +103,7 @@ export declare class MemoryService {
     private readonly loading;
     private readonly loadedAt;
     private readonly generations;
+    private readonly recalls;
     private readonly pending;
     private readonly activity;
     private readonly ignored;
@@ -127,6 +112,8 @@ export declare class MemoryService {
     memoryIndexSource(scope: AccessScope): Promise<SearchGeneration>;
     private primeIndex;
     primeQuery(context: MemoryRequestContext, query: string): void;
+    preloadMemorySearch(context: MemoryRequestContext, query: string, snapshot?: MemorySnapshot | undefined): Promise<void>;
+    private waitIndexedSearch;
     private rankSnapshot;
     desktopScope(): AccessScope | undefined;
     currentScope(): AccessScope | undefined;
@@ -137,8 +124,21 @@ export declare class MemoryService {
         sessionId?: string;
     }): MemoryRequestContext | undefined;
     preload(context: MemoryRequestContext): Promise<MemoryReadResult<MemorySnapshot>>;
+    /** L1 search for the current session. The Worker returns projections of matching records. */
+    searchRecall(context: MemoryRequestContext, query: string): Promise<MemoryReadResult<MemoryRecallSummary<'L1'>[]>>;
+    preloadRecall(context: MemoryRequestContext, query: string): Promise<void>;
+    /** The official prompt provider reads only a bounded, current L0 projection. */
+    prepareRecall(context: MemoryRequestContext, query: string, enabled: boolean): string;
+    /** L2 resolves one explicit version against live storage and current authorization. */
+    readRecall(context: MemoryRequestContext, query: string, id: string, updatedAt: number): Promise<MemoryReadResult<MemoryPublicItem | undefined>>;
+    private loadRecall;
+    private recallKey;
+    private visibleRecall;
+    private cachedRecall;
+    private clearRecall;
     /** Read from the already-loaded owner cache; prompt providers never await I/O. */
     prepare(context: MemoryRequestContext, query: string, enabled: boolean): string;
+    private recordActivity;
     recentActivity(context: MemoryRequestContext, enabled: boolean): MemoryActivity;
     ignoreForSession(context: MemoryRequestContext, id: string | null): void;
     private activityKey;
@@ -155,6 +155,11 @@ export declare class MemoryService {
         updatedAt: number;
     }[]): Promise<void>;
     private isLocalManager;
+    /** Host-only export of one authenticated desktop owner's selected scope. */
+    exportMemory(selection: MemorySyncSelection): Promise<MemorySyncPayload>;
+    /** Merge validated records into one scope without deleting local rows. */
+    importMemory(selection: MemorySyncSelection, payload: unknown): Promise<MemorySyncImportResult>;
+    private syncSelection;
     suggest(context: MemoryRequestContext, draft: MemoryDraft): PendingMemorySuggestion;
     listPending(context: MemoryRequestContext): PendingMemorySuggestion[];
     confirm(context: MemoryRequestContext, id: string, replacement?: {

@@ -3,6 +3,9 @@ import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths';
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { assertMemorySnapshot, emptyMemorySnapshot, isSafeMemoryId, MEMORY_SCHEMA_VERSION, normalizeMemorySnapshot, } from "./core/schema.js";
+import { findRecallRecord, summarizeRecall } from "./core/recall.js";
+import { memoryIndexGeneration } from "./memory-index-generation.js";
+import { SqliteWorkerClient } from "./sqlite-worker.js";
 export const MEMORY_DIR_MODE = 0o700;
 export const MEMORY_FILE_MODE = 0o600;
 export class MemoryStoreError extends Error {
@@ -29,13 +32,16 @@ function isFutureMemoryVersion(value) {
         && Number.isSafeInteger(value.version)
         && value.version > MEMORY_SCHEMA_VERSION;
 }
-/** One private JSON file per principal; no file is shared between owners. */
+/** One private database per principal with an independently readable legacy JSON source. */
 export class MemoryStore {
     rootDir;
     lockWaitMs;
+    useSqlite;
+    databases = new Map();
     constructor(options = {}) {
         this.rootDir = resolve(options.rootDir ?? dshHomePath('memory'));
         this.lockWaitMs = options.lockWaitMs ?? 10_000;
+        this.useSqlite = options.storage === 'sqlite';
     }
     filenameForPrincipal(principalId) {
         if (!isSafeMemoryId(principalId))
@@ -55,12 +61,68 @@ export class MemoryStore {
         const filename = this.filenameForPrincipal(principalId);
         await this.ensureRoot();
         await this.ensureOwnerDirectory(principalId);
-        return this.withLock(filename, async () => this.loadUnlocked(filename, principalId));
+        return this.withLock(filename, async () => (await this.loadUnlocked(filename, principalId)).snapshot);
+    }
+    async recall(query) {
+        return this.readProjected(query.principalId, 'recall', [query], snapshot => summarizeRecall(snapshot.items, query, query.indexed !== undefined && memoryIndexGeneration(snapshot).revision === query.indexed.revision));
+    }
+    async readRecall(query, id, updatedAt) {
+        return this.readProjected(query.principalId, 'read-record', [query, id, updatedAt], snapshot => findRecallRecord(snapshot.items, query, id, updatedAt));
+    }
+    async readProjected(principalId, operation, args, project) {
+        const filename = this.filenameForPrincipal(principalId);
+        await this.ensureRoot();
+        await this.ensureOwnerDirectory(principalId);
+        return this.withLock(filename, async () => {
+            const database = this.sqlite(principalId);
+            if (database) {
+                try {
+                    const stored = await database.call(operation, ...args);
+                    if (stored !== undefined)
+                        return stored.value;
+                }
+                catch {
+                    throw new MemoryStoreError('unable to read memory database', 'io', filename);
+                }
+            }
+            // The first read of a legacy owner still uses the existing locked migration.
+            return project((await this.loadUnlocked(filename, principalId)).snapshot);
+        });
+    }
+    async close() {
+        const closed = Promise.allSettled([...this.databases.values()].map(database => database.close()));
+        this.databases.clear();
+        await closed;
+    }
+    sqlite(principal) {
+        if (!this.useSqlite)
+            return undefined;
+        const existing = this.databases.get(principal);
+        if (existing)
+            return existing;
+        const path = resolve(dirname(this.filenameForPrincipal(principal)), 'memories.v1.sqlite');
+        const extension = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
+        const prefix = extension === '.ts' ? './host/' : './';
+        const file = (name) => new URL(prefix + name + extension, import.meta.url);
+        const client = new SqliteWorkerClient(file('sqlite-worker-runtime'), file('memory-sqlite-endpoint'), { path, principal });
+        this.databases.set(principal, client);
+        return client;
     }
     async loadUnlocked(filename, principalId) {
+        const database = this.sqlite(principalId);
+        if (database) {
+            try {
+                const stored = await database.call('read');
+                if (stored)
+                    return stored;
+            }
+            catch {
+                throw new MemoryStoreError('unable to read memory database', 'io', filename);
+            }
+        }
         const raw = await this.readRaw(filename);
         if (raw === undefined)
-            return emptyMemorySnapshot();
+            return { snapshot: emptyMemorySnapshot() };
         let value;
         try {
             value = JSON.parse(raw);
@@ -69,8 +131,9 @@ export class MemoryStore {
             await this.backupCorruptFile(filename, raw);
             throw new MemoryStoreError('memory snapshot is corrupt', 'corrupt', filename);
         }
+        let snapshot;
         try {
-            return normalizeMemorySnapshot(value, principalId);
+            snapshot = normalizeMemorySnapshot(value, principalId);
         }
         catch (error) {
             const unsupported = isFutureMemoryVersion(value);
@@ -79,6 +142,8 @@ export class MemoryStore {
                 await this.backupCorruptFile(filename, raw);
             throw new MemoryStoreError(code === 'unsupported-version' ? 'memory snapshot version is unsupported' : 'memory snapshot is corrupt', code, filename);
         }
+        const revision = database ? await this.writeDatabase(database, filename, undefined, snapshot) : undefined;
+        return { snapshot, revision };
     }
     async save(principalId, snapshot) {
         const filename = this.filenameForPrincipal(principalId);
@@ -89,8 +154,12 @@ export class MemoryStore {
             // Never overwrite an existing document before validating its version.
             // This preserves forward-version data for a newer compatible build and
             // keeps malformed files recoverable through the .corrupt backup.
-            await this.loadUnlocked(filename, principalId);
-            await this.writeJson(filename, snapshot);
+            const current = await this.loadUnlocked(filename, principalId);
+            const db = this.sqlite(principalId);
+            if (db)
+                await this.writeDatabase(db, filename, current.revision, snapshot);
+            else
+                await this.writeJson(filename, snapshot);
             return normalizeMemorySnapshot(snapshot, principalId);
         });
     }
@@ -100,11 +169,23 @@ export class MemoryStore {
         await this.ensureOwnerDirectory(principalId);
         return this.withLock(filename, async () => {
             const current = await this.loadUnlocked(filename, principalId);
-            const next = await update(current);
+            const next = await update(current.snapshot);
             assertMemorySnapshot(next, principalId);
-            await this.writeJson(filename, next);
+            const db = this.sqlite(principalId);
+            if (db)
+                await this.writeDatabase(db, filename, current.revision, next);
+            else
+                await this.writeJson(filename, next);
             return normalizeMemorySnapshot(next, principalId);
         });
+    }
+    async writeDatabase(database, filename, expected, snapshot) {
+        try {
+            return await database.call('write', expected, snapshot);
+        }
+        catch {
+            throw new MemoryStoreError('unable to write memory database', 'io', filename);
+        }
     }
     async withLock(filename, operation) {
         const deadline = performance.now() + this.lockWaitMs;

@@ -3,15 +3,17 @@ import z from '@deepseek-ai/schemastery';
 import { DEFAULT_MEMORY_CONFIG, normalizeMemoryConfig, } from "./core/config.js";
 import { MemoryService, } from "./core/service.js";
 import { MEMORY_PROMPT_SECTION_TEMPLATE, } from "./core/rank.js";
-import { extractCurrentUserQuery, extractPendingUserQuery, proposeTurnMemory } from "./core/query.js";
+import { extractCurrentUserQuery, extractPendingUserQuery, proposeMemoryFromUserQuery, proposeTurnMemory } from "./core/query.js";
 import { MAX_MEMORY_QUERY_LENGTH } from "./core/schema.js";
 import { createMemoryTool } from "./tools.js";
 import { makeMemoryRoutes } from "./routes.js";
+import { MemoryStore } from "./store.js";
 export const name = 'memory';
 export const inject = ['systemPrompt', 'sessions', 'sessionQuery', 'userScope', 'tools'];
 export * from "./core/config.js";
 export * from "./core/schema.js";
 export * from "./core/rank.js";
+export { MAX_MEMORY_L0_INJECTION_LENGTH, MAX_MEMORY_L0_SUMMARY_LENGTH, MAX_MEMORY_L1_SUMMARY_LENGTH } from "./core/recall.js";
 export * from "./core/query.js";
 export * from "./core/service.js";
 export { MemoryStore, MemoryStoreError } from "./store.js";
@@ -19,8 +21,8 @@ export { makeMemoryRoutes, MEMORY_API_PREFIX } from "./routes.js";
 export { createMemoryTool } from "./tools.js";
 export const Config = z.object({
     version: z.number().step(1).default(1).volatile(),
-    enabled: z.boolean().default(false).volatile(),
-    suggestAfterTurns: z.boolean().default(false).volatile(),
+    enabled: z.boolean().default(DEFAULT_MEMORY_CONFIG.enabled).volatile(),
+    suggestAfterTurns: z.boolean().default(DEFAULT_MEMORY_CONFIG.suggestAfterTurns ?? false).volatile(),
 });
 function workspaceForSession(registry, sessionId) {
     try {
@@ -48,10 +50,11 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             return normalizeMemoryConfig(source());
         }
         catch {
-            return { ...DEFAULT_MEMORY_CONFIG };
+            return { version: 1, enabled: false };
         }
     };
     const service = new MemoryService({
+        store: new MemoryStore({ storage: 'sqlite' }),
         userScope,
         search: () => searchBridge,
         resolveWorkspaceForSession: sessionId => workspaceForSession(workspaceRegistry, sessionId),
@@ -61,6 +64,11 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             console.warn('memory: operation unavailable', warning);
         },
     });
+    ctx.provide('memorySync', {
+        exportMemory: selection => service.exportMemory(selection),
+        importMemory: (selection, payload) => service.importMemory(selection, payload),
+    });
+    ctx.effect(() => () => service.store.close(), 'memory: owner databases');
     ctx.inject(['localSearch'], child => {
         searchBridge = child.get('localSearch', false);
         const stop = searchBridge?.registerMemorySource(scope => service.memoryIndexSource(scope));
@@ -72,7 +80,7 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
     });
     const contextForSession = (session) => {
         const entry = sessionsById.get(String(session.id));
-        if (entry === undefined)
+        if (entry?.session !== session)
             return undefined;
         const liveScope = service.currentScope();
         if (liveScope === undefined || liveScope.principalId !== entry.scope.principalId
@@ -80,17 +88,15 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             return undefined;
         return service.contextFor(entry.scope, { sessionId: String(session.id) });
     };
-    const hydrate = async (entry) => {
+    // Existing sessions can be resumed during an open turn. The official
+    // query engine supplies history only when we did not see its turn/start.
+    const historicalQuery = async (session) => {
         try {
-            const snapshot = await ctx.sessionQuery.readSession(entry.session.id);
-            entry.events = snapshot.events;
-            const memoryContext = service.contextFor(entry.scope, { sessionId: String(entry.session.id) });
-            if (memoryContext !== undefined)
-                await service.preload(memoryContext);
+            const snapshot = await ctx.sessionQuery.readSession(session.id);
+            return extractCurrentUserQuery({ header: snapshot.session, events: snapshot.events });
         }
         catch {
-            // User-scope and storage failures are fail-closed. The next lifecycle
-            // event may retry; no memory text is logged here.
+            return '';
         }
     };
     const rememberSession = (key, session) => {
@@ -104,11 +110,10 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         }
         if (scope === undefined)
             return;
-        const entry = { session, scope: copyScope(scope), events: [] };
+        const entry = { session, scope: copyScope(scope) };
         sessionsById.set(sessionId, entry);
         if (key !== undefined)
             sessionScopes.set(key, entry);
-        void hydrate(entry);
     };
     ctx.on('session/created', function (session) {
         rememberSession(carrierKeyOf(this), session);
@@ -124,31 +129,55 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
     });
     ctx.on('session/event', function (session, event) {
         const entry = sessionsById.get(String(session.id));
-        if (entry !== undefined) {
-            if (event.type === 'turn/end') {
-                delete entry.pendingQuery;
-                delete entry.pendingTurn;
+        if (entry?.session !== session)
+            return;
+        if (event.type === 'turn/start') {
+            entry.liveQuery = '';
+            delete entry.historicalQuery;
+        }
+        if (event.type === 'user/message' && entry.liveQuery !== undefined && entry.liveQuery.length < MAX_MEMORY_QUERY_LENGTH) {
+            const direct = extractPendingUserQuery(session.header, [event.data]);
+            if (direct)
+                entry.liveQuery = [entry.liveQuery, direct].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
+        }
+        if (event.type !== 'turn/end')
+            return;
+        delete entry.pendingQuery;
+        delete entry.pendingTurn;
+        const config = currentConfig();
+        if (!config.enabled || !config.suggestAfterTurns || session.header.origin === 'subagent')
+            return;
+        const memoryContext = service.contextFor(entry.scope, { sessionId: String(session.id) });
+        if (memoryContext === undefined)
+            return;
+        const suggest = (content) => {
+            if (!content || sessionsById.get(String(session.id)) !== entry)
+                return;
+            try {
+                service.suggest(memoryContext, { scope: 'session', sessionId: String(session.id), content });
             }
-            entry.events = [...entry.events, event];
-            void hydrate(entry);
-            if (event.type === 'turn/end' && currentConfig().enabled && currentConfig().suggestAfterTurns) {
-                const memoryContext = service.contextFor(entry.scope, { sessionId: String(session.id) });
-                if (memoryContext !== undefined) {
-                    const content = proposeTurnMemory({ header: session.header, events: entry.events }, true);
-                    if (content) {
-                        try {
-                            service.suggest(memoryContext, { scope: 'session', sessionId: String(session.id), content });
-                        }
-                        catch { /* Pending suggestion admission failed. */ }
-                    }
-                }
-            }
+            catch { /* Pending suggestion admission failed. */ }
+        };
+        if (entry.liveQuery !== undefined) {
+            suggest(proposeMemoryFromUserQuery(entry.liveQuery, true));
+        }
+        else {
+            void ctx.sessionQuery.readSession(session.id).then(snapshot => {
+                suggest(proposeTurnMemory({ header: snapshot.session, events: snapshot.events.slice(0, Number(event.seq) + 1) }, true));
+            }).catch(() => { });
         }
     });
     ctx.on('agent/created', async ({ agent }) => {
         const entry = sessionsById.get(String(agent.session.id));
-        if (entry !== undefined)
-            await hydrate(entry);
+        if (!entry || !currentConfig().enabled)
+            return;
+        const context = service.contextFor(entry.scope, { sessionId: String(entry.session.id) });
+        if (context) {
+            const query = entry.pendingQuery ?? entry.liveQuery ?? await historicalQuery(entry.session);
+            if (entry.liveQuery === undefined)
+                entry.historicalQuery = query;
+            await service.preloadRecall(context, entry.pendingQuery ?? entry.liveQuery ?? query);
+        }
     });
     ctx.on('agent/inbox/claimed', ({ agent, message, turn }) => {
         const entry = sessionsById.get(String(agent.session.id));
@@ -167,8 +196,10 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         if (entry !== undefined && currentConfig().enabled) {
             const memoryContext = contextForSession(entry.session);
             if (memoryContext !== undefined) {
-                await hydrate(entry);
-                service.primeQuery(memoryContext, entry.pendingQuery ?? extractCurrentUserQuery({ header: entry.session.header, events: entry.events }));
+                const query = entry.pendingQuery ?? entry.liveQuery ?? await historicalQuery(entry.session);
+                if (entry.pendingQuery === undefined && entry.liveQuery === undefined)
+                    entry.historicalQuery = query;
+                await service.preloadRecall(memoryContext, entry.pendingQuery ?? entry.liveQuery ?? query);
             }
         }
         const value = resolvedMemoryVariable(context.scope);
@@ -200,7 +231,10 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
     ctx.effect(() => ctx.tools.register(createMemoryTool(service, {
         enabled: () => currentConfig().enabled,
         contextForSession,
-        eventsForSession: async (session) => (await ctx.sessionQuery.readSession(session.id)).events,
+        queryForSession: session => {
+            const entry = sessionsById.get(String(session.id));
+            return entry?.pendingQuery ?? entry?.liveQuery ?? historicalQuery(session);
+        },
     })), 'memory: model tool');
     ctx.inject(['webServer'], webCtx => {
         const routes = makeMemoryRoutes({
@@ -235,10 +269,7 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             const memoryContext = contextForSession(entry.session);
             if (memoryContext === undefined)
                 return '';
-            return service.prepare(memoryContext, entry.pendingQuery ?? extractCurrentUserQuery({
-                header: entry.session.header,
-                events: entry.events,
-            }), currentConfig().enabled);
+            return service.prepareRecall(memoryContext, entry.pendingQuery ?? entry.liveQuery ?? entry.historicalQuery ?? '', currentConfig().enabled);
         }
         catch {
             return '';

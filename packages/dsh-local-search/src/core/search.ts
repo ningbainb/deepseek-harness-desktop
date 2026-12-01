@@ -17,7 +17,7 @@ export interface SearchDocument {
   updatedAt: number
   expiresAt?: number
   pinned?: boolean
-  vector?: readonly number[]
+  vector?: readonly number[] | Int8Array<ArrayBuffer>
 }
 
 export interface SearchFilter {
@@ -149,8 +149,9 @@ export function lexicalFallback(query: string, documents: readonly SearchDocumen
     .slice(0, MAX_CHANNEL_RESULTS).map(hit => hit.row)
 }
 
-export function quantize(values: readonly number[]): Int8Array<ArrayBuffer> | undefined {
+export function quantize(values: readonly number[] | Int8Array<ArrayBuffer>): Int8Array<ArrayBuffer> | undefined {
   if (!values.length || values.length > 4096) return undefined
+  if (values instanceof Int8Array) return values
   let max = 0
   for (const value of values) {
     if (!Number.isFinite(value)) return undefined

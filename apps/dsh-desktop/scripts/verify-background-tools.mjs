@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import electronPath from 'electron'
+import { _electron as electron } from 'playwright'
+import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
+import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
+import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
+import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import { rpc } from './runtime-rpc-fixture.mjs'
+
+const root = await realpath(await mkdtemp(join(await realpath(tmpdir()), 'dsh-background-tools-e2e-')))
+const appDir = join(import.meta.dirname, '..')
+const home = join(root, 'dsh-home')
+const userData = join(root, 'user-data')
+const userHome = join(root, 'user-home')
+const appData = join(root, 'app-data')
+const localAppData = join(root, 'local-app-data')
+const workspace = join(root, 'workspace')
+const incoming = join(workspace, 'incoming')
+const archive = join(workspace, 'archive')
+const provider = 'background-tools-fixture'
+const fixtureKey = 'synthetic-background-tools-key'
+const routineTool = 'schedule_personal_routine'
+const folderTool = 'watcher_folder_rule'
+const webTool = 'watcher_webpage_rule'
+const routine = { title: 'Fixture daily summary', prompt: 'Write a short synthetic morning summary.', time: '', timezone: 'UTC' }
+const folders = { action: 'create', source: 'incoming', archive: 'archive' }
+const web = { action: 'create', url: 'https://example.invalid/status', intervalMinutes: 60 }
+const blocked = /rejected|denied|not approved/u
+const checks = new Set()
+const fixtureFailure = Promise.withResolvers()
+let app, page, attempt, routineId, folderId, webpageId
+
+const attempts = [
+  { id: 'routine-deny', tool: routineTool, args: routine, choice: '拒绝', approval: /每日后台例行任务|daily background routine/u },
+  { id: 'routine-create', tool: routineTool, args: routine, choice: '允许一次', approval: /每日后台例行任务|daily background routine/u },
+  { id: 'folder-create', tool: folderTool, args: folders, choice: '允许一次', approval: /自动归档|Archive new files/u, details: [incoming, archive] },
+  { id: 'web-deny', tool: webTool, args: web, choice: '拒绝', approval: /本地保存文本变更记录|text change history locally/u, details: [web.url, '60'] },
+  { id: 'web-empty', tool: webTool, args: { action: 'list' } },
+  { id: 'web-create', tool: webTool, args: web, choice: '允许一次', approval: /本地保存文本变更记录|text change history locally/u, details: [web.url, '60'] },
+  { id: 'web-list', tool: webTool, args: { action: 'list' } },
+  { id: 'folder-collision', tool: folderTool, args: { action: 'list' } },
+]
+
+function send(res, delta, finish) {
+  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
+  for (const [part, reason] of [[delta, null], [{}, finish]]) {
+    res.write('data: ' + JSON.stringify({
+      id: provider, object: 'chat.completion.chunk', model: provider, created: 0,
+      choices: [{ index: 0, delta: part, finish_reason: reason }],
+    }) + '\n\n')
+  }
+  res.end('data: [DONE]\n\n')
+}
+
+function verifyResult(id, text) {
+  if (id === 'routine-deny' || id === 'web-deny') { assert.match(text, blocked); return }
+  const result = JSON.parse(text)
+  if (id === 'routine-create') {
+    assert.match(result.taskId, /^[0-9a-f-]{36}$/u)
+    assert.equal(result.timezone, 'UTC')
+    assert.ok(result.nextRunAt > Date.now() && result.nextRunAt <= Date.now() + 16 * 60_000)
+    routineId = result.taskId
+  } else if (id === 'folder-create' || id === 'folder-collision') {
+    assert.equal(result.rules.length, 1)
+    const [rule] = result.rules
+    assert.equal(rule.source, 'incoming')
+    assert.equal(rule.archive, 'archive')
+    if (id === 'folder-create') folderId = rule.id
+    else {
+      assert.equal(rule.id, folderId)
+      assert.match(rule.problem, /archive name already exists/u)
+    }
+  } else if (id === 'web-empty') assert.deepEqual(result.rules, [])
+  else {
+    const item = id === 'web-create' ? result.rule : result.rules[0]
+    if (id === 'web-create') webpageId = item.id
+    else assert.equal(result.rules.length, 1)
+    assert.equal(item.id, webpageId)
+    assert.equal(item.url, web.url)
+    assert.equal(item.intervalMinutes, web.intervalMinutes)
+    assert.equal(item.baselineReady, false)
+  }
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    if (req.method !== 'POST' || req.url !== '/v1/chat/completions') { res.writeHead(404).end(); return }
+    assert.equal(req.headers.authorization, 'Bearer ' + fixtureKey)
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    const tools = body.tools?.map(entry => entry.function?.name) ?? []
+    const triggered = attempt && tools.length && body.messages.some(message => message.role === 'user'
+      && JSON.stringify(message.content).includes('Run the fixture check ' + attempt.id))
+    if (!triggered) return send(res, { role: 'assistant', content: 'Test provider ready.' }, 'stop')
+    for (const name of [routineTool, folderTool, webTool]) assert.ok(tools.includes(name), name + ' must be mounted in the live local owner session')
+    const callId = 'call-' + attempt.id
+    const result = body.messages.find(message => message.role === 'tool' && message.tool_call_id === callId)
+    if (!result) return send(res, {
+      role: 'assistant',
+      tool_calls: [{ index: 0, id: callId, type: 'function', function: { name: attempt.tool, arguments: JSON.stringify(attempt.args) } }],
+    }, 'tool_calls')
+    verifyResult(attempt.id, typeof result.content === 'string' ? result.content : result.content.map(part => part.text ?? '').join(''))
+    checks.add(attempt.id)
+    send(res, { role: 'assistant', content: 'Verified ' + attempt.id + '.' }, 'stop')
+  } catch (error) {
+    fixtureFailure.resolve(error)
+    if (!res.headersSent) res.writeHead(500)
+    res.end()
+  }
+})
+
+function watch(action) {
+  return Promise.race([action, fixtureFailure.promise.then(error => { throw error })])
+}
+
+async function ledgerTask() {
+  const result = await page.evaluate(async taskTitle => {
+    const res = await fetch('/api/dsh-task-board/v3')
+    return { status: res.status, tasks: res.ok ? (await res.json()).tasks.filter(task => task.title === taskTitle) : [] }
+  }, routine.title)
+  assert.equal(result.status, 200)
+  return result.tasks
+}
+
+async function archiveOutcome() {
+  const deadline = Date.now() + 45_000
+  const moved = join(archive, 'after-approval.txt')
+  const original = join(incoming, 'after-approval.txt')
+  while (await lstat(original).then(() => true, error => {
+    if (error.code !== 'ENOENT') throw error
+    return false
+  })) {
+    assert.ok(Date.now() < deadline, 'The folder watch did not move the new file')
+    await delay(150)
+  }
+  assert.equal(await readFile(moved, 'utf8'), 'new work item')
+  assert.equal(await readFile(join(incoming, 'preexisting.txt'), 'utf8'), 'already here')
+  assert.equal(await readFile(join(incoming, 'collision.txt'), 'utf8'), 'new item with existing name')
+  assert.equal(await readFile(join(archive, 'collision.txt'), 'utf8'), 'original archive item')
+}
+
+try {
+  await Promise.all([home, userData, userHome, appData, localAppData, incoming, archive].map(path => mkdir(path, { recursive: true })))
+  await Promise.all([
+    writeFile(join(incoming, 'preexisting.txt'), 'already here'),
+    writeFile(join(archive, 'collision.txt'), 'original archive item'),
+    writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'minimize-to-tray' })),
+    writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] })),
+    seedPrimaryRuntimePermissionForTest({ userData }),
+  ])
+  await new Promise((ready, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', ready) })
+  const route = { baseURL: 'http://127.0.0.1:' + server.address().port + '/v1', apiKeyEnv: 'DSH_BACKGROUND_TOOLS_FIXTURE_KEY' }
+  await writeFile(join(home, 'settings.yaml'), JSON.stringify({
+    'agent-default-model': { provider, model: provider },
+    'llm-deepseek': { ...route, baseURL: 'http://127.0.0.1:9/unused' },
+    'llm-pi-ai': { providers: { [provider]: { ...route, api: 'openai-completions', displayName: 'Background Tools Test',
+      models: [{ id: provider, name: 'Background Tools Test' }] } } },
+  }))
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(?:DSH_|ELECTRON_|DEEPSEEK|OPENAI|ANTHROPIC|CLAUDE|CODEX|OPENCODE|XDG_|HOME|USERPROFILE|APPDATA|LOCALAPPDATA|NODE_OPTIONS$|NODE_PATH$)/iu.test(key)
+      && !/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/iu.test(key)))
+  app = await electron.launch({
+    executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: 180_000,
+    env: { ...env, HOME: userHome, USERPROFILE: userHome, APPDATA: appData, LOCALAPPDATA: localAppData,
+      DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(root, 'agents'),
+      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
+      DSH_BACKGROUND_TOOLS_FIXTURE_KEY: fixtureKey },
+  })
+  assert.equal(await realpath(await app.evaluate(() => process.getBuiltinModule('node:os').homedir())), userHome)
+  await useChineseFixtureLocale(app)
+  page = await app.firstWindow()
+  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
+  await waitForAsyncPageFunction(page, async () => (await window.dshDesktop.getStatus()).background.enabled)
+  await dismissFirstRunModelChooserWhenShown(page)
+  const nudge = page.locator('#dsh-extension-dock-nudge button')
+  if (await nudge.isVisible()) await nudge.click()
+  const workspaceId = await createFixtureWorkspace(page, workspace)
+  const { sessionId, agentPreset } = await rpc(page, 'session/create', { workspaceId, agentPreset: 'work-office' })
+  assert.equal(agentPreset, 'work-office')
+  await rpc(page, 'session/selectModel', { sessionId, provider, model: provider })
+  await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
+  const composer = conversation.locator('[data-composer-card]')
+  routine.time = new Date(Date.now() + 15 * 60_000).toISOString().slice(11, 16)
+  for (const check of attempts) {
+    attempt = check
+    if (check.id === 'folder-collision') await archiveOutcome()
+    await composer.getByRole('textbox').fill('Run the fixture check ' + check.id)
+    await composer.locator('button[aria-busy]').click({ timeout: 60_000 })
+    if (check.choice) {
+      const pending = page.locator('[data-approval-key]').filter({ hasText: check.approval })
+      await watch(pending.waitFor({ timeout: 45_000 }))
+      if (check.details) {
+        const detail = await pending.innerText()
+        for (const text of check.details) assert.ok(detail.includes(text), 'Approval must show the exact rule scope')
+      }
+      if (check.id === 'routine-create') assert.deepEqual(await ledgerTask(), [])
+      await pending.getByRole('button', { name: check.choice, exact: true }).click()
+    }
+    await watch(conversation.getByText('Verified ' + check.id + '.', { exact: true }).waitFor({ timeout: 45_000 }))
+    if (check.id === 'routine-deny') assert.deepEqual(await ledgerTask(), [])
+    if (check.id === 'routine-create') {
+      const stored = await ledgerTask()
+      assert.equal(stored.length, 1)
+      assert.equal(stored[0].id, routineId)
+      assert.equal(stored[0].prompt, routine.prompt)
+      assert.equal(stored[0].schedule.timezone, 'UTC')
+      assert.equal(stored[0].schedule.enabled, true)
+    }
+    if (check.id === 'folder-create') {
+      await Promise.all([
+        writeFile(join(incoming, 'after-approval.txt'), 'new work item'),
+        writeFile(join(incoming, 'collision.txt'), 'new item with existing name'),
+      ])
+    }
+  }
+  assert.deepEqual([...checks], attempts.map(check => check.id))
+  console.log(JSON.stringify({ passed: true, mode: 'source-electron', checks: [...checks] }))
+} catch (error) {
+  console.error('Background tools fixture stage ' + (attempt?.id ?? 'startup'))
+  throw error
+} finally {
+  try { await closeIsolatedElectron(app) }
+  finally {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}

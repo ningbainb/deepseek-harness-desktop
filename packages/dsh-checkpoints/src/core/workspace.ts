@@ -5,7 +5,7 @@ import { isAbsolute, join, relative, sep } from 'node:path'
 import ignore, { type Ignore } from 'ignore'
 import { writeGitObject } from './git.ts'
 
-const MAX_WORKSPACE_FILES = 50_000
+export const MAX_WORKSPACE_FILES = 50_000
 const MAX_PATH_LENGTH = 4096
 const FILE_WORKERS = 24
 const MAX_IGNORE_BYTES = 128 * 1024
@@ -106,10 +106,15 @@ async function readWorkspaceFile(path: string, info: BigIntStats, signal?: Abort
   } finally { await file.close() }
 }
 
-export async function collectWorkspace(workspace: string, privateHome: string, signal?: AbortSignal): Promise<{
+export async function collectWorkspace(workspace: string, privateRoots: string | readonly string[], signal?: AbortSignal): Promise<{
   candidates: string[]
+  visited: number
+  hasDirectory(path: string): boolean
   isIgnored(path: string): boolean
 }> {
+  const roots = typeof privateRoots === 'string' ? [privateRoots] : privateRoots
+  if (roots.some(root => isInside(root, workspace))) throw new Error('Checkpoint workspace is inside private Desktop storage')
+  const excluded = roots.filter(root => isInside(workspace, root))
   const candidates: string[] = []
   const directories: Array<{ path: string; prefix: string; layers: IgnoreLayer[] }> = [{ path: workspace, prefix: '', layers: [] }]
   const rulesAt = new Map<string, IgnoreLayer[]>()
@@ -134,7 +139,7 @@ export async function collectWorkspace(workspace: string, privateHome: string, s
       if (!validPart(entry.name)) continue
       if (++visited > MAX_WORKSPACE_FILES) throw new Error('Workspace exceeds the checkpoint scan limit')
       const child = join(path, entry.name)
-      if (isInside(privateHome, child)) continue
+      if (excluded.some(root => isInside(root, child))) continue
       const name = prefix + entry.name
       if (name.length > MAX_PATH_LENGTH) continue
       if (entry.isDirectory() && !ruleIgnores(name + '/', scoped)) directories.push({ path: child, prefix: name + '/', layers: scoped })
@@ -143,7 +148,10 @@ export async function collectWorkspace(workspace: string, privateHome: string, s
   }
   return {
     candidates: candidates.toSorted(),
+    visited,
+    hasDirectory(path) { return rulesAt.has(path) },
     isIgnored(path) {
+      if (excluded.some(root => isInside(root, join(workspace, path)))) return true
       const parts = path.split('/')
       let prefix = ''
       let scoped = rulesAt.get('') ?? []

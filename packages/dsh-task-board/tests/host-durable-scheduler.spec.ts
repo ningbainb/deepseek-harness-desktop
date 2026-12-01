@@ -265,6 +265,67 @@ describe('HostDurableScheduler', () => {
     expect(task.executions[0]).toMatchObject({ runId: key, sessionId: 'session-provider', result: 'succeeded' })
   })
 
+  it('persists all eligible lease changes in one ledger revision per tick', async () => {
+    const now = at(9, 0)
+    const first = scheduledTask({ nextRunAt: at(11, 0) })
+    const second = scheduledTask({ id: 'second-task', nextRunAt: at(11, 0) })
+    const store = await makeStore([first, second], () => now)
+    const before = await store.load()
+    const scheduler = new HostDurableScheduler({ store, ownerId: 'host', now: () => now, runner: runner([]) })
+
+    await scheduler.tick()
+
+    const after = await store.load()
+    expect(after.revision).toBe(before.revision + 1)
+    expect(after.tasks.every(task => task.schedule?.lease !== undefined)).toBe(true)
+  })
+
+  it('rechecks eligibility after a concurrent ledger edit before claiming the task', async () => {
+    let now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    const calls: HostScheduledRunInput[] = []
+    let changed = false
+    const scheduler = new HostDurableScheduler({
+      store, ownerId: 'host', now: () => now,
+      runner: runner(calls, async ({ task }) => {
+        if (!changed) {
+          changed = true
+          await store.mutate(document => {
+            document.tasks[0] = withSchedule(task, { nextRunAt: at(10, 1) }, now)
+            return { result: undefined }
+          })
+        }
+        return true
+      }),
+    })
+    await scheduler.tick()
+    expect(calls).toHaveLength(0)
+    expect((await store.load()).tasks[0]?.schedule?.nextRunAt).toBe(at(10, 1))
+    now = at(10, 1, 10)
+    await scheduler.tick()
+    await scheduler.drain()
+    expect(calls).toHaveLength(1)
+  })
+
+  it('allows live eligibility to read the ledger without blocking its own lease write', async () => {
+    const now = at(9, 0)
+    const store = await makeStore([scheduledTask({ nextRunAt: at(11, 0) })], () => now)
+    const scheduler = new HostDurableScheduler({
+      store, ownerId: 'host', now: () => now,
+      runner: runner([], async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined
+        try {
+          return await Promise.race([
+            store.load().then(() => true),
+            new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), 500) }),
+          ])
+        } finally { clearTimeout(timer) }
+      }),
+    })
+    await scheduler.tick()
+    expect((await store.load()).tasks[0]?.schedule?.lease?.ownerId).toBe('host')
+  })
+
   it('renews its own lease, rejects a live competing owner, and permits takeover after expiry', async () => {
     let now = at(9, 0)
     const store = await makeStore([scheduledTask({ nextRunAt: at(11, 0) })], () => now)

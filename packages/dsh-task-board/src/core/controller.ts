@@ -449,7 +449,7 @@ export class BoardController {
     if (this.writeQueue !== undefined) await this.waitForPersistence()
     if (this.persistence !== 'saved') return false
     const task = this.tasks.find(candidate => candidate.id === id)
-    if (task === undefined || task.status === 'running') return false
+    if (task === undefined || task.personalRoutineOwner !== undefined || task.status === 'running') return false
     const beforeStart = this.tasks
     const { task: started, execution } = startExecution(task, this.now(), this.uuid())
     const next = addTaskRunReference(started, createTaskRunReference({
@@ -503,7 +503,7 @@ export class BoardController {
   /** Re-run a settled task: move it back to 'todo' first, then execute. */
   async rerunTask(id: string): Promise<void> {
     const task = this.tasks.find(candidate => candidate.id === id)
-    if (task === undefined) return
+    if (task === undefined || task.personalRoutineOwner !== undefined) return
     if (task.status !== 'running') {
       this.tasks = this.tasks.map(candidate => candidate.id === id ? withStatus(candidate, 'todo', this.now()) : candidate)
       this.persistAndNotify()
@@ -579,7 +579,7 @@ export class BoardController {
       type Settled = Extract<ExecutionEvent, { kind: 'settled' }>
       const events: Array<{ taskId: string; event: Settled }> = []
       for (const task of this.tasks) {
-        if (task.status !== 'running') continue
+        if (task.status !== 'running' || task.personalRoutineOwner !== undefined) continue
         const execution = task.executions[task.executions.length - 1]
         // Runs launched on this page settle through their live watch (turn
         // boundary); reconciliation exists for background/leftover runs.

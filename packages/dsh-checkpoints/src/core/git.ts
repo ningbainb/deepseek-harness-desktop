@@ -1,9 +1,11 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { lstat, mkdir, mkdtemp, realpath, rename, rmdir, symlink, unlink, writeFile } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { deflate } from 'node:zlib'
+import { safeChildEnvironment } from './safe-child-environment.ts'
 
 export const EMPTY_TREE = createHash('sha256').update('tree 0\0').digest('hex')
 export const VALID_OBJECT = /^[0-9a-f]{64}$/u
@@ -12,8 +14,37 @@ const DEFAULT_MAX_OUTPUT = 8 * 1024 * 1024
 const GIT_TIMEOUT = 45_000
 const compress = promisify(deflate)
 
-export function gitEnvironment(globalConfig: string): NodeJS.ProcessEnv {
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^GIT_/iu.test(key)))
+/** Kept outside custom Desktop homes in the current Windows account's local application data. */
+export function windowsCheckpointScratchRoot(): string {
+  return join(homedir(), 'AppData', 'Local', 'DSH-Checkpoint-Git')
+}
+
+// Git for Windows still limits the Git directory itself during setup, even
+// when core.longpaths allows the loose objects and refs below it to be longer.
+export async function withGitDirectory<T>(repository: string, use: (path: string) => Promise<T>): Promise<T> {
+  if (process.platform !== 'win32' || join(repository, 'config.lock').length < 260) return use(repository)
+  const parent = windowsCheckpointScratchRoot()
+  if (join(parent, 'cp-XXXXXX', 'repo.git', 'config.lock').length >= 260) throw new Error('Windows checkpoint scratch path is too long')
+  await mkdir(parent, { mode: 0o700 }).catch(error => { if (error.code !== 'EEXIST') throw error })
+  if (!(await lstat(parent)).isDirectory() || relative(parent, await realpath(parent)) !== '') {
+    throw new Error('Windows checkpoint scratch path is not a private application directory')
+  }
+  const temp = await mkdtemp(join(parent, 'cp-'))
+  const link = join(temp, 'repo.git')
+  const config = join(temp, 'empty.gitconfig')
+  try {
+    // Git reads its canonical config path during init before applying -c.
+    await writeFile(config, '[core]\nlongpaths = true\n', { flag: 'wx', mode: 0o600 })
+    try {
+      await symlink(repository, link, 'junction')
+      try { return await use(link) }
+      finally { await unlink(link) }
+    } finally { await unlink(config) }
+  } finally { await rmdir(temp) }
+}
+
+export function gitEnvironment(globalConfig: string, parent = safeChildEnvironment()): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(Object.entries(parent).filter(([key]) => !/^GIT_/iu.test(key)))
   return {
     ...env,
     GIT_CONFIG_NOSYSTEM: '1',
@@ -36,15 +67,16 @@ interface GitCommand {
   maxOutput?: number
   truncate?: boolean
   init?: boolean
+  environment?: NodeJS.ProcessEnv
 }
 
 export async function runGit(executable: string, repository: string, workspace: string, args: string[], {
-  input, signal, maxOutput = DEFAULT_MAX_OUTPUT, truncate = false, init = false,
+  input, signal, maxOutput = DEFAULT_MAX_OUTPUT, truncate = false, init = false, environment,
 }: GitCommand = {}): Promise<Buffer> {
   if (!isAbsolute(executable)) throw new Error('Checkpoint Git requires an absolute executable path')
   signal?.throwIfAborted()
   const globalConfig = join(repository, '..', 'empty.gitconfig')
-  const env = gitEnvironment(globalConfig)
+  const env = gitEnvironment(globalConfig, environment)
   if (!init) {
     env.GIT_DIR = repository
     env.GIT_WORK_TREE = workspace
@@ -56,10 +88,11 @@ export async function runGit(executable: string, repository: string, workspace: 
     '-c', 'commit.gpgSign=false', '-c', 'core.hooksPath=' + join(repository, '..', 'no-hooks'),
     '-c', 'gc.auto=0', '-c', 'maintenance.auto=false',
   ]
+  if (process.platform === 'win32') flags.push('-c', 'core.longpaths=true')
   if (!init) flags.push('--git-dir=' + repository, '--work-tree=' + workspace)
   return new Promise((resolve, reject) => {
     const child = spawn(executable, [...flags, ...args], {
-      cwd: join(repository, '..'), env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
+      cwd: dirname(repository), env, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'],
     })
     const chunks: Buffer[] = []
     let size = 0
@@ -86,6 +119,23 @@ export async function runGit(executable: string, repository: string, workspace: 
       else resolve(Buffer.concat(chunks, size))
     })
   })
+}
+
+export function parseGitBatchBlobs(output: Buffer, ids: readonly string[], maxBlobBytes: number): Map<string, Buffer> {
+  const blobs = new Map<string, Buffer>()
+  let offset = 0
+  for (const id of ids) {
+    const end = output.indexOf(10, offset)
+    if (end < offset || end - offset > 95) throw new Error('Invalid checkpoint blob response')
+    const header = /^([a-f0-9]{64}) blob ([0-9]+)$/u.exec(output.toString('ascii', offset, end))
+    const size = Number(header?.[2])
+    if (header?.[1] !== id || !Number.isSafeInteger(size) || size > maxBlobBytes
+      || output[end + 1 + size] !== 10) throw new Error('Invalid checkpoint blob response')
+    offset = end + 1 + size + 1
+    blobs.set(id, output.subarray(end + 1, offset - 1))
+  }
+  if (offset !== output.length) throw new Error('Invalid checkpoint blob response')
+  return blobs
 }
 
 /** Write a standard SHA-256 Git loose object directly without invoking worktree filters or an index. */

@@ -208,15 +208,32 @@ export class HostDurableScheduler {
     if (this.disposed || this.ticking || this.eligibleRunner() === undefined) return
     this.ticking = true
     try {
-      const snapshot = await this.options.store.load()
-      await this.refreshOwnership(snapshot)
-      const now = this.now()
-      for (const task of snapshot.tasks) {
-        if (!this.ownedTaskIds.has(task.id)) continue
-        const claim = await this.options.store.mutate(document => this.claim(document, task.id, now))
-        if (claim.kind !== 'dispatch') continue
-        this.launch(claim.input)
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const snapshot = await this.options.store.load()
+        await this.refreshOwnership(snapshot)
+        if (this.disposed || this.ownedTaskIds.size === 0) return
+        const dispatches = await this.options.store.mutate(document => {
+          if (this.disposed) return { result: [], changed: false }
+          // Live provider checks can consult the ledger. Run them outside its
+          // write queue and admit only against the revision they validated.
+          if (document.revision !== snapshot.revision) return { result: undefined, changed: false }
+          const now = this.now()
+          const admitted: HostScheduledRunInput[] = []
+          let changed = false
+          for (const taskId of this.ownedTaskIds) {
+            const claim = this.claim(document, taskId, now)
+            if (claim.changed) changed = true
+            if (claim.result.kind === 'dispatch') admitted.push(claim.result.input)
+          }
+          return { result: admitted, changed }
+        })
+        if (dispatches !== undefined) {
+          for (const input of dispatches) this.launch(input)
+          return
+        }
       }
+      this.ownedTaskIds.clear()
+      this.ownershipReady = false
     } finally {
       this.ticking = false
     }
@@ -250,8 +267,10 @@ export class HostDurableScheduler {
       if (!await this.canOwnTask(task, project)) continue
       owned.add(task.id)
     }
-    this.ownedTaskIds = owned
-    this.ownershipReady = true
+    if (!this.disposed) {
+      this.ownedTaskIds = owned
+      this.ownershipReady = true
+    }
   }
 
   /** Never turn an eligibility/preflight error into a durable failed TaskRun. */
@@ -282,7 +301,7 @@ export class HostDurableScheduler {
     }
   }
 
-  private async claim(document: TaskLedgerDocumentV3, taskId: string, now: number): Promise<{ result: Claim; changed: boolean }> {
+  private claim(document: TaskLedgerDocumentV3, taskId: string, now: number): { result: Claim; changed: boolean } {
     const index = document.tasks.findIndex(task => task.id === taskId)
     if (index === -1) {
       this.ownedTaskIds.delete(taskId)
@@ -291,14 +310,6 @@ export class HostDurableScheduler {
     const task = document.tasks[index]
     const schedule = task.schedule
     if (schedule === undefined || !schedule.enabled) {
-      this.ownedTaskIds.delete(taskId)
-      return { result: { kind: 'none' }, changed: false }
-    }
-    const project = scheduledTaskProject(task, document.projects)
-    // The published id set is the browser-facing ownership decision. Check it
-    // again while the v3 mutation is serialized, then repeat the runner's
-    // live preflight against the current ledger before writing a lease or run.
-    if (!this.ownedTaskIds.has(taskId) || !await this.canOwnTask(task, project)) {
       this.ownedTaskIds.delete(taskId)
       return { result: { kind: 'none' }, changed: false }
     }

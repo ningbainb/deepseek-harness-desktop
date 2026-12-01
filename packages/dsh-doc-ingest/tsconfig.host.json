@@ -25,6 +25,6 @@
     ]
   },
   "include": [
-    "src/**/*.ts"
+    "src/index.ts", "src/core/**/*.ts", "src/host/**/*.ts"
   ]
 }

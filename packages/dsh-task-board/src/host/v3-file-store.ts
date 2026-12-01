@@ -1,4 +1,4 @@
-/** Read-compatible, atomically written HostTaskStore v3. */
+/** Profile-local v3 Host ledger with legacy JSON migration and SQLite persistence. */
 
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -16,6 +16,7 @@ import {
 import { parseLedgerDocumentV2 } from '../core/store.ts'
 import type { Evidence, Project } from '../core/runs.ts'
 import type { TaskRecord } from '../core/tasks.ts'
+import { SqliteWorkerClient } from './sqlite-worker.ts'
 
 export const TASK_BOARD_V3_STATE_RELATIVE_PATH = join('state', 'task-board', 'tasks-v3.json')
 
@@ -32,6 +33,7 @@ export interface HostTaskStoreV3Options {
   v2Path?: string
   now?: () => number
   randomId?: () => string
+  storage?: 'sqlite' | 'json'
 }
 
 export interface TaskStoreV3Snapshot {
@@ -77,8 +79,7 @@ function cloneSnapshot(value: TaskStoreV3Snapshot): TaskStoreV3Snapshot {
 /**
  * Host-owned v3 ledger. Loading a legacy v2 ledger is read-only: it is
  * normalized in memory and remains untouched on disk. The first real user or
- * scheduler mutation atomically publishes v3. An unreadable v3 file is also
- * left byte-for-byte unchanged until a real mutation replaces it.
+ * scheduler mutation atomically publishes v3 to the selected backend.
  */
 export class HostTaskStoreV3 {
   private document: TaskLedgerDocumentV3 | undefined
@@ -86,10 +87,24 @@ export class HostTaskStoreV3 {
   private readonly listeners = new Set<(document: TaskLedgerDocumentV3) => void>()
   private readonly now: () => number
   private readonly randomId: () => string
+  private readonly database?: SqliteWorkerClient
+  private databaseRevision?: number
 
   constructor(private readonly options: HostTaskStoreV3Options) {
     this.now = options.now ?? Date.now
     this.randomId = options.randomId ?? randomUUID
+    if (options.storage === 'sqlite') {
+      const extension = import.meta.url.endsWith('.ts') ? '.ts' : '.js'
+      const file = (name: string) => new URL(name + extension, import.meta.url)
+      this.database = new SqliteWorkerClient(file('./sqlite-worker-runtime'), file('./ledger-sqlite-endpoint'), {
+        path: join(dirname(options.path), 'tasks-v3.sqlite'),
+      })
+    }
+  }
+
+  async close(): Promise<void> {
+    await this.queue
+    await this.database?.close()
   }
 
   async load(): Promise<TaskLedgerDocumentV3> {
@@ -97,7 +112,7 @@ export class HostTaskStoreV3 {
     // route/scheduler reads must not each perform an independent migration.
     let result: TaskLedgerDocumentV3 | undefined
     await this.enqueue(async () => {
-      const current = this.document ?? await this.loadWithoutQueue()
+      const current = await this.currentDocument()
       result = structuredClone(current)
     })
     return result as TaskLedgerDocumentV3
@@ -106,7 +121,7 @@ export class HostTaskStoreV3 {
   async save(value: TaskStoreV3Snapshot | TaskLedgerDocumentV3 | readonly TaskRecord[]): Promise<TaskLedgerDocumentV3> {
     let result: TaskLedgerDocumentV3 | undefined
     await this.enqueue(async () => {
-      const current = this.document ?? await this.loadWithoutQueue()
+      const current = await this.currentDocument()
       let snapshot: TaskStoreV3Snapshot
       if (isDocument(value)) {
         if (value.revision !== current.revision) throw new TaskLedgerRevisionConflictError(structuredClone(current))
@@ -141,7 +156,7 @@ export class HostTaskStoreV3 {
   ): Promise<T> {
     let result: T | undefined
     await this.enqueue(async () => {
-      const current = this.document ?? await this.loadWithoutQueue()
+      const current = await this.currentDocument()
       const working = structuredClone(current)
       const outcome = await operation(working)
       if (outcome.changed !== false) {
@@ -166,7 +181,7 @@ export class HostTaskStoreV3 {
   async clear(expectedRevision?: number): Promise<TaskLedgerDocumentV3> {
     let result: TaskLedgerDocumentV3 | undefined
     await this.enqueue(async () => {
-      const current = this.document ?? await this.loadWithoutQueue()
+      const current = await this.currentDocument()
       if (expectedRevision !== undefined && expectedRevision !== current.revision) {
         throw new TaskLedgerRevisionConflictError(structuredClone(current))
       }
@@ -201,6 +216,17 @@ export class HostTaskStoreV3 {
     const next = this.queue.then(operation, operation)
     this.queue = next.catch(() => {})
     return next
+  }
+
+  private async currentDocument(): Promise<TaskLedgerDocumentV3> {
+    if (this.database) {
+      const revision = await this.database.call<number | undefined>('revision')
+      if (revision !== this.databaseRevision || !this.document) {
+        this.document = await this.database.call<TaskLedgerDocumentV3 | undefined>('load')
+        this.databaseRevision = this.document?.revision
+      }
+    }
+    return this.document ?? this.loadWithoutQueue()
   }
 
   private async loadWithoutQueue(): Promise<TaskLedgerDocumentV3> {
@@ -248,6 +274,19 @@ export class HostTaskStoreV3 {
   }
 
   private async publish(document: TaskLedgerDocumentV3): Promise<void> {
+    if (this.database) {
+      try {
+        await this.database.call('publish', this.databaseRevision, document)
+        this.databaseRevision = document.revision
+        return
+      } catch (error) {
+        if ((error as { code?: string }).code === 'task-ledger-conflict') {
+          const current = await this.currentDocument()
+          throw new TaskLedgerRevisionConflictError(structuredClone(current))
+        }
+        throw error
+      }
+    }
     const directory = dirname(this.options.path)
     await mkdir(directory, { recursive: true })
     const temporary = join(directory, `.tasks-v3-${process.pid}-${this.randomId()}.tmp`)

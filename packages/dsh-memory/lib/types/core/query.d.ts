@@ -12,4 +12,5 @@ export declare function proposeTurnMemory(snapshot: {
     header: SessionHeader;
     events: readonly SessionEvent[];
 }, passive: boolean): string | undefined;
+export declare function proposeMemoryFromUserQuery(text: string, passive: boolean): string | undefined;
 //# sourceMappingURL=query.d.ts.map

@@ -47,7 +47,7 @@ scripts/dsh-task-board.js                          # 一键挂载/卸载/状态 
 
 - **侧边栏没有可用的外挂槽位**：侧边栏壳只声明 `sidebar.workspaces` / `sidebar.settings` 两个 single 槽位，且已被 ui-workspace / ui-settings 占用；外部插件无法注册新槽位（声明即占有，重复声明抛错）。因此入口行走 skin 先例的 **DOM 注入**，并用 MutationObserver 自愈（React 重渲染波及该节点时同帧内重新插入，无闪烁）。
 - **中间列无法通过槽位替换**：`conversation` 槽位是 single 且已被 ui-conversation 占用。看板视图以 DOM 方式挂在中间列（旧版 `[data-pane="conversation"]`，DSH 0.1.0-rc.6 AppFrame 布局为 `[class*="centerCol"]`；挂载选择器两者都保留）内（React 不管的尾部子节点），通过 `<html data-dsh-taskboard-active>` 属性切换显隐，底下的对话子树保持挂载有状态。
-- **持久化使用受限 Host 通道**：Host 只暴露固定台账与事件路径，文件位置由 `DSH_HOME` 和配置的 profile 决定，浏览器不能传入文件系统路径；客户端保留 localStorage v1 作为降级与回滚来源。
+- **持久化使用受限 Host 通道**：Host 由 `DSH_HOME` 和配置的 profile 决定台账位置，暴露固定台账与事件路径。共享 SQLite Worker 将变化的 v3 记录合并为一次经回读校验的修订，保留已有的 v2 和 v3 JSON 文件。客户端保留 localStorage v1 作为兼容回退。
 - **执行走客户端 runtime**：`ctx.sessions.list` 订阅会话状态（`running` / `byId`），`ctx.workspaces.connectWorkspace()` 创建/复用会话，`session.prompt()` 真实驱动 agent，`ctx.sessions.open()` 跳转 transcript。
 - **后台结算靠列表对账**：未打开的会话没有对话快照窗口（cold），所以执行结算以会话列表为准——每次列表变化都对账 running 任务；结果判定依次取「列表缺失→已取消 / 仍在跑→等待 / 对话快照可见→按 lastAgentError / 原始历史尾部→turn-error 节点证明失败 / 否则按成功」，对账幂等。
 - **定时归属是显式的**：只有用户明确开启后台自动化后，Desktop 可执行 host-job adapter 才会让 Host 认领到期槽位；它在派发前原子推进 cron 游标并写入确定性 TaskRun，租约阻止另一个 Host 抢占仍有效的槽位；旧 owner 过期后，只能用同一确定性 key 重派尚未持久化会话身份的已认领运行。浏览器仅在固定 Host 状态路由明确报告可执行归属后关闭旧 ticker，并在每次回退调度认领前复查该门禁。旧 Web Host、状态格式异常或没有 adapter 时，浏览器端继续作为安全回退，并保持原有错过即跳过的语义。

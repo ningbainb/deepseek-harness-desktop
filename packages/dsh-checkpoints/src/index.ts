@@ -44,13 +44,16 @@ function busy(error: unknown): boolean {
 export function apply(ctx: Context, options: Config = {}): void {
   const gitPath = options.enabled === false ? undefined : resolveCheckpointGit()
   const homePath = dshHomePath()
-  const host = gitPath ? new CheckpointHost({
-    store: new ShadowGit({ homePath, gitPath }), userScope: ctx.userScope, workspaces: ctx.workspaceRegistry,
+  const getEnvironment = () => (ctx.get('desktopPrivacyShield') as { childEnvironment(): NodeJS.ProcessEnv } | undefined)?.childEnvironment()
+  const store = gitPath ? new ShadowGit({ homePath, gitPath, getEnvironment }) : undefined
+  const host = store && gitPath ? new CheckpointHost({
+    store, userScope: ctx.userScope, workspaces: ctx.workspaceRegistry,
     approvalKey: desktopApprovalKey(), vaultHome: homePath, executable: gitPath, validWorkspace: validCheckpointWorkspace,
   }) : undefined
 
   ctx.inject(['webServer'], scope => scope.webServer.register(checkpointRoute(host)))
   if (!host) return
+  ctx.effect(() => () => store?.dispose(), 'checkpoint workspace watchers')
 
   const reportFailure = (error: unknown) => {
     if (!(error instanceof CheckpointAccessError)) ctx.logger.warn('checkpoints: workspace snapshot unavailable')

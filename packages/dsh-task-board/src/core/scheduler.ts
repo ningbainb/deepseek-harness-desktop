@@ -134,7 +134,7 @@ export class SchedulerService {
       const now = this.deps.now()
       for (const task of this.deps.tasks()) {
         const schedule = task.schedule
-        if (schedule === undefined || !schedule.enabled) continue
+        if (task.personalRoutineOwner !== undefined || schedule === undefined || !schedule.enabled) continue
         if (this.deps.canRunTask !== undefined && !await this.deps.canRunTask(task)) continue
         // A Host ownership probe can suspend briefly. Never dispatch or roll
         // a browser-owned cursor after this board was unloaded in flight.

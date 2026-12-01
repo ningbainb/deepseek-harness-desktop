@@ -1,7 +1,7 @@
 import { createRequire } from 'node:module'
 import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import type { SearchDocument } from '../core/search.ts'
+import { quantize, type SearchDocument } from '../core/search.ts'
 import { digest } from './index-store.ts'
 
 export type EmbeddingConfig =
@@ -96,18 +96,17 @@ export class Embeddings {
   async documents(docs: SearchDocument[], stillAllowed: (batch: readonly SearchDocument[]) => boolean): Promise<SearchDocument[]> {
     if (this.config.mode === 'off') return docs
     const output: SearchDocument[] = []
-    // Keep semantic enrichment bounded and retain lexical coverage for every document.
-    const capped = Math.min(512, docs.length)
-    for (let start = 0; start < capped; start += 12) {
-      const batch = docs.slice(start, Math.min(capped, start + 12))
+    // Preserve lexical coverage from the first failed or unauthorized batch onward.
+    for (let start = 0; start < docs.length; start += 12) {
+      const batch = docs.slice(start, start + 12)
       if (!stillAllowed(batch)) return [...output, ...docs.slice(start)]
       try {
         const vectors = await this.embed(batch.map(row => row.title + '\n' + row.text))
-        output.push(...batch.map((row, index) => ({ ...row, vector: vectors[index] })))
+        output.push(...batch.map((row, index) => ({ ...row, vector: quantize(vectors[index] ?? []) })))
       } catch {
         return [...output, ...docs.slice(start)]
       }
     }
-    return [...output, ...docs.slice(capped)]
+    return output
   }
 }

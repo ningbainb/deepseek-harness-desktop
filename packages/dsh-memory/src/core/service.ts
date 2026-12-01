@@ -13,6 +13,7 @@ import {
   isSafeMemoryId,
   MAX_MEMORY_INJECTION_ITEMS,
   MAX_MEMORY_ITEMS,
+  MAX_MEMORY_QUERY_LENGTH,
   MAX_PENDING_MEMORY_SUGGESTIONS,
   MemoryValidationError,
   normalizeMemorySnapshot,
@@ -25,7 +26,10 @@ import {
   type MemorySource,
 } from './schema.ts'
 import { memoryScopeMatches, rankMemories, type MemoryQuery, type RankedMemory } from './rank.ts'
+import { matchesRecallScope, rankIndexedMemories, renderMemoryRecall, type MemoryRecallMatch, type MemoryRecallSummary, type MemorySearchMatch } from './recall.ts'
 import { MemoryStore, MemoryStoreError } from '../store.ts'
+import { memoryIndexGeneration } from '../memory-index-generation.ts'
+import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord, type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSelection } from './memory-sync.ts'
 import { renderMemoryItems } from './rank.ts'
 import { MAX_MEMORY_INJECTION_LENGTH } from './schema.ts'
 import type { MemoryActivity, MemoryMatchReason } from './activity.ts'
@@ -99,29 +103,20 @@ export interface MemoryServiceOptions {
   search?: () => MemorySearchBridge | undefined
 }
 
-interface MemorySearchDocument {
-  id: string
-  scope: MemoryScope
-  workspaceId?: string
-  sessionId?: string
-  title: string
-  text: string
-  tags: readonly string[]
-  updatedAt: number
-  expiresAt?: number
-  pinned: boolean
+type SearchGeneration = ReturnType<typeof memoryIndexGeneration>
+interface SearchFilter {
+  workspaceId?: string; sessionId?: string; now: number; limit: number; exclude?: ReadonlySet<string>
 }
-
-interface SearchGeneration { revision: string; docs: MemorySearchDocument[] }
-interface SearchMatch { id: string; updatedAt: number; reasons: readonly MemoryMatchReason[]; score: number }
 export interface MemorySearchBridge {
   registerMemorySource(source: (scope: AccessScope) => Promise<SearchGeneration>): () => void
-  syncMemory(scope: AccessScope, revision: string, docs: MemorySearchDocument[]): Promise<void>
+  syncMemory(scope: AccessScope, revision: string, docs: SearchGeneration['docs']): Promise<void>
   warmMemoryQuery(scope: AccessScope, query: string): Promise<void>
-  searchMemory(scope: AccessScope, revision: string, query: string, filter: {
-    workspaceId?: string; sessionId?: string; now: number; limit: number; exclude?: ReadonlySet<string>
-  }): SearchMatch[] | undefined
+  preloadMemorySearch?(scope: AccessScope, revision: string, query: string, filter: SearchFilter): Promise<void>
+  searchMemory(scope: AccessScope, revision: string, query: string, filter: SearchFilter): MemorySearchMatch[] | undefined
 }
+
+const MEMORY_CACHE_TTL_MS = 10_000
+const MEMORY_RECALL_CACHE_LIMIT = 64
 
 type ActivityMatch = Pick<MemoryActivity['items'][number], 'reason' | 'truncated' | 'score' | 'reasons'>
   & { id: string; updatedAt: number }
@@ -195,6 +190,7 @@ export class MemoryService {
   private readonly loading = new Map<PrincipalId, Promise<MemorySnapshot | undefined>>()
   private readonly loadedAt = new Map<PrincipalId, number>()
   private readonly generations = new Map<PrincipalId, number>()
+  private readonly recalls = new Map<string, { owner: PrincipalId; loadedAt: number; matches: MemoryRecallMatch[] }>()
   private readonly pending = new Map<PrincipalId, Map<string, MemoryItem>>()
   // Process-local UI state contains identifiers/reasons, never query or prompt text.
   private readonly activity = new Map<string, { context: MemoryRequestContext; status: MemoryActivity['status']; preparedAt: number; matches: ActivityMatch[] }>()
@@ -212,9 +208,7 @@ export class MemoryService {
   private indexGeneration(snapshot: MemorySnapshot): SearchGeneration {
     const cached = this.indexGenerations.get(snapshot)
     if (cached) return cached
-    const docs = snapshot.items.map(({ id, scope, workspaceId, sessionId, content, tags, updatedAt, expiresAt, pinned }) =>
-      ({ id, scope, workspaceId, sessionId, title: '', text: content, tags, updatedAt, expiresAt, pinned }))
-    const generation = { docs, revision: createHash('sha256').update(JSON.stringify(docs)).digest('hex') }
+    const generation = memoryIndexGeneration(snapshot)
     this.indexGenerations.set(snapshot, generation)
     return generation
   }
@@ -246,6 +240,29 @@ export class MemoryService {
     }
   }
 
+  async preloadMemorySearch(context: MemoryRequestContext, query: string, snapshot = this.cache.get(context.scope.principalId)): Promise<void> {
+    if (!snapshot || !query.trim() || !this.authorizedContext(context)) return
+    await this.waitIndexedSearch(context, query, this.indexGeneration(snapshot).revision)
+    // A cache can expire while a long database batch occupies the Worker.
+    // Recheck here before the synchronous prompt variable reads it.
+    if (this.authorizedContext(context)) await this.loadPrincipal(context.scope.principalId)
+  }
+
+  private async waitIndexedSearch(context: MemoryRequestContext, query: string, revision: string): Promise<void> {
+    const bridge = this.searchBridge?.()
+    if (!bridge?.preloadMemorySearch) return
+    const filter = {
+      ...this.queryFor(context, query), limit: MAX_MEMORY_INJECTION_ITEMS, exclude: this.ignored.get(this.activityKey(context)),
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      const deadline = new Promise<void>(resolve => { timer = setTimeout(resolve, 80) })
+      await Promise.race([bridge.preloadMemorySearch(context.scope, revision, query, filter), deadline])
+    } catch {
+      // The worker only contributes optional ranking. Authoritative recall has its own local path.
+    } finally { clearTimeout(timer) }
+  }
+
   private rankSnapshot(snapshot: MemorySnapshot, context: MemoryRequestContext, query: string): RankedMemory[] {
     const ignored = this.ignored.get(this.activityKey(context))
     const request = this.queryFor(context, query)
@@ -255,20 +272,9 @@ export class MemoryService {
         ...request, limit: MAX_MEMORY_INJECTION_ITEMS, exclude: ignored,
       })
       if (hits !== undefined) {
-        return hits.flatMap(hit => {
-          const item = snapshot.items.find(row => row.id === hit.id && row.updatedAt === hit.updatedAt)
-          if (!item || ignored?.has(item.id) || !memoryScopeMatches(item, request) || isExpired(item, request.now)
-            || !this.targetContext(context, item)) return []
-          const tag = hit.reasons.includes('tags')
-          return [{
-            item: { ...item, tags: [...item.tags] },
-            scopeRank: (item.scope === 'session' ? 3 : item.scope === 'workspace' ? 2 : 1) as 1 | 2 | 3,
-            overlap: 0,
-            reason: tag && hit.reasons.includes('keyword') ? 'content-and-tag' as const : tag ? 'tag' as const : 'content' as const,
-            score: hit.score,
-            reasons: hit.reasons,
-          }]
-        })
+        const visible = snapshot.items.filter(item => !ignored?.has(item.id) && matchesRecallScope(item, request)
+          && this.targetContext(context, item))
+        return rankIndexedMemories(visible, hits).map(match => ({ ...match, item: { ...match.item, tags: [...match.item.tags] } }))
       }
     } catch {
       // Independent owner checks on the authoritative-memory fallback still apply.
@@ -356,6 +362,125 @@ export class MemoryService {
       : { ok: true, value: snapshot }
   }
 
+  /** L1 search for the current session. The Worker returns projections of matching records. */
+  async searchRecall(context: MemoryRequestContext, query: string): Promise<MemoryReadResult<MemoryRecallSummary<'L1'>[]>> {
+    const owner = context.scope.principalId
+    const generation = this.generations.get(owner)
+    const result = await this.loadRecall(context, query)
+    if (!result.ok) return result
+    if (!this.authorizedContext(context)) return this.denied('access-denied')
+    if (generation !== this.generations.get(owner)) return this.denied('store-unavailable')
+    return { ok: true, value: this.visibleRecall(context, result.value).map(match => ({ ...match.l1 })) }
+  }
+
+  async preloadRecall(context: MemoryRequestContext, query: string): Promise<void> {
+    await this.loadRecall(context, query)
+  }
+
+  /** The official prompt provider reads only a bounded, current L0 projection. */
+  prepareRecall(context: MemoryRequestContext, query: string, enabled: boolean): string {
+    if (!context.sessionId || !this.authorizedContext(context)) return ''
+    query = query.slice(0, MAX_MEMORY_QUERY_LENGTH)
+    const cached = enabled && query.trim() ? this.cachedRecall(context, this.recallKey(context, query)) : []
+    const { text, included } = renderMemoryRecall(cached ?? [])
+    const status: MemoryActivity['status'] = !enabled ? 'disabled' : !query.trim() ? 'empty-query'
+      : cached === undefined ? 'loading' : included.length ? 'ready' : 'no-match'
+    const activity = included.map(({ l0, reason, score, reasons }) => ({
+      id: l0.id, updatedAt: l0.updatedAt, truncated: l0.truncated, reason, score, reasons,
+    }))
+    this.recordActivity(context, status, activity)
+    return text
+  }
+
+  /** L2 resolves one explicit version against live storage and current authorization. */
+  async readRecall(context: MemoryRequestContext, query: string, id: string, updatedAt: number): Promise<MemoryReadResult<MemoryPublicItem | undefined>> {
+    if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return this.denied('invalid-target')
+    if (!context.sessionId || !this.authorizedContext(context)) return this.denied('access-denied')
+    const owner = context.scope.principalId
+    const generation = this.generations.get(owner)
+    const ignored = () => this.ignored.get(this.activityKey(context))?.has(id)
+    if (ignored()) return { ok: true, value: undefined }
+    const recalled = await this.loadRecall(context, query)
+    if (!recalled.ok) return recalled
+    if (!this.authorizedContext(context)) return this.denied('access-denied')
+    if (!this.visibleRecall(context, recalled.value).some(({ l1 }) => l1.id === id && l1.updatedAt === updatedAt)) {
+      return { ok: true, value: undefined }
+    }
+    try {
+      const item = await this.store.readRecall(this.queryFor(context, ''), id, updatedAt)
+      if (!this.authorizedContext(context)) return this.denied('access-denied')
+      if (!item || ignored() || isExpired(item, this.now()) || generation !== this.generations.get(owner)
+        || !this.targetContext(context, item)) return { ok: true, value: undefined }
+      return { ok: true, value: toPublicMemoryItem(item) }
+    } catch { return this.denied('store-unavailable') }
+  }
+
+  private async loadRecall(context: MemoryRequestContext, query: string): Promise<MemoryReadResult<MemoryRecallMatch[]>> {
+    if (!context.sessionId || !this.authorizedContext(context)) return this.denied('access-denied')
+    query = query.slice(0, MAX_MEMORY_QUERY_LENGTH)
+    if (!query.trim()) return { ok: true, value: [] }
+    const key = this.recallKey(context, query)
+    const cached = this.cachedRecall(context, key)
+    if (cached !== undefined) return { ok: true, value: cached }
+    const owner = context.scope.principalId
+    const generation = this.generations.get(owner)
+    const request = this.queryFor(context, query)
+    const excluded = this.ignored.get(this.activityKey(context))
+    // The optional index receives the same user-approved corpus as before.
+    // It can contribute ranking only for a verified current Worker revision.
+    this.primeQuery(context, query)
+    let indexed: { revision: string; matches: MemorySearchMatch[] } | undefined
+    try {
+      const snapshot = this.cache.get(owner)
+      const bridge = this.searchBridge?.()
+      if (bridge && snapshot) {
+        const { revision } = this.indexGeneration(snapshot)
+        await this.waitIndexedSearch(context, query, revision)
+        if (!this.authorizedContext(context)) return this.denied('access-denied')
+        const matches = bridge.searchMemory(context.scope, revision, query, {
+          ...request, limit: MAX_MEMORY_INJECTION_ITEMS, exclude: excluded,
+        })
+        if (matches) indexed = { revision, matches }
+      }
+    } catch { /* Lexical recall stays available if the optional index fails. */ }
+    try {
+      const matches = await this.store.recall({ ...request, excluded: [...(excluded ?? [])], indexed })
+      if (!this.authorizedContext(context)) return this.denied('access-denied')
+      if (generation !== this.generations.get(owner) || excluded !== this.ignored.get(this.activityKey(context))) return this.denied('store-unavailable')
+      const visible = this.visibleRecall(context, matches)
+      this.recalls.delete(key)
+      this.recalls.set(key, { owner, loadedAt: this.now(), matches: visible })
+      while (this.recalls.size > MEMORY_RECALL_CACHE_LIMIT) this.recalls.delete(this.recalls.keys().next().value!)
+      return { ok: true, value: visible }
+    } catch { return this.denied('store-unavailable') }
+  }
+
+  private recallKey(context: MemoryRequestContext, query: string): string {
+    const { principalId, deviceId, source } = context.scope
+    return createHash('sha256').update(JSON.stringify([principalId, source, deviceId, context.workspaceId, context.sessionId, query])).digest('hex')
+  }
+
+  private visibleRecall(context: MemoryRequestContext, matches: readonly MemoryRecallMatch[]): MemoryRecallMatch[] {
+    const excluded = this.ignored.get(this.activityKey(context))
+    const now = this.now()
+    return matches.filter(match => !excluded?.has(match.l0.id) && (match.expiresAt === undefined || match.expiresAt > now))
+  }
+
+  private cachedRecall(context: MemoryRequestContext, key: string): MemoryRecallMatch[] | undefined {
+    const entry = this.recalls.get(key)
+    if (!entry || entry.owner !== context.scope.principalId) return undefined
+    this.recalls.delete(key)
+    if (this.now() - entry.loadedAt > MEMORY_CACHE_TTL_MS) return undefined
+    const visible = this.visibleRecall(context, entry.matches)
+    if (visible.length !== entry.matches.length) return undefined
+    this.recalls.set(key, entry)
+    return visible
+  }
+
+  private clearRecall(owner: PrincipalId): void {
+    for (const [key, entry] of this.recalls) if (entry.owner === owner) this.recalls.delete(key)
+  }
+
   /** Read from the already-loaded owner cache; prompt providers never await I/O. */
   prepare(context: MemoryRequestContext, query: string, enabled: boolean): string {
     if (!this.authorizedContext(context) || !context.sessionId) return ''
@@ -375,10 +500,15 @@ export class MemoryService {
       remaining -= length + separator
       if (remaining <= 0) break
     }
+    this.recordActivity(context, status, matches)
+    return renderMemoryItems(ranked ?? [])
+  }
+
+  private recordActivity(context: MemoryRequestContext, status: MemoryActivity['status'], matches: ActivityMatch[]): void {
+    const key = this.activityKey(context)
     this.activity.delete(key)
     this.activity.set(key, { context: cloneContext(context), status, preparedAt: this.now(), matches })
     while (this.activity.size > 64) this.activity.delete(this.activity.keys().next().value!)
-    return renderMemoryItems(ranked ?? [])
   }
 
   recentActivity(context: MemoryRequestContext, enabled: boolean): MemoryActivity {
@@ -388,7 +518,7 @@ export class MemoryService {
     const base: MemoryActivity = { status: enabled ? entry?.status ?? 'none' : 'disabled', ignoredCount: this.ignored.get(key)?.size ?? 0, items: [], ...(entry ? { sessionId: entry.context.sessionId, preparedAt: entry.preparedAt } : {}) }
     if (!entry || !enabled || !this.authorizedContext(entry.context)) return base
     const snapshot = this.cache.get(context.scope.principalId)
-    if (!snapshot || this.now() - (this.loadedAt.get(context.scope.principalId) ?? 0) > 10_000) {
+    if (!snapshot || this.now() - (this.loadedAt.get(context.scope.principalId) ?? 0) > MEMORY_CACHE_TTL_MS) {
       void this.preload(entry.context)
       return { ...base, status: 'loading' }
     }
@@ -407,11 +537,12 @@ export class MemoryService {
     if (id === null) this.ignored.delete(key)
     else {
       if (!isSafeMemoryId(id) || !this.activity.get(key)?.matches.some(item => item.id === id)) throw new MemoryNotFoundError()
-      const ids = this.ignored.get(key) ?? new Set<string>()
+      const ids = new Set(this.ignored.get(key))
       if (ids.size >= MAX_MEMORY_ITEMS) throw new MemoryValidationError('too many ignored items', 'capacity')
       ids.add(id); this.ignored.set(key, ids)
       while (this.ignored.size > 64) this.ignored.delete(this.ignored.keys().next().value!)
     }
+    this.clearRecall(context.scope.principalId)
   }
 
   private activityKey(context: MemoryRequestContext): string { return JSON.stringify([context.scope.principalId, context.sessionId]) }
@@ -420,7 +551,7 @@ export class MemoryService {
     if (!this.authorizedContext(context)) return undefined
     if (query.trim() === '') return []
     const snapshot = this.cache.get(context.scope.principalId)
-    if (snapshot === undefined || this.now() - (this.loadedAt.get(context.scope.principalId) ?? 0) > 10_000) {
+    if (snapshot === undefined || this.now() - (this.loadedAt.get(context.scope.principalId) ?? 0) > MEMORY_CACHE_TTL_MS) {
       void this.preload(context)
       return undefined
     }
@@ -458,7 +589,12 @@ export class MemoryService {
     if (!this.authorizedContext(context)) return this.denied('access-denied')
     this.primeIndex(context, snapshot)
     this.primeQuery(context, query)
-    return { ok: true, value: this.rankSnapshot(snapshot, context, query) }
+    await this.preloadMemorySearch(context, query, snapshot)
+    if (!this.authorizedContext(context)) return this.denied('access-denied')
+    const current = this.cache.get(context.scope.principalId)
+    return current
+      ? { ok: true, value: this.rankSnapshot(current, context, query) }
+      : this.denied('store-unavailable')
   }
 
   async save(context: MemoryRequestContext, draft: MemoryDraft, source: MemorySource = 'explicit'): Promise<MemoryItem> {
@@ -538,6 +674,86 @@ export class MemoryService {
 
   private isLocalManager(context: MemoryRequestContext): boolean {
     return this.authorizedContext(context) && context.scope.source === 'desktop' && context.scope.principalId === this.desktopScope()?.principalId
+  }
+
+  /** Host-only export of one authenticated desktop owner's selected scope. */
+  async exportMemory(selection: MemorySyncSelection): Promise<MemorySyncPayload> {
+    const selected = this.syncSelection(selection)
+    let snapshot: MemorySnapshot
+    try { snapshot = await this.store.load(selected.principalId) }
+    catch { throw new MemoryAccessError('scope-unavailable') }
+    this.syncSelection(selected)
+    const now = this.now()
+    const items = snapshot.items.filter(item => sameSyncTarget(item, selected) && !isExpired(item, now) && safeSyncRecord(item))
+    return {
+      version: 1,
+      target: selected.scope === 'global' ? { scope: 'global' } : { scope: 'workspace', workspaceId: selected.workspaceId },
+      items: items.map(toSyncRecord),
+    }
+  }
+
+  /** Merge validated records into one scope without deleting local rows. */
+  async importMemory(selection: MemorySyncSelection, payload: unknown): Promise<MemorySyncImportResult> {
+    const selected = this.syncSelection(selection)
+    const incoming = parseSyncPayload(payload, selected)
+    const result: MemorySyncImportResult = { inserted: 0, updated: 0, skipped: 0 }
+    if (incoming.length === 0) return result
+    const owner = selected.principalId
+    this.invalidate(owner)
+    try {
+      const snapshot = await this.store.update(owner, current => {
+        this.syncSelection(selected)
+        const byId = new Map(current.items.map(item => [item.id, item]))
+        const byContent = new Map<string, number>()
+        for (const item of current.items) {
+          if (!sameSyncTarget(item, selected)) continue
+          const key = normalizedContent(item.content)
+          byContent.set(key, (byContent.get(key) ?? 0) + 1)
+        }
+        const now = this.now()
+        for (const item of incoming) {
+          const existing = byId.get(item.id)
+          const content = normalizedContent(item.content)
+          const previous = existing ? normalizedContent(existing.content) : undefined
+          if (isExpired(item, now) || (existing && (!sameSyncTarget(existing, selected) || existing.updatedAt >= item.updatedAt))
+            || (!existing && byId.size >= MAX_MEMORY_ITEMS) || (previous !== content && byContent.has(content))) {
+            result.skipped++
+            continue
+          }
+          byId.set(item.id, item)
+          if (previous !== content) {
+            if (previous !== undefined) {
+              const remaining = (byContent.get(previous) ?? 1) - 1
+              if (remaining === 0) byContent.delete(previous)
+              else byContent.set(previous, remaining)
+            }
+            byContent.set(content, 1)
+          }
+          if (existing) result.updated++
+          else result.inserted++
+        }
+        return { version: 1, items: [...byId.values()] }
+      })
+      this.publish(owner, snapshot)
+      return result
+    } catch (error) {
+      if (error instanceof MemoryAccessError) throw error
+      throw new MemoryAccessError('scope-unavailable')
+    }
+  }
+
+  private syncSelection(selection: MemorySyncSelection): MemorySyncSelection {
+    const live = this.currentScope()
+    if (!selection || !live || live.source !== 'desktop' || live.principalId !== selection.principalId
+      || live.principalId !== this.desktopScope()?.principalId) throw new MemoryAccessError()
+    if (selection.scope === 'global' && !('workspaceId' in selection) && this.contextFor(live)) {
+      return { principalId: live.principalId, scope: 'global' }
+    }
+    if (selection.scope === 'workspace' && isSafeMemoryId(selection.workspaceId)
+      && this.contextFor(live, { workspaceId: selection.workspaceId })) {
+      return { principalId: live.principalId, scope: 'workspace', workspaceId: selection.workspaceId }
+    }
+    throw new MemoryAccessError()
   }
 
   suggest(context: MemoryRequestContext, draft: MemoryDraft): PendingMemorySuggestion {
@@ -658,7 +874,7 @@ export class MemoryService {
 
   private async loadPrincipal(principalId: PrincipalId): Promise<MemorySnapshot | undefined> {
     const cached = this.cache.get(principalId)
-    if (cached !== undefined && this.now() - (this.loadedAt.get(principalId) ?? 0) <= 10_000) return cached
+    if (cached !== undefined && this.now() - (this.loadedAt.get(principalId) ?? 0) <= MEMORY_CACHE_TTL_MS) return cached
     const active = this.loading.get(principalId)
     if (active !== undefined) return active
     const generation = this.generations.get(principalId) ?? 0
@@ -680,12 +896,14 @@ export class MemoryService {
   private invalidate(principalId: PrincipalId): void {
     this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1)
     this.cache.delete(principalId)
+    this.clearRecall(principalId)
   }
 
   private publish(principalId: PrincipalId, snapshot: MemorySnapshot): void {
     this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1)
     this.cache.set(principalId, snapshot)
     this.loadedAt.set(principalId, this.now())
+    this.clearRecall(principalId)
     const scope = this.currentScope()
     if (scope?.principalId === principalId) this.primeIndex({ scope }, snapshot)
   }

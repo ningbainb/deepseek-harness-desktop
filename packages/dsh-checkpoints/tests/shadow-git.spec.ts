@@ -4,11 +4,14 @@ import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join } from 'node:path'
+import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as git from '../src/core/git.ts'
+import { nativeWorkspaceWatch } from '../src/core/native-workspace-watcher.ts'
 import { ShadowGit } from '../src/core/shadow-git.ts'
+import * as workspaceFiles from '../src/core/workspace.ts'
+import { collectWorkspace } from '../src/core/workspace.ts'
 
 const gitPath = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'], { encoding: 'utf8' })
   .split(/\r?\n/u).find(isAbsolute)!
@@ -44,6 +47,125 @@ afterEach(async () => {
 })
 
 describe('isolated workspace checkpoints', () => {
+  it('isolates standalone Git from unrelated credentials and repository overrides', () => {
+    vi.stubEnv('GIT_DIR', 'fixture-other-repository')
+    vi.stubEnv('DSH_TEST_AMBIENT_SECRET', 'fixture-secret')
+    const env = git.gitEnvironment('fixture-gitconfig')
+    expect(Object.keys(env).some(key => key.toUpperCase() === 'PATH')).toBe(true)
+    expect(env).not.toHaveProperty('GIT_DIR')
+    expect(env).not.toHaveProperty('DSH_TEST_AMBIENT_SECRET')
+    expect(env).toHaveProperty('GIT_CONFIG_GLOBAL', 'fixture-gitconfig')
+  })
+
+  it('updates a known changed file without walking the full tree and never uses that shortcut for restore', async () => {
+    const { workspace, engine } = await fixture()
+    let changed!: (event: string, filename: string | null) => void
+    const watcher = vi.spyOn(nativeWorkspaceWatch, 'subscribe').mockImplementation((_root, onChange) => {
+      changed = onChange
+      return () => {}
+    })
+    const collect = vi.spyOn(workspaceFiles, 'collectWorkspace')
+    try {
+      await writeFile(join(workspace, 'draft.txt'), 'before\n')
+      const checkpoint = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      expect(collect).toHaveBeenCalledTimes(1)
+      await writeFile(join(workspace, 'draft.txt'), 'middle\n')
+      await writeFile(join(workspace, 'added.txt'), 'observed new file\n')
+      changed('change', 'draft.txt')
+      changed('rename', 'added.txt')
+      expect(await engine.capture(workspace, { sessionId, source: 'post-tool' })).toBeDefined()
+      expect(collect).toHaveBeenCalledTimes(1)
+      await writeFile(join(workspace, 'other.txt'), 'unobserved edit\n')
+      const plan = await engine.previewRestore(workspace, checkpoint.checkpointId)
+      expect(collect).toHaveBeenCalledTimes(2)
+      expect(plan.files.map(file => file.path)).toEqual(['added.txt', 'draft.txt', 'other.txt'])
+    } finally { engine.dispose(); collect.mockRestore(); watcher.mockRestore() }
+  })
+
+  it('reuses committed fingerprints after a fresh engine without rewriting unchanged blobs', async () => {
+    const { workspace, homePath, engine } = await fixture()
+    await writeFile(join(workspace, 'notes.txt'), 'first content')
+    await engine.capture(workspace, { sessionId, source: 'pre-turn' })
+    const save = vi.spyOn(git, 'writeGitObject')
+    try {
+      const reopened = new ShadowGit({ homePath, gitPath })
+      expect(await reopened.capture(workspace, { sessionId, source: 'post-turn' })).toBeUndefined()
+      expect(save).not.toHaveBeenCalled()
+    } finally { save.mockRestore() }
+  })
+
+  it('fetches several blobs through one isolated cat-file batch before restoring', async () => {
+    const { workspace, engine } = await fixture()
+    const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt']
+    for (const name of files) await writeFile(join(workspace, name), 'before ' + name)
+    const checkpoint = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    for (const name of files) await writeFile(join(workspace, name), 'after ' + name)
+    const plan = await engine.previewRestore(workspace, checkpoint.checkpointId)
+    const run = vi.spyOn(git, 'runGit')
+    try {
+      await engine.restore(workspace, { sessionId, checkpointId: checkpoint.checkpointId, token: plan.token })
+      expect(run.mock.calls.filter(call => call[3][0] === 'cat-file').map(call => call[3])).toEqual([['cat-file', '--batch']])
+      for (const name of files) expect(await readFile(join(workspace, name), 'utf8')).toBe('before ' + name)
+    } finally { run.mockRestore() }
+  })
+
+  it.runIf(process.platform === 'win32')('removes the per-user Git junction and its configuration after a failed operation', async () => {
+    const { homePath } = await fixture()
+    const deep = join(homePath, 'x'.repeat(135), 'y'.repeat(135), 'repo.git')
+    await mkdir(deep, { recursive: true })
+    await writeFile(join(deep, 'marker'), 'untouched')
+    let scratch = ''
+    await expect(git.withGitDirectory(deep, async link => {
+      scratch = dirname(link)
+      expect(dirname(scratch)).toBe(git.windowsCheckpointScratchRoot())
+      expect(await realpath(link)).toBe(deep)
+      expect(await readFile(join(scratch, 'empty.gitconfig'), 'utf8')).toContain('longpaths = true')
+      throw new Error('injected checkpoint failure')
+    })).rejects.toThrow('injected checkpoint failure')
+    await expect(readdir(scratch)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(join(deep, 'marker'), 'utf8')).toBe('untouched')
+  })
+
+  it('keeps private checkpoint directories out of both capture and restore selection', async () => {
+    const { workspace, homePath } = await fixture()
+    const scratch = join(workspace, 'local-app-data', 'checkpoint-git')
+    await mkdir(join(scratch, 'other-operation'), { recursive: true })
+    await writeFile(join(scratch, 'other-operation', 'empty.gitconfig'), 'private')
+    await writeFile(join(workspace, 'draft.txt'), 'visible')
+    const scan = await collectWorkspace(workspace, [homePath, scratch])
+    expect(scan.candidates).toEqual(['draft.txt'])
+    expect(scan.isIgnored('local-app-data/checkpoint-git/other-operation/empty.gitconfig')).toBe(true)
+    await expect(collectWorkspace(scratch, [homePath, scratch])).rejects.toThrow()
+  })
+
+  it.runIf(process.platform === 'win32').each([190, 280])('previews, restores and undoes a checkpoint from a long Windows profile path (bare path >= %i)', async (length) => {
+    const { workspace, homePath } = await fixture()
+    const repoSuffix = join('checkpoints', '0'.repeat(64), 'repo.git')
+    const componentLength = Math.max(1, length - homePath.length - repoSuffix.length - 2)
+    const deepHome = join(homePath, 'p'.repeat(componentLength))
+    const repoPath = join(deepHome, repoSuffix)
+    expect(repoPath.length).toBeGreaterThanOrEqual(length)
+    expect(join(repoPath, 'objects', 'aa', 'a'.repeat(62)).length).toBeGreaterThan(260)
+    await mkdir(deepHome)
+    const engine = new ShadowGit({ homePath: deepHome, gitPath })
+    const path = join(workspace, 'draft.txt')
+    const paths = ['draft.txt']
+    await writeFile(path, 'before\n')
+    const before = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    await writeFile(path, 'after\n')
+    const after = (await engine.capture(workspace, { sessionId, source: 'post-turn', baseCheckpointId: before.checkpointId }))!
+    const diff = await engine.diff(workspace, after.checkpointId)
+    expect(diff.files).toMatchObject([{ path: 'draft.txt', status: 'modified', insertions: 1, deletions: 1 }])
+    const preview = await engine.previewRestore(workspace, before.checkpointId, paths)
+    expect(await readFile(path, 'utf8')).toBe('after\n')
+    const { undoCheckpoint } = await engine.restore(workspace, { sessionId, checkpointId: before.checkpointId, paths, token: preview.token })
+    expect(await readFile(path, 'utf8')).toBe('before\n')
+    const undo = await engine.previewRestore(workspace, undoCheckpoint.checkpointId, paths)
+    await engine.restore(workspace, { sessionId, checkpointId: undoCheckpoint.checkpointId, paths, token: undo.token })
+    expect(await readFile(path, 'utf8')).toBe('after\n')
+    expect(await readdir(deepHome)).toEqual(['checkpoints'])
+  }, 30_000)
+
   it('handles a deadline reached after hashing the tree and before committing the checkpoint', async () => {
     const { workspace, engine } = await fixture()
     await writeFile(join(workspace, 'file.txt'), 'snapshot')

@@ -1,10 +1,12 @@
 import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inspectDocument, readDocument } from '../src/index.ts'
 import { runParseWorker } from '../src/host/worker.ts'
+import { pdfWithStreams, SCAN_IMAGE } from './pdf-fixture.ts'
 
 let workspace: string
 
@@ -15,41 +17,6 @@ beforeEach(async () => {
 afterEach(async () => {
   await rm(workspace, { recursive: true, force: true })
 })
-
-function pdfWithStreams(streams: string[], options: { encrypted?: boolean; chinese?: boolean } = {}): Buffer {
-  const pageIds = streams.map((_, index) => 4 + index * 2)
-  const descendantFontId = 4 + streams.length * 2
-  const objects = [
-    '<< /Type /Catalog /Pages 2 0 R >>',
-    `<< /Type /Pages /Kids [${pageIds.map(id => `${id} 0 R`).join(' ')}] /Count ${streams.length} >>`,
-    options.chinese
-      ? `<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /GBK-EUC-H /DescendantFonts [${descendantFontId} 0 R] >>`
-      : '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
-    ...streams.flatMap((stream, index) => [
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${pageIds[index] + 1} 0 R >>`,
-      `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
-    ]),
-  ]
-  if (options.chinese) {
-    objects.push('<< /Type /Font /Subtype /CIDFontType0 /BaseFont /STSong-Light /CIDSystemInfo << /Registry (Adobe) /Ordering (GB1) /Supplement 4 >> /DW 1000 >>')
-  }
-  if (options.encrypted) {
-    const key = '00'.repeat(32)
-    objects.push(`<< /Filter /Standard /V 1 /R 2 /O <${key}> /U <${key}> /P -4 >>`)
-  }
-  let source = '%PDF-1.4\n'
-  const offsets = objects.map((object, index) => {
-    const start = Buffer.byteLength(source)
-    source += `${index + 1} 0 obj\n${object}\nendobj\n`
-    return start
-  })
-  const xref = Buffer.byteLength(source)
-  source += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
-  source += offsets.map(offset => `${String(offset).padStart(10, '0')} 00000 n \n`).join('')
-  const encryption = options.encrypted ? ` /Encrypt ${objects.length} 0 R /ID [<0123456789abcdef> <0123456789abcdef>]` : ''
-  source += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R${encryption} >>\nstartxref\n${xref}\n%%EOF\n`
-  return Buffer.from(source, 'utf8')
-}
 
 describe('document parser worker', () => {
   it('extracts a Word document with Chinese paragraphs and a table', async () => {
@@ -131,6 +98,30 @@ describe('document parser worker', () => {
   it('reports the absence of a text layer for a PDF', async () => {
     await writeFile(join(workspace, 'scan.pdf'), pdfWithStreams(['0 0 1 1 re f']))
     await expect(inspectDocument(workspace, 'scan.pdf')).resolves.toMatchObject({ format: 'pdf', pages: 1, scannedPdf: true })
+  })
+
+  it('renders only the requested scan pages to bounded JPEG images', async () => {
+    const { pages, totalPages } = await runParseWorker({ kind: 'pdf-vision', bytes: new Uint8Array(pdfWithStreams(['', SCAN_IMAGE])), pages: '2' })
+    expect(totalPages).toBe(2)
+    expect(pages).toHaveLength(1)
+    expect(pages[0].pageNumber).toBe(2)
+    expect([...pages[0].jpeg.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff])
+    expect(pages[0].jpeg.byteLength).toBeLessThanOrEqual(200 * 1024)
+    const image = await loadImage(Buffer.from(pages[0].jpeg))
+    expect(image.height).toBe(1280)
+    expect(image.width).toBeLessThanOrEqual(1280)
+    const context = createCanvas(2, 2).getContext('2d')
+    context.imageSmoothingEnabled = false
+    context.drawImage(image, 0, 0, 2, 2)
+    const [red, green, blue] = context.getImageData(0, 0, 1, 1).data
+    expect(red).toBeGreaterThan(220)
+    expect(green).toBeLessThan(30)
+    expect(blue).toBeLessThan(30)
+  }, 15_000)
+
+  it('rejects selections of more than four pages before rendering', async () => {
+    await expect(runParseWorker({ kind: 'pdf-vision', bytes: new Uint8Array(pdfWithStreams(['', '', '', '', ''])), pages: '1-5' }))
+      .rejects.toThrow(/at most 4 pages/i)
   })
 
   it('resolves a Chinese font through the local CMap assets across PDF pages', async () => {

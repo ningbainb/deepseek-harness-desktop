@@ -15,7 +15,7 @@ The stable Desktop Runtime Provider currently exposes lifecycle and profile capa
 
 ## Persisted model
 
-The Host owns `state/task-board/tasks-v3.json` under the active DSH home/profile. The document contains `projects`, compact `tasks`, and derived `evidences` with a monotonic document revision. Task Board v2 is never overwritten during migration: the Host copies it to a timestamped backup, writes v3 through a private temporary file, reads the result back, verifies a deterministic digest, and writes a migration marker. If migration cannot complete, v2 remains authoritative and the in-memory v3 view is marked as failed migration rather than silently deleting data.
+The Host owns `state/task-board/tasks-v3.sqlite` under the active DSH home/profile. Its document model contains `projects`, compact `tasks`, and derived `evidences` with a monotonic revision. An existing v2 or v3 JSON ledger supplies the initial document. On the first change, the SQLite Worker writes and verifies the revision in a transaction. The original JSON remains available for recovery.
 
 The v3 schema is copy-first. A v2 task becomes a shared-workspace task with no inferred project. Legacy executions become compact runs with bounded status and timestamps; no transcript or raw execution payload is copied. A failed or interrupted migration can be retried on the next Host start.
 
@@ -43,7 +43,7 @@ The v3 ledger uses `GET|PUT|DELETE /api/dsh-task-board/v3`. Worktree operations 
 
 ## Performance and recovery
 
-The normal task ledger write remains a serialized atomic file write. Evidence is a compact summary and is written through the same queue, so concurrent review clicks cannot overwrite each other. Diff preview generation is bounded and delegated to Git Graph; the Task Board never parses a patch. Startup reconciliation reuses a persisted Worktree and Session pair without creating another Worktree or prompting a recovered Session a second time. An unavailable provider Session produces a cancelled/blocked reconciliation result and leaves the Worktree for review.
+The SQLite Worker writes changed rows within a serialized transaction and verifies the document revision. Evidence uses the same queue, so concurrent review clicks cannot overwrite each other. Git Graph generates bounded diff previews. Startup reconciliation reuses a persisted Worktree and Session pair without creating another Worktree or prompting a recovered Session a second time. An unavailable provider Session produces a cancelled/blocked reconciliation result and leaves the Worktree for review.
 
 ## Verification
 

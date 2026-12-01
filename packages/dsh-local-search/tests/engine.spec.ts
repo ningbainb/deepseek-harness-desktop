@@ -1,10 +1,12 @@
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { expect, test } from 'vitest'
 import { PrincipalIndex, databasePath } from '../src/host/index-store.ts'
 import { tokenize } from '../src/core/search.ts'
 import { chunkMarkdown } from '../src/core/chunks.ts'
+import { WorkerPrincipalIndex } from '../src/host/worker-index.ts'
 
 test('tokenizes mixed Chinese and code with independent identifier and CJK tokens', () => {
   expect(tokenize('AcpAgentManager 本地搜索能力 fast_read-files')).toEqual(expect.arrayContaining([
@@ -87,5 +89,37 @@ test('retains BM25 and quantized vector ranking without native SQLite', () => {
     expect(index.search('本地工具', { ...filter, vector: [1, 0] })[0]?.reasons).toEqual(['vector'])
   } finally {
     index.close()
+  }
+})
+
+test('backfills a true dimension-specific vec0 table and filters before the nearest-neighbor cutoff', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-vec0-'))
+  const first = new PrincipalIndex(root, 'alpha', { nativeVector: false })
+  const document = { scope: 'workspace' as const, title: '', text: 'fixture', updatedAt: 1 }
+  first.replace('knowledge', 'disallowed', '1', Array.from({ length: 80 }, (_, n) => ({
+    ...document, id: 'other-' + n, workspaceId: 'other-workspace', vector: [1, 0],
+  })))
+  first.replace('knowledge', 'allowed', '2', [{
+    ...document, id: 'expected', workspaceId: 'authorized-workspace', vector: [0.9, 0.2],
+  }])
+  first.close()
+
+  const index = new WorkerPrincipalIndex(root, 'alpha')
+  try {
+    const filter = { namespace: 'knowledge' as const, workspaceId: 'authorized-workspace',
+      allowedSources: new Set(['allowed']), vector: [1, 0] }
+    expect((await index.search('unmatched label', filter)).map(hit => hit.id)).toEqual(['expected'])
+    expect((await index.status()).vector).toBe('sqlite-vec')
+    await index.remove('knowledge', 'allowed')
+    expect(await index.search('unmatched label', filter)).toEqual([])
+  } finally { await index.close() }
+
+  const db = new DatabaseSync(databasePath(root, 'alpha'), { readOnly: true })
+  try {
+    const row = db.prepare("SELECT sql FROM sqlite_schema WHERE name = 'document_vectors_v2_2'").get()
+    expect(row?.sql).toMatch(/USING vec0\(embedding int8\[2\] distance_metric=cosine\)/iu)
+  } finally {
+    db.close()
+    await rm(root, { recursive: true, force: true })
   }
 })

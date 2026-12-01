@@ -1,0 +1,83 @@
+.tail {
+  display: grid;
+  gap: 8px;
+  margin-block: 10px;
+}
+
+.card {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--ui-border, #8886);
+  background: var(--ui-surface, transparent);
+  border-radius: var(--ui-radius, 8px);
+  min-width: 0;
+}
+
+.comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 12px;
+}
+
+.comparison > div {
+  min-width: 0;
+}
+
+.comparison ul {
+  display: grid;
+  gap: 3px;
+  margin: 4px 0;
+  padding: 0;
+  list-style: none;
+}
+
+.comparison li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.comparison li span:first-child,
+.subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.comparison li span:last-child,
+.subtitle {
+  font-size: .88em;
+  color: var(--ui-text-secondary, inherit);
+}
+
+.actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.card button,
+.card input {
+  background: var(--ui-surface, transparent);
+  color: inherit;
+  border: 1px solid var(--ui-border, #8886);
+  border-radius: 4px;
+  padding: 4px 8px;
+  font: inherit;
+}
+
+.card button:disabled {
+  opacity: .54;
+}
+
+.password {
+  display: grid;
+  gap: 6px;
+  justify-items: start;
+}
+
+.password label {
+  display: grid;
+  gap: 4px;
+}

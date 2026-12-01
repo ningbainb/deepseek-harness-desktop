@@ -21,6 +21,8 @@ export const MAX_HOST_SCHEDULER_OWNED_TASK_IDS = 1024
 export interface HostSchedulerTaskOwnership {
   /** The runner cannot launch legacy/no-project tasks. */
   requiresProject: boolean
+  /** May own explicit profile-scoped personal routines with no project. */
+  supportsPersonalRoutines?: boolean
   /** Empty prompts are left to the browser instead of becoming Host failures. */
   requiresPrompt: boolean
   /** Effective isolation modes the Host runner can execute safely. */
@@ -53,6 +55,7 @@ export function isHostSchedulerTaskOwnership(value: unknown): value is HostSched
   if (typeof value !== 'object' || value === null) return false
   const row = value as Record<string, unknown>
   if (typeof row.requiresProject !== 'boolean' || typeof row.requiresPrompt !== 'boolean') return false
+  if (row.supportsPersonalRoutines !== undefined && typeof row.supportsPersonalRoutines !== 'boolean') return false
   if (!Array.isArray(row.supportedIsolationModes) || row.supportedIsolationModes.length === 0) return false
   return row.supportedIsolationModes.every(mode => mode === 'shared-workspace' || mode === 'git-worktree')
 }
@@ -82,10 +85,12 @@ export function effectiveScheduledTaskIsolation(
  */
 export function canHostSchedulerOwnTask(
   ownership: HostSchedulerTaskOwnership,
-  task: Pick<TaskRecord, 'projectId' | 'isolationMode' | 'prompt'>,
+  task: Pick<TaskRecord, 'projectId' | 'isolationMode' | 'prompt' | 'personalRoutineOwner'>,
   project: Project | undefined,
 ): boolean {
-  if (ownership.requiresProject && project === undefined) return false
+  if (task.personalRoutineOwner !== undefined) {
+    if (ownership.supportsPersonalRoutines !== true || task.projectId !== undefined || project !== undefined) return false
+  } else if (ownership.requiresProject && project === undefined) return false
   if (ownership.requiresPrompt && task.prompt.trim() === '') return false
   return ownership.supportedIsolationModes.includes(effectiveScheduledTaskIsolation(task, project))
 }

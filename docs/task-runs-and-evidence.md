@@ -86,23 +86,13 @@ See [Runtime Provider capability fallback](provider-capability-fallback.md) for 
 
 ## Persistence and migration
 
-The Host document lives at:
+The Host ledger lives in the active profile.
 
 ```text
-DSH_HOME/profiles/<profile>/state/task-board/tasks-v3.json
+DSH_HOME/profiles/<profile>/state/task-board/tasks-v3.sqlite
 ```
 
-Version 2 migration is copy-first:
-
-1. Parse v2 without modifying it.
-2. Copy v2 to a timestamped backup.
-3. Convert old tasks with no Project and `shared-workspace` isolation.
-4. Write v3 to a private temporary file.
-5. Parse and digest-check the temporary file.
-6. Atomically rename it and read it back.
-7. Write the migration marker.
-
-If any migration write or verification fails, the v2 source and backup remain available and Task Board starts from the safe v2-derived view. Existing v1/v2 endpoints remain compatibility fallbacks for older Hosts.
+The Host reads the existing v3 JSON ledger or converts v2 tasks with no Project and `shared-workspace` isolation. On the first change, the SQLite Worker publishes and digest-checks the document, revision and migration status in a single transaction. If verification fails, the transaction rolls back and the original JSON is available for recovery. Existing v1 and v2 endpoints remain available for older Hosts.
 
 ## Restart reconciliation
 

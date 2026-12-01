@@ -275,10 +275,11 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
         </div>
 
         <footer className={css.detailFooter}>
+          {current.personalRoutineOwner !== undefined && <span className={css.detailMeta}>{t('detail.personalRoutine')}</span>}
           <button
             type="button"
             className={css.primaryButton}
-            disabled={running || persistence !== 'saved'}
+            disabled={current.personalRoutineOwner !== undefined || running || persistence !== 'saved'}
             onClick={() => {
               // Running kicks off a real agent session; close the detail so
               // the whole board stays visible while the task executes.

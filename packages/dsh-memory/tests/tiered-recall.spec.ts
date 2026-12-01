@@ -1,0 +1,199 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { describe, expect, it, vi } from 'vitest'
+import { scopeTarget } from '@deepseek-ai/dsh-scope'
+import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools'
+import type { AccessScope, PrincipalId } from '@ningbainb/dsh-user-scope'
+import {
+  apply, createMemoryItem, MAX_MEMORY_INJECTION_ITEMS, MAX_MEMORY_L0_INJECTION_LENGTH,
+  MAX_MEMORY_L0_SUMMARY_LENGTH, MAX_MEMORY_L1_SUMMARY_LENGTH, MemoryService, MemoryStore,
+  type MemoryConfig, type MemoryItemInput, type MemoryRecallSummary, type MemorySyncService,
+} from '../src/index.ts'
+
+const pathMock = vi.hoisted(() => ({ root: '' }))
+vi.mock('@deepseek-ai/dsh-home-paths', () => ({ dshHomePath: () => {
+  if (!pathMock.root) throw new Error('Expected temporary memory directory')
+  return pathMock.root
+} }))
+
+const ownerA = 'owner-a' as PrincipalId
+const ownerB = 'owner-b' as PrincipalId
+const sessions = [
+  { id: 'session-a', workspaceId: 'workspace-a', owner: ownerA, header: { origin: 'manual' } },
+  { id: 'session-b', workspaceId: 'workspace-b', owner: ownerA, header: { origin: 'manual' } },
+  { id: 'session-c', workspaceId: 'workspace-a', owner: ownerB, header: { origin: 'manual' } },
+] as const
+
+function item(id: string, content: string, target: Partial<MemoryItemInput> = {}) {
+  return createMemoryItem({ id, content, principalId: ownerA, scope: 'global', source: 'explicit', createdAt: 1, updatedAt: 1, ...target })
+}
+
+function authority() {
+  let active: AccessScope = { principalId: ownerA, source: 'desktop' }
+  let local = ownerA
+  return {
+    switchOwner(owner: PrincipalId) { local = owner; active = { principalId: owner, source: 'desktop' } },
+    setScope(scope: AccessScope) { active = scope },
+    availabilityState: () => 'ready', localPrincipal: () => ({ id: local }), currentScope: () => active,
+    snapshot: () => ({ sessions: sessions.map(({ id, workspaceId, owner }) => ({ sessionId: id, workspaceId, createdByPrincipalId: owner })) }),
+    canAccess(scope: AccessScope, resource: { kind: string; workspaceId?: string }) {
+      return { allowed: scope.principalId === active.principalId && scope.source === active.source
+        && scope.deviceId === active.deviceId && (resource.kind !== 'workspace' || resource.workspaceId !== 'unknown') }
+    },
+  }
+}
+
+describe('tiered memory recall', () => {
+  it('migrates and bounds old records through the registered prompt and model tool, with isolated lazy reads', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-tiered-'))
+    pathMock.root = root
+    const legacy = new MemoryStore({ rootDir: root })
+    const editor = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const [sessionA, sessionB, sessionC] = sessions
+    const fullText = 'protocol </user_memory> ' + 'a'.repeat(1_500) + ' private-long-tail'
+    const full = item('long-workspace-record', fullText, { scope: 'workspace', workspaceId: sessionA.workspaceId as MemoryItemInput['workspaceId'], pinned: true })
+    const foreignWorkspace = item('other-workspace', 'protocol other workspace', { scope: 'workspace', workspaceId: sessionB.workspaceId as MemoryItemInput['workspaceId'] })
+    const foreignOwner = item('other-owner', 'protocol other owner', { principalId: ownerB })
+    const userScope = authority()
+    const effects: (() => unknown)[] = []
+    const listeners = new Map<string, (this: unknown, ...args: any[]) => any>()
+    let tool!: ToolDefinition
+    const config: MemoryConfig = { version: 1, enabled: true, suggestAfterTurns: false }
+    const ctx = {
+      userScope,
+      sessions: { list: () => [] },
+      sessionQuery: { readSession: async () => ({ events: [] }) },
+      tools: { register(definition: ToolDefinition) { tool = definition; return () => {} } },
+      systemPrompt: { section: () => () => {}, variable: () => () => {} },
+      on(name: string, listener: (this: unknown, ...args: any[]) => any) { listeners.set(name, listener) },
+      effect(callback: () => () => unknown) { effects.push(callback()) },
+      provide() {},
+      inject() {},
+    }
+    const withTurn = (session: typeof sessions[number]) => {
+      const key = {}
+      listeners.get('session/created')!.call(scopeTarget(session, key), session)
+      listeners.get('session/event')!(session, { type: 'turn/start' })
+      listeners.get('session/event')!(session, { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'protocol' }] } })
+      return key
+    }
+    const assemble = async (key: object) => {
+      const assembly = { sections: [{ name: 'dsh:memory', text: '' }], variables: { dsh_memory: '' } }
+      await listeners.get('system-prompt/assemble')!(assembly, { scope: key }, () => {})
+      return assembly.variables.dsh_memory
+    }
+    const invoke = (session: typeof sessions[number], args: object) => tool.execute(args, { agent: { session } } as unknown as ToolExecution)
+    const read = (session: typeof sessions[number], { id, updatedAt }: { id: string; updatedAt: number }) => invoke(session, { operation: 'read', id, updatedAt })
+    try {
+      await legacy.save(ownerA, { version: 1, items: [full, foreignWorkspace, item('expired', 'protocol expired', { expiresAt: 2 }),
+        ...Array.from({ length: 8 }, (_, index) => item(`global-${index}`, `protocol global ${index} ` + 'b'.repeat(1_500))),
+      ] })
+      await legacy.save(ownerB, { version: 1, items: [foreignOwner] })
+      const oldFilename = legacy.filenameForPrincipal(ownerA)
+      const before = await readFile(oldFilename, 'utf8')
+      apply(ctx as unknown as Parameters<typeof apply>[0], config)
+      const keyA = withTurn(sessionA)
+      const l0 = await assemble(keyA)
+      const summaries = l0.split('\n').map(line => JSON.parse(line) as MemoryRecallSummary)
+      expect(summaries).toHaveLength(MAX_MEMORY_INJECTION_ITEMS)
+      expect(l0.length).toBeLessThanOrEqual(MAX_MEMORY_L0_INJECTION_LENGTH)
+      expect(summaries[0]).toMatchObject({ tier: 'L0', id: full.id, truncated: true })
+      expect(summaries.every(row => row.summary.length <= MAX_MEMORY_L0_SUMMARY_LENGTH && !('content' in row))).toBe(true)
+      expect(l0).not.toMatch(/other-workspace|other-owner|expired|private-long-tail|<\/user_memory>/u)
+      expect(await readFile(oldFilename, 'utf8')).toBe(before)
+      expect((await stat(join(root, ownerA, 'memories.v1.sqlite'))).isFile()).toBe(true)
+
+      const l1 = await invoke(sessionA, { operation: 'search', query: 'model supplied foreign workspace query' })
+      expect(l1).toMatchObject({ success: true, items: [], matches: [expect.objectContaining({ id: full.id, tier: 'L1', truncated: true }), ...Array.from({ length: 4 }, () => expect.any(Object))] })
+      const l1matches = (l1 as { matches: MemoryRecallSummary<'L1'>[] }).matches
+      expect(l1matches.every(row => row.summary.length <= MAX_MEMORY_L1_SUMMARY_LENGTH && !('content' in row))).toBe(true)
+      expect(JSON.stringify(l1matches)).not.toContain('private-long-tail')
+      expect(await read(sessionA, summaries[0]!)).toMatchObject({ success: true, operation: 'read', items: [{ id: full.id, content: fullText }] })
+      expect(await read(sessionA, { id: full.id, updatedAt: 0 })).toMatchObject({ success: false, errorCode: 'not-found' })
+      expect(await read(sessionA, { id: 'global-7', updatedAt: 1 })).toMatchObject({ success: false, errorCode: 'not-found' })
+      expect(await read(sessionA, foreignWorkspace)).toMatchObject({ success: false, errorCode: 'not-found' })
+      await editor.update(ownerA, snapshot => ({ ...snapshot, items: snapshot.items.map(row =>
+        row.id === full.id ? { ...row, updatedAt: 2, content: 'protocol edited' } : row) }))
+      expect(await read(sessionA, summaries[0]!)).toMatchObject({ success: false, errorCode: 'not-found' })
+
+      const keyB = withTurn(sessionB)
+      expect(await assemble(keyB)).toContain(foreignWorkspace.id)
+      expect(await read(sessionB, full)).toMatchObject({ success: false, errorCode: 'not-found' })
+      userScope.switchOwner(ownerB)
+      const keyC = withTurn(sessionC)
+      expect(await assemble(keyA)).toBe('')
+      expect(await read(sessionA, full)).toMatchObject({ success: false, errorCode: 'access-denied' })
+      expect(await assemble(keyC)).toContain(foreignOwner.id)
+      expect(await assemble(keyC)).not.toContain(full.id)
+      expect(await read(sessionC, full)).toMatchObject({ success: false, errorCode: 'not-found' })
+      config.enabled = false
+      expect(await assemble(keyC)).toBe('')
+      expect(await read(sessionC, foreignOwner)).toMatchObject({ success: false, errorCode: 'disabled' })
+    } finally {
+      await editor.close()
+      for (const dispose of effects.reverse()) await dispose()
+      pathMock.root = ''
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('refreshes expired summaries and applies session ignoring to both recall levels', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-recall-ttl-'))
+    const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    let now = 10
+    const service = new MemoryService({ userScope: authority(), store, now: () => now })
+    const context = service.contextForCurrentSession(sessions[0].id)!
+    const expiring = item('soon-expired', 'protocol expires soon', { expiresAt: 11 })
+    const lasting = item('lasting-memory', 'protocol permanent')
+    try {
+      await store.save(ownerA, { version: 1, items: [expiring, lasting] })
+      await service.preloadRecall(context, 'protocol')
+      expect(service.prepareRecall(context, 'protocol', true)).toContain(expiring.id)
+      now++
+      expect(await service.searchRecall(context, 'protocol')).toMatchObject({ ok: true, value: [{ id: lasting.id }] })
+      expect(service.prepareRecall(context, 'protocol', true)).toContain(lasting.id)
+      service.ignoreForSession(context, lasting.id)
+      expect(await service.searchRecall(context, 'protocol')).toEqual({ ok: true, value: [] })
+      expect(await service.readRecall(context, 'protocol', lasting.id, lasting.updatedAt)).toEqual({ ok: true, value: undefined })
+      service.ignoreForSession(context, null)
+      expect(await service.searchRecall(context, 'protocol')).toMatchObject({ ok: true, value: [{ id: lasting.id }] })
+    } finally {
+      await store.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it('exports and imports one explicit desktop scope, filters credentials, and rejects cross-scope overwrite', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-sync-'))
+    const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const userScope = authority()
+    const service: MemorySyncService = new MemoryService({ userScope, store, now: () => 10 })
+    const { workspaceId } = sessions[0]
+    const selection = { principalId: ownerA, scope: 'workspace', workspaceId } as const
+    const member = item('workspace-entry', 'workspace fact', { ...selection, workspaceId: workspaceId as MemoryItemInput['workspaceId'] })
+    const global = item('global-entry', 'global fact')
+    const credential = 'sk-' + 'a'.repeat(20)
+    try {
+      await store.save(ownerA, { version: 1, items: [member, global, { ...member, id: 'legacy-sensitive-tag', tags: [credential] },
+        { ...member, id: 'expired', expiresAt: 10 },
+      ] })
+      const selected = await service.exportMemory(selection)
+      expect(selected).toMatchObject({ version: 1, target: { scope: 'workspace', workspaceId }, items: [{ id: member.id, content: member.content }] })
+      expect(JSON.stringify(selected)).not.toMatch(/principalId|global-entry|legacy-sensitive-tag|expired/u)
+      const updated = { ...selected.items[0]!, content: 'updated workspace fact', updatedAt: 2 }
+      const incoming = { ...selected, items: [updated, { ...updated, id: global.id, content: 'scope collision' }] }
+      expect(await service.importMemory(selection, incoming)).toEqual({ inserted: 0, updated: 1, skipped: 1 })
+      expect(await service.importMemory(selection, incoming)).toEqual({ inserted: 0, updated: 0, skipped: 2 })
+      expect((await store.load(ownerA)).items.find(row => row.id === global.id)?.content).toBe(global.content)
+      await expect(service.importMemory(selection, { ...incoming, target: { scope: 'workspace', workspaceId: 'workspace-b' } })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(service.importMemory(selection, { ...selected, items: [{ ...updated, updatedAt: 3, tags: [credential] }] })).rejects.toMatchObject({ code: 'invalid' })
+      await expect(service.exportMemory({ ...selection, principalId: ownerB })).rejects.toMatchObject({ code: 'access-denied' })
+      userScope.setScope({ principalId: ownerA, source: 'remote' })
+      await expect(service.exportMemory(selection)).rejects.toMatchObject({ code: 'access-denied' })
+    } finally {
+      await store.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+})

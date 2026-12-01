@@ -70,6 +70,7 @@ function isTaskRecordShape(value: unknown): value is Omit<TaskRecord, 'status'> 
   if (typeof value !== 'object' || value === null) return false
   const record = value as Record<string, unknown>
   if (typeof record.id !== 'string' || record.id === '') return false
+  if (record.personalRoutineOwner !== undefined && (typeof record.personalRoutineOwner !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(record.personalRoutineOwner))) return false
   if (typeof record.title !== 'string') return false
   if (typeof record.description !== 'string') return false
   if (typeof record.prompt !== 'string') return false
@@ -157,6 +158,7 @@ export function normalizeTaskRecord(value: unknown): TaskRecord | undefined {
     updatedAt: record.updatedAt as number,
     executions: executions as ExecutionRecord[],
     ...(record.projectId === undefined ? {} : { projectId: record.projectId as string }),
+    ...(typeof record.personalRoutineOwner === 'string' ? { personalRoutineOwner: record.personalRoutineOwner } : {}),
     ...(record.isolationMode === undefined ? {} : { isolationMode: record.isolationMode as TaskRecord['isolationMode'] }),
     ...(runs === undefined ? {} : { runs }),
     ...(normalizeSchedule(record.schedule) === undefined ? {} : { schedule: normalizeSchedule(record.schedule) }),
@@ -292,6 +294,9 @@ export function createLedgerDocumentV2(
 /** localStorage-backed store (the browser backend). */
 export class LocalStorageTaskStore implements TaskStore {
   private writeError: unknown
+  private readonly key: string
+  private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined
+  private readonly events: StorageEvents | undefined
   /**
    * @param key - storage key for the ledger document.
    * @param storage - storage backend (defaults to the global localStorage; tests inject fakes).
@@ -300,12 +305,16 @@ export class LocalStorageTaskStore implements TaskStore {
    *   subscription becomes a no-op).
    */
   constructor(
-    private readonly key: string = DEFAULT_STORAGE_KEY,
-    private readonly storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = globalThis.localStorage,
-    private readonly events: StorageEvents | undefined = typeof (globalThis as { addEventListener?: unknown }).addEventListener === 'function'
+    key: string = DEFAULT_STORAGE_KEY,
+    storage: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | undefined = globalThis.localStorage,
+    events: StorageEvents | undefined = typeof (globalThis as { addEventListener?: unknown }).addEventListener === 'function'
       ? (globalThis as unknown as StorageEvents)
       : undefined,
-  ) {}
+  ) {
+    this.key = key
+    this.storage = storage
+    this.events = events
+  }
 
   load(): TaskRecord[] {
     if (this.storage === undefined) return []

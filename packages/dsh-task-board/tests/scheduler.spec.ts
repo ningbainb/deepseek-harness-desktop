@@ -58,6 +58,14 @@ function makeHarness(overrides: Partial<SchedulerDeps> = {}): Harness {
 }
 
 describe('SchedulerService.tick', () => {
+  it('keeps an explicitly personal routine in the Host even during browser fallback', async () => {
+    const h = makeHarness()
+    h.setTasks([{ ...scheduledTask('personal', '* * * * *', at(2026, 1, 1, 10, 0)), personalRoutineOwner: 'profile-owner' }])
+    await h.scheduler.tick()
+    expect(h.runs).toEqual([])
+    expect(h.applied).toEqual([])
+  })
+
   it('triggers a due task and rolls its schedule forward to the next cron match', async () => {
     const h = makeHarness()
     // Due at 10:00:00; tick runs at 10:00:30.

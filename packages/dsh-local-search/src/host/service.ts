@@ -7,10 +7,12 @@ import { setImmediate as yieldToRuntime } from 'node:timers/promises'
 import type { SearchDocument, SearchHit } from '../core/search.ts'
 import { tokenize } from '../core/search.ts'
 import { Embeddings, type EmbeddingConfig } from './embeddings.ts'
-import { digest, PrincipalIndex } from './index-store.ts'
-import { buildKnowledgeSource, currentKnowledgeRevision, deleteSource, KnowledgeSources, resolveSource, sourceKey, type KnowledgeSource } from './knowledge.ts'
+import { digest } from './index-store.ts'
+import { buildKnowledgeSource, currentKnowledgeRevision, resolveSource } from './knowledge.ts'
+import { sourceKey, type KnowledgeSource } from './knowledge-database.ts'
 import { sessionDocuments } from './session-content.ts'
 import { indexSessionTitle } from './sdk-adapter.ts'
+import { WorkerPrincipalIndex } from './worker-index.ts'
 
 export interface SessionSearchRequest {
   query: string
@@ -35,7 +37,7 @@ type Query = Pick<SessionQueryEngine, 'listSessions' | 'readSession'>
 type Workspaces = Pick<WorkspaceRegistry, 'list'>
 
 interface ScopeIndex {
-  index: PrincipalIndex
+  index: WorkerPrincipalIndex
   loading?: Promise<void>
   sessionRefresh?: Promise<void>
   lastSessionRefresh?: number
@@ -49,9 +51,9 @@ export class SearchAccessError extends Error {
 
 export class LocalSearchService {
   private readonly indexes = new Map<string, ScopeIndex>()
-  private readonly owners: KnowledgeSources
   private readonly embeddings: Embeddings
   private readonly queryVectors = new Map<string, { vector: number[]; time: number }>()
+  private readonly memoryMatches = new Map<string, { hits: SearchHit[]; at: number }>()
   private readonly sessionWrites = new Map<string, symbol>()
   private readonly abort = new AbortController()
   private memorySource?: MemorySource
@@ -63,16 +65,17 @@ export class LocalSearchService {
     private readonly workspaces: Workspaces,
     embedding?: EmbeddingConfig,
   ) {
-    this.owners = new KnowledgeSources(home)
     this.embeddings = new Embeddings(home, embedding)
   }
 
-  dispose(): void {
+  async dispose(): Promise<void> {
     this.abort.abort()
-    for (const { index } of this.indexes.values()) index.close()
+    const closed = Promise.allSettled([...this.indexes.values()].map(({ index }) => index.close()))
     this.indexes.clear()
     this.queryVectors.clear()
+    this.memoryMatches.clear()
     this.sessionWrites.clear()
+    await closed
   }
 
   desktopScope(): AccessScope | undefined {
@@ -120,27 +123,31 @@ export class LocalSearchService {
     const id = scope.principalId
     const existing = this.indexes.get(id)
     if (existing) return existing
-    const state: ScopeIndex = { index: new PrincipalIndex(this.home, id) }
+    const state: ScopeIndex = { index: new WorkerPrincipalIndex(this.home, id) }
     this.indexes.set(id, state)
     state.loading = yieldToRuntime().then(() => this.rebuildSources(scope, state.index)).catch(() => undefined)
       .finally(() => { state.loading = undefined })
     return state
   }
 
-  private async rebuildSources(scope: AccessScope, index: PrincipalIndex): Promise<void> {
+  private async rebuildSources(scope: AccessScope, index: WorkerPrincipalIndex): Promise<void> {
     if (!this.admitted(scope)) return
-    const sources = await this.owners.read(scope.principalId)
+    const [sources, revisions] = await Promise.all([index.listKnowledge(), index.revisions('knowledge')])
     if (!this.admitted(scope)) return
     const keys = new Set(sources.map(sourceKey))
-    for (const key of index.sources('knowledge')) if (!keys.has(key)) index.remove('knowledge', key)
-    for (const source of sources) {
+    for (const key of revisions.keys()) if (!keys.has(key)) await index.remove('knowledge', key)
+    for (const summary of sources) {
       if (!this.admitted(scope)) return
+      const key = sourceKey(summary)
       try {
-        const current = this.workspace(scope, source.workspaceId)
+        const current = this.workspace(scope, summary.workspaceId)
+        if (summary.kind === 'document' && currentKnowledgeRevision(summary, current.path, this.embeddings.revision, revisions.get(key))) continue
+        const source = summary.kind === 'path' ? summary : await index.knowledgeSource(key)
+        if (!source || !this.currentWorkspace(scope, source.workspaceId, current.path)) continue
         await buildKnowledgeSource(index, source, current.path, this.embeddings,
           () => this.currentWorkspace(scope, source.workspaceId, current.path))
       } catch {
-        if (this.admitted(scope)) deleteSource(index, source)
+        if (this.admitted(scope)) await index.remove('knowledge', key)
       }
       await yieldToRuntime()
     }
@@ -166,16 +173,16 @@ export class LocalSearchService {
   async syncMemory(scope: AccessScope, revision: string, docs: SearchDocument[]): Promise<void> {
     const state = this.state(scope)
     const version = this.embeddings.revision + ':' + revision
-    if (state.index.revision('memory', 'memory') === version) return
-    if (!this.embeddings.enabled) { state.index.replace('memory', 'memory', version, docs); return }
     if (state.memoryWork?.revision === version) return state.memoryWork.pending
     const lexical = version + ':lexical'
-    state.index.replace('memory', 'memory', lexical, docs)
     const current = () => this.admitted(scope) && state.memoryWork?.pending === pending
-      && state.index.revision('memory', 'memory') === lexical
-    const pending = yieldToRuntime().then(async () => {
+    const pending = state.index.revision('memory', 'memory').then(async indexed => {
+      if (!current() || indexed === version) return
+      if (!this.embeddings.enabled) { await state.index.replace('memory', 'memory', version, docs); return }
+      await state.index.replace('memory', 'memory', lexical, docs)
+      if (!current()) return
       const enriched = await this.embeddings.documents(docs, batch => current() && batch.every(row => this.visibleMemory(scope, row)))
-      if (current()) state.index.replace('memory', 'memory', version, enriched)
+      if (current()) await state.index.replaceIfRevision('memory', 'memory', lexical, version, enriched)
     }).finally(() => { if (state.memoryWork?.pending === pending) state.memoryWork = undefined })
     state.memoryWork = { revision: version, pending }
     return pending
@@ -199,13 +206,31 @@ export class LocalSearchService {
 
   searchMemory(scope: AccessScope, revision: string, query: string, filter: MemoryFilter): SearchHit[] | undefined {
     if (!this.admitted(scope)) throw new SearchAccessError()
+    const match = this.memoryMatches.get(this.memoryMatchKey(scope, revision, query, filter))
+    return match && match.at + 30_000 >= Date.now()
+      ? match.hits.filter(row => this.visibleMemory(scope, row) && (row.expiresAt === undefined || row.expiresAt > filter.now))
+      : undefined
+  }
+
+  async preloadMemorySearch(scope: AccessScope, revision: string, query: string, filter: MemoryFilter): Promise<void> {
+    if (!this.admitted(scope)) throw new SearchAccessError()
     const index = this.indexes.get(scope.principalId)?.index
+    if (!index) return
     const version = this.embeddings.revision + ':' + revision
-    const indexed = index?.revision('memory', 'memory')
-    if (!index || (indexed !== version && indexed !== version + ':lexical')) return undefined
     const vector = this.queryVectors.get(scope.principalId + '\0' + digest(query))
-    return index.search(query, { ...filter, namespace: 'memory', vector: vector && vector.time + 30_000 >= Date.now() ? vector.vector : undefined })
-      .filter(row => this.visibleMemory(scope, row))
+    const hits = await index.searchAtRevision(query, {
+      ...filter, namespace: 'memory', vector: vector && vector.time + 30_000 >= Date.now() ? vector.vector : undefined,
+    }, 'memory', [version, version + ':lexical'])
+    if (!hits || !this.admitted(scope)) return
+    const key = this.memoryMatchKey(scope, revision, query, filter)
+    this.memoryMatches.delete(key)
+    this.memoryMatches.set(key, { hits, at: Date.now() })
+    while (this.memoryMatches.size > 64) this.memoryMatches.delete(this.memoryMatches.keys().next().value!)
+  }
+
+  private memoryMatchKey(scope: AccessScope, revision: string, query: string, filter: MemoryFilter): string {
+    return digest(JSON.stringify([scope.principalId, scope.source, revision, query, filter.workspaceId,
+      filter.sessionId, filter.limit, [...(filter.exclude ?? [])].sort()]))
   }
 
   refreshSessions(scope: AccessScope): void {
@@ -216,7 +241,10 @@ export class LocalSearchService {
       if (!this.admitted(scope)) return
       const authorized = rows.filter(({ header }) => header.origin !== 'subagent' && this.ownsSession(scope, header.id))
       const visible = new Set(authorized.map(({ header }) => String(header.id)))
-      for (const id of state.index.sources('sessions')) if (!visible.has(id)) state.index.remove('sessions', id)
+      for (const id of (await state.index.revisions('sessions')).keys()) {
+        if (!this.admitted(scope)) return
+        if (!visible.has(id)) await state.index.remove('sessions', id)
+      }
       for (const { header } of authorized) {
         if (!this.admitted(scope)) break
         await this.updateSession(scope, header.id).catch(() => {})
@@ -242,11 +270,11 @@ export class LocalSearchService {
       if (session.origin === 'subagent' || !allowed()) return
       const final = events.at(-1)
       const revision = [this.embeddings.revision, workspaceId, final?.seq, final?.time, events.length].join(':')
-      if (index.revision('sessions', sessionId) === revision) return
+      if (await index.revision('sessions', sessionId) === revision || !allowed()) return
       const title = indexSessionTitle(events)
       if (!allowed()) return
       const docs = await this.embeddings.documents(sessionDocuments(sessionId, title, workspaceId, events), allowed)
-      if (allowed()) index.replace('sessions', sessionId, revision, docs)
+      if (allowed()) await index.replace('sessions', sessionId, revision, docs)
     } finally {
       if (this.sessionWrites.get(key) === write) this.sessionWrites.delete(key)
     }
@@ -259,7 +287,10 @@ export class LocalSearchService {
     const vector = await this.embeddings.query(request.query)
     if (!this.admitted(scope)) throw new SearchAccessError()
     if (request.workspaceId !== undefined) this.workspace(scope, request.workspaceId)
-    const hits = state.index.search(request.query, { ...request, namespace: 'sessions', vector, limit: 50 })
+    const rows = await state.index.search(request.query, { ...request, namespace: 'sessions', vector, limit: 50 })
+    if (!this.admitted(scope)) throw new SearchAccessError()
+    if (request.workspaceId !== undefined) this.workspace(scope, request.workspaceId)
+    const hits = rows
       .filter(row => row.sessionId !== undefined && this.ownsSession(scope, row.sessionId)
         && row.workspaceId === this.sessionWorkspace(row.sessionId)
         && (!row.workspaceId || this.authority.canAccess(scope, { kind: 'workspace', workspaceId: row.workspaceId as WorkspaceId }).allowed))
@@ -274,11 +305,11 @@ export class LocalSearchService {
   async status(scope: AccessScope, workspaceId?: string) {
     if (workspaceId !== undefined) this.workspace(scope, workspaceId)
     const state = this.state(scope)
-    const sources = workspaceId ? await this.owners.read(scope.principalId) : []
+    const [status, sources] = await Promise.all([state.index.status(), workspaceId ? state.index.listKnowledge(workspaceId) : []])
     if (!this.admitted(scope)) throw new SearchAccessError()
     if (workspaceId !== undefined) this.workspace(scope, workspaceId)
     return {
-      status: state.index.status(),
+      status,
       sources: sources.filter(source => source.workspaceId === workspaceId).map(({ path, kind }) => ({ path, kind })),
       workspaces: this.workspaces.list()
         .filter(workspace => this.authority.canAccess(scope, { kind: 'workspace', workspaceId: workspace.id as unknown as WorkspaceId }).allowed)
@@ -290,13 +321,20 @@ export class LocalSearchService {
   rebuild(scope: AccessScope): void {
     const state = this.state(scope)
     if (state.loading) return
-    for (const namespace of ['sessions', 'knowledge', 'memory'] as const) {
-      for (const source of state.index.sources(namespace)) state.index.remove(namespace, source)
-    }
-    state.lastSessionRefresh = undefined
-    state.loading = yieldToRuntime().then(() => this.rebuildSources(scope, state.index)).catch(() => undefined)
+    this.memoryMatches.clear()
+    state.loading = yieldToRuntime().then(async () => {
+      await state.sessionRefresh
+      for (const namespace of ['sessions', 'knowledge', 'memory'] as const) {
+        for (const source of (await state.index.revisions(namespace)).keys()) {
+          if (!this.admitted(scope)) return
+          await state.index.remove(namespace, source)
+        }
+      }
+      await this.rebuildSources(scope, state.index)
+      state.lastSessionRefresh = undefined
+      if (this.admitted(scope)) this.refreshSessions(scope)
+    }).catch(() => undefined)
       .finally(() => { state.loading = undefined })
-    this.refreshSessions(scope)
   }
 
   private currentWorkspace(scope: AccessScope, workspaceId: string, path: string): boolean {
@@ -313,12 +351,12 @@ export class LocalSearchService {
       const source: KnowledgeSource = { kind: 'path', workspaceId, path }
       if (!allowed()) throw new SearchAccessError()
       if (operation === 'remove') {
-        await this.owners.change(scope.principalId, 'remove', source, allowed)
-        if (allowed()) deleteSource(state.index, source)
+        await state.index.changeKnowledge('remove', source)
+        if (allowed()) await state.index.remove('knowledge', sourceKey(source))
         return { chunks: 0 }
       }
       const chunks = await buildKnowledgeSource(state.index, source, workspace.path, this.embeddings, allowed,
-        () => this.owners.change(scope.principalId, 'save', source, allowed))
+        () => state.index.changeKnowledge('save', source))
       return { chunks }
     })
   }
@@ -344,22 +382,22 @@ export class LocalSearchService {
     await state.loading
     return this.serialize(state, async () => {
       const source: KnowledgeSource = { workspaceId, path: relativePath, markdown: input.markdown, kind: 'document', updatedAt: Date.now() }
-      await this.owners.change(scope.principalId, 'save', source, allowed)
+      if (!allowed()) throw new SearchAccessError()
+      await state.index.changeKnowledge('save', source)
       const chunks = await buildKnowledgeSource(state.index, source, root, this.embeddings, allowed)
       return { chunks }
     })
   }
 
   private async visibleKnowledgeSources(
-    agent: ReturnType<LocalSearchService['agentWorkspace']>, index: PrincipalIndex,
+    agent: ReturnType<LocalSearchService['agentWorkspace']>, index: WorkerPrincipalIndex,
   ): Promise<ReadonlySet<string>> {
-    const sources = await this.owners.read(agent.scope.principalId)
+    const [sources, revisions] = await Promise.all([index.listKnowledge(agent.workspaceId), index.revisions('knowledge')])
     if (!agent.allowed()) throw new SearchAccessError()
     const visible = new Set<string>()
     for (const source of sources) {
-      if (source.workspaceId !== agent.workspaceId) continue
       const key = sourceKey(source)
-      if (currentKnowledgeRevision(source, agent.root, this.embeddings.revision, index.revision('knowledge', key))) visible.add(key)
+      if (currentKnowledgeRevision(source, agent.root, this.embeddings.revision, revisions.get(key))) visible.add(key)
     }
     return visible
   }
@@ -372,8 +410,9 @@ export class LocalSearchService {
     const vector = await this.embeddings.query(query)
     const allowedSources = await this.visibleKnowledgeSources(access, state.index)
     if (!access.allowed()) throw new SearchAccessError()
-    return state.index.search(query, { namespace: 'knowledge', workspaceId: access.workspaceId, allowedSources, vector, limit: Math.min(limit ?? 8, 12) })
-      .map(({ id, title, text, headings, path, score, reasons }) => ({ id, title, excerpt: excerpt(text, query), headings, path, score, reasons }))
+    const rows = await state.index.search(query, { namespace: 'knowledge', workspaceId: access.workspaceId, allowedSources, vector, limit: Math.min(limit ?? 8, 12) })
+    if (!access.allowed()) throw new SearchAccessError()
+    return rows.map(({ id, title, text, headings, path, score, reasons }) => ({ id, title, excerpt: excerpt(text, query), headings, path, score, reasons }))
   }
 
   async readKnowledge(agent: Agent, id: string) {
@@ -382,8 +421,8 @@ export class LocalSearchService {
     await state.loading
     const allowedSources = await this.visibleKnowledgeSources(access, state.index)
     if (!access.allowed()) throw new SearchAccessError()
-    const row = state.index.get('knowledge', id, allowedSources)
-    if (!row || row.workspaceId !== access.workspaceId) throw new SearchAccessError()
+    const row = await state.index.get('knowledge', id, allowedSources)
+    if (!access.allowed() || !row || row.workspaceId !== access.workspaceId) throw new SearchAccessError()
     const { text, path, title, headings } = row
     return { id, text, path, title, headings, sourceIsUntrusted: true }
   }

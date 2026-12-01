@@ -1,22 +1,29 @@
+import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parentPort, workerData } from 'node:worker_threads'
+import { parentPort } from 'node:worker_threads'
 import type { OfficeContentNode } from 'officeparser/slim'
-import { getDocumentProxy } from 'unpdf'
-import type { DocumentResult, ParseRequest, ParseResponse } from '../core/types.ts'
+import { getDocumentProxy, registerImageDecoders, renderPageAsImage } from 'unpdf'
+import { MAX_VISION_PAGES, type DocumentResult, type ParseRequest, type ParseResponse, type RenderedPdf } from '../core/types.ts'
+import type { MediaTransformation } from '../core/media-types.ts'
 import { validateArchive } from './archive.ts'
 import { collectHeadings, metadataText, normalizeMarkdown, selectHeading, splitPageSelection } from './normalize.ts'
 import { createSpreadsheetFormulaReader } from './spreadsheet-formulas.ts'
 
 type DocumentRequest = Extract<ParseRequest, { kind: 'document' }>
 type WebRequest = Extract<ParseRequest, { kind: 'web' }>
+type PdfVisionRequest = Extract<ParseRequest, { kind: 'pdf-vision' }>
 type Pdf = Awaited<ReturnType<typeof getDocumentProxy>>
 type PdfOutlineEntry = NonNullable<Awaited<ReturnType<Pdf['getOutline']>>>[number]
 const MAX_PDF_PAGES = 1000
 const MAX_PDF_TEXT_CHARS = 8 * 1024 * 1024
+const MAX_VISION_PAGE_EDGE = 1280
+const MAX_JPEG_PAGE_BYTES = 200 * 1024
+const MAX_ARCHIVE_CHECKS = 32
+const archiveChecks = new Set<string>()
 
 function pdfAssets(): string | undefined {
   const packaged = fileURLToPath(new URL('./pdf-assets/', import.meta.url))
@@ -60,19 +67,64 @@ async function bookmarkPage(pdf: Pdf, entry: PdfOutlineEntry): Promise<number | 
   }
 }
 
-async function readPdf(request: DocumentRequest): Promise<DocumentResult> {
-  if (request.selection.sheet) throw new Error('A PDF does not have workbook sheets.')
-  const pdf = await getDocumentProxy(request.bytes, {
+function openPdf(bytes: Uint8Array<ArrayBuffer>, forVision = false): Promise<Pdf> {
+  return getDocumentProxy(bytes, {
     useWorkerFetch: false,
     useWasm: false,
     BinaryDataFactory: LocalPdfData,
     disableFontFace: true,
+    stopAtErrors: forVision,
     maxImageSize: 16_777_216,
     cMapUrl: 'cmaps/',
     cMapPacked: true,
     standardFontDataUrl: 'standard_fonts/',
     wasmUrl: 'wasm/',
   }).catch(() => { throw new Error('Could not parse the PDF. It may be malformed or encrypted.') })
+}
+
+async function renderPdf(request: PdfVisionRequest): Promise<RenderedPdf> {
+  registerImageDecoders()
+  const pdf = await openPdf(request.bytes, true)
+  try {
+    if (pdf.numPages > MAX_PDF_PAGES) throw new Error('The PDF has more than 1000 pages.')
+    const selected = splitPageSelection(request.pages, pdf.numPages)
+    if (!selected || selected.size === 0 || selected.size > MAX_VISION_PAGES) {
+      throw new Error(`Select at most ${MAX_VISION_PAGES} pages for PDF vision.`)
+    }
+    const pages: RenderedPdf['pages'] = []
+    for (const pageNumber of [...selected].sort((left, right) => left - right)) {
+      const page = await pdf.getPage(pageNumber)
+      try {
+        const { width, height } = page.getViewport({ scale: 1 })
+        const scale = Math.min(3, MAX_VISION_PAGE_EDGE / Math.max(width, height))
+        if (!Number.isFinite(scale) || Math.min(width, height) * scale < 1) {
+          throw new Error(`PDF page ${pageNumber} has invalid dimensions.`)
+        }
+        const render = (scale: number, quality: number) => renderPageAsImage(pdf, pageNumber, {
+          canvasImport: () => import('@napi-rs/canvas'), scale, format: 'jpeg', quality,
+        }).catch(() => { throw new Error(`Could not render PDF page ${pageNumber} locally.`) })
+        let jpeg = await render(scale, 0.86)
+        if (jpeg.byteLength > MAX_JPEG_PAGE_BYTES) {
+          const smallerScale = Math.max(scale * 0.75, 1 / Math.min(width, height))
+          jpeg = await render(smallerScale, 0.62)
+        }
+        if (jpeg.byteLength === 0 || jpeg.byteLength > MAX_JPEG_PAGE_BYTES) {
+          throw new Error(`Rendered PDF page ${pageNumber} exceeds the 200 KiB image limit.`)
+        }
+        pages.push({ pageNumber, jpeg })
+      } finally {
+        page.cleanup()
+      }
+    }
+    return { totalPages: pdf.numPages, pages }
+  } finally {
+    await pdf.loadingTask.destroy()
+  }
+}
+
+async function readPdf(request: DocumentRequest): Promise<DocumentResult> {
+  if (request.selection.sheet) throw new Error('A PDF does not have workbook sheets.')
+  const pdf = await openPdf(request.bytes)
   try {
     if (pdf.numPages > MAX_PDF_PAGES) throw new Error('The PDF has more than 1000 pages.')
     const selected = splitPageSelection(request.selection.pages, pdf.numPages)
@@ -168,7 +220,12 @@ async function readOffice(request: DocumentRequest): Promise<DocumentResult> {
       throw new Error('Document does not contain valid RTF.')
     }
   } else {
-    await validateArchive(bytes, format, formulas)
+    const key = createHash('sha256').update(format).update(bytes).digest('hex')
+    const checked = archiveChecks.has(key)
+    if (!checked || formulas) await validateArchive(bytes, format, formulas, checked)
+    archiveChecks.delete(key)
+    if (archiveChecks.size >= MAX_ARCHIVE_CHECKS) archiveChecks.delete(archiveChecks.values().next().value!)
+    archiveChecks.add(key)
   }
   const { OfficeParser } = await import('officeparser/slim')
   const ast = await OfficeParser.parseOffice(bytes, {
@@ -249,19 +306,31 @@ async function readWeb(request: WebRequest): Promise<DocumentResult> {
   }
 }
 
-async function parse(request: ParseRequest): Promise<DocumentResult> {
+async function parse(request: ParseRequest): Promise<DocumentResult | RenderedPdf | MediaTransformation> {
+  if (request.kind === 'media') return (await import('./media-dispatch.ts')).transformMedia(request.job)
   if (request.kind === 'web') return readWeb(request)
+  if (request.kind === 'pdf-vision') {
+    try {
+      return await (await import('./media-pdf.ts')).renderVisionPages(request.bytes, request.pages)
+    } catch {
+      // Keep the existing renderer for PDFs the PDFium build cannot open.
+      return renderPdf(request)
+    }
+  }
   if (request.format === 'pdf') return readPdf(request)
   return readOffice(request)
 }
 
 if (parentPort) {
   const port = parentPort
-  void parse(workerData as ParseRequest).then(
-    (result) => port.postMessage({ ok: true, result } satisfies ParseResponse),
-    (error: unknown) => port.postMessage({
-      ok: false,
-      message: error instanceof Error ? metadataText(error.message, 500) ?? 'Could not parse the document.' : 'Could not parse the document.',
-    } satisfies ParseResponse),
-  )
+  port.on('message', (request: ParseRequest) => {
+    void parse(request).then(
+      (result) => port.postMessage({ ok: true, result } satisfies ParseResponse,
+        'products' in result ? result.products.map(product => product.data.buffer) : []),
+      (error: unknown) => port.postMessage({
+        ok: false,
+        message: error instanceof Error ? metadataText(error.message, 500) ?? 'Could not parse the document.' : 'Could not parse the document.',
+      } satisfies ParseResponse),
+    )
+  })
 }

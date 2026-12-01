@@ -10,6 +10,7 @@ import {
 
 const require = createRequire(import.meta.url)
 const NAMESPACES = ['memory', 'sessions', 'knowledge'] as const
+const MAX_VECTOR_TABLES = 8
 
 export function digest(key: string): string {
   return createHash('sha256').update(key).digest('hex')
@@ -40,7 +41,7 @@ function verifyDirectory(path: string): void {
   if (relative(path, realpathSync(path)) !== '') throw new Error('Invalid local-search directory')
 }
 
-function privatePaths(home: string, principal: string): string {
+export function privatePaths(home: string, principal: string): string {
   mkdirSync(home, { recursive: true, mode: 0o700 })
   const canonicalHome = realpathSync(home)
   const file = databasePath(canonicalHome, principal)
@@ -53,7 +54,7 @@ function privatePaths(home: string, principal: string): string {
   return file
 }
 
-function verifyFiles(path: string): void {
+export function verifyFiles(path: string): void {
   for (const suffix of ['', '-wal', '-shm', '-journal']) {
     const name = path + suffix
     try {
@@ -65,9 +66,15 @@ function verifyFiles(path: string): void {
   }
 }
 
-function protectDatabase(path: string): void {
-  if (!existsSync(path)) closeSync(openSync(path, 'wx', 0o600))
-  else if (process.platform !== 'win32') chmodSync(path, 0o600)
+export function protectDatabase(path: string): void {
+  if (!existsSync(path)) {
+    try { closeSync(openSync(path, 'wx', 0o600)) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      verifyFiles(path)
+    }
+  }
+  if (process.platform !== 'win32') chmodSync(path, 0o600)
 }
 
 function loadVector(db: DatabaseSync): boolean {
@@ -87,7 +94,7 @@ function loadVector(db: DatabaseSync): boolean {
   }
 }
 
-type IndexFilter = SearchFilter & { allowedSources?: ReadonlySet<string> }
+export type IndexFilter = SearchFilter & { allowedSources?: ReadonlySet<string> }
 
 function where(filter: IndexFilter): { clause: string; args: SQLInputValue[] } {
   const clauses = ['d.namespace = ?', '(d.expires_at IS NULL OR d.expires_at > ?)']
@@ -133,19 +140,24 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 CREATE INDEX IF NOT EXISTS documents_source ON documents(namespace, source);
 CREATE INDEX IF NOT EXISTS documents_title ON documents(namespace, title_key);
+CREATE TABLE IF NOT EXISTS vector_dimensions_v2 (dimension INTEGER PRIMARY KEY);
 CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(
   title, tags, body, tokenize = 'unicode61 remove_diacritics 2'
 );
 `
 
-function openDatabase(file: string, Database: typeof DatabaseSync): DatabaseSync {
+function openDatabase(file: string, Database: typeof DatabaseSync, nativeVector: boolean): {
+  db: DatabaseSync; nativeVectors: boolean
+} {
   protectDatabase(file)
   const db = new Database(file, { allowExtension: true })
   try {
+    const nativeVectors = nativeVector ? loadVector(db) : false
+    if (!nativeVector) db.enableLoadExtension(false)
     if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') throw new Error('Local-search database failed quick_check')
     db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2048; PRAGMA temp_store = FILE; PRAGMA busy_timeout = 1000')
     db.exec(SCHEMA)
-    return db
+    return { db, nativeVectors }
   } catch (error) {
     db.close()
     throw error
@@ -206,17 +218,19 @@ export class PrincipalIndex {
       return
     }
     try {
-      this.store = openDatabase(file, Database)
+      const { db, nativeVectors } = openDatabase(file, Database, options.nativeVector !== false)
+      this.store = db
+      this.nativeVectors = nativeVectors
     } catch (error) {
       if (isCorrupt(error)) {
         quarantine(file)
         this.recovered = true
-        this.store = openDatabase(file, Database)
+        const { db, nativeVectors } = openDatabase(file, Database, options.nativeVector !== false)
+        this.store = db
+        this.nativeVectors = nativeVectors
       } else if (error instanceof Error && error.message.includes('no such module: fts5')) return
       else throw error
     }
-    if (options.nativeVector !== false) this.nativeVectors = loadVector(this.store)
-    else this.store.enableLoadExtension(false)
   }
 
   close(): void {
@@ -234,6 +248,18 @@ export class PrincipalIndex {
     return this.store
       ? this.store.prepare('SELECT source FROM source_revisions WHERE namespace = ?').all(namespace).map(row => String(row.source))
       : [...(this.memory.get(namespace)?.keys() ?? [])]
+  }
+
+  revisions(namespace: Namespace): Map<string, string> {
+    if (!this.store) return new Map([...(this.memory.get(namespace) ?? [])].map(([source, row]) => [source, row.revision]))
+    const rows = this.store.prepare('SELECT source, revision FROM source_revisions WHERE namespace = ?').all(namespace)
+    return new Map(rows.map(row => [String(row.source), String(row.revision)]))
+  }
+
+  replaceIfRevision(namespace: Namespace, source: string, previous: string, revision: string, docs: readonly SearchDocument[]): boolean {
+    if (this.revision(namespace, source) !== previous) return false
+    this.replace(namespace, source, revision, docs)
+    return true
   }
 
   status(): SearchStatus {
@@ -271,6 +297,10 @@ export class PrincipalIndex {
       `)
       insert.setReadBigInts(true)
       const fts = db.prepare('INSERT INTO content_fts(rowid, title, tags, body) VALUES (?, ?, ?, ?)')
+      const vectors = new Map<number, ReturnType<DatabaseSync['prepare']>>()
+      for (const dimension of this.indexedVectorDimensions(db)) {
+        vectors.set(dimension, db.prepare(`INSERT INTO ${vectorTable(dimension)}(rowid, embedding) VALUES (?, vec_int8(?))`))
+      }
       for (const document of docs) {
         const { vector, ...doc } = document
         const quantized = vector === undefined ? undefined : quantize(vector)
@@ -280,6 +310,7 @@ export class PrincipalIndex {
           doc.updatedAt, doc.expiresAt ?? null, normalized(doc.title), '|' + tagged + '|', JSON.stringify(doc),
           quantized ? new Uint8Array(quantized.buffer) : null,
         )
+        if (quantized) vectors.get(quantized.length)?.run(lastInsertRowid, new Uint8Array(quantized.buffer))
         fts.run(lastInsertRowid, tokenize(doc.title).join(' '), tokenize(doc.tags?.join(' ') ?? '').join(' '), tokenize(doc.text).join(' '))
       }
       db.prepare('INSERT INTO source_revisions VALUES (?, ?, ?)').run(namespace, source, revision)
@@ -304,6 +335,12 @@ export class PrincipalIndex {
   }
 
   private deleteRows(db: DatabaseSync, namespace: Namespace, source: string): void {
+    if (this.nativeVectors) {
+      for (const dimension of this.indexedVectorDimensions(db)) {
+        const table = vectorTable(dimension)
+        db.prepare(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM documents WHERE namespace = ? AND source = ?)`).run(namespace, source)
+      }
+    } else db.exec('DELETE FROM vector_dimensions_v2')
     db.prepare('DELETE FROM content_fts WHERE rowid IN (SELECT rowid FROM documents WHERE namespace = ? AND source = ?)').run(namespace, source)
     db.prepare('DELETE FROM documents WHERE namespace = ? AND source = ?').run(namespace, source)
     db.prepare('DELETE FROM source_revisions WHERE namespace = ? AND source = ?').run(namespace, source)
@@ -366,12 +403,32 @@ export class PrincipalIndex {
     return fuse(lists, filter)
   }
 
+  searchAtRevision(query: string, filter: IndexFilter, source: string, revisions: readonly string[]): SearchHit[] | undefined {
+    const actual = this.revision(filter.namespace, source)
+    return actual !== undefined && revisions.includes(actual) ? this.search(query, filter) : undefined
+  }
+
   private queryVectors(db: DatabaseSync, clause: string, args: readonly SQLInputValue[], vector: Int8Array<ArrayBuffer>): SearchDocument[] {
     if (this.nativeVectors) {
       try {
-        const rows = db.prepare(`SELECT d.payload, vec_distance_cosine(vec_int8(d.vector), vec_int8(?)) AS distance
-          FROM documents d WHERE ${clause} AND length(d.vector) = ?
-          ORDER BY distance, d.updated_at DESC, d.id LIMIT 50`).all(new Uint8Array(vector.buffer), ...args, vector.length)
+        const table = vectorTable(vector.length)
+        if (!db.prepare('SELECT 1 FROM vector_dimensions_v2 WHERE dimension = ?').get(vector.length)) {
+          db.exec('BEGIN IMMEDIATE')
+          try {
+            this.ensureVectorTable(db, vector.length)
+            db.exec('COMMIT')
+          } catch (error) {
+            db.exec('ROLLBACK')
+            throw error
+          }
+        }
+        const rows = db.prepare(`WITH matches AS MATERIALIZED (
+          SELECT rowid, distance FROM ${table} WHERE embedding MATCH vec_int8(?) AND k = ?
+          AND rowid IN (SELECT d.rowid FROM documents d WHERE ${clause})
+        ) SELECT d.payload, matches.distance
+          FROM matches JOIN documents d ON d.rowid = matches.rowid
+          ORDER BY matches.distance, d.updated_at DESC, d.id`)
+          .all(new Uint8Array(vector.buffer), BigInt(MAX_CHANNEL_RESULTS), ...args)
         return rows.filter(row => Number(row.distance) < 1).map(row => readRow(row as unknown as DocumentRow))
       } catch {
         this.nativeVectors = false
@@ -388,4 +445,33 @@ export class PrincipalIndex {
     }
     return bestVectors(candidates(), vector)
   }
+
+  /** Rebuild from the v1 quantized rows once, in the same transaction as later updates. */
+  private ensureVectorTable(db: DatabaseSync, dimension: number): string {
+    const table = vectorTable(dimension)
+    if (db.prepare('SELECT 1 FROM vector_dimensions_v2 WHERE dimension = ?').get(dimension)) return table
+    const dimensions = this.indexedVectorDimensions(db)
+    if (dimensions.length >= MAX_VECTOR_TABLES) {
+      const expired = dimensions[0]!
+      db.exec(`DROP TABLE ${vectorTable(expired)}`)
+      db.prepare('DELETE FROM vector_dimensions_v2 WHERE dimension = ?').run(expired)
+    }
+    db.exec(`DROP TABLE IF EXISTS ${table};
+      CREATE VIRTUAL TABLE ${table} USING vec0(embedding int8[${dimension}] distance_metric=cosine)`)
+    db.prepare(`INSERT INTO ${table}(rowid, embedding)
+      SELECT rowid, vec_int8(vector) FROM documents WHERE length(vector) = ?`).run(dimension)
+    db.prepare('INSERT INTO vector_dimensions_v2 VALUES (?)').run(dimension)
+    return table
+  }
+
+  private indexedVectorDimensions(db: DatabaseSync): number[] {
+    return this.nativeVectors
+      ? db.prepare('SELECT dimension FROM vector_dimensions_v2 ORDER BY dimension').all().map(row => Number(row.dimension))
+      : []
+  }
+}
+
+function vectorTable(dimension: number): string {
+  if (!Number.isSafeInteger(dimension) || dimension < 1 || dimension > 4096) throw new Error('Invalid vector dimension')
+  return `document_vectors_v2_${dimension}`
 }

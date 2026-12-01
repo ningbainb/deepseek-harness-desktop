@@ -68,11 +68,14 @@ export interface MemoryPublicItem {
 export const MEMORY_SENSITIVE_MESSAGE = '此内容看起来包含凭据，不建议保存为长期记忆。'
 
 export class MemoryValidationError extends Error {
+  readonly code: 'invalid' | 'sensitive' | 'capacity' | 'conflict' | 'duplicate'
+
   constructor(
     message: string,
-    readonly code: 'invalid' | 'sensitive' | 'capacity' | 'conflict' | 'duplicate' = 'invalid',
+    code: MemoryValidationError['code'] = 'invalid',
   ) {
     super(message)
+    this.code = code
     this.name = 'MemoryValidationError'
   }
 }

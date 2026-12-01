@@ -11,12 +11,25 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./client": {
+      "types": "./lib/types/client/index.d.ts",
+      "default": "./lib/client.js"
+    },
     "./src/*": "./src/*",
     "./package.json": "./package.json"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-renderer",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ],
+      "platform": "web"
     }
   },
   "scripts": {
@@ -26,32 +39,59 @@
     "prepare": "tsdown --config-loader native"
   },
   "dependencies": {
+    "@arshad-shah/qpdf-wasm": "0.1.0",
+    "@cantoo/pdf-lib": "2.11.1",
+    "@hyzyla/pdfium": "3.0.0",
+    "@napi-rs/canvas": "1.2.1",
+    "@pdf-lib/fontkit": "1.1.1",
     "defuddle": "0.19.13",
     "ipaddr.js": "2.5.0",
     "linkedom": "0.18.15",
     "yauzl": "3.4.0"
   },
+  "optionalDependencies": {
+    "sharp": "0.35.3"
+  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",
+    "@deepseek-ai/dsh-attachment": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-chat": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-host-webserver": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-tools": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-user-approval": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-workspace": "0.2.3-alpha.2",
-    "@ningbainb/dsh-user-scope": "workspace:*"
+    "@ningbainb/dsh-user-scope": "workspace:*",
+    "react": "^18.3.1"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",
+    "@deepseek-ai/dsh-attachment": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-chat": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-renderer": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-host-webserver": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-llm": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-tools": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-user-approval": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-workspace": "0.2.3-alpha.2",
     "@ningbainb/dsh-user-scope": "workspace:*",
     "@types/node": "^22.20.0",
+    "@types/react": "~18.3.1",
     "@types/yauzl": "3.4.0",
     "fflate": "0.8.3",
     "officeparser": "8.4.1",
     "pdfjs-dist": "6.2.108",
-    "unpdf": "2.2.3",
+    "react": "^18.3.1",
     "tsdown": "^0.22.2",
     "typescript": "^6.0.3",
+    "unpdf": "2.2.3",
     "vitest": "^4.1.8"
   },
   "files": [

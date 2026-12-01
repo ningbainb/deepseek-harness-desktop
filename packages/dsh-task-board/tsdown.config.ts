@@ -13,6 +13,13 @@
 import { clientBundle } from '../../shared/tsdown.client.ts'
 
 export default clientBundle('@ningbainb/dsh-client-ui-task-board', ['src/index.ts', 'src/invariant.ts'], {
+  lib: { entry: {
+    index: 'src/index.ts',
+    invariant: 'src/invariant.ts',
+    'host-ledger': 'src/host/v3-file-store.ts',
+    'ledger-sqlite-endpoint': 'src/host/ledger-sqlite-endpoint.ts',
+    'sqlite-worker-runtime': 'src/host/sqlite-worker-runtime.ts',
+  } },
   libExternal: [
     '@deepseek-ai/dsh-client-connection',
     '@deepseek-ai/dsh-client-locale',

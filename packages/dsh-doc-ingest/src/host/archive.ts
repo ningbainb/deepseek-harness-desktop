@@ -107,6 +107,7 @@ export async function validateArchive(
   bytes: Uint8Array,
   format: ArchiveFormat,
   parts?: { shouldRead: (name: string) => boolean; readPart: (name: string, bytes: Buffer) => void },
+  contentsVerified = false,
 ): Promise<void> {
   const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   let zip: ZipFile | undefined
@@ -149,6 +150,9 @@ export async function validateArchive(
       const isMime = mime !== undefined && entry.fileName === 'mimetype'
       if (isMime && entry.uncompressedSize > 128) throw new Error('Invalid OpenDocument archive format.')
       const readPart = parts?.shouldRead(entry.fileName) ?? false
+      // The worker can skip expansion for bytes whose exact hash passed a
+      // complete validation earlier in this same worker.
+      if (contentsVerified && !isMime && !readPart) continue
       const value = await streamEntry(zip, entry, isMime || readPart)
       if (isMime && value?.toString('utf8') !== mime) throw new Error('OpenDocument archive format does not match the file extension.')
       if (readPart && value) parts?.readPart(entry.fileName, value)

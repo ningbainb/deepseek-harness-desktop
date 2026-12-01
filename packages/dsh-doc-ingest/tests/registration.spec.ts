@@ -1,10 +1,11 @@
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { apply } from '../src/index.ts'
+import { apply, type DocumentIngestService } from '../src/index.ts'
+import { pdfWithStreams, SCAN_IMAGE } from './pdf-fixture.ts'
 
 let workspace: string
 const toolRun = {
@@ -18,27 +19,38 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.unstubAllEnvs()
   await rm(workspace, { recursive: true, force: true })
 })
 
-function createHost(allowed = true, withSearch = false) {
+function createHost(allowed = true, withSearch = false, withVision = false) {
   const tools = new Map<string, ToolDefinition>()
   const scope = { principalId: 'principal-one', source: 'desktop' }
   const approval = vi.fn(async () => 'denied')
   const putText = vi.fn(() => ({ refId: 'ref://session-one/doc_read/test' }))
   const canAccess = vi.fn(() => ({ allowed }))
   const indexMarkdownForAgent = vi.fn(async () => ({ chunks: 2 }))
+  const transcribe = vi.fn(async () => 'Scan text with token=sample-credential')
+  const documentVision = { prepare: vi.fn(async () => ({ origin: 'https://vision.example.com', maxBytes: 3 * 1024 * 1024, transcribe })) }
+  const resolvePolicy = vi.fn(() => ({ mode: 'workspace-write', workspaceRoot: workspace }))
   const provide = vi.fn()
+  const registerCapability = vi.fn((_id: string, _definitions: readonly ToolDefinition[], _producer: Context) => () => {})
   const host = {
     provide,
     get: (key: string) => {
+      if (key === 'userScope') return host.userScope
+      if (key === 'workspaceRegistry') return host.workspaceRegistry
+      if (key === 'desktopCapabilities') return { register: registerCapability }
       if (key === 'fastOpsResults') return { putText }
       if (key === 'localSearch' && withSearch) return { indexMarkdownForAgent }
+      if (key === 'documentVision' && withVision) return documentVision
+      if (key === 'sandboxPolicy') return { resolve: resolvePolicy }
       return undefined
     },
     userScope: { currentScope: () => scope, desktopScope: () => scope, canAccess },
     workspaceRegistry: { list: () => [{ id: 'workspace-one', sessionIds: ['session-one'], path: workspace }] },
     approval: { request: approval },
+    webServer: { register: () => () => {} },
     tools: {
       register(definition: ToolDefinition) {
         tools.set(definition.name, definition)
@@ -47,19 +59,180 @@ function createHost(allowed = true, withSearch = false) {
     },
     inject (_names: string[], callback: (ctx: Context) => () => void) { return callback(host as unknown as Context) },
   }
-  return { host: host as unknown as Context, tools, approval, putText, canAccess, provide, indexMarkdownForAgent }
+  return { host: host as unknown as Context, tools, approval, putText, canAccess, provide, indexMarkdownForAgent, transcribe, documentVision, resolvePolicy, registerCapability }
 }
 
 describe('document tool scope', () => {
   it('mounts the host service once and registers tools in an opting-in scope', () => {
     const { host, tools, provide } = createHost()
     apply(host)
-    expect(provide).toHaveBeenCalledExactlyOnceWith('documentIngest', { readDocument: expect.any(Function) })
+    expect(provide).toHaveBeenCalledExactlyOnceWith('documentIngest', {
+      readDocument: expect.any(Function),
+      fileUndo: { inspect: expect.any(Function), restore: expect.any(Function) },
+    })
     expect(tools.size).toBe(0)
     apply(host, { tools: true })
-    expect(Array.from(tools.keys())).toEqual(['doc_inspect', 'doc_read', 'doc_extract_url'])
+    expect(Array.from(tools.keys())).toEqual([
+      'doc_inspect', 'doc_read', 'doc_read_scan', 'doc_extract_url',
+      'fs_plan_organize', 'fs_apply_organize', 'fs_undo_organize',
+    ])
     expect(provide).toHaveBeenCalledTimes(1)
   })
+
+  it('makes document reading and file organization available through Desktop conversation grants', () => {
+    vi.stubEnv('DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION', 'fixture')
+    const { host, tools, registerCapability } = createHost()
+    apply(host)
+    const registered = new Map(registerCapability.mock.calls.map(([id, definitions, producer]) => {
+      expect(producer).toBe(host)
+      return [id, definitions.map(({ name }) => name)]
+    }))
+    expect(registered.get('document-read')).toEqual(['doc_inspect', 'doc_read', 'doc_read_scan'])
+    expect(registered.get('file-organize')).toEqual(['fs_plan_organize', 'fs_apply_organize', 'fs_undo_organize'])
+    expect(tools.size).toBe(0)
+    apply(host, { tools: true })
+    expect(tools.has('doc_extract_url')).toBe(true)
+    expect(tools.has('doc_read')).toBe(true)
+    expect(tools.has('fs_apply_organize')).toBe(true)
+    expect(registerCapability).toHaveBeenCalledTimes(3)
+  })
+
+  it('organizes only with live workspace write permission and one-time approval', async () => {
+    const { host, tools, approval, resolvePolicy } = createHost()
+    const profile = join(workspace, '.test-profile')
+    vi.stubEnv('DSH_HOME', profile)
+    await mkdir(profile)
+    await writeFile(join(workspace, 'notes.pdf'), 'local report')
+    const ctx = new Context()
+    await ctx.plugin({ apply(scope: Context) {
+      scope.provide('userScope', host.userScope)
+      scope.provide('workspaceRegistry', host.workspaceRegistry)
+      scope.provide('sandboxPolicy' as never, { resolve: resolvePolicy } as never)
+    } })
+    await ctx.plugin({ apply })
+    const native = (ctx.get('documentIngest') as DocumentIngestService).fileUndo
+    apply(host, { tools: true })
+    const result = await tools.get('fs_plan_organize')?.execute({ folder: '.' }, toolRun) as { id: string }
+    const beforeTree = '.\n└── notes.pdf'
+    const afterTree = '.\n└── Documents\n    └── notes.pdf'
+    expect(result).toMatchObject({ moves: [{ from: 'notes.pdf', to: 'Documents/notes.pdf' }], beforeTree, afterTree })
+    const args = { id: result.id }
+    const organize = tools.get('fs_apply_organize')!
+    await expect(organize.execute(args, toolRun)).rejects.toThrow(/not approved/i)
+    expect(approval).toHaveBeenCalledWith(expect.objectContaining({
+      reason: expect.stringContaining(`Before\n${beforeTree}\n\nAfter\n${afterTree}`),
+    }))
+    approval.mockImplementationOnce(async () => {
+      resolvePolicy.mockReturnValue({ mode: 'read-only', workspaceRoot: workspace })
+      return 'allowed-once'
+    })
+    await expect(organize.execute(args, toolRun)).rejects.toThrow(/write permission/i)
+    await expect(readFile(join(workspace, 'notes.pdf'), 'utf8')).resolves.toBe('local report')
+    resolvePolicy.mockReturnValue({ mode: 'workspace-write', workspaceRoot: workspace })
+    approval.mockResolvedValue('allowed-once')
+    await expect(organize.execute(args, toolRun)).resolves.toEqual({ id: args.id, moved: 1 })
+    const session = toolRun.agent!.session
+    await expect(native.inspect(session, args.id, toolRun.signal)).resolves.toEqual([
+      { from: 'notes.pdf', to: 'Documents/notes.pdf' },
+    ])
+    await expect(tools.get('fs_undo_organize')?.execute(args, toolRun)).resolves.toEqual({ id: args.id, restored: 1 })
+    await expect(native.inspect(session, args.id, toolRun.signal)).resolves.toEqual([])
+    await expect(readFile(join(workspace, 'notes.pdf'), 'utf8')).resolves.toBe('local report')
+  })
+
+  it('sends the rendered pages only on one-time approval and returns redacted text', async () => {
+    const { host, tools, approval, transcribe, documentVision } = createHost(true, false, true)
+    await writeFile(join(workspace, 'scan.pdf'), pdfWithStreams(['', SCAN_IMAGE]))
+    apply(host, { tools: true })
+    const scan = tools.get('doc_read_scan')!
+    const args = { path: 'scan.pdf', pages: '2' }
+    await tools.get('doc_read')!.execute(args, toolRun)
+    expect(documentVision.prepare).not.toHaveBeenCalled()
+    await expect(scan.execute(args, toolRun)).rejects.toThrow(/not approved/i)
+    expect(transcribe).not.toHaveBeenCalled()
+    expect(approval).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      toolName: 'doc_read_scan', callId: toolRun.callId, reason: expect.stringMatching(/pages 2 from scan\.pdf.*https:\/\/vision\.example\.com/),
+    }))
+    approval.mockResolvedValue('allowed-once')
+    await expect(scan.execute(args, toolRun)).resolves.toMatchObject({
+      metadata: { format: 'pdf', pages: 2 }, selectedPages: [2], extraction: 'vision',
+      sourceIsUntrusted: true, markdown: '## Page 2\n\nScan text with token=[REDACTED]',
+    })
+    expect(transcribe).toHaveBeenCalledExactlyOnceWith(expect.any(Uint8Array), expect.any(AbortSignal))
+  }, 15_000)
+
+  it('uses the current visual model after one-time approval and never sends the page to the configured fallback', async () => {
+    const { host, tools, approval, transcribe, documentVision } = createHost(true, false, true)
+    const route = { provider: 'fixture-provider', model: 'fixture-vision' }
+    const llm = {
+      resolveModelInfo: vi.fn(async () => ({ inputModalities: ['text', 'image'], defaultMaxTokens: 4096 })),
+      stream: vi.fn(async function* () {
+        yield { type: 'text-delta', text: 'Main model transcription' }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }),
+    }
+    const attachments = {
+      imageLimits: { mediaTypes: ['image/jpeg'], maxImageBytes: 200 * 1024, maxImageDimension: 1280 },
+      saveImage: vi.fn(async ({ data }: { data: Buffer }) => {
+        expect(data.subarray(0, 3)).toEqual(Buffer.from([255, 216, 255]))
+        expect(data.byteLength).toBeLessThanOrEqual(200 * 1024)
+        return { attachmentId: 'synthetic-page', width: 960, height: 960, bytes: data.byteLength }
+      }),
+    }
+    const active = { ...toolRun, agent: { ...toolRun.agent, model: { current: () => route },
+      ctx: { get: (name: string) => name === 'llm' ? new Proxy(llm, {}) : name === 'attachments' ? new Proxy(attachments, {}) : undefined } } } as unknown as ToolRunContext
+    await writeFile(join(workspace, 'scan.pdf'), pdfWithStreams(['', SCAN_IMAGE]))
+    apply(host, { tools: true })
+    const scan = tools.get('doc_read_scan')!
+    const args = { path: 'scan.pdf', pages: '2' }
+    await expect(scan.execute(args, active)).rejects.toThrow(/not approved/i)
+    expect(attachments.saveImage).not.toHaveBeenCalled()
+    expect(llm.stream).not.toHaveBeenCalled()
+    expect(approval).toHaveBeenLastCalledWith(expect.objectContaining({ reason: expect.stringContaining('fixture-provider / fixture-vision') }))
+    approval.mockResolvedValue('allowed-once')
+    await expect(scan.execute(args, active)).resolves.toMatchObject({ selectedPages: [2], markdown: '## Page 2\n\nMain model transcription' })
+    expect(llm.stream).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      ...route, purpose: 'document-scan-vision', sessionId: 'session-one',
+      messages: [{ role: 'user', content: [{ type: 'image', attachment: expect.objectContaining({ attachmentId: 'synthetic-page' }) }] }],
+    }))
+    expect(documentVision.prepare).not.toHaveBeenCalled()
+    expect(transcribe).not.toHaveBeenCalled()
+  }, 15_000)
+
+  it('rechecks workspace admission after the disclosure grant', async () => {
+    const { host, tools, approval, transcribe, canAccess } = createHost(true, false, true)
+    await writeFile(join(workspace, 'scan.pdf'), pdfWithStreams([SCAN_IMAGE]))
+    apply(host, { tools: true })
+    approval.mockImplementationOnce(async () => {
+      canAccess.mockReturnValue({ allowed: false })
+      return 'allowed-once'
+    })
+    await expect(tools.get('doc_read_scan')!.execute({ path: 'scan.pdf', pages: '1' }, toolRun)).rejects.toThrow(/authorized session/i)
+    expect(transcribe).not.toHaveBeenCalled()
+  }, 15_000)
+
+  it('keeps local document parsing available while scan approvals are pending', async () => {
+    const { host, tools, approval } = createHost(true, false, true)
+    await writeFile(join(workspace, 'scan.pdf'), pdfWithStreams([SCAN_IMAGE]))
+    apply(host, { tools: true })
+    const decision = Promise.withResolvers<string>()
+    approval.mockImplementation(() => decision.promise)
+    const args = { path: 'scan.pdf', pages: '1' }
+    const scans = Promise.allSettled([
+      tools.get('doc_read_scan')!.execute(args, toolRun),
+      tools.get('doc_read_scan')!.execute(args, toolRun),
+    ])
+    try {
+      await vi.waitFor(() => expect(approval).toHaveBeenCalledTimes(2), { timeout: 10_000 })
+      await expect(tools.get('doc_inspect')!.execute({ path: 'scan.pdf' }, toolRun))
+        .resolves.toMatchObject({ scannedPdf: true, pages: 1 })
+    } finally {
+      decision.resolve('denied')
+    }
+    for (const result of await scans) expect(result).toMatchObject({ status: 'rejected', reason: expect.objectContaining({
+      message: expect.stringMatching(/not approved/i),
+    }) })
+  }, 15_000)
 
   it('checks both session and workspace membership before parsing and after extraction', async () => {
     const { host, tools, canAccess, putText } = createHost()

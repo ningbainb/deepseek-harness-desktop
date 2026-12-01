@@ -1,14 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { EMPTY_TREE, MAX_PATCH_BYTES, VALID_OBJECT, runGit, writeGitTree } from './git.ts'
+import { setImmediate as flushChanges } from 'node:timers/promises'
+import { nativeWorkspaceWatch } from './native-workspace-watcher.ts'
+import { readFingerprints, writeFingerprints } from './fingerprint-cache.ts'
+import { EMPTY_TREE, MAX_PATCH_BYTES, VALID_OBJECT, parseGitBatchBlobs, runGit, windowsCheckpointScratchRoot, withGitDirectory, writeGitTree } from './git.ts'
 import { withFileLock, writeFileAtomic } from './sdk-adapter.ts'
 import type {
   CaptureCheckpoint, Checkpoint, CheckpointDiff, CheckpointDiffOptions, CheckpointFile, RestoreCheckpoints,
   RestorePreview, RestoreResult, ShadowGitOptions,
 } from './types.ts'
 import {
-  assertWorkspacePath, collectWorkspace, fileFingerprint, fileInfo, pathKey, PROTECTED_PATTERNS, restoreTarget, snapshotFiles,
+  assertWorkspacePath, collectWorkspace, fileFingerprint, fileInfo, MAX_WORKSPACE_FILES, pathKey, PROTECTED_PATTERNS, restoreTarget, snapshotFiles,
   type GitEntry, type WorkspaceEntry,
 } from './workspace.ts'
 
@@ -24,6 +27,11 @@ const DEFAULT_MAX_AGE = 30 * 24 * 60 * 60 * 1000
 const DEFAULT_MAX_BYTES = 500 * MIB
 const ID_PATTERN = /^[0-9a-f-]{36}$/u
 const SOURCE_VALUES = new Set(['pre-turn', 'post-turn', 'pre-tool', 'post-tool', 'pre-restore', 'restore'])
+const MAX_CACHED_WORKSPACES = 6
+const MAX_WATCH_CHANGES = 1024
+const WATCH_REFRESH_MS = 30_000
+const WATCH_IDLE_MS = 60_000
+const MAX_RESTORE_BATCH_BYTES = 48 * MIB
 
 interface Manifest {
   version: 1
@@ -33,8 +41,10 @@ interface Manifest {
 
 interface Repository {
   workspace: string
+  workspaceIdentity: string
   home: string
   directory: string
+  gitDirectory: string
   manifestPath: string
   manifest: Manifest
 }
@@ -43,7 +53,19 @@ interface WorkspaceTree {
   hash: string
   entries: Map<string, WorkspaceEntry>
   skippedLargeFiles: string[]
+  visited: number
+  hasDirectory(path: string): boolean
   isIgnored(path: string): boolean
+}
+
+interface WatchState {
+  identity: string
+  tree?: WorkspaceTree
+  stop?: () => void
+  timer?: ReturnType<typeof setTimeout>
+  fullScanAt: number
+  rescan: boolean
+  changes: Set<string>
 }
 
 interface RestorePlan {
@@ -82,10 +104,12 @@ function findCheckpoint(repository: Repository, id: string): Checkpoint {
 }
 
 function sameEntries(left: ReadonlyMap<string, GitEntry>, right: ReadonlyMap<string, GitEntry>): boolean {
-  return left.size === right.size && Array.from(left).every(([path, entry]) => {
+  if (left.size !== right.size) return false
+  for (const [path, entry] of left) {
     const other = right.get(path)
-    return other?.mode === entry.mode && other.id === entry.id
-  })
+    if (other?.mode !== entry.mode || other.id !== entry.id) return false
+  }
+  return true
 }
 
 function parseEntries(output: Buffer): Map<string, GitEntry> {
@@ -114,6 +138,7 @@ function parseStatistics(output: Buffer): Map<string, Pick<CheckpointFile, 'inse
 
 export class ShadowGit {
   #cache = new Map<string, { tree: string; entries: Map<string, WorkspaceEntry> }>()
+  #watching = new Map<string, WatchState>()
   #cleanup = new Map<string, ReturnType<typeof setTimeout>>()
   #maxFileBytes: number
   #maxItems: number
@@ -135,10 +160,11 @@ export class ShadowGit {
       || !Number.isSafeInteger(this.#idle) || this.#idle < 1) throw new Error('Invalid checkpoint retention limits')
   }
 
-  async #prepare(workspacePath: string, create: boolean): Promise<Omit<Repository, 'manifest'> | undefined> {
+  async #prepare(workspacePath: string, create: boolean): Promise<Omit<Repository, 'manifest' | 'gitDirectory'> | undefined> {
     if (!isAbsolute(workspacePath)) throw new Error('Checkpoint workspace path must be absolute')
     const workspace = await realpath(workspacePath)
-    if (!(await fileInfo(workspace))?.isDirectory()) throw new Error('Checkpoint workspace is not a directory')
+    const info = await fileInfo(workspace)
+    if (!info?.isDirectory()) throw new Error('Checkpoint workspace is not a directory')
     const home = await realpath(this.options.homePath)
     const location = relative(home, workspace)
     if (!isAbsolute(location) && location !== '..' && !location.startsWith('..' + sep)) throw new Error('Checkpoint workspace is inside private Desktop storage')
@@ -147,7 +173,7 @@ export class ShadowGit {
     const canonical = await realpath(directory).catch(error => { if (!isMissing(error)) throw error })
     if (canonical === undefined && !create) return undefined
     if (!canonical || relative(directory, canonical)) throw new Error('Checkpoint storage is not an isolated directory')
-    return { workspace, home, directory, manifestPath: join(directory, 'manifest.json') }
+    return { workspace, workspaceIdentity: `${info.dev}:${info.ino}`, home, directory, manifestPath: join(directory, 'manifest.json') }
   }
 
   async #open<T>(workspacePath: string, create: true, operation: (repository: Repository) => Promise<T>, signal?: AbortSignal): Promise<T>
@@ -155,12 +181,12 @@ export class ShadowGit {
   async #open<T>(workspacePath: string, create: boolean, operation: (repository: Repository) => Promise<T>, signal?: AbortSignal): Promise<T | undefined> {
     const data = await this.#prepare(workspacePath, create)
     if (!data) return undefined
-    return withFileLock(data.manifestPath, async () => {
+    const run = async (gitDirectory: string) => {
       signal?.throwIfAborted()
       if (!(await fileInfo(join(data.directory, 'config')))) {
         await writeFile(join(data.directory, '..', 'empty.gitconfig'), '', { mode: 0o600 })
-        await runGit(this.options.gitPath, data.directory, data.workspace,
-          ['init', '--bare', '--object-format=sha256', '--template=', data.directory], { init: true, signal })
+        await runGit(this.options.gitPath, gitDirectory, data.workspace,
+          ['init', '--bare', '--object-format=sha256', '--template=', gitDirectory], { init: true, signal, environment: this.options.getEnvironment?.() })
         await mkdir(join(data.directory, 'info'), { recursive: true, mode: 0o700 })
         await writeFile(join(data.directory, 'info', 'exclude'), PROTECTED_PATTERNS.join('\n') + '\n', { mode: 0o600 })
       }
@@ -173,24 +199,139 @@ export class ShadowGit {
         for (const checkpoint of manifest.checkpoints) validateCheckpoint(checkpoint)
         if (manifest.anchor) validateCheckpoint(manifest.anchor)
       }
-      return operation({ ...data, manifest })
-    }, { signal, waitMs: 8_000 })
+      return operation({ ...data, gitDirectory, manifest })
+    }
+    return withFileLock(data.manifestPath, () => withGitDirectory(data.directory, run), { signal, waitMs: 8_000 })
   }
 
   #git(repository: Repository, args: string[], settings?: Parameters<typeof runGit>[4]): Promise<Buffer> {
-    return runGit(this.options.gitPath, repository.directory, repository.workspace, args, settings)
+    return runGit(this.options.gitPath, repository.gitDirectory, repository.workspace, args, { ...settings, environment: this.options.getEnvironment?.() })
   }
 
-  async #workingTree(repository: Repository, signal?: AbortSignal): Promise<WorkspaceTree> {
-    const { candidates, isIgnored } = await collectWorkspace(repository.workspace, repository.home, signal)
+  #releaseWatch(key: string): void {
+    const state = this.#watching.get(key)
+    this.#watching.delete(key)
+    this.#cache.delete(key)
+    clearTimeout(state?.timer)
+    state?.stop?.()
+  }
+
+  dispose(): void {
+    for (const key of [...this.#watching.keys()]) this.#releaseWatch(key)
+    for (const timer of this.#cleanup.values()) clearTimeout(timer)
+    this.#cleanup.clear()
+    this.#cache.clear()
+  }
+
+  #observe(repository: Repository): WatchState {
+    const key = repository.directory
+    let state = this.#watching.get(key)
+    if (state && state.identity !== repository.workspaceIdentity) {
+      this.#releaseWatch(key)
+      state = undefined
+    }
+    if (!state) {
+      const observation: WatchState = { identity: repository.workspaceIdentity, fullScanAt: 0, rescan: true, changes: new Set() }
+      observation.stop = nativeWorkspaceWatch.subscribe(repository.workspace, (_event, filename) => {
+        const path = process.platform === 'win32' ? filename?.replaceAll('\\', '/') : filename
+        if (!path || /(?:^|\/)\.gitignore$/iu.test(path) || /\/\.git(?:_disabled)?$/iu.test(path)
+          || observation.changes.size >= MAX_WATCH_CHANGES) {
+          observation.rescan = true
+          return
+        }
+        try { assertWorkspacePath(path) } catch { return }
+        observation.changes.add(path)
+      }, () => {
+        observation.stop = undefined
+        observation.rescan = true
+      })
+      state = observation
+      if (this.#watching.size >= MAX_CACHED_WORKSPACES) this.#releaseWatch(this.#watching.keys().next().value!)
+    } else this.#watching.delete(key)
+    clearTimeout(state.timer)
+    state.timer = setTimeout(() => this.#releaseWatch(key), WATCH_IDLE_MS).unref()
+    this.#watching.set(key, state)
+    return state
+  }
+
+  #remember(repository: Repository, tree: WorkspaceTree): void {
+    this.#cache.delete(repository.directory)
+    if (this.#cache.size >= MAX_CACHED_WORKSPACES) this.#cache.delete(this.#cache.keys().next().value!)
+    this.#cache.set(repository.directory, { tree: tree.hash, entries: tree.entries })
+  }
+
+  async #changedSnapshot(repository: Repository, state: WatchState, signal?: AbortSignal): Promise<WorkspaceTree | undefined> {
+    const prior = state.tree
+    if (!state.stop || !prior || state.rescan || Date.now() - state.fullScanAt >= WATCH_REFRESH_MS) return
+    const changes = [...state.changes]
+    if (!changes.length) return prior
+    const affected = changes.filter(path => !prior.isIgnored(path))
+    const skipped = new Set(prior.skippedLargeFiles)
+    let visited = prior.visited
+    for (const path of affected) {
+      const parent = path.slice(0, path.lastIndexOf('/') + 1)
+      if (!prior.hasDirectory(parent) || prior.hasDirectory(path + '/')) return
+      const info = await fileInfo(join(repository.workspace, ...path.split('/')))
+      if (info?.isDirectory()) return
+      if (info && !prior.entries.has(path) && !skipped.has(path) && ++visited > MAX_WORKSPACE_FILES) return
+    }
+    if (state.rescan || state.changes.size !== changes.length) return
+    state.changes.clear()
+    const difference = await snapshotFiles(repository.workspace, repository.directory, affected,
+      prior.entries, this.#maxFileBytes, this.#maxBytes, signal)
+    const entries = new Map(prior.entries)
+    for (const path of affected) { entries.delete(path); skipped.delete(path) }
+    for (const path of difference.skippedLargeFiles) skipped.add(path)
+    for (const [path, entry] of difference.entries) entries.set(path, entry)
+    let bytes = 0
+    for (const item of entries.values()) bytes += Number(item.fingerprint.split(':')[2])
+    if (bytes > this.#maxBytes) throw new Error('Workspace exceeds the checkpoint storage quota')
+    const hash = sameEntries(prior.entries, entries) ? prior.hash : await writeGitTree(repository.directory, entries)
+    return { ...prior, entries, hash, visited, skippedLargeFiles: [...skipped].sort() }
+  }
+
+  async #workingTree(repository: Repository, signal?: AbortSignal, forceFull = false): Promise<WorkspaceTree> {
+    // Restore never authorizes writes from a watcher snapshot. The watcher
+    // only accelerates background captures and always has a full-scan fallback.
+    const watched = forceFull ? this.#watching.get(repository.directory) : this.#observe(repository)
+    const observation = watched?.identity === repository.workspaceIdentity ? watched : undefined
+    if (observation && !forceFull) {
+      await flushChanges()
+      signal?.throwIfAborted()
+      const changed = await this.#changedSnapshot(repository, observation, signal).catch(error => {
+        observation.rescan = true
+        throw error
+      })
+      if (changed) {
+        observation.tree = changed
+        return changed
+      }
+    }
+    if (observation) {
+      observation.tree = undefined
+      observation.rescan = false
+      observation.changes.clear()
+    }
+    const privateRoots = process.platform === 'win32' ? [repository.home, windowsCheckpointScratchRoot()] : [repository.home]
+    const { candidates, isIgnored, visited, hasDirectory } = await collectWorkspace(repository.workspace, privateRoots, signal)
     const prior = repository.manifest.checkpoints[0]
     const cache = this.#cache.get(repository.directory)
-    const known = prior && cache?.tree === prior.treeHash ? cache.entries : new Map<string, WorkspaceEntry>()
+    const known = prior && (cache?.tree === prior.treeHash ? cache.entries
+      : await readFingerprints(repository.directory, prior.treeHash, () => this.#entries(repository, prior.treeHash, signal)))
     const scan = await snapshotFiles(repository.workspace, repository.directory, candidates,
-      known, this.#maxFileBytes, this.#maxBytes, signal)
-    const hash = prior && cache?.tree === prior.treeHash && sameEntries(cache.entries, scan.entries)
+      known || new Map<string, WorkspaceEntry>(), this.#maxFileBytes, this.#maxBytes, signal)
+    const hash = prior && known && sameEntries(known, scan.entries)
       ? prior.treeHash : await writeGitTree(repository.directory, scan.entries)
-    return { ...scan, hash, isIgnored }
+    const tree = { ...scan, hash, visited, hasDirectory, isIgnored }
+    if (observation) {
+      observation.tree = tree
+      observation.fullScanAt = Date.now()
+    }
+    if (prior?.treeHash === hash) {
+      this.#remember(repository, tree)
+      if (!known) await writeFingerprints(repository.directory, hash, scan.entries)
+    }
+    return tree
   }
 
   async #entries(repository: Repository, tree: string, signal?: AbortSignal): Promise<Map<string, GitEntry>> {
@@ -243,7 +384,8 @@ export class ShadowGit {
       await this.#restoreRefs(repository, checkpointId, input.sessionId)
       throw error
     }
-    this.#cache.set(repository.directory, { tree: tree.hash, entries: tree.entries })
+    this.#remember(repository, tree)
+    if (!parentHash) await writeFingerprints(repository.directory, tree.hash, tree.entries)
     this.#scheduleCleanup(repository)
     return record
   }
@@ -267,7 +409,13 @@ export class ShadowGit {
     clearTimeout(this.#cleanup.get(key))
     const timer = setTimeout(() => {
       this.#cleanup.delete(key)
-      void this.#open(repository.workspace, false, state => this.#prune(state)).catch(() => {})
+      void this.#open(repository.workspace, false, async state => {
+        const cached = this.#cache.get(key)
+        if (cached && state.manifest.checkpoints[0]?.treeHash === cached.tree) {
+          await writeFingerprints(state.directory, cached.tree, cached.entries)
+        }
+        await this.#prune(state)
+      }).catch(() => {})
     }, this.#idle).unref()
     this.#cleanup.set(key, timer)
   }
@@ -356,7 +504,7 @@ export class ShadowGit {
       const baseId = options.baseCheckpointId ?? target.baseCheckpointId
       const base = known.find(item => baseId && item?.checkpointId === baseId)
         ?? known.find(item => item?.commitHash === target.parentHash)
-      const working = options.against === 'working' ? await this.#workingTree(repository, signal) : undefined
+      const working = options.against === 'working' ? await this.#workingTree(repository, signal, true) : undefined
       const fromHash = working ? target.treeHash : base?.treeHash ?? EMPTY_TREE
       const toHash = working?.hash ?? target.treeHash
       const before = await this.#entries(repository, fromHash, signal)
@@ -375,7 +523,7 @@ export class ShadowGit {
   async #restorePlan(repository: Repository, checkpointId: string, paths?: string[], signal?: AbortSignal): Promise<RestorePlan> {
     const record = findCheckpoint(repository, checkpointId)
     const target = await this.#entries(repository, record.treeHash, signal)
-    const current = await this.#workingTree(repository, signal)
+    const current = await this.#workingTree(repository, signal, true)
     const chosen = paths ? new Set(paths.toSorted()) : undefined
     for (const path of chosen ?? []) {
       assertWorkspacePath(path)
@@ -408,9 +556,13 @@ export class ShadowGit {
     return filename
   }
 
-  async #readBlob(repository: Repository, entry?: GitEntry, signal?: AbortSignal): Promise<Buffer | undefined> {
-    if (!entry) return undefined
-    return this.#git(repository, ['cat-file', 'blob', entry.id], { signal, maxOutput: this.#maxFileBytes })
+  async #readBlobs(repository: Repository, entries: ReadonlyMap<string, GitEntry>, paths: readonly string[], signal?: AbortSignal): Promise<Map<string, Buffer>> {
+    const ids = [...new Set(paths.map(path => entries.get(path)?.id).filter((id): id is string => id !== undefined))]
+    if (!ids.length) return new Map()
+    const response = await this.#git(repository, ['cat-file', '--batch'], {
+      input: ids.join('\n') + '\n', signal, maxOutput: ids.length * (this.#maxFileBytes + 97),
+    })
+    return parseGitBatchBlobs(response, ids, this.#maxFileBytes)
   }
 
   async #apply(filename: string, data?: Buffer, entry?: GitEntry): Promise<void> {
@@ -432,36 +584,50 @@ export class ShadowGit {
       const undoCheckpoint = await this.#record(repository, { ...origin, source: 'pre-restore' }, plan.current,
         { filesChanged: 0, insertions: 0, deletions: 0 }, signal)
       const applied: Array<{ path: string; state?: string }> = []
+      const observation = this.#watching.get(repository.directory)
+      if (observation) observation.rescan = true
+      const paths = plan.files.map(({ path }) => path)
+      const batchSize = Math.max(1, Math.floor(MAX_RESTORE_BATCH_BYTES / this.#maxFileBytes))
       // All paths were checked before writing. Recheck each one immediately before replacement.
       try {
-        for (const { path } of plan.files) {
-          const target = plan.target.get(path)
-          const data = await this.#readBlob(repository, target, signal)
-          input.beforeApply?.()
-          const filename = await this.#checkedRestoreTarget(repository, path, plan.current.entries.get(path), !!target)
-          input.beforeApply?.()
-          signal?.throwIfAborted()
-          await this.#apply(filename, data, target)
-          const state = await fileInfo(filename)
-          applied.push({ path, state: state ? fileFingerprint(state) : undefined })
+        for (let start = 0; start < paths.length; start += batchSize) {
+          const batch = paths.slice(start, start + batchSize)
+          const blobs = await this.#readBlobs(repository, plan.target, batch, signal)
+          for (const path of batch) {
+            const target = plan.target.get(path)
+            input.beforeApply?.()
+            const filename = await this.#checkedRestoreTarget(repository, path, plan.current.entries.get(path), !!target)
+            input.beforeApply?.()
+            signal?.throwIfAborted()
+            await this.#apply(filename, target && blobs.get(target.id), target)
+            const state = await fileInfo(filename)
+            applied.push({ path, state: state ? fileFingerprint(state) : undefined })
+          }
         }
       } catch (error) {
         let incomplete = false
-        for (const { path, state } of applied.reverse()) {
-          try {
-            const entry = plan.current.entries.get(path)
-            const data = await this.#readBlob(repository, entry)
-            const filename = await restoreTarget(repository.workspace, path)
-            const current = await fileInfo(filename)
-            if (state !== (current ? fileFingerprint(current) : undefined)) { incomplete = true; continue }
-            input.beforeApply?.()
-            await this.#apply(filename, data, entry)
-          } catch { incomplete = true }
+        applied.reverse()
+        for (let start = 0; start < applied.length; start += batchSize) {
+          const batch = applied.slice(start, start + batchSize)
+          const backups = await this.#readBlobs(repository, plan.current.entries, batch.map(item => item.path)).catch(() => undefined)
+          for (const { path, state } of batch) {
+            try {
+              const entry = plan.current.entries.get(path)
+              // A corrupt object must not prevent compensation of the other
+              // files in the batch.
+              const data = entry && (backups ?? await this.#readBlobs(repository, plan.current.entries, [path])).get(entry.id)
+              const filename = await restoreTarget(repository.workspace, path)
+              const current = await fileInfo(filename)
+              if (state !== (current ? fileFingerprint(current) : undefined)) { incomplete = true; continue }
+              input.beforeApply?.()
+              await this.#apply(filename, data, entry)
+            } catch { incomplete = true }
+          }
         }
         if (incomplete) throw new Error('Restore was interrupted. Use the saved pre-restore checkpoint to undo remaining changes.', { cause: error })
         throw error
       }
-      const tree = await this.#workingTree(repository)
+      const tree = await this.#workingTree(repository, undefined, true)
       const checkpoint = await this.#record(repository, { ...origin, source: 'restore' }, tree, summarize(plan.files))
       return { checkpoint, undoCheckpoint, files: plan.files }
     }, signal)

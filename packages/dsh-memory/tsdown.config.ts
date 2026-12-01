@@ -1,6 +1,11 @@
 import { clientBundle } from '../../shared/tsdown.client.ts'
 
 export default clientBundle('@ningbainb/dsh-memory', ['src/index.ts'], {
+  lib: { entry: {
+    index: 'src/index.ts',
+    'memory-sqlite-endpoint': 'src/host/memory-sqlite-endpoint.ts',
+    'sqlite-worker-runtime': 'src/host/sqlite-worker-runtime.ts',
+  } },
   libExternal: [
     '@deepseek-ai/cordis',
     '@deepseek-ai/dsh-client-locale',

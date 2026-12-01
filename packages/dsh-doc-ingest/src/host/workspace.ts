@@ -18,11 +18,12 @@ function validatePath(path: string): void {
   }
 }
 
-export async function openWorkspaceDocument(
+export async function openWorkspaceFile<Format extends string>(
   workspace: string,
   path: string,
+  formats: readonly Format[],
   signal?: AbortSignal,
-): Promise<{ format: DocumentFormat; bytes: Uint8Array<ArrayBuffer> }> {
+): Promise<{ format: Format; bytes: Uint8Array<ArrayBuffer> }> {
   signal?.throwIfAborted()
   validatePath(path)
   if (!isAbsolute(workspace)) throw new Error('The document workspace path must be absolute.')
@@ -31,7 +32,7 @@ export async function openWorkspaceDocument(
   const candidate = resolve(root, path)
   if (isOutside(root, candidate)) throw new Error('Document path is outside the current workspace.')
   const extension = extname(basename(candidate)).slice(1).toLowerCase()
-  const format = DOCUMENT_FORMATS.find(entry => entry === extension)
+  const format = formats.find(entry => entry === extension)
   if (!format) throw new Error('Unsupported document format.')
 
   const actual = await realpath(candidate)
@@ -65,4 +66,9 @@ export async function openWorkspaceDocument(
   } finally {
     await file.close()
   }
+}
+
+export function openWorkspaceDocument(workspace: string, path: string, signal?: AbortSignal):
+Promise<{ format: DocumentFormat; bytes: Uint8Array<ArrayBuffer> }> {
+  return openWorkspaceFile(workspace, path, DOCUMENT_FORMATS, signal)
 }

@@ -4,7 +4,7 @@ export interface MemoryConfig {
   suggestAfterTurns?: boolean
 }
 
-export const DEFAULT_MEMORY_CONFIG: MemoryConfig = { version: 1, enabled: false }
+export const DEFAULT_MEMORY_CONFIG: MemoryConfig = { version: 1, enabled: true, suggestAfterTurns: false }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

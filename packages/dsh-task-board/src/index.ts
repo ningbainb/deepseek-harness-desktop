@@ -24,6 +24,7 @@ import { makeTaskBoardRoutes } from './host/routes.ts'
 import { makeTaskBoardV3Routes } from './host/v3-routes.ts'
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
+import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
 
 /** Order of the announcement section within the tool-guidance band. */
 const SECTION_ORDER = 200
@@ -43,7 +44,7 @@ export * from './host/durable-scheduler.ts'
 export * from './core/scheduler-authority.ts'
 
 /** Model-facing announcement: plugin presence, capabilities, and limits. */
-export const TASK_BOARD_GUIDANCE = '本机已安装 dsh-task-board 插件（DSH Web GUI 的任务看板）：侧边栏「任务看板」入口；在 dsh-web-ui 插件全家桶仓库（packages/dsh-task-board）统一维护，经聚合包 web-ui-all 一键安装。能力：多列看板管理任务；任务可真实执行（驱动 agent 会话）；任务支持 5 段 cron 定时执行（如 0 23 * * *）；Desktop 2.6 可记录 Project、Task Run 和派生 Evidence，并在 Runtime Provider 支持时使用受控 Git Worktree 审核。Desktop 2.7 在用户明确开启后台自动化且 Runtime Provider 提供 host-job adapter 时，可由 Host 以租约、时区 cron 和确定性 TaskRun 认领计划；否则保留浏览器调度回退，避免双执行。数据优先保存到当前 DSH profile 的 state/task-board/tasks-v3.json，Host 不可用时兼容旧 Host 与浏览器 localStorage v1；缺少 Worktree 能力会明确回退 shared-workspace，不伪造隔离状态。限制：应用完全退出后不承诺调度继续执行；执行消耗 API 额度。用户提到「任务看板 / 看板 / 定时任务」时即指本插件，请据此协作。'
+export const TASK_BOARD_GUIDANCE = '本机已安装 dsh-task-board 插件（DSH Web GUI 的任务看板）：侧边栏「任务看板」入口；在 dsh-web-ui 插件全家桶仓库（packages/dsh-task-board）统一维护，经聚合包 web-ui-all 一键安装。能力：多列看板管理任务；任务可真实执行（驱动 agent 会话）；任务支持 5 段 cron 定时执行（如 0 23 * * *）；Desktop 2.6 可记录 Project、Task Run 和派生 Evidence，并在 Runtime Provider 支持时使用受控 Git Worktree 审核。Desktop 2.7 在用户明确开启后台自动化且 Runtime Provider 提供 host-job adapter 时，可由 Host 以租约、时区 cron 和确定性 TaskRun 认领计划；否则保留浏览器调度回退，避免双执行。数据保存到当前 DSH profile 的 state/task-board/tasks-v3.sqlite，并兼容旧 Host 与浏览器 localStorage v1；缺少 Worktree 能力会明确回退 shared-workspace，不伪造隔离状态。限制：应用完全退出后不承诺调度继续执行；执行消耗 API 额度。用户提到「任务看板 / 看板 / 定时任务」时即指本插件，请据此协作。'
 
 /**
  * Settings namespace of the board's announcement capability — the section the
@@ -64,6 +65,7 @@ declare module '@deepseek-ai/cordis' {
      * absent and keeps the legacy browser scheduler as the explicit fallback.
      */
     taskBoardHostScheduleRunner?: HostScheduledTaskRunner
+    taskBoardPersonalRoutines?: PersonalRoutineService
   }
 }
 
@@ -123,7 +125,9 @@ export function apply(ctx: Context, config?: LiveConfig): void {
   const v3Store = new HostTaskStoreV3({
     path: resolveTaskBoardV3StatePath(dshHome, profileName),
     v2Path: resolveTaskBoardStatePath(dshHome, profileName),
+    storage: 'sqlite',
   })
+  ctx.effect(() => () => v3Store.close(), 'task-board: v3 ledger database')
   ctx.effect(() => {
     const board = boardActivity(v3Store, sessionId => ctx.emit('workbench/task-changed', sessionId))
     const dispose = ctx.provide('workbenchBoard', board.source)
@@ -160,7 +164,11 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     })
     hostScheduler = scheduler
     scheduler.start()
+    const disposeRoutines = runner.taskOwnership.supportsPersonalRoutines === true
+      ? schedulerCtx.provide('taskBoardPersonalRoutines', createPersonalRoutineService(v3Store))
+      : undefined
     return () => {
+      disposeRoutines?.()
       scheduler.dispose()
       if (hostScheduler === scheduler) hostScheduler = undefined
     }

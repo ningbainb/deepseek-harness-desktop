@@ -2,14 +2,14 @@
 
 English | [中文](README.zh.md)
 
-Owner-isolated local memory for DeepSeek Harness. Each principal has a separate JSON file; matching content enters model requests within bounded limits.
+Owner-isolated local memory for DeepSeek Harness. Each principal has a separate SQLite database. Matching content enters model requests within bounded limits.
 
 ## What it does
 
 - Personal preferences lists all, global, workspace or session memories, including expired items; expired items are excluded from retrieval.
 - Reload reads local storage. Save, delete and confirmed replacements check item versions; conflicts preserve edits.
 - Clearing current results confirms the count and deletes only reviewed items; other scopes and subsequently created items remain.
-- Models search or suggest. Confirm suggestions as new items or replacements within the same scope; repeated suggestions coalesce and duplicate content is reported.
+- Models search for L1 summaries, request one L2 record by ID and version, or suggest a memory. Confirm suggestions as new items or replacements within the same scope. Repeated suggestions coalesce and duplicate content is reported.
 - Access memory through Personal preferences / Memory in the Dock, without a main conversation button. The memory page retains recently prepared context, match reasons, editing, deletion and session-only ignoring; collapsing preserves editing drafts. Tags, pinning and expiry expand on demand.
 - Open **Memory and knowledge** to inspect the local index, select workspace sources, search owned conversation history, or ask for a pending observation from a completed turn.
 
@@ -19,19 +19,21 @@ Mount through the desktop aggregate or this package's `cordis.patch.yml`, using 
 
 ## Config
 
-The `memory` settings contain `version: 1`, `enabled`, and optional `suggestAfterTurns`. Both switches default to off. Turn suggestions select a bounded, user-authored observation for review. Global, workspace and session items restrict where they apply. [Schema](src/core/schema.ts) defines the limits: 2,000 items per principal, 2,000 content characters and 10 tags per item; automatic injection includes at most 5 items and 2,000 content characters total.
+The `memory` settings contain `version: 1`, `enabled`, and optional `suggestAfterTurns`. Memory defaults to on and turn suggestions default to off. Saved choices take precedence. Turn suggestions select a bounded, user-authored observation for review. Global, workspace and session items restrict where they apply. Each principal can store up to 2,000 items, with up to 2,000 content characters and 10 tags per item. Automatic injection includes up to 5 L0 summaries of 96 characters each, within 1,600 characters for the serialized value. Model search returns up to 5 L1 summaries of 320 characters each. [Schema limits](src/core/schema.ts) [Recall limits](src/core/recall.ts)
 
 ## Security model
 
-Model search uses direct user text from the current turn. Empty queries return no memory. The [local search engine](../dsh-local-search/README.md) supplies hybrid rankings and match explanations. The memory JSON snapshot remains the source of truth and candidates are reauthorized before use. Prompt assembly uses available lexical results while optional semantic work runs in the background. A TypeScript BM25 fallback handles an unavailable derived index.
+Model search uses direct user text from the current turn. Empty queries return no memory. The [local search engine](../dsh-local-search/README.md) supplies hybrid rankings and match explanations. Candidates are checked against the current owner snapshot and reauthorized before use. Prompt assembly uses available lexical results while optional semantic work runs in the background. A TypeScript BM25 fallback handles an unavailable derived index.
 
 Pending suggestions exist only in process memory, are not written to memory files before confirmation, and disappear on restart. Obvious credentials are rejected; content is excluded from logs, telemetry and diagnostics. Context records retain only item IDs, versions and match reasons and reauthorize reads; they do not record user query text.
 
-File locking and atomic writes protect local JSON. Invalid JSON retains the original and attempts a `.corrupt` backup; future versions remain untouched. Caches refresh after approximately 10 seconds; expired caches are excluded while loading. Failed manual refreshes also stop using old cache contents.
+The shared Worker commits `memories.v1.sqlite` transactions and imports valid legacy `memories.json` while preserving the original file. Invalid legacy JSON retains the original and attempts a `.corrupt` backup. Unreadable databases and future versions remain untouched. Prompt assembly uses a short-lived, bounded summary cache. An explicit L2 request checks the current record version, expiry and owner/session/workspace authorization.
+
+The host-only Cordis `memorySync` service exports or imports a single global or workspace scope for the current desktop principal. An import checks the payload's scope, preserves newer local copies and merges records without deleting existing entries. The caller controls the user's selection and encryption of the exported payload. [Sync contract](src/core/memory-sync.ts)
 
 ## Known limitations
 
-Files have no application-level encryption; selected content is sent to the configured model provider. The panel reports context prepared during request construction; character limits can truncate an item. Vector search requires an explicitly configured provider. Turn suggestions use direct user text and require the same confirmation as model proposals.
+Local files have no application-level encryption. The configured model provider receives the selected summaries and any explicitly requested L2 record. The panel reports context prepared during request construction, including whether an injected summary was truncated. Vector search requires an explicitly configured provider. Turn suggestions use direct user text and require the same confirmation as model proposals.
 
 Session ignoring affects subsequent retrieval and lasts only for this process; recent context and ignored sessions are each limited to 64 sessions. Workspace/session targets require authorized IDs. Legacy clients retain compatible APIs; the new management UI uses version checks and explicit deletion sets.
 

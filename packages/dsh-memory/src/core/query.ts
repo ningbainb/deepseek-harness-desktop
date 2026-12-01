@@ -51,6 +51,10 @@ export function proposeTurnMemory(snapshot: { header: SessionHeader; events: rea
   const end = snapshot.events.findLastIndex(event => event.type === 'turn/end')
   if (end === -1) return undefined
   const text = extractCurrentUserQuery({ ...snapshot, events: snapshot.events.slice(0, end + 1) })
+  return proposeMemoryFromUserQuery(text, passive)
+}
+
+export function proposeMemoryFromUserQuery(text: string, passive: boolean): string | undefined {
   if (!text) return undefined
   const lines = text.split(/[\r\n]+/u).map(line => line.trim()).filter(Boolean)
   const observation = lines.find(line => /(?:\b(?:prefer|remember|always use|default to)\b|记住|偏好|默认|以后(?:请|用)|始终)/iu.test(line))

@@ -6,7 +6,7 @@ English | [中文](README.zh.md)
 
 The local index searches confirmed memory, owned conversation history, and explicitly selected Markdown or text sources. Conversation results include the timestamp, turn, and durable message sequence. Knowledge results include the source path and heading breadcrumbs.
 
-SQLite FTS5 indexes Chinese bigrams and trigrams and splits code identifiers. Reciprocal rank fusion combines BM25, exact title and tag matches, and optional cosine similarity. Rank also accounts for scope, recency, and pinning. Search uses a TypeScript lexical fallback when FTS5 is unavailable and a quantized Int8 fallback when the optional SQLite vector extension is unavailable.
+SQLite FTS5 indexes Chinese bigrams and trigrams and splits code identifiers. A shared Worker handles database operations. Reciprocal rank fusion combines BM25, exact title and tag matches, and optional cosine similarity from `sqlite-vec` `vec0` tables. Workspace, session, and allowed source filters apply before vector ranking. Rank also accounts for scope, recency, and pinning. Search uses a TypeScript lexical fallback when FTS5 is unavailable and a quantized Int8 fallback when the optional SQLite vector extension is unavailable.
 
 ## Install
 
@@ -26,7 +26,7 @@ For host plugins, the Cordis `localSearch.indexMarkdownForAgent(agent, { sourceP
 
 Search data is kept in `<DSH_HOME>/search/<principal-hash>/`. Each principal has a separate database and source catalog. Session and workspace access are checked against the live authorization registry. Sources are limited to the selected workspace and path aliases are rejected. Search tools return document text as untrusted data.
 
-The existing memory JSON and official session logs remain authoritative. The knowledge catalog atomically records selected source paths and extracted Markdown. Knowledge searches and direct chunk reads check the current catalog, and startup removes derived rows for missing entries. A change to the configured embedding provider or model invalidates previous knowledge vectors. The plugin quarantines corrupt SQLite files and their sidecars, then repopulates the index in the background.
+The memory store and official session logs remain authoritative. The source catalog imports `knowledge.v1.json` into the separate `knowledge.v2.sqlite` database in one transaction and retains the original file. Knowledge searches and direct chunk reads check the current catalog. Startup removes derived rows for missing entries. A change to the configured embedding provider or model invalidates previous knowledge vectors. Corrupt derived indexes and their sidecars are quarantined and rebuilt in the background. A failed catalog migration preserves the legacy source.
 
 ## Known limitations
 

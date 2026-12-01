@@ -1,22 +1,17 @@
-import { constants, openAsBlob } from 'node:fs'
-import { lstat, mkdir, open, readdir, realpath, stat } from 'node:fs/promises'
-import { basename, dirname, extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { constants } from 'node:fs'
+import { lstat, open, readdir, realpath, stat } from 'node:fs/promises'
+import { basename, extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { chunkMarkdown } from '../core/chunks.ts'
 import type { SearchDocument } from '../core/search.ts'
 import type { Embeddings } from './embeddings.ts'
-import { databasePath, digest, type PrincipalIndex } from './index-store.ts'
-import { withFileLock, writeFileAtomic } from './sdk-adapter.ts'
+import { digest } from './index-store.ts'
+import { documentSourceRevision, MAX_STORE_BYTES, sourceKey, type KnowledgeSource, type KnowledgeSourceSummary } from './knowledge-database.ts'
+import type { WorkerPrincipalIndex } from './worker-index.ts'
 
 const MAX_SOURCE_BYTES = 2 * 1024 * 1024
-const MAX_STORE_BYTES = 32 * 1024 * 1024
 const MAX_FILES = 256
-const MAX_SOURCES = 128
 const EXCLUDED = new Set(['node_modules', 'dist', 'target', 'vendor'])
 const SOURCE_FORMATS = new Set(['.md', '.mdx', '.markdown', '.txt'])
-
-export type KnowledgeSource =
-  | { workspaceId: string; path: string; kind: 'path' }
-  | { workspaceId: string; path: string; kind: 'document'; markdown: string; updatedAt: number }
 
 function contained(root: string, candidate: string): boolean {
   const path = relative(root, candidate)
@@ -60,17 +55,13 @@ async function safeMarkdown(path: string): Promise<string | undefined> {
   }
 }
 
-export function sourceKey(source: Pick<KnowledgeSource, 'workspaceId' | 'path'>): string {
-  return digest(source.workspaceId + '\0' + (process.platform === 'win32' ? source.path.toLowerCase() : source.path))
-}
-
-function revisionPrefix(source: KnowledgeSource, root: string, embeddingRevision: string): string {
+function revisionPrefix(source: Pick<KnowledgeSource, 'kind'>, root: string, embeddingRevision: string): string {
   return 'knowledge-v2:' + digest(JSON.stringify([source.kind, root, embeddingRevision])) + ':'
 }
 
-export function currentKnowledgeRevision(source: KnowledgeSource, root: string, embeddingRevision: string, revision?: string): boolean {
+export function currentKnowledgeRevision(source: KnowledgeSourceSummary, root: string, embeddingRevision: string, revision?: string): boolean {
   const prefix = revisionPrefix(source, root, embeddingRevision)
-  return source.kind === 'document' ? revision === prefix + digest(source.markdown + '\0' + source.updatedAt)
+  return source.kind === 'document' ? revision === prefix + source.contentRevision
     : revision?.startsWith(prefix) === true
 }
 
@@ -100,18 +91,18 @@ async function collectFiles(directory: string, files: string[], budget: { visiti
 }
 
 export async function buildKnowledgeSource(
-  index: PrincipalIndex, source: KnowledgeSource, root: string,
+  index: WorkerPrincipalIndex, source: KnowledgeSource, root: string,
   embeddings: Pick<Embeddings, 'documents' | 'revision'>, stillAllowed: () => boolean,
   commitSource?: () => Promise<void>,
 ): Promise<number> {
   const key = sourceKey(source)
   const prefix = revisionPrefix(source, root, embeddings.revision)
   if (source.kind === 'document') {
-    const revision = prefix + digest(source.markdown + '\0' + source.updatedAt)
-    if (index.revision('knowledge', key) === revision) return chunkMarkdown(source.markdown).length
+    const revision = prefix + documentSourceRevision(source)
+    if (await index.revision('knowledge', key) === revision) return chunkMarkdown(source.markdown).length
     const docs = await embeddings.documents(makeChunks(source, source.path, source.markdown, source.updatedAt), stillAllowed)
     if (!stillAllowed()) throw new Error('Knowledge workspace scope changed')
-    index.replace('knowledge', key, revision, docs)
+    await index.replace('knowledge', key, revision, docs)
     return docs.length
   }
   const { file } = await resolveSource(root, source.path)
@@ -136,65 +127,10 @@ export async function buildKnowledgeSource(
     if (docs.length > 10_000) throw new Error('Knowledge source exceeds the chunk limit')
   }
   const revision = prefix + digest(revisions.join('\n'))
-  const embedded = index.revision('knowledge', key) === revision ? undefined : await embeddings.documents(docs, stillAllowed)
+  const embedded = await index.revision('knowledge', key) === revision ? undefined : await embeddings.documents(docs, stillAllowed)
   if (!stillAllowed()) throw new Error('Knowledge workspace scope changed')
   await commitSource?.()
   if (!stillAllowed()) throw new Error('Knowledge workspace scope changed')
-  if (embedded) index.replace('knowledge', key, revision, embedded)
+  if (embedded) await index.replace('knowledge', key, revision, embedded)
   return docs.length
-}
-
-export class KnowledgeSources {
-  constructor(private readonly home: string) {}
-
-  private async path(principal: string): Promise<string> {
-    await mkdir(this.home, { recursive: true, mode: 0o700 })
-    const file = resolve(dirname(databasePath(await realpath(this.home), principal)), 'knowledge.v1.json')
-    for (const directory of [dirname(dirname(file)), dirname(file)]) {
-      await mkdir(directory, { recursive: true, mode: 0o700 })
-      if (relative(directory, await realpath(directory)) !== '') throw new Error('Invalid knowledge store')
-    }
-    return file
-  }
-
-  async read(principal: string): Promise<KnowledgeSource[]> {
-    const filename = await this.path(principal)
-    try {
-      const info = await lstat(filename)
-      if (!info.isFile() || info.nlink !== 1 || info.size > MAX_STORE_BYTES) throw new Error('Invalid knowledge store')
-      const blob = await openAsBlob(filename)
-      if (blob.size > MAX_STORE_BYTES) throw new Error('Invalid knowledge store')
-      const snapshot = JSON.parse(await blob.text()) as unknown
-      if (!Array.isArray(snapshot) || snapshot.length > MAX_SOURCES || snapshot.some(value =>
-        !value || typeof value.workspaceId !== 'string' || typeof value.path !== 'string'
-        || !['path', 'document'].includes(value.kind)
-        || value.kind === 'document' && (typeof value.markdown !== 'string' || !Number.isSafeInteger(value.updatedAt)))) {
-        throw new Error('Invalid knowledge store')
-      }
-      return snapshot
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      throw error
-    }
-  }
-
-  async change(
-    principal: string, action: 'save' | 'remove', source: KnowledgeSource,
-    stillAllowed: () => boolean,
-  ): Promise<void> {
-    const filename = await this.path(principal)
-    await withFileLock(filename, async () => {
-      const items = await this.read(principal)
-      const next = items.filter(item => sourceKey(item) !== sourceKey(source))
-      if (action === 'save') next.push(source)
-      const body = JSON.stringify(next)
-      if (next.length > MAX_SOURCES || Buffer.byteLength(body) > MAX_STORE_BYTES) throw new Error('Knowledge source limit reached')
-      if (!stillAllowed()) throw new Error('Knowledge workspace scope changed')
-      await writeFileAtomic(filename, body, { mode: 0o600, dirMode: 0o700 })
-    })
-  }
-}
-
-export function deleteSource(index: PrincipalIndex, source: KnowledgeSource): void {
-  index.remove('knowledge', sourceKey(source))
 }

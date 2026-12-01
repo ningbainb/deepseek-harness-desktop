@@ -112,6 +112,8 @@ export interface TaskRecord {
   executions: ExecutionRecord[]
   /** Optional project reference introduced by Desktop 2.6. */
   projectId?: string
+  /** Profile owner for a Host-only personal routine. */
+  personalRoutineOwner?: string
   /** Explicit isolation choice; absent means the pre-2.6 shared default. */
   isolationMode?: IsolationMode
   /** Compact 2.6 run references; execution history remains for v2 UI compatibility. */

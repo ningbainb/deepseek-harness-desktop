@@ -40,6 +40,30 @@ describe('memory store', () => {
     expect((await store.load(principalA)).items.map(value => value.id).sort()).toEqual(['one', 'two'])
   })
 
+  it('migrates an owner snapshot to the Worker database and preserves the legacy file bytes', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-sqlite-'))
+    const legacy = new MemoryStore({ rootDir: root })
+    const filename = legacy.filenameForPrincipal(principalA)
+    await legacy.save(principalA, { version: 1, items: [item('legacy', 'legacy')] })
+    const before = await readFile(filename, 'utf8')
+    const writer = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const sibling = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    try {
+      expect((await writer.load(principalA)).items.map(value => value.id)).toEqual(['legacy'])
+      await Promise.all([
+        writer.update(principalA, current => ({ ...current, items: [...current.items, item('first', 'one')] })),
+        sibling.update(principalA, current => ({ ...current, items: [...current.items, item('second', 'two')] })),
+      ])
+      expect((await sibling.load(principalA)).items.map(value => value.id).sort()).toEqual(['first', 'legacy', 'second'])
+      expect((await sibling.load(principalB)).items).toEqual([])
+      expect(await readFile(filename, 'utf8')).toBe(before)
+    } finally {
+      await writer.close()
+      await sibling.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('keeps drive-relative principal IDs inside the memory root', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-memory-'))
     const store = new MemoryStore({ rootDir: root })
