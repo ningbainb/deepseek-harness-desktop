@@ -5,6 +5,13 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}$/u
 export const COST_EVENT_NAMES = Object.freeze(['cost_mode_enter', 'cost_mode_toggle', 'cost_mode_strategy', 'cost_mode_route', 'cost_mode_guide'])
 export const COST_STRATEGIES = Object.freeze(['saving', 'balanced', 'stronger', 'unknown'])
 export const COST_ERROR_TYPES = Object.freeze(['none', 'auth', 'rate_limit', 'timeout', 'network', 'provider', 'invalid_request', 'cancelled', 'unknown'])
+export function exactFields(value, fields) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const keys = Object.keys(value).toSorted()
+  const expected = [...fields].toSorted()
+  return keys.length === expected.length && keys.every((key, index) => key === expected[index])
+}
+
 export function exactKeys(value, keys) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))

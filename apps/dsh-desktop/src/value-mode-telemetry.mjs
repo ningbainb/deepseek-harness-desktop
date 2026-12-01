@@ -1,4 +1,4 @@
-import { exactKeys, validCostParams } from './cost-mode-events.mjs'
+import { exactFields, exactKeys, validCostParams } from './cost-mode-events.mjs'
 const VALUE_MODE_RUNTIME_TELEMETRY_PREFIX = 'DSH_VALUE_MODE_METRIC '
 
 const VALUE_MODE_EVENT_KINDS = new Set(['entry', 'onboarding', 'state', 'strategy'])
@@ -7,13 +7,6 @@ const VALUE_MODE_ONBOARDING_SURFACES = new Set(['hero', 'header', 'settings'])
 const VALUE_MODE_STATES = new Set(['enabled', 'disabled', 'failed'])
 const VALUE_MODE_STATE_SOURCES = new Set(['onboarding', 'manual', 'auto', 'settings'])
 const VALUE_MODE_STRATEGIES = new Set(['saver', 'balanced', 'powerful'])
-
-function exactFields(value, fields) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const keys = Object.keys(value).toSorted()
-  const expected = [...fields].toSorted()
-  return keys.length === expected.length && keys.every((key, index) => key === expected[index])
-}
 
 /**
  * Parse the internal runtime-to-main-process bridge. The bridge is deliberately

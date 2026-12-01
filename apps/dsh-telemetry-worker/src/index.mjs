@@ -1,6 +1,6 @@
 import { AnalyticsService } from './analytics-service.mjs'
 import * as sql from './analytics-sql.mjs'
-import { validCostEvent } from '../../dsh-desktop/src/cost-mode-events.mjs'
+import { exactFields, validCostEvent } from '../../dsh-desktop/src/cost-mode-events.mjs'
 import { validUpdateEventDiagnostic } from '../../dsh-desktop/src/update-diagnostics.mjs'
 import { handleAdminRequest } from './admin-dashboard.mjs'
 
@@ -231,13 +231,6 @@ function response(status, body = null, headers = {}) {
       ...headers,
     },
   })
-}
-
-function exactFields(value, fields) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
-  const keys = Object.keys(value).toSorted()
-  const expected = [...fields].toSorted()
-  return keys.length === expected.length && keys.every((key, index) => key === expected[index])
 }
 
 function exactSearchParams(params, fields) {
