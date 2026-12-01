@@ -10,6 +10,7 @@ import type { RelayLocaleKey } from './locales.ts'
 import { announceRelayModels, postRelay } from './relay-client.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
 import { useRelayBrowser } from './use-relay-browser.ts'
+import { Button } from './settings-sdk-adapter.ts'
 import css from './relay-onboarding.module.css'
 
 type Translate = (key: RelayLocaleKey) => string
@@ -178,13 +179,13 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
       </div>}
       {status?.writable === false && <p role="status" className={css.muted}>{translate('readonly')}</p>}
       <div className={css.actions}>
-        {connected && <button type="button" className={css.primary} onClick={onClose}>{translate('returnToDsh')}</button>}
-        {!connected && !pending && !authenticated && <button type="button" className={css.primary} disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('connect')}</button>}
-        {connection.phase === 'pending' && connection.url && <button type="button" className={css.primary} onClick={() => openBrowser(connection.url!)}>{translate('continueBrowser')}</button>}
-        {authenticated && !pending && <button type="button" className={connected ? css.secondary : css.primary} disabled={busy || status?.writable !== true} onClick={() => { void refresh() }}>{translate('refreshModels')}</button>}
-        <button type="button" className={css.secondary} onClick={() => openBrowser(RELAY_WALLET_URL)}>{translate('openWallet')}</button>
-        {authenticated && !pending && <button type="button" className={css.secondary} disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('reconnect')}</button>}
-        {connection.phase === 'pending' && <button type="button" className={css.secondary} onClick={() => { void postRelay<RelayConnectResponse>(RELAY_CONNECT_CANCEL_PATH).then(result => { if (active.current) setConnection(result.connection) }).catch(() => { if (active.current) setError(translate('errorConnect')) }) }}>{translate('cancelConnect')}</button>}
+        {connected && <Button type="button" variant="primary" onClick={onClose}>{translate('returnToDsh')}</Button>}
+        {!connected && !pending && !authenticated && <Button type="button" variant="primary" disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('connect')}</Button>}
+        {connection.phase === 'pending' && connection.url && <Button type="button" variant="primary" onClick={() => openBrowser(connection.url!)}>{translate('continueBrowser')}</Button>}
+        {authenticated && !pending && <Button type="button" variant={connected ? 'outline' : 'primary'} disabled={busy || status?.writable !== true} onClick={() => { void refresh() }}>{translate('refreshModels')}</Button>}
+        <Button type="button" variant="outline" onClick={() => openBrowser(RELAY_WALLET_URL)}>{translate('openWallet')}</Button>
+        {authenticated && !pending && <Button type="button" variant="outline" disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('reconnect')}</Button>}
+        {connection.phase === 'pending' && <Button type="button" variant="outline" onClick={() => { void postRelay<RelayConnectResponse>(RELAY_CONNECT_CANCEL_PATH).then(result => { if (active.current) setConnection(result.connection) }).catch(() => { if (active.current) setError(translate('errorConnect')) }) }}>{translate('cancelConnect')}</Button>}
       </div>
       <details className={css.detailsDisclosure}>
         <summary>{translate('detailsSummary')}</summary>

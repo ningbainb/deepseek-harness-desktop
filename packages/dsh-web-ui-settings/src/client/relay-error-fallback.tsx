@@ -10,6 +10,7 @@ import {
 import type { RelayLocaleKey } from './locales.ts'
 import { postRelay } from './relay-client.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
+import { Button } from './settings-sdk-adapter.ts'
 import css from './relay-onboarding.module.css'
 
 export type FallbackErrorKind = 'rate-limit' | 'quota' | 'timeout'
@@ -84,9 +85,9 @@ function RelayErrorFallbackBanner({
       </p>
       <div className={css.fallbackActions}>
         {!banner.switched && (
-          <button type="button" className={css.primary} disabled={busy} onClick={onSwitch}>
+          <Button type="button" size="sm" variant="primary" disabled={busy} onClick={onSwitch}>
             {t('fallbackAction')}
-          </button>
+          </Button>
         )}
         <button
           type="button"

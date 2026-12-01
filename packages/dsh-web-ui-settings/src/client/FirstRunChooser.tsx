@@ -4,6 +4,7 @@ import { RELAY_STATUS_PATH, type RelayStatusResponse } from '../relay-protocol.t
 import type { RelayLocaleKey } from './locales.ts'
 import { postRelay } from './relay-client.ts'
 import { RELAY_SIGN_IN_REQUIRED_EVENT } from './relay-send-guard.ts'
+import { Button } from './settings-sdk-adapter.ts'
 import css from './relay-onboarding.module.css'
 
 export const FIRST_RUN_DISMISSED_KEY = 'dsh.firstRunChooser.dismissed.v1'
@@ -101,9 +102,9 @@ export function FirstRunChooser({
               <span>{t('directAccountChip')}</span>
             </div>
             <div className={css.firstRunCardActions}>
-              <button type="button" className={css.secondary} onClick={onOfficial}>
+              <Button type="button" variant="outline" onClick={onOfficial}>
                 {t('firstRunOfficialAction')}
-              </button>
+              </Button>
             </div>
           </article>
 
@@ -121,14 +122,14 @@ export function FirstRunChooser({
               <span>DeepSeek</span>
             </div>
             <div className={css.firstRunCardActions}>
-              <button
+              <Button
                 type="button"
                 data-first-run-primary="true"
-                className={css.primaryWide}
+                variant="primary" className={css.primaryWide}
                 onClick={onRelay}
               >
                 {t('firstRunRelayAction')}
-              </button>
+              </Button>
             </div>
           </article>
 
@@ -144,9 +145,9 @@ export function FirstRunChooser({
               <span>{t('customKeyChip')}</span>
             </div>
             <div className={css.firstRunCardActions}>
-              <button type="button" className={css.secondary} onClick={onLocal}>
+              <Button type="button" variant="outline" onClick={onLocal}>
                 {t('firstRunLocalAction')}
-              </button>
+              </Button>
             </div>
           </article>
         </div>

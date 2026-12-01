@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ConfigForm } from './settings-sdk-adapter.ts'
+import { Button, type ConfigForm } from './settings-sdk-adapter.ts'
 import { RELAY_PROVIDER_ID, type RelayModelView } from '../relay-protocol.ts'
 import type { RelayLocaleKey } from './locales.ts'
 import css from './relay-onboarding.module.css'
@@ -11,7 +11,8 @@ export type DefaultModelScope = {
   mutate?: ConfigForm<DefaultModel>['mutate']
 }
 
-export function RelayModelChoice({ models, scope, snapshot, t }: {
+export function RelayModelChoice({ models, scope, snapshot, t, buttonSize = 'md' }: {
+  buttonSize?: 'md' | 'sm'
   models: readonly RelayModelView[]
   scope?: DefaultModelScope
   snapshot?: ReturnType<DefaultModelScope['getSnapshot']>
@@ -50,8 +51,8 @@ export function RelayModelChoice({ models, scope, snapshot, t }: {
       </select>
     </label>
     {writable
-      ? <div className={css.actions}><button type="button" className={css.secondary} disabled={!canApply}
-          onClick={() => { void apply() }}>{t('applyDefaultModel')}</button></div>
+      ? <div className={css.actions}><Button type="button" size={buttonSize} variant="outline" disabled={!canApply}
+          onClick={() => { void apply() }}>{t('applyDefaultModel')}</Button></div>
       : <p className={css.muted}>{t('chooseInChat')}</p>}
     {result === 'failed' && <p className={css.error} role="alert">{t('defaultSaveFailed')}</p>}
     {result === 'saved' && <p className={css.success} role="status">{t('defaultSaved')}</p>}

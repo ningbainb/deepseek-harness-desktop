@@ -113,7 +113,14 @@
 .tabs button[aria-selected='true'] { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-module-platform); border-color: transparent; font-weight: 600; box-shadow: none; }
 .tabs button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
 .content > :global(li), .content :global([data-relay-onboarding-card]), .content :global([data-model-preferences-card]), .content :global([data-dsh-plugin]), .content :global([data-personal-prompt-card]), .content :global([data-memory-card]), .content :global([data-value-mode-card]) { padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
-.content :global([data-relay-onboarding-card]) { margin-bottom: 32px; }
+.content :global([data-relay-onboarding-card]) {
+  margin-bottom: 32px;
+  /* The dedicated Dock receives its palette from the desktop window. */
+  --dsw-alias-button-primary-fill: var(--dsw-alias-brand-primary);
+  --dsw-alias-button-primary-hover: color-mix(in srgb, var(--dsw-alias-brand-primary) 94%, white);
+  --dsw-alias-label-primary-foreground: var(--dsw-alias-bg-layer-1);
+  --dsh-button-outline-color: var(--dsw-alias-border-l2);
+}
 .content :global([data-relay-onboarding-card]) :global([class*='section']) { padding-top: 16px; border-top: 0; }
 .content :global([data-relay-onboarding-card]) :global([class*='steps']) { gap: 16px; }
 .content :global([data-relay-onboarding-card]) :global([class*='steps']) li { padding: 0; border: 0; border-radius: 0; background: transparent; }

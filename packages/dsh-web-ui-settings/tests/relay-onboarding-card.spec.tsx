@@ -19,6 +19,9 @@ describe('RelayOnboardingCard external links', () => {
   it('collapses only relay content and preserves the connection form draft', () => {
     render(<RelayOnboardingCard t={t} />)
     const field = screen.getByLabelText(t('keyLabel')) as HTMLInputElement
+    const save = field.form?.querySelector<HTMLButtonElement>('button[data-dock-save="true"]')
+    expect(save?.type).toBe('submit')
+    expect(save?.textContent).toBe(t('save'))
     const collapse = screen.getByRole('button', { name: t('collapseRelay') })
     expect(collapse.parentElement?.firstElementChild).toBe(collapse)
     expect(collapse.getAttribute('aria-expanded')).toBe('true')

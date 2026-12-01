@@ -22,6 +22,7 @@ import { useRelayBrowser } from './use-relay-browser.ts'
 import { announceRelayModels, postRelay as postJson, RelayClientError } from './relay-client.ts'
 import { chatGptAuthClient } from './chatgpt-auth-client.ts'
 import { RelayModelChoice, type DefaultModelScope } from './RelayModelChoice.tsx'
+import { Button } from './settings-sdk-adapter.ts'
 import css from './relay-onboarding.module.css'
 
 export type RelayOnboardingCardProps = PropsLocale<'relay-onboarding'> & {
@@ -128,6 +129,7 @@ function statusText(status: RelayStatusResponse | null, loading: boolean, t: (ke
 
 export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   const { t, compact = false, defaultModelScope, subscribeCodexCredential } = props
+  const buttonSize = compact ? 'sm' : 'md'
   const [expanded, setExpanded] = useState(!compact)
   const [showModels, setShowModels] = useState(false)
   const [status, setStatus] = useState<RelayStatusResponse | null>(null)
@@ -312,18 +314,18 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
         <span className={authorized ? css.badgeReady : css.badge}>{statusText(status, loading, t)}</span>
         {!expanded && <div className={css.actions}>
           {authorized
-            ? <button type="button" className={css.secondary} aria-expanded={showModels} onClick={continueToModels}>{t('chooseModel')}</button>
-            : <button type="button" className={css.primary} disabled={!canWrite || saving || clearing}
+            ? <Button type="button" size={buttonSize} variant="outline" aria-expanded={showModels} onClick={continueToModels}>{t('chooseModel')}</Button>
+            : <Button type="button" size={buttonSize} variant="primary" disabled={!canWrite || saving || clearing}
                 onClick={() => {
                   setExpanded(true)
                   if (!connecting) void connect()
                   else if (connection.url) openBrowser(connection.url)
                 }}>
                 {t(connecting ? 'continueBrowser' : 'connect')}
-              </button>}
+              </Button>}
         </div>}
       </header>
-      {authorized && showModels && <RelayModelChoice models={status.models} scope={status.writable ? defaultModelScope : undefined} snapshot={defaultModel} t={t} />}
+      {authorized && showModels && <RelayModelChoice buttonSize={buttonSize} models={status.models} scope={status.writable ? defaultModelScope : undefined} snapshot={defaultModel} t={t} />}
       <div id="dsh-relay-content" className={css.body} hidden={!expanded}>
       {!configured && !connecting && <>
         <div className={css.featuredSection} data-relay-featured-models="true">
@@ -347,14 +349,14 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       <div className={css.actions}>
         {authorized
           ? <>
-              <button type="button" className={css.primary} aria-expanded={showModels} onClick={continueToModels}>{t('chooseModel')}</button>
-              <button type="button" className={css.secondary} disabled={!canWrite || connecting || saving || clearing || refreshing} onClick={refresh}>{refreshing ? t('refreshing') : t('refreshModels')}</button>
-              <button type="button" className={css.secondary} disabled={!canWrite || connecting || saving || clearing} onClick={() => { void connect() }}>{t('reconnect')}</button>
+              <Button type="button" size={buttonSize} variant="primary" aria-expanded={showModels} onClick={continueToModels}>{t('chooseModel')}</Button>
+              <Button type="button" size={buttonSize} variant="outline" disabled={!canWrite || connecting || saving || clearing || refreshing} onClick={refresh}>{refreshing ? t('refreshing') : t('refreshModels')}</Button>
+              <Button type="button" size={buttonSize} variant="outline" disabled={!canWrite || connecting || saving || clearing} onClick={() => { void connect() }}>{t('reconnect')}</Button>
             </>
-          : !connecting && <button type="button" className={css.primaryWide} disabled={!canWrite || saving || clearing} onClick={() => { void connect() }}>{t(configured ? 'reconnect' : 'connect')}</button>}
+          : !connecting && <Button type="button" size={buttonSize} variant="primary" className={css.primaryWide} disabled={!canWrite || saving || clearing} onClick={() => { void connect() }}>{t(configured ? 'reconnect' : 'connect')}</Button>}
         {connection.phase === 'pending' && <>
-          {connection.url && <button type="button" className={css.primary} onClick={() => { if (connection.url) openBrowser(connection.url) }}>{t('continueBrowser')}</button>}
-          <button type="button" className={css.secondary} onClick={() => { void cancel() }}>{t('cancelConnect')}</button>
+          {connection.url && <Button type="button" size={buttonSize} variant="primary" onClick={() => { if (connection.url) openBrowser(connection.url) }}>{t('continueBrowser')}</Button>}
+          <Button type="button" size={buttonSize} variant="outline" onClick={() => { void cancel() }}>{t('cancelConnect')}</Button>
         </>}
       </div>
       {connecting && <p role="status" className={css.muted}>{connection.phase === 'connecting' ? t('syncingModels') : t('waitingBrowser')}</p>}
@@ -431,13 +433,13 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
           onChange={event => setApiKey(event.target.value)}
         />
         <div className={css.actions}>
-          <button type="submit" data-dock-save="true" className={css.primary} disabled={!canWrite || saving || clearing || connecting}>
+          <Button type="submit" data-dock-save="true" size={buttonSize} variant="primary" disabled={!canWrite || saving || clearing || connecting}>
             {saving ? t('saving') : t('save')}
-          </button>
+          </Button>
         </div>
       </form>
       </details>
-      {showClear && <div className={css.actions}><button type="button" className={css.secondary} disabled={!canWrite || saving || clearing || connecting} onClick={clear}>{clearing ? t('clearing') : t('clear')}</button></div>}
+      {showClear && <div className={css.actions}><Button type="button" size={buttonSize} variant="outline" disabled={!canWrite || saving || clearing || connecting} onClick={clear}>{clearing ? t('clearing') : t('clear')}</Button></div>}
 
       {status !== null && status.modelCount > 0 && (
         <p className={css.models}>
