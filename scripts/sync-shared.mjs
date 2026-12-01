@@ -60,6 +60,14 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'no-referrer-json-response.ts',
+    source: 'shared/host/no-referrer-json-response.ts',
+    targets: [
+      'packages/dsh-remote-web-ui/src/json-response.ts',
+      ...['dsh-web-ui-settings', 'dsh-ssh'].map(pkg => `packages/${pkg}/src/host/no-referrer-json-response.ts`),
+    ],
+  },
+  {
     file: 'no-store-json-response.ts',
     source: 'shared/host/no-store-json-response.ts',
     targets: [
