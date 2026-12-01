@@ -30,7 +30,7 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 69)
+  assert.equal(entries.length, 73)
   for (const [file, directory, consumers] of [
     ['aside-messages.ts', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
     ['SessionAside.tsx', 'client', ['dsh-web-ui-settings', 'dsh-remote-web-ui']],
@@ -56,6 +56,9 @@ test('copies cover each client and host helper and its consuming plugins', () =>
     ['nbfast', 'dsh-im-hub', 'dsh-win-control'].map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/core/get-host-service.ts')))
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/private-settings-file.ts').map(entry => entry.target),
     ['nbfast', 'dsh-im-hub', 'dsh-win-control'].map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/host/private-settings-file.ts')))
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/private-json-response.ts').map(entry => entry.target),
+    ['dsh-live-stats', 'dsh-memory', 'dsh-task-board', 'dsh-web-ui-settings']
+      .map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/host/private-json-response.ts')))
   assert.deepEqual(entries.filter(entry => entry.file === 'repair-path.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/repair-path.mjs'),
     join(REPO_ROOT, 'packages/dsh-desktop-repair/src/repair-path.mjs'),
@@ -71,7 +74,7 @@ test('copies cover each client and host helper and its consuming plugins', () =>
     join(REPO_ROOT, 'packages/dsh-aionui-panel/src/client/feature-telemetry.ts'),
   ])
   const hostCopies = entries.filter(entry => /[\\/]src[\\/]host[\\/]/.test(entry.target) || /[\\/]src[\\/]dsh-home\.ts$/.test(entry.target))
-  assert.equal(hostCopies.length, 14)
+  assert.equal(hostCopies.length, 18)
   for (const file of ['preset-schema.ts', 'preset-registry.ts', 'sync.ts']) {
     const copies = entries.filter(entry => entry.sourceRel === `shared/host/presets/${file}`)
     assert.deepEqual(copies.map(copy => copy.target), [

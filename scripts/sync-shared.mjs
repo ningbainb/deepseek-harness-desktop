@@ -55,6 +55,12 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'private-json-response.ts',
+    source: 'shared/host/private-json-response.ts',
+    targets: ['dsh-live-stats', 'dsh-memory', 'dsh-task-board', 'dsh-web-ui-settings']
+      .map(pkg => `packages/${pkg}/src/host/private-json-response.ts`),
+  },
+  {
     file: 'private-settings-file.ts',
     source: 'shared/host/private-settings-file.ts',
     targets: ['nbfast', 'dsh-im-hub', 'dsh-win-control'].map(pkg => `packages/${pkg}/src/host/private-settings-file.ts`),

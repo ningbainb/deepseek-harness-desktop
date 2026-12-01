@@ -1,3 +1,4 @@
+import { writeJson } from "./host/private-json-response.js";
 import { isLoopbackRequest } from "./loopback-request.js";
 import { MemoryAccessError, MemoryNotFoundError, } from "./core/service.js";
 import { MemoryValidationError, isMemoryScope, toPublicMemoryItem, } from "./core/schema.js";
@@ -7,14 +8,6 @@ export const MEMORY_ITEMS_PATH = MEMORY_API_PREFIX + '/items';
 export const MEMORY_PENDING_PATH = MEMORY_API_PREFIX + '/pending';
 const MAX_BODY_BYTES = 256 * 1024;
 export { isLoopbackRequest as isTrustedMemoryRequest };
-function writeJson(response, status, value) {
-    response.writeHead(status, {
-        'content-type': 'application/json; charset=utf-8',
-        'cache-control': 'no-store',
-        'referrer-policy': 'no-referrer',
-    });
-    response.end(JSON.stringify(value));
-}
 async function readBody(request) {
     const chunks = [];
     let size = 0;
