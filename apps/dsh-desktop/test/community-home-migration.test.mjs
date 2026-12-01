@@ -10,6 +10,14 @@ import {
   COMMUNITY_HOME_MARKER,
 } from '../src/community-home-migration.mjs'
 
+test('legacy classification ignores malformed ownership JSON and still considers the official marker', async t => {
+  const { source } = await fixture(t)
+  await mkdir(source, { recursive: true })
+  await writeFile(join(source, COMMUNITY_HOME_MARKER), '{')
+  await writeFile(join(source, '.official-install'), '')
+  assert.equal(await classifyLegacyHome(source), 'official')
+})
+
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'community-home-migration-'))
   t.after(() => rm(root, { recursive: true, force: true }))

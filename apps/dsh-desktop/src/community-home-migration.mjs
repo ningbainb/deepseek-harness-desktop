@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { readJsonIfPresent } from './read-file-if-present.mjs'
 
 export const COMMUNITY_HOME_MARKER = 'community-home.json'
 export const COMMUNITY_HOME_MIGRATION_STATES = Object.freeze([
@@ -32,8 +33,8 @@ async function exists(path) {
 }
 
 async function readJson(path) {
-  try { return JSON.parse(await readFile(path, 'utf8')) } catch (error) {
-    if (error?.code === 'ENOENT' || error instanceof SyntaxError) return undefined
+  try { return await readJsonIfPresent(path) } catch (error) {
+    if (error instanceof SyntaxError) return undefined
     throw error
   }
 }

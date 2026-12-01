@@ -1,5 +1,5 @@
 import { writeFileAtomic } from './atomic-write-adapter.mjs'
-import { readFileIfPresent } from './read-file-if-present.mjs'
+import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
 import { lstatIfPresent, pathExists } from './profile-files.mjs'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
@@ -1134,15 +1134,6 @@ function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options)
   }
   const suffix = remainder.trim()
   return suffix ? `${managed.trimEnd()}\n\n${suffix}\n` : managed
-}
-
-async function readJsonIfPresent(path) {
-  try {
-    return JSON.parse(await readFile(path, 'utf8'))
-  } catch (error) {
-    if (error?.code === 'ENOENT') return undefined
-    throw error
-  }
 }
 
 async function readDesktopProfileJson(path, label) {

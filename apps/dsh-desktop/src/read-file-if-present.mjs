@@ -9,3 +9,8 @@ export async function readFileIfPresent(path, encoding, read = readFile) {
     throw error
   }
 }
+
+export async function readJsonIfPresent(path) {
+  const text = await readFileIfPresent(path, 'utf8')
+  return text === undefined ? undefined : JSON.parse(text)
+}

@@ -1,4 +1,4 @@
-import { readFileIfPresent } from './read-file-if-present.mjs'
+import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -15,9 +15,8 @@ const SENSITIVE_KEY = /(?:api[-_]?key|credential|password|private[-_]?key|secret
 
 async function readJson(path) {
   try {
-    return JSON.parse(await readFile(path, 'utf8'))
+    return await readJsonIfPresent(path)
   } catch (error) {
-    if (error?.code === 'ENOENT') return undefined
     throw new Error(`web profile manifest is invalid: ${path}`, { cause: error })
   }
 }

@@ -6,6 +6,19 @@ import test from 'node:test'
 
 import { WebProfileMigrationService } from '../src/profile-migration.mjs'
 
+test('web profile preview distinguishes an absent manifest from invalid JSON', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-web-profile-manifest-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const web = join(dshHome, 'profiles', 'web')
+  const service = new WebProfileMigrationService({ dshHome, pluginManager: { inspect() {} } })
+  assert.equal((await service.preview()).available, false)
+  await mkdir(web, { recursive: true })
+  const path = join(web, 'package.json')
+  await writeFile(path, '{')
+  await assert.rejects(service.preview(), error =>
+    error.message === `web profile manifest is invalid: ${path}` && error.cause instanceof SyntaxError)
+})
+
 test('web profile migration previews selectable, incompatible, missing, and managed plugins', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'dsh-web-profile-migration-'))
   const web = join(dshHome, 'profiles', 'web')
