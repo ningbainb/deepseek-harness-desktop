@@ -253,11 +253,12 @@
       <section id="presets" class="panel" role="tabpanel" aria-labelledby="presets-tab" hidden>
         <div class="panel-head">
           <div><h2>环境预设</h2></div>
-          <p>导出或恢复允许的插件、设置、技能与任务模板。Preset 不包含 Secret，也不会静默安装。</p>
+          <p>将插件版本、可移植设置、技能和任务模板装进一个文件。将 .dshpack 拖进对话即可预览，也可以在这里选择文件。</p>
         </div>
         <div class="preset-actions">
-          <button type="button" class="primary" id="export-preset" data-mutation-control>导出当前环境为 Preset</button>
-          <button type="button" class="secondary" id="select-preset">选择并导入 Preset…</button>
+          <button type="button" class="primary" id="export-scene-pack" data-mutation-control>导出场景套装 (.dshpack)</button>
+          <button type="button" class="secondary" id="export-preset" data-mutation-control>导出兼容预设 (.dshpreset)</button>
+          <button type="button" class="secondary" id="select-preset">选择并预览文件…</button>
         </div>
         <div id="preset-export-status" class="preset-export-status" role="status" aria-live="polite" hidden></div>
         <details id="preset-export-details" class="preset-export-details" hidden>

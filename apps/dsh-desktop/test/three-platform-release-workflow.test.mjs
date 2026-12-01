@@ -99,8 +99,9 @@ test('Windows release runs physical Setup acceptance and a checksum-pinned previ
   const setupJob = parsed.jobs['windows-setup-upgrade']
   assert.ok(setupJob.needs.includes('windows-build'), 'windows-setup-upgrade must run after windows-build')
   assert.ok(parsed.jobs['windows-build'].steps.some(step => step.run?.includes('pack:win')))
+  assert.deepEqual(setupJob.strategy.matrix.previous, ['5.3.5', '5.5.0', '5.6.0'])
   const setupRun = setupJob.steps.find(step => step.name === 'Verify production Setup on the disposable Windows Runner')?.run ?? ''
-  assert.match(setupRun, /gh release download desktop-v5\.3\.5[^\n]*--pattern SHA256SUMS\.txt/u)
+  assert.match(setupRun, /gh release download "desktop-v\$previous"[^\n]*--pattern SHA256SUMS\.txt/u)
   assert.match(setupRun, /node apps\/dsh-desktop\/scripts\/verify-release-installer\.mjs/u)
 })
 
@@ -117,12 +118,13 @@ test('failed Windows candidates retain diagnostics without entering the publicat
   assert.doesNotMatch(publication, /desktop-debug/u)
 })
 
-test('Windows release tests one clean install and upgrade from the latest previous stable installer', async () => {
+test('Windows release tests clean install and emits unique receipts for every selected stable installer', async () => {
   const workflow = await readFile(workflowPath, 'utf8')
   const setup = workflow.slice(workflow.indexOf('- name: Verify production Setup on the disposable Windows Runner'), workflow.indexOf('- name: Preserve Windows setup acceptance evidence'))
-  assert.ok(setup.includes(`$env:DSH_DESKTOP_PREVIOUS_RELEASE_VERSION = '5.3.5'`))
-  assert.ok(setup.includes(`gh release download desktop-v5.3.5 --repo ningbainb/deepseek-harness-desktop --pattern 'DeepSeek-Harness-Desktop-Setup-5.3.5-x64.exe' --pattern SHA256SUMS.txt`))
-  assert.ok(setup.includes('setup-from-5.3.5.json'))
+  assert.ok(setup.includes("$env:DSH_DESKTOP_PREVIOUS_RELEASE_VERSION = '${{ matrix.previous }}'"))
+  assert.ok(setup.includes('gh release download "desktop-v$previous" --repo ningbainb/deepseek-harness-desktop --pattern "DeepSeek-Harness-Desktop-Setup-$previous-x64.exe" --pattern SHA256SUMS.txt'))
+  assert.ok(setup.includes('setup-from-$previous.json'))
+  assert.ok(workflow.includes('windows-x64-setup-${{ matrix.previous }}'))
   assert.equal(setup.match(/^ +node apps\/dsh-desktop\/scripts\/verify-release-installer\.mjs\s*$/gmu)?.length, 1)
 })
 

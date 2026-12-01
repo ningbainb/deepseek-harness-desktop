@@ -13,6 +13,7 @@ ipcRenderer.on('desktop:runtime-stream-frame', (_event, frame) => {
 })
 
 contextBridge.exposeInMainWorld('dshDesktopTransport', Object.freeze({
+  settleRelayBrowser: (receipt) => ipcRenderer.invoke('desktop:relay-browser-settle', receipt),
   openExternalUrl: (url) => ipcRenderer.invoke('desktop:external-url-open', url),
   openRuntimeStream: (endpoint, payload) => ipcRenderer.invoke('desktop:runtime-stream-open', { endpoint, payload }),
   // Open the Extension Dock on a specific management tab (plugins / skills /

@@ -6,11 +6,11 @@ import test from 'node:test'
 import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
 import { prepareInstalledBrowserUpgrade } from '../src/browser-upgrade-preflight.mjs'
-async function fixture(t, { minimal = false, patch = '' } = {}) {
+async function fixture(t, { desktopDefaults, patch = '' } = {}) {
   const home = await mkdtemp(join(await realpath(tmpdir()), 'dsh-browser-upgrade-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   await mkdir(join(home, 'profiles/desktop'), { recursive: true })
-  const original = JSON.stringify({ name: 'dsh-profile-desktop', dsh: { profile: { bundles: [], ...(minimal ? { desktopDefaults: 'minimal-v1' } : {}) } } })
+  const original = JSON.stringify({ name: 'dsh-profile-desktop', dsh: { profile: { bundles: [], desktopDefaults } } })
   await writeFile(join(home, 'profiles/desktop/package.json'), original)
   await writeFile(join(home, 'profiles/desktop/cordis.patch.yml'), patch)
   let prepared = 0
@@ -31,12 +31,14 @@ test('an explicitly disabled browser provider avoids download', async t => {
  const f = await fixture(t, { patch: '- id: browser-electron\n  disabled: true\n' })
  assert.equal((await prepareInstalledBrowserUpgrade(f)).reason, 'disabled'); assert.equal(f.count(), 0)
 })
-test('a fresh minimal profile without prior component avoids download', async t => {
- const f = await fixture(t, { minimal: true })
- assert.equal((await prepareInstalledBrowserUpgrade(f)).reason, 'unused-minimal'); assert.equal(f.count(), 0)
-})
+for (const desktopDefaults of ['minimal-v1', 'minimal-v2']) {
+ test(`an unused ${desktopDefaults} browser avoids download`, async t => {
+  const f = await fixture(t, { desktopDefaults })
+  assert.equal((await prepareInstalledBrowserUpgrade(f)).reason, 'unused-minimal'); assert.equal(f.count(), 0)
+ })
+}
 test('a used minimal profile verifies or repairs its existing component', async t => {
- const f = await fixture(t, { minimal: true })
+ const f = await fixture(t, { desktopDefaults: 'minimal-v2' })
  await mkdir(join(f.home, 'desktop-components/browser-electron/44.7.0-win32-x64'), { recursive: true })
  assert.equal((await prepareInstalledBrowserUpgrade(f)).prepared, true); assert.equal(f.count(), 1)
 })
@@ -72,7 +74,7 @@ for (const [patch, expected] of [
  assert.equal(result.prepared, expected); assert.equal(f.count(), expected ? 1 : 0)
 })
 test('a linked existing component is rejected instead of classified as unused', async t => {
- const f = await fixture(t, { minimal: true })
+ const f = await fixture(t, { desktopDefaults: 'minimal-v2' })
  const external = join(f.home, 'other'); await mkdir(external)
  await mkdir(join(f.home, 'desktop-components/browser-electron'), { recursive: true })
  await symlink(external, join(f.home, 'desktop-components/browser-electron/44.7.0-win32-x64'), process.platform === 'win32' ? 'junction' : 'dir')

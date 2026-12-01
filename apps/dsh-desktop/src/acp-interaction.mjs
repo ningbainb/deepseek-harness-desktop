@@ -72,5 +72,6 @@ export function createAcpInteractionSigner(window, now = Date.now) {
     },
     confirmMcpAppTool: (event, challengeId, confirm) => confirmOperation(event, 'mcp-app-tool-approval', challengeId, confirm),
     confirmCheckpointRestore: (event, challengeId, confirm) => confirmOperation(event, 'checkpoint-restore-approval', challengeId, confirm),
+    confirmFileOrganizationUndo: (event, challengeId, confirm) => confirmOperation(event, 'file-organizer-undo-approval', challengeId, confirm),
   }
 }

@@ -3,7 +3,7 @@ const KEY = 'dsh-release-plugin-adapter.dafeiyu-visible'
 /** Establish the legacy-pet scenario only in the caller's isolated test profile. */
 export async function useOriginalPetForTest(page) {
   await page.waitForFunction(() => document.documentElement.hasAttribute('data-desktop-dafeiyu-visible'))
-  const origin = new URL(page.url()).origin
+  const location = new URL(page.url())
   const previous = await page.evaluate(key => localStorage.getItem(key), KEY)
   const select = (target, value) => target.evaluate(({ key, value }) => {
     const oldValue = localStorage.getItem(key)
@@ -14,9 +14,14 @@ export async function useOriginalPetForTest(page) {
   await select(page, 'false')
   await page.locator('.dfy-root').waitFor({ state: 'detached' })
   return async (replacement) => {
-    const target = replacement ?? (!page.isClosed() ? page : page.context().pages().find(candidate => {
-      try { return !candidate.isClosed() && new URL(candidate.url()).origin === origin } catch { return false }
-    }))
+    const candidates = [replacement, page, ...page.context().pages()]
+    const target = candidates.find(candidate => {
+      if (!candidate || candidate.isClosed()) return false
+      try {
+        const current = new URL(candidate.url())
+        return current.protocol === location.protocol && current.host === location.host
+      } catch { return false }
+    })
     if (target) await select(target, previous)
   }
 }

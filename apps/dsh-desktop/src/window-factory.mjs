@@ -179,6 +179,7 @@ export function createDesktopWindowFactory({
   windowChromeIconDataUrl,
   mainPreload,
   runtimePreload,
+  relayReturn,
   extensionPreload,
   extensionsPath,
   handoffPath,
@@ -296,7 +297,7 @@ export function createDesktopWindowFactory({
     if (WebContentsView) {
       setWindowChromeTheme(browserWindow, chromeTheme)
       dockSettings = createDockSettingsView({
-        WebContentsView, window: browserWindow, mainWindow, getRuntimeOrigin, getRuntimeGeneration, dialog, runtimePreload,
+        WebContentsView, window: browserWindow, mainWindow, getRuntimeOrigin, getRuntimeGeneration, dialog, runtimePreload, relayReturn,
         onWebContentsCreated: contents => dockSettingsWebContents.add(contents),
         onWebContentsDisposed: contents => dockSettingsWebContents.delete(contents),
         openExternal: url => shell.openExternal(url),

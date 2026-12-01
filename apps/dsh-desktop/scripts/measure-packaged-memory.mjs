@@ -3,8 +3,10 @@ import { existsSync } from 'node:fs'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 
 import {
@@ -32,14 +34,17 @@ function integerArgument(name, fallback, { minimum, maximum }) {
   return value
 }
 
+const crossVersion = process.argv.includes('--cross-version')
+const source = process.argv.includes('--source')
+const desktopRoot = fileURLToPath(new URL('../', import.meta.url))
 const iterations = integerArgument('iterations', DEFAULTS.iterations, { minimum: 1, maximum: 10 })
 const idleMs = integerArgument('idle-ms', DEFAULTS.idleMs, { minimum: 10_000, maximum: 900_000 })
 const sampleMs = integerArgument('sample-ms', DEFAULTS.sampleMs, { minimum: 1_000, maximum: 60_000 })
 const windowMs = integerArgument('window-ms', DEFAULTS.windowMs, { minimum: sampleMs, maximum: idleMs })
-const appPath = resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
-  ?? join('dist', 'win-unpacked', 'DeepSeek Harness Desktop.exe'))
-if (process.platform !== 'win32') throw new Error('packaged memory measurement currently requires Windows')
-if (!existsSync(appPath)) throw new Error(`packaged executable does not exist: ${appPath}`)
+const appPath = source ? electronPath : resolve(process.env.DSH_DESKTOP_E2E_EXECUTABLE
+  ?? join(desktopRoot, 'dist', 'win-unpacked', 'DeepSeek Harness Desktop.exe'))
+if (process.platform !== 'win32') throw new Error('Desktop process memory measurement currently requires Windows')
+if (!existsSync(appPath)) throw new Error(`Desktop executable does not exist: ${appPath}`)
 
 const snapshotCommand = [
   "$ErrorActionPreference='Stop';",
@@ -78,13 +83,15 @@ try {
     const launchedAt = performance.now()
     activeApplication = await electron.launch({
       executablePath: appPath,
-      cwd: resolve('.'),
+      args: source ? [join(desktopRoot, 'src', 'main.mjs')] : [],
+      cwd: desktopRoot,
       env: {
         ...process.env,
         DSH_DESKTOP_USER_DATA: userData,
         DSH_DESKTOP_DISABLE_UPDATES: '1',
         DSH_DESKTOP_VERIFY_UPDATER: '0',
         DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
+        DSH_TELEMETRY_DISABLED: '1',
         DSH_HOME: dshHome,
         DSH_AGENTS_HOME: join(userData, 'agents'),
       },
@@ -92,10 +99,8 @@ try {
     const page = await activeApplication.firstWindow()
     try {
       await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 180_000 })
-      await page.waitForSelector('style[data-plugin="@ningbainb/dsh-client-ui-mode-switcher"]', {
-        state: 'attached',
-        timeout: 180_000,
-      })
+      const readySelector = crossVersion ? '[data-dsh-frame]' : 'style[data-plugin="@ningbainb/dsh-client-ui-mode-switcher"]'
+      await page.waitForSelector(readySelector, { state: 'attached', timeout: 180_000 })
     } catch (error) {
       const log = await readFile(join(userData, 'logs', 'runtime.log'), 'utf8').catch(() => '')
       throw new Error(`${error.message}\nRecent runtime log:\n${log.slice(-8_000)}`, { cause: error })
@@ -131,6 +136,8 @@ try {
   }
   console.log(JSON.stringify({
     appPath,
+    source,
+    crossVersion,
     iterations,
     idleMs,
     sampleMs,

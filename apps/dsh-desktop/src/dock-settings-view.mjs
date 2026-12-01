@@ -63,7 +63,7 @@ export async function saveDockSettingsDrafts({
 
 /** Lazy, unprivileged runtime view. It shares the local user's browser session,
  * but never receives the extension-management preload or an IPC surface grant. */
-export function createDockSettingsView({ WebContentsView, window, mainWindow, getRuntimeOrigin, getRuntimeGeneration = () => undefined, dialog, runtimePreload, onWebContentsCreated = () => {}, onWebContentsDisposed = () => {}, openExternal = () => {}, onError = () => {}, closeCheckTimeoutMs = 1500, navigationTimeoutMs = 25000 }) {
+export function createDockSettingsView({ WebContentsView, window, mainWindow, getRuntimeOrigin, getRuntimeGeneration = () => undefined, dialog, runtimePreload, relayReturn, onWebContentsCreated = () => {}, onWebContentsDisposed = () => {}, openExternal = () => {}, onError = () => {}, closeCheckTimeoutMs = 1500, navigationTimeoutMs = 25000 }) {
   let view
   let selected = null
   let origin
@@ -183,7 +183,7 @@ export function createDockSettingsView({ WebContentsView, window, mainWindow, ge
       })
       onWebContentsCreated(view.webContents)
       view.setBackgroundColor?.(theme === 'dark' ? '#0a141b' : '#ffffff')
-      installNavigationPolicy({ webContents: view.webContents, getRuntimeOrigin, openExternal })
+      installNavigationPolicy({ webContents: view.webContents, getRuntimeOrigin, openExternal, relayReturn, ownerWindow: window })
       view.webContents.on('will-redirect', (event, url) => {
         if (classifyNavigation(url, getRuntimeOrigin()) !== 'allow') event.preventDefault()
       })

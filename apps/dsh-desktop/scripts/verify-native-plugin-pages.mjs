@@ -7,6 +7,8 @@ import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { openDockSetting } from './dock-settings-fixture.mjs'
+import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
+import { openInstalledFeatures, setBuiltinFeatureEnabled, verifyBuiltinFeatures } from './builtin-feature-health-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { saveDockSettingsDrafts } from '../src/dock-settings-view.mjs'
@@ -20,6 +22,30 @@ await mkdir(screenshots)
 let app
 let activeSettings
 const settingsMutations = []
+
+async function startDesktop() {
+  app = await electron.launch({ executablePath: process.env.DSH_DESKTOP_E2E_EXECUTABLE || electronPath, timeout: 600_000,
+    args: process.env.DSH_DESKTOP_E2E_EXECUTABLE ? [] : [resolve(appDir, 'src/main.mjs')], cwd: appDir,
+    env: { ...process.env, DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_DESKTOP_USER_DATA: userData, DSH_HOME: dshHome, DSH_AGENTS_HOME: resolve(temporary, 'agents'),
+      DSH_DESKTOP_DISABLE_UPDATES: '1', NATIVE_PAGE_TEST_KEY: 'synthetic-native-key', DSH_DESKTOP_VERIFY_UPDATER: '0', DSH_DESKTOP_OPEN_EXTENSIONS: '1' } })
+  const main = await app.firstWindow({ timeout: 600_000 })
+  // Profile projection precedes Runtime's own startup budget on a cold HDD.
+  await main.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
+  return main
+}
+
+async function stopDesktop() {
+  if (!app) return
+  const pids = await ownedProcessIds(app.process().pid)
+  await closeIsolatedElectron(app)
+  app = undefined
+  const deadline = Date.now() + 30_000
+  while (!await ownedProcessesStopped(pids)) {
+    assert.ok(Date.now() < deadline, 'The previous desktop and Runtime must exit before the next launch')
+    await new Promise(resolve => setTimeout(resolve, 150))
+  }
+}
+
 try {
   await Promise.all([mkdir(userData), mkdir(dshHome)])
   await writeFile(resolve(dshHome, 'settings.yaml'), JSON.stringify({
@@ -27,13 +53,7 @@ try {
   }))
   await writeFile(resolve(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
   await seedPrimaryRuntimePermissionForTest({ userData })
-  app = await electron.launch({ executablePath: process.env.DSH_DESKTOP_E2E_EXECUTABLE || electronPath, timeout: 600_000,
-    args: process.env.DSH_DESKTOP_E2E_EXECUTABLE ? [] : [resolve(appDir, 'src/main.mjs')], cwd: appDir,
-    env: { ...process.env, DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_DESKTOP_USER_DATA: userData, DSH_HOME: dshHome, DSH_DESKTOP_DISABLE_UPDATES: '1', NATIVE_PAGE_TEST_KEY: 'synthetic-native-key', DSH_DESKTOP_VERIFY_UPDATER: '0', DSH_DESKTOP_OPEN_EXTENSIONS: '1' } })
-  const main = await app.firstWindow({ timeout: 600_000 })
-  // Profile projection precedes Runtime's own startup budget on a cold HDD.
-  // Wait for the real page without closing an otherwise still-starting app.
-  await main.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
+  const main = await startDesktop()
   const errors = []
   main.on('pageerror', error => errors.push(error.message))
   for (const [id, text] of [['appearance', /皮肤|Skin/], ['models', /模型|Models/], ['usage', /用量|Usage/], ['sessions', /归档|Archive/]]) {
@@ -197,6 +217,23 @@ try {
   await main.screenshot({ path: resolve(screenshots, 'official-experimental-plugins.png') })
   console.log(`PASS Dock opens official experimental plugins in ${Math.round(performance.now() - openedExperimentalAt)}ms ${JSON.stringify(inventoryTimings)}`)
   assert.deepEqual(errors, [], 'native pages have no renderer errors')
+  const installed = await openInstalledFeatures(dock, main)
+  const initial = await verifyBuiltinFeatures(main, installed, true)
+  const statsPackage = '@ningbainb/dsh-live-stats'
+  const gitPackage = '@ningbainb/dsh-client-ui-git-graph'
+  await installed.locator('[data-plugin-package="' + statsPackage + '"]').screenshot({ path: resolve(screenshots, 'live-stats-default-on.png') })
+  const gitOff = await setBuiltinFeatureEnabled(main, installed, gitPackage, false)
+  const gitOn = await setBuiltinFeatureEnabled(main, installed, gitPackage, true)
+  const statsOff = await setBuiltinFeatureEnabled(main, installed, statsPackage, false)
+  await stopDesktop()
+  const restarted = await startDesktop()
+  const reopened = await openDockSetting(app, restarted, 'usage')
+  activeSettings = reopened.settings
+  const reopenedList = await openInstalledFeatures(reopened.dock, restarted)
+  const afterRestart = await verifyBuiltinFeatures(restarted, reopenedList, false)
+  await reopenedList.locator('[data-plugin-package="' + statsPackage + '"]').screenshot({ path: resolve(screenshots, 'live-stats-saved-off.png') })
+  await writeFile(resolve(temporary, 'builtin-feature-health.json'), JSON.stringify({ initial, gitOff, gitOn, statsOff, afterRestart }, null, 2) + '\n')
+  console.log('PASS ' + initial.members.length + ' owned features have matching live fibers and Installed switches. Git off/on and saved statistics off survived a full restart.')
   console.log(`PASS native plugin pages and palette synchronization; artifacts: ${temporary}`)
 } catch (error) {
   console.error(`Native plugin page evidence: ${temporary}`)
@@ -230,5 +267,5 @@ try {
   console.error(await readFile(resolve(temporary, 'user-data', 'logs', 'desktop.log'), 'utf8').catch(() => ''))
   throw error
 } finally {
-  await app?.close().catch(() => {})
+  await stopDesktop()
 }

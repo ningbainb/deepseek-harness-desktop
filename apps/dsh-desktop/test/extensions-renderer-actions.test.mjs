@@ -628,6 +628,12 @@ test('feature search hides every navigation and restores only the primary plus s
   await vm.runInContext("activateTab(document.getElementById('models-tab'))", context)
   vm.runInContext(section('const searchEntries =', "nativePluginGrid?.addEventListener('click'"), context)
   const search = document.querySelector('#dock-search')
+  for (const query of ['聚合中转', '连接聚合中转', '中转站', 'Claude', 'Model Relay']) {
+    search.value = query
+    search.dispatchEvent(new dom.window.Event('input'))
+    const result = document.querySelector('#dock-result-models-page-tab-page')
+    assert.equal(result?.textContent, '模型与能力', query)
+  }
   for (const query of ['nbfast', 'fastops', 'fast-ops', 'Fast Ops']) {
     search.value = query
     search.dispatchEvent(new dom.window.Event('input'))

@@ -1,5 +1,6 @@
 import { DESKTOP_MANIFEST_VERSION } from './app-version.mjs'
 import { deferModalReveal } from './modal-reveal.mjs'
+import { releaseChanges } from './release-guide-6.0.mjs'
 import {
   claimVersionPrompt,
   isVersionPromptShown,
@@ -14,8 +15,12 @@ export const RELEASE_GUIDES = Object.freeze({
   '6.0.0': Object.freeze({
     zh: Object.freeze({
       badge: '版本新功能',
-      title: '在对话里操作网页和窗口',
-      subtitle: '告诉 ningbaiuse 要完成什么，也可以指定哪些内容要保持原样。',
+      title: 'Agent 工作台 6.0',
+      subtitle: '从 5.5.0 到 6.0.0，看看网页与电脑操控、代码搜索、跨设备任务和隐私保护有哪些变化。',
+      allUpdates: '全部更新（{count}）',
+      highlights: '返回亮点',
+      jump: '跳转到主题',
+      groups: releaseChanges.zh,
       hint: '可在帮助菜单中再次打开「本版本新功能」',
       done: '开始使用',
       closeLabel: '关闭版本新功能引导',
@@ -33,8 +38,12 @@ export const RELEASE_GUIDES = Object.freeze({
     }),
     en: Object.freeze({
       badge: "What's New",
-      title: 'Work with pages and windows from chat',
-      subtitle: 'Tell ningbaiuse what to do and which settings to leave alone.',
+      title: 'Agent Workbench 6.0',
+      subtitle: 'Explore what changed from 5.5.0 to 6.0.0 in browser and desktop control, code search, cross-device tasks and privacy.',
+      allUpdates: 'All updates ({count})',
+      highlights: 'Back to highlights',
+      jump: 'Jump to topic',
+      groups: releaseChanges.en,
       hint: "Reopen What's New from the Help menu",
       done: 'Get started',
       closeLabel: "Close What's New guide",
@@ -453,11 +462,13 @@ export class ReleaseGuideStore {
 export const RELEASE_GUIDE_CSS = `
 #${RELEASE_GUIDE_SURFACE_ID} {
   --rg-paper: #fff;
-  --rg-ink: #15171b;
-  --rg-subtle: #59606b;
-  --rg-rule: #e1e3e7;
-  --rg-brand: #416bd4;
-  --rg-mask: rgb(15 20 30 / 24%);
+  --rg-card: #f7f8fb;
+  --rg-ink: #10131a;
+  --rg-subtle: #5d6472;
+  --rg-rule: #e4e7ef;
+  --rg-brand: #3370ff;
+  --rg-mask: rgb(15 23 42 / 34%);
+  --rg-shadow: 0 24px 60px -12px rgb(15 23 42 / 22%), 0 2px 10px rgb(15 23 42 / 8%);
   --rg-pad: clamp(14px, 4vw, 24px);
   --rg-text: var(--dsw-alias-label-primary, var(--rg-ink));
   --rg-secondary: var(--dsw-alias-label-secondary, var(--rg-subtle));
@@ -484,6 +495,7 @@ export const RELEASE_GUIDE_CSS = `
     position: absolute;
     inset: 0;
     background: var(--rg-mask);
+    backdrop-filter: blur(6px);
   }
 
   & .dsh-rg-panel {
@@ -491,14 +503,14 @@ export const RELEASE_GUIDE_CSS = `
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    width: min(100%, 560px);
+    width: min(100%, 676px);
     max-height: 100%;
     overflow: hidden;
     border: 1px solid var(--rg-border);
-    border-radius: 12px;
+    border-radius: 18px;
     outline: none;
-    background: var(--dsw-alias-bg-overlay, var(--rg-paper));
-    box-shadow: 0 6px 24px rgb(0 0 0 / 12%);
+    background: var(--dsw-alias-bg-layer-1, var(--rg-paper));
+    box-shadow: var(--rg-shadow);
     text-align: start;
     overflow-wrap: anywhere;
   }
@@ -513,33 +525,40 @@ export const RELEASE_GUIDE_CSS = `
 
   & .dsh-rg-header {
     align-items: flex-start;
-    padding-block: 18px 14px;
-    border-bottom: 1px solid var(--rg-border);
+    padding-block: 22px 16px;
+    border-bottom: 1px solid color-mix(in srgb, var(--rg-border) 65%, transparent);
+    background: radial-gradient(ellipse 80% 120% at 12% 0%, color-mix(in srgb, var(--rg-accent) 9%, transparent), transparent 72%);
   }
 
   & .dsh-rg-badge {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 7px;
-    margin: 0 0 5px;
-    color: var(--rg-secondary);
-    font-size: 12px;
+    gap: 6px;
+    margin: 0 0 10px;
+    padding: 3px 10px;
+    border: 1px solid color-mix(in srgb, var(--rg-accent) 22%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--rg-accent) 10%, transparent);
+    color: var(--rg-accent);
+    font-size: 11px;
+    font-weight: 600;
     line-height: 1.4;
     font-variant-numeric: tabular-nums;
   }
 
   & .dsh-rg-badge-dot {
-    width: 5px;
-    height: 5px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
     background: var(--rg-accent);
   }
 
   & .dsh-rg-title {
     margin: 0;
-    font-size: 20px;
-    font-weight: 600;
-    line-height: 1.3;
+    font-size: 19px;
+    font-weight: 650;
+    letter-spacing: -0.015em;
+    line-height: 1.35;
   }
 
   & .dsh-rg-subtitle,
@@ -552,32 +571,89 @@ export const RELEASE_GUIDE_CSS = `
 
   & .dsh-rg-subtitle { margin: 5px 0 0; }
 
-  & .dsh-rg-grid {
+  & .dsh-rg-grid,
+  & .dsh-rg-changes {
     min-height: 0;
     overflow: auto;
     overscroll-behavior: contain;
     padding-inline: var(--rg-pad);
   }
 
-  & .dsh-rg-card {
+  & .dsh-rg-grid {
     display: grid;
-    grid-template-columns: 20px minmax(0, 1fr) auto;
-    align-items: start;
-    column-gap: 10px;
-    padding-block: 12px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 12px;
+    padding-block: 16px 20px;
   }
 
-  & .dsh-rg-card + .dsh-rg-card { border-top: 1px solid var(--rg-border); }
-  & .dsh-rg-icon {
+  & .dsh-rg-toolbar {
     display: flex;
-    justify-content: center;
-    margin-top: 2px;
-    color: var(--rg-secondary);
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 7px var(--rg-pad);
+    border-bottom: 1px solid var(--rg-border);
+    flex: none;
+  }
+  & .dsh-rg-all-toggle {
+    padding-inline: 0;
+    font-weight: 500;
+    color: var(--rg-accent);
+    background: transparent;
+  }
+  & .dsh-rg-all-toggle:hover { text-decoration: underline; }
+  & .dsh-rg-jump {
+    min-width: 0;
+    max-width: 56%;
+    padding: 3px 6px;
+    border: 1px solid var(--rg-border);
+    border-radius: 5px;
+    color: var(--rg-text);
+    background: var(--dsw-alias-bg-overlay, var(--rg-paper));
+    font: inherit;
+    font-size: 13px;
+  }
+  & .dsh-rg-changes { scrollbar-gutter: stable; }
+  & .dsh-rg-changes section { padding-block: 12px; }
+  & .dsh-rg-changes section + section { border-top: 1px solid var(--rg-border); }
+  & .dsh-rg-changes h3 { margin: 0 0 8px; font-size: 15px; line-height: 1.4; }
+  & .dsh-rg-changes ul { list-style: none; margin: 0; padding: 0; }
+  & .dsh-rg-changes li + li { margin-top: 9px; }
+  & .dsh-rg-changes strong { font-size: 13px; font-weight: 600; }
+  & .dsh-rg-changes p { margin: 2px 0 0; font-size: 13px; line-height: 1.5; color: var(--rg-secondary); }
+  & .dsh-rg-jump:focus-visible,
+  & .dsh-rg-changes:focus-visible { outline: 2px solid var(--rg-accent); outline-offset: -2px; }
+  & .dsh-rg-panel [hidden] { display: none; }
+
+  & .dsh-rg-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px 17px;
+    border: 1px solid var(--rg-border);
+    border-radius: 14px;
+    background: var(--dsw-alias-bg-layer-2, var(--rg-card));
+  }
+  & .dsh-rg-card:hover {
+    border-color: color-mix(in srgb, var(--rg-accent) 34%, var(--rg-border));
+    box-shadow: 0 6px 18px -6px rgb(15 23 42 / 10%);
+  }
+  & .dsh-rg-card-head { display: flex; align-items: center; gap: 10px; }
+  & .dsh-rg-icon {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 32px;
+    height: 32px;
+    border: 1px solid color-mix(in srgb, var(--rg-accent) 18%, transparent);
+    border-radius: 9px;
+    color: var(--rg-accent);
+    background: color-mix(in srgb, var(--rg-accent) 10%, transparent);
   }
 
-  & .dsh-rg-card h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
-  & .dsh-rg-card p { margin: 3px 0 0; }
-  & .dsh-rg-copy:last-child { grid-column: 2 / -1; }
+  & .dsh-rg-card h3 { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; }
+  & .dsh-rg-card p { flex: 1; margin: 0; font-size: 12.25px; line-height: 1.58; }
   & button {
     border: 0;
     border-radius: 5px;
@@ -597,20 +673,32 @@ export const RELEASE_GUIDE_CSS = `
     background: transparent;
   }
   & .dsh-rg-close { flex: none; width: 28px; height: 28px; color: var(--rg-secondary); }
-  & .dsh-rg-action { align-self: center; gap: 4px; color: var(--rg-accent); }
+  & .dsh-rg-card .dsh-rg-action {
+    align-self: flex-start;
+    gap: 4px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    color: var(--rg-accent);
+    background: color-mix(in srgb, var(--rg-accent) 10%, transparent);
+    font-size: 12px;
+    font-weight: 500;
+  }
   & .dsh-rg-action svg { flex: none; }
   & .dsh-rg-close:hover,
-  & .dsh-rg-action:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+  & .dsh-rg-card .dsh-rg-action:hover { background: color-mix(in srgb, var(--rg-accent) 16%, transparent); }
 
   & .dsh-rg-footer {
     align-items: center;
-    padding-block: 11px;
+    padding-block: 14px 18px;
     border-top: 1px solid var(--rg-border);
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, var(--rg-card)) 55%, transparent);
   }
   & .dsh-rg-hint { margin: 0; font-size: 12px; }
   & .dsh-rg-primary {
     flex: none;
-    padding: 6px 14px;
+    min-height: 36px;
+    padding: 6px 22px;
+    border-radius: 10px;
     color: var(--dsw-alias-button-primary-label, white);
     background: var(--dsw-alias-button-primary-fill, #385fc4);
     font-weight: 500;
@@ -619,21 +707,25 @@ export const RELEASE_GUIDE_CSS = `
 }
 
 html[data-dsh-desktop-chrome-theme="dark"] #${RELEASE_GUIDE_SURFACE_ID} {
-  --rg-paper: #1b1d22;
-  --rg-ink: #eceef1;
-  --rg-subtle: #b2b7c1;
-  --rg-rule: #393d45;
-  --rg-brand: #83a3ff;
-  --rg-mask: rgb(0 0 0 / 45%);
+  --rg-paper: #151b26;
+  --rg-card: #1c2432;
+  --rg-ink: #e8eef5;
+  --rg-subtle: #9aa7b8;
+  --rg-rule: #283244;
+  --rg-brand: #6390ff;
+  --rg-mask: rgb(3 7 15 / 56%);
+  --rg-shadow: 0 28px 68px -12px rgb(0 0 0 / 56%), 0 0 0 1px rgb(255 255 255 / 4%) inset;
 }
 
-@media (max-width: 520px) {
-  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-card { grid-template-columns: 18px minmax(0, 1fr); }
-  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-action { grid-column: 2; justify-self: start; margin: 4px 0 0 -6px; }
+@media (max-width: 580px) {
+  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-grid { grid-template-columns: minmax(0, 1fr); }
+  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-footer { flex-direction: column; align-items: stretch; }
 }
 
 @media (max-height: 400px) {
-  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-panel { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-panel:not([data-has-changes]) { display: block; overflow-y: auto; overscroll-behavior: contain; }
+  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-panel[data-has-changes] .dsh-rg-header,
+  #${RELEASE_GUIDE_SURFACE_ID} .dsh-rg-panel[data-has-changes] .dsh-rg-footer { padding-block: 6px; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -649,6 +741,82 @@ const FEATURE_ICON_PATHS = {
   search: '<circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />',
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" />',
   bolt: '<path d="M13 2L4.5 13.5H12L11 22L19.5 10.5H12L13 2Z" />',
+}
+
+// Serialized with the guide script and executed in the Runtime document.
+function createReleaseChangesView(document, copy, grid) {
+  if (!copy.groups?.length) return
+  const toolbar = document.createElement('div')
+  toolbar.className = 'dsh-rg-toolbar'
+  const toggle = document.createElement('button')
+  toggle.type = 'button'
+  toggle.className = 'dsh-rg-all-toggle'
+  const count = copy.groups.reduce((total, group) => total + group.entries.length, 0)
+  const allUpdates = copy.allUpdates.replace('{count}', String(count))
+  toggle.textContent = allUpdates
+  toggle.setAttribute('aria-expanded', 'false')
+
+  const jump = document.createElement('select')
+  jump.className = 'dsh-rg-jump'
+  jump.setAttribute('aria-label', copy.jump)
+  jump.hidden = true
+  toolbar.append(toggle, jump)
+
+  const list = document.createElement('div')
+  list.className = 'dsh-rg-changes'
+  list.id = 'dsh-rg-changes'
+  list.hidden = true
+  list.tabIndex = 0
+  list.setAttribute('role', 'region')
+  list.setAttribute('aria-label', allUpdates)
+  toggle.setAttribute('aria-controls', list.id)
+  jump.setAttribute('aria-controls', list.id)
+  const sections = new Map()
+  function populate() {
+    for (const group of copy.groups) {
+      const section = document.createElement('section')
+      section.dataset.topic = group.id
+      const heading = document.createElement('h3')
+      heading.textContent = group.title
+      const rows = document.createElement('ul')
+      for (const entry of group.entries) {
+        const row = document.createElement('li')
+        row.dataset.change = entry.id
+        const title = document.createElement('strong')
+        title.textContent = entry.title
+        const description = document.createElement('p')
+        description.textContent = entry.description
+        row.append(title, description)
+        rows.append(row)
+      }
+      section.append(heading, rows)
+      sections.set(group.id, section)
+      list.append(section)
+      const option = document.createElement('option')
+      option.value = group.id
+      option.textContent = group.title
+      jump.append(option)
+    }
+  }
+  jump.addEventListener('change', () => {
+    sections.get(jump.value)?.scrollIntoView({ block: 'start', inline: 'nearest', container: 'nearest' })
+  })
+  toggle.addEventListener('click', () => {
+    const expand = list.hidden
+    if (expand && !sections.size) populate()
+    list.hidden = jump.hidden = !expand
+    grid.hidden = expand
+    toggle.setAttribute('aria-expanded', String(expand))
+    toggle.textContent = expand ? copy.highlights : allUpdates
+    if (expand) {
+      list.scrollTop = 0
+      jump.selectedIndex = 0
+      jump.focus({ preventScroll: true })
+    } else {
+      toggle.focus({ preventScroll: true })
+    }
+  })
+  return { toolbar, list, focusable: () => list.hidden ? [toggle] : [toggle, jump, list] }
 }
 
 export function createReleaseGuideSurfaceScript({
@@ -758,8 +926,8 @@ export function createReleaseGuideSurfaceScript({
     for (const [index, item] of copy.items.entries()) {
       const card = document.createElement('article');
       card.className = 'dsh-rg-card';
-      const text = document.createElement('div');
-      text.className = 'dsh-rg-copy';
+      const cardHead = document.createElement('div');
+      cardHead.className = 'dsh-rg-card-head';
       const iconBox = document.createElement('span');
       iconBox.className = 'dsh-rg-icon';
       iconBox.setAttribute('aria-hidden', 'true');
@@ -768,10 +936,11 @@ export function createReleaseGuideSurfaceScript({
       h3.id = 'dsh-rg-item-' + index;
       h3.textContent = item.title;
       const desc = document.createElement('p');
+      desc.className = 'dsh-rg-copy';
       desc.textContent = item.description;
-      text.append(h3, desc);
+      cardHead.append(iconBox, h3);
       card.setAttribute('aria-labelledby', h3.id);
-      card.append(iconBox, text);
+      card.append(cardHead, desc);
       if (item.actionKind) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -797,7 +966,15 @@ export function createReleaseGuideSurfaceScript({
     primary.textContent = copy.done;
     footer.append(hint, primary);
 
-    panel.append(header, grid, footer);
+    const updates = (${createReleaseChangesView.toString()})(document, copy, grid);
+    panel.append(header);
+    if (updates) {
+      panel.dataset.hasChanges = '';
+      panel.append(updates.toolbar);
+    }
+    panel.append(grid);
+    if (updates) panel.append(updates.list);
+    panel.append(footer);
     root.append(mask, panel);
     document.body.append(root);
 
@@ -839,7 +1016,7 @@ export function createReleaseGuideSurfaceScript({
         return;
       }
       if (event.key === 'Tab') {
-        const focusable = [close, ...actionButtons, primary];
+        const focusable = [close, ...(updates?.focusable() ?? []), ...(grid.hidden ? [] : actionButtons), primary];
         const current = focusable.indexOf(document.activeElement);
         const next = event.shiftKey
           ? (current <= 0 ? focusable.length - 1 : current - 1)

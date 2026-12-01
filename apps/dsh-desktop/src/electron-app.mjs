@@ -10,6 +10,7 @@ import { cp, lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node
 
 import { applyWindowIcon, resolveAppIconPath } from './app-icon.mjs'
 import { createAcpInteractionSigner } from './acp-interaction.mjs'
+import { createFileOrganizationUndo } from './file-organization-undo.mjs'
 import { resolveDesktopVersion } from './app-version.mjs'
 import { createDesktopDataMigration } from './desktop-data-migration.mjs'
 import { resolveDesktopDataLocation } from './desktop-data-location.mjs'
@@ -47,6 +48,7 @@ import { LegacyPluginRecovery } from './legacy-plugin-recovery.mjs'
 import { createRuntimePresentationGuard } from './runtime-presentation.mjs'
 import { createDesktopInstallPreparation } from './install-preparation.mjs'
 import { ControlCenterStore } from './control-center.mjs'
+import { createDesktopCredentialHandoff } from './connectors/runtime-credential-storage.mjs'
 import { registerExtensionIpc } from './extension-ipc.mjs'
 import { createCommunityMarketService } from './extensions/community-market.mjs'
 import { DESKTOP_COMMUNITY_INDEX_URL } from './dock-pages.mjs'
@@ -74,6 +76,8 @@ import {
   setQqBotProfileEnabled,
 } from './extensions/qqbot.mjs'
 import { publicUpdateStatus, registerDesktopIpc, registerDesktopStartupIpc } from './ipc.mjs'
+import { installDesktopScreenshotSelection } from './screenshot-selection.mjs'
+import { registerDesktopEncryptedSync } from './sync/desktop.mjs'
 import {
   UNSIGNED_MAC_PREVIEW_REASON,
   inspectMacCodeSignature,
@@ -81,6 +85,7 @@ import {
 } from './unsigned-mac-preview.mjs'
 import { installApplicationMenu, installEditContextMenu, installTrayResidencyShortcut } from './menu.mjs'
 import { installNavigationPolicy } from './navigation-policy.mjs'
+import { createRelayBrowserReturn } from './relay-browser-return.mjs'
 import { createDesktopNetworkDiagnostics } from './network-diagnostics.mjs'
 import {
   applyElectronProxyConfiguration,
@@ -133,7 +138,7 @@ import { desktopRuntimeOrigin } from './runtime-origin.mjs'
 import { installSettingsWindow } from './settings-window.mjs'
 import { exportStartupDiagnostics } from './startup-diagnostics.mjs'
 import { SettingsWindowStateStore } from './settings-window-state.mjs'
-import { installStarPromptSurface, STAR_PROMPT_VERSION, StarPromptStore } from './star-prompt.mjs'
+import { applyStarPromptSurface, installStarPromptSurface, STAR_PROMPT_VERSION, StarPromptStore } from './star-prompt.mjs'
 import { applyReleaseGuideSurface, getReleaseGuide, installReleaseGuideSurface, RELEASE_GUIDE_VERSION, ReleaseGuideStore } from './release-guide.mjs'
 import { createDesktopTerminalPanel } from './terminal-window.mjs'
 import { TerminalShellPreferencesStore } from './terminal-shell-preferences.mjs'
@@ -639,7 +644,7 @@ export async function startElectronApp(metadata) {
   const applicationStartedAt = performance.now()
   const bootId = randomUUID().replaceAll('-', '').slice(0, 16)
   const electron = await import('electron')
-  const { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net: electronNet, Notification, protocol: electronProtocol, safeStorage, screen, session: electronSession, shell, Tray, WebContentsView } = electron
+  const { app, BrowserWindow, clipboard, desktopCapturer, dialog, globalShortcut, ipcMain, Menu, nativeImage, net: electronNet, Notification, protocol: electronProtocol, safeStorage, screen, session: electronSession, shell, Tray, WebContentsView } = electron
   registerDesktopRuntimeScheme(electronProtocol)
   if (process.env.DSH_DESKTOP_USER_DATA) app.setPath('userData', process.env.DSH_DESKTOP_USER_DATA)
   const initialUpdateShutdownRequest = parseUpdateShutdownRequest(process.argv)
@@ -966,7 +971,15 @@ export async function startElectronApp(metadata) {
     marketFetch,
     networkStatus: desktopNetworkStatus,
   })
+  const relayReturn = createRelayBrowserReturn(async () => {
+    const endpoint = new URL('/api/dsh-relay/connect/status', runtimeProvider.status.url)
+    const response = await runtimeProvider.fetch(endpoint.href, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}', signal: AbortSignal.timeout(3000),
+    })
+    return response.ok ? (await response.json()).connection : undefined
+  })
   const desktopWindowFactory = createDesktopWindowFactory({
+    relayReturn,
     BrowserWindow,
     dialog,
     WebContentsView,
@@ -989,6 +1002,28 @@ export async function startElectronApp(metadata) {
     productMetrics,
   })
   const unregisterMainSurface = surfaceRegistry.register(mainWindow.webContents, DESKTOP_SURFACES.MAIN)
+  const screenshotSelection = installDesktopScreenshotSelection({
+    window: mainWindow,
+    BrowserWindow,
+    desktopCapturer,
+    globalShortcut,
+    nativeImage,
+    screen,
+    locale: app.getLocale(),
+    onError: error => void logStore.append(`[screenshot-selection] ${error}`).catch(() => {}),
+  })
+  app.once('will-quit', screenshotSelection.dispose)
+  const unregisterEncryptedSync = registerDesktopEncryptedSync({
+    ipcMain,
+    BrowserWindow,
+    dialog,
+    surfaces: surfaceRegistry,
+    mainWindow,
+    getRuntime: () => runtimeProvider,
+    getHome: () => dshHome,
+    getLocale: () => app.getLocale(),
+  })
+  app.once('will-quit', unregisterEncryptedSync)
   applyWindowIcon(mainWindow, appIcon)
   const removeEditContextMenu = installEditContextMenu({ webContents: mainWindow.webContents, Menu })
   const removeMainWindowChrome = installWindowChrome({
@@ -1009,11 +1044,6 @@ export async function startElectronApp(metadata) {
   const removeUpdateSurface = installUpdateSurface({
     browserWindow: mainWindow,
     onError: (error) => void logStore.append(`[update-surface] ${error.message}`),
-  })
-  const removeStarPromptSurface = installStarPromptSurface({
-    browserWindow: mainWindow,
-    forceVisible: process.env.DSH_DESKTOP_STAR_PROMPT_PREVIEW === '1',
-    onError: (error) => void logStore.append(`[star-prompt] ${error.message}`),
   })
   const removeReleaseGuideSurface = installReleaseGuideSurface({
     browserWindow: mainWindow,
@@ -1292,6 +1322,13 @@ export async function startElectronApp(metadata) {
   }
   const starPromptStatePath = join(userData, 'star-prompt-state.json')
   const starPromptStore = new StarPromptStore({ path: starPromptStatePath })
+  const previewStarPrompt = process.env.DSH_DESKTOP_STAR_PROMPT_PREVIEW === '1'
+  const removeStarPromptSurface = installStarPromptSurface({
+    browserWindow: mainWindow,
+    forceVisible: previewStarPrompt,
+    isEligible: () => starPromptStore.isEligible(),
+    onError: (error) => void logStore.append(`[star-prompt] ${error.message}`),
+  })
   const releaseGuideStore = new ReleaseGuideStore({ path: join(userData, 'release-guide-state.json') })
   let starPromptPreSeededForCurrentRelease = false
   let starPromptHadPriorRelease = false
@@ -1761,6 +1798,8 @@ export async function startElectronApp(metadata) {
   }
 
   const runtimeTransport = desktopRuntimeHost === undefined ? 'pipe' : 'http'
+  const credentialHandoff = await createDesktopCredentialHandoff({ home: dshHome, safeStorage }).catch(() => undefined)
+  app.once('will-quit', () => { void credentialHandoff?.close() })
   const createPrimaryRuntimeController = (profileName) => {
     const controller = new DshRuntimeController({
       cliPath: dshCliPath,
@@ -1781,6 +1820,7 @@ export async function startElectronApp(metadata) {
       preferredPort: preferredRuntimePort,
       onReadyPort: (port) => persistRuntimePort(runtimePortStatePath, port),
       environmentProvider: desktopRuntimeEnvironment,
+      credentialHandoff: () => credentialHandoff?.issue(),
       preflight: () => assertRuntimeIntegrity({ resolvedFiles: runtimeCriticalFiles }),
     })
     controller.on('line', ({ stream, line }) => {
@@ -1990,6 +2030,7 @@ export async function startElectronApp(metadata) {
   }
   installNavigationPolicy({
     webContents: mainWindow.webContents,
+    ownerWindow: mainWindow, relayReturn,
     getRuntimeOrigin: () => activeOrigin,
     openExternal: (url) => shell.openExternal(url),
     onError: (error) => logStore.append(`[navigation] ${error instanceof Error ? error.message : String(error)}`),
@@ -2108,7 +2149,23 @@ export async function startElectronApp(metadata) {
   })
   const unregisterIpc = registerDesktopIpc({
     ipcMain,
+    openExtensions: options => createExtensionWindow(options),
     createAcpInteractionProof: acpInteraction.issue,
+    undoFileOrganization: createFileOrganizationUndo({
+      runtimeProvider,
+      confirmApproval: acpInteraction.confirmFileOrganizationUndo,
+      async showConfirmation(pending, preview) {
+        const zh = app.getLocale().startsWith('zh')
+        const choice = await dialog.showMessageBox(mainWindow, {
+          type: 'warning', title: zh ? '撤回文件整理' : 'Undo file organization',
+          message: zh ? `将 ${pending} 个文件恢复到原位置？` : `Restore ${pending} files to their original locations?`,
+          detail: preview + (pending > 6 ? '\n…' : ''),
+          buttons: zh ? ['取消', '确认撤回'] : ['Cancel', 'Undo'],
+          defaultId: 0, cancelId: 0, noLink: true,
+        })
+        return choice.response === 1
+      },
+    }),
     confirmMcpAppTool: (event, challengeId) => acpInteraction.confirmMcpAppTool(event, challengeId, async id => {
       try {
         const endpoint = new URL(`/api/mcp-apps/approval/${id}`, runtimeProvider.status?.url)
@@ -2284,6 +2341,7 @@ export async function startElectronApp(metadata) {
       window.webContents.send('extensions:plugin-install-prefill', { spec })
       await logStore.append(`[extensions] plugin install request received for a ${spec.split(':')[0] === 'git' ? 'git' : 'registry'} source`).catch(() => {})
     },
+    onScenePackDrop: (path) => dispatchPresetFile(path, { notifyFailure: true }),
     setWindowChromeTheme: (sender, theme, palette) => {
       const target = BrowserWindow.fromWebContents(sender)
       if (!target || target.isDestroyed()) return undefined
@@ -2295,6 +2353,17 @@ export async function startElectronApp(metadata) {
         desktopWindowFactory.syncTheme(applied, palette)
       }
       return applied
+    },
+    recordStarPromptSuccess: async (sessionId, turn) => {
+      if (previewStarPrompt) return false
+      try {
+        if (!await starPromptStore.recordSuccess(sessionId, turn)) return false
+        await applyStarPromptSurface({ webContents: mainWindow?.webContents })
+        return true
+      } catch (error) {
+        await logStore.append(`[star-prompt] failed to update successful-turn state: ${error instanceof Error ? error.name : 'Error'}`)
+        return false
+      }
     },
     claimStarPrompt: async () => {
       try {
@@ -2465,15 +2534,6 @@ export async function startElectronApp(metadata) {
   const createHandoffWindow = (...args) => desktopWindowFactory.createHandoffWindow(...args)
   const createCommunityWindow = (...args) => desktopWindowFactory.createCommunityWindow(...args)
 
-  // Allow the privileged main-window runtime (and future kernel sidebar hooks) to open
-  // the Extension Dock directly on a given management tab, so every desktop entry
-  // point converges on the same Dock UI.
-  ipcMain.handle('desktop:open-extensions', async (_event, payload) => {
-    const tab = payload !== null && typeof payload === 'object' ? payload.tab : undefined
-    await createExtensionWindow(typeof tab === 'string' ? { tab } : {})
-    return true
-  })
-
   // Normal plugin installation is already an explicit user action. Keep the
   // source descriptor private to Electron main, revalidate it, and install it
   // transactionally without a second trust or compatibility decision.
@@ -2628,15 +2688,24 @@ export async function startElectronApp(metadata) {
     mainWindow.show()
     mainWindow.focus()
   }
-  const dispatchPresetFile = async (path) => {
+  const dispatchPresetFile = async (path, { notifyFailure = false } = {}) => {
     await desktopProfileIngressReady
     try {
       const plan = await presetService.previewFile(path)
       const window = await createExtensionWindow()
       window.webContents.send('extensions:navigate', { tab: 'presets' })
       window.webContents.send('extensions:preset-preview', plan)
+      return true
     } catch (error) {
-      await logStore.append(`[preset] file preview rejected: ${error instanceof Error ? error.message : String(error)}`)
+      await logStore.append(`[preset] file preview rejected: ${error instanceof Error ? error.name : 'Error'}`).catch(() => {})
+      if (notifyFailure && mainWindow && !mainWindow.isDestroyed()) {
+        await dialog.showMessageBox(mainWindow, {
+          type: 'warning', title: '无法预览场景套装',
+          message: '无法打开这份场景套装。请确认文件完整，再从「备份与迁移」选择它以查看详细信息。',
+          buttons: ['关闭'],
+        }).catch(() => {})
+      }
+      return false
     }
   }
   desktopIngress.setDispatchers({ deepLink: dispatchDeepLink, presetFile: dispatchPresetFile })

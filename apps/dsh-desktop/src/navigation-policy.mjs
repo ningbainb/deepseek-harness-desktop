@@ -2,6 +2,7 @@ import { runBestEffort } from './best-effort-events.mjs'
 import { desktopRuntimeOrigin } from './runtime-origin.mjs'
 
 export const EXTERNAL_URL_OPEN_CHANNEL = 'desktop:external-url-open'
+export const RELAY_BROWSER_SETTLE_CHANNEL = 'desktop:relay-browser-settle'
 
 export function trustedExternalUrl(target, runtimeOrigin) {
   if (typeof target !== 'string' || target.length > 8192 || /[\u0000-\u0020\u007f]/u.test(target)) return undefined
@@ -16,17 +17,26 @@ export function trustedExternalUrl(target, runtimeOrigin) {
   }
 }
 
-export function installTrustedExternalOpenPolicy({ webContents, getRuntimeOrigin, openExternal }) {
+export function installTrustedExternalOpenPolicy({ webContents, getRuntimeOrigin, openExternal, relayReturn, ownerWindow }) {
   if (typeof webContents.ipc?.handle !== 'function') return
-  webContents.ipc.handle(EXTERNAL_URL_OPEN_CHANNEL, async (event, target) => {
+  const trustedOrigin = event => {
     const runtime = desktopRuntimeOrigin(getRuntimeOrigin())
     if (runtime === undefined || event.senderFrame !== webContents.mainFrame
       || desktopRuntimeOrigin(event.senderFrame?.url) !== runtime) {
       throw new Error('external URL sender is not the active Runtime main frame')
     }
+    return runtime
+  }
+  if (relayReturn && ownerWindow) webContents.ipc.handle(RELAY_BROWSER_SETTLE_CHANNEL, (event, receipt) => {
+    trustedOrigin(event)
+    return relayReturn.settle(event.senderFrame, receipt)
+  })
+  webContents.ipc.handle(EXTERNAL_URL_OPEN_CHANNEL, async (event, target) => {
+    const runtime = trustedOrigin(event)
     const url = trustedExternalUrl(target, runtime)
     if (url === undefined) throw new Error('external URL target is not an allowed web URL')
     await openExternal(url)
+    relayReturn?.opened(url, event.senderFrame, ownerWindow)
     return true
   })
 }
@@ -80,8 +90,8 @@ function installOAuthPopupPolicy({ browserWindow, openExternal, onError }) {
   })
 }
 
-export function installNavigationPolicy({ webContents, getRuntimeOrigin, openExternal, onError = () => {} }) {
-  installTrustedExternalOpenPolicy({ webContents, getRuntimeOrigin, openExternal })
+export function installNavigationPolicy({ webContents, getRuntimeOrigin, openExternal, onError = () => {}, relayReturn, ownerWindow }) {
+  installTrustedExternalOpenPolicy({ webContents, getRuntimeOrigin, openExternal, relayReturn, ownerWindow })
   webContents.on('did-navigate', (_event, target) => {
     const runtime = desktopRuntimeOrigin(getRuntimeOrigin())
     if (!runtime || desktopRuntimeOrigin(target) !== runtime) return

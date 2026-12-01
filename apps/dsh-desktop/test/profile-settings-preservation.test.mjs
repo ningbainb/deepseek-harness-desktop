@@ -34,6 +34,18 @@ test('SDK in-place provider and retry configuration edits survive repeated start
   assert.equal(rebuild(rebuild(saved)), rebuild(saved))
 })
 
+test('a customized managed live-stats row never takes precedence over a later user opt-out on upgrade', () => {
+  const options = { minimalDefaults: true, migrateMinimalV1: true }
+  const saved = mergeDesktopPatch('', undefined, options).replace(DESKTOP_PATCH_END,
+    `- id: live-stats\n  disabled: false\n  config: { retained: true }\n${DESKTOP_PATCH_END}`)
+    + '\n- id: live-stats\n  disabled: true\n'
+  const rebuilt = mergeDesktopPatch(saved, undefined, options)
+  assert.deepEqual(parse(rebuilt).filter(row => row.id === 'live-stats'), [
+    { id: 'live-stats', disabled: false, config: { retained: true } },
+    { id: 'live-stats', disabled: true },
+  ])
+})
+
 test('managed inserts preserve changed and additional children without double mounting', () => {
   const document = parseDocument(bootstrap())
   const index = document.contents.items.findIndex((_item, position) => document.getIn([position, 'insert', 0, 'id']) === 'directory-picker-desktop-host')

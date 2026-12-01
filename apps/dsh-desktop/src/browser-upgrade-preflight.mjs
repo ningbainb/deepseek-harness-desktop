@@ -2,6 +2,7 @@ import { lstat, readFile, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { parseDocument } from 'yaml'
 import { createBrowserComponentManager } from './browser-component.mjs'
+import { usesMinimalDesktopDefaults } from './profile-defaults.mjs'
 
 export async function assertBrowserPreflightPath(path) {
   for (let ancestor = resolve(path); ; ancestor = dirname(ancestor)) {
@@ -100,7 +101,7 @@ export async function prepareInstalledBrowserUpgrade({ home, archivePath, onProg
   for (const entry of entries) {
     if (entry.isSymbolicLink()) throw Error('Browser component active directory contains a link')
   }
-  if (manifest.dsh.profile.desktopDefaults === 'minimal-v1') {
+  if (usesMinimalDesktopDefaults(manifest.dsh.profile.desktopDefaults)) {
     const used = entries.some(entry => entry.isDirectory() && /^\d+\.\d+\.\d+-(?:win32|darwin|linux)-(?:x64|arm64)$/.test(entry.name))
     if (!used) return { prepared: false, reason: 'unused-minimal' }
   }

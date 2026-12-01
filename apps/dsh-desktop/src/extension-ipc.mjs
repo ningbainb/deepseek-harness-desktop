@@ -1,6 +1,6 @@
 import { lstat, mkdir, readFile, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises'
 import { parse, stringify } from 'yaml'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
 import semver from 'semver'
 
 import { COMMUNITY_PLUGIN_CATALOG, resolveCommunityPluginUrl } from './extensions/community-catalog.mjs'
@@ -1353,24 +1353,32 @@ export function registerExtensionIpc({
     await controller.start()
     return Object.freeze({ restarted: true })
   }))
-  handleExtension('extensions:preset-export', async () => {
+  handleExtension('extensions:preset-export', async (_event, format = 'dshpreset') => {
     if (presetService === undefined) throw new Error('preset service is unavailable')
+    if (format !== 'dshpack' && format !== 'dshpreset') throw new TypeError('unsupported preset export format')
+    const label = format === 'dshpack' ? '场景套装' : '预设'
     const result = await dialog.showSaveDialog(getWindow(), {
-      title: '导出当前环境预设',
-      buttonLabel: '保存预设',
-      defaultPath: `deepseek-harness-${new Date().toISOString().slice(0, 10)}.dshpreset`,
-      filters: [{ name: 'DeepSeek Harness 环境预设', extensions: ['dshpreset'] }],
+      title: `导出${label}`,
+      buttonLabel: `保存${label}`,
+      defaultPath: `deepseek-harness-${new Date().toISOString().slice(0, 10)}.${format}`,
+      filters: [{ name: `DeepSeek Harness ${label}`, extensions: [format] }],
     })
     if (result.canceled || !result.filePath) return Object.freeze({ canceled: true })
-    const exported = await presetService.exportFile(result.filePath)
+    const extension = extname(result.filePath).toLowerCase()
+    if (extension !== '.dshpack' && extension !== '.dshpreset') {
+      throw new TypeError('unsupported preset export file extension')
+    }
+    const exported = await presetService.exportFile(result.filePath, extension === '.dshpack'
+      ? { name: 'DeepSeek Harness Desktop scene pack' }
+      : undefined)
     return Object.freeze({ canceled: false, ...exported })
   })
   handleExtension('extensions:preset-select', async () => {
     if (presetService === undefined) throw new Error('preset service is unavailable')
     const result = await dialog.showOpenDialog(getWindow(), {
-      title: '选择 Desktop Preset',
+      title: '选择场景套装或兼容预设',
       properties: ['openFile'],
-      filters: [{ name: 'DeepSeek Harness Preset', extensions: ['dshpreset'] }],
+      filters: [{ name: 'DeepSeek Harness 场景套装与兼容预设', extensions: ['dshpack', 'dshpreset'] }],
     })
     if (result.canceled || result.filePaths.length !== 1) return Object.freeze({ canceled: true })
     return Object.freeze({ canceled: false, plan: await presetService.previewFile(result.filePaths[0]) })

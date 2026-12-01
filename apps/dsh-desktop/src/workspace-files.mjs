@@ -98,6 +98,10 @@ export async function resolveWorkspaceFileOpenTarget({
 export async function openWorkspaceFile({ shell, request, ...options } = {}) {
   if (typeof shell?.openPath !== 'function') throw new TypeError('desktop Shell openPath is required')
   const target = await resolveWorkspaceFileOpenTarget({ request, ...options })
+  if (request?.reveal === true && typeof shell.showItemInFolder === 'function') {
+    shell.showItemInFolder(target)
+    return Object.freeze({ opened: true })
+  }
   const result = await shell.openPath(target)
   if (typeof result === 'string' && result.length > 0) return Object.freeze({ opened: false, reason: 'shell-failed' })
   return Object.freeze({ opened: true })

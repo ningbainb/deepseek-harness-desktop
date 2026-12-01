@@ -26,6 +26,7 @@ import { DESKTOP_LAN_GATEWAY_STATES, isPrivateLanIpv4 } from './local-lan-gatewa
 import { DESKTOP_DISTRIBUTION_IDENTITY } from './distribution-identity.mjs'
 import { assertDockPlugin } from './dock-pages.mjs'
 import { canonicalDesktopPackage } from './desktop-package-identity.mjs'
+import { presetFileFrom } from './deep-links.mjs'
 
 // 'launch-builtins' was accepted here through 3.0.x. It had no implementation
 // and no caller, so it fell through to the exit branch below - sending it quit
@@ -475,6 +476,7 @@ export function registerDesktopIpc({
   createAcpInteractionProof = () => undefined,
   confirmMcpAppTool = () => undefined,
   confirmCheckpointRestore = () => undefined,
+  undoFileOrganization = () => ({ status: 'failed' }),
   controller,
   runtimeProvider = controller,
   getWindow,
@@ -491,9 +493,12 @@ export function registerDesktopIpc({
   claimDockEntry = async () => false,
   dismissDockNudge = async () => false,
   openExtensionDock = async () => false,
+  openExtensions,
   onPluginInstallRequest = async () => { throw new Error('plugin install requests are unavailable') },
+  onScenePackDrop,
   setWindowChromeTheme,
   claimStarPrompt,
+  recordStarPromptSuccess,
   claimReleaseGuide,
   getUpdateController,
   getRepairStatus = async () => undefined,
@@ -560,8 +565,11 @@ export function registerDesktopIpc({
     'desktop:dock-entry-state',
     'desktop:dock-nudge-dismiss',
     'desktop:dock-open',
+    'desktop:open-extensions',
     'desktop:window-chrome-theme',
     'desktop:star-prompt-claim',
+    'desktop:star-prompt-success',
+    'desktop:scene-pack-drop',
     'desktop:release-guide-claim',
     'desktop:release-guide-state',
     'desktop:update-status',
@@ -591,6 +599,8 @@ export function registerDesktopIpc({
     'desktop:workspace-file-open',
     'desktop:acp-interaction-proof',
     'desktop:mcp-app-tool-confirm',
+    'desktop:checkpoint-restore-confirm',
+    'desktop:file-organizer-undo',
     'desktop:conversation-import-open',
     'desktop:conversation-import-probe',
     'desktop:conversation-import-scan',
@@ -643,6 +653,14 @@ export function registerDesktopIpc({
   handle('desktop:acp-interaction-proof', [main], (event, _surface, operation, bodyJson) => createAcpInteractionProof(event, operation, bodyJson))
   handle('desktop:mcp-app-tool-confirm', [main], (event, _surface, challengeId) => confirmMcpAppTool(event, challengeId))
   handle('desktop:checkpoint-restore-confirm', [main], (event, _surface, challengeId) => confirmCheckpointRestore(event, challengeId))
+  handle('desktop:file-organizer-undo', [main], (event, _surface, sessionId, journalId) => undoFileOrganization(event, sessionId, journalId))
+  if (openExtensions) {
+    handle('desktop:open-extensions', main, async (_event, _surface, payload) => {
+      const tab = payload !== null && typeof payload === 'object' ? payload.tab : undefined
+      await openExtensions(typeof tab === 'string' ? { tab } : {})
+      return true
+    })
+  }
   handle('desktop:repair-status', main, async () => {
     try {
       return publicRepairStatus(await getRepairStatus())
@@ -693,6 +711,13 @@ export function registerDesktopIpc({
     opened: await openExtensionDock(normalizeDesktopDockOpenOptions(rawOptions)) === true,
   }))
   handle('desktop:star-prompt-claim', main, async () => await claimStarPrompt?.() === true)
+  handle('desktop:star-prompt-success', main, async (_event, _surface, sessionId, turn) =>
+    await recordStarPromptSuccess?.(sessionId, turn) === true)
+  handle('desktop:scene-pack-drop', main, async (_event, _surface, rawPath) => {
+    const path = presetFileFrom([rawPath])
+    if (!path || !/\.dshpack$/iu.test(path)) return false
+    return await onScenePackDrop?.(path) === true
+  })
   handle('desktop:release-guide-claim', main, async () => await claimReleaseGuide?.() === true)
   handle('desktop:release-guide-state', main, async () => (await getReleaseGuideState?.()) ?? {
     available: false,

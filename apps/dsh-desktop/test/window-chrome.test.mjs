@@ -475,10 +475,14 @@ test('window chrome applies CSS before mounting the main-window Help surface', a
   }), true)
   assert.equal(calls[0][0], 'css')
   assert.deepEqual(calls[0][2], { cssOrigin: 'author' })
-  assert.equal(calls[1][0], 'script')
-  assert.equal(calls[1][2], true)
-  assert.match(calls[1][1], /"showHelpMenu":true/)
-  assert.match(calls[1][1], /"showToolsMenu":true/)
+  assert.match(calls[0][1], /@layer dsh-base, dsh-skin, dsh-plugin-layout, dsh-desktop-invariants;/u)
+  assert.equal(calls[1][0], 'css')
+  assert.deepEqual(calls[1][2], { cssOrigin: 'user' })
+  assert.match(calls[1][1], /@layer dsh-desktop-invariants.*height: var\(--dsh-desktop-content-height\) !important;/su)
+  assert.equal(calls[2][0], 'script')
+  assert.equal(calls[2][2], true)
+  assert.match(calls[2][1], /"showHelpMenu":true/)
+  assert.match(calls[2][1], /"showToolsMenu":true/)
 })
 
 test('window chrome follows page navigations and can be detached', () => {

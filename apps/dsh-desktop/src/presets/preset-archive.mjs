@@ -1,6 +1,7 @@
 import { zipCentralEntries } from '../zip-central-directory.mjs'
 import { createHash } from 'node:crypto'
-import { readFile, writeFile } from 'node:fs/promises'
+import { constants } from 'node:fs'
+import { open, writeFile } from 'node:fs/promises'
 
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import semver from 'semver'
@@ -365,7 +366,30 @@ export function readPresetBuffer(raw) {
 }
 
 export async function readPresetFile(path) {
-  return readPresetBuffer(await readFile(path))
+  return readPresetBuffer(await readPresetFileBytes(path))
+}
+
+/** Apply the archive byte limit before allocating the complete input. */
+export async function readPresetFileBytes(path) {
+  const handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+  try {
+    const info = await handle.stat()
+    if (!info.isFile() || info.size === 0 || info.size > PRESET_LIMITS.archiveBytes) {
+      throw new TypeError('preset archive size is invalid')
+    }
+    // Read at most one extra byte to catch a file that changes during input.
+    const output = Buffer.allocUnsafe(info.size + 1)
+    let bytes = 0
+    while (bytes < output.length) {
+      const { bytesRead } = await handle.read(output, bytes, output.length - bytes, bytes)
+      if (bytesRead === 0) break
+      bytes += bytesRead
+    }
+    if (bytes !== info.size) throw new TypeError('preset archive changed during read')
+    return output.subarray(0, bytes)
+  } finally {
+    await handle.close()
+  }
 }
 
 function normalizeSkillFiles(skills = {}) {

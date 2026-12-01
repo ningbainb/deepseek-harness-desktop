@@ -1,12 +1,12 @@
 const locales = {
   zh: {
     label: '套件组件', loading: '正在读取组件目录…', retry: '重新读取', failed: '未能读取组件目录，请重试。',
-    defaults: '新装时，桌宠和实时统计默认关闭，可按需开启。浏览器和电脑操控需要你选择驱动并授权。升级沿用你的设置。',
+    defaults: '“已安装”里可以查看和切换工作台功能。新装默认开启实时统计，桌宠可在设置中开关。浏览器和电脑操控需要你选择驱动并授权。升级沿用你的设置。',
     why: '部分功能为什么默认关闭？', author: '套件作者', feature: '工作台功能', desktop: '桌面支持', compatibility: '兼容入口', configure: '打开设置', open: '打开工具',
   },
   en: {
     label: 'Suite modules', loading: 'Loading modules…', retry: 'Retry', failed: 'Could not load suite modules.',
-    defaults: 'New installations leave the pet and live statistics off until you choose to enable them. Browser and computer control require a driver and permission. Upgrades retain your settings.',
+    defaults: 'Open Installed to see which workbench features are enabled and change them. Live statistics are on by default on new installations. You can turn the pet on or off in settings. Browser and computer control require a driver and permission. Upgrades retain your settings.',
     why: 'Why are some features off by default?', author: 'Suite author', feature: 'Workbench features', desktop: 'Desktop support', compatibility: 'Compatibility', configure: 'Open settings', open: 'Open tool',
   },
 }

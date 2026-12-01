@@ -126,6 +126,39 @@ test('migration isolates unknown sources and refuses a pre-existing unowned targ
   assert.equal(await readFile(join(target, 'foreign.txt'), 'utf8'), 'do not overwrite')
 })
 
+test('migration suspends active schedules in the SQLite task authority and preserves the source', async (t) => {
+  const { source, target, journal } = await fixture(t)
+  await writeCommunitySource(source)
+  const { HostTaskStoreV3 } = await import('@ningbainb/dsh-client-ui-task-board/host-ledger')
+  const ledgerPath = join('profiles', 'desktop', 'state', 'task-board', 'tasks-v3.json')
+  const sourceStore = new HostTaskStoreV3({ path: join(source, ledgerPath), storage: 'sqlite' })
+  try {
+    await sourceStore.save({ projects: [], tasks: [{
+      id: 'sqlite-alarm', title: 'Test alarm', description: '', prompt: 'Test command',
+      status: 'todo', createdAt: 1, updatedAt: 1, executions: [],
+      schedule: { enabled: true, cron: '0 9 * * *', queuedAt: 10 },
+    }], evidences: [] })
+  } finally {
+    await sourceStore.close()
+  }
+  const migration = new CommunityHomeMigration({ sourceHome: source, targetHome: target, journalPath: journal, desktopVersion: '6.0.0' })
+  const result = await migration.prepare()
+  assert.equal(result.state, 'TARGET_PREPARED')
+  const imported = new HostTaskStoreV3({ path: join(target, ledgerPath), storage: 'sqlite' })
+  const retained = new HostTaskStoreV3({ path: join(source, ledgerPath), storage: 'sqlite' })
+  try {
+    const importedSchedule = (await imported.load()).tasks[0].schedule
+    assert.equal(importedSchedule.enabled, false)
+    assert.equal(importedSchedule.queuedAt, undefined)
+    assert.equal((await retained.load()).tasks[0].schedule.enabled, true)
+    const takeover = JSON.parse(await readFile(join(target, 'community', 'migrations', `automation-takeover-${result.transactionId}.json`), 'utf8'))
+    assert.deepEqual(takeover.schedules.map(schedule => schedule.taskId), ['sqlite-alarm'])
+  } finally {
+    await imported.close()
+    await retained.close()
+  }
+})
+
 for (const legacyDesktopVersion of ['3.3.0', '3.4.0', '3.5.0']) {
   test(`migration preserves 3.x user data from ${legacyDesktopVersion}`, async (t) => {
     const { source, target, journal } = await fixture(t)

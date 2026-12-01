@@ -42,6 +42,8 @@ test('the Dock can browse bundled modules without loading their implementations 
       assert.match(panel.querySelector('output').textContent, /@ningbainb\/dsh-ssh.*MIT/s)
       const why = panel.querySelector('details')
       assert.equal(why?.open, false, 'show an explanation only when requested')
+      assert.match(why.textContent, /Open Installed/)
+      assert.match(why.textContent, /Live statistics are on by default on new installations/)
       const open = panel.querySelector('output button')
       assert.equal(open.textContent, 'Open tool')
       open.click()
@@ -72,5 +74,7 @@ test('suite catalog failures are retryable and user-provided markup stays text',
     await tick()
     assert.equal(panel.querySelectorAll('script, img').length, 0)
     assert.equal(panel.querySelector('option').textContent, '<script>name</script>')
+    assert.match(panel.querySelector('details').textContent, /“已安装”里可以查看和切换/)
+    assert.match(panel.querySelector('details').textContent, /新装默认开启实时统计/)
   } finally { dom.window.close() }
 })

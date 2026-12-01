@@ -21,6 +21,7 @@ import {
   classifyDesktopProfileBootstrapFailure,
   CODEX_PROVIDER_CONFLICTS,
   DESKTOP_PATCH_CONFIG,
+  DESKTOP_PATCH_END,
   DESKTOP_PROFILE_FAILURE_CATEGORIES,
   DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES,
   DEPENDENCY_ONLY_BUNDLES,
@@ -93,6 +94,7 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
     'web-ui-desktop-launcher',
     'web-ui-describe-image',
     'chat-artifacts',
+    'council',
     'win-control',
     'windows-mcp-bridge',
     'fast-ops',
@@ -115,7 +117,7 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
     'ui-community-plugins': 'web-ui-community-plugins',
     'ui-skin-center': 'web-ui-skin-center',
   }
-  assert.equal(legacyIds.size, 34)
+  assert.equal(legacyIds.size, 35)
   assert.equal(BUILTIN_BUNDLES.filter(name => name === legacy || name === alpha).length, 1,
     'the two aggregate patches reuse loader IDs and must not be mounted together')
   const active = BUILTIN_BUNDLES.includes(alpha) ? alpha : legacy
@@ -207,6 +209,44 @@ test('upgrades canonical and legacy Desktop manifests, YAML name guards and Node
   assert.equal(desktopFamilyPackage('@ningbainb/dsh-liangshen'), '@linxin666/dsh-liangshen')
   assert.equal(desktopFamilyPackage('@linxin666/dsh-skins'), '@linxin666/dsh-skins')
 })
+
+for (const variant of ['stock', 'profile-override', 'home-override', 'modified-managed', 'unversioned']) {
+  test(`upgrades the prior live-stats default while preserving ${variant} profile intent`, async t => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-plugin-defaults-'))
+    t.after(() => rm(dshHome, { recursive: true, force: true }))
+    const options = { dshHome, packageRoots: new Map() }
+    const { profileDir, manifest } = await ensureDesktopProfile(options)
+    const profilePath = join(profileDir, 'cordis.patch.yml')
+    const homePath = join(dshHome, 'cordis.patch.yml')
+    const previous = await readFile(profilePath, 'utf8')
+    const oldDefault = '- id: live-stats\n  disabled: true\n'
+    const modified = variant === 'modified-managed' ? '  config: { keepMe: true }\n' : ''
+    const userOverride = "- id: live-stats\n  name: '@linxin666/dsh-live-stats'\n  disabled: true\n"
+    await writeFile(profilePath, previous.replace(oldDefault, '').replace(DESKTOP_PATCH_END, oldDefault + modified + DESKTOP_PATCH_END)
+      + (variant === 'profile-override' ? userOverride : ''))
+    await writeFile(homePath, variant === 'home-override' ? userOverride : '[]\n')
+    if (variant === 'unversioned') delete manifest.dsh.profile.desktopDefaults
+    else manifest.dsh.profile.desktopDefaults = 'minimal-v1'
+    await writeFile(join(profileDir, 'package.json'), JSON.stringify(manifest))
+
+    const refreshed = await ensureDesktopProfile(options)
+    assert.equal(refreshed.manifest.dsh.profile.desktopDefaults, variant === 'unversioned' ? 'legacy-preserved' : 'minimal-v2')
+    const profileRows = parse(await readFile(profilePath, 'utf8'))
+    const homeRows = parse(await readFile(homePath, 'utf8'))
+    const overrides = [...profileRows, ...homeRows].filter(row => row.id === 'live-stats')
+    const expected = { id: 'live-stats', disabled: true }
+    if (variant.endsWith('-override')) expected.name = '@ningbainb/dsh-live-stats'
+    if (modified) expected.config = { keepMe: true }
+    assert.deepEqual(overrides, variant === 'stock' ? [] : [expected])
+    assert.equal((await ensureDesktopProfile(options)).changed, false)
+
+    if (variant === 'stock') {
+      await writeFile(profilePath, (await readFile(profilePath, 'utf8')).replace(DESKTOP_PATCH_END, oldDefault + DESKTOP_PATCH_END))
+      await ensureDesktopProfile(options)
+      assert.deepEqual(parse(await readFile(profilePath, 'utf8')).filter(row => row.id === 'live-stats'), [expected])
+    }
+  })
+}
 
 test('nbfast upgrades both legacy package identities to one mount and preserves tagged settings in profile and home', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'nbfast-profile-upgrade-'))
@@ -1570,6 +1610,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     '@ningbainb/dsh-tool-describe-image',
     '@ningbainb/dsh-agent-inbox',
     '@ningbainb/dsh-chat-artifacts',
+    '@ningbainb/dsh-council',
     '@ningbainb/dsh-checkpoints',
     '@ningbainb/dsh-data-location',
     '@ningbainb/dsh-doc-ingest',
@@ -1633,7 +1674,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     assert.equal(manifest.version, version, `${name} must use its reviewed public release`)
   }
   for (const packageName of DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES) {
-    assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-privacy-shield|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-win-control|nbfast|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
+    assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-council|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-privacy-shield|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-win-control|nbfast|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
   }
   const aionRoot = resolved.get('@ningbainb/dsh-client-ui-aionui-panel')
   assert.match(aionRoot, /packages[\\/]dsh-aionui-panel$/u)

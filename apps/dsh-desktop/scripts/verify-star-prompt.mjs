@@ -17,7 +17,7 @@ const temporary = await mkdtemp(resolve(tmpdir(), 'dsh-desktop-star-e2e-'))
 const userData = resolve(temporary, 'user-data')
 const dshHome = resolve(temporary, 'dsh-home')
 
-async function launchDesktop({ preview = false, blocker = false } = {}) {
+async function launchDesktop({ preview = false } = {}) {
   await seedPrimaryRuntimePermissionForTest({ userData })
   const instance = await electron.launch({
     executablePath: packagedExecutable || electronPath,
@@ -33,20 +33,6 @@ async function launchDesktop({ preview = false, blocker = false } = {}) {
     },
   })
   await useChineseFixtureLocale(instance)
-  if (blocker) await instance.context().addInitScript(() => {
-    document.addEventListener('DOMContentLoaded', () => {
-      if (location.protocol !== 'dsh-runtime:') return
-      const modal = document.createElement('section')
-      modal.id = 'star-ordering-fixture'
-      modal.setAttribute('role', 'dialog')
-      modal.style.cssText = 'position:fixed;inset:50px;z-index:2147483646;background:white;padding:30px'
-      const close = document.createElement('button')
-      close.textContent = 'Close ordering fixture'
-      close.addEventListener('click', () => modal.remove())
-      modal.append(close)
-      document.body.append(modal)
-    }, { once: true })
-  })
   return instance
 }
 
@@ -61,21 +47,43 @@ let electronApp
 try {
   await mkdir(userData, { recursive: true })
   await writeFile(resolve(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: ['3.4.0'] }), 'utf8')
-  electronApp = await launchDesktop({ blocker: true })
+  electronApp = await launchDesktop()
   const firstPage = await waitForHarnessPage(electronApp)
+  await firstPage.evaluate(() => {
+    const modal = document.createElement('section')
+    modal.id = 'star-ordering-fixture'
+    modal.setAttribute('role', 'dialog')
+    modal.style.cssText = 'position:fixed;inset:50px;z-index:2147483646;background:white;padding:30px'
+    const close = document.createElement('button')
+    close.textContent = 'Close ordering fixture'
+    close.addEventListener('click', () => modal.remove())
+    modal.append(close)
+    document.body.append(modal)
+  })
   const firstPrompt = firstPage.locator('#dsh-desktop-star-prompt[data-open="true"]')
   await firstPage.locator('#star-ordering-fixture').waitFor()
+  const reportSuccess = (turn) => firstPage.evaluate(turn => window.dshDesktop.recordStarPromptSuccess('star-e2e-fixture', turn), turn)
+  assert.equal(await reportSuccess(0), false, 'first completed turn cannot show a prompt')
+  assert.equal(await reportSuccess(0), false, 'the same completed turn cannot count twice')
+  assert.equal(await reportSuccess(1), false, 'second completed turn cannot show a prompt')
+  assert.equal(await firstPage.locator('#dsh-desktop-star-prompt').count(), 0)
+  assert.equal(await reportSuccess(2), true, 'third distinct completed turn makes the prompt eligible')
   await firstPage.waitForTimeout(1500)
   assert.equal(await firstPrompt.count(), 0, 'existing dialog must not be interrupted by the Star prompt')
   assert.deepEqual(JSON.parse(await readFile(resolve(userData, 'star-prompt-state.json'), 'utf8')).shownVersions, ['3.4.0'],
     'a blocked prompt must not consume its version claim')
   await firstPage.getByRole('button', { name: 'Close ordering fixture', exact: true }).click()
+  const intro = firstPage.getByRole('dialog').filter({ hasText: /内测声明|插件、技能和桌面核心功能在这里/u })
+  const proceed = intro.getByRole('button', { name: /^(继续|Continue)$/u }).last()
+  const later = firstPage.locator('[data-dsh-first-run-chooser]').getByRole('button', { name: /^(?:稍后再说|Maybe later)$/u })
   for (let attempt = 0; attempt < 120; attempt++) {
-    const intro = firstPage.getByRole('dialog').filter({ hasText: /内测声明|插件、技能和桌面核心功能在这里/u })
-    const proceed = intro.getByRole('button', { name: /^(继续|Continue)$/u }).last()
-    if (await proceed.isVisible().catch(() => false) && await proceed.isEnabled().catch(() => false)) {
+    if (await firstPrompt.isVisible()) break
+    if (await proceed.isVisible() && await proceed.isEnabled()) {
       assert.equal(await firstPrompt.count(), 0, 'native introductory dialog takes priority')
       await proceed.click()
+    } else if (await later.isVisible() && await later.isEnabled()) {
+      assert.equal(await firstPrompt.count(), 0, 'native first-run model chooser takes priority')
+      await later.click()
     }
     await firstPage.waitForTimeout(250)
   }
@@ -130,7 +138,7 @@ try {
   if (JSON.stringify(previewState) !== JSON.stringify(claimedState)) {
     throw new Error(`preview mode changed Star prompt state: ${JSON.stringify(previewState)}`)
   }
-  console.log('verified Star prompt waits for existing dialogs, appears once, preserves upgrade claims and preview behavior')
+  console.log('verified Star prompt waits for three completed turns and existing dialogs, appears once, preserves upgrade claims and preview behavior')
 } catch (error) {
   const runtimeLog = await readFile(resolve(userData, 'logs', 'runtime.log'), 'utf8').catch(() => '')
   if (runtimeLog) console.error(runtimeLog.split(/\r?\n/u).slice(-80).join('\n'))

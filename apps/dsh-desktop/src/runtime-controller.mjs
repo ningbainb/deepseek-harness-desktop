@@ -10,6 +10,7 @@ import {
   isDesktopWorkspaceFileOpenToken,
 } from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import { emitBestEffort } from './best-effort-events.mjs'
+import { RUNTIME_CREDENTIAL_HANDOFF_ENV } from './connectors/runtime-credential-storage.mjs'
 import { createLogStreamSanitizer } from './log-redaction.mjs'
 import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
 import { preparePrivacyWorkerEnvironment, readPrivacyPolicy } from './runtime-privacy-policy.mjs'
@@ -470,6 +471,7 @@ export class DshRuntimeController extends EventEmitter {
     transport = 'http',
     onReadyPort = () => {},
     environmentProvider = () => ({}),
+    credentialHandoff,
     workspaceFileOpenTokenFactory = createWorkspaceFileOpenCapabilityToken,
     preflight = () => {},
     now = Date.now,
@@ -518,6 +520,7 @@ export class DshRuntimeController extends EventEmitter {
     if (typeof preflight !== 'function') throw new TypeError('runtime preflight must be a function')
     if (typeof now !== 'function') throw new TypeError('runtime clock must be a function')
     this.environmentProvider = environmentProvider
+    this.credentialHandoff = credentialHandoff
     this.workspaceFileOpenTokenFactory = workspaceFileOpenTokenFactory
     this.preflight = preflight
     this.now = now
@@ -733,12 +736,20 @@ export class DshRuntimeController extends EventEmitter {
       delete environment[RUNTIME_PIPE_GENERATION_ENV]
     }
     let runtimeControlToken
+    let credentialTicket
     let readReadyUrl = parseDshReadyUrl
     try {
       const launchPatchFiles = validateRuntimePatchFiles(this.patchFilesProvider() ?? [])
       const runtimeCliPath = runtimeEntryPath(this.cliPath)
       const desktopRuntimeEntry = isOfficialDshCliPath(this.cliPath)
         || materializeRuntimeLauncherPath(runtimeCliPath) === DESKTOP_RUNTIME_LAUNCHER_PATH
+      delete environment[RUNTIME_CREDENTIAL_HANDOFF_ENV]
+      if (desktopRuntimeEntry) {
+        // Repair and staged candidate Hosts receive the locked service. Only
+        // the primary and builtins controllers are granted a key handoff.
+        credentialTicket = this.credentialHandoff?.()
+        environment[RUNTIME_CREDENTIAL_HANDOFF_ENV] = credentialTicket?.value ?? ''
+      }
       if (desktopRuntimeEntry) preparePrivacyWorkerEnvironment(environment, readPrivacyPolicy(this.dshHome).config)
       if (desktopRuntimeEntry) readReadyUrl = createDesktopReadyUrlReader()
       const shutdownControl = this.platform === 'win32' && desktopRuntimeEntry
@@ -776,10 +787,12 @@ export class DshRuntimeController extends EventEmitter {
         },
       )
       this.child = child
+      child.once('close', () => credentialTicket?.revoke())
       if (shutdownControl) shutdownControls.set(child, shutdownControl)
       this.startupPhases.complete(STARTUP_PHASES.RUNTIME_SPAWN)
       this.startupPhases.enter(STARTUP_PHASES.RUNTIME_READY)
     } catch (error) {
+      credentialTicket?.revoke()
       this.#failBeforeReady(error)
       return readyPromise
     }

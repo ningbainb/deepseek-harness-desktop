@@ -33,6 +33,7 @@ ipcRenderer.on('dock-settings:control-center-progress', (_event, progress) => {
 })
 
 contextBridge.exposeInMainWorld('dshDesktopTransport', Object.freeze({
+  settleRelayBrowser: (receipt) => ipcRenderer.invoke('desktop:relay-browser-settle', receipt),
   openExternalUrl: (url) => ipcRenderer.invoke('desktop:external-url-open', url),
   openRuntimeStream: (endpoint, payload) => ipcRenderer.invoke('desktop:runtime-stream-open', { endpoint, payload, flowControl: true }),
   acknowledgeRuntimeStream: (id, sequence) => ipcRenderer.invoke('desktop:runtime-stream-ack', id, sequence),

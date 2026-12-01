@@ -65,9 +65,13 @@ test('deep link routing queues until ready, deduplicates, and dispatches each ro
   assert.throws(() => router.dispatchValidated({ href: 'dsh://command/run' }), /allowlisted/u)
 })
 
-test('preset file arguments accept only absolute .dshpreset files', () => {
+test('scene pack arguments accept only absolute .dshpack and .dshpreset files', () => {
   const preset = resolve('portable.dshpreset')
+  const scenePack = resolve('portable.DSHPACK')
   assert.equal(presetFileFrom(['desktop.exe', preset]), preset)
+  assert.equal(presetFileFrom(['desktop.exe', scenePack]), scenePack)
   assert.equal(presetFileFrom(['desktop.exe', '.\\portable.dshpreset']), undefined)
+  assert.equal(presetFileFrom(['desktop.exe', '.\\portable.dshpack']), undefined)
   assert.equal(presetFileFrom(['desktop.exe', resolve('portable.txt')]), undefined)
+  assert.equal(presetFileFrom(['desktop.exe', resolve('portable.dshpack.zip')]), undefined)
 })

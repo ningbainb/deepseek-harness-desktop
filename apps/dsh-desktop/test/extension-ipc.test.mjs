@@ -1270,6 +1270,10 @@ test('preset file selection returns only a preview token and confirmed import us
     parsed: { manifest: { name: 'Portable' } },
   }
   const presetService = {
+    exportFile: async (path, options) => {
+      calls.push(['export', path, options])
+      return { packages: 1, skills: 0 }
+    },
     previewFile: async (path) => {
       calls.push(['preview', path])
       return { id: record.id, manifest: record.parsed.manifest, trust: { level: 'untrusted' } }
@@ -1287,7 +1291,15 @@ test('preset file selection returns only a preview token and confirmed import us
   const unregister = registerExtensionIpc({
     ipcMain,
     dialog: {
-      showOpenDialog: async () => ({ canceled: false, filePaths: ['C:\\private\\portable.dshpreset'] }),
+      showOpenDialog: async (_window, options) => {
+        assert.deepEqual(options.filters[0].extensions, ['dshpack', 'dshpreset'])
+        return { canceled: false, filePaths: ['C:\\private\\portable.dshpreset'] }
+      },
+      showSaveDialog: async (_window, options) => {
+        const [format] = options.filters[0].extensions
+        assert.ok(options.defaultPath.endsWith(`.${format}`))
+        return { canceled: false, filePath: `C:\\private\\portable.${format}` }
+      },
     },
     shell: {},
     getWindow: () => ({ isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) } }),
@@ -1313,6 +1325,14 @@ test('preset file selection returns only a preview token and confirmed import us
   const selected = await ipcMain.handlers.get('extensions:preset-select')()
   assert.equal(selected.canceled, false)
   assert.equal(JSON.stringify(selected).includes('C:\\private'), false)
+  const exportPreset = ipcMain.handlers.get('extensions:preset-export')
+  assert.deepEqual(await exportPreset(undefined, 'dshpack'), { canceled: false, packages: 1, skills: 0 })
+  assert.deepEqual(await exportPreset(), { canceled: false, packages: 1, skills: 0 })
+  assert.deepEqual(calls.filter(call => call[0] === 'export'), [
+    ['export', 'C:\\private\\portable.dshpack', { name: 'DeepSeek Harness Desktop scene pack' }],
+    ['export', 'C:\\private\\portable.dshpreset', undefined],
+  ])
+  await assert.rejects(exportPreset(undefined, 'zip'), /unsupported preset export format/u)
   const imported = await ipcMain.handlers.get('extensions:preset-import')(undefined, {
     id: record.id,
     confirmed: true,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { _electron as electron } from 'playwright'
@@ -19,6 +19,7 @@ const appPath = sourceMode ? electronPath : resolve(process.env.DSH_DESKTOP_E2E_
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-packaged-personalization-'))
 const userData = join(temporary, 'user-data')
 const dshHome = join(temporary, 'dsh-home')
+const documentsDirectory = join(temporary, 'documents')
 let app
 
 async function launch() {
@@ -32,6 +33,7 @@ async function launch() {
       DSH_DESKTOP_USER_DATA: userData,
       DSH_DESKTOP_DISABLE_UPDATES: '1',
       DSH_DESKTOP_VERIFY_UPDATER: '0',
+      DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
       DSH_HOME: dshHome,
       DSH_AGENTS_HOME: join(userData, 'agents'),
     },
@@ -45,8 +47,12 @@ async function launch() {
     diagnostics.push({ phase, time: Date.now(), ...event })
     if (diagnostics.length > 64) diagnostics.shift()
   }
-  page.on('requestfailed', request => record({ type: 'requestfailed', url: request.url(),
-    method: request.method(), resourceType: request.resourceType(), failure: request.failure() }))
+  page.on('requestfailed', request => {
+    const url = new URL(request.url())
+    const route = url.protocol === 'dsh-runtime:' && url.hostname === 'app' ? url.pathname : undefined
+    record({ type: 'requestfailed', route, method: request.method(), resourceType: request.resourceType(),
+      failure: request.failure() })
+  })
   page.on('pageerror', error => {
     errors.push(`pageerror:${error.message}`)
     record({ type: 'pageerror', message: error.message })
@@ -55,7 +61,8 @@ async function launch() {
     if (message.type() !== 'error') return
     if (/style-src 'self'/u.test(message.text())) return
     errors.push(`console:${message.text()}`)
-    record({ type: 'console', message: message.text(), location: message.location() })
+    const { lineNumber, columnNumber } = message.location()
+    record({ type: 'console', message: message.text(), lineNumber, columnNumber })
   })
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
   await page.waitForSelector('#dsh-desktop-window-chrome', { timeout: 120_000 })
@@ -111,6 +118,27 @@ async function saveMemory(memory) {
   return { enabled: await enabled.isChecked(), itemVisible: true, countOne: true }
 }
 
+async function taskLedger(page, write = false) {
+  return page.evaluate(async write => {
+    const route = '/api/dsh-task-board/v3'
+    let response = await fetch(route)
+    if (!response.ok) throw new Error(`Task Board read failed with ${response.status}`)
+    const document = await response.json()
+    if (!write) return document
+    document.tasks.push({
+      id: 'sqlite-fixture-task', title: 'Restart check', description: '', prompt: 'Local fixture',
+      status: 'todo', createdAt: 1, updatedAt: 1, executions: [],
+    })
+    response = await fetch(route, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(document),
+    })
+    if (!response.ok) throw new Error(`Task Board write failed with ${response.status}`)
+    return response.json()
+  }, write)
+}
+
 async function findFiles(directory) {
   const result = []
   let entries
@@ -118,18 +146,29 @@ async function findFiles(directory) {
   for (const entry of entries) {
     const filename = join(directory, entry.name)
     if (entry.isDirectory()) result.push(...await findFiles(filename))
-    else if (entry.name === 'memories.json') result.push(filename)
+    else if (entry.name === 'memories.v1.sqlite' || entry.name === 'memories.json') result.push(filename)
   }
   return result
 }
 
 try {
+  const profile = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profile, { recursive: true })
+  await mkdir(documentsDirectory, { recursive: true })
+  await writeFile(join(profile, 'cordis.patch.yml'), [
+    '- id: workspace-controller',
+    '  config:',
+    `    documentsDirectory: ${JSON.stringify(documentsDirectory)}`,
+    '',
+  ].join('\n'), 'utf8')
   const first = await launch()
   app = first.instance
   const firstSettings = await openSettings(first.page)
   const promptPass = await savePrompt(firstSettings.prompt)
   await openDockSetting(app, first.page, 'memory')
   const memoryPass = await saveMemory(firstSettings.memory)
+  const writtenTasks = await taskLedger(first.page, true)
+  assert.equal(writtenTasks.tasks.find(task => task.id === 'sqlite-fixture-task')?.title, 'Restart check')
   await closeSettings(firstSettings.settings)
   first.beginClose()
   await app.close()
@@ -137,6 +176,9 @@ try {
 
   const second = await launch()
   app = second.instance
+  const restoredTasks = await taskLedger(second.page)
+  assert.equal(restoredTasks.revision, writtenTasks.revision)
+  assert.equal(restoredTasks.tasks.find(task => task.id === 'sqlite-fixture-task')?.title, 'Restart check')
   const secondSettings = await openSettings(second.page)
   const promptEnabled = secondSettings.prompt.locator('input[type="checkbox"]').first()
   const promptContent = secondSettings.prompt.locator('textarea[placeholder="写下你希望模型长期遵循的工作偏好…"]')
@@ -168,7 +210,7 @@ try {
   assert.equal(await memoryContent.count(), 1)
   const savedMemorySection = secondSettings.memory.locator('section').first()
   assert.equal(await savedMemorySection.getByText('1 条', { exact: true }).count(), 1)
-  const restartPass = { promptRestored: true, memoryRestored: true, memoryEnabled: await secondSettings.memory.locator('input[type="checkbox"]').first().isChecked() }
+  const restartPass = { promptRestored: true, memoryRestored: true, taskRestored: true, memoryEnabled: await secondSettings.memory.locator('input[type="checkbox"]').first().isChecked() }
   await secondSettings.memory.getByRole('button', { name: '清空当前结果', exact: true }).click()
   await secondSettings.memory.getByRole('button', { name: '确认删除', exact: true }).click()
   await savedMemorySection.getByText('0 条', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
@@ -181,6 +223,7 @@ try {
 
   const memoryFiles = await findFiles(join(dshHome, 'memory'))
   assert.equal(memoryFiles.length, 1, JSON.stringify(memoryFiles))
+  assert.equal(basename(memoryFiles[0]), 'memories.v1.sqlite', 'the current Desktop profile persists memory in the Worker database')
   const invalidMemory = '{"version":1,"items":['
   await writeFile(memoryFiles[0], invalidMemory, 'utf8')
 

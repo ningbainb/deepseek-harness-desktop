@@ -5,11 +5,35 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
+import { dismissStartupContinuationDialogs } from '../scripts/dismiss-onboarding-fixture.mjs'
+import { selectSkinRegression, skinRegressionSuiteArgs } from '../scripts/skin-regression-fixture.mjs'
 
 test('regression suites classify their result only after their output pipes close', async () => {
   const source = await readFile(new URL('../scripts/run-regression-e2e.mjs', import.meta.url), 'utf8')
   assert.match(source, /child\.on\('close', \(code, signal\) =>/u)
   assert.doesNotMatch(source, /child\.on\('exit',/u)
+})
+
+test('startup continuation can settle before the deferred Star surface is mounted', async () => {
+  let starChecks = 0
+  let dialogChecks = 0
+  await dismissStartupContinuationDialogs({
+    async waitForTimeout() {},
+    locator() {
+      return {
+        async isVisible() { starChecks += 1; return false },
+      }
+    },
+    getByRole() {
+      return {
+        filter() {
+          return { async isVisible() { dialogChecks += 1; return false } }
+        },
+      }
+    },
+  })
+  assert.equal(starChecks, 8)
+  assert.equal(dialogChecks, 8)
 })
 
 test('CORE regression retains the real background-residency lifecycle verifier', async () => {
@@ -37,6 +61,21 @@ test('Windows source core runs the SSH, Composer/companion and LAN gateway fixtu
     assert.deepEqual(suites(true, environment).filter(suite => suite.script === script).map(suite => suite.args), [['--source']])
     assert.ok(suites(false, environment).every(suite => suite.script !== script))
   }
+})
+
+test('Skin Center runs once in source core and in the packaged release gate', async () => {
+  const runner = await readFile(new URL('../scripts/run-regression-e2e.mjs', import.meta.url), 'utf8')
+  const start = runner.indexOf('const CORE_SUITES = [')
+  const end = runner.indexOf('function runSuite(', start)
+  const suites = new Function('SOURCE_ONLY', 'process', `${runner.slice(start, end)}; return { CORE_SUITES, PACKAGED_SUITES }`)
+  const extract = list => list.filter(suite => suite.script === 'scripts/verify-skin-center.mjs')
+  const environment = { platform: 'win32', env: {} }
+  const source = suites(true, environment)
+  assert.equal(extract(source.CORE_SUITES).length, 1)
+  assert.equal(extract(source.PACKAGED_SUITES).length, 0)
+  const packaged = suites(false, environment)
+  assert.equal(extract(packaged.CORE_SUITES).length, 0)
+  assert.equal(extract(packaged.PACKAGED_SUITES).length, 1)
 })
 
 for (const completedAt of [89_999, 90_000, 90_001]) {
@@ -91,10 +130,11 @@ async function regressionFixture({ collectFailures, acceptedIssues = [], errorWi
     if (status === 'failed') throw Object.assign(new Error(suite.name), errorWithoutResult ? {} : { suiteResult: result })
     return result
   }
-  const main = new Function('IS_FULL', 'CORE_SUITES', 'PACKAGED_SUITES', 'COLLECT_FAILURES', 'runSuite', 'writeReceipt', 'acceptedIssues', 'process', 'console', 'setTimeout', 'prepareSourceSkins', `${source.slice(start, end)}; return main`)(
+  const main = new Function('IS_FULL', 'CORE_SUITES', 'PACKAGED_SUITES', 'COLLECT_FAILURES', 'runSuite', 'writeReceipt', 'acceptedIssues', 'process', 'console', 'setTimeout', 'prepareSourceSkins', 'SKIN_REGRESSION', 'skinRegressionSuiteArgs', `${source.slice(start, end)}; return main`)(
     true, suites.slice(0, 2), suites.slice(2), collectFailures, runSuite,
     receipt => receipts.push(structuredClone(receipt)), acceptedIssues, processFixture,
     { log: message => output.push(message), error: message => output.push(message) }, callback => callback(), prepareSourceSkins,
+    selectSkinRegression(['--full']), skinRegressionSuiteArgs,
   )
   return { main, executed, receipts, output, processFixture, preparations }
 }
@@ -162,10 +202,10 @@ test('disk checkpoints cannot claim completion or finishedAt until all suites fi
   const start = source.indexOf('function writeReceipt(')
   const end = source.indexOf('async function main()', start)
   assert.ok(start >= 0 && end > start)
-  const writer = new Function('RECEIPT_PATH', 'APP_DIR', 'VERSION', 'IS_FULL', 'SOURCE_ONLY', 'CORE_SUITES', 'PACKAGED_SUITES', 'acceptedIssues', 'repositoryCommit', 'releaseArtifactEvidence', 'process', 'relative', 'resolve', 'dirname', 'mkdirSync', 'writeFileSync', 'renameSync', 'rmSync', 'console', `${source.slice(start, end)}; return writeReceipt`)(
+  const writer = new Function('RECEIPT_PATH', 'APP_DIR', 'VERSION', 'IS_FULL', 'SOURCE_ONLY', 'CORE_SUITES', 'PACKAGED_SUITES', 'acceptedIssues', 'repositoryCommit', 'releaseArtifactEvidence', 'process', 'relative', 'resolve', 'dirname', 'mkdirSync', 'writeFileSync', 'renameSync', 'rmSync', 'console', 'SKIN_REGRESSION', `${source.slice(start, end)}; return writeReceipt`)(
     receiptPath, home, '4.4.1', true, false, [{}, {}], [{}], [],
     () => 'fixture-commit', () => undefined, { env: {}, pid: process.pid },
-    relative, resolve, dirname, mkdirSync, writeFileSync, renameSync, rmSync, { log() {} },
+    relative, resolve, dirname, mkdirSync, writeFileSync, renameSync, rmSync, { log() {} }, selectSkinRegression(['--full']),
   )
   const startedAt = Date.now()
   writer({ startedAt, finishedAt: startedAt + 1000, status: 'running', suites: [{ status: 'passed' }], terminal: false })
@@ -174,6 +214,7 @@ test('disk checkpoints cannot claim completion or finishedAt until all suites fi
   assert.equal(running.completedSuites, 1)
   assert.equal(running.totalSuites, 3)
   assert.equal(running.completed, false)
+  assert.equal(running.skinMatrix, 'full')
   assert.equal(Object.hasOwn(running, 'finishedAt'), false)
   assert.equal(running.updatedAt, new Date(startedAt + 1000).toISOString())
   const suites = [{ status: 'passed' }, { status: 'failed' }, { status: 'passed' }]

@@ -70,12 +70,16 @@ test('changing global team switch updates only defaultEnabled in a preserved man
 
 test('minimal defaults apply to new installations and preserve ambiguous legacy defaults', () => {
   const fresh = createDesktopProfileManifest()
-  assert.equal(fresh.dsh.profile.desktopDefaults, 'minimal-v1')
+  assert.equal(fresh.dsh.profile.desktopDefaults, 'minimal-v2')
   const legacy = createDesktopProfileManifest({ name: 'existing-user', dsh: { profile: { bundles: [] } } })
   assert.equal(legacy.dsh.profile.desktopDefaults, 'legacy-preserved')
   assert.equal(createDesktopProfileManifest({}, { isNewInstallation: false }).dsh.profile.desktopDefaults, 'legacy-preserved')
+  assert.equal(createDesktopProfileManifest({ dsh: { profile: { desktopDefaults: 'future-defaults' } } }).dsh.profile.desktopDefaults, 'future-defaults')
   const rows = parse(mergeDesktopPatch('', undefined, { minimalDefaults: true }))
-  for (const id of ['pet', 'dafeiyu-pet', 'live-stats']) assert.equal(rows.findLast(row => row.id === id)?.disabled, true)
+  for (const id of ['pet', 'dafeiyu-pet']) assert.equal(rows.findLast(row => row.id === id)?.disabled, true)
+  assert.deepEqual(rows.flatMap(row => row.insert ?? []).filter(row => row.id === 'live-stats'),
+    [{ id: 'live-stats', name: '@ningbainb/dsh-live-stats' }])
+  assert.ok(!rows.some(row => row.id === 'live-stats' && row.disabled === true))
   const saved = mergeDesktopPatch('', undefined, { minimalDefaults: true }) + '\n- id: pet\n  disabled: false\n'
   assert.equal(parse(mergeDesktopPatch(saved, undefined, { minimalDefaults: true })).findLast(row => row.id === 'pet').disabled, false)
 })

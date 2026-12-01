@@ -1,6 +1,7 @@
 /** Localize export failures without discarding the original diagnostic details. */
 export function presetExportFailureMessage(error) {
   const message = String(error?.message ?? error)
+  if (/unsupported preset export file extension/u.test(message)) return '请使用 .dshpack 或 .dshpreset 作为文件扩展名。'
   if (/lockfile is required|lockfile integrity is unavailable/u.test(message)) {
     return '社区插件缺少可验证的版本锁定信息，暂时无法导出。请检查社区插件的安装状态；导出不会自动安装插件或跳过它们。'
   }

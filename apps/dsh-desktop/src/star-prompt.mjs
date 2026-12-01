@@ -1,8 +1,11 @@
+import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { DESKTOP_MANIFEST_VERSION } from './app-version.mjs'
 import { deferModalReveal } from './modal-reveal.mjs'
 import { AFDIAN_SPONSOR_URL } from './community-links.mjs'
 import { renderQrDataUrl } from './optional-integrations.mjs'
 import { claimVersionPrompt } from './version-prompt-state.mjs'
+import { writeJsonAtomic } from './atomic-write-adapter.mjs'
 
 let sponsorQr
 export function renderSponsorQr() {
@@ -12,9 +15,25 @@ export function renderSponsorQr() {
 // Follow the shipped Desktop manifest so release bumps cannot leave this prompt stale.
 export const STAR_PROMPT_VERSION = DESKTOP_MANIFEST_VERSION
 const STAR_PROMPT_SURFACE_ID = 'dsh-desktop-star-prompt'
+const SUCCESSFUL_TURNS_REQUIRED = 3
+
+async function readStarPromptState(path, version) {
+  let state
+  try { state = JSON.parse(await readFile(path, 'utf8')) } catch (error) {
+    if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
+  }
+  const shownVersions = Array.isArray(state?.shownVersions)
+    ? [...new Set(state.shownVersions.filter(item => typeof item === 'string').slice(-32))]
+    : []
+  const completedTurns = state?.progressVersion === version && Array.isArray(state.completedTurns)
+    ? [...new Set(state.completedTurns.filter(item => typeof item === 'string' && /^[a-f0-9]{64}$/u.test(item)))].slice(0, SUCCESSFUL_TURNS_REQUIRED)
+    : []
+  return { shownVersions, completedTurns }
+}
 
 export class StarPromptStore {
   #operation = Promise.resolve()
+  #shown = false
 
   constructor({ path, targetVersion = STAR_PROMPT_VERSION } = {}) {
     if (!path) throw new TypeError('star prompt state path is required')
@@ -22,13 +41,47 @@ export class StarPromptStore {
     this.targetVersion = targetVersion
   }
 
-  claim(currentVersion) {
-    const operation = this.#operation.then(() => {
-      if (currentVersion !== this.targetVersion) return false
-      return claimVersionPrompt(this.path, currentVersion)
-    })
+  #serialize(action) {
+    const operation = this.#operation.then(action)
     this.#operation = operation.catch(() => {})
     return operation
+  }
+
+  recordSuccess(sessionId, turn) {
+    if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 128
+      || !Number.isSafeInteger(turn) || turn < 0) return Promise.resolve(false)
+    return this.#serialize(async () => {
+      if (this.#shown) return false
+      const { shownVersions, completedTurns } = await readStarPromptState(this.path, this.targetVersion)
+      this.#shown = shownVersions.includes(this.targetVersion)
+      if (this.#shown || completedTurns.length >= SUCCESSFUL_TURNS_REQUIRED) return false
+      const key = createHash('sha256').update(JSON.stringify([sessionId, turn])).digest('hex')
+      if (completedTurns.includes(key)) return false
+      completedTurns.push(key)
+      await writeJsonAtomic(this.path, { schemaVersion: 1, shownVersions, progressVersion: this.targetVersion, completedTurns })
+      return completedTurns.length === SUCCESSFUL_TURNS_REQUIRED
+    })
+  }
+
+  claim(currentVersion) {
+    return this.#serialize(async () => {
+      if (currentVersion !== this.targetVersion) return false
+      const { shownVersions, completedTurns } = await readStarPromptState(this.path, currentVersion)
+      this.#shown = shownVersions.includes(currentVersion)
+      if (this.#shown || completedTurns.length < SUCCESSFUL_TURNS_REQUIRED) return false
+      const claimed = await claimVersionPrompt(this.path, currentVersion)
+      this.#shown = true
+      return claimed
+    })
+  }
+
+  isEligible() {
+    return this.#serialize(async () => {
+      if (this.#shown) return false
+      const { shownVersions, completedTurns } = await readStarPromptState(this.path, this.targetVersion)
+      this.#shown = shownVersions.includes(this.targetVersion)
+      return !this.#shown && completedTurns.length >= SUCCESSFUL_TURNS_REQUIRED
+    })
   }
 }
 
@@ -428,9 +481,11 @@ export function createStarPromptSurfaceScript({ forceVisible = false, showDelayM
   const options = JSON.stringify({ forceVisible, showDelayMs, sponsorUrl: AFDIAN_SPONSOR_URL, sponsorQrDataUrl: /^data:image\/png;base64,[a-zA-Z0-9+/=]+$/.test(sponsorQrDataUrl) ? sponsorQrDataUrl : '' })
   return `(() => {
     const id = '${STAR_PROMPT_SURFACE_ID}';
-    document.getElementById(id)?.remove();
     const api = window.dshDesktop;
     const options = ${options};
+    const existing = document.getElementById(id);
+    if (existing && !options.forceVisible) return false;
+    existing?.remove();
     const english = document.documentElement.lang.toLowerCase().startsWith('en');
     const isHarnessPage = location.protocol === 'dsh-runtime:' || location.protocol === 'http:' || location.protocol === 'https:';
     if (!options.forceVisible && (!isHarnessPage || typeof api?.claimStarPrompt !== 'function')) return false;
@@ -657,11 +712,11 @@ export async function applyStarPromptSurface({ webContents, forceVisible = false
   return webContents.executeJavaScript(createStarPromptSurfaceScript({ forceVisible, showDelayMs, sponsorQrDataUrl }), true)
 }
 
-export function installStarPromptSurface({ browserWindow, forceVisible = false, onError = () => {} }) {
+export function installStarPromptSurface({ browserWindow, forceVisible = false, isEligible = () => true, onError = () => {} }) {
   const { webContents } = browserWindow
-  const apply = () => {
-    void applyStarPromptSurface({ webContents, forceVisible }).catch(onError)
-  }
+  const apply = () => void (async () => {
+    if (forceVisible || await isEligible()) await applyStarPromptSurface({ webContents, forceVisible })
+  })().catch(onError)
   webContents.on('did-finish-load', apply)
   return () => webContents.removeListener('did-finish-load', apply)
 }

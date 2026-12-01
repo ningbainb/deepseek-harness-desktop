@@ -1490,7 +1490,7 @@ for (const button of document.querySelectorAll('[data-open-dock-tab], [data-open
 }
 const searchEntries = [
   ['皮肤与壁纸', '外观 试穿 配色 背景 Wallpaper 主题', 'skins-page-tab'],
-  ['模型与能力', '模型目录 图片输入 推理档位 供应商 bai 中转站 登录 账号 充值 API Key Codex ChatGPT 启用 停用 模型接入', 'models-page-tab'],
+  ['模型与能力', '模型目录 图片输入 推理档位 供应商 bai 中转站 连接聚合中转 聚合模型中转 Model Relay Claude GPT Gemini 登录 账号 充值 API Key Codex ChatGPT 启用 停用 模型接入', 'models-page-tab'],
   ['用量与余额', '统计 token 额度 套餐 费用 供应商', 'usage-tab'],
   ['会话管理', '聊天历史 搜索 归档 恢复 清理', 'sessions-tab'],
   ['共享浏览器', '独立组件 下载 取消 重试 浏览器权限', 'shared-browser-tab'],
@@ -2241,9 +2241,9 @@ restartRuntimeButton.addEventListener('click', () => {
     }
   })
 })
-document.querySelector('#export-preset').addEventListener('click', () => {
+function exportPortablePreset(button, format) {
   void extensionOperations.run(async () => {
-    const button = document.querySelector('#export-preset')
+    const savedLabel = format === 'dshpack' ? '场景套装' : 'Preset'
     const status = document.querySelector('#preset-export-status')
     const details = document.querySelector('#preset-export-details')
     const errorText = document.querySelector('#preset-export-error')
@@ -2256,12 +2256,12 @@ document.querySelector('#export-preset').addEventListener('click', () => {
     details.open = false
     errorText.textContent = ''
     try {
-      const result = await window.dshDesktop.exportPreset()
+      const result = await window.dshDesktop.exportPreset(format)
       status.dataset.state = result.canceled ? 'canceled' : 'success'
       status.textContent = result.canceled
         ? '已取消导出，未保存文件。'
-        : `Preset 已保存到所选位置（${result.packages} 个社区插件，${result.skills} 个技能，跳过 ${result.skipped?.length ?? 0} 项本机或敏感设置）。桌面版内置组件由软件提供，无需放入预设。`
-      if (!result.canceled) notify('Preset 已导出，校验通过。')
+        : `${savedLabel} 已保存到所选位置（${result.packages} 个社区插件，${result.skills} 个技能，跳过 ${result.skipped?.length ?? 0} 项本机或敏感设置）。桌面版内置组件由软件提供，无需放入预设。`
+      if (!result.canceled) notify(`${savedLabel} 已导出，校验通过。`)
     } catch (error) {
       status.dataset.state = 'error'
       status.textContent = presetExportFailureMessage(error)
@@ -2272,7 +2272,9 @@ document.querySelector('#export-preset').addEventListener('click', () => {
       button.textContent = label
     }
   })
-})
+}
+document.querySelector('#export-scene-pack').addEventListener('click', (event) => exportPortablePreset(event.currentTarget, 'dshpack'))
+document.querySelector('#export-preset').addEventListener('click', (event) => exportPortablePreset(event.currentTarget, 'dshpreset'))
 document.querySelector('#select-preset').addEventListener('click', () => {
   void extensionOperations.run(async () => {
     try {

@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { access, readdir, readFile, stat } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -69,7 +70,7 @@ if (!communityQr || communityQr !== await createCommunityQrImage()) {
 const desktopManifest = JSON.parse(await readFile(join(appDir, 'package.json'), 'utf8'))
 const unpackedModules = join(resources, 'app.asar.unpacked', 'node_modules')
 const packagingConfig = YAML.parse(await readFile(join(appDir, 'electron-builder.yml'), 'utf8'))
-const { packageSupportsPlatform, verifyWindowsOfficePayload } = afterPack
+const { packageSupportsPlatform, verifyWindowsAstPayload, verifyWindowsOfficePayload } = afterPack
 const ELECTRON_LOCALES = Object.freeze(['en-US.pak', 'zh-CN.pak', 'zh-TW.pak'])
 const requiredPackages = [
   ...DSH_BOOT_RUNTIME_PACKAGES,
@@ -96,6 +97,7 @@ const EXACT_PACKAGED_INTEGRATIONS = Object.freeze([
 const REQUIRED_NATIVE_BINDINGS = Object.freeze({
   'darwin-arm64': Object.freeze([
     '@img/sharp-darwin-arm64',
+    '@napi-rs/canvas-darwin-arm64',
     '@img/sharp-libvips-darwin-arm64',
     '@koromix/koffi-darwin-arm64',
     '@vscode/ripgrep-darwin-arm64',
@@ -104,6 +106,7 @@ const REQUIRED_NATIVE_BINDINGS = Object.freeze({
   ]),
   'win32-x64': Object.freeze([
     '@img/sharp-win32-x64',
+    '@napi-rs/canvas-win32-x64-msvc',
     '@koromix/koffi-win32-x64',
     '@vscode/ripgrep-win32-x64',
     'lightningcss-win32-x64-msvc',
@@ -111,6 +114,7 @@ const REQUIRED_NATIVE_BINDINGS = Object.freeze({
   ]),
   'linux-x64': Object.freeze([
     '@img/sharp-linux-x64',
+    '@napi-rs/canvas-linux-x64-gnu',
     '@img/sharp-libvips-linux-x64',
     '@koromix/koffi-linux-x64',
     '@vscode/ripgrep-linux-x64',
@@ -122,7 +126,7 @@ const REQUIRED_NATIVE_BINDINGS = Object.freeze({
 const requiredNativeBindings = REQUIRED_NATIVE_BINDINGS[
   `${TARGET_PLATFORM.platform}-${TARGET_PLATFORM.arch}`
 ] ?? []
-requiredPackages.push(...requiredNativeBindings)
+requiredPackages.push(...requiredNativeBindings, '@napi-rs/canvas')
 
 for (const packageName of requiredPackages) {
   const manifestPath = join(unpackedModules, ...packagePathSegments(packageName), 'package.json')
@@ -148,6 +152,7 @@ await access(join(
 ))
 
 if (TARGET_PLATFORM.platform === 'win32' && TARGET_PLATFORM.arch === 'x64') {
+  await verifyWindowsAstPayload(unpackedModules)
   await verifyWindowsOfficePayload(unpackedModules)
   await verifyWindowsSharpBinding(unpackedModules)
   await access(join(
@@ -172,6 +177,10 @@ if (TARGET_PLATFORM.platform === 'win32' && TARGET_PLATFORM.arch === 'x64') {
 }
 
 if (TARGET_PLATFORM.platform === process.platform && TARGET_PLATFORM.arch === process.arch) {
+  const loadDocumentDependency = createRequire(join(unpackedModules, '@ningbainb', 'dsh-doc-ingest', 'package.json'))
+  const { createCanvas } = loadDocumentDependency('@napi-rs/canvas')
+  const pageRaster = createCanvas(2, 2).toBuffer('image/png')
+  if (pageRaster.subarray(1, 4).toString() !== 'PNG') throw new Error('Packaged document rasterizer did not produce PNG')
   await import(pathToFileURL(join(unpackedModules, 'koffi', 'index.js')).href)
   await import(pathToFileURL(join(unpackedModules, 'sharp', 'dist', 'index.mjs')).href)
   await import(pathToFileURL(join(unpackedModules, 'lightningcss', 'node', 'index.mjs')).href)

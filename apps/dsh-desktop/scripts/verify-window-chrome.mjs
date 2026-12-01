@@ -12,6 +12,7 @@ import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { parseStartupTimings } from './startup-metrics.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { openNativeSettings } from './native-settings-fixture.mjs'
+import { verifyReleaseGuideNavigation } from './release-guide-navigation-fixture.mjs'
 import { SECONDARY_WINDOW_PARTITION } from '../src/electron-app.mjs'
 import { DEFAULT_STARTUP_TIMEOUT_MS } from '../src/runtime-controller.mjs'
 import { COMMUNITY_QQ_GROUP, COMMUNITY_QQ_URL } from '../src/community-links.mjs'
@@ -31,6 +32,7 @@ const releaseGuideScreenshotDir = process.env.DSH_DESKTOP_RELEASE_GUIDE_SCREENSH
   ? resolve(process.env.DSH_DESKTOP_RELEASE_GUIDE_SCREENSHOT_DIR) : undefined
 const diagnostic = { temporary, stage: 'startup' }
 const settingsActivationErrors = []
+const releaseGuideEvidence = []
 let electronApp
 let page
 
@@ -64,23 +66,31 @@ async function assertReleaseGuideLayout(guide) {
     const cards = [...list.querySelectorAll('article')]
     const rects = cards.map((el) => el.getBoundingClientRect())
     const bounds = panel.getBoundingClientRect()
-    const action = list.querySelector('button')
-    const actionBounds = action.getBoundingClientRect()
-    const copyBounds = action.closest('article').querySelector('.dsh-rg-copy').getBoundingClientRect()
+    const narrow = matchMedia('(max-width: 580px)').matches
+    const expectedColumns = narrow ? 1 : 2
+    const columns = new Set(rects.map(rect => Math.round(rect.left))).size
+    const cardActions = [...list.querySelectorAll('.dsh-rg-action')]
+    const actionsBelowCopy = cardActions.every(action => {
+      const copy = action.closest('article').querySelector('.dsh-rg-copy')
+      return action.getBoundingClientRect().top >= copy.getBoundingClientRect().bottom - 1
+    })
     return {
-      vertical: rects.every((r, i) => i === 0 || r.top >= rects[i - 1].bottom - 1),
+      expectedColumns,
+      columns,
+      rowsSeparated: rects.every((rect, index) => index < expectedColumns || rect.top >= rects[index - expectedColumns].bottom - 1),
       insideWindow: bounds.top >= 0 && bounds.bottom <= innerHeight + 1 &&
         bounds.left >= 0 && bounds.right <= innerWidth + 1,
       horizontalOverflow: list.scrollWidth - list.clientWidth,
-      narrow: matchMedia('(max-width: 520px)').matches,
-      actionBelowCopy: actionBounds.top >= copyBounds.bottom - 1,
+      actionsBelowCopy,
+      actionCount: cardActions.length,
       background: getComputedStyle(panel).backgroundColor,
     }
   })
-  assert.equal(layout.vertical, true, JSON.stringify(layout))
+  assert.equal(layout.columns, layout.expectedColumns, JSON.stringify(layout))
+  assert.equal(layout.rowsSeparated, true, JSON.stringify(layout))
   assert.equal(layout.insideWindow, true, JSON.stringify(layout))
   assert.ok(layout.horizontalOverflow <= 1, JSON.stringify(layout))
-  assert.equal(layout.actionBelowCopy, layout.narrow, JSON.stringify(layout))
+  assert.ok(layout.actionCount > 0 && layout.actionsBelowCopy, JSON.stringify(layout))
   assert.notEqual(layout.background, 'rgba(0, 0, 0, 0)')
 }
 
@@ -536,6 +546,9 @@ try {
     await page.waitForTimeout(300)
     await page.screenshot({ path: resolve(releaseGuideScreenshotDir, 'release-guide-light.png') })
   }
+  releaseGuideEvidence.push(await verifyReleaseGuideNavigation({
+    page, guide: releaseGuide, screenshots: releaseGuideScreenshotDir, sample: 'light',
+  }))
   // Keep the same window and dialog while exercising the narrow responsive layout.
   const viewportSession = await page.context().newCDPSession(page)
   try {
@@ -543,6 +556,9 @@ try {
     await page.waitForFunction(() => innerWidth === 375)
     await assertReleaseGuideLayout(releaseGuide)
     if (releaseGuideScreenshotDir) await page.screenshot({ path: resolve(releaseGuideScreenshotDir, 'release-guide-narrow.png') })
+    releaseGuideEvidence.push(await verifyReleaseGuideNavigation({
+      page, guide: releaseGuide, screenshots: releaseGuideScreenshotDir, sample: 'narrow', keyboard: true,
+    }))
   } finally {
     await viewportSession.send('Emulation.clearDeviceMetricsOverride')
     await viewportSession.detach()
@@ -665,6 +681,9 @@ try {
     await page.waitForTimeout(300)
     await page.screenshot({ path: resolve(releaseGuideScreenshotDir, 'release-guide-dark.png') })
   }
+  releaseGuideEvidence.push(await verifyReleaseGuideNavigation({
+    page, guide: releaseGuide, screenshots: releaseGuideScreenshotDir, sample: 'dark',
+  }))
   await page.keyboard.press('Escape')
   await releaseGuide.waitFor({ state: 'hidden', timeout: 5_000 })
   async function assertDialogUsesSafeViewport(dialog) {
@@ -802,12 +821,50 @@ try {
   } else {
     assert.match(pnpmShim, /pnpm\.(?:mjs|cjs)/u)
   }
+  // The Desktop overlay reads the Runtime document language. Exercise the
+  // other shipped locale within this isolated window, without changing the OS.
+  const previousLanguage = await page.locator('html').getAttribute('lang')
+  try {
+    await page.locator('html').evaluate(node => { node.lang = 'en' })
+    await whatsNewButton.click()
+    await page.locator('#dsh-desktop-release-guide[lang="en"][data-open="true"]').waitFor({ state: 'visible' })
+    await releaseGuide.getByRole('button', { name: 'Choose a model', exact: true }).waitFor()
+    releaseGuideEvidence.push(await verifyReleaseGuideNavigation({
+      page, guide: releaseGuide, screenshots: releaseGuideScreenshotDir, sample: 'en',
+    }))
+    await releaseGuide.locator('.dsh-rg-primary').click()
+    await releaseGuide.waitFor({ state: 'hidden' })
+  } finally {
+    await page.locator('html').evaluate((node, value) => {
+      if (value === null) node.removeAttribute('lang')
+      else node.lang = value
+    }, previousLanguage)
+  }
+  await whatsNewButton.click()
+  await releaseGuide.locator('.dsh-rg-grid').waitFor({ state: 'visible' })
+  await releaseGuide.getByRole('button', { name: /^(选择模型|Choose a model)$/iu }).click()
+  await releaseGuide.waitFor({ state: 'hidden' })
+  const modelPageDeadline = Date.now() + 60_000
+  let modelSettings
+  while (Date.now() < modelPageDeadline) {
+    const candidate = electronApp.windows().find(window => window.url().includes('desktop-dock-setting='))
+    if (candidate && await candidate.locator('[data-dsh-dock-settings="models"]').isVisible().catch(() => false)) {
+      modelSettings = candidate
+      break
+    }
+    await new Promise(resolveWait => setTimeout(resolveWait, 200))
+  }
+  assert.ok(modelSettings, 'Choosing a model in the reopened guide must open the real model settings')
+  await modelSettings.locator('[data-dsh-plugin="model-capabilities"]').last().waitFor({ state: 'visible' })
   assert.deepEqual(settingsActivationErrors, [], 'the settings plugin must activate in every Desktop window')
   const runtimeLog = await readFile(resolve(temporary, 'user-data', 'logs', 'runtime.log'), 'utf8')
   const startupTimings = parseStartupTimings(runtimeLog)
   console.log(`startup timings ${JSON.stringify(startupTimings)}`)
   console.log(`verified runtime window chrome at ${state.url}`)
   diagnostic.stage = 'complete'
+  if (releaseGuideScreenshotDir) {
+    await writeFile(resolve(releaseGuideScreenshotDir, 'release-guide-catalog.json'), JSON.stringify(releaseGuideEvidence, null, 2) + '\n')
+  }
 } catch (error) {
   diagnostic.error = error.stack
   throw error

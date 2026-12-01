@@ -5,7 +5,7 @@ import { dirname, join, relative, sep } from 'node:path'
 
 import YAML from 'yaml'
 
-import { createPresetBuffer, readPresetBuffer, selectPortableSettings } from './preset-archive.mjs'
+import { createPresetBuffer, readPresetBuffer, readPresetFileBytes, selectPortableSettings } from './preset-archive.mjs'
 
 const PLAN_TTL_MS = 15 * 60 * 1_000
 const MAX_OPEN_PLANS = 8
@@ -201,7 +201,7 @@ export class PresetService {
   }
 
   async previewFile(path) {
-    return this.previewBuffer(await readFile(path))
+    return this.previewBuffer(await readPresetFileBytes(path))
   }
 
   async previewBuffer(buffer) {

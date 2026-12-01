@@ -48,7 +48,7 @@ export function normalizeDeepLink(value, protocol = 'dsh', legacyProtocols = [])
 export function presetFileFrom(commandLine = []) {
   for (const value of commandLine) {
     if (typeof value !== 'string' || value.length === 0 || value.length > 32_767 || value.includes('\0')) continue
-    if (!/\.dshpreset$/iu.test(value) || !isAbsolute(value)) continue
+    if (!/\.(?:dshpack|dshpreset)$/iu.test(value) || !isAbsolute(value)) continue
     return normalize(value)
   }
   return undefined

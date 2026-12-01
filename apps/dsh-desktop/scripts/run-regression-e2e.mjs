@@ -15,6 +15,7 @@
  *   node scripts/run-regression-e2e.mjs --source               # Verify current source and rebuilt plugins
  *   node scripts/run-regression-e2e.mjs --core                 # Core regression
  *   node scripts/run-regression-e2e.mjs --full                 # Full regression
+ *   node scripts/run-regression-e2e.mjs --source --daily-skins # Representative skins and DPI for local iteration
  *   node scripts/run-regression-e2e.mjs --shard=1/4            # Run one weighted shard (1-based index)
  *   node scripts/run-regression-e2e.mjs --retry-flaky=1        # Retry failed suites up to N times (0..3)
  *   node scripts/run-regression-e2e.mjs --collect-failures     # Continue running remaining suites on failure
@@ -28,6 +29,7 @@ import { fileURLToPath } from 'node:url'
 import { acceptedReleaseIssue } from './release-known-issues.mjs'
 import { prepareSourceSkins } from './prepare-source-skins.mjs'
 import { parseRetryCount, parseShardSpec, selectShardSuites } from './regression-e2e-shards.mjs'
+import { selectSkinRegression, skinRegressionBaseRef, skinRegressionSuiteArgs } from './skin-regression-fixture.mjs'
 
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
   console.log(`Usage: node scripts/run-regression-e2e.mjs [options]
@@ -36,6 +38,9 @@ Options:
   --core                     Run core regression suites (default)
   --source                   Force source Electron execution and verify source suites
   --full                     Run core + packaged release suites
+  --daily-skins              Alias for the default core skin and two-DPI matrix
+  --skin-assets-changed      Require the full skin matrix (also detected for local asset edits)
+  --save-snapshots           Keep successful skin screenshots and expanded diagnostics
   --shard=<index>/<total>    Run balanced subset shard (1 <= index <= total)
   --retry-flaky=<count>      Retry a failing suite up to <count> times (0..3, default 0)
   --collect-failures         Run all selected suites instead of stopping at first failure
@@ -55,6 +60,11 @@ function readOption(name) {
 
 const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const IS_FULL = process.argv.includes('--full')
+const SKIN_REGRESSION = selectSkinRegression(process.argv, {
+  worktree: resolve(APP_DIR, '../..'),
+  baseRef: skinRegressionBaseRef(process.env),
+  release: process.env.DSH_DESKTOP_E2E_RELEASE === '1' || process.env.GITHUB_REF_TYPE === 'tag',
+})
 const COLLECT_FAILURES = process.argv.includes('--collect-failures')
 const SOURCE_ONLY = process.argv.includes('--source')
 const SHARD = parseShardSpec(readOption('shard') ?? process.env.DSH_DESKTOP_E2E_SHARD)
@@ -104,7 +114,7 @@ const CORE_SUITES = [
     script: 'scripts/verify-release-plugins.mjs',
     args: [],
   }, {
-    name: 'All Skins: Native Footer Geometry and Reachable Collapsed Actions',
+    name: 'Skin Matrix: Native Caption and Footer Geometry, Reachable Collapsed Actions',
     script: 'scripts/verify-sidebar-footer.mjs',
     args: [],
   }] : []),
@@ -129,10 +139,15 @@ const CORE_SUITES = [
     args: [],
   },
   {
-    name: 'Official Account OAuth, bai Recommendation and Skin Caption Geometry',
+    name: 'Official Account OAuth and bai Recommendation',
     script: 'scripts/verify-account-skin-chrome.mjs',
     args: [],
   },
+  ...(!SOURCE_ONLY || process.platform !== 'win32' ? [{
+    name: 'Skin Matrix: Native Caption and Status Bar Geometry',
+    script: 'scripts/verify-skin-caption.mjs',
+    args: [],
+  }] : []),
   {
     name: 'Native Plugin Pages, Preserved Skins and Window Palette',
     script: 'scripts/verify-native-plugin-pages.mjs',
@@ -146,6 +161,11 @@ const CORE_SUITES = [
     name: 'Browser Control One-shot Approval under Full Filesystem Permission',
     script: 'scripts/verify-control-approval.mjs',
     args: [],
+  }] : []),
+  ...(SOURCE_ONLY && process.platform === 'win32' ? [{
+    name: 'Approved DSHPLAY Capture and Locator Cache Repair',
+    script: 'scripts/verify-control-approval.mjs',
+    args: ['--dshplay'],
   }] : []),
   {
     name: 'Settings Availability Before Slow Resources Complete',
@@ -221,6 +241,10 @@ const CORE_SUITES = [
     script: 'scripts/verify-packaged-agent-work.mjs',
     args: ['--source'],
   }, {
+    name: 'Source Region Screenshot, Native Shortcut and Conversation Draft Isolation',
+    script: 'scripts/verify-region-screenshot.mjs',
+    args: [],
+  }, {
     name: 'Source Paired Mobile Workbench over the LAN Gateway',
     script: 'scripts/verify-packaged-local-lan-gateway.mjs',
     args: ['--source'],
@@ -283,17 +307,54 @@ const CORE_SUITES = [
     script: 'scripts/verify-chat-artifacts.mjs',
     args: [],
   },
+  {
+    name: 'Scanned PDF Approval and Bounded Vision Input',
+    script: 'scripts/verify-scanned-pdf.mjs',
+    args: [],
+  },
   ...(SOURCE_ONLY ? [{
     name: 'MCP Apps Standard Bridge, Theme and Write Approval',
     script: 'scripts/verify-mcp-apps.mjs',
+    args: [],
+  }, {
+    name: 'Private App State, Sidebar Pin and DSHAPP Transfer',
+    script: 'scripts/verify-private-apps.mjs',
+    args: [],
+  }, {
+    name: 'Conversation Capability Approval, Media Output Undo and Local Table Analysis',
+    script: 'scripts/verify-capability-bridge.mjs',
+    args: [],
+  }, {
+    name: 'Conversation Settings and Cross-CLI MCP Sync',
+    script: 'scripts/verify-conversation-settings-mcp-sync.mjs',
+    args: [],
+  }, {
+    name: 'Conversation Encrypted BYO Sync and Owner Scope',
+    script: 'scripts/verify-encrypted-sync.mjs',
+    args: [],
+  }, {
+    name: 'Personal Routines, Native Folder Rules and Webpage Monitoring',
+    script: 'scripts/verify-background-tools.mjs',
+    args: [],
+  }, {
+    name: 'Local Utility Output and Owner-scoped Downloads',
+    script: 'scripts/verify-utility-kit.mjs',
     args: [],
   }, {
     name: 'Local Conversation Search and Workspace Scope',
     script: 'scripts/verify-local-search.mjs',
     args: [],
   }, {
+    name: 'Conversation Council, Privacy and Usage',
+    script: 'scripts/verify-council.mjs',
+    args: [],
+  }, {
     name: 'Workspace Checkpoints, Native Restore and Undo',
     script: 'scripts/verify-workspace-checkpoints.mjs',
+    args: [],
+  }, {
+    name: 'Source Skin Center Live Apply & Relaunch Persistence',
+    script: 'scripts/verify-skin-center.mjs',
     args: [],
   }] : []),
   {
@@ -318,6 +379,7 @@ const CORE_SUITES = [
       'test/usage-foot-card.test.mjs',
       'test/maid-hook-handoff.test.mjs',
       'test/skin-asset-refresh.test.mjs',
+      'test/skin-regression-fixture.test.mjs',
       'test/packaged-browser-owners.test.mjs',
       'test/pet-installed-canvas.test.mjs',
       'test/model-capabilities-installed.test.mjs',
@@ -434,11 +496,11 @@ const PACKAGED_SUITES = [
     script: 'scripts/verify-workspace-relocation.mjs',
     args: [],
   },
-  {
+  ...(!SOURCE_ONLY ? [{
     name: 'Skin Center Live Apply & Relaunch Persistence',
     script: 'scripts/verify-skin-center.mjs',
     args: [],
-  },
+  }] : []),
   {
     name: 'Packaged Cleared Profile Rebuild',
     script: 'scripts/verify-packaged-profile-reset.mjs',
@@ -605,6 +667,7 @@ function writeReceipt({
     kind: 'desktop-regression-e2e',
     version: VERSION,
     mode: IS_FULL ? 'full-release' : (SOURCE_ONLY ? 'source-core' : 'core'),
+    skinMatrix: SKIN_REGRESSION.mode,
     ...(activeShard ? { shard: activeShard } : {}),
     sourceCommit: repositoryCommit(),
     startedAt: new Date(startedAt).toISOString(),
@@ -651,13 +714,15 @@ async function main() {
   const shardSuffix = activeShard ? `, shard ${activeShard.index}/${activeShard.total}` : ''
   const retrySuffix = retryFlaky > 0 ? `, retry-flaky=${retryFlaky}` : ''
 
-  console.log(`Starting Desktop Regression E2E Gate (${IS_FULL ? 'FULL RELEASE' : 'CORE PR'} mode${shardSuffix}${retrySuffix}, ${suitesToRun.length}/${allSuites.length} suites)...`)
+  console.log(`Starting Desktop Regression E2E Gate (${IS_FULL ? 'FULL RELEASE' : 'CORE PR'} mode${shardSuffix}${retrySuffix}, ${suitesToRun.length}/${allSuites.length} suites, ${SKIN_REGRESSION.mode} skin matrix)...`)
   const totalStart = Date.now()
   const suiteResults = []
   const failures = []
 
   for (let i = 0; i < suitesToRun.length; i++) {
-    const suite = suitesToRun[i]
+    const selected = suitesToRun[i]
+    const skinArgs = skinRegressionSuiteArgs(selected.script, SKIN_REGRESSION)
+    const suite = skinArgs.length ? { ...selected, args: [...selected.args, ...skinArgs] } : selected
     const suiteStartedAt = Date.now()
     console.log(`\nProgress: [${i + 1}/${suitesToRun.length}] ${suite.name}`)
     try {

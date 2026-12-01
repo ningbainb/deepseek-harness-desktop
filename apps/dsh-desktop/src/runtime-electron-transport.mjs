@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { abortableStreamNext, createRuntimeStreamFlow, runtimeStreamItemBytes } from './runtime-stream-flow.mjs'
+import { layerRuntimeStylesheet } from './skin-cascade.mjs'
 
 export const DESKTOP_RUNTIME_SCHEME = 'dsh-runtime'
 export const DESKTOP_RUNTIME_ORIGIN = `${DESKTOP_RUNTIME_SCHEME}://app`
@@ -83,7 +84,8 @@ export async function installDesktopRuntimeProtocol({ protocol, getProvider, bef
       if (afterFetch) {
         try { await afterFetch(forwarded, response) } catch { /* observer must not break Runtime transport */ }
       }
-      return closeOnQuiesce(transformResponse ? await transformResponse(forwarded, response) : response)
+      const transformed = transformResponse ? await transformResponse(forwarded, response) : response
+      return closeOnQuiesce(layerRuntimeStylesheet(forwarded, transformed))
     } catch (error) {
       if (quiescing) return new Response(null, { status: 204 })
       throw error

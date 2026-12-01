@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, truncate, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -10,6 +10,7 @@ import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import {
   createPresetBuffer,
   inspectPresetZip,
+  PRESET_LIMITS,
   readPresetBuffer,
   readPresetFile,
   selectPortableSettings,
@@ -86,6 +87,17 @@ test('a preset file with ZIP comments and variable extra fields imports the same
   const path = join(root, 'review.dshpreset')
   await writeFile(path, Buffer.concat([encoded, comment]))
   assert.deepEqual(await readPresetFile(path), readPresetBuffer(original))
+})
+
+test('a .dshpack uses the existing preset schema and limits bytes before decoding', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-scene-pack-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const pack = join(root, 'review.dshpack')
+  const original = createPresetBuffer(validPreset())
+  await writeFile(pack, original)
+  assert.deepEqual(await readPresetFile(pack), readPresetBuffer(original))
+  await truncate(pack, PRESET_LIMITS.archiveBytes + 1)
+  await assert.rejects(readPresetFile(pack), /archive size is invalid/u)
 })
 
 test('preset v1 ignores additive optional manifest metadata but explains unsupported required majors', () => {

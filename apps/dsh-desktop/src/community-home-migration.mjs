@@ -103,17 +103,16 @@ async function copySnapshot(source, target, sourceInventory) {
 
 async function suspendMigratedAutomation(target, files, transaction) {
   const suspended = []
-  for (const file of files) {
-    if (!/(?:^|\/)state\/task-board\/tasks-v[23]\.json$/u.test(file.path)) continue
-    const path = resolve(target, ...file.path.split('/'))
-    const document = await readJson(path)
-    const tasks = Array.isArray(document) ? document : document?.tasks
-    if (!Array.isArray(tasks)) continue
+  const taskDatabasePaths = new Set(files
+    .map(file => file.path)
+    .filter(path => /(?:^|\/)state\/task-board\/tasks-v3\.sqlite$/u.test(path)))
+
+  function suspendTasks(tasks, file) {
     let changed = false
     for (const task of tasks) {
       if (task?.schedule?.enabled !== true) continue
       suspended.push({
-        file: file.path,
+        file,
         taskId: typeof task.id === 'string' ? task.id : 'unknown',
         schedule: structuredClone(task.schedule),
       })
@@ -122,7 +121,31 @@ async function suspendMigratedAutomation(target, files, transaction) {
       delete task.schedule.queuedAt
       changed = true
     }
-    if (changed) await writeFile(path, `${JSON.stringify(document, null, 2)}\n`, 'utf8')
+    return changed
+  }
+
+  if (taskDatabasePaths.size > 0) {
+    const { HostTaskStoreV3 } = await import('@ningbainb/dsh-client-ui-task-board/host-ledger')
+    for (const database of taskDatabasePaths) {
+      const legacyPath = database.replace(/\.sqlite$/u, '.json')
+      const path = resolve(target, ...legacyPath.split('/'))
+      const store = new HostTaskStoreV3({ path, storage: 'sqlite' })
+      try {
+        await store.mutate(document => ({ changed: suspendTasks(document.tasks, database), result: undefined }))
+      } finally {
+        await store.close()
+      }
+    }
+  }
+
+  for (const file of files) {
+    if (!/(?:^|\/)state\/task-board\/tasks-v[23]\.json$/u.test(file.path)) continue
+    if (taskDatabasePaths.has(file.path.replace(/-v[23]\.json$/u, '-v3.sqlite'))) continue
+    const path = resolve(target, ...file.path.split('/'))
+    const document = await readJson(path)
+    const tasks = Array.isArray(document) ? document : document?.tasks
+    if (!Array.isArray(tasks)) continue
+    if (suspendTasks(tasks, file.path)) await writeFile(path, `${JSON.stringify(document, null, 2)}\n`, 'utf8')
   }
   if (suspended.length > 0) {
     await writeJsonAtomic(join(target, 'community', 'migrations', `automation-takeover-${transaction.id}.json`), {

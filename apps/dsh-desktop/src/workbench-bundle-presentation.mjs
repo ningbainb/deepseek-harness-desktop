@@ -3,6 +3,14 @@ import { createRequire } from 'node:module'
 const require = createRequire(import.meta.url)
 let members
 
+/** Only these exact Desktop composition rows belong to the switch on a native feature card. */
+export function workbenchFeatureRows() {
+  const catalog = require('@ningbainb/ningbainbdsh/catalog.json')
+  return Object.fromEntries(catalog.members
+    .filter(member => member.role === 'feature' && member.name.startsWith('@ningbainb/') && member.desktopIds.length)
+    .map(member => [member.name, member.desktopIds]))
+}
+
 // Read the same shipped catalog as the Dock, only when the native inventory is requested.
 function catalogMembers() {
   if (!members) {

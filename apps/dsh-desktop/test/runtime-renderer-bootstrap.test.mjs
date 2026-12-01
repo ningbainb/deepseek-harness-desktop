@@ -93,6 +93,54 @@ function pluginRequest(method, args, overrides = {}) {
   }
 }
 
+test('native feature switches reuse the authoritative read without changing raw RPC results', async () => {
+  const feature = '@ningbainb/example'
+  const fixture = testTarget()
+  const { target } = fixture
+  const queue = []
+  target.fetch = () => new Promise((resolve, reject) => queue.push({ resolve, reject }))
+  installDesktopTransportBridge(target, { workbenchFeatures: { [feature]: ['own', 'legacy'] } })
+  const api = target.__DSH_TRANSPORT__
+  const read = () => api.fetch('dsh-runtime://app/api/pluginManager/listPlugins', pluginRequest('pluginManager/listPlugins', {}))
+  const row = { entryId: 'include:own', patchId: 'own', enabled: true, fiberPhase: 'active', moduleName: feature }
+  const envelope = rows => ({ type: 'server-response', rpcId: 'fixture-rpc', result: { ok: true, value: rows } })
+  const first = read()
+  const second = read()
+  assert.equal(queue.length, 2)
+  const latest = envelope([row, { ...row, moduleName: '@unrelated/wrapper' }, { ...row, entryId: 'include:foreign' }])
+  api.workbenchFeatures.subscribe(() => { throw new Error('view failed') })
+  queue[1].resolve(Response.json(latest))
+  assert.deepEqual(await (await second).json(), latest)
+  assert.deepEqual(Object.keys(api.workbenchFeatures.getSnapshot()), [feature])
+  assert.equal(api.workbenchFeatures.getSnapshot()[feature].enabled, true)
+  queue[0].resolve(Response.json(envelope([{ ...row, enabled: false }])))
+  await (await first).json()
+  assert.equal(api.workbenchFeatures.getSnapshot()[feature].enabled, true, 'late read must not overwrite the latest authority')
+  const duplicate = read()
+  queue[2].resolve(Response.json(envelope([row, { ...row, entryId: 'include:legacy', patchId: 'legacy' }])))
+  await (await duplicate).json()
+  assert.equal(api.workbenchFeatures.getSnapshot()[feature], null)
+  const locked = read()
+  queue[3].resolve(Response.json(envelope([{ ...row, patchId: null, readOnlyReason: 'unaddressable' }])))
+  await (await locked).json()
+  assert.equal(api.workbenchFeatures.getSnapshot()[feature].readOnlyReason, 'unaddressable')
+  const stale = read()
+  fixture.emit({ type: 'lifecycle', phase: 'quiescing' })
+  queue[4].resolve(Response.json(envelope([row])))
+  await (await stale).json()
+  assert.deepEqual(Object.keys(api.workbenchFeatures.getSnapshot()), [])
+  for (const fail of [() => queue.at(-1).resolve(new Response('not JSON')), () => queue.at(-1).reject(new Error('offline'))]) {
+    const restored = read()
+    queue.at(-1).resolve(Response.json(envelope([row])))
+    await (await restored).json()
+    assert.ok(api.workbenchFeatures.getSnapshot()[feature])
+    const request = read()
+    fail()
+    await assert.rejects(async () => (await request).json())
+    assert.deepEqual(Object.keys(api.workbenchFeatures.getSnapshot()), [])
+  }
+})
+
 test('official plugin mutations go through main IPC and retain the SDK response envelope', async () => {
   const { target } = testTarget()
   const calls = []

@@ -127,3 +127,24 @@ test('non-loopback runtime origins cannot authorize external file opening', asyn
     /not ready/u,
   )
 })
+
+
+test('Desktop reveals a generated file only after workspace authorization without launching it', async () => {
+  const revealed = []
+  const target = 'C:\\work\\exports\\result.pdf'
+  const result = await openWorkspaceFile({
+    shell: {
+      openPath: async () => { throw new Error('reveal must not launch the document') },
+      showItemInFolder: path => revealed.push(path),
+    },
+    request: { root: 'C:\\work', path: 'exports/result.pdf', reveal: true },
+    getRuntimeOrigin: () => 'dsh-runtime://app',
+    getWorkspaceFileOpenToken: () => CAPABILITY_TOKEN,
+    fetchImpl: async (_url, init) => {
+      assert.deepEqual(JSON.parse(init.body), { root: 'C:\\work', path: 'exports/result.pdf' })
+      return new Response(JSON.stringify({ ok: true, value: { path: target } }), { status: 200 })
+    },
+  })
+  assert.deepEqual(result, { opened: true })
+  assert.deepEqual(revealed, [target])
+})

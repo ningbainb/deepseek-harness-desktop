@@ -1,4 +1,5 @@
 import { normalizeWindowPalette } from './window-palette.mjs'
+import { SKIN_CASCADE_ORDER } from './skin-cascade.mjs'
 
 export const WINDOW_CHROME_HEIGHT = 32
 
@@ -38,7 +39,7 @@ export function setWindowChromeTheme(browserWindow, rawTheme, rawPalette) {
   return theme
 }
 
-export const WINDOW_CHROME_CSS = `
+const WINDOW_CHROME_LAYOUT_CSS = `
 :root {
   --dsh-desktop-window-chrome-height: ${WINDOW_CHROME_HEIGHT}px;
   --dsh-desktop-skin-top-inset: 0px;
@@ -101,6 +102,11 @@ html[data-dsh-desktop-window-chrome="true"] [data-sidebar-right-panel="fullscree
 html[data-dsh-desktop-window-chrome="true"] body > [data-skin-chrome="titlebar"] {
   transform: translateY(var(--dsh-desktop-window-chrome-height)) !important;
 }
+`
+
+export const WINDOW_CHROME_CSS = `${SKIN_CASCADE_ORDER}
+@layer dsh-desktop-invariants {
+${WINDOW_CHROME_LAYOUT_CSS}
 
 /* Deliverable cards and produced files support native external drag-and-drop */
 [data-presented-file],
@@ -372,6 +378,7 @@ html[data-dsh-desktop-chrome-theme="light"] #${WINDOW_CHROME_ID} .dsh-window-chr
 
 @media (prefers-reduced-motion: reduce) {
   #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-popup { animation: none; }
+}
 }
 `
 
@@ -780,6 +787,9 @@ export function createWindowChromeScript({ showHelpMenu = false, showToolsMenu =
 export async function applyWindowChrome({ webContents, iconDataUrl, showHelpMenu = false, showToolsMenu = false }) {
   if (!webContents || webContents.isDestroyed?.()) return false
   await webContents.insertCSS(WINDOW_CHROME_CSS, { cssOrigin: 'author' })
+  // Author layers reverse their order for !important. User-origin layout
+  // invariants therefore remain above both old and new skin declarations.
+  await webContents.insertCSS(`@layer dsh-desktop-invariants { ${WINDOW_CHROME_LAYOUT_CSS} }`, { cssOrigin: 'user' })
   return webContents.executeJavaScript(createWindowChromeScript({ iconDataUrl, showHelpMenu, showToolsMenu }), true)
 }
 

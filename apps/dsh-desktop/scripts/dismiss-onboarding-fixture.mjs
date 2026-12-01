@@ -19,10 +19,10 @@ export async function dismissRuntimeOnboarding(page) {
 }
 
 async function pollStartupPrompts(page, dismissDialog) {
-  const starPrompt = page.locator('#dsh-desktop-star-prompt')
+  const starPrompt = page.locator('#dsh-desktop-star-prompt[data-open="true"]')
   for (let attempt = 0; attempt < 16; attempt += 1) {
     await page.waitForTimeout(250)
-    if (await starPrompt.getAttribute('data-open').catch(() => null) === 'true') {
+    if (await starPrompt.isVisible().catch(() => false)) {
       await starPrompt.getByRole('button', { name: '先继续使用', exact: true }).click({ force: true })
       continue
     }

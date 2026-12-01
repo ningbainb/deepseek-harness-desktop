@@ -18,7 +18,7 @@ import {
   readProfilePatches,
 } from '@deepseek-ai/dsh-app-boot'
 import { provideCmdline } from '@deepseek-ai/dsh-cmdline'
-import { installProxyFromEnvironment, proxyEnvironmentForChild } from '@deepseek-ai/dsh-http-proxy'
+import { installProxyFromEnvironment, proxyEnvironmentForChild, proxyRouteFor } from '@deepseek-ai/dsh-http-proxy'
 import { DSH_LAUNCH_ENVIRONMENT_KEY } from '@deepseek-ai/dsh-launch-environment'
 import {
   createRuntimePipeServer,
@@ -37,6 +37,7 @@ import { createRuntimeStartupTiming } from './runtime-startup-timing.mjs'
 import { createDesktopFrontendFetch } from './runtime-frontend-assets.mjs'
 import { finalizeRuntimeReadiness, RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
 import { transportBootstrapScript } from './runtime-renderer-bootstrap.mjs'
+import { workbenchFeatureRows } from './workbench-bundle-presentation.mjs'
 import { createRuntimeAccountCallback } from './runtime-account-callback.mjs'
 import { fetchDesktopConnectionApi, openDesktopWireStream } from './runtime-wire-stream.mjs'
 import { adaptDesktopClientHmrPatches, DESKTOP_CLIENT_HMR_PACKAGE } from './runtime-client-hmr.mjs'
@@ -55,6 +56,7 @@ import { desktopPackageAliases } from './desktop-package-identity.mjs'
 import { installPackagedWorkspaceResolution } from './packaged-workspace-resolution.mjs'
 import { installDesktopMarketTeamCompatibility } from './runtime-market-team-compat.mjs'
 import { createDesktopConfigurationGuard } from './runtime-config-identity.mjs'
+import { DESKTOP_CREDENTIAL_SERVICE, loadCredentialStorage } from './connectors/runtime-credential-storage.mjs'
 import {
   adaptRuntimeLegacySettingsPatches,
   diagnoseRuntimeLegacySettingsHealth,
@@ -104,7 +106,7 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie) {
     dist: resolveFrontendDist(),
     authorizeIndex: request => ctx.webServer.authorizeIndex(request),
     renderIndex: (html, peer) => ctx.webServer.renderIndex(html, peer ?? ctx.connection.browserPeer),
-    bootstrap: `<script>${transportBootstrapScript({ accountCallbackOrigin })}</script>`,
+    bootstrap: `<script>${transportBootstrapScript({ accountCallbackOrigin, workbenchFeatures: workbenchFeatureRows() })}</script>`,
   })
   ctx.effect(() => ctx.webServer.registerFallback({ resource: frontendFetch }), 'desktop: private frontend resources')
   return async (sourceRequest) => {
@@ -120,7 +122,8 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie) {
     const localRequest = redirected ? new Request(url, request) : request
     // Only the authenticated Desktop pipe enters the local owner scope.
     // The LAN gateway forwards only its paired mobile endpoints.
-    if (!redirected && (url.pathname.startsWith('/api/dsh-agent-inbox/') || url.pathname.startsWith('/api/dsh-privacy-shield/'))) {
+    if (!redirected && (url.pathname.startsWith('/api/dsh-agent-inbox/') || url.pathname.startsWith('/api/dsh-privacy-shield/')
+      || url.pathname === '/api/dsh-ssh/hosts/import-legacy')) {
       const userScope = ctx.get('userScope')
       const access = userScope?.desktopScope()
       if (access === undefined) return new Response(null, { status: 403 })
@@ -218,6 +221,7 @@ async function run() {
   markStartup('entry')
   const dshHome = process.env.DSH_HOME
   if (typeof dshHome !== 'string' || dshHome === '') throw new Error('DSH_HOME is required')
+  const credentialStorage = await loadCredentialStorage()
   process.env.DSH_CLIENT_VERSION ??= require('../package.json').version
 
   const communityAvailable = process.env.DSH_DESKTOP_COMMUNITY_TELEMETRY_AVAILABLE === '1'
@@ -229,7 +233,10 @@ async function run() {
   })
   const releaseWorkshop = invocation.profile === 'desktop' ? installDesktopWorkshopIndexFetch() : undefined
   const releaseContextPrices = invocation.profile === 'desktop' ? installDesktopContextPriceCatalogFetch() : undefined
-  const privacy = invocation.dumpConfig ? undefined : await createDesktopPrivacyService(dshHome, initialPrivacy, communityAvailable, launchBaseline)
+  const privacy = invocation.dumpConfig ? undefined : await createDesktopPrivacyService(dshHome, initialPrivacy, communityAvailable, launchBaseline, url => {
+    const route = proxyRouteFor(url)
+    return route.proxied ? route.proxy : undefined
+  })
   const adaptPrivacy = patches => adaptDesktopPrivacyPatches(patches, privacy?.getConfig() ?? initialPrivacy.config, composeEntries, launchBaseline)
   const disposeProxy = async () => { await privacy?.close(); releaseContextPrices?.(); releaseWorkshop?.(); await releaseProxy() }
   markStartup('environment')
@@ -364,6 +371,7 @@ async function run() {
         await hostCtx.get('settings')?.describe?.()
       })
       hostCtx.provide('desktopPrivacyShield', privacy.api)
+      if (credentialStorage !== undefined) hostCtx.provide(DESKTOP_CREDENTIAL_SERVICE, credentialStorage)
       installChildPrivacyBoundaries(hostCtx, privacy.api, () => ({ ...process.env, ...proxyEnvironmentForChild() }))
       hostCtx.provide('profileContext', profileContext)
       hostCtx.provide('desktopConfigurationGuard', configurationGuard)

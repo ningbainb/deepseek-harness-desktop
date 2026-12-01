@@ -1,4 +1,6 @@
-export function installDesktopTransportBridge(target = globalThis, { accountCallbackOrigin } = {}) {
+import { desktopModuleLayerBootstrap } from './skin-cascade.mjs'
+
+export function installDesktopTransportBridge(target = globalThis, { accountCallbackOrigin, workbenchFeatures = {} } = {}) {
   if (accountCallbackOrigin !== undefined && !/^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/u.test(accountCallbackOrigin)) {
     throw new TypeError('Desktop account callback requires a loopback HTTP origin')
   }
@@ -12,11 +14,65 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
 
   const queues = new Map()
   const pendingFrames = new Map()
+  const featureIds = new Map(Object.entries(workbenchFeatures))
+  const featureListeners = new Set()
+  let features = Object.freeze(Object.create(null))
+  let inventoryGeneration = 0
+  function publishFeatures(next) {
+    features = Object.freeze(next)
+    for (const listener of featureListeners) {
+      try { listener() } catch { /* An optional view subscriber cannot fail the SDK request. */ }
+    }
+  }
+  // The native manager already requests this inventory together with listBundles. Observe its
+  // JSON read once, without another scan, another body decode, or changing the public response.
+  async function readFeatureInventory(input, init) {
+    const generation = ++inventoryGeneration
+    let response
+    try { response = await target.fetch(input, init) }
+    catch (error) {
+      if (generation === inventoryGeneration) publishFeatures(Object.create(null))
+      throw error
+    }
+    if (!response.ok && generation === inventoryGeneration) publishFeatures(Object.create(null))
+    const read = response.json.bind(response)
+    response.json = async () => {
+      let envelope
+      try { envelope = await read() }
+      catch (error) {
+        if (generation === inventoryGeneration) publishFeatures(Object.create(null))
+        throw error
+      }
+      if (generation === inventoryGeneration) {
+        const next = Object.create(null)
+        if (response.ok && envelope?.type === 'server-response' && envelope.result?.ok && Array.isArray(envelope.result.value)) {
+          for (const row of envelope.result.value) {
+            const ids = featureIds.get(row?.moduleName)
+            if (!ids || typeof row.enabled !== 'boolean' || typeof row.entryId !== 'string') continue
+            const id = ids.find(id => row.entryId === 'include:' + id && (row.patchId == null || row.patchId === id))
+            if (!id) continue
+            // Ambiguous composition has no single switch. Never operate on a legacy wrapper or another driver.
+            next[row.moduleName] = Object.hasOwn(next, row.moduleName) ? null : Object.freeze({
+              entryId: row.entryId, rowId: id, enabled: row.enabled, phase: row.fiberPhase,
+              readOnlyReason: row.readOnlyReason ?? (row.patchId !== id ? 'unaddressable' : undefined),
+            })
+          }
+        }
+        publishFeatures(next)
+      }
+      return envelope
+    }
+    return response
+  }
   let opening = 0
   let quiescing = false
   bridge.onRuntimeStream(frame => {
     if (frame.type === 'lifecycle') {
-      if (frame.phase === 'quiescing') quiescing = true
+      if (frame.phase === 'quiescing') {
+        quiescing = true
+        inventoryGeneration++
+        publishFeatures(Object.create(null))
+      }
       else if (frame.phase === 'resumed') {
         quiescing = false
         for (const queue of queues.values()) queue.wake?.()
@@ -222,6 +278,11 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
   }
 
   target.__DSH_TRANSPORT__ = Object.freeze({
+    workbenchFeatures: Object.freeze({
+      has: name => featureIds.has(name),
+      getSnapshot: () => features,
+      subscribe(listener) { featureListeners.add(listener); return () => featureListeners.delete(listener) },
+    }),
     ...(accountCallbackOrigin === undefined ? {} : { streamBaseUrl: accountCallbackOrigin }),
     ownsHost: true,
     fetch(input, init) {
@@ -229,6 +290,7 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
       const forwarded = input instanceof target.Request ? new target.Request(url, input) : url
       if (url.protocol === 'dsh-runtime:' && url.hostname === 'app' && url.pathname.startsWith(pluginApiPrefix)) {
         const operation = url.pathname.slice(pluginApiPrefix.length)
+        if (operation === 'listPlugins' && featureIds.size) return readFeatureInventory(forwarded, init)
         if (!pluginReads.has(operation) && !workerPluginControls.has(operation)) return mutatePlugin(url, forwarded, init, operation)
       }
       return target.fetch(forwarded, init)
@@ -514,5 +576,5 @@ export function installDesktopTransportBridge(target = globalThis, { accountCall
 }
 
 export function transportBootstrapScript(options = {}) {
-  return `(${installDesktopTransportBridge.toString()})(globalThis, ${JSON.stringify(options)})`
+  return `(${installDesktopTransportBridge.toString()})(globalThis, ${JSON.stringify(options)});\n${desktopModuleLayerBootstrap()}`
 }

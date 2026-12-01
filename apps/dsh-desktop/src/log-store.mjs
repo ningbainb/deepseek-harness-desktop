@@ -1,11 +1,12 @@
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { finished } from 'node:stream/promises'
 
 import { sanitizeLogHistory, sanitizeLogLine } from './log-redaction.mjs'
 
 export { sanitizeLogLine }
 
-const DEFAULT_FILE_SYSTEM = { mkdir, readFile, rename, rm, stat, writeFile }
+const DEFAULT_FILE_SYSTEM = { mkdir, open, readFile, rename, rm, stat, writeFile }
 
 async function fileSize(path, fileSystem) {
   try {
@@ -44,6 +45,8 @@ export class BoundedLogStore {
     this.queue = Promise.resolve()
     this.directoryReady = undefined
     this.currentSize = undefined
+    this.handle = undefined
+    this.stream = undefined
     this.lastWriteError = undefined
     this.accepting = true
     this.closePromise = undefined
@@ -56,7 +59,8 @@ export class BoundedLogStore {
         this.lastWriteError = undefined
         return true
       },
-      (error) => {
+      async (error) => {
+        await this.#closeFile().catch(() => {})
         this.directoryReady = undefined
         this.currentSize = undefined
         this.lastWriteError = error
@@ -70,7 +74,11 @@ export class BoundedLogStore {
   close() {
     if (this.closePromise) return this.closePromise
     this.accepting = false
-    this.closePromise = this.queue.then(() => this.lastWriteError === undefined)
+    this.closePromise = this.queue.then(async () => {
+      try { await this.#closeFile() } catch (error) { this.lastWriteError ??= error }
+      return this.lastWriteError === undefined
+    })
+    this.queue = this.closePromise
     return this.closePromise
   }
 
@@ -89,11 +97,37 @@ export class BoundedLogStore {
       await this.#rotate()
       this.currentSize = 0
     }
-    await this.fileSystem.writeFile(this.path, entry, { flag: 'a' })
+    if (!this.handle) {
+      this.handle = await this.fileSystem.open(this.path, 'a')
+      this.stream = this.handle.createWriteStream?.()
+      this.stream?.on('error', () => {})
+    }
+    if (this.stream) {
+      await new Promise((resolve, reject) => {
+        this.stream.write(entry, error => error ? reject(error) : resolve())
+      })
+    } else {
+      await this.handle.appendFile(entry)
+    }
     this.currentSize += entry.byteLength
   }
 
+  async #closeFile() {
+    const handle = this.handle
+    const stream = this.stream
+    this.handle = undefined
+    this.stream = undefined
+    if (!stream) {
+      await handle?.close()
+      return
+    }
+    const drained = finished(stream, { cleanup: true })
+    stream.end()
+    await drained
+  }
+
   async #rotate() {
+    await this.#closeFile()
     if (this.maxFiles === 1) {
       await this.fileSystem.writeFile(this.path, '')
       return

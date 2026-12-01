@@ -110,10 +110,11 @@ export function reconcileManagedPatch(existing, template, startMarker, endMarker
     defaults.contents.items[target] = replacement
   }
   const managed = changed ? `${startMarker}\n${String(defaults).trimEnd()}\n${endMarker}\n` : template
-  const outside = [source.slice(0, start).trimEnd(), source.slice(end + endMarker.length).trimStart()]
-    .filter(Boolean).join('\n\n')
+  // The SDK applies later overrides last. Keep previously managed user rows in
+  // source order relative to the user patches on either side of the block.
   const extra = preserved.contents.items.length ? String(preserved).trimEnd() : ''
-  const remainder = [outside, extra].filter(Boolean).join('\n\n')
+  const remainder = [source.slice(0, start).trimEnd(), extra, source.slice(end + endMarker.length).trimStart()]
+    .filter(Boolean).join('\n\n')
   patchDocument([managed, remainder].join('\n'))
   return { managed, remainder }
 }

@@ -4,6 +4,7 @@ export const DESKTOP_SURFACES = Object.freeze({
   MAIN: 'main',
   EXTENSIONS: 'extensions',
   COMMUNITY: 'community',
+  ENCRYPTED_SYNC: 'encrypted-sync',
 })
 
 export const DESKTOP_ERROR_CODES = Object.freeze({
@@ -52,6 +53,7 @@ const CAPABILITIES_BY_SURFACE = Object.freeze({
     DESKTOP_CAPABILITIES.NOTIFICATIONS_SHOW,
   ]),
   [DESKTOP_SURFACES.COMMUNITY]: Object.freeze([]),
+  [DESKTOP_SURFACES.ENCRYPTED_SYNC]: Object.freeze([]),
 })
 
 export class DesktopContractError extends Error {

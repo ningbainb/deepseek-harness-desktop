@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -84,6 +85,73 @@ test('desktop:action quits only for the exit action', async () => {
   } finally {
     unregister()
   }
+})
+
+test('extension dock opener is main-only and disposes with checkpoint confirmation', async () => {
+  const handlers = new Map()
+  const ipcMain = {
+    handle(channel, handler) {
+      assert.ok(!handlers.has(channel), `duplicate handler for ${channel}`)
+      handlers.set(channel, handler)
+    },
+    removeHandler: channel => handlers.delete(channel),
+  }
+  const sender = {}
+  const extensions = {}
+  const surfaceRegistry = new DesktopSurfaceRegistry()
+  surfaceRegistry.register(sender, 'main')
+  surfaceRegistry.register(extensions, 'extensions')
+  const controller = new EventEmitter()
+  const opened = []
+  const register = () => registerDesktopIpc({
+    ipcMain,
+    surfaceRegistry,
+    controller,
+    getWindow: () => undefined,
+    metadata: {},
+    openExtensions: async options => { opened.push(options) },
+  })
+
+  const dispose = register()
+  try {
+    const open = handlers.get('desktop:open-extensions')
+    assert.equal(typeof open, 'function')
+    await assert.rejects(() => open({ sender: extensions }, { tab: 'plugins' }))
+    assert.deepEqual(opened, [])
+    assert.equal(await open({ sender }, { tab: 'plugins' }), true)
+    assert.deepEqual(opened, [{ tab: 'plugins' }])
+  } finally {
+    dispose()
+  }
+  assert.equal(handlers.has('desktop:open-extensions'), false)
+  assert.equal(handlers.has('desktop:checkpoint-restore-confirm'), false)
+  register()()
+})
+
+test('scene pack drop accepts only absolute .dshpack paths from the main surface', async t => {
+  const handlers = new Map()
+  const ipcMain = {
+    handle: (channel, handler) => handlers.set(channel, handler),
+    removeHandler: (channel) => handlers.delete(channel),
+  }
+  const sender = {}
+  const dock = {}
+  const surfaceRegistry = new DesktopSurfaceRegistry()
+  surfaceRegistry.register(sender, 'main')
+  surfaceRegistry.register(dock, 'extensions')
+  const paths = []
+  t.after(registerDesktopIpc({
+    ipcMain, surfaceRegistry, controller: new EventEmitter(), metadata: {},
+    getWindow: () => undefined,
+    onScenePackDrop: async path => { paths.push(path); return true },
+  }))
+  const drop = handlers.get('desktop:scene-pack-drop')
+  const path = resolve('review.DSHPACK')
+  assert.equal(await drop({ sender }, 'relative.dshpack'), false)
+  assert.equal(await drop({ sender }, resolve('legacy.dshpreset')), false)
+  await assert.rejects(drop({ sender: dock }, path))
+  assert.equal(await drop({ sender }, path), true)
+  assert.deepEqual(paths, [path])
 })
 
 test('Value Mode telemetry IPC is main-only and accepts only fixed dimensions', async () => {

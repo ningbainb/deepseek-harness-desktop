@@ -3,6 +3,24 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron')
 // The Runtime main window installs the srcdoc navigation guard before load.
 if (process.isMainFrame && location.protocol === 'dsh-runtime:' && location.host === 'app') {
   contextBridge.exposeInMainWorld('__dshArtifactSandboxGuarded', true)
+
+  let previewingScenePack = false
+  const inConversation = (event) => Boolean(event.target?.closest?.('[data-conversation-content]'))
+  window.addEventListener('dragover', (event) => {
+    if (event.isTrusted && inConversation(event) && event.dataTransfer?.types.includes('Files')) event.preventDefault()
+  }, true)
+  window.addEventListener('drop', (event) => {
+    if (!event.isTrusted || !inConversation(event)) return
+    const files = event.dataTransfer?.files
+    if (files?.length !== 1 || !/\.dshpack$/iu.test(files[0].name)) return
+    const path = webUtils.getPathForFile(files[0])
+    if (!path) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if (previewingScenePack) return
+    previewingScenePack = true
+    void ipcRenderer.invoke('desktop:scene-pack-drop', path).catch(() => false).finally(() => { previewingScenePack = false })
+  }, true)
 }
 
 // Sandboxed Electron preloads cannot require sibling files. Keep this entry
@@ -60,6 +78,7 @@ for (const tool of ['task-board', 'ssh']) {
 }
 
 const baseApi = {
+  settleRelayBrowser: (receipt) => ipcRenderer.invoke('desktop:relay-browser-settle', receipt),
   openExternalUrl: (url) => ipcRenderer.invoke('desktop:external-url-open', url),
   shellContext: Object.freeze({ mode: 'advanced', platform: process.platform }),
   getContract: () => ipcRenderer.invoke('desktop:contract'),
@@ -76,6 +95,25 @@ const baseApi = {
   setWindowChromeTheme: (theme, palette) => ipcRenderer.invoke('desktop:window-chrome-theme', theme, palette),
   showNotification: (notification) => ipcRenderer.invoke('desktop:notification-show', notification),
   openWorkspaceFile: (request) => ipcRenderer.invoke('desktop:workspace-file-open', request),
+  ...(process.isMainFrame && location.protocol === 'dsh-runtime:' && location.host === 'app' ? {
+    openEncryptedSync: (sessionId) => navigator.userActivation?.isActive
+      ? ipcRenderer.invoke('desktop:encrypted-sync-open', sessionId)
+      : Promise.resolve(false),
+    startScreenshotSelection: (bindingToken) => navigator.userActivation?.isActive
+      ? ipcRenderer.invoke('desktop:screenshot-start', bindingToken)
+      : Promise.resolve(false),
+    onScreenshotSelection: (callback) => {
+      if (typeof callback !== 'function') throw new TypeError('screenshot selection callback must be a function')
+      const listener = (_event, payload) => {
+        const accepted = callback(payload)
+        if (payload?.phase === 'start' && accepted === true) {
+          ipcRenderer.send('desktop:screenshot-start-result', payload.requestId)
+        }
+      }
+      ipcRenderer.on('desktop:screenshot-selection', listener)
+      return () => ipcRenderer.removeListener('desktop:screenshot-selection', listener)
+    },
+  } : {}),
   onStatus: createSubscription('desktop:status', 'status'),
   onLanGatewayStatus: createSubscription('desktop:lan-gateway-status', 'LAN gateway status'),
   onStartupActivity: createSubscription('desktop:startup-activity', 'startup activity'),
@@ -118,6 +156,9 @@ const api = Object.freeze({
   confirmCheckpointRestore: (challengeId) => process.isMainFrame && navigator.userActivation?.isActive
     ? ipcRenderer.invoke('desktop:checkpoint-restore-confirm', challengeId)
     : Promise.resolve(undefined),
+  undoFileOrganization: (sessionId, journalId) => process.isMainFrame && navigator.userActivation?.isActive
+    ? ipcRenderer.invoke('desktop:file-organizer-undo', sessionId, journalId)
+    : Promise.resolve({ status: 'cancelled' }),
   // Resolves only a File the user supplied; exposes no arbitrary filesystem lookup.
   getDroppedFilePath: (file) => webUtils.getPathForFile(file),
   action: (action) => ipcRenderer.invoke('desktop:action', action),
@@ -127,6 +168,9 @@ const api = Object.freeze({
   dismissDockNudge: (reason) => ipcRenderer.invoke('desktop:dock-nudge-dismiss', reason),
   openExtensionDock: (options) => ipcRenderer.invoke('desktop:dock-open', options),
   claimStarPrompt: () => ipcRenderer.invoke('desktop:star-prompt-claim'),
+  recordStarPromptSuccess: (sessionId, turn) => process.isMainFrame
+    ? ipcRenderer.invoke('desktop:star-prompt-success', sessionId, turn)
+    : Promise.resolve(false),
   claimReleaseGuide: () => ipcRenderer.invoke('desktop:release-guide-claim'),
   getReleaseGuideState: () => ipcRenderer.invoke('desktop:release-guide-state'),
   requestPluginInstall: (source) => ipcRenderer.invoke('desktop:plugin-install-request', source),

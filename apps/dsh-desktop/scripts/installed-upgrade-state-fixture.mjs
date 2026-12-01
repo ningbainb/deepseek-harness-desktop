@@ -9,7 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
-import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 
 function text(content) {
@@ -234,6 +234,7 @@ export async function createInstalledUpgradeFixture() {
         await useChineseFixtureLocale(app)
         page = await app.firstWindow({ timeout: 600_000 })
         page.on('pageerror', error => pageErrors.push(error.message))
+        await dismissFirstRunModelChooserWhenShown(page)
         await page.addLocatorHandler(page.locator('#dsh-desktop-release-guide[data-open="true"]'), async overlay => {
           const close = overlay.getByRole('button', { name: /^(?:开始使用|Get started|关闭|Close|×)$/u }).first()
           if (await close.isVisible().catch(() => false)) await close.click({ force: true })

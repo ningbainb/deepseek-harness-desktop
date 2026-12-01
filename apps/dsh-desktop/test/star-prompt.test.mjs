@@ -59,6 +59,12 @@ test('star prompt claims only the current release once, including concurrent cal
     assert.equal(await store.claim('3.1.0'), false)
     assert.equal(await store.claim('3.2.0'), false)
     assert.equal(await store.claim('3.4.0'), false)
+    assert.equal(await store.claim(STAR_PROMPT_VERSION), false)
+    assert.equal(await store.recordSuccess('session-a', 0), false)
+    assert.equal(await store.recordSuccess('session-a', 0), false)
+    assert.equal(await store.recordSuccess('session-a', 1), false)
+    assert.equal(await store.claim(STAR_PROMPT_VERSION), false)
+    assert.equal(await new StarPromptStore({ path }).recordSuccess('session-b', 0), true)
     assert.deepEqual(await Promise.all([store.claim(STAR_PROMPT_VERSION), store.claim(STAR_PROMPT_VERSION)]), [true, false])
     assert.equal(await store.claim(STAR_PROMPT_VERSION), false)
     assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
@@ -75,6 +81,8 @@ test('star prompt shows once after upgrading a profile that already saw 3.4.0', 
   const path = join(directory, 'state.json')
   try {
     await writeFile(path, JSON.stringify({ schemaVersion: 1, shownVersions: ['3.4.0'] }), 'utf8')
+    const store = new StarPromptStore({ path })
+    for (const turn of [0, 1, 2]) await store.recordSuccess('session-a', turn)
     assert.equal(await new StarPromptStore({ path }).claim(STAR_PROMPT_VERSION), true)
     assert.equal(await new StarPromptStore({ path }).claim(STAR_PROMPT_VERSION), false)
     assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).shownVersions, ['3.4.0', STAR_PROMPT_VERSION])
@@ -91,6 +99,8 @@ test('star prompt recovers a corrupt state file without showing future versions'
     const store = new StarPromptStore({ path })
     const [major, minor, patch] = STAR_PROMPT_VERSION.split('.').map(Number)
     assert.equal(await store.claim(`${major}.${minor}.${patch + 1}`), false)
+    assert.equal(await store.claim(STAR_PROMPT_VERSION), false)
+    for (const turn of [0, 1, 2]) await store.recordSuccess('session-a', turn)
     assert.equal(await store.claim(STAR_PROMPT_VERSION), true)
     assert.equal(await store.claim(STAR_PROMPT_VERSION), false)
   } finally {

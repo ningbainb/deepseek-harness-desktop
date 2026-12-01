@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -42,6 +42,7 @@ test('runtime log files and older log tails mask the same credential formats', a
   assert.equal(tail, [disk.trimEnd(), disk.trimEnd()].join('\n'))
   assert.deepEqual(JSON.parse(sanitizeLogLine(jsonRecord)), { refresh_token: '[redacted]', status: 'ready' })
   assert.equal(sanitizeLogLine(tail), tail)
+  await store.close()
 })
 
 test('sensitive JSON values of any shape preserve adjacent fields and log framing', () => {
@@ -128,6 +129,7 @@ test('bounded log store rotates files and returns a recent tail', async () => {
     for (const file of files) assert.ok((await stat(join(directory, file))).size <= 48)
     assert.match(await store.tail(3), /line-11/)
     assert.doesNotMatch(await readFile(join(directory, 'runtime.log'), 'utf8'), /secret-token/)
+    await store.close()
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -145,6 +147,7 @@ test('bounded log store isolates a write failure and retries after the path reco
     await rm(directory, { force: true })
     assert.equal(await store.append('recovered'), true)
     assert.equal(await store.tail(), 'recovered')
+    await store.close()
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -152,7 +155,7 @@ test('bounded log store isolates a write failure and retries after the path reco
 
 test('bounded log store reuses directory and size metadata between appends', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-desktop-log-cache-'))
-  const calls = { mkdir: 0, stat: 0 }
+  const calls = { mkdir: 0, stat: 0, open: 0, close: 0 }
   const fileSystem = {
     mkdir: async (...args) => {
       calls.mkdir += 1
@@ -160,6 +163,14 @@ test('bounded log store reuses directory and size metadata between appends', asy
     },
     readFile,
     readdir,
+    open: async (...args) => {
+      calls.open += 1
+      const handle = await open(...args)
+      return {
+        appendFile: entry => handle.appendFile(entry),
+        close: async () => { calls.close += 1; await handle.close() },
+      }
+    },
     rename,
     rm,
     stat: async (...args) => {
@@ -173,7 +184,15 @@ test('bounded log store reuses directory and size metadata between appends', asy
 
     assert.equal(await store.append('first'), true)
     assert.equal(await store.append('second'), true)
-    assert.deepEqual(calls, { mkdir: 1, stat: 1 })
+    assert.deepEqual(calls, { mkdir: 1, stat: 1, open: 1, close: 0 })
+    assert.equal(await store.close(), true)
+    assert.deepEqual(calls, { mkdir: 1, stat: 1, open: 1, close: 1 })
+    store.resume()
+    assert.equal(await store.append('third'), true)
+    assert.equal(await store.close(), true)
+    assert.equal(calls.open, 2)
+    assert.equal(calls.close, 2)
+    assert.equal(await store.tail(), 'first\nsecond\nthird')
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
@@ -186,8 +205,14 @@ test('terminal log close rejects late producers and waits for every accepted wri
   const writing = new Promise(resolve => { entered = resolve })
   let writes = 0
   const store = new BoundedLogStore({ directory: root, fileSystem: {
-    mkdir, readFile, rename, rm, stat,
-    writeFile: async (...args) => { writes += 1; entered(); await gate; return writeFile(...args) },
+    mkdir, readFile, rename, rm, stat, writeFile,
+    open: async (...args) => {
+      const handle = await open(...args)
+      return {
+        appendFile: async entry => { writes += 1; entered(); await gate; await handle.appendFile(entry) },
+        close: () => handle.close(),
+      }
+    },
   } })
   try {
     const append = store.append('last accepted runtime stderr')

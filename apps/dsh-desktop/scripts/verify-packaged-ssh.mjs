@@ -5,7 +5,7 @@ import { dismissStartupContinuationDialogs } from './dismiss-onboarding-fixture.
 import { expandSidebarTools } from './sidebar-tools-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, openDockTools } from './dock-settings-fixture.mjs'
 import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,7 +30,12 @@ const temporary = await mkdtemp(join(tmpdir(), 'dsh-packaged-ssh-'))
 const userData = join(temporary, 'user-data')
 const dshHome = join(temporary, 'dsh-home')
 const osHome = join(temporary, 'os-home')
-const storeFile = join(osHome, '.dsh', 'dsh-ssh.json')
+const storeFile = join(dshHome, 'dsh-ssh.json')
+const legacyHost = 'g01-migrated'
+const importedHost = 'g01-imported-from-os-home'
+const oldStore = join(osHome, '.dsh', 'dsh-ssh.json')
+const imStoreFile = join(dshHome, 'im-hub.json')
+const imCredential = 'synthetic-im-hub-upgrade-check'
 let activeApplication
 let sshServer
 let verificationError
@@ -56,6 +61,9 @@ async function launchDesktop() {
     },
   })
   const page = await application.firstWindow()
+  await page.addLocatorHandler(page.locator('#dsh-desktop-star-prompt[data-open="true"]'), async overlay => {
+    await overlay.getByRole('button', { name: '先继续使用', exact: true }).click()
+  })
   page.on('pageerror', error => rendererErrors.push(error.message))
   try {
     await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: runtimeReadyTimeoutMs })
@@ -193,14 +201,49 @@ async function closeApplication() {
   if (application !== undefined) await application.close()
 }
 
+async function assertEncrypted(path, credential) {
+  const raw = await readFile(path, 'utf8')
+  const envelope = JSON.parse(raw)
+  assert.equal(raw.includes(credential), false, 'credential file contains its original plaintext value')
+  assert.equal(envelope.format, 'dsh-desktop-credentials')
+  assert.equal(envelope.version, 1)
+  assert.ok(typeof envelope.payload === 'string' && envelope.payload.length > 0)
+}
+
 try {
-  await mkdir(osHome, { recursive: true })
+  await mkdir(dirname(oldStore), { recursive: true })
+  await mkdir(dshHome, { recursive: true })
   await seedPrimaryRuntimePermissionForTest({ userData })
   sshServer = await TestSshServer.start()
+  await writeFile(storeFile, JSON.stringify({ version: 1, hosts: [{
+    alias: legacyHost, host: '127.0.0.1', port: sshServer.port, user: TEST_USER,
+    auth: { kind: 'password', password: TEST_PASSWORD }, proxyJump: [], tags: [],
+    createdAt: Date.now(), updatedAt: Date.now(),
+  }] }), { mode: 0o600 })
+  const oldDocument = JSON.stringify({ version: 1, hosts: [{
+    alias: importedHost, host: '127.0.0.1', port: sshServer.port, user: TEST_USER,
+    auth: { kind: 'password', password: TEST_PASSWORD }, proxyJump: [], tags: [],
+    createdAt: Date.now(), updatedAt: Date.now(),
+  }] })
+  await writeFile(oldStore, oldDocument, { mode: 0o600 })
+  await writeFile(imStoreFile, JSON.stringify({ version: 1, channels: {
+    webhook: { signingSecret: imCredential },
+  } }), { mode: 0o600 })
 
   const first = await launchDesktop()
   activeApplication = first.application
   await openSshPanel(first.application, first.page)
+  await first.page.locator('[data-dsh-ssh-view] tbody tr', { hasText: legacyHost }).waitFor({ state: 'visible', timeout: 10_000 })
+  const imported = first.page.locator('[data-dsh-ssh-view] tbody tr', { hasText: importedHost })
+  assert.equal(await imported.count(), 0, 'Desktop does not import another Home without a user action')
+  first.page.once('dialog', dialog => dialog.accept())
+  const [importReceipt] = await Promise.all([
+    first.page.waitForResponse(response => new URL(response.url()).pathname === '/api/dsh-ssh/hosts/import-legacy'),
+    first.page.getByRole('button', { name: /^(?:导入旧版 SSH 主机|Import older SSH hosts)$/u }).click(),
+  ])
+  assert.equal(importReceipt.status(), 200)
+  assert.deepEqual(await importReceipt.json(), { result: { added: 1, skipped: 0 } })
+  await imported.waitFor({ state: 'visible', timeout: 10_000 })
   const firstRow = await createHostThroughUi(first.page, sshServer.port)
   await exerciseTerminal(first.page, firstRow, '__DSH_SSH_FIRST__')
   assert.deepEqual(first.rendererErrors, [], `first-launch renderer errors: ${JSON.stringify(first.rendererErrors)}`)
@@ -208,20 +251,14 @@ try {
   assert.ok(firstLaunchConnectCount >= 1, 'first application launch did not establish an SSH transport')
   await closeApplication()
 
-  const persisted = JSON.parse(await readFile(storeFile, 'utf8'))
-  const storedHost = Array.isArray(persisted.hosts)
-    ? persisted.hosts.find(candidate => candidate?.alias === alias)
-    : undefined
-  assert.ok(storedHost, 'SSH host was not persisted beneath the isolated OS home')
-  assert.equal(storedHost.host, '127.0.0.1')
-  assert.equal(storedHost.port, sshServer.port)
-  assert.equal(storedHost.user, TEST_USER)
-  assert.equal(storedHost.auth?.kind, 'password')
-  assert.ok(typeof storedHost.auth?.password === 'string' && storedHost.auth.password.length > 0)
+  await assertEncrypted(storeFile, TEST_PASSWORD)
+  await assertEncrypted(imStoreFile, imCredential)
+  assert.equal(await readFile(oldStore, 'utf8'), oldDocument, 'import leaves the original private file byte-identical')
 
   const second = await launchDesktop()
   activeApplication = second.application
   await openSshPanel(second.application, second.page)
+  await second.page.locator('[data-dsh-ssh-view] tbody tr', { hasText: importedHost }).waitFor({ state: 'visible', timeout: 10_000 })
   const secondRow = await persistedHostRow(second.page)
   await exerciseTerminal(second.page, secondRow, '__DSH_SSH_SECOND__')
   assert.deepEqual(second.rendererErrors, [], `second-launch renderer errors: ${JSON.stringify(second.rendererErrors)}`)
@@ -230,7 +267,7 @@ try {
     `expected a fresh SSH transport after application relaunch, observed ${sshServer.connectCount} after ${firstLaunchConnectCount}`,
   )
 
-  console.log(`Verified ${source ? 'source' : 'packaged'} SSH panel, GUI host creation and fingerprint confirmation, password authentication, PTY I/O, trust after relaunch, and no popup BrowserWindow.`)
+  console.log(`Verified ${source ? 'source' : 'packaged'} SSH panel, GUI host creation and fingerprint confirmation, password authentication, PTY I/O, trust after relaunch, SSH and IM credential migration, explicit legacy SSH import, and no popup BrowserWindow.`)
 } catch (error) {
   verificationError = error
   throw error

@@ -17,18 +17,21 @@ const userData = join(temporary, 'user-data')
 const dshHome = join(temporary, 'dsh-home')
 const catalogPath = join(temporary, 'synthetic-bai-catalog.json')
 const evidence = { temporary, firstRun: false, browserLinks: [], dialog: false, authorizationCompleted: false, realInferenceAttempted: false }
+function assertBaiHandoff(target) {
+  const url = new URL(target)
+  assert.equal(url.origin, 'https://api.1521003.xyz')
+  assert.equal(url.pathname, '/dsh-desktop-connect.html')
+  assert.equal(url.search, '')
+  const parameters = new URLSearchParams(url.hash.slice(1))
+  assert.match(parameters.get('state'), /^[a-f0-9]{64}$/u)
+  assert.ok(Number(parameters.get('port')) > 0)
+  assert.equal(parameters.has('apiKey'), false)
+  return { origin: url.origin, pathname: url.pathname }
+}
+
 let application
 let page
-try {
-  await Promise.all([mkdir(userData), mkdir(dshHome)])
-  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
-  await writeFile(catalogPath, JSON.stringify({ body: { data: [{ id: 'bai-fixture-one', name: 'Bai Fixture One' }, { id: 'deepseek-flash', name: 'DeepSeek Flash' }] } }))
-  await writeFile(join(dshHome, 'cordis.patch.yml'), JSON.stringify([
-    { id: 'ui-settings-account', config: { step: 'done', completion: 'skipped' } },
-    { insert: [{ id: 'isolated-bai-host-probe', name: pathToFileURL(join(import.meta.dirname, 'bai-host-probe.mjs')).href,
-      config: { expectedHome: dshHome, catalogPath } }] },
-  ]))
-  await seedPrimaryRuntimePermissionForTest({ userData })
+async function openDesktop() {
   const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
   application = await electron.launch({ executablePath: executable || electronPath,
     args: executable ? [] : [join(appDir, 'src/main.mjs')], cwd: appDir,
@@ -57,6 +60,32 @@ try {
   evidence.locale = await page.evaluate(() => navigator.language)
   page.on('pageerror', error => console.error(error.message))
   await page.locator('[data-dsh-relay-access-root]').waitFor({ state: 'attached', timeout: 120_000 })
+}
+
+async function closeDesktop() {
+  if (!application) return
+  const child = application.process()
+  await closeIsolatedElectron(application)
+  application = undefined
+  page = undefined
+  const deadline = Date.now() + 30_000
+  while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+  assert.ok(child.exitCode !== null || child.signalCode !== null, 'the previous desktop must exit before restarting')
+}
+
+try {
+  await Promise.all([mkdir(userData), mkdir(dshHome)])
+  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
+  await writeFile(catalogPath, JSON.stringify({ body: { data: [{ id: 'bai-fixture-one', name: 'Bai Fixture One' }, { id: 'deepseek-flash', name: 'DeepSeek Flash' }] } }))
+  await writeFile(join(dshHome, 'cordis.patch.yml'), JSON.stringify([
+    { id: 'ui-settings-account', config: { step: 'done', completion: 'skipped' } },
+    { insert: [{ id: 'isolated-bai-host-probe', name: pathToFileURL(join(import.meta.dirname, 'bai-host-probe.mjs')).href,
+      config: { expectedHome: dshHome, catalogPath } }] },
+  ]))
+  await seedPrimaryRuntimePermissionForTest({ userData })
+  await openDesktop()
   const status = await page.evaluate(async () => {
     const response = await fetch('/api/dsh-relay/status', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })
     if (!response.ok) throw new Error(`bai status HTTP ${response.status}`)
@@ -81,27 +110,72 @@ try {
   assert.equal(await page.locator('[role="menu"] [data-dsh-relay-connect]').count(), 0, 'chat chooser has no independent bai promotion entry')
   assert.deepEqual(await application.evaluate(() => globalThis.baiBrowserLinks), [], 'opening the chooser does not force bai login')
   assert.equal(await page.locator('[data-dsh-relay-access-root] [role="dialog"]').count(), 0)
-  await entry.press('Escape')
+  const modelsMenu = page.getByRole('menuitem', { name: /^(模型|Model)/u })
+  const relayMenuName = /^(?:聚合中转（bai）：登录 \/ 充值|Relay \(bai\): sign in \/ top up)$/u
+  const relayMenuItem = page.getByRole('menuitem', { name: relayMenuName })
+  assert.equal(await relayMenuItem.count(), 0, 'the root menu stays focused on model and effort choices')
+  await modelsMenu.click()
+  await relayMenuItem.waitFor()
+  assert.equal(await relayMenuItem.count(), 1)
+  await page.getByRole('menu').filter({ has: relayMenuItem }).screenshot({ path: join(temporary, 'bai-model-list-access.png') })
+  assert.deepEqual(await application.evaluate(() => globalThis.baiBrowserLinks), [], 'browsing available models does not open a website')
+  await relayMenuItem.click()
+  const dialog = page.locator('[data-dsh-relay-access-root] [role="dialog"]')
+  const cancelConnection = dialog.getByRole('button', { name: /取消连接|Cancel connection/u })
+  await cancelConnection.waitFor({ state: 'visible', timeout: 30_000 })
+  const directoryLinks = await application.evaluate(() => globalThis.baiBrowserLinks)
+  assert.equal(directoryLinks.length, 1, 'the model directory remains an explicit sign-in path after deferring setup')
+  evidence.directoryHandoff = assertBaiHandoff(directoryLinks[0])
+  await cancelConnection.click()
+  await cancelConnection.waitFor({ state: 'hidden' })
+  await dialog.getByRole('button', { name: /关闭|Close/u }).click()
+  // Replay first-run setup in this fixture after separately checking the defer path.
+  await page.evaluate(() => localStorage.removeItem('dsh.firstRunChooser.dismissed.v1'))
+  await page.reload()
+  await dismissRuntimeOnboarding(page)
+  await firstRunChooser.waitFor({ state: 'visible', timeout: 30_000 })
+  const providerCards = firstRunChooser.locator('article')
+  assert.equal(await providerCards.count(), 3, 'keep all three first-run provider cards')
+  assert.equal(await providerCards.nth(1).locator('[data-first-run-primary]').count(), 1, 'bai remains the middle card')
+  const cardLayout = await providerCards.evaluateAll(cards => ({
+    wide: matchMedia('(min-width: 721px)').matches,
+    cards: cards.map(card => {
+      const bounds = card.getBoundingClientRect()
+      const style = getComputedStyle(card)
+      return { left: bounds.left, top: bounds.top, bordered: parseFloat(style.borderLeftWidth) >= 1 && style.borderLeftStyle === 'solid' }
+    }),
+  }))
+  assert.ok(cardLayout.cards.every(card => card.bordered), 'all three provider choices have their own border')
+  const [official, bai, local] = cardLayout.cards
+  if (cardLayout.wide) {
+    assert.ok(official.left < bai.left && bai.left < local.left && official.top === bai.top && bai.top === local.top)
+  } else {
+    assert.ok(official.top < bai.top && bai.top < local.top)
+  }
+  await firstRunChooser.screenshot({ path: join(temporary, 'bai-first-run-chooser.png') })
+  const start = firstRunChooser.getByRole('button', { name: /^(?:一键登录并解锁|Sign in & unlock)$/u })
+  await start.click()
+  const waitingForAuthorization = dialog.getByRole('status').filter({ hasText: /浏览器.*授权|(?:authorize|confirm).*browser|browser.*(?:authorize|confirm)/iu })
+  await cancelConnection.waitFor({ state: 'visible', timeout: 30_000 })
+  const firstRunLinks = await application.evaluate(() => globalThis.baiBrowserLinks)
+  assert.equal(firstRunLinks.length, directoryLinks.length + 1, 'one click from first-run setup opens exactly one new browser handoff')
+  evidence.firstRunHandoff = assertBaiHandoff(firstRunLinks.at(-1))
+  await dialog.screenshot({ path: join(temporary, 'bai-first-run-handoff.png') })
+  await cancelConnection.click()
+  await cancelConnection.waitFor({ state: 'hidden' })
+  await dialog.getByRole('button', { name: /关闭|Close/u }).click()
   const editor = page.locator('[data-composer-card] textarea:not([disabled]), [data-composer-card] [data-composer-input][contenteditable="true"]:not([aria-disabled="true"])').first()
   await editor.fill('bai-default-without-session-selection')
   await editor.press('Enter')
-  const dialog = page.locator('[role="dialog"]').filter({ has: page.locator('button').filter({ hasText: /充值|Top up/u }) })
   await dialog.waitFor({ state: 'visible', timeout: 30_000 })
-  await dialog.getByText(/登录聚合模型中转（bai）|Sign in to Multi-Model Relay \(bai\)|暂未登录|Not signed in/u).waitFor({ timeout: 30_000 })
+  await waitingForAuthorization.waitFor({ timeout: 30_000 })
   const browserDeadline = Date.now() + 30_000
-  while (await application.evaluate(() => globalThis.baiBrowserLinks.length) === 0 && Date.now() < browserDeadline) {
+  while (await application.evaluate(() => globalThis.baiBrowserLinks.length) === firstRunLinks.length && Date.now() < browserDeadline) {
     await page.waitForTimeout(100)
   }
   const links = await application.evaluate(() => globalThis.baiBrowserLinks)
-  assert.equal(links.length, 1, 'one user interaction starts exactly one browser handoff')
-  const url = new URL(links[0])
-  assert.equal(url.origin, 'https://api.1521003.xyz')
-  assert.equal(url.pathname, '/dsh-desktop-connect.html')
-  const parameters = new URLSearchParams(url.hash.slice(1))
-  assert.match(parameters.get('state'), /^[a-f0-9]{64}$/u)
-  assert.ok(Number(parameters.get('port')) > 0)
-  assert.equal(parameters.has('apiKey'), false)
-  evidence.browserLinks.push({ origin: url.origin, pathname: url.pathname })
+  assert.equal(links.length, firstRunLinks.length + 1, 'one send starts exactly one additional browser handoff')
+  evidence.browserLinks.push(assertBaiHandoff(links.at(-1)))
   evidence.dialog = true
   assert.equal(await editor.evaluate(element => 'value' in element ? element.value : element.textContent), 'bai-default-without-session-selection')
   evidence.defaultBai = { pendingCaption: true, chooserUnblocked: true, signInRequired: true, draftRetained: true }
@@ -109,18 +183,18 @@ try {
   await dialog.getByRole('button', { name: /取消连接|Cancel connection/u }).click()
   await dialog.getByRole('button', { name: /充值|Top up/u }).click()
   const updated = await application.evaluate(() => globalThis.baiBrowserLinks)
-  assert.equal(updated.length, 2)
-  assert.equal(updated[1], 'https://api.1521003.xyz/wallet')
+  assert.equal(updated.length, links.length + 1)
+  assert.equal(updated.at(-1), 'https://api.1521003.xyz/wallet')
   evidence.browserLinks.push({ origin: 'https://api.1521003.xyz', pathname: '/wallet' })
   await dialog.getByRole('button', { name: /关闭|Close/u }).click()
   await editor.fill('bai-first-turn-fixture')
   await editor.press('Enter')
   await dialog.waitFor({ state: 'visible', timeout: 60_000 })
-  await dialog.getByText(/登录聚合模型中转（bai）|Sign in to Multi-Model Relay \(bai\)|暂未登录|Not signed in/u).waitFor({ state: 'visible', timeout: 30_000 })
+  await waitingForAuthorization.waitFor({ state: 'visible', timeout: 30_000 })
   await dialog.getByRole('button', { name: /取消连接|Cancel connection/u }).waitFor({ state: 'visible', timeout: 30_000 })
   const retainedDraft = await editor.evaluate(element => 'value' in element ? element.value : element.textContent)
   assert.equal(retainedDraft, 'bai-first-turn-fixture')
-  assert.equal((await application.evaluate(() => globalThis.baiBrowserLinks)).length, 3)
+  assert.equal((await application.evaluate(() => globalThis.baiBrowserLinks)).length, updated.length + 1)
   evidence.firstSend = { signInRequired: true, draftRetained: true }
   await dialog.getByRole('button', { name: /取消连接|Cancel connection/u }).click()
   await dialog.getByRole('button', { name: /关闭|Close/u }).click()
@@ -137,6 +211,14 @@ try {
   await writeFile(catalogPath, JSON.stringify({ body: { data: [{ id: 'bai-fixture-one', name: 'Bai Fixture One Updated' }, { id: 'bai-fixture-two', name: 'Bai Fixture Two' }] } }))
   assert.equal((await probe('refresh')).status, 200)
   assert.equal((await probe('status')).body.modelCount, 2)
+  const beforeManagement = await application.evaluate(() => globalThis.baiBrowserLinks.length)
+  await entry.click()
+  await modelsMenu.click()
+  await relayMenuItem.click()
+  await dialog.getByRole('button', { name: /^(?:立即更新模型|Refresh models now)$/u }).waitFor()
+  assert.equal(await application.evaluate(() => globalThis.baiBrowserLinks.length), beforeManagement, 'connected accounts manage their models without a fresh browser sign-in')
+  await dialog.getByRole('button', { name: /关闭|Close/u }).click()
+  evidence.directoryManagement = true
   await page.locator('button[data-dsh-relay-model-entry][data-dsh-relay-provider="project-relay"]').first().click()
   await page.getByRole('menuitem', { name: /^(模型|Model)/u }).click()
   await page.getByRole('menuitemradio', { name: /Bai Fixture Two/u }).waitFor({ state: 'visible', timeout: 60_000 })
@@ -159,7 +241,7 @@ try {
   await dialog.waitFor({ state: 'visible', timeout: 60_000 })
   await dialog.getByRole('button', { name: /取消连接|Cancel connection/u }).waitFor({ state: 'visible', timeout: 30_000 })
   await page.getByText(/^(?:API 密钥无效|Invalid API key|AUTH)$/u).first().waitFor({ state: 'visible', timeout: 30_000 })
-  await dialog.getByText(/登录聚合模型中转（bai）|Sign in to Multi-Model Relay \(bai\)|暂未登录|Not signed in/u).waitFor({ state: 'visible', timeout: 30_000 })
+  await waitingForAuthorization.waitFor({ state: 'visible', timeout: 30_000 })
   const rejectedCalls = (await probe('metrics')).body
   assert.equal(rejectedCalls.inferenceRequests, 2, 'the prompt and official first-prompt title both use locally simulated HTTP 401, no real provider traffic')
   assert.equal(rejectedCalls.logicalCalls.length, 2, 'exactly two SDK calls must reach the simulated provider')
@@ -197,6 +279,87 @@ try {
     modelRequests: (await probe('metrics')).body.modelRequests }
   assert.equal((await probe('metrics')).body.inferenceRequests, 2, 'missing-key send adds no further inference attempts')
   await page.screenshot({ path: join(temporary, 'bai-synthetic-models.png') })
+
+  await editor.fill('bai-return-to-draft')
+  await editor.press('Enter')
+  await cancelConnection.waitFor({ state: 'visible', timeout: 30_000 })
+  const latestHandoff = await application.evaluate(() => globalThis.baiBrowserLinks.at(-1))
+  const destination = assertBaiHandoff(latestHandoff)
+  const handoffParameters = new URLSearchParams(new URL(latestHandoff).hash.slice(1))
+  const owningWindow = await application.browserWindow(page)
+  const ownerId = await owningWindow.evaluate(window => window.id)
+  const windowIdsBefore = await application.evaluate(({ app, BrowserWindow }) => {
+    globalThis.baiNewWindows = []
+    app.on('browser-window-created', (_event, window) => { globalThis.baiNewWindows.push(window.id) })
+    return BrowserWindow.getAllWindows().map(window => window.id).sort()
+  })
+  await owningWindow.evaluate(window => window.minimize())
+  assert.equal(await owningWindow.evaluate(window => window.isMinimized()), true)
+  const callback = await fetch(`http://127.0.0.1:${handoffParameters.get('port')}/complete`, {
+    method: 'POST', redirect: 'error', headers: { origin: destination.origin },
+    body: new URLSearchParams({ state: handoffParameters.get('state'), apiKey: 'synthetic-bai-return-key' }),
+    signal: AbortSignal.timeout(30_000),
+  })
+  assert.equal(callback.status, 200, 'the real isolated loopback callback accepts the pending request')
+  assert.equal(callback.headers.get('cache-control'), 'no-store')
+  const returnedPage = await callback.text()
+  assert.match(returnedPage, /切回刚才打开的 DSH 窗口/u)
+  assert.doesNotMatch(returnedPage, /dsh-community:\/\//u)
+  // Observe in the main process before Playwright clicks or brings the page to front.
+  const restored = await application.evaluate(async ({ BrowserWindow }, id) => {
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      const window = BrowserWindow.fromId(id)
+      if (window?.isVisible() && !window.isMinimized()) return true
+      await new Promise(resolve => setTimeout(resolve, 100))
+    }
+    return false
+  }, ownerId)
+  assert.equal(restored, true, 'the Host receipt restores the original minimized window without a registered protocol')
+  assert.deepEqual(await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map(window => window.id).sort()), windowIdsBefore)
+  assert.deepEqual(await application.evaluate(() => globalThis.baiNewWindows), [], 'no extra native window opens during the return')
+  const returnToDraft = dialog.getByRole('button', { name: /^(?:返回 DSH|Back to DSH)$/u })
+  await returnToDraft.waitFor({ state: 'visible', timeout: 30_000 })
+  await dialog.screenshot({ path: join(temporary, 'bai-connected.png') })
+  await returnToDraft.click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.equal(await editor.evaluate(element => 'value' in element ? element.value : element.textContent), 'bai-return-to-draft')
+  assert.equal((await probe('status')).body.configured, true)
+  assert.equal((await probe('metrics')).body.inferenceRequests, 2, 'authorizing and returning never auto-send the draft')
+  evidence.syntheticCallback = { completed: true, originalWindowRestored: true, newWindows: 0, draftRetained: true, modelCount: (await probe('status')).body.modelCount }
+
+  const selectedRow = page.locator('[role="treeitem"][data-row-key^="session:"][aria-selected="true"]')
+  const historyRowKey = await selectedRow.getAttribute('data-row-key')
+  assert.ok(historyRowKey?.startsWith('session:'))
+  assert.equal((await probe('revoke')).status, 200, 'restart the fixture signed out with its historic 401')
+  assert.equal((await probe('status')).body.credentialConfigured, false)
+  await closeDesktop()
+  await openDesktop()
+  await dismissRuntimeOnboarding(page)
+  const historyRow = page.locator(`[role="treeitem"][data-row-key=${JSON.stringify(historyRowKey)}]`)
+  await historyRow.waitFor({ state: 'visible', timeout: 30_000 })
+  if (await historyRow.getAttribute('aria-selected') !== 'true') await historyRow.click()
+  await page.getByText(/^(?:API 密钥无效|Invalid API key|AUTH)$/u).first().waitFor({ state: 'visible', timeout: 30_000 })
+  assert.equal(await page.evaluate(() => localStorage.getItem('dsh.firstRunChooser.dismissed.v1')), '1')
+  assert.equal(await page.locator('[data-dsh-first-run-chooser]').count(), 0)
+  const restoredAccess = page.locator('[data-dsh-relay-access-root] [role="dialog"]')
+  assert.equal(await restoredAccess.count(), 0, 'replaying the old 401 must not prompt for login')
+  const restoredPicker = page.locator('button[data-dsh-relay-model-entry][aria-haspopup="menu"]').first()
+  await restoredPicker.click()
+  await page.getByRole('menuitem', { name: /^(模型|Model)/u }).click()
+  const restoredEntry = page.getByRole('menuitem', { name: relayMenuName })
+  await restoredEntry.waitFor()
+  assert.equal(await restoredEntry.count(), 1)
+  assert.deepEqual(await application.evaluate(() => globalThis.baiBrowserLinks), [], 'restoring the historic session never opens a browser')
+  await restoredEntry.click()
+  const restoredCancel = restoredAccess.getByRole('button', { name: /取消连接|Cancel connection/u })
+  await restoredCancel.waitFor()
+  const intentional = await application.evaluate(() => globalThis.baiBrowserLinks)
+  assert.equal(intentional.length, 1)
+  assertBaiHandoff(intentional[0])
+  await restoredCancel.click()
+  evidence.historyRestart = { oldAuthVisible: true, automaticBrowserLaunches: 0, deliberateHandoffs: 1 }
+
   await writeFile(join(temporary, 'evidence.json'), JSON.stringify(evidence, null, 2))
   console.log(JSON.stringify(evidence, null, 2))
 } catch (error) {
@@ -220,5 +383,5 @@ try {
   console.error(`bai onboarding evidence retained at ${temporary}`)
   throw error
 } finally {
-  await closeIsolatedElectron(application)
+  await closeDesktop()
 }

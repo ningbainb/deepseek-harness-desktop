@@ -28,8 +28,14 @@ test('both version prompts retain the latest 32 strings before deduplication and
   for (const Store of [ReleaseGuideStore, StarPromptStore]) {
     const path = join(directory, Store.name)
     const store = new Store({ path })
+    const prepare = async (target) => {
+      if (target instanceof StarPromptStore) {
+        for (const turn of [0, 1, 2]) await target.recordSuccess('prompt-test', turn)
+      }
+    }
     const versions = Array.from({ length: 36 }, (_, index) => 'old-' + index)
     await writeFile(path, JSON.stringify({ shownVersions: [...versions, false, versions[35]] }))
+    await prepare(store)
     assert.equal(await store.claim(RELEASE_GUIDE_VERSION), true)
     assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
       schemaVersion: 1,
@@ -41,6 +47,8 @@ test('both version prompts retain the latest 32 strings before deduplication and
     await assert.rejects(store.claim(RELEASE_GUIDE_VERSION), { code: 'EISDIR' })
     await rm(path, { recursive: true })
     await writeFile(path, '{invalid')
+    if (store instanceof StarPromptStore) assert.equal(await store.claim(RELEASE_GUIDE_VERSION), false)
+    await prepare(store)
     assert.equal(await store.claim(RELEASE_GUIDE_VERSION), true)
   }
 })
@@ -233,6 +241,78 @@ test('applyReleaseGuideSurface and installReleaseGuideSurface inject CSS and exe
   dispose()
   assert.equal(listeners.size, 0)
 })
+
+for (const lang of ['zh', 'en']) {
+  test(`6.0 guide opens all updates, jumps by topic and restores keyboard focus in ${lang}`, t => {
+    const dom = new JSDOM(`<html lang="${lang}"><body><button id="opener">Guide</button></body></html>`, {
+      url: 'https://desktop.invalid', runScripts: 'outside-only',
+    })
+    t.after(() => dom.window.close())
+    const { window } = dom
+    const { document } = window
+    window.setTimeout = fn => { fn(); return 0 }
+    const opener = document.querySelector('#opener')
+    opener.focus()
+    const open = version => window.eval(createReleaseGuideSurfaceScript({ version, forceVisible: true, showDelayMs: 0 }))
+    const key = (key, shiftKey = false) => document.activeElement.dispatchEvent(
+      new window.KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }),
+    )
+    open('6.0.0')
+    const root = document.getElementById(RELEASE_GUIDE_SURFACE_ID)
+    const toggle = root.querySelector('.dsh-rg-all-toggle')
+    assert.ok(toggle, 'all updates must be reachable from the four highlights')
+    const groups = getReleaseGuide('6.0.0')[lang].groups
+    const entries = groups.flatMap(group => group.entries)
+    assert.equal(toggle.textContent, lang === 'zh' ? `全部更新（${entries.length}）` : `All updates (${entries.length})`)
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+    toggle.click()
+    assert.equal(toggle.textContent, lang === 'zh' ? '返回亮点' : 'Back to highlights')
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true')
+    const changes = document.getElementById(toggle.getAttribute('aria-controls'))
+    assert.ok(changes.classList.contains('dsh-rg-changes'))
+    assert.equal(changes.hidden, false)
+    assert.equal(root.querySelector('.dsh-rg-grid').hidden, true)
+    const jump = root.querySelector('select.dsh-rg-jump')
+    assert.equal(document.activeElement, jump)
+    assert.equal(jump.getAttribute('aria-label'), lang === 'zh' ? '跳转到主题' : 'Jump to topic')
+    assert.deepEqual([...jump.options].map(option => [option.value, option.textContent]), groups.map(g => [g.id, g.title]))
+    const sections = [...changes.querySelectorAll('section[data-topic]')]
+    assert.deepEqual(sections.map(section => section.dataset.topic), groups.map(g => g.id))
+    sections.forEach((section, index) => {
+      assert.equal(section.querySelector(':scope > h3').textContent, groups[index].title)
+      const rows = [...section.querySelectorAll(':scope > ul > li')]
+      assert.equal(rows.length, groups[index].entries.length)
+      for (const [i, row] of rows.entries()) {
+        const item = groups[index].entries[i]
+        assert.ok(row.textContent.includes(item.title) && row.textContent.includes(item.description))
+      }
+    })
+    const last = sections.at(-1)
+    let scrolled = false
+    last.scrollIntoView = () => { scrolled = true }
+    jump.value = last.dataset.topic
+    jump.dispatchEvent(new window.Event('change', { bubbles: true }))
+    assert.ok(scrolled)
+    assert.equal(document.activeElement, jump)
+    key('Tab')
+    assert.equal(document.activeElement, changes, 'the scroll region is keyboard reachable')
+    key('Tab', true)
+    assert.equal(document.activeElement, jump)
+    key('Tab', true)
+    assert.equal(document.activeElement, toggle)
+    toggle.click()
+    assert.equal(changes.hidden, true)
+    assert.equal(document.activeElement, toggle)
+    key('Tab')
+    assert.equal(document.activeElement, root.querySelector('.dsh-rg-action'))
+    toggle.click()
+    key('Escape')
+    assert.equal(document.activeElement, opener)
+    open('5.7.0')
+    assert.equal(document.querySelector('.dsh-rg-all-toggle'), null)
+    assert.equal(document.querySelectorAll('.dsh-rg-card').length, 4)
+  })
+}
 
 test('Help menu exposes What’s New entry when openReleaseGuide is wired', () => {
   const calls = []

@@ -21,6 +21,13 @@ import { isMap, parse, parseDocument } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
+import {
+  LEGACY_MINIMAL_DEFAULTS,
+  MINIMAL_PET_OVERRIDES,
+  nextDesktopDefaults,
+  retireLegacyMinimalStatsDefault,
+  usesMinimalDesktopDefaults,
+} from './profile-defaults.mjs'
 import { LEGACY_NBFAST_PACKAGES, migrateDesktopPackagePatches, NBFAST_PACKAGE } from './profile-nbfast-migration.mjs'
 import { canonicalDesktopPackage, canonicalPackageEntries, desktopPackageAliases } from './desktop-package-identity.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled, reconcileManagedPatch } from './extensions/qqbot.mjs'
@@ -211,6 +218,8 @@ export const DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES = Object.freeze([
   '@ningbainb/dsh-client-ui-task-board',
   '@ningbainb/dsh-tool-describe-image',
   '@ningbainb/dsh-chat-artifacts',
+  '@ningbainb/dsh-council',
+  '@ningbainb/dsh-utility-kit',
   '@ningbainb/dsh-checkpoints',
   '@ningbainb/dsh-memory',
   '@ningbainb/dsh-local-search',
@@ -443,7 +452,7 @@ ${COMMUNITY_SUITE_PATCH}
   disabled: ${optionalPlugins['dsh-prompt-customizer'] !== true}
 ${contextDefaults ? '- id: dsh-context\n  config:\n    defaultPlacement: sidebar\n' : ''}
 ${renderControlCenterPatch(controlCenterConfiguration).trimEnd()}
-${minimalDefaults ? '- id: pet\n  disabled: true\n- id: dafeiyu-pet\n  disabled: true\n- id: live-stats\n  disabled: true\n' : ''}
+${minimalDefaults ? MINIMAL_PET_OVERRIDES : ''}
 ${DESKTOP_PATCH_END}
 `
 }
@@ -497,9 +506,10 @@ export function isAgentTeamProfileEnabled(manifest) {
 }
 
 /** Map the settings persisted in dsh.profile to managed patch options. */
-export function desktopProfilePatchOptions(profile) {
+export function desktopProfilePatchOptions(profile, previousProfile = profile) {
   return {
-    minimalDefaults: profile.desktopDefaults === 'minimal-v1',
+    minimalDefaults: usesMinimalDesktopDefaults(profile.desktopDefaults),
+    migrateMinimalV1: previousProfile?.desktopDefaults === LEGACY_MINIMAL_DEFAULTS,
     contextDefaults: profile.desktopContextDefaults === 'sidebar',
     agentTeamEnabled: profile.desktopAgentTeamEnabled,
     optionalPlugins: profile.desktopOptionalPlugins,
@@ -556,7 +566,7 @@ export function createDesktopProfileManifest(existing = {}, { isNewInstallation 
         ...existingProfile,
         desktopAgentTeamEnabled: agentTeamEnabled,
         desktopOptionalPlugins: optionalPlugins,
-        desktopDefaults: existingProfile.desktopDefaults ?? (isNewInstallation ? 'minimal-v1' : 'legacy-preserved'),
+        desktopDefaults: nextDesktopDefaults(existingProfile.desktopDefaults, isNewInstallation),
         desktopContextDefaults: existingProfile.desktopContextDefaults
           ?? (Object.hasOwn(existingDependencies, 'dsh-context') || (Array.isArray(existingBundles) && existingBundles.includes('dsh-context')) ? 'preserve' : 'sidebar'),
         bundles: [
@@ -1062,6 +1072,14 @@ export function mergeDesktopPatch(existing = '', controlCenterConfiguration = cr
 }
 
 function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options) {
+  if (options.migrateMinimalV1) {
+    const bounds = managedSectionBounds(existing, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+    if (bounds?.complete) {
+      const end = bounds.end - DESKTOP_PATCH_END.length
+      const section = retireLegacyMinimalStatsDefault(existing.slice(bounds.start, end))
+      existing = existing.slice(0, bounds.start) + section + existing.slice(end)
+    }
+  }
   let userPatch = migrateNativePluginManagerRows(existing)
   if (!userPatch.includes(DESKTOP_PATCH_START) && userPatch.startsWith(LEGACY_DESKTOP_PATCH_CONFIG)) {
     userPatch = userPatch.slice(LEGACY_DESKTOP_PATCH_CONFIG.length)
@@ -1411,7 +1429,7 @@ export async function ensureDesktopProfile({
         && Array.isArray(existing?.dsh?.profile?.bundles)
         && existing.dsh.profile.bundles.includes('dsh-agent-plugins-market')
       managedPatch = mergeQqBotPatch(mergeCurrentDesktopPatch(existingPatch, controlCenterConfiguration, {
-        ...desktopProfilePatchOptions(manifest.dsh.profile),
+        ...desktopProfilePatchOptions(manifest.dsh.profile, existing?.dsh?.profile),
         marketDefaultEnabled,
         agentTeamEnabled: isAgentTeamProfileEnabled(manifest),
       }), qqBotEnabled)
