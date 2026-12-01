@@ -2,6 +2,10 @@
 
 从仓库根目录运行 `pnpm --silent architecture:map` 可以导出 JSON。报告以 pnpm 实际识别的工作区为包清单，列出每个包的目录、同名工作区依赖声明及其类别和版本约束。实际安装版本和模块身份由锁文件及 `pnpm runtime-graph:check` 校验。文件图的每条边都指向被依赖方，包含静态值导入、显式类型导入、字面量动态导入和字面量 require。报告还列出同名且函数体相同的顶层函数候选。
 
+`workspaceArtifactImports` 记录包名导入实际解析到工作区 `lib` 或 `dist` 的文件，并包含导入者、说明符、包名和边类型。包根及产物文件的真实路径须归属同一工作区包。源码图仍负责环与分层检查，构建产物引用用于解释安装后依赖的去向。
+
+`runtime-graph:check` 以锁文件 `packages` 段为运行时身份包的解析证据。`snapshots` 段描述已解析包的依赖关系，无法为缺失的包解析记录提供证据。
+
 `pnpm architecture:check` 在 CI 中检查静态值导入形成的环，包括安装后实际解析到工作区源码的包名引用。对插件 src 下的模块，同时纳入相对类型引用，包括手写声明、类型重导出、import() 类型查询及 import type = require()。出现环时输出闭合文件路径。扫描输入为 Git 工作目录中已跟踪及未忽略的新 JS/TS 源码，含测试；已删除文件从图中移除。常规构建输出、供应商代码和 fixtures 目录被排除，无构建步骤的工作区主入口单独纳入。包名解析使用当前安装的依赖图。同名 registry 副本与编译产物保留在包级依赖和运行时检查中。计算出的模块名、SDK 注入和 Cordis 挂载需要结合下面的契约清单阅读。重复函数的检测范围是至少 120 个字符的具名顶层函数体；短函数、方法及异名同义实现仍需人工检查。
 
 ## 从需求找到所有者
@@ -52,7 +56,7 @@
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
-变更批次、证据和需产品决策的事项记录在[治理进度与任务池](../archive/architecture-governance-5.7.md)。
+当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。
 
 ## 桌面状态与插件契约的归属
 
@@ -68,6 +72,9 @@
 | Profile 文件与目录项 | 桌面 profile-files.mjs | Profile 准备、隔离恢复、插件暂存与归档共用目录项存在性判定。检查保留断链，只有 ENOENT 表示缺失。事务路径另按原有平台策略刷盘，各自负责回滚次序。 |
 | 首次提示与版本引导 | 桌面 version-prompt-state.mjs | 星标提示和更新引导各自串行处理自己的状态文件，共用已展示的版本历史、原子写入及认领规则。升级引导独立处理 pending 状态。 |
 | 本地 HTTP 来源 | shared/host/loopback-request.ts | 七个独立 npm 包分别携带同一检查函数。路由先核对 socket、Host、浏览器来源，再按自己的主体、令牌或请求头契约授权。CI 验证每个受管副本。 |
+| 回环 URL 主机名 | shared/host/loopback-hostname.ts | Settings Bridge 与 Remote Web 共用 WHATWG URL 标准化后的主机名判定。请求授权和 socket 信任仍由各自路由决定。 |
+| 本地路由 JSON 应答 | shared/host 的 private-json-response.ts、no-store-json-response.ts、no-referrer-json-response.ts | 三份源分别对应既有响应头及失败时序。允许调用方在序列化失败后返回错误的路由，沿用先序列化的应答函数。独立 npm 发布使用 CI 检查的受管副本。 |
+| Cordis 动态配置读取 | shared/host/config-field.ts | Live Stats、Remote Web 和 Task Board 共用直接值或 getter 的取值规则，各插件保留自己的默认值和读取时机。 |
 | 桌面主进程授权的 JSON 请求 | dsh-desktop-compat 的 desktop-json-post.ts | 会话导入和工作区文件打开在读取请求体前核验本地来源和启动令牌，分别保留 32 MiB 和 1 MiB 上限。业务校验、响应状态和工作区所有者仍由各自路由决定。 |
 | Electron 源码验收中的 Host RPC | 桌面 scripts/runtime-rpc-fixture.mjs | 统一请求信封与 HTTP 状态检查。成功路径读取值，负面用例可检查宿主返回的错误；工作区创建夹具支持两种历史回包。 |
 | 桌面验收中的启动提示与文件完整性 | 桌面 scripts/dismiss-onboarding-fixture.mjs、file-sha256-fixture.mjs | 通用“继续”只点目标弹窗内的按钮，设置场景还要核验提示正文。安装载体、浏览器及启动计时的文件证据共用流式 SHA-256。 |
