@@ -4,14 +4,13 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
-import { BUILTIN_SKIN_IDS } from '../src/profile-bundle-catalog.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
 import { dismissStartupContinuationDialogs } from './dismiss-onboarding-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { prepareSourceSkins } from './prepare-source-skins.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
-import { selectSkinRegression, switchToRegressionSkin, waitForStableSkinGeometry } from './skin-regression-fixture.mjs'
+import { assertRegressionSkinCatalog, selectSkinRegression, switchToRegressionSkin, waitForStableSkinGeometry } from './skin-regression-fixture.mjs'
 import { assertSkinCaption, inspectSkinCaption } from './skin-caption-fixture.mjs'
 
 const appDir = resolve(import.meta.dirname, '..')
@@ -38,11 +37,7 @@ try {
   await dismissStartupContinuationDialogs(page)
   stage = 'catalog'
   await page.waitForFunction(() => window.__skinRuntime?.controller && document.querySelector('[data-dsh-frame]'), undefined, { timeout: 120_000 })
-  await page.evaluate(async ids => {
-    const runtime = window.__skinRuntime
-    await runtime.refreshCatalog()
-    for (const id of ids) if (!runtime.find(id)) throw new Error(`Missing preserved skin: ${id}`)
-  }, BUILTIN_SKIN_IDS)
+  await assertRegressionSkinCatalog(page)
   // Return to Official last and verify that the skin caption releases its inset.
   for (const id of [...skins.filter(Boolean), null]) {
     stage = `caption-${id ?? 'official'}`

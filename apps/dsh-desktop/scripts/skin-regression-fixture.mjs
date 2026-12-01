@@ -62,6 +62,14 @@ export function skinRegressionSuiteArgs(script, regression) {
   return [regression.mode === 'daily' ? '--daily-skins' : '--full', ...snapshotArgs]
 }
 
+export function assertRegressionSkinCatalog(page) {
+  return page.evaluate(async ids => {
+    const runtime = window.__skinRuntime
+    await runtime.refreshCatalog()
+    for (const id of ids) if (!runtime.find(id)) throw new Error(`Missing preserved skin: ${id}`)
+  }, BUILTIN_SKIN_IDS)
+}
+
 export async function switchToRegressionSkin(page, id) {
   await page.evaluate(async target => {
     const runtime = window.__skinRuntime

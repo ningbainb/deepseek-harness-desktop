@@ -4,10 +4,39 @@ import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { BUILTIN_SKIN_IDS } from '../src/profile-bundle-catalog.mjs'
 import {
-  selectSkinRegression, skinAssetsChangedInWorktree, skinRegressionBaseRef, skinRegressionSuiteArgs, waitForStableSkinGeometry,
+  assertRegressionSkinCatalog, selectSkinRegression, skinAssetsChangedInWorktree, skinRegressionBaseRef,
+  skinRegressionSuiteArgs, waitForStableSkinGeometry,
 } from '../scripts/skin-regression-fixture.mjs'
+
+test('catalog preflight awaits one refresh, checks all builtins, and reports the first missing skin', async () => {
+  const calls = []
+  let missing
+  const runtime = {
+    async refreshCatalog() {
+      await Promise.resolve()
+      calls.push('refresh')
+    },
+    find(id) {
+      calls.push(id)
+      return id !== missing
+    },
+  }
+  const page = {
+    evaluate(fn, ids) {
+      return runInNewContext(`(${fn})(ids)`, { window: { __skinRuntime: runtime }, ids })
+    },
+  }
+  await assertRegressionSkinCatalog(page)
+  assert.deepEqual(calls, ['refresh', ...BUILTIN_SKIN_IDS])
+
+  calls.length = 0
+  missing = BUILTIN_SKIN_IDS[1]
+  await assert.rejects(assertRegressionSkinCatalog(page), { message: `Missing preserved skin: ${missing}` })
+  assert.deepEqual(calls, ['refresh', ...BUILTIN_SKIN_IDS.slice(0, 2)])
+})
 
 test('core uses the canary skins and two scales, with complete coverage for release and asset work', () => {
   const daily = selectSkinRegression(['--core'])

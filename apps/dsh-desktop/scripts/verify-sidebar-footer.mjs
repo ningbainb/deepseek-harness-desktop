@@ -15,7 +15,7 @@ import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from '.
 import { openNativeSettings } from './native-settings-fixture.mjs'
 import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
 import { assertNativeFixtureStorage } from './native-fixture-storage.mjs'
-import { selectSkinRegression, waitForStableSkinGeometry } from './skin-regression-fixture.mjs'
+import { assertRegressionSkinCatalog, selectSkinRegression, waitForStableSkinGeometry } from './skin-regression-fixture.mjs'
 import { assertSkinCaption, inspectSkinCaption } from './skin-caption-fixture.mjs'
 
 // Run serially after the maintainer's source install/build. This harness never
@@ -270,11 +270,7 @@ try {
   }
   report.checks.push({ name: 'remote-and-dedicated-update-services-mounted', passed: true, services: mountedServices })
   initialSkin = await main.evaluate(() => document.documentElement.getAttribute('data-dsh-skin'))
-  await main.evaluate(async ids => {
-    const runtime = window.__skinRuntime
-    await runtime.refreshCatalog()
-    for (const id of ids) if (!runtime.find(id)) throw new Error(`Missing preserved skin: ${id}`)
-  }, BUILTIN_SKIN_IDS)
+  await assertRegressionSkinCatalog(main)
   report.checks.push({ name: 'native-isolated-startup-and-complete-skin-catalog', passed: true })
 
   for (const size of sizes) {
