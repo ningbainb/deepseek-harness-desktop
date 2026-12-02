@@ -226,6 +226,31 @@ test('Desktop IPC confines credentials to the registered native dialog and reche
   const result = await submit({ sender: nativeWindow.webContents, senderFrame: nativeWindow.webContents.mainFrame }, request)
   assert.equal(result.code, 'owner-unavailable')
   assert.deepEqual(authorityRequests, [{ url: 'dsh-runtime://app/desktop/encrypted-sync-scope', body: { sessionId: 'session-fixture' } }])
+  nativeWindow.destroy()
+  nativeWindow = undefined
+
+  const restarting = open(openEvent, 'session-fixture')
+  runtime.status.pid++
+  assert.equal(await restarting, false)
+  assert.equal(nativeWindow, undefined)
+
+  const loading = Promise.withResolvers()
+  Window.prototype.loadFile = async () => {
+    loading.resolve()
+    await Promise.resolve()
+  }
+  const navigating = open(openEvent, 'session-fixture')
+  await loading.promise
+  main.mainFrame = { ...main.mainFrame }
+  assert.equal(await navigating, false)
+  assert.equal(await open({ sender: main, senderFrame: main.mainFrame }, 'session-fixture'), true)
+  nativeWindow.destroy()
+  nativeWindow = undefined
+
+  const closing = open({ sender: main, senderFrame: main.mainFrame }, 'session-fixture')
+  dispose()
+  assert.equal(await closing, false)
+  assert.equal(nativeWindow, undefined)
 })
 
 test('backup adapters round-trip the authorized datasets and compare-and-add on retry', async (t) => {

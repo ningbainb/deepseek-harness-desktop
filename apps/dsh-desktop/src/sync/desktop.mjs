@@ -62,6 +62,7 @@ function consentOptions({ operation, url, counts }, locale) {
 export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, surfaces, mainWindow, getRuntime, getHome, getLocale }) {
   let active
   let opening = false
+  let disposed = false
   function currentContext(event, sessionId) {
     surfaces.assert(event.sender, DESKTOP_SURFACES.MAIN)
     if (event.sender !== mainWindow.webContents || event.senderFrame !== event.sender.mainFrame
@@ -73,12 +74,23 @@ export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, s
     if (profile !== 'desktop' || status?.state !== 'ready' || !origin
       || desktopRuntimeOrigin(event.senderFrame.url, { loopbackOnly: true }) !== origin) throw unavailable()
     const home = getHome()
-    return { runtime, status, profile, home, origin, sessionId }
+    return { runtime, pid: status.pid, url: status.url, profile, home, origin, sessionId,
+      sender: event.sender, frame: event.senderFrame }
+  }
+
+  function bindingIsCurrent(binding) {
+    if (disposed || binding.sender.isDestroyed() || binding.sender.mainFrame !== binding.frame) return false
+    const runtime = getRuntime()
+    const status = runtime?.status
+    return runtime === binding.runtime && runtime.profileName === binding.profile
+      && status?.state === 'ready' && status.pid === binding.pid && status.url === binding.url
+      && getHome() === binding.home
+      && desktopRuntimeOrigin(binding.frame.url, { loopbackOnly: true }) === binding.origin
   }
 
   ipcMain.handle(OPEN, async (event, sessionId) => {
     if (active || opening) {
-      if (active?.sender === event.sender && !active.window.isDestroyed()) active.window.focus()
+      if (active?.binding.sender === event.sender && !active.window.isDestroyed()) active.window.focus()
       return false
     }
     opening = true
@@ -86,14 +98,14 @@ export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, s
       const binding = currentContext(event, sessionId)
       const authority = await loadAuthority(binding)
       const canonicalHome = await realpath(binding.home)
+      if (!bindingIsCurrent(binding)) return false
       const window = new BrowserWindow({
         parent: mainWindow, modal: true, show: false, width: 548, height: 705, minWidth: 480, minHeight: 580,
         title: getLocale?.().startsWith('zh') ? '加密备份与恢复' : 'Encrypted backup and restore',
         webPreferences: { preload: PRELOAD, sandbox: true, contextIsolation: true, nodeIntegration: false, devTools: false, spellcheck: false },
       })
-      const sender = event.sender
       const release = surfaces.register(window.webContents, DESKTOP_SURFACES.ENCRYPTED_SYNC)
-      active = { binding, authority, canonicalHome, window, sender, busy: false }
+      active = { binding, authority, canonicalHome, window, busy: false }
       window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
       window.webContents.on('will-navigate', event => event.preventDefault())
       window.webContents.on('will-attach-webview', event => event.preventDefault())
@@ -101,10 +113,11 @@ export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, s
       window.once('closed', () => { release(); if (active?.window === window) active = undefined })
       try {
         await window.loadFile(fileURLToPath(DOCUMENT))
+        if (active?.window !== window || !bindingIsCurrent(binding)) throw unavailable()
         window.show()
         return true
       } catch {
-        window.destroy()
+        if (!window.isDestroyed()) window.destroy()
         return false
       }
     } catch {
@@ -132,12 +145,7 @@ export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, s
     state.busy = true
     const { binding, authority, canonicalHome } = state
     function alive() {
-      const runtime = getRuntime()
-      const status = runtime?.status
-      return active === state && !state.window.isDestroyed() && !state.sender.isDestroyed()
-        && runtime === binding.runtime && runtime.profileName === binding.profile
-        && status?.state === 'ready' && status.pid === binding.status.pid && status.url === binding.status.url
-        && getHome() === binding.home
+      return active === state && !state.window.isDestroyed() && bindingIsCurrent(binding)
     }
     async function assertOwner() {
       if (!alive() || await realpath(getHome()) !== canonicalHome) throw unavailable()
@@ -174,6 +182,8 @@ export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, s
   })
 
   return () => {
+    if (disposed) return
+    disposed = true
     ipcMain.removeHandler(OPEN)
     ipcMain.removeHandler(SUBMIT)
     active?.window.destroy()
