@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
+import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
 export declare const DESKTOP_CONVERSATION_IMPORT_PATH = "/desktop/conversation-import";
 type ImportFailure = {
     ok: false;
@@ -18,6 +19,7 @@ type ImportSuccess = {
     title: string;
     seedEventCount: number;
     eventCount: number;
+    reused?: true;
 };
 /**
  * @deepseek-ai/dsh-base mounts the official log-backed title service, but
@@ -36,6 +38,7 @@ type SessionTitleAuthority = {
 type ConversationImportContext = Pick<Context, 'sessions' | 'workspaceRegistry'> & {
     get?: (name: string, strict?: boolean) => unknown;
     sessionTitle?: SessionTitleAuthority;
+    sessionPersistence?: SessionPersistence;
 };
 declare function normalizeRequest(value: unknown): {
     projectCwd: string;
@@ -45,9 +48,10 @@ declare function normalizeRequest(value: unknown): {
     createdAt?: number;
     seed: readonly SessionEvent[];
 } | undefined;
-export declare function importConversationIntoHost(ctx: ConversationImportContext, request: ReturnType<typeof normalizeRequest>): Promise<ImportSuccess | ImportFailure>;
-export declare function createDesktopConversationImportRoute(ctx: ConversationImportContext, { capabilityToken }?: {
+export declare function importConversationIntoHost(ctx: ConversationImportContext, request: ReturnType<typeof normalizeRequest>, requirePersistence?: boolean): Promise<ImportSuccess | ImportFailure>;
+export declare function createDesktopConversationImportRoute(ctx: ConversationImportContext, { capabilityToken, requirePersistence }?: {
     capabilityToken?: string;
+    requirePersistence?: boolean;
 }): WebRoute;
 export declare function registerDesktopConversationImportRoute(ctx: Context): () => void;
 export {};

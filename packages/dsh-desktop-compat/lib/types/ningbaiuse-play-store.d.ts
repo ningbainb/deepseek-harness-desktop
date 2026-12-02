@@ -40,7 +40,7 @@ export declare class NingbaiusePlayStore {
     private readonly writes;
     constructor(root?: string);
     private folder;
-    read(scope: string, id: string): Promise<Play>;
+    read(scope: string, id: string, forSync?: boolean): Promise<Play>;
     exportSync(scope: string): Promise<PlaySyncRecord[]>;
     restoreSync(scope: string, records: unknown, allowed: () => boolean): Promise<{
         added: number;

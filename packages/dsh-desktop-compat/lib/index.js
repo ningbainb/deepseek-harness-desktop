@@ -13,7 +13,7 @@ import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, r
 import { BlockList, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
-import { TextDecoder as TextDecoder$1 } from "node:util";
+import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { Service } from "@deepseek-ai/cordis";
 import { spawn } from "node:child_process";
 import { ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
@@ -3934,7 +3934,7 @@ function normalizeRequest$1(value) {
 		seed: value.seed
 	};
 }
-async function importConversationIntoHost(ctx, request) {
+async function importConversationIntoHost(ctx, request, requirePersistence = false) {
 	if (request === void 0) return failure$1("bad-request", "conversation import request is invalid");
 	let canonicalCwd;
 	try {
@@ -3955,6 +3955,77 @@ async function importConversationIntoHost(ctx, request) {
 	let session;
 	try {
 		const requestedSessionId = request.sessionId === void 0 ? void 0 : SessionId(request.sessionId);
+		const persistence = ctx.get ? ctx.get("sessionPersistence", false) : ctx.sessionPersistence;
+		if (persistence) {
+			const existing = requestedSessionId && await persistence.stat(requestedSessionId);
+			if (existing && existing.header.cwd !== canonicalCwd) return failure$1("session-conflict", "requested session belongs to a different project directory");
+			let id = requestedSessionId;
+			let publishedLength = 0;
+			if (!existing || !id) {
+				if (id && ctx.sessions.get(id)) return failure$1("session-conflict", "requested session is already live");
+				const fresh = ctx.sessions.prepare(id, {
+					seed: [...request.seed],
+					meta: {
+						cwd: canonicalCwd,
+						...request.createdAt === void 0 ? {} : { createdAt: request.createdAt }
+					}
+				});
+				id = fresh.id;
+				const writer = await persistence.create(fresh.header, { inheritedEventCount: fresh.inheritedEventCount });
+				try {
+					await writer.append(fresh.snapshotEvents());
+					const detach = ctx.sessions.enter(fresh);
+					try {
+						ctx.sessions.announce(fresh);
+						persistedTitle = persistSessionTitle(ctx, fresh, effectiveTitle);
+						await ctx.sessions.flush(fresh);
+						await writer.flush();
+						publishedLength = fresh.seq;
+					} finally {
+						detach();
+					}
+				} finally {
+					await writer.close();
+				}
+			} else {
+				const live = ctx.sessions.get(id);
+				if (live) await ctx.sessions.flush(live);
+			}
+			const reader = await persistence.open(id, "read");
+			let eventCount;
+			try {
+				if (reader.header.cwd !== canonicalCwd) return failure$1("session-conflict", "stored session has a different project directory");
+				const { events } = await reader.read();
+				if (events.length < publishedLength) return failure$1("session-import-failed", "published session events are missing from storage");
+				if (events[request.seed.at(-1)?.type === "session/end-seed" ? request.seed.length - 1 : request.seed.length]?.type !== "session/end-seed") return failure$1("session-conflict", "stored session is missing the expected seed boundary");
+				if (!request.seed.every((expected, index) => isDeepStrictEqual({
+					...events[index],
+					time: expected.time
+				}, expected))) return failure$1("session-conflict", "stored session has a different transcript");
+				for (let i = events.length - 1; i >= 0; i--) {
+					const event = events[i];
+					if (event.type === "session/title" && isPlainRecord(event.data) && typeof event.data.title === "string") {
+						persistedTitle = event.data.title;
+						break;
+					}
+				}
+				eventCount = events.length;
+			} finally {
+				await reader.close();
+			}
+			await workspace.attachSession(id);
+			return {
+				ok: true,
+				workspaceId: String(workspace.id),
+				sessionId: String(id),
+				projectCwd: canonicalCwd,
+				title: persistedTitle,
+				seedEventCount: request.seed.length,
+				eventCount,
+				...existing ? { reused: true } : {}
+			};
+		}
+		if (requirePersistence) return failure$1("session-import-failed", "session storage is unavailable");
 		session = requestedSessionId === void 0 ? void 0 : ctx.sessions.get(requestedSessionId);
 		if (session !== void 0 && session.header.cwd !== canonicalCwd) return failure$1("session-conflict", "requested session belongs to a different project directory");
 		if (session === void 0) {
@@ -3991,7 +4062,7 @@ async function importConversationIntoHost(ctx, request) {
 		eventCount: session.seq
 	};
 }
-function createDesktopConversationImportRoute(ctx, { capabilityToken = process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV] } = {}) {
+function createDesktopConversationImportRoute(ctx, { capabilityToken = process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV], requirePersistence = false } = {}) {
 	return {
 		kind: "exact",
 		path: DESKTOP_CONVERSATION_IMPORT_PATH,
@@ -4002,7 +4073,7 @@ function createDesktopConversationImportRoute(ctx, { capabilityToken = process.e
 				return;
 			}
 			try {
-				const result = await importConversationIntoHost(ctx, requestValue);
+				const result = await importConversationIntoHost(ctx, requestValue, requirePersistence);
 				writeJson(response, result.ok ? 200 : 422, result);
 			} catch (error) {
 				writeJson(response, 500, failure$1("internal-error", error instanceof Error ? error.message : String(error)));
@@ -4011,7 +4082,10 @@ function createDesktopConversationImportRoute(ctx, { capabilityToken = process.e
 	};
 }
 function registerDesktopConversationImportRoute(ctx) {
-	return ctx.webServer.register(createDesktopConversationImportRoute(ctx, { capabilityToken: process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV] }));
+	return ctx.webServer.register(createDesktopConversationImportRoute(ctx, {
+		capabilityToken: process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV],
+		requirePersistence: true
+	}));
 }
 //#endregion
 //#region src/workspace-file-open-route.ts
@@ -5728,11 +5802,34 @@ function parsePlaySyncRecords(value) {
 function identifyPlay(scope, play) {
 	return playDigest(scope, play.version, play.driver, play.surface, play.status, play.steps).slice(0, 32);
 }
-async function readPlayFile(file, scope, id) {
-	const stat = await lstat(file);
-	if (!stat.isFile() || stat.nlink !== 1) throw new Error("Invalid replay file.");
+const stagingName = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u;
+const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino;
+async function checkSyncLinks(file, opened) {
+	const current = await lstat(file, { bigint: true });
+	if (!current.isFile() || !sameFile(current, opened)) throw new Error("Invalid replay file.");
+	if (current.nlink === 1n) return;
+	if (current.nlink !== 2n || !current.ino) throw new Error("Invalid replay file.");
+	const folder = dirname(file);
+	let scanned = 0;
+	for await (const entry of await opendir(folder)) {
+		if (++scanned > 1025) break;
+		if (!entry.isFile() || !stagingName.test(entry.name)) continue;
+		const peer = await lstat(join(folder, entry.name), { bigint: true }).catch((error) => {
+			if (error?.code !== "ENOENT") throw error;
+		});
+		if (peer?.isFile() && peer.nlink === 2n && sameFile(peer, current)) return;
+	}
+	const settled = await lstat(file, { bigint: true });
+	if (!settled.isFile() || !sameFile(settled, current) || settled.nlink !== 1n) throw new Error("Invalid replay file.");
+}
+async function readPlayFile(file, scope, id, forSync) {
+	const stat = await lstat(file, { bigint: true });
+	if (!stat.isFile()) throw new Error("Invalid replay file.");
 	const handle = await open(file, "r");
 	try {
+		const opened = await handle.stat({ bigint: true });
+		if (!opened.isFile() || !sameFile(opened, stat)) throw new Error("Invalid replay file.");
+		if (forSync) await checkSyncLinks(file, opened);
 		const buffer = Buffer.alloc(24001);
 		let used = 0;
 		while (used < buffer.length) {
@@ -5758,12 +5855,12 @@ var NingbaiusePlayStore = class {
 		if (!this.root) throw new Error("Replay storage is unavailable.");
 		return join(this.root, playDigest(scope, "storage"));
 	}
-	async read(scope, id) {
+	async read(scope, id, forSync = false) {
 		if (!playId.test(id)) throw new Error("Invalid replay ID.");
 		await this.writes.get(scope);
 		const folder = this.folder(scope);
 		if (!(await lstat(this.root)).isDirectory() || !(await lstat(folder)).isDirectory()) throw new Error("Replay storage is unavailable.");
-		return readPlayFile(join(folder, id + ".dshplay"), scope, id);
+		return readPlayFile(join(folder, id + ".dshplay"), scope, id, forSync);
 	}
 	async exportSync(scope) {
 		if (!hasDigest(scope)) throw new Error("Invalid replay scope.");
@@ -5783,7 +5880,7 @@ var NingbaiusePlayStore = class {
 			items.push({
 				scope,
 				id,
-				play: await this.read(scope, id)
+				play: await this.read(scope, id, true)
 			});
 		}
 		return items.sort((left, right) => left.id.localeCompare(right.id));
@@ -5830,7 +5927,7 @@ var NingbaiusePlayStore = class {
 					await link(temp, target);
 				} catch (error) {
 					if (error?.code === "EEXIST") {
-						await readPlayFile(target, scope, id);
+						await readPlayFile(target, scope, id, true);
 						return false;
 					}
 					throw error;
