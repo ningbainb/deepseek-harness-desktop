@@ -1,10 +1,12 @@
+import { TableInputError } from './table-analysis-types.ts'
+
 /** CSV/TSV record scanner. Boundaries are always parsed, even for a skipped field. */
 export function* delimitedRows(
   text: string,
   delimiter: string,
   columnsForRow?: (row: number) => ReadonlySet<number> | undefined,
   decode = (start: number, end: number) => text.slice(start, end),
-  maxColumns = Infinity,
+  { maxColumns = Infinity, requireClosedQuotes = false } = {},
 ): Generator<string[], void> {
   const controls = /["\r\n]/g
   // Use an escaped code unit so callers of the generic parser can supply a
@@ -82,6 +84,7 @@ export function* delimitedRows(
     }
     pos = i + 1
   }
+  if (quoted && requireClosedQuotes) throw new TableInputError('unclosed-table-quote')
   if (hasText || pos > recordStart) {
     if (keep) cells[column] = prefix + decode(start, text.length)
     yield cells

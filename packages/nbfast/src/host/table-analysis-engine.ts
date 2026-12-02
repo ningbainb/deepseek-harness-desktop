@@ -64,7 +64,7 @@ function readDelimited(bytes: Uint8Array, format: 'csv' | 'tsv', builder: TableB
 
   const rows = delimitedRows(buf.toString('latin1'), format === 'tsv' ? '\t' : ',',
     row => row === 0 ? undefined : row <= builder.headLimit ? builder.previewColumns : builder.metricColumns,
-    (start, end) => buf.toString('utf8', start, end), MAX_TABLE_COLUMNS)
+    (start, end) => buf.toString('utf8', start, end), { maxColumns: MAX_TABLE_COLUMNS, requireClosedQuotes: true })
   builder.setHeaders(rows.next().value ?? [])
   for (const row of rows) builder.addRow(row)
 }

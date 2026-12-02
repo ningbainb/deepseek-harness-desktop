@@ -39,6 +39,15 @@ describe('workspace table analysis', () => {
     })
   })
 
+  it.each([['csv', ','], ['tsv', '\t']])('does not report partial totals for an unclosed quoted field in %s', async (extension, separator) => {
+    const root = await workspace()
+    const path = 'monthly.' + extension
+    const content = ['amount' + separator + 'memo', '10' + separator + '"pending', '20' + separator + 'complete'].join('\n')
+    await writeFile(join(root, path), content)
+    expect(await analyzeTableFile(root, { path, columns: ['amount'], head: 0 }))
+      .toEqual({ ok: false, error: 'unclosed-table-quote' })
+  })
+
   it('finishes exactly 100000 rows and rejects a larger table without returning partial sums', async () => {
     const root = await workspace()
     const path = join(root, 'one.tsv')
