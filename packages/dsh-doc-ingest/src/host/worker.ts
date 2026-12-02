@@ -60,6 +60,7 @@ export class ParseWorkerPool {
 
   async run(request: ParseRequest, options: WorkerOptions = {}): Promise<DocumentResult | RenderedPdf | MediaTransformation> {
     options.signal?.throwIfAborted()
+    const deadline = performance.now() + (options.timeoutMs ?? MAX_PARSE_MS)
     const slot = [...this.#slots].find(item => !item.active && !item.retirement) ?? this.#create()
     const { worker } = slot
     clearTimeout(slot.idle)
@@ -74,13 +75,15 @@ export class ParseWorkerPool {
       return await new Promise((resolve, reject) => {
         slot.fail = reject
         abort = () => reject(options.signal?.reason ?? new Error('Document parse cancelled.'))
+        const expire = () => reject(new Error('Document parse exceeded its time limit.'))
         message = response => {
+          if (performance.now() >= deadline) return expire()
           reusable = true
           if (response.ok) resolve(response.result)
           else reject(new Error(response.message))
         }
         worker.once('message', message)
-        timer = setTimeout(() => reject(new Error('Document parse exceeded its time limit.')), options.timeoutMs ?? MAX_PARSE_MS)
+        timer = setTimeout(expire, Math.max(0, deadline - performance.now()))
         options.signal?.addEventListener('abort', abort, { once: true })
         if (options.signal?.aborted) abort()
         else {

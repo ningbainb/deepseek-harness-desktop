@@ -5,7 +5,7 @@ import { createCanvas, loadImage } from '@napi-rs/canvas'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { inspectDocument, readDocument } from '../src/index.ts'
-import { runParseWorker } from '../src/host/worker.ts'
+import { ParseWorkerPool, runParseWorker } from '../src/host/worker.ts'
 import { pdfWithStreams, SCAN_IMAGE } from './pdf-fixture.ts'
 
 function workbookWithSheets(sheets: Array<{ name: string; rows: string; hidden?: boolean }>): Uint8Array {
@@ -210,11 +210,15 @@ describe('document parser worker', () => {
   })
 
   it('terminates a worker that did not respond before its deadline', async () => {
-    await expect(runParseWorker(
-      { kind: 'web', html: '<p>test</p>', url: 'https://example.com/' },
-      { timeoutMs: 1 },
-    )).rejects.toThrow(/time limit/i)
-    const recovered = await runParseWorker({ kind: 'web', html: '<article><p>Next request</p></article>', url: 'https://example.com/' })
-    expect(recovered.markdown).toContain('Next request')
+    // A warmed-up parser can legitimately finish this tiny input in under 1 ms.
+    const pool = new ParseWorkerPool(new URL('../src/host/parse-worker.ts', import.meta.url))
+    try {
+      await expect(pool.run(
+        { kind: 'web', html: '<p>test</p>', url: 'https://example.com/' },
+        { timeoutMs: 1 },
+      )).rejects.toThrow(/time limit/i)
+      const recovered = await pool.run({ kind: 'web', html: '<article><p>Next request</p></article>', url: 'https://example.com/' })
+      expect(recovered).toMatchObject({ markdown: expect.stringContaining('Next request') })
+    } finally { await pool.close() }
   })
 })

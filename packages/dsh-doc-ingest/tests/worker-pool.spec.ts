@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { DocumentResult, ParseRequest } from '../src/core/types.ts'
 import { ParseWorkerPool } from '../src/host/worker.ts'
 
@@ -15,6 +15,19 @@ describe('document parser pool', () => {
       await new Promise(resolve => setTimeout(resolve, 90))
       expect((await pool.run(document) as DocumentResult).markdown).not.toBe(first.markdown)
     } finally { await pool.close() }
+  })
+
+  it('rejects a queued reply consumed after the deadline even if the timer has not run', async () => {
+    const pool = new ParseWorkerPool(fixture, 1000)
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    try {
+      const first = await pool.run(document) as DocumentResult
+      const pending = pool.run(document, { timeoutMs: 10_000 })
+      now += 10_001
+      await expect(pending).rejects.toThrow(/time limit/i)
+      expect((await pool.run(document) as DocumentResult).markdown).not.toBe(first.markdown)
+    } finally { clock.mockRestore(); await pool.close() }
   })
 
   it('does not reuse a worker whose task was cancelled', async () => {
