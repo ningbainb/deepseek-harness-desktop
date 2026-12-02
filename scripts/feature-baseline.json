@@ -1086,6 +1086,8 @@
         "protected-virtual-store-singleton-source-validation",
         "post-activation-graph-validation-before-runtime-health-commit",
         "sdk-composed-runtime-launcher",
+        "interrupted-settings-migration-resumes-with-original-backup",
+        "legacy-public-deepseek-endpoint-compatible-with-current-sdk",
         "legacy-settings-transaction-before-sdk-boot",
         "interrupted-legacy-transaction-recovers-before-profile-snapshot-read",
         "recovered-provider-config-remains-durable-through-subsequent-live-profile-reload",

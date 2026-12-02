@@ -639,3 +639,21 @@ test('readonly documentPath follows each isolated community or explicit Home thr
     for (const ctx of contexts) await ctx.fiber.dispose()
   }
 })
+
+test('the official SDK can boot the historical Desktop public endpoint without changing settings on disk', async () => {
+  const { PUBLIC_BASE_URL, resolveAdapterOptions } = await import('@deepseek-ai/dsh-llm-deepseek')
+  const patches = [{ insert: [{ id: 'llm-deepseek', name: '@deepseek-ai/dsh-llm-deepseek-api-key' }] },
+    { id: 'llm-deepseek', config: { baseURL: 'https://api.deepseek.com/', apiKeyEnv: 'FIXTURE_KEY', protocol: 'chat-completions' } }]
+  const [{ config }] = composeEntries(adaptRuntimeLegacySettingsPatches(patches))
+  assert.equal(resolveAdapterOptions(config).baseURL, PUBLIC_BASE_URL)
+  assert.equal(config.apiKeyEnv, 'FIXTURE_KEY')
+  assert.equal(patches[1].config.protocol, 'chat-completions')
+  assert.equal(patches[1].config.baseURL, 'https://api.deepseek.com/')
+  for (const [name, baseURL] of [
+    ['@deepseek-ai/dsh-llm-deepseek-api-key', 'https://relay.example/v1'],
+    ['private-provider', 'https://api.deepseek.com'],
+  ]) {
+    const custom = [{ insert: [{ id: 'llm-deepseek', name, config: { baseURL, protocol: 'chat-completions' } }] }]
+    assert.deepEqual(composeEntries(adaptRuntimeLegacySettingsPatches(custom)), composeEntries(custom))
+  }
+})

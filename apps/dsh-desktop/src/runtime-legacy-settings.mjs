@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { parseDocument, stringify } from 'yaml'
 import { isVolatile } from '@deepseek-ai/cosmokit'
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
+import { PUBLIC_BASE_URL } from '@deepseek-ai/dsh-llm-deepseek'
 import SettingsForms from '@deepseek-ai/dsh-settings'
 
 const SDK_SETTINGS = '@deepseek-ai/dsh-settings'
@@ -133,8 +134,22 @@ function within(home, path) {
 }
 
 export function adaptRuntimeLegacySettingsPatches(patches) {
+  let officialProvider
+  const usesOfficialProvider = () => {
+    const name = indexEntries(composeEntries(patches)).get('llm-deepseek')?.name
+    return ['@deepseek-ai/dsh-llm-deepseek', '@deepseek-ai/dsh-llm-deepseek-api-key'].includes(name)
+  }
   const adapt = row => {
     const result = { ...row }
+    // The 4.1 migration recorded an explicit public Chat endpoint. The current
+    // official adapter speaks Messages and rejects even the presence of protocol.
+    if (row.id === 'llm-deepseek' && record(row.config)
+      && row.config.protocol === 'chat-completions' && typeof row.config.baseURL === 'string'
+      && row.config.baseURL.trim().replace(/\/+$/u, '') === 'https://api.deepseek.com' && (officialProvider ??= usesOfficialProvider())) {
+      result.config = { ...row.config }
+      delete result.config.protocol
+      result.config.baseURL = PUBLIC_BASE_URL
+    }
     if (row.name === SDK_SETTINGS) result.name = ADAPTER_SETTINGS
     if (row.name === SDK_CONFIG_EDITOR) result.name = ADAPTER_CONFIG_EDITOR
     if (row.name === SDK_PERMISSION_PRESETS) result.name = ADAPTER_PERMISSION_PRESETS

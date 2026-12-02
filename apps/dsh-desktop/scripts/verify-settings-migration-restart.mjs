@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import electronPath from 'electron'
+import { _electron as electron } from 'playwright'
+import { parse } from 'yaml'
+import { DesktopV41Migration } from '../src/desktop-v41-migration.mjs'
+import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+
+const root = await mkdtemp(join(tmpdir(), 'dsh-migration-restart-e2e-'))
+const home = join(root, 'home')
+const userData = join(root, 'user-data')
+const original = 'llm-deepseek:\n  baseURL: https://api.deepseek.com\n'
+const appDir = join(import.meta.dirname, '..')
+let app
+try {
+  await mkdir(home)
+  await writeFile(join(home, 'settings.yaml'), original)
+  await seedPrimaryRuntimePermissionForTest({ userData })
+  const migration = new DesktopV41Migration({ dshHome: home })
+  const marker = await migration.prepare()
+  // Process exited after replacing settings but before it recorded PREPARED.
+  await writeFile(migration.markerPath, JSON.stringify({ ...marker, state: 'PREPARING' }))
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+    !/^(?:DSH_|DEEPSEEK|OPENAI|ANTHROPIC|BAI_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)|(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)(?:_|$)/iu.test(name)))
+  app = await electron.launch({
+    executablePath: electronPath, args: [join(appDir, 'src', 'main.mjs')], cwd: appDir, timeout: 180_000,
+    env: { ...env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(root, 'agents'),
+      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1' },
+  })
+  const page = await app.firstWindow({ timeout: 180_000 })
+  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 180_000 })
+  await page.locator('[data-dsh-frame]').waitFor({ timeout: 180_000 })
+  const deadline = Date.now() + 30_000
+  let committed
+  do {
+    committed = await migration.readMarker()
+    if (committed?.state === 'COMMITTED') break
+    await delay(100)
+  } while (Date.now() < deadline)
+  assert.equal(committed?.state, 'COMMITTED')
+  assert.equal(committed.backupId, marker.backupId)
+  assert.equal(await readFile(join(home, 'community', 'backups', marker.migration, marker.backupId, 'settings.yaml'), 'utf8'), original)
+  assert.equal(parse(await readFile(join(home, 'settings.yaml'), 'utf8'))['llm-deepseek'].protocol, 'chat-completions')
+  console.log('Source Desktop resumed the interrupted migration, committed after full Runtime health, and retained the original settings backup.')
+} finally {
+  if (app) await closeIsolatedElectron(app)
+  await rm(root, { recursive: true, force: true, maxRetries: 3 })
+}
