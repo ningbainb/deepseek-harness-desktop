@@ -9,6 +9,20 @@ let root: string
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'nbfast-table-')) })
 afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
+it('resumes after the visible preview or at the first oversized cell without restarting the table', async () => {
+  const value = 'x'.repeat(2000)
+  await writeFile(join(root, 'long.csv'), ['value', 'earlier', 'visible', value, 'later'].join('\n'))
+  const cache = new ResultCache()
+  for (const offset of [1, 2]) {
+    const result = await readTableFile(root, { path: 'long.csv', offset }, { cache, sessionId: 's', maxInlineBytes: 512 })
+    expect(result).toMatchObject({ spilled: true, rows: offset === 1 ? [{ value: 'visible' }] : [], nextOffset: 2 })
+    const scope = { sessionId: 's', refId: result.ref!.refId, maxBytes: 512 }
+    expect(cache.page({ ...scope, offset: result.nextOffset! })).toMatchObject({ error: 'row-exceeds-max-bytes', rowIndex: 2 })
+    expect(cache.readField({ ...scope, rowIndex: 2, field: 'value' })).toMatchObject({ complete: false })
+    expect(cache.page({ ...scope, offset: 3 })).toMatchObject({ items: [{ value: 'later' }], complete: true })
+  }
+})
+
 it('projects ordinary and special column names in request order using the first duplicate header', async () => {
   await writeFile(join(root, 'values.csv'), 'id,name,__proto__,name,ignore\r\n1,first,proto,last,"skip\r\nthis"\r\n2,"two, ""quoted""",second,other,end\r\n3,short')
   const result = await readTableFile(root, { path: 'values.csv', offset: 1, limit: 1, columns: ['__proto__', 'unknown', 'name', 'name'] })
