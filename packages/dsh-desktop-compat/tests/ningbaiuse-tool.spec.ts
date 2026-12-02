@@ -106,6 +106,7 @@ it.each([false, true])('records a verified browser workflow and replays fresh, h
     let saving = false, completed = 0, ambiguous = false, verify = true, healedRef = 'e9'
     let page = 'https://notes.example.test/board?customer=private'
     let visibleNote = 'existing private note'
+    let interruptOnType = false
     const read = () => ({ isError: false, content: [{ type: 'text', text: [
       '### Page', `- Page URL: ${page}`, '### Snapshot', '```yaml',
       '- region "Personal notes"', `  - textbox "Note" [ref=e1]: ${visibleNote}`, `  - button "Save" [ref=${completed < 2 ? 'e2' : healedRef}]`,
@@ -115,6 +116,7 @@ it.each([false, true])('records a verified browser workflow and replays fresh, h
     const { native, approvals, refuse } = replayTransport(f, (name, args) => {
       calls.push({ name, args })
       if (name === type) { saving = false; visibleNote = String(args.text) }
+      if (name === type && interruptOnType) f.user('Stop this workflow.')
       if (name === click) { completed++; saving = true }
       return name === browser ? read() : { isError: false, content: [] }
     })
@@ -176,6 +178,29 @@ it.each([false, true])('records a verified browser workflow and replays fresh, h
     f.user(`/dshplay replay ${id}\n[["different surface"]]`)
     expect(await replay()).toMatch(/0\/1.*Stopped before row 1, step 1/u)
     expect(calls.slice(before).map(call => call.name)).toEqual([browser])
+
+    page = 'https://notes.example.test/board?customer=other'
+    f.user(`/dshplay replay ${id}\n[["different customer"]]`)
+    expect(await replay()).toMatch(/0\/1.*Stopped before row 1, step 1/u)
+    expect(calls.slice(before).map(call => call.name)).toEqual([browser, browser])
+
+    page = 'https://notes.example.test/board?customer=private'
+    verify = true
+    const parameters = ['  备忘 "A"  ', '']
+    const start = calls.length
+    f.user(`/dshplay replay ${id}\n[["valid"],["too","many"]]`)
+    await expect(replay()).rejects.toThrow(/do not match/u)
+    expect(calls).toHaveLength(start)
+    f.user(`/dshplay replay ${id}\n` + JSON.stringify(parameters.map(value => [value])))
+    expect(await replay()).toMatch(/2\/2 rows verified/u)
+    expect(calls.slice(start).filter(call => call.name === type).map(call => call.args))
+      .toEqual(parameters.map(text => ({ target: 'e1', text })))
+
+    interruptOnType = true
+    const stop = calls.length
+    f.user(`/dshplay replay ${id}\n[["interrupted"],["never dispatched"]]`)
+    expect(await replay()).toMatch(/0\/2.*Stopped/u)
+    expect(calls.slice(stop).map(call => call.name)).toEqual([browser, type])
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -231,6 +256,12 @@ it('replays a verified desktop action through the same window and a fresh snapsh
     f.user(`/dshplay replay ${id} window 42:37\n[[],[]]`)
     expect(await replay()).toMatch(/1\/2.*Stopped before row 2, step 1/u)
     expect(actions).toHaveLength(5)
+
+    // Identical content on consecutive rows is valid with fresh observations.
+    snapshotSequence.push('s00000030', 's00000031', 's00000032', 's00000033')
+    f.user(`/dshplay replay ${id} window 42:37\n[[],[]]`)
+    expect(await replay()).toMatch(/2\/2 rows verified/u)
+    expect(actions).toHaveLength(7)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
