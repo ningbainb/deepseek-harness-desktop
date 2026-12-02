@@ -2,12 +2,12 @@
 /**
  * Runtime dependency guardrail (issue #70).
  *
- * Every bare (non-relative) import in a package's committed lib/ must
+ * Every bare (non-relative) import in a package's tracked runtime output must
  * resolve at consumer install time:
  *
  * - node:* builtins are always available;
  * - @deepseek-ai/* is provided by the DSH runtime (see .npmrc);
- * - everything else must be declared in `dependencies` or `optionalDependencies`.
+ * - everything else must be declared in dependencies, optionalDependencies or peerDependencies.
  *
  * A runtime import of a package that only sits in devDependencies crashes
  * dsh web at boot with ERR_MODULE_NOT_FOUND (skin-center 0.1.9, issue #70):
@@ -24,15 +24,25 @@
  * Tests: node --test scripts/runtime-deps-check.test.mjs
  */
 
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { dirname, join } from 'node:path'
-import { createRequire } from 'node:module'
+import { join, posix } from 'node:path'
+import { createRequire, isBuiltin } from 'node:module'
 import { pathToFileURL, fileURLToPath } from 'node:url'
+import ts from 'typescript'
+import { visitSourceImports } from './source-imports.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 
-const BARE_IMPORT = /(?:from\s+|import\s*\()\s*['"]([^'".][^'"]*)['"]/g
+function* runtimeEntrypoints(value) {
+  if (typeof value === 'string') {
+    yield value.replace(/^\.\//u, '')
+  } else if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (key !== 'types' && !key.startsWith('types@')) yield* runtimeEntrypoints(child)
+    }
+  }
+}
 
 /**
  * Check a single package's lib sources against its declared dependencies.
@@ -45,20 +55,40 @@ const BARE_IMPORT = /(?:from\s+|import\s*\()\s*['"]([^'".][^'"]*)['"]/g
  * @returns {{ file: string, specifier: string }[]} violations
  */
 export function checkRuntimeImports(pkgJson, files) {
-  const deps = new Set([...Object.keys(pkgJson.dependencies ?? {}), ...Object.keys(pkgJson.optionalDependencies ?? {})])
+  const deps = new Set(['dependencies', 'optionalDependencies', 'peerDependencies'].flatMap(key => Object.keys(pkgJson[key] ?? {})))
+  if (pkgJson.exports) deps.add(pkgJson.name)
   const violations = []
-  for (const [file, source] of Object.entries(files)) {
-    for (const match of source.matchAll(BARE_IMPORT)) {
-      const specifier = match[1]
-      if (specifier.startsWith('node:')) continue
-      if (specifier.startsWith('@deepseek-ai/')) continue
-      // Support subpath imports ('pkg/sub/path' or '@scope/pkg/sub').
-      const depKey = specifier.startsWith('@')
-        ? specifier.split('/').slice(0, 2).join('/')
-        : specifier.split('/')[0]
-      if (deps.has(depKey)) continue
-      violations.push({ file, specifier })
+  const paths = Object.keys(files)
+  const pending = new Set(paths.filter(file => !file.startsWith('lib/types/')))
+  // The two-phase client build uses lib/types JS as compiler input. Audit it
+  // when an entry or another runtime module can actually load it.
+  for (const entry of runtimeEntrypoints([pkgJson.main, pkgJson.module, pkgJson.browser, pkgJson.bin, pkgJson.exports])) {
+    const wildcard = entry.indexOf('*')
+    if (wildcard < 0) {
+      if (Object.hasOwn(files, entry)) pending.add(entry)
+    } else {
+      const prefix = entry.slice(0, wildcard)
+      const suffix = entry.slice(wildcard + 1)
+      for (const file of paths) {
+        if (file.startsWith(prefix) && file.endsWith(suffix) && file.length >= prefix.length + suffix.length) pending.add(file)
+      }
     }
+  }
+  for (const file of pending) {
+    const source = ts.createSourceFile(file, files[file], ts.ScriptTarget.Latest)
+    visitSourceImports(source, (_node, specifier, _kind, typeOnly) => {
+      if (typeOnly) return
+      if (specifier.startsWith('.')) {
+        const path = posix.join(posix.dirname(file), specifier.split(/[?#]/u, 1)[0])
+        const target = [path, path + '.js', path + '.cjs', path + '.mjs', path + '/index.js'].find(candidate => Object.hasOwn(files, candidate))
+        if (target) pending.add(target)
+        return
+      }
+      if (isBuiltin(specifier) || specifier.startsWith('@deepseek-ai/')) return
+      // Support subpath imports ('pkg/sub/path' or '@scope/pkg/sub').
+      const depKey = specifier.split('/').slice(0, specifier.startsWith('@') ? 2 : 1).join('/')
+      if (!deps.has(depKey)) violations.push({ file, specifier })
+    })
   }
   return violations
 }
@@ -92,40 +122,39 @@ export function checkLocalSearchNativePackaging(manifest, unpackGlobs) {
   return problems
 }
 
-/** All git-tracked files under packages/, grouped by package dir. */
-function trackedPackageFiles() {
-  const files = execFileSync('git', ['ls-files', 'packages'], { encoding: 'utf8', cwd: ROOT })
-    .split('\n')
-    .filter(Boolean)
-  const byDir = new Map()
+/** Audit tracked lib files using the package manifest at their build root. */
+export function checkTrackedRuntimeDependencies(files, read) {
+  const tracked = new Set(files)
+  const libraries = new Map()
   for (const file of files) {
-    const dir = dirname(file)
-    if (!byDir.has(dir)) byDir.set(dir, [])
-    byDir.get(dir).push(file)
+    const end = file.indexOf('/lib/')
+    if (end < 0 || !/\.[cm]?js$/u.test(file)) continue
+    const directory = file.slice(0, end)
+    if (!tracked.has(directory + '/package.json')) continue
+    if (!libraries.has(directory)) libraries.set(directory, {})
+    libraries.get(directory)[file.slice(end + 1)] = read(file)
   }
-  return byDir
+  return [...libraries].map(([directory, sources]) => {
+    const manifest = JSON.parse(read(directory + '/package.json'))
+    return { name: manifest.name, directory, violations: checkRuntimeImports(manifest, sources) }
+  })
 }
 
 const isCli = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url
 
 if (isCli) {
-  const byDir = trackedPackageFiles()
+  const files = execFileSync('git', ['ls-files', '-z', '--deduplicate', '--', 'packages'], { encoding: 'utf8', cwd: ROOT })
+    .split('\0').filter(Boolean)
+  const reports = checkTrackedRuntimeDependencies(files, file => readFileSync(join(ROOT, file), 'utf8'))
   let failed = 0
-  for (const [dir, files] of byDir) {
-    if (!files.includes(`${dir}/package.json`)) continue
-    const pkgJson = JSON.parse(readFileSync(join(ROOT, dir, 'package.json'), 'utf8'))
-    const libPrefix = `${dir}/lib/`
-    const libFiles = files.filter((f) => f.startsWith(libPrefix) && /\.(?:js|cjs|mjs)$/.test(f))
-    if (libFiles.length === 0) continue
-    const sources = Object.fromEntries(libFiles.map((f) => [f, readFileSync(join(ROOT, f), 'utf8')]))
-    const violations = checkRuntimeImports(pkgJson, sources)
+  for (const { name, directory, violations } of reports) {
     if (violations.length === 0) {
-      console.log(`[OK]   ${pkgJson.name}`)
+      console.log(`[OK]   ${name}`)
     } else {
       failed += 1
-      console.error(`[FAIL] ${pkgJson.name}`)
+      console.error(`[FAIL] ${name}`)
       for (const v of violations) {
-        console.error(`       ${v.file} imports "${v.specifier}" which is not in dependencies`)
+        console.error(`       ${directory}/${v.file} imports "${v.specifier}" without a runtime dependency declaration`)
       }
     }
   }
@@ -148,5 +177,5 @@ if (isCli) {
     console.error(`\n${failed} package(s) FAILED runtime dependency check`)
     process.exit(1)
   }
-  console.log('\nall packages pass the runtime dependency check')
+  console.log(`\n${reports.length} packages with tracked runtime output pass the dependency check`)
 }

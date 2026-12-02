@@ -1,6 +1,38 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkFastOpsNativePackaging, checkLocalSearchNativePackaging, checkRuntimeImports } from './runtime-deps-check.mjs'
+import { checkFastOpsNativePackaging, checkLocalSearchNativePackaging, checkRuntimeImports, checkTrackedRuntimeDependencies } from './runtime-deps-check.mjs'
+
+test('assigns tracked compiled files to their package and audits reachable type-build JavaScript', () => {
+  const inputs = {
+    'packages/skins/sample/package.json': JSON.stringify({
+      name: 'sample',
+      exports: { '.': './lib/index.js', './worker': './lib/types/worker.js', './types': { types: './lib/types/index.d.ts' } },
+      devDependencies: { 'dev-only': '1.0.0' },
+    }),
+    'packages/skins/sample/lib/index.js': "import './types/shared.js'; export * from 'undeclared'",
+    'packages/skins/sample/lib/types/shared.js': "require('dev-only')",
+    'packages/skins/sample/lib/types/worker.js': "await import('worker-dependency')",
+    'packages/skins/sample/lib/types/compiler-input.js': "import 'compile-only'",
+    'packages/skins/sample/lib/types/index.d.ts': "export type { T } from 'type-only'",
+  }
+  const reports = checkTrackedRuntimeDependencies(Object.keys(inputs), file => inputs[file])
+  assert.deepEqual(reports.map(({ name, violations }) => [name, violations.map(entry => entry.specifier)]), [
+    ['sample', ['undeclared', 'worker-dependency', 'dev-only']],
+  ])
+})
+
+test('syntax-aware checks accept declared peers and ignore quoted examples and comments', () => {
+  const input = [
+    "/* import('documented-example') */",
+    "const example = \"from 'another-example'\"",
+    "import { useState } from 'react'",
+    "require('path')",
+    "import 'missing-side-effect'",
+  ].join('\n')
+  assert.deepEqual(checkRuntimeImports({ peerDependencies: { react: '^18.0.0' } }, { 'lib/index.js': input }), [
+    { file: 'lib/index.js', specifier: 'missing-side-effect' },
+  ])
+})
 
 test('flags a runtime import of a devDependencies-only package (issue #70)', () => {
   const violations = checkRuntimeImports(
