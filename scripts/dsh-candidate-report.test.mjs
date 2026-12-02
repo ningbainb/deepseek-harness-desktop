@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 
 import { createCandidateReport, renderCandidateReportMarkdown } from './dsh-candidate-report.mjs'
@@ -6,8 +9,26 @@ import {
   collectWorkspaceDshPackages,
   createCandidateInstallPlan,
   prepareCandidateWorkspaceText,
+  readWorkspaceManifests,
   validateCandidateVersion,
 } from './prepare-dsh-candidate.mjs'
+
+test('candidate discovers SDK dependencies through pnpm workspace patterns and exclusions', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'dsh-candidate-workspaces-'))
+  t.after(() => rm(cwd, { recursive: true, force: true }))
+  await writeFile(join(cwd, 'package.json'), JSON.stringify({ name: 'candidate-fixture', private: true }))
+  await writeFile(join(cwd, 'pnpm-workspace.yaml'), "packages:\n  - modules/**\n  - '!modules/nested/ignored'\n")
+  for (const name of ['included', 'ignored']) {
+    const directory = join(cwd, 'modules', 'nested', name)
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'package.json'), JSON.stringify({
+      name,
+      peerDependencies: { ['@deepseek-ai/dsh-' + name]: '1.0.0' },
+    }))
+  }
+  const manifests = await readWorkspaceManifests(cwd)
+  assert.deepEqual(collectWorkspaceDshPackages(manifests), ['@deepseek-ai/dsh', '@deepseek-ai/dsh-included'])
+})
 
 const stableEvidence = {
   desktop: { version: '2.7.0' },

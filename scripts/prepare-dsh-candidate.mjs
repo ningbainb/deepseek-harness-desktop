@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { readPnpmWorkspaceProjects } from './pnpm-workspace-projects.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPOSITORY_ROOT = resolve(SCRIPT_DIR, '..')
@@ -208,27 +209,9 @@ export async function createCandidateInstallPlan({
   }
 }
 
-async function readWorkspaceManifests() {
-  const workspaceText = await readFile(join(REPOSITORY_ROOT, 'pnpm-workspace.yaml'), 'utf8')
-  const patterns = [...workspaceText.matchAll(/^\s*-\s+'([^']+)'\s*$/gmu)].map((match) => match[1])
-  const paths = new Set(['apps/dsh-desktop/package.json', 'shared/package.json'])
-  for (const pattern of patterns) {
-    if (!pattern.endsWith('/*')) continue
-    const parent = pattern.slice(0, -2)
-    const entries = await readdir(join(REPOSITORY_ROOT, parent), { withFileTypes: true })
-    for (const entry of entries) {
-      if (entry.isDirectory()) paths.add(join(parent, entry.name, 'package.json'))
-    }
-  }
-  const manifests = []
-  for (const path of paths) {
-    try {
-      manifests.push(JSON.parse(await readFile(join(REPOSITORY_ROOT, path), 'utf8')))
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-  }
-  return manifests
+export async function readWorkspaceManifests(root = REPOSITORY_ROOT) {
+  const json = await runPnpm(['-r', 'list', '--depth', '-1', '--json'], { cwd: root, capture: true })
+  return readPnpmWorkspaceProjects(root, JSON.parse(json)).map(({ manifest }) => manifest)
 }
 
 function run(command, args, { cwd = REPOSITORY_ROOT, capture = false } = {}) {

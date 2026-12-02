@@ -5,19 +5,12 @@ import { relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { visitSourceImports } from './source-imports.mjs'
 import { copyEntries } from './sync-shared.mjs'
+import { readPnpmWorkspaceProjects } from './pnpm-workspace-projects.mjs'
 
 // pnpm reports the active workspace, including projects with no dependencies.
 const projects = await json(process.stdin)
-if (!Array.isArray(projects) || !projects.length) throw new Error('Expected pnpm workspace list on stdin')
 const repository = realpathSync(process.cwd())
-const workspaces = projects.map(({ path }) => {
-  const root = realpathSync(path)
-  return {
-    root,
-    directory: relative(repository, root).split(sep).join('/') || '.',
-    manifest: JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')),
-  }
-})
+const workspaces = readPnpmWorkspaceProjects(repository, projects)
 const sourceEntries = new Set(workspaces.flatMap(({ root, manifest }) => {
   if (manifest.scripts?.build || typeof manifest.main !== 'string') return []
   return [relative(repository, resolve(root, manifest.main)).split(sep).join('/')]
