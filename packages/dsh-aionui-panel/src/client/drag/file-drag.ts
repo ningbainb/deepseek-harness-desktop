@@ -200,6 +200,16 @@ export function validateImageDimensions(dimensions: ImageDimensions): void {
   }
 }
 
+function validateDecodedDimensions(decoded: ImageDimensions, header: ImageDimensions | null): void {
+  validateImageDimensions(decoded)
+  if (header === null) return
+  // Both decoders apply image orientation. A quarter turn swaps the axes
+  // without changing either edge length or the number of pixels.
+  if (decoded.width === header.width && decoded.height === header.height) return
+  if (decoded.width === header.height && decoded.height === header.width) return
+  throw new ImageProcessingError('dimensions-invalid', 'decoded image dimensions do not match its header')
+}
+
 async function probeImageDimensions(file: File, signal?: AbortSignal): Promise<ImageDimensions | null> {
   throwIfAborted(signal)
   if (typeof file.slice !== 'function') return null
@@ -220,10 +230,7 @@ async function decodeImage(
       bitmap = await createImageBitmap(file)
       throwIfAborted(signal)
       const dimensions = { width: bitmap.width, height: bitmap.height }
-      validateImageDimensions(dimensions)
-      if (knownDimensions !== null && (knownDimensions.width !== dimensions.width || knownDimensions.height !== dimensions.height)) {
-        throw new ImageProcessingError('dimensions-invalid', 'decoded image dimensions do not match its header')
-      }
+      validateDecodedDimensions(dimensions, knownDimensions)
       const decoded = bitmap
       return {
         source: decoded,
@@ -272,10 +279,7 @@ async function decodeImage(
       width: image.naturalWidth || image.width,
       height: image.naturalHeight || image.height,
     }
-    validateImageDimensions(dimensions)
-    if (knownDimensions !== null && (knownDimensions.width !== dimensions.width || knownDimensions.height !== dimensions.height)) {
-      throw new ImageProcessingError('dimensions-invalid', 'decoded image dimensions do not match its header')
-    }
+    validateDecodedDimensions(dimensions, knownDimensions)
     return {
       source: image,
       dimensions,

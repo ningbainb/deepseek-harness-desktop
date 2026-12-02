@@ -164,6 +164,31 @@ describe('any-file drop formatting', () => {
     expect(imageDimensionsFromHeader(gif)).toEqual({ width: 640, height: 480 })
   })
 
+  it('compresses a camera JPEG using the decoded portrait orientation and verifies both axis lengths', async () => {
+    // A JPEG frame with encoded dimensions 2600 x 1600. An EXIF quarter-turn
+    // is applied by the browser decoder before it returns the bitmap.
+    const file = new File([new Uint8Array([
+      0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 6, 64, 10, 40, 1, 1, 17, 0,
+    ])], 'portrait.jpg', { type: 'image/jpeg' })
+    const close = vi.fn()
+    const decode = vi.fn().mockResolvedValue({ width: 1600, height: 2600, close })
+    vi.stubGlobal('createImageBitmap', decode)
+    const drawImage = vi.fn()
+    const canvas = { width: 0, height: 0, getContext: () => ({ drawImage }), toBlob: (done: BlobCallback) => done(new Blob(['jpeg'])) }
+    const createElement = document.createElement.bind(document)
+    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => tag === 'canvas'
+      ? canvas as unknown as HTMLCanvasElement : createElement(tag))
+    const output = await compressImageFileToFit(file)
+    expect(output.type).toBe('image/jpeg')
+    expect(drawImage.mock.calls[0]?.slice(1)).toEqual([0, 0, 788, 1280])
+    expect(close).toHaveBeenCalledOnce()
+
+    decode.mockResolvedValueOnce({ width: 1601, height: 2600, close })
+    await expect(compressImageFileToFit(file)).rejects.toMatchObject({ code: 'dimensions-invalid' })
+    expect(drawImage).toHaveBeenCalledOnce()
+    expect(close).toHaveBeenCalledTimes(2)
+  })
+
   it('rejects unsafe bytes and pixels before creating a decoded image', async () => {
     const createObjectUrl = vi.fn()
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectUrl })
