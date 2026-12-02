@@ -352,7 +352,7 @@ describe.skipIf(!existsSync('/usr/sbin/sshd'))('sftp (real sshd)', () => {
       expect(downloaded.bytes).toBe(content.length)
       expect(readFileSync(join(sshd.root, 'out.txt'), 'utf8')).toBe(content)
     } finally {
-      sshd.stop()
+      await sshd.stop()
     }
   })
 })

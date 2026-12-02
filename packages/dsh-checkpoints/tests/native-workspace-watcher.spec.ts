@@ -5,6 +5,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { WorkspaceWatchRegistry } from '../src/core/native-workspace-watcher.ts'
 
 describe('shared native workspace watcher', () => {
+  it.runIf(process.platform === 'linux')('lets consumers reconcile safely on Linux', () => {
+    const registry = new WorkspaceWatchRegistry()
+    expect(registry.subscribe(cwd(), vi.fn(), vi.fn())).toBeUndefined()
+  })
+
   it('fans out one handle per root and closes it after the last consumer', () => {
     const handle = Object.assign(new EventEmitter(), { close: vi.fn() })
     let emit!: (event: string, filename: string | null) => void

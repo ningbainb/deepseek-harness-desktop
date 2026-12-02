@@ -20,7 +20,9 @@ interface Observation {
 export class WorkspaceWatchRegistry {
   readonly #roots = new Map<string, Observation>()
 
-  constructor(private readonly spawn: Spawn = watch) {}
+  // Node's Linux recursive watcher can throw outside its error event when a
+  // watched directory is replaced by a file. Consumers have a scan fallback.
+  constructor(private readonly spawn: Spawn | undefined = process.platform === 'linux' ? undefined : watch) {}
 
   #lost(key: string, observation: Observation): void {
     if (this.#roots.get(key) !== observation) return
@@ -33,7 +35,7 @@ export class WorkspaceWatchRegistry {
   }
 
   subscribe(root: string, change: Change, fault: () => void): (() => void) | undefined {
-    if (!isAbsolute(root)) return
+    if (!this.spawn || !isAbsolute(root)) return
     const path = resolve(root)
     const key = process.platform === 'win32' ? path.toLowerCase() : path
     let identity

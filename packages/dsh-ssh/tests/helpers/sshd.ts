@@ -5,13 +5,13 @@
  */
 
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { chmodSync, createWriteStream, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:net'
 
 /** Every spawned sshd (orphan cleanup if the test process dies early). */
-const spawned: ChildProcess[] = []
+const spawned = new Set<ChildProcess>()
 
 /** Wait until the port accepts TCP connections (aborts on a spawn error). */
 async function waitPort(port: number, timeoutMs: number, spawnError?: () => Error | undefined): Promise<void> {
@@ -39,17 +39,19 @@ export class TestSshd {
   readonly root: string
   private readonly process: ChildProcess
   private readonly dir: string
+  private readonly closed: Promise<void>
 
   get knownHostLine(): string {
     return `[127.0.0.1]:${this.port} ${readFileSync(join(this.dir, 'etc', 'host_key.pub'), 'utf8').trim()}\n`
   }
 
-  private constructor(port: number, clientKey: string, root: string, process: ChildProcess, dir: string) {
+  private constructor(port: number, clientKey: string, root: string, process: ChildProcess, dir: string, closed: Promise<void>) {
     this.port = port
     this.clientKey = clientKey
     this.root = root
     this.process = process
     this.dir = dir
+    this.closed = closed
   }
 
   /** Start sshd on a random high port. */
@@ -83,13 +85,19 @@ export class TestSshd {
     ].join('\n')
     writeFileSync(join(dir, 'sshd_config'), config + '\n', 'utf8')
     const log = join(dir, 'sshd.log')
-    const logStream = createWriteStream(log)
-    const child = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', join(dir, 'sshd_config')], {
-      stdio: ['ignore', 'ignore', 'pipe'],
+    const stderr = openSync(log, 'w')
+    let child: ChildProcess
+    try {
+      child = spawn('/usr/sbin/sshd', ['-D', '-e', '-f', join(dir, 'sshd_config')], {
+        stdio: ['ignore', 'ignore', stderr],
+      })
+    } finally {
+      closeSync(stderr)
+    }
+    spawned.add(child)
+    const closed = new Promise<void>(resolve => {
+      child.once('close', () => { spawned.delete(child); resolve() })
     })
-    spawned.push(child)
-    // -e sends logs to stderr; capture them so failures are diagnosable.
-    child.stderr?.pipe(logStream)
     let spawnError: Error | undefined
     child.once('error', (error) => { spawnError = error })
     try {
@@ -98,7 +106,7 @@ export class TestSshd {
         : undefined)
     } catch (error) {
       child.kill()
-      logStream.end()
+      await closed
       let detail = ''
       try {
         detail = readFileSync(log, 'utf8').slice(0, 2000)
@@ -106,22 +114,14 @@ export class TestSshd {
       rmSync(dir, { recursive: true, force: true })
       throw new Error(`sshd failed to start: ${String(error)} ${detail}`)
     }
-    logStream.end()
-    return new TestSshd(port, join(dir, 'client'), root, child, dir)
+    return new TestSshd(port, join(dir, 'client'), root, child, dir, closed)
   }
 
-  /** Stop sshd and clean up (kill is synchronous; dir removal follows exit). */
-  stop(): void {
-    try { this.process.kill() } catch { /* gone */ }
-    void (async () => {
-      if (this.process.exitCode === null) {
-        await new Promise<void>((resolve) => {
-          this.process.once('exit', () => resolve())
-          setTimeout(resolve, 2_000)
-        })
-      }
-      rmSync(this.dir, { recursive: true, force: true })
-    })()
+  /** Stop sshd, then remove its private directory after the process closes. */
+  async stop(): Promise<void> {
+    this.process.kill()
+    await this.closed
+    rmSync(this.dir, { recursive: true, force: true })
   }
 }
 
