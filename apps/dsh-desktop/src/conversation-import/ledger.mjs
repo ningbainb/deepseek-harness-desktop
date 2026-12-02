@@ -10,6 +10,21 @@ import { dirname, join } from 'node:path'
 
 import { IMPORT_SCHEMA_VERSION_V2, LEDGER_STATUS } from './schema.mjs'
 
+async function readLedger(path) {
+  let content
+  try {
+    content = await readFile(path, 'utf8')
+  } catch (error) {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  }
+  const parsed = JSON.parse(content)
+  if (!parsed?.records || typeof parsed.records !== 'object' || Array.isArray(parsed.records)) {
+    throw new Error('Invalid conversation import ledger records.')
+  }
+  return parsed
+}
+
 export class ImportLedgerStore {
   constructor(options = {}) {
     const dshHome = options.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
@@ -24,53 +39,42 @@ export class ImportLedgerStore {
 
   async load() {
     if (this._cache) return this._cache
-    try {
-      const content = await readFile(this.ledgerPath, 'utf8')
-      const parsed = JSON.parse(content)
-      if (parsed && typeof parsed === 'object' && parsed.records) {
-        this._cache = parsed
-        return parsed
-      }
-    } catch {
-      // V2 file not found, try reading and migrating V1
+    const current = await readLedger(this.ledgerPath)
+    if (current) {
+      this._cache = current
+      return current
     }
-
-    try {
-      const v1Content = await readFile(this.v1LedgerPath, 'utf8')
-      const v1Parsed = JSON.parse(v1Content)
-      if (v1Parsed && typeof v1Parsed === 'object' && v1Parsed.records) {
-        const migratedRecords = {}
-        for (const [key, v1Rec] of Object.entries(v1Parsed.records)) {
-          const kind = v1Rec.source || key.split(':')[0] || 'unknown'
-          const sId = v1Rec.sourceSessionId || key.split(':')[1] || ''
-          const fp = v1Rec.sourceFingerprint || ''
-          const newKey = ImportLedgerStore.makeKey(kind, sId, fp, 'v1-migrated')
-          migratedRecords[newKey] = {
-            importId: `imp-migrated-${Date.now()}`,
-            sourceKind: kind,
-            sourceSessionId: sId,
-            sourceFingerprint: fp,
-            mappingVersion: 'v1-migrated',
-            workspaceId: '',
-            sessionId: v1Rec.targetSessionId || '',
-            targetSessionId: v1Rec.targetSessionId || '',
-            eventCount: 0,
-            transcriptHash: '',
-            status: LEDGER_STATUS.SUCCEEDED,
-            lastImportedSequence: 0,
-            lastError: undefined,
-            createdAt: v1Rec.importedAt || Date.now(),
-            completedAt: v1Rec.importedAt || Date.now(),
-          }
+    const v1Parsed = await readLedger(this.v1LedgerPath)
+    if (v1Parsed) {
+      const migratedRecords = {}
+      for (const [key, v1Rec] of Object.entries(v1Parsed.records)) {
+        const kind = v1Rec.source || key.split(':')[0] || 'unknown'
+        const sId = v1Rec.sourceSessionId || key.split(':')[1] || ''
+        const fp = v1Rec.sourceFingerprint || ''
+        const newKey = ImportLedgerStore.makeKey(kind, sId, fp, 'v1-migrated')
+        migratedRecords[newKey] = {
+          importId: `imp-migrated-${Date.now()}`,
+          sourceKind: kind,
+          sourceSessionId: sId,
+          sourceFingerprint: fp,
+          mappingVersion: 'v1-migrated',
+          workspaceId: '',
+          sessionId: v1Rec.targetSessionId || '',
+          targetSessionId: v1Rec.targetSessionId || '',
+          eventCount: 0,
+          transcriptHash: '',
+          status: LEDGER_STATUS.SUCCEEDED,
+          lastImportedSequence: 0,
+          lastError: undefined,
+          createdAt: v1Rec.importedAt || Date.now(),
+          completedAt: v1Rec.importedAt || Date.now(),
         }
-        this._cache = {
-          version: 2,
-          records: migratedRecords,
-        }
-        return this._cache
       }
-    } catch {
-      // No V1 file either
+      this._cache = {
+        version: 2,
+        records: migratedRecords,
+      }
+      return this._cache
     }
 
     this._cache = {
