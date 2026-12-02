@@ -1,5 +1,6 @@
 import { resolve } from 'node:path/posix'
 import type { DOMParser, Element } from 'linkedom'
+import { odsAttribute, odsElement, unsupportedOdsStructure } from './ods-names.ts'
 import { OdsTableStyles } from './ods-table-styles.ts'
 
 interface Formula {
@@ -11,6 +12,8 @@ interface ArchiveParts {
   shouldRead(name: string): boolean
   readPart(name: string, data: Buffer): void
 }
+type OdsSheet = { name: string; hidden: boolean }
+
 type XmlDocument = ReturnType<DOMParser['parseFromString']>
 
 const MAX_FORMULAS = 5000
@@ -63,19 +66,19 @@ function columnName(index: number): string {
 }
 
 function repeatLength(node: Element, attribute: string): number {
-  const count = Number(node.getAttribute(attribute) ?? 1)
+  const count = Number(odsAttribute(node, 'table', attribute) ?? 1)
   return Number.isSafeInteger(count) && count > 0 ? Math.min(count, 1_048_576) : 1
 }
 
 export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Promise<{
-  hiddenSheets: ReadonlySet<string>
+  odsSheets: ReadonlyMap<string, OdsSheet>
   index: ArchiveParts
-  select(sheetNames: readonly string[]): ArchiveParts
+  select(sheetNames: readonly string[], allOdsSheets?: boolean): ArchiveParts
   markdown(sheetNames: readonly string[]): string
 }> {
   const { DOMParser } = await import('linkedom')
   const odsStyles = new OdsTableStyles()
-  const hiddenSheets = new Set<string>()
+  const odsSheets = new Map<string, OdsSheet>()
   const worksheetFormulas = new Map<string, Formula[]>()
   const idToPart = new Map<string, string>()
   const sheetToId = new Map<string, string>()
@@ -125,33 +128,46 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
     }
   }
 
-  function readOdsPart(xml: XmlDocument, selected: ReadonlySet<string>): void {
-    const root = xml.querySelector('*')
+  function readOdsPart(xml: XmlDocument, selected: ReadonlySet<string>, all: boolean): void {
+    const root: Element | null = xml.querySelector('*')
     if (!root) return
     odsStyles.load(root, false)
-    const body = selectChildren(root, 'body')[0]
-    const spreadsheet = body && selectChildren(body, 'spreadsheet')[0]
-    if (!spreadsheet) return
-    for (const sheet of selectChildren(spreadsheet, 'table')) {
-      const name = sheet.getAttribute('table:name')
-      if (!name) continue
-      if (odsStyles.isHidden(sheet.getAttribute('table:style-name'))) {
-        hiddenSheets.add(name)
-        continue
-      }
-      if (!selected.has(name)) continue
+    const body = Array.from(root.children).find(child => odsElement(child, 'office', 'body'))
+    const spreadsheet = body && Array.from(body.children).find(child => odsElement(child, 'office', 'spreadsheet'))
+    if (!spreadsheet || body?.tagName !== 'office:body' || spreadsheet.tagName !== 'office:spreadsheet') unsupportedOdsStructure()
+    const sourceNames = new Set<string>()
+    for (const sheet of spreadsheet.children) {
+      const isSheet = odsElement(sheet, 'table', 'table')
+      if (isSheet !== (sheet.tagName === 'table:table')) unsupportedOdsStructure()
+      if (!isSheet) continue
+      // OfficeParser generates SheetN for a name attribute using a different prefix.
+      // Only bind a unique AST label to a unique name in the source workbook.
+      const fallback = `Sheet${odsSheets.size + 1}`
+      const name = odsAttribute(sheet, 'table', 'name') || fallback
+      const parserName = sheet.getAttribute('table:name') || fallback
+      if (sourceNames.has(name) || odsSheets.has(parserName)) unsupportedOdsStructure()
+      sourceNames.add(name)
+      const hidden = odsStyles.isHidden(odsAttribute(sheet, 'table', 'style-name'))
+      odsSheets.set(parserName, { name, hidden })
+      if (hidden || !(all || selected.has(name))) continue
       const formulas: Formula[] = []
       let row = 1
       for (const record of selectDescendants(sheet, 'table-row')) {
+        const isRow = odsElement(record, 'table', 'table-row')
+        if (isRow !== (record.tagName === 'table:table-row')) unsupportedOdsStructure()
+        if (!isRow) continue
         let column = 1
-        const rowCount = repeatLength(record, 'table:number-rows-repeated')
+        const rowCount = repeatLength(record, 'number-rows-repeated')
         for (const cell of Array.from(record.children)) {
           const tag = cell.tagName.split(':').at(-1)
           if (tag !== 'table-cell' && tag !== 'covered-table-cell') continue
-          const columns = repeatLength(cell, 'table:number-columns-repeated')
+          const isCell = odsElement(cell, 'table', tag)
+          if (isCell !== (cell.tagName === 'table:' + tag)) unsupportedOdsStructure()
+          if (!isCell) continue
+          const columns = repeatLength(cell, 'number-columns-repeated')
           const first = `${columnName(column)}${row}`
           const address = rowCount + columns === 2 ? first : `${first}:${columnName(column + columns - 1)}${row + rowCount - 1}`
-          pushFormula(formulas, address, cell.getAttribute('table:formula'))
+          pushFormula(formulas, address, odsAttribute(cell, 'table', 'formula'))
           column += columns
         }
         row += rowCount
@@ -161,7 +177,7 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
   }
 
   return {
-    hiddenSheets,
+    odsSheets,
     index: format === 'xlsx' ? {
       shouldRead: name => name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels',
       readPart(name, data) { readXlsxPart(name, new DOMParser().parseFromString(utf8(data), 'text/xml')) },
@@ -172,7 +188,7 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
         if (root) odsStyles.load(root, true)
       },
     },
-    select(sheetNames) {
+    select(sheetNames, allOdsSheets = false) {
       const selected = new Set(sheetNames)
       const parts = new Set(sheetNames.map(name => idToPart.get(sheetToId.get(name) ?? '')))
       return {
@@ -180,7 +196,7 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
         readPart(name, data) {
           const xml = new DOMParser().parseFromString(utf8(data), 'text/xml')
           if (format === 'xlsx') readXlsxPart(name, xml)
-          else readOdsPart(xml, selected)
+          else readOdsPart(xml, selected, allOdsSheets)
         },
       }
     },

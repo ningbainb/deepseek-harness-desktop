@@ -1,4 +1,5 @@
 import type { Element } from 'linkedom'
+import { odsAttribute, odsElement } from './ods-names.ts'
 
 type TableStyle = { display?: boolean; parent?: string }
 
@@ -10,18 +11,18 @@ export class OdsTableStyles {
   load(root: Element, common: boolean): void {
     // Automatic styles in styles.xml belong to the styles document itself.
     const container = Array.from(root.children).find(child =>
-      child.tagName === (common ? 'office:styles' : 'office:automatic-styles'))
+      odsElement(child, 'office', common ? 'styles' : 'automatic-styles'))
     if (!container) return
     for (const style of container.children) {
-      if (style.getAttribute('style:family') !== 'table') continue
-      const property = Array.from(style.children).find(child => child.tagName === 'style:table-properties')
-      const value = property?.getAttribute('table:display')
+      if (odsAttribute(style, 'style', 'family') !== 'table') continue
+      const property = Array.from(style.children).find(child => odsElement(child, 'style', 'table-properties'))
+      const value = property && odsAttribute(property, 'table', 'display')
       const display = value === 'false' || value === '0' ? false : value === 'true' || value === '1' ? true : undefined
-      if (common && style.tagName === 'style:default-style' && display !== undefined) this.defaultDisplay = display
-      const name = style.getAttribute('style:name')
-      if (name && style.tagName === 'style:style') {
+      if (common && odsElement(style, 'style', 'default-style') && display !== undefined) this.defaultDisplay = display
+      const name = odsAttribute(style, 'style', 'name')
+      if (name && odsElement(style, 'style', 'style')) {
         const styles = common ? this.common : this.automatic
-        styles.set(name, { display, parent: style.getAttribute('style:parent-style-name') ?? undefined })
+        styles.set(name, { display, parent: odsAttribute(style, 'style', 'parent-style-name') ?? undefined })
       }
     }
   }

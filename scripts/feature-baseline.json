@@ -439,6 +439,7 @@
         "work-office-document-inspection-and-markdown-reading",
         "workbook-formula-extraction-limits-apply-to-selected-visible-sheets",
         "ods-sheet-access-respects-named-and-inherited-table-visibility",
+        "ods-sheet-names-and-visibility-use-scoped-xml-namespace-bindings",
         "bounded-worker-inline-excerpt-and-paged-document-output",
         "bounded-idle-parser-pool-and-private-content-keyed-document-cache",
         "workspace-scope-and-approved-public-web-fetch",

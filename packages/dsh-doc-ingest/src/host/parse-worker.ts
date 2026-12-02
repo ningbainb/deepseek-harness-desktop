@@ -11,6 +11,7 @@ import { MAX_VISION_PAGES, type DocumentResult, type ParseRequest, type ParseRes
 import type { MediaTransformation } from '../core/media-types.ts'
 import { validateArchive } from './archive.ts'
 import { collectHeadings, metadataText, normalizeMarkdown, selectHeading, splitPageSelection } from './normalize.ts'
+import { unsupportedOdsStructure } from './ods-names.ts'
 import { createSpreadsheetFormulaReader } from './spreadsheet-formulas.ts'
 
 type DocumentRequest = Extract<ParseRequest, { kind: 'document' }>
@@ -242,13 +243,22 @@ async function readOffice(request: DocumentRequest): Promise<DocumentResult> {
     ocr: false,
   }).catch(() => { throw new Error('Could not parse the Office document. It may be malformed or encrypted.') })
   if (ast.type !== format) throw new Error('Document format does not match the file extension.')
-  let sheets = ast.content.filter(node => node.type === 'sheet').filter(node => !node.metadata?.hidden)
+  let sheets = ast.content.filter(node => node.type === 'sheet')
   if (format === 'ods' && formulas) {
-    const candidates = request.inspect ? [] : sheets.map(node => node.metadata?.sheetName)
-      .filter((name): name is string => name !== undefined && (selection.sheet === undefined || name === selection.sheet))
-    // Resolve table visibility before extracting formulas or returning any sheet metadata.
-    await validateArchive(bytes, format, formulas.select(candidates), true)
-    sheets = sheets.filter(node => !formulas.hiddenSheets.has(node.metadata?.sheetName ?? ''))
+    const selected = !request.inspect && selection.sheet !== undefined ? [selection.sheet] : []
+    await validateArchive(bytes, format, formulas.select(selected, !request.inspect && selection.sheet === undefined), true)
+    const remaining = new Map(formulas.odsSheets)
+    sheets = sheets.filter(node => {
+      const label = node.metadata?.sheetName
+      const source = label ? remaining.get(label) : undefined
+      if (!label || !source || !node.metadata) unsupportedOdsStructure()
+      remaining.delete(label)
+      node.metadata.sheetName = source.name
+      return !source.hidden
+    })
+    if (remaining.size) unsupportedOdsStructure()
+  } else {
+    sheets = sheets.filter(node => !node.metadata?.hidden)
   }
   const headings = outlineFromNodes(format === 'ods' || format === 'xlsx' ? sheets : ast.content)
   const slides = ast.content.filter(node => node.type === 'slide')
