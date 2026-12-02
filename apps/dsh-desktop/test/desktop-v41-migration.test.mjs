@@ -94,3 +94,61 @@ test('an already prepared legacy 4.1 backup restores known bytes and preserves a
   assert.equal(await readFile(join(root, 'settings.yaml'), 'utf8'), 'model: original\n')
   assert.equal(await readFile(join(root, 'desktop-control-center.json'), 'utf8'), 'newer state')
 })
+
+test('4.1 migration leaves live settings alone if it cannot record its backup', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-v41-journal-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const settings = 'llm-deepseek:\n  baseURL: https://api.deepseek.com\n'
+  await writeFile(join(root, 'settings.yaml'), settings)
+  const migration = new DesktopV41Migration({ dshHome: root })
+  const read = migration.readMarker.bind(migration)
+  const failure = t.mock.method(migration, 'readMarker', async () => {
+    const current = await read()
+    await mkdir(join(root, 'community'), { recursive: true })
+    await writeFile(join(root, 'community', 'migrations'), 'fixture blocks journal writes')
+    return current
+  })
+  await assert.rejects(migration.prepare())
+  assert.equal(await readFile(join(root, 'settings.yaml'), 'utf8'), settings)
+  failure.mock.restore()
+  await rm(join(root, 'community', 'migrations'))
+  await migration.prepare()
+  await migration.rollback()
+  assert.equal(await readFile(join(root, 'settings.yaml'), 'utf8'), settings)
+})
+
+test('4.1 migration never replaces unreadable transaction history with a fresh snapshot', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-v41-journal-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const migration = new DesktopV41Migration({ dshHome: root })
+  await mkdir(join(root, 'community', 'migrations'), { recursive: true })
+  await writeFile(migration.markerPath, '{"migration":')
+  await assert.rejects(migration.prepare(), SyntaxError)
+  assert.equal(await readFile(migration.markerPath, 'utf8'), '{"migration":')
+})
+
+for (const stage of ['before settings write', 'after settings write', 'external edit']) {
+  test('4.1 migration resumes its original snapshot after interruption: ' + stage, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-v41-resume-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const path = join(root, 'settings.yaml')
+    const original = 'llm-deepseek:\n  baseURL: https://api.deepseek.com\n'
+    await writeFile(path, original)
+    const initial = new DesktopV41Migration({ dshHome: root })
+    const marker = await initial.prepare()
+    await writeFile(initial.markerPath, JSON.stringify({ ...marker, state: 'PREPARING' }))
+    if (stage === 'before settings write') await writeFile(path, original)
+    const restart = new DesktopV41Migration({ dshHome: root })
+    if (stage === 'external edit') {
+      await writeFile(path, 'model: newer\n')
+      await assert.rejects(restart.prepare(), /settings changed/u)
+      assert.equal(await readFile(path, 'utf8'), 'model: newer\n')
+      assert.equal((await restart.readMarker()).state, 'PREPARING')
+      return
+    }
+    assert.equal((await restart.prepare()).backupId, marker.backupId)
+    assert.equal(parse(await readFile(path, 'utf8'))['llm-deepseek'].protocol, 'chat-completions')
+    await restart.rollback()
+    assert.equal(await readFile(path, 'utf8'), original)
+  })
+}
