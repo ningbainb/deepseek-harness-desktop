@@ -156,9 +156,8 @@ async function readPdf(request: DocumentRequest): Promise<DocumentResult> {
     let hasText = false
     const pages: string[] = []
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-      const shouldRead = !request.inspect && pageNumber >= sectionStart && pageNumber <= sectionEnd
-        && (selected === undefined || selected.has(pageNumber))
-      if (!shouldRead && hasText) continue
+      if (!request.inspect && (pageNumber < sectionStart || pageNumber > sectionEnd
+        || (selected && !selected.has(pageNumber)))) continue
       const page = await pdf.getPage(pageNumber)
       try {
         const content = await page.getTextContent()
@@ -166,11 +165,15 @@ async function readPdf(request: DocumentRequest): Promise<DocumentResult> {
         for (const item of content.items) {
           if ('str' in item) text += item.str + (item.hasEOL ? '\n' : ' ')
         }
-        if (text.trim().length > 0) hasText = true
-        if (!shouldRead) continue
+        const pageText = text.trim()
+        if (pageText) hasText = true
+        if (request.inspect) {
+          if (hasText) break
+          continue
+        }
         textLength += text.length
         if (textLength > MAX_PDF_TEXT_CHARS) throw new Error('Extracted PDF text exceeds the size limit. Select fewer pages.')
-        pages.push(`## Page ${pageNumber}\n\n${text.trim()}`)
+        pages.push(`## Page ${pageNumber}\n\n${pageText || 'No extractable text on this page.'}`)
       } finally {
         page.cleanup()
       }
@@ -186,7 +189,8 @@ async function readPdf(request: DocumentRequest): Promise<DocumentResult> {
         headings,
         sheets: [],
         pages: pdf.numPages,
-        scannedPdf: !hasText,
+        // A textless selection alone cannot classify the whole document.
+        ...(hasText || request.inspect || pages.length === pdf.numPages ? { scannedPdf: !hasText } : {}),
       },
       markdown: normalizeMarkdown(markdown),
     }

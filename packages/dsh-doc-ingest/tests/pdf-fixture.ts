@@ -1,6 +1,6 @@
 export const SCAN_IMAGE = 'q 612 0 0 792 0 0 cm BI /W 2 /H 2 /CS /RGB /BPC 8 /F /AHx ID FF000000FF000000FFFFFFFF> EI Q'
 
-export function pdfWithStreams(streams: string[], options: { encrypted?: boolean; chinese?: boolean } = {}): Buffer {
+export function pdfWithStreams(streams: string[], options: { encrypted?: boolean; chinese?: boolean; missingPage?: number } = {}): Buffer {
   const pageIds = streams.map((_, index) => 4 + index * 2)
   const descendantFontId = 4 + streams.length * 2
   const objects = [
@@ -10,7 +10,9 @@ export function pdfWithStreams(streams: string[], options: { encrypted?: boolean
       ? `<< /Type /Font /Subtype /Type0 /BaseFont /STSong-Light /Encoding /GBK-EUC-H /DescendantFonts [${descendantFontId} 0 R] >>`
       : '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
     ...streams.flatMap((stream, index) => [
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${pageIds[index] + 1} 0 R >>`,
+      options.missingPage === index + 1
+        ? '<< /Type /Pages /Parent 2 0 R /Count 1 /Kids [null] >>'
+        : `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${pageIds[index] + 1} 0 R >>`,
       `<< /Length ${Buffer.byteLength(stream)} >>\nstream\n${stream}\nendstream`,
     ]),
   ]

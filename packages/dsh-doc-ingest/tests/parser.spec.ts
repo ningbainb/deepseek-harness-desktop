@@ -161,6 +161,35 @@ describe('document parser worker', () => {
     await expect(inspectDocument(workspace, 'scan.pdf')).resolves.toMatchObject({ format: 'pdf', pages: 1, scannedPdf: true })
   })
 
+  it('reads the requested PDF page when an earlier page is missing', async () => {
+    await writeFile(join(workspace, 'incomplete.pdf'), pdfWithStreams([
+      SCAN_IMAGE, '', 'BT /F1 12 Tf 10 100 Td (Readable third page) Tj ET',
+    ], { missingPage: 2 }))
+    await expect(readDocument(workspace, 'incomplete.pdf', { pages: '2' })).rejects.toThrow()
+    await expect(readDocument(workspace, 'incomplete.pdf', { pages: '1' })).resolves.toMatchObject({
+      markdown: expect.stringMatching(/^## Page 1\n\n.*no extractable text/i),
+    })
+    await expect(readDocument(workspace, 'incomplete.pdf', { pages: '3' })).resolves.toMatchObject({
+      metadata: { format: 'pdf', pages: 3, scannedPdf: false }, markdown: '## Page 3\n\nReadable third page',
+    })
+  })
+
+  it('describes a textless PDF page without classifying unexamined pages', async () => {
+    await writeFile(join(workspace, 'mixed.pdf'), pdfWithStreams([
+      SCAN_IMAGE, 'BT /F1 12 Tf 10 100 Td (Searchable text) Tj ET',
+    ]))
+    const result = await readDocument(workspace, 'mixed.pdf', { pages: '1' })
+    expect(result.markdown).toMatch(/^## Page 1\n\n.*no extractable text/i)
+    expect(result.markdown).not.toContain('Searchable text')
+    expect(result.metadata.pages).toBe(2)
+    expect(result.metadata.scannedPdf).toBeUndefined()
+    await expect(inspectDocument(workspace, 'mixed.pdf')).resolves.toMatchObject({ pages: 2, scannedPdf: false })
+    await writeFile(join(workspace, 'image-only.pdf'), pdfWithStreams([SCAN_IMAGE, SCAN_IMAGE]))
+    await expect(readDocument(workspace, 'image-only.pdf', { pages: '1-2' })).resolves.toMatchObject({
+      metadata: { pages: 2, scannedPdf: true },
+    })
+  })
+
   it('renders only the requested scan pages to bounded JPEG images', async () => {
     const { pages, totalPages } = await runParseWorker({ kind: 'pdf-vision', bytes: new Uint8Array(pdfWithStreams(['', SCAN_IMAGE])), pages: '2' })
     expect(totalPages).toBe(2)
