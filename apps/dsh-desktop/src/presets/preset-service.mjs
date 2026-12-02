@@ -1,6 +1,6 @@
 import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 
 import YAML from 'yaml'
@@ -47,6 +47,28 @@ async function exists(path) {
 function sameDirectory(before, current) {
   if (!before || !current) return before === current
   return current.isDirectory() && before.dev === current.dev && before.ino === current.ino && before.birthtimeMs === current.birthtimeMs
+}
+
+async function matchesImportedSkill(root, files) {
+  const directories = new Set()
+  for (const name of files.keys()) {
+    for (let i = name.indexOf('/'); i >= 0; i = name.indexOf('/', i + 1)) directories.add(name.slice(0, i))
+  }
+  let seen = 0
+  const pending = ['']
+  while (pending.length) {
+    const prefix = pending.pop()
+    for await (const entry of await opendir(join(root, prefix))) {
+      const name = prefix ? `${prefix}/${entry.name}` : entry.name
+      if (entry.isDirectory() && directories.has(name)) { pending.push(name); continue }
+      const expected = files.get(name)
+      if (!expected || !entry.isFile()) return false
+      const path = join(root, name)
+      if ((await lstat(path)).size !== expected.length || !(await readFile(path)).equals(expected)) return false
+      seen++
+    }
+  }
+  return seen === files.size
 }
 
 async function replaceFile(path, content) {
@@ -390,10 +412,20 @@ export class PresetService {
       if (!active) return false
       const errors = []
       if (applied) {
-        for (const { target, backup, installed } of changedSkills.toReversed()) {
+        for (const { name, target, backup, installed } of changedSkills.toReversed()) {
           try {
             if (!sameDirectory(installed, await exists(target))) throw new Error(`Cannot roll back a changed skill directory: ${target}`)
-            if (installed) await rename(target, join(stagedSkillsRoot, relative(this.skillsRoot, target)))
+            if (installed) {
+              const staged = join(stagedSkillsRoot, name)
+              await rename(target, staged)
+              let unchanged = false
+              try {
+                unchanged = await matchesImportedSkill(staged, parsed.skills.get(name))
+              } finally {
+                if (!unchanged && !await exists(target)) await rename(staged, target)
+              }
+              if (!unchanged) throw new Error(`Local edits prevented rollback of skill: ${name}`)
+            }
             if (backup) await rename(backup, target)
           } catch (error) {
             errors.push(error)
@@ -428,7 +460,7 @@ export class PresetService {
           }
           const staged = join(stagedSkillsRoot, name)
           const stagedDirectory = await lstat(staged)
-          const change = { target, backup: before ? join(backupSkillsRoot, name) : undefined, installed: undefined }
+          const change = { name, target, backup: before ? join(backupSkillsRoot, name) : undefined, installed: undefined }
           if (change.backup) await rename(target, change.backup)
           changedSkills.push(change)
           await rename(staged, target)

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -83,6 +83,26 @@ for (const when of ['before staging', 'before apply']) {
     await transaction?.rollback()
     assert.equal(await readFile(join(local, 'SKILL.md'), 'utf8'), 'locally authored after preview')
     assert.equal((await service.previewBuffer(archive())).skills[0].status, 'conflict')
+  })
+}
+
+for (const editedFile of ['SKILL.md', 'new-note.txt']) {
+  test(`failed preset import keeps later edits to ${editedFile} and the replaced skill`, async t => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-preset-rollback-edit-'))
+    t.after(() => rm(dshHome, { recursive: true, force: true }))
+    const service = new PresetService({ dshHome, desktopVersion: '6.0.0', runtimeVersion: '0.2.3',
+      pluginManager: pluginManager(), runtimeProvider: runtimeProvider() })
+    const local = join(dshHome, 'skills', 'review')
+    await mkdir(local, { recursive: true })
+    await writeFile(join(local, 'SKILL.md'), 'original review')
+    const preview = await service.previewBuffer(archive())
+    const transaction = await service.stageConfig(service.resolvePlan(preview.id), { skills: { review: 'preset' } })
+    await transaction.apply()
+    await writeFile(join(local, editedFile), 'local edits after apply')
+    await assert.rejects(transaction.rollback(), /recovery files retained/i)
+    assert.equal(await readFile(join(local, editedFile), 'utf8'), 'local edits after apply')
+    const recovery = (await readdir(dshHome)).find(name => name.startsWith('.dshpreset-stage-'))
+    assert.equal(await readFile(join(dshHome, recovery, 'backup-skills/review/SKILL.md'), 'utf8'), 'original review')
   })
 }
 
