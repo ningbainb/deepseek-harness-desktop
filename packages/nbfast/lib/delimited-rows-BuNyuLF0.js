@@ -1,6 +1,7 @@
+import { r as TableInputError } from "./table-analysis-types-05iBZF30.js";
 //#region src/host/delimited-rows.ts
 /** CSV/TSV record scanner. Boundaries are always parsed, even for a skipped field. */
-function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) => text.slice(start, end), maxColumns = Infinity) {
+function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) => text.slice(start, end), { maxColumns = Infinity, requireClosedQuotes = false } = {}) {
 	const controls = /["\r\n]/g;
 	const separator = delimiter.length === 1 ? delimiter.charCodeAt(0) : -1;
 	const escaped = separator < 0 ? "" : "\\u" + separator.toString(16).padStart(4, "0");
@@ -17,7 +18,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
 	let pos = 0;
 	let recordStart = 0;
 	while (pos < text.length) {
-		if (column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
+		if (maxColumns === Infinity && column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
 			controls.lastIndex = pos;
 			if (!controls.test(text)) {
 				yield [];
@@ -77,6 +78,7 @@ function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) =>
 		} else hasText = true;
 		pos = i + 1;
 	}
+	if (quoted && requireClosedQuotes) throw new TableInputError("unclosed-table-quote");
 	if (hasText || pos > recordStart) {
 		if (keep) cells[column] = prefix + decode(start, text.length);
 		yield cells;

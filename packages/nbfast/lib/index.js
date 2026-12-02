@@ -1,5 +1,5 @@
-import { t as delimitedRows } from "./delimited-rows-13UuXlhH.js";
 import "./table-analysis-types-05iBZF30.js";
+import { t as delimitedRows } from "./delimited-rows-BuNyuLF0.js";
 import { createRequire } from "node:module";
 import { basename, delimiter, dirname, extname, isAbsolute, join, matchesGlob, normalize, relative, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";

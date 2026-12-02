@@ -1,5 +1,6 @@
+import { TableInputError } from "./table-analysis-types.js";
 /** CSV/TSV record scanner. Boundaries are always parsed, even for a skipped field. */
-export function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) => text.slice(start, end), maxColumns = Infinity) {
+export function* delimitedRows(text, delimiter, columnsForRow, decode = (start, end) => text.slice(start, end), { maxColumns = Infinity, requireClosedQuotes = false } = {}) {
     const controls = /["\r\n]/g;
     // Use an escaped code unit so callers of the generic parser can supply a
     // punctuation separator. Separators match one code unit.
@@ -18,8 +19,8 @@ export function* delimitedRows(text, delimiter, columnsForRow, decode = (start, 
     let pos = 0;
     let recordStart = 0;
     while (pos < text.length) {
-        if (column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
-            // A skipped record with no quotes can jump directly to its line ending.
+        if (maxColumns === Infinity && column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
+            // Jump over unselected records only when their width does not need validation.
             controls.lastIndex = pos;
             if (!controls.test(text)) {
                 yield [];
@@ -91,6 +92,8 @@ export function* delimitedRows(text, delimiter, columnsForRow, decode = (start, 
         }
         pos = i + 1;
     }
+    if (quoted && requireClosedQuotes)
+        throw new TableInputError('unclosed-table-quote');
     if (hasText || pos > recordStart) {
         if (keep)
             cells[column] = prefix + decode(start, text.length);

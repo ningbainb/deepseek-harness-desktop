@@ -1,5 +1,5 @@
-import { t as delimitedRows } from "./delimited-rows-13UuXlhH.js";
 import { r as TableInputError, t as MAX_TABLE_BYTES } from "./table-analysis-types-05iBZF30.js";
+import { t as delimitedRows } from "./delimited-rows-BuNyuLF0.js";
 import { createRequire } from "node:module";
 import { Buffer, isUtf8 } from "node:buffer";
 import { parentPort, workerData } from "node:worker_threads";
@@ -41,7 +41,10 @@ function readDelimited(bytes, format, builder) {
 	let buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 	if (!isUtf8(buf) || buf.includes(0)) throw new TableInputError("invalid-table-encoding");
 	if (buf.length >= 3 && buf.readUIntBE(0, 3) === 15711167) buf = buf.subarray(3);
-	const rows = delimitedRows(buf.toString("latin1"), format === "tsv" ? "	" : ",", (row) => row === 0 ? void 0 : row <= builder.headLimit ? builder.previewColumns : builder.metricColumns, (start, end) => buf.toString("utf8", start, end), 256);
+	const rows = delimitedRows(buf.toString("latin1"), format === "tsv" ? "	" : ",", (row) => row === 0 ? void 0 : row <= builder.headLimit ? builder.previewColumns : builder.metricColumns, (start, end) => buf.toString("utf8", start, end), {
+		maxColumns: 256,
+		requireClosedQuotes: true
+	});
 	builder.setHeaders(rows.next().value ?? []);
 	for (const row of rows) builder.addRow(row);
 }
