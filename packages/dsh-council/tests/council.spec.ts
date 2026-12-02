@@ -12,6 +12,22 @@ const run = (mode: 'quick' | 'deep' | 'debate', model: CouncilModel, roster = ro
   conductCouncil({ mode, question: 'How should we evaluate the plan?' }, roster, model, new AbortController().signal, timeout)
 
 describe('council orchestration', () => {
+  it('hides sentence-final identities from peers and chair while preserving longer identifiers', async () => {
+    const inputs: string[] = []
+    const result = await run('deep', async request => {
+      if (request.phase === 'answer') return 'I am fixture-one. See fixture-one.md and fixture-one-v2.'
+      inputs.push(request.input)
+      if (request.phase === 'review') return JSON.stringify({ critique: 'Reviewed by http-two.' })
+      return verdict
+    })
+    expect(inputs).toHaveLength(4)
+    for (const input of inputs) {
+      expect(input).toContain('I am [anonymous]. See fixture-one.md and fixture-one-v2.')
+    }
+    expect(inputs[3]).toContain('Reviewed by [anonymous].')
+    expect(result?.proposals[0]?.text).toContain('I am fixture-one.')
+  })
+
   it('issues concurrent blind proposals and then a single chair request in quick mode', async () => {
     const calls: CouncilRequest[] = []
     const pending: (() => void)[] = []

@@ -67,7 +67,8 @@ function authorBlind(text: string, routes: readonly ModelRoute[]): string {
   const names = new Set(routes.flatMap(route => [route.provider, route.model]))
   for (const name of [...names].filter(name => name.length >= 3).sort((a, b) => b.length - a.length)) {
     const literal = name.replace(/[.*+?^\${}()|[\]\\]/gu, '\\$&')
-    text = text.replace(new RegExp('(?<![\\w.-])' + literal + '(?![\\w.-])', 'giu'), '[anonymous]')
+    // A trailing period continues an identifier only when another segment follows.
+    text = text.replace(new RegExp('(?<![\\w.-])' + literal + '(?![\\w-]|\\.[\\w-])', 'giu'), '[anonymous]')
   }
   return text
 }
