@@ -321,12 +321,15 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
   const configure = async (key: unknown): Promise<RelayConfigureResponse> => {
     if (configuring) throw new RelayRouteError('busy')
     configuring = true
+    let candidate: string | undefined
+    let saved = false
     try {
-      const apiKey = normalizedApiKey(key)
-      const models = await relayModels(apiKey, fetchImpl)
+      candidate = normalizedApiKey(key)
+      const models = await relayModels(candidate, fetchImpl)
       const profile = profileFromSettings(deps.settings)
-      try { await deps.credentials.set(RELAY_CREDENTIAL, apiKey) }
+      try { await deps.credentials.set(RELAY_CREDENTIAL, candidate) }
       catch { throw new RelayRouteError('credential-save-failed') }
+      saved = true
       const previous = managedProfile(profile) && Array.isArray(profile?.models) ? profile.models.filter(isRecord) : []
       const mutations: SettingsPathOp[] = managedProfile(profile)
         ? [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: models.map(model => ({ ...previous.find(entry => entry.id === model.id), ...model })) }]
@@ -338,7 +341,14 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       await setFirstDefault(deps, models)
       return { ok: true, modelCount: models.length, models }
     } catch (error) {
-      sync = { ...sync, phase: 'failed', error: codeOf(error) }
+      const code = codeOf(error)
+      // Chat reads the status of the stored key. A rejected replacement has its own response.
+      const storedCredential = code === 'relay-auth' && candidate !== undefined
+        ? await deps.credentials.resolve(RELAY_CREDENTIAL).catch(() => undefined)
+        : undefined
+      if (saved || (candidate !== undefined && storedCredential?.value === candidate)) {
+        sync = { ...sync, phase: 'failed', error: code }
+      }
       throw error
     } finally { configuring = false }
   }

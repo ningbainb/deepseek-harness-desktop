@@ -527,6 +527,29 @@ describe('relay automatic model updates and first default', () => {
     } finally { fixture.routes.dispose() }
   })
 
+  it('keeps the active connection usable when a replacement key is rejected', async () => {
+    const fixture = setup()
+    try {
+      expect((await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'original-key' })).status).toBe(200)
+      const previous = (await fixture.call(RELAY_STATUS_PATH)).body
+      fixture.fetchImpl.mockResolvedValueOnce(new Response('', { status: 401 }))
+      expect((await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'mistyped-key' })).body)
+        .toEqual({ ok: false, code: 'relay-auth' })
+      expect(fixture.credentials.value()).toBe('original-key')
+      expect((await fixture.call(RELAY_STATUS_PATH)).body).toEqual(previous)
+
+      fixture.fetchImpl.mockResolvedValueOnce(new Response('', { status: 401 }))
+      await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'original-key' })
+      expect((await fixture.call(RELAY_STATUS_PATH)).body).toMatchObject({
+        configured: false, sync: { phase: 'failed', error: 'relay-auth' },
+      })
+      await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: '   ' })
+      expect((await fixture.call(RELAY_STATUS_PATH)).body).toMatchObject({
+        configured: false, sync: { phase: 'failed', error: 'relay-auth' },
+      })
+    } finally { fixture.routes.dispose() }
+  })
+
   it('retains custom provider and per-model capabilities when authorization is renewed', async () => {
     const fixture = setup()
     try {
