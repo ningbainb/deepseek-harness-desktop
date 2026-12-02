@@ -11,7 +11,7 @@ import type {
   RestorePreview, RestoreResult, ShadowGitOptions,
 } from './types.ts'
 import {
-  assertWorkspacePath, collectWorkspace, fileFingerprint, fileInfo, MAX_WORKSPACE_FILES, pathKey, PROTECTED_PATTERNS, restoreTarget, snapshotFiles,
+  assertWorkspacePath, collectWorkspace, fileFingerprint, fileInfo, MAX_WORKSPACE_FILES, pathKey, PROTECTED_PATTERNS, restoreTarget, snapshotFiles, snapshotIgnoreRules,
   type GitEntry, type WorkspaceEntry,
 } from './workspace.ts'
 
@@ -547,6 +547,44 @@ export class ShadowGit {
         }
         return true
       })
+    }
+    // The current scan uses today's ignore files. A newly visible workspace
+    // file may already have existed when the target snapshot ignored it.
+    if (files.some(file => file.status === 'deleted')) {
+      const isIgnoreFile = (path: string) => pathKey(path.slice(path.lastIndexOf('/') + 1)) === '.gitignore'
+      const ignoreFiles = new Map<string, string>()
+      let rulesChanged = false
+      for (const [path, entry] of target) {
+        if (!isIgnoreFile(path)) continue
+        ignoreFiles.set(pathKey(path), path)
+        if (entry.id !== current.entries.get(path)?.id) rulesChanged = true
+      }
+      if (!rulesChanged) {
+        for (const path of current.entries.keys()) {
+          if (isIgnoreFile(path) && !target.has(path)) { rulesChanged = true; break }
+        }
+      }
+      if (rulesChanged && ignoreFiles.size) {
+        const needed = new Set<string>()
+        for (const file of files) {
+          if (file.status !== 'deleted') continue
+          let prefix = ''
+          for (const part of file.path.split('/')) {
+            const path = ignoreFiles.get(pathKey(prefix + '.gitignore'))
+            if (path) needed.add(path)
+            prefix += part + '/'
+          }
+        }
+        const paths = [...needed]
+        const rules = snapshotIgnoreRules()
+        const batchSize = Math.max(1, Math.floor(MAX_RESTORE_BATCH_BYTES / this.#maxFileBytes))
+        for (let start = 0; start < paths.length; start += batchSize) {
+          const batch = paths.slice(start, start + batchSize)
+          const blobs = await this.#readBlobs(repository, target, batch, signal)
+          for (const path of batch) rules.add(path, blobs.get(target.get(path)!.id)!)
+        }
+        files = files.filter(file => file.status !== 'deleted' || !rules.isIgnored(file.path))
+      }
     }
     for (const { path } of files) {
       if (current.isIgnored(path)) throw new Error('An excluded path blocks checkpoint restore')

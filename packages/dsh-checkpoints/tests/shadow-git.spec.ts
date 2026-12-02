@@ -129,6 +129,26 @@ describe('isolated workspace checkpoints', () => {
     } finally { engine.dispose() }
   })
 
+  it('keeps files excluded by the historical ignore rules after those rules were edited', async () => {
+    const { workspace, engine } = await fixture()
+    try {
+      const folder = join(workspace, 'reports')
+      await mkdir(folder)
+      await writeFile(join(workspace, '.gitignore'), '*.csv\n')
+      await writeFile(join(folder, '.gitignore'), '!shared.csv\n')
+      await writeFile(join(folder, 'private.csv'), 'local report')
+      const baseline = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      await writeFile(join(workspace, '.gitignore'), '')
+      await writeFile(join(folder, 'shared.csv'), 'new unignored file')
+      const preview = await engine.previewRestore(workspace, baseline.checkpointId)
+      await engine.restore(workspace, { sessionId, checkpointId: baseline.checkpointId, token: preview.token })
+      expect(await readFile(join(folder, 'private.csv'), 'utf8')).toBe('local report')
+      await expect(readFile(join(folder, 'shared.csv'))).rejects.toHaveProperty('code', 'ENOENT')
+      expect(await readFile(join(workspace, '.gitignore'), 'utf8')).toBe('*.csv\n')
+      expect(preview.files.map(file => file.path)).toEqual(['.gitignore', 'reports/shared.csv'])
+    } finally { engine.dispose() }
+  })
+
   it('fetches several blobs through one isolated cat-file batch before restoring', async () => {
     const { workspace, engine } = await fixture()
     const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt']

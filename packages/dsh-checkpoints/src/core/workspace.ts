@@ -43,6 +43,30 @@ function ruleIgnores(path: string, layers: readonly IgnoreLayer[]): boolean {
   return ignored
 }
 
+function ignoresPath(path: string, rulesAt: (prefix: string) => Ignore | undefined): boolean {
+  const layers: IgnoreLayer[] = []
+  const parts = path.split('/')
+  let prefix = ''
+  for (const [index, part] of parts.entries()) {
+    const rules = rulesAt(prefix)
+    if (rules) layers.push({ prefix, rules })
+    prefix += part + (index < parts.length - 1 ? '/' : '')
+    if (ruleIgnores(prefix, layers)) return true
+  }
+  return false
+}
+
+export function snapshotIgnoreRules() {
+  const layers = new Map<string, Ignore>()
+  return {
+    add(path: string, content: Buffer) {
+      const prefix = pathKey(path.slice(0, path.lastIndexOf('/') + 1))
+      layers.set(prefix, ignore({ ignorecase: process.platform === 'win32' }).add(content.toString('utf8')))
+    },
+    isIgnored(path: string) { return ignoresPath(path, prefix => layers.get(pathKey(prefix))) },
+  }
+}
+
 export function pathKey(path: string): string { return process.platform === 'win32' ? path.toLowerCase() : path }
 
 function protectedName(part: string): boolean {
@@ -152,17 +176,10 @@ export async function collectWorkspace(workspace: string, privateRoots: string |
     hasDirectory(path) { return rulesAt.has(path) },
     isIgnored(path) {
       if (excluded.some(root => isInside(root, join(workspace, path)))) return true
-      const parts = path.split('/')
-      let prefix = ''
-      let scoped = rulesAt.get('') ?? []
-      for (const [index, part] of parts.entries()) {
-        const directory = index < parts.length - 1
-        const name = prefix + part + (directory ? '/' : '')
-        if (ruleIgnores(name, scoped)) return true
-        prefix = name
-        scoped = rulesAt.get(prefix) ?? scoped
-      }
-      return false
+      return ignoresPath(path, prefix => {
+        const last = rulesAt.get(prefix)?.at(-1)
+        return last?.prefix === prefix ? last.rules : undefined
+      })
     },
   }
 }

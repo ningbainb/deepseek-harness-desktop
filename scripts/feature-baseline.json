@@ -287,6 +287,7 @@
       "features": [
         "shadow-git-checkpoints-with-private-index",
         "checkpoint-restore-preserves-files-omitted-at-capture",
+        "checkpoint-restore-preserves-files-excluded-by-historical-ignore-rules",
         "checkpoint-restore-rolls-back-if-final-history-publication-fails",
         "checkpoint-git-uses-the-desktop-child-environment",
         "windows-long-private-checkpoint-paths-without-user-git-config-changes",
