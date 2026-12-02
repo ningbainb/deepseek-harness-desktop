@@ -31,7 +31,7 @@ function render(props: Partial<DragFileInjected> = {}) {
   act(() => root!.render(<DragFileInlay {...{ insertPath: vi.fn(), ...props } as never} />))
 }
 
-function drag(type: string, files: File[], internalPath?: string) {
+function drag(type: string, files: File[], internalPath?: string, target: Element = container) {
   const event = new Event(type, { bubbles: true, cancelable: true })
   Object.defineProperty(event, 'dataTransfer', { value: {
     types: internalPath ? [FILE_DRAG_MIME] : ['Files'],
@@ -39,7 +39,7 @@ function drag(type: string, files: File[], internalPath?: string) {
     items: files.map(file => ({ kind: 'file', type: file.type })),
     getData: () => internalPath ?? '',
   } })
-  act(() => container.dispatchEvent(event))
+  act(() => target.dispatchEvent(event))
   return event
 }
 
@@ -72,6 +72,27 @@ it('retains internal workspace path dragging with native uploads enabled', () =>
   render({ addFiles: vi.fn(), insertPath })
   expect(drag('drop', [], './src/main.ts').defaultPrevented).toBe(true)
   expect(insertPath).toHaveBeenCalledExactlyOnceWith('./src/main.ts')
+})
+
+it('routes a desktop document drop to its addressed conversation and leaves ambiguous background drops alone', () => {
+  const first = vi.fn(), second = vi.fn()
+  const queue = (add: typeof first) => ({ subscribe: () => () => {}, snapshot: () => emptyEntries, add })
+  render({ fileQueue: queue(first) as never, documentDrop: true, addFiles: vi.fn() })
+  container.setAttribute('data-conversation-content', '')
+  const other = document.createElement('div')
+  other.setAttribute('data-conversation-content', '')
+  other.innerHTML = '<section data-composer-seat><div class="dock"></div><textarea></textarea></section>'
+  document.body.append(other)
+  const peer = createRoot(other.querySelector('.dock')!)
+  act(() => peer.render(<DragFileInlay {...{ insertPath: vi.fn(), fileQueue: queue(second), documentDrop: true, addFiles: vi.fn() } as never} />))
+  cleanups.push(() => { act(() => peer.unmount()); other.remove() })
+  const file = new File(['second session notes'], 'notes.pdf', { type: 'application/pdf' })
+  expect(drag('drop', [file], undefined, other.querySelector('textarea')!).defaultPrevented).toBe(true)
+  expect(second).toHaveBeenCalledExactlyOnceWith([file])
+  expect(first).not.toHaveBeenCalled()
+  expect(drag('drop', [file], undefined, document.body).defaultPrevented).toBe(false)
+  expect(second).toHaveBeenCalledTimes(1)
+  expect(first).not.toHaveBeenCalled()
 })
 
 it('compresses mixed drops and admits one ordered batch without a second upload', async () => {

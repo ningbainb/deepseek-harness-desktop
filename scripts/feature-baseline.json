@@ -461,6 +461,7 @@
         "optional-panels-stay-in-content-row-without-implicit-footer-space",
         "native-collapse-state-remains-authoritative-across-skins",
         "path-default-and-explicit-session-owned-document-excerpt",
+        "document-drops-target-the-addressed-conversation",
         "region-screenshot-uses-the-initial-conversation-draft-image-lifecycle"
       ],
       "requiredInAggregate": true,

@@ -111,7 +111,22 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
       })
     }
 
+    const ownsDrag = (event: DragEvent): boolean => {
+      const anchor = inlay.current
+      if (!anchor || anchor.closest('[hidden], [inert]')) return false
+      const target = event.composedPath().find((node): node is Element => node instanceof Element)
+      if (target?.closest('[hidden], [inert]')) return false
+      for (const selector of ['[data-composer-seat]', '[data-conversation-content]', '[data-slot="conversation"]']) {
+        const addressed = target?.closest(selector)
+        if (addressed) return addressed.contains(anchor)
+      }
+      // Keep page-wide drops in single-composer and legacy shells.
+      return Array.from(document.querySelectorAll('[data-dsh-drop-target]'))
+        .filter(node => !node.closest('[hidden], [inert]')).length === 1
+    }
+
     const onDragEnter = (event: DragEvent): void => {
+      if (!ownsDrag(event)) return
       if (event.target instanceof Element && event.target.closest('[data-dsh-panel-host], [data-aionui-explorer-col], [data-aionui-preview-col], [role="dialog"]')) return
       if (!hasAnyFileDrag(event.dataTransfer?.types)) return
       if ((props.addFiles && !hasFileDrag(event.dataTransfer?.types)) || isPureImageDrag(event.dataTransfer?.types, event.dataTransfer?.items)) {
@@ -124,6 +139,7 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
     }
 
     const onDragOver = (event: DragEvent): void => {
+      if (!ownsDrag(event)) return
       if (event.target instanceof Element && event.target.closest('[data-dsh-panel-host], [data-aionui-explorer-col], [data-aionui-preview-col], [role="dialog"]')) return
       if (!hasAnyFileDrag(event.dataTransfer?.types)) return
       if ((props.addFiles && !hasFileDrag(event.dataTransfer?.types)) || isPureImageDrag(event.dataTransfer?.types, event.dataTransfer?.items)) {
@@ -138,6 +154,7 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
     }
 
     const onDragLeave = (event: DragEvent): void => {
+      if (!ownsDrag(event)) return
       if (!hasAnyFileDrag(event.dataTransfer?.types)) return
       if ((props.addFiles && !hasFileDrag(event.dataTransfer?.types)) || isPureImageDrag(event.dataTransfer?.types, event.dataTransfer?.items)) {
         return
@@ -156,6 +173,7 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
     }
 
     const onDrop = (event: DragEvent): void => {
+      if (!ownsDrag(event)) return
       if (event.target instanceof Element && event.target.closest('[data-dsh-panel-host], [data-aionui-explorer-col], [data-aionui-preview-col], [role="dialog"]')) return
       // 1. Workspace internal file drag from aionui explorer
       if (hasFileDrag(event.dataTransfer?.types)) {
@@ -339,6 +357,7 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
   return (
     <><div
       ref={inlay}
+      data-dsh-drop-target=""
       className={visible ? `${dragCss.strip} ${dragCss.stripActive}` : dragCss.strip}
       data-testid="aionui-drag-inlay"
       data-phase={phase}
