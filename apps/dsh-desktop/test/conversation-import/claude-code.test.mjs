@@ -117,3 +117,21 @@ test('ClaudeCodeAdapter preserves tool_result blocks embedded in user records', 
     await rm(tempDir, { recursive: true, force: true })
   }
 })
+
+test('ClaudeCodeAdapter recovers later messages after an interrupted JSONL write', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-resume-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'resumed.jsonl')
+  await writeFile(file, [
+    JSON.stringify({ type: 'user', content: 'First task' }),
+    '{"type":"assistant","message":{"content":"incomplete',
+    JSON.stringify({ type: 'user', content: 'Continue after restart' }),
+    JSON.stringify({ type: 'assistant', content: 'Done.\nBoth items are saved.' }, null, 2),
+  ].join('\n'))
+  const result = await new ClaudeCodeAdapter({ rootDir: root }).readConversation(file)
+  assert.deepEqual(result.messages.map(({ content }) => content), [
+    'First task', 'Continue after restart', 'Done.\nBoth items are saved.',
+  ])
+  assert.equal(result.stats.malformedEvents, 1)
+  assert.equal(result.stats.partial, true)
+})

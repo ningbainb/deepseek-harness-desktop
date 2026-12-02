@@ -27,6 +27,41 @@ import {
 } from '../schema.mjs'
 import { ExternalConversationAdapter } from './external-adapter.mjs'
 
+async function* readClaudeRecords(lines) {
+  let buffered = ''
+  for await (const line of lines) {
+    if (!line.trim()) continue
+    let record
+    try {
+      record = JSON.parse(buffered + line)
+    } catch {
+      // A restarted writer can append a complete JSONL record after a torn one.
+      // Indented nested objects still belong to the current multiline record.
+      if (buffered && line.startsWith('{')) {
+        try {
+          record = JSON.parse(line)
+        } catch {
+          // Continue collecting this multiline record.
+        }
+      }
+      if (record !== undefined) {
+        yield undefined
+      } else {
+        if (buffered || line.trimStart().startsWith('{') || line.trimStart().startsWith('[')) {
+          buffered += line + '\n'
+          if (buffered.length < 512 * 1024) continue
+        }
+        yield undefined
+        buffered = ''
+        continue
+      }
+    }
+    buffered = ''
+    yield record
+  }
+  if (buffered) yield undefined
+}
+
 export class ClaudeCodeAdapter extends ExternalConversationAdapter {
   constructor(options = {}) {
     super(SOURCE_KINDS.CLAUDE_CODE, 'Claude Code')
@@ -224,7 +259,6 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
       crlfDelay: Infinity,
     })
 
-    let lineBuffer = ''
 
     const processRecord = (parsed) => {
       parsedEvents++
@@ -459,36 +493,11 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
     }
 
     try {
-      for await (const line of rl) {
-        if (!line || line.trim() === '') continue
-        let parsed
-        try {
-          parsed = JSON.parse(lineBuffer ? lineBuffer + line : line)
-          lineBuffer = ''
-        } catch {
-          if (!lineBuffer && (line.trim().startsWith('{') || line.trim().startsWith('['))) {
-            lineBuffer = line + '\n'
-            continue
-          } else if (lineBuffer) {
-            lineBuffer += line + '\n'
-            if (lineBuffer.length < 512 * 1024) {
-              try {
-                parsed = JSON.parse(lineBuffer)
-                lineBuffer = ''
-              } catch {
-                continue
-              }
-            } else {
-              lineBuffer = ''
-              malformedEvents++
-              continue
-            }
-          } else {
-            malformedEvents++
-            continue
-          }
+      for await (const parsed of readClaudeRecords(rl)) {
+        if (parsed === undefined) {
+          malformedEvents++
+          continue
         }
-
         if (parsed && typeof parsed === 'object') {
           if (currentSequence >= IMPORT_LIMITS.MAX_EVENTS_PER_SESSION) {
             maxEventsReached = true
@@ -497,10 +506,6 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
           }
           processRecord(parsed)
         }
-      }
-      if (lineBuffer) {
-        malformedEvents++
-        lineBuffer = ''
       }
       skippedEvents += boundedStream.oversizedLineCount
     } finally {
