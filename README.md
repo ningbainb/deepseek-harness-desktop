@@ -6,9 +6,9 @@
 
 DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、插件和任务自动化。
 
-[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 国内加速 5.6.0（[Windows x64](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 国内加速 6.0.0（[Windows x64](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-Setup-6.0.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
 
-## 6.0.0 发布候选
+## 6.0.0 正式版
 
 在对话中处理本地 PDF 和图片，生成可编辑的 Word 与 Excel，或先预览文件整理方案再一键撤回。支持多模型匿名议会、可固定到侧栏的私人小应用，以及个人定时任务和加密备份。
 
@@ -414,7 +414,7 @@ Windows 安装包已经包含 DSH、桌面插件、皮肤、pnpm、MinGit 与所
 
 ### Linux x64 预览
 
-提供 AppImage 与 DEB。AppImage 需要执行权限，DEB 可通过系统软件包管理器安装；需要图形会话、系统 Git 及可用沙箱，不应以关闭沙箱的方式处理启动失败。预览版手动更新，实体桌面安装与操作体验仍需用户验收。完整步骤见 [Linux x64 Preview 安装说明](docs/linux-preview.zh.md)。
+6.0.0 提供适用于 x64 的 DEB 安装包，可通过系统软件包管理器安装。需要图形会话、系统 Git 和可用沙箱。预览版手动更新，已在 Ubuntu 22.04 原生 Runner 完成启动冒烟。安装步骤见 [Linux x64 Preview 安装说明](docs/linux-preview.zh.md)。
 
 如果 GitHub 下载速度较慢，也可以加入页面顶部的用户二群获取同步提供的安装包。
 

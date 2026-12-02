@@ -8,9 +8,9 @@
 - 在 Windows 窗口里可按分组区分同名按钮。目标缺失、控件有歧义或模型猜测旧编号时，Host 会在点击前拦下操作。需要观察布局时，可向支持图像输入的模型请求当前网页或窗口的视觉预览。
 - nbfast 先列出匹配项，再按需展开上下文。超过 64 KiB 的单个字段可用 `fast_result` 的字段游标继续读到结尾，同一份结果也可以按行分页。参见 [nbfast 使用说明](../../packages/nbfast/README.zh.md)。
 
-### 6.0.0 发布候选功能清单
+### 6.0.0 功能清单
 
-以下 68 项为发布候选功能目录。沿用原 47 项清单的主题，并补入后续功能和修复。其中包含 5.6.0 已发布的能力。
+本目录共 68 项，覆盖本版功能、修复及 5.6.0 已发布的能力。
 
 #### 对话与多助手工作台
 
@@ -114,7 +114,11 @@
 
 ### 下载与校验
 
-正式安装包与校验文件以 [GitHub Releases](https://github.com/ningbainb/deepseek-harness-desktop/releases) 为准。Windows x64 发布 EXE，macOS arm64 Preview 提供 DMG 和 ZIP，Linux x64 Preview 提供 DEB。待三端资产核验后，按[镜像发布流程](./desktop-release-workflow.md#stable-download-mirror)验证国内加速下载和 Windows 自动更新回退。
+Windows x64 提供 EXE，macOS arm64 Preview 提供 DMG 和 ZIP，Linux x64 Preview 提供 DEB。Windows 安装包未签名，macOS 预览包未签名及公证。下载后可核对 [6.0.0 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0)中的 [SHA-256 校验文件](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.0.0/SHA256SUMS.txt)。
+
+三端原生测试、启动冒烟和安装包核验通过。Windows 覆盖安装验证了 5.3.5、5.5.0 和 5.6.0。发布使用同一批经验证的产物。[原生验收记录](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46942726496)
+
+官网提供国内 CDN 下载。镜像的 13 个公开文件均与 GitHub 对应文件的 SHA-256 一致。五个中国大陆节点完成了 Windows 安装包的分段请求检查。[官方下载](https://1521003.xyz/#download) · [大陆节点记录](https://api.globalping.io/v1/measurements/2S8AGU0rcyZAyNFQW00021c4c)
 
 ### 说明
 
@@ -128,9 +132,9 @@
 - Identify Windows controls by group when several buttons share a label. The host blocks clicks on missing, ambiguous, or stale targets. Ask an image-capable model for a visual preview of the current browser viewport or window when its layout matters.
 - Search with nbfast, then follow a specific result for context. A field larger than 64 KiB can be read to the end with a `fast_result` field cursor. The same snapshot also supports row-based pagination. [nbfast guide](../../packages/nbfast/README.md)
 
-### Features in the 6.0.0 release candidate
+### Features in 6.0.0
 
-These 68 entries expand the earlier 47-item review with later features and fixes. The catalog includes capabilities already available in 5.6.0.
+The 68 entries cover features and fixes in this release, including capabilities already available in 5.6.0.
 
 #### Chat & Multi-Agent Workbench
 
@@ -234,7 +238,11 @@ In the same nested Windows test directory, Git previously failed to read a 276-c
 
 ### Download and verification
 
-[GitHub Releases](https://github.com/ningbainb/deepseek-harness-desktop/releases) is the source for installers and checksums. Windows x64 ships an EXE, macOS arm64 Preview ships DMG and ZIP files, and Linux x64 Preview ships a DEB file. The [mirror release process](./desktop-release-workflow.md#stable-download-mirror) verifies regional downloads and Windows update fallback once all three platforms have verified assets.
+Windows x64 ships an EXE, macOS arm64 Preview ships DMG and ZIP files, and Linux x64 Preview ships a DEB. The Windows installer is unsigned. The macOS Preview is unsigned and unnotarized. Verify downloads using the [SHA-256 checksums](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.0.0/SHA256SUMS.txt) from the [6.0.0 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0).
+
+Native tests, startup smoke checks and installer verification passed on all three platforms. Windows installer upgrades passed from 5.3.5, 5.5.0 and 5.6.0. The release uses those verified artifacts. [Native verification run](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46942726496)
+
+The website provides a regional download mirror. All 13 public mirror files match the SHA-256 of their GitHub counterparts. Five mainland China probes completed Windows installer range requests. [Official downloads](https://1521003.xyz/#download) · [Mainland probe results](https://api.globalping.io/v1/measurements/2S8AGU0rcyZAyNFQW00021c4c)
 
 ### Notice
 

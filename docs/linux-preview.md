@@ -2,6 +2,16 @@
 
 English | [中文](linux-preview.zh.md)
 
+## Install 6.0.0
+
+Desktop 6.0.0 provides a Linux x64 DEB Preview with manual updates. A native Ubuntu 22.04 runner passed the sandbox checks and Xvfb startup smoke test. Verify the download using `SHA256SUMS.txt` from the same release. [Download and checksums](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0) · [Native tests](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46942726496)
+
+```bash
+sudo apt install ./DeepSeek-Harness-Desktop-6.0.0-amd64.deb
+```
+
+## 5.1.0 release history
+
 Linux remains a Preview platform. [Desktop 5.1.0](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.1.0) publishes Linux x64 assets alongside Windows x64 and macOS arm64; this does not make Linux stable. Before opening an AppImage or installing a deb, verify the same Release's combined `SHA256SUMS.txt` and `release-manifest.json`. Both public Linux files were independently downloaded; actual byte sizes, SHA-256 and GitHub digests match the combined receipt.
 
 ## Supported preview scope

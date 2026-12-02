@@ -2,6 +2,16 @@
 
 [English](linux-preview.md) | 中文
 
+## 6.0.0 安装
+
+6.0.0 提供 Linux x64 DEB 预览包，使用手动更新。Ubuntu 22.04 原生 Runner 已通过沙箱检查和 Xvfb 启动冒烟。下载后按同一发布页的 `SHA256SUMS.txt` 核对。 [下载与校验](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0) · [原生测试](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46942726496)
+
+```bash
+sudo apt install ./DeepSeek-Harness-Desktop-6.0.0-amd64.deb
+```
+
+## 5.1.0 历史发布记录
+
 Linux 仍是 Preview 平台。[Desktop 5.1.0](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v5.1.0) 与 Windows x64、macOS arm64 同版发布，不代表 Linux 已成为稳定平台。运行 AppImage 或安装 deb 前，核对同 Release 的合并 `SHA256SUMS.txt` 与 `release-manifest.json`。两个公开 Linux 安装文件均已独立下载，实际字节大小、SHA-256、GitHub digest 与合并清单一致。
 
 ## 支持范围

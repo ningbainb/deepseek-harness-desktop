@@ -93,7 +93,11 @@ test('concise hero preserves its actions and keeps release details below the fol
   assert.match(hero, /data-star-cta/u)
   assert.match(hero, /href="#latest-features"/u)
   const screenshotVersion = expectedWebsiteVersion.replaceAll('.', '\\.')
-  assert.match(hero, new RegExp(`<img[^>]+desktop-${screenshotVersion}-main\\.webp`, 'u'))
+  const screenshot = new RegExp(`<img[^>]+src="(assets/desktop-${screenshotVersion}-[a-z0-9-]+\\.webp)"`, 'u').exec(hero)?.[1]
+  assert.ok(screenshot, 'the hero must show a screenshot of the published version')
+  assert.ok(hero.includes(`href="${screenshot}"`), 'the hero links to the full screenshot')
+  assert.ok(websiteHtml.includes(`rel="preload" as="image" href="${screenshot}"`), 'the hero screenshot is preloaded')
+  assert.ok(websiteHtml.includes(`property="og:image" content="https://1521003.xyz/${screenshot}"`), 'social previews use the same screenshot')
   const details = websiteHtml.slice(websiteHtml.indexOf(hero) + hero.length)
   assert.match(details, /SDK/u)
   assert.match(details, /SHA-256/u)

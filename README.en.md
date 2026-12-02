@@ -6,9 +6,9 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 5.6.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 6.0.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-Setup-6.0.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
-## 6.0.0 Release Candidate
+## 6.0.0 Stable Release
 
 Process local PDFs and images, create editable Word and Excel files, or preview and undo file organization from chat. The workbench includes an anonymous model council, private apps that can be pinned to the sidebar, personal schedules, and encrypted backups.
 
@@ -417,7 +417,7 @@ arm64 only. Desktop 5.1.0 requires macOS 13 Ventura or later because of Electron
 
 ### Linux x64 preview
 
-AppImage and DEB are available. AppImage needs execute permission; DEB can be installed through the system package manager. A graphical session, system Git and a working sandbox are required; do not disable the sandbox to work around startup failures. Preview updates are manual, and physical-desktop installation and usability remain user-acceptance work. Full steps: [Linux x64 Preview install guide](docs/linux-preview.md).
+Desktop 6.0.0 provides a DEB for Linux x64. Install it with your system package manager. A graphical session, system Git and a working sandbox are required. Preview builds update manually. The startup smoke test ran on a native Ubuntu 22.04 runner. See the [Linux x64 Preview installation guide](docs/linux-preview.md).
 
 If GitHub downloads are slow in your region, you can also join the community group at the top of this page to get the synchronized installer.
 

@@ -1,7 +1,7 @@
 const installerPattern = /^DeepSeek-Harness-Desktop-Setup-[\w.-]+-x64\.exe$/
 const githubAssetBase = 'https://github.com/ningbainb/deepseek-harness-desktop/releases/download/'
 const mirrorAssetBase = 'https://download.1521003.xyz/releases/'
-const verifiedMirrorTags = new Set(['desktop-v5.5.0', 'desktop-v5.6.0'])
+const verifiedMirrorTags = new Set(['desktop-v5.5.0', 'desktop-v5.6.0', 'desktop-v6.0.0'])
 
 export function resolveMirroredDownload(download) {
   if (typeof download !== 'string' || !download.startsWith(githubAssetBase)) return download

@@ -1,10 +1,12 @@
 # DeepSeek Harness Desktop three-platform release workflow
 
-## 6.0.0 release candidate
+## 6.0.0 release record
 
-Review the [bilingual feature catalog](release-notes.md) before promotion. Build the same committed candidate on the Windows x64, macOS arm64 and Linux x64 native runners using the manual preflight in [Desktop Three-Platform Release](../../.github/workflows/desktop-three-platform-release.yml). Verify the candidate receipt and all four installers before authorizing the stable `desktop-v6.0.0` tag. Publish the Windows EXE, macOS Preview DMG and ZIP, Linux Preview DEB, and the corresponding checksums and release manifest through GitHub Releases. The Windows stable updater uses the release metadata and matching installer payload.
+The native preflight passed for Windows x64, macOS arm64 and Linux x64 at `75fd7bc2927db581d8da81aac2b1b860caf4ae4b`. The promotion job matched the archived files to the preflight receipt and published those same bytes. The public stable release went live at 2026-12-02 19:53:22 UTC. The Windows EXE, macOS Preview DMG and ZIP, Linux Preview DEB and all nine supporting files were independently downloaded and matched to their GitHub SHA-256 digests. [Native preflight](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46942726496) · [Promotion](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46956583680) · [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0)
 
-After publication, sync the exact public release assets to the first-party mirror. Compare the public mirror bytes and SHA-256 values, verify HTTP Range, check the real Windows updater's GitHub fallback, and sample direct access from mainland China. Promote the verified mirror tag and website download links after these checks. Website screenshots from the Windows source candidate carry separate provenance. Plugin publication to NPM requires its own version, registry and maintainer approval.
+The public mirror passed HTTP HEAD, Range and full-file checksum checks for the release payloads. Probes in Beijing, Shanghai, Hangzhou, Nanjing and Changsha each received HTTP 206 for the Windows installer. The updater router extracted from the public Windows installer selected GitHub after a simulated mirror HTTP 429, then read a real range from the GitHub installer. The website screenshots came from an isolated Windows source build. [Mirror checksums](https://download.1521003.xyz/releases/desktop-v6.0.0/SHA256SUMS.txt) · [Mainland probes](https://api.globalping.io/v1/measurements/2S8AGU0rcyZAyNFQW00021c4c) · [Screenshot provenance](../../website/assets/desktop-6.0.0-preview-provenance.json)
+
+For future releases, validate the exact commit on all three native runners and publish only the verified artifacts for that tag. Plugin publication to NPM requires its own version, registry and maintainer approval. [Release workflow](../../.github/workflows/desktop-three-platform-release.yml)
 
 ## 5.1.0 release record
 
