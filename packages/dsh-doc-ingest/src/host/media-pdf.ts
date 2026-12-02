@@ -164,7 +164,7 @@ async function renderPage(document: PDFiumDocument, number: number, dpi: number,
     if (!Number.isFinite(scale) || scale <= 0 || Math.floor(Math.min(width, height)) * scale < 1) {
       throw new Error('PDF page has invalid dimensions.')
     }
-    const image = await page.render({ scale, render: async ({ data, width, height }) => {
+    const image = await page.render({ scale, renderFormFields: true, render: async ({ data, width, height }) => {
       const sharp = await import('sharp').then(module => module.default, () => undefined)
       if (sharp) {
         const pipeline = sharp(data, { raw: { width, height, channels: 4 } })

@@ -31,6 +31,18 @@ function photo(): MediaInput {
 }
 
 describe('local media worker', () => {
+  it('preserves filled form text when rendering a PDF to an image', async () => {
+    const source = await PDFDocument.create()
+    const page = source.addPage([240, 100])
+    const field = source.getForm().createTextField('name')
+    field.addToPage(page, { x: 20, y: 25, width: 200, height: 50, borderWidth: 0 })
+    field.setText('Sample Name')
+    const input: MediaInput = { name: 'form.pdf', format: 'pdf', bytes: Uint8Array.from(await source.save()) }
+    const result = await transformMedia({ kind: 'pdf', inputs: [input], options: { operation: 'to-images', format: 'png' } })
+    const pixels = await sharp(result.products[0]!.data).greyscale().raw().toBuffer()
+    expect(pixels.filter(pixel => pixel < 80).length).toBeGreaterThan(100)
+  })
+
   it('edits ordered pages while preserving source bytes', async () => {
     const source = await pdf()
     const bytes = source.bytes.slice()
