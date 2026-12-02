@@ -60,6 +60,11 @@ function errorText(reason: unknown, fallback: string): string {
  * model-selection seat so the desktop composer keeps its native appearance.
  */
 export function ModelSelect(props: ModelSelectProps) {
+  // Keep pending selections, errors, and refresh notifications in their originating session.
+  return <SessionModelSelect key={props.modelSessionId} {...props} />
+}
+
+function SessionModelSelect(props: ModelSelectProps) {
   const { locked, available, directory, load, modelSessionId, sessionCwd, getSessionCwd, select, settingsScope, t } = props
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane>('root')

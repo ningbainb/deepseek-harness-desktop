@@ -48,6 +48,34 @@ function createProps(load: () => void, modelSessionId = 'session-a') {
 afterEach(() => cleanup())
 
 describe('model selector lifecycle', () => {
+  it('keeps the next session usable while a previous model switch is pending', async () => {
+    const state = {
+      ...READY_DIRECTORY_STATE, current: { provider: 'fx', model: 'a' },
+      groups: [{ id: 'fx', name: 'FX', models: [{ id: 'a', name: 'First' }, { id: 'b', name: 'Second' }] }],
+    }
+    const first = createProps(vi.fn())
+    const directory = { ...first.directory, getSnapshot: () => state }
+    let finish!: () => void
+    first.select.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ ok: true, value: undefined })
+    }))
+    const view = render(<ModelSelect {...{ ...first, directory } as never} />)
+    const open = () => {
+      fireEvent.click(view.getByRole('button', { name: 'trigger.aria' }))
+      fireEvent.click(view.getByRole('menuitem', { name: /menu.models/ }))
+    }
+    open()
+    fireEvent.click(view.getByRole('menuitemradio', { name: 'Second' }))
+    expect(first.select).toHaveBeenCalledOnce()
+    const next = createProps(vi.fn(), 'session-b')
+    view.rerender(<ModelSelect {...{ ...next, directory } as never} />)
+    if (!view.queryByRole('menuitemradio', { name: 'Second' })) open()
+    expect(view.getByRole('menuitemradio', { name: 'Second' }).hasAttribute('disabled')).toBe(false)
+    await act(async () => finish())
+    fireEvent.click(view.getByRole('menuitemradio', { name: 'Second' }))
+    await waitFor(() => expect(next.select).toHaveBeenCalledOnce())
+  })
+
   it('shows compact model names without descriptions and preserves model selection', async () => {
     const props = createProps(vi.fn())
     const state = {
