@@ -259,6 +259,7 @@ export function PrivateAppsSidebar({ t, wide }) {
             if (!card)
                 throw new Error('Invalid imported app');
             setSelected(card);
+            window.dispatchEvent(new Event(UPDATE));
         }
         catch {
             setError(true);

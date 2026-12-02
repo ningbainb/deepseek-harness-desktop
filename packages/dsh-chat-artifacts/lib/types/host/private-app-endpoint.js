@@ -107,7 +107,7 @@ export function openSqliteEndpoint(options) {
             return { saved: true, revision: revision(entry.json) };
         });
     }
-    function addApp(owner, data, entries) {
+    function addApp(owner, data, entries, pinned) {
         const definition = privateAppDefinition(data);
         const values = entries.map(item => encodeEntry(item.key, item.value));
         if (values.reduce((bytes, entry) => bytes + entry.bytes, 0) > APP_STORAGE_QUOTA)
@@ -118,10 +118,10 @@ export function openSqliteEndpoint(options) {
                 return fail('app-limit');
             const args = [owner.principal, owner.app];
             const json = JSON.stringify(definition);
-            insert.run(...args, json, 1, 0, Date.now());
+            insert.run(...args, json, 1, Number(pinned), Date.now());
             for (const item of values)
                 set.run(...args, item.key, item.json, item.bytes);
-            return describe(owner.app, { definition: json, revision: 1 });
+            return describe(owner.app, { definition: json, revision: 1, pinned: Number(pinned) });
         });
     }
     function exportSync(principal) {
@@ -213,10 +213,11 @@ export function openSqliteEndpoint(options) {
                 return pinned.all(owner.principal).map(row => describe(String(row.app), row).card);
             }
             if (operation === 'create')
-                return addApp(owner, args[2], []);
+                return addApp(owner, args[2], [], false);
             if (operation === 'import') {
                 const bundle = parsePrivateAppBundle(args[2]);
-                return addApp(owner, bundle.definition, bundle.entries);
+                // File imports have no chat card to reopen them from.
+                return addApp(owner, bundle.definition, bundle.entries, true);
             }
             const row = app.get(...identity);
             if (!row)

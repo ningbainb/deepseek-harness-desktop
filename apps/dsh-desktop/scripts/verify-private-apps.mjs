@@ -147,6 +147,11 @@ try {
   await deck.getByRole('textbox', { name: '答案' }).fill('新答案')
   await deck.getByRole('button', { name: '添加', exact: true }).click()
   await deck.getByText('新闪卡', { exact: true }).waitFor()
+  const deckId = await deck.getAttribute('data-private-app-id')
+  await dialog.getByRole('button', { name: '返回应用列表', exact: true }).click()
+  await dialog.getByRole('button', { name: deckTitle, exact: true }).click()
+  assert.equal(await deck.getAttribute('data-private-app-id'), deckId)
+  await deck.getByText('新闪卡', { exact: true }).waitFor()
   const finished = await page.evaluate(async (appId) => {
     const response = await fetch('/api/dsh-private-apps/' + appId + '/storage', {
       method: 'POST', headers: { 'x-dsh-private-apps': '1', 'content-type': 'application/json' },

@@ -178,7 +178,7 @@ function openSqliteEndpoint(options) {
 			};
 		});
 	}
-	function addApp(owner, data, entries) {
+	function addApp(owner, data, entries, pinned) {
 		const definition = privateAppDefinition(data);
 		const values = entries.map((item) => encodeEntry(item.key, item.value));
 		if (values.reduce((bytes, entry) => bytes + entry.bytes, 0) > 5242880) return fail("quota");
@@ -187,11 +187,12 @@ function openSqliteEndpoint(options) {
 			if (Number(count?.count) >= 128) return fail("app-limit");
 			const args = [owner.principal, owner.app];
 			const json = JSON.stringify(definition);
-			insert.run(...args, json, 1, 0, Date.now());
+			insert.run(...args, json, 1, Number(pinned), Date.now());
 			for (const item of values) set.run(...args, item.key, item.json, item.bytes);
 			return describe(owner.app, {
 				definition: json,
-				revision: 1
+				revision: 1,
+				pinned: Number(pinned)
 			});
 		});
 	}
@@ -285,10 +286,10 @@ function openSqliteEndpoint(options) {
 			if (operation === "sync-export") return exportSync(owner.principal);
 			if (operation === "sync-restore") return restoreSync(owner.principal, args[2]);
 			if (operation === "list-pinned") return db.prepare("SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? AND pinned = 1 ORDER BY updated_at DESC, app").all(owner.principal).map((row) => describe(String(row.app), row).card);
-			if (operation === "create") return addApp(owner, args[2], []);
+			if (operation === "create") return addApp(owner, args[2], [], false);
 			if (operation === "import") {
 				const bundle = parsePrivateAppBundle(args[2]);
-				return addApp(owner, bundle.definition, bundle.entries);
+				return addApp(owner, bundle.definition, bundle.entries, true);
 			}
 			const row = app.get(...identity);
 			if (!row) return fail("not-found");

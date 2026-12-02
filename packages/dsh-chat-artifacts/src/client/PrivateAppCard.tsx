@@ -306,6 +306,7 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
       const card = privateAppCardData(result?.card)
       if (!card) throw new Error('Invalid imported app')
       setSelected(card)
+      window.dispatchEvent(new Event(UPDATE))
     } catch { setError(true) }
     finally { setImporting(false); if (fileInput.current) fileInput.current.value = '' }
   }

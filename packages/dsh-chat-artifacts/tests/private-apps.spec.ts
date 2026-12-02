@@ -113,6 +113,30 @@ describe('private app SQLite storage', () => {
     } finally { await restarted.close() }
   })
 
+  it('reopens a file import from the sidebar after restart and retains its edits after a failed import', async () => {
+    const { store, open } = await fixture()
+    const { card: original } = await store.create('owner', { kind: 'checklist', title: 'Packing' })
+    const key = 'private-app-state'
+    const initial = { entries: [{ id: 'one', text: 'Passport', done: false }] }
+    await store.storage('owner', original.appId, 'set', { key, value: initial })
+    const bundle = parsePrivateAppBundle(JSON.parse(JSON.stringify(await store.exportApp('owner', original.appId, true))))
+    const { card: imported } = await store.importApp('owner', bundle)
+    const edited = { entries: [{ ...initial.entries[0], done: true }] }
+    await store.storage('owner', imported.appId, 'set', { key, value: edited })
+    await expect(store.importApp('owner', { ...bundle, entries: [
+      ...bundle.entries, { key: 'oversized', value: 'x'.repeat(APP_VALUE_LIMIT) },
+    ] })).rejects.toMatchObject({ code: -32602 })
+    await store.close()
+    const restarted = open()
+    try {
+      const apps = await restarted.pinned('owner')
+      expect(apps).toEqual([imported])
+      await expect(restarted.storage('owner', apps[0]!.appId, 'get', { key })).resolves.toMatchObject({ value: edited })
+      await expect(restarted.storage('owner', original.appId, 'get', { key })).resolves.toMatchObject({ value: initial })
+      expect(await restarted.exportSync('owner')).toHaveLength(2)
+    } finally { await restarted.close() }
+  })
+
   it('handles conflicting updates and gives imported app data a new identity', async () => {
     const { store } = await fixture()
     const { card } = await store.create('owner', { kind: 'checklist', title: 'Plan' })
