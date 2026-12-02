@@ -186,7 +186,7 @@ export class ExternalSourceDiscoveryService {
 
       let projects = []
       try {
-        projects = await adapter.discoverProjects({ rootDir: probeRes.rootDir || rootDir, includeAll })
+        projects = await adapter.discoverProjects({ rootDir: probeRes.rootDir || rootDir, includeAll, deferFingerprints: options.deferFingerprints })
       } catch {
         // ignore
       }
@@ -197,6 +197,7 @@ export class ExternalSourceDiscoveryService {
         let sessions = []
         try {
           sessions = await adapter.discoverSessions(proj.projectRef, {
+            deferFingerprints: options.deferFingerprints,
             rootDir: probeRes.rootDir || rootDir,
             includeAll,
           })

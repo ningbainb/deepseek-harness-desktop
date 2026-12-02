@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -8,6 +8,64 @@ import { pathToFileURL } from 'node:url'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 import { ConversationImportService } from '../../src/conversation-import/service.mjs'
+
+for (const sourceKind of ['claude-code', 'codex']) {
+  test(`${sourceKind} rejects same-size transcript rewrites with preserved timestamps`, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-import-rewrite-'))
+    t.after(() => rm(home, { recursive: true, force: true }))
+    const project = join(home, sourceKind === 'codex' ? 'sessions' : 'projects/example')
+    await mkdir(project, { recursive: true })
+    const sessionRef = join(project, 'live.jsonl')
+    const service = new ConversationImportService({ dshHome: home, claudeRootDir: home, codexRootDir: home, currentWorkspaceDir: project })
+    const rewrite = async text => {
+      const event = sourceKind === 'codex'
+        ? { type: 'event_msg', payload: { type: 'user_message', message: text } }
+        : { cwd: project, role: 'user', content: text }
+      await writeFile(sessionRef, JSON.stringify(event))
+      await utimes(sessionRef, 1700000000, 1700000000)
+    }
+    await rewrite('first')
+    const plan = await service.createPreviewPlan({ sourceKind, sessionRef, manualProjectCwd: project })
+    const { fingerprint } = service.activePlans.get(plan.planId)
+    await utimes(sessionRef, 1700000010, 1700000010)
+    assert.equal(await service.discovery.getAdapter(sourceKind).fingerprint(sessionRef), fingerprint)
+    await rewrite('other')
+    await assert.rejects(service.confirmAndImport(plan.planId), /重新扫描/u)
+    assert.deepEqual((await service.ledger.load()).records, {})
+    await service.ledger.recordImport({
+      sourceKind, sourceSessionId: 'live', sourceFingerprint: 'a'.repeat(64),
+      targetSessionId: 'legacy-session', projectPath: project,
+    })
+    const legacy = await service.ledger.checkSessionStatus(sourceKind, 'live', fingerprint)
+    assert.equal(legacy.status, 'source-updated')
+    assert.equal(legacy.targetSessionId, 'legacy-session')
+  })
+}
+
+test('batch preview and discovery detect edited content behind an unchanged file timestamp', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-batch-edit-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const project = join(home, 'projects', 'example')
+  await mkdir(project, { recursive: true })
+  const sessionRef = join(project, 'live.jsonl')
+  const sourceKind = 'claude-code'
+  const service = new ConversationImportService({ dshHome: home, claudeRootDir: home, codexRootDir: home, currentWorkspaceDir: project })
+  const rewrite = async content => {
+    await writeFile(sessionRef, JSON.stringify({ cwd: project, role: 'user', content }))
+    await utimes(sessionRef, 1700000000, 1700000000)
+  }
+  await rewrite('first')
+  const plan = await service.createBatchPreviewPlan({ sourceKind, sessionRefs: [sessionRef] })
+  const sourceFingerprint = await service.discovery.getAdapter(sourceKind).fingerprint(sessionRef)
+  await service.ledger.recordImport({ sourceKind, sourceSessionId: 'live', sourceFingerprint, targetSessionId: 'existing', projectPath: project })
+  await rewrite('other')
+  const result = await service.confirmAndImportBatch(plan.planId)
+  assert.match(result.results[0].error, /重新扫描/u)
+  const listing = await service.discoverAll()
+  const session = listing.projects.flatMap(p => p.sessions).find(s => s.sessionRef === sessionRef)
+  assert.equal(session.importStatus, 'source-updated')
+  assert.equal(session.targetSessionId, 'existing')
+})
 
 test('a live transcript cannot be previewed under a newer fingerprint or imported after removal', async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-import-live-'))

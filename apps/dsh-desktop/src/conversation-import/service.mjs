@@ -61,20 +61,7 @@ export class ConversationImportService {
   }
 
   async discoverAll(options = {}) {
-    const discoveryResult = await this.discovery.discoverAll(options)
-
-    // Annotate sessions with ledger status
-    for (const proj of discoveryResult.projects) {
-      for (const sess of proj.sessions) {
-        const sourceSessionId = sess.sessionId || sess.sessionRef.split(/[\\/]/u).pop().replace(/(?:\.jsonl(?:\.zst)?|\.json)$/iu, '')
-        const statusInfo = await this.ledger.checkSessionStatus(proj.sourceKind, sourceSessionId, sess.fingerprint)
-        sess.importStatus = statusInfo.status
-        sess.importedAt = statusInfo.importedAt
-        sess.targetSessionId = statusInfo.targetSessionId
-      }
-    }
-
-    return discoveryResult
+    return this._annotateSessions(await this.discovery.discoverAll({ ...options, deferFingerprints: true }))
   }
 
   /**
@@ -84,12 +71,23 @@ export class ConversationImportService {
    * accumulated over many years.
    */
   async discoverSelected(options = {}) {
-    const discoveryResult = await this.discovery.discoverSelected(options)
+    return this._annotateSessions(await this.discovery.discoverSelected({ ...options, deferFingerprints: true }))
+  }
+
+  async _annotateSessions(discoveryResult) {
+    // Listing new sessions should not read every transcript in full.
+    const { records } = await this.ledger.load()
+    const known = new Set(Object.values(records).map(rec => rec.sourceKind + ':' + rec.sourceSessionId))
     for (const proj of discoveryResult.projects) {
       for (const sess of proj.sessions) {
         const sourceSessionId = sess.sessionId || sessionIdFromRef(sess.sessionRef)
+        if (!known.has(proj.sourceKind + ':' + sourceSessionId)) {
+          sess.importStatus = 'not-imported'
+          continue
+        }
+        sess.fingerprint = await this.discovery.getAdapter(proj.sourceKind).fingerprint(sess.sessionRef).catch(() => '')
         const statusInfo = await this.ledger.checkSessionStatus(proj.sourceKind, sourceSessionId, sess.fingerprint)
-        sess.importStatus = statusInfo.status
+        sess.importStatus = sess.fingerprint ? statusInfo.status : LEDGER_STATUS.SOURCE_UPDATED
         sess.importedAt = statusInfo.importedAt
         sess.targetSessionId = statusInfo.targetSessionId
       }
@@ -149,6 +147,9 @@ export class ConversationImportService {
         return wantedSessions.has(`${project.sourceKind}\u001f${candidate.sessionRef}`) || wantedSessions.has(candidate.sessionRef)
       })) {
         const sourceSessionId = session.sessionId || sessionIdFromRef(session.sessionRef)
+        if (!session.fingerprint) {
+          session.fingerprint = await this.discovery.getAdapter(project.sourceKind).fingerprint(session.sessionRef).catch(() => '')
+        }
         const existingRec = await this.ledger.findReusableImport(
           project.sourceKind,
           sourceSessionId,
@@ -302,6 +303,9 @@ export class ConversationImportService {
           const conversation = await adapter.readConversation(safeSessionRef, {
             rootDir: item.sourceRootDir,
           })
+          if (!item.fingerprint || conversation.source.sourceFingerprint !== item.fingerprint) {
+            throw new Error('源会话在预览后发生变化或无法读取，请重新扫描并预览后再导入')
+          }
           const temporaryPlanId = `${planId}:${item.itemId}`
           this.activePlans.set(temporaryPlanId, {
             planId: temporaryPlanId,
@@ -440,10 +444,10 @@ export class ConversationImportService {
     const safeSessionRef = await this.discovery.assertSafePath(sessionRef)
 
     // 1. Read conversation
-    const fp = await adapter.fingerprint(safeSessionRef)
     const conversation = await adapter.readConversation(safeSessionRef, {
       rootDir: this.discovery.getSourceRoot(sourceKind),
     })
+    const fp = conversation.source.sourceFingerprint
 
     // 2. Match project
     const originalCwd = manualProjectCwd || conversation.project?.originalCwd
@@ -569,8 +573,7 @@ export class ConversationImportService {
     // The preview holds an in-memory snapshot. External agents may still be
     // writing the source log while the user reviews it, so reject a stale
     // snapshot instead of silently importing history that no longer matches
-    // the selected row. Fingerprints are stat/mtime based and do not reread
-    // the transcript body.
+    // the selected row, even if its size and timestamp were preserved.
     if (fingerprint && typeof adapter?.fingerprint === 'function') {
       const latestFingerprint = await adapter.fingerprint(sessionRef).catch(() => '')
       if (latestFingerprint !== fingerprint) {

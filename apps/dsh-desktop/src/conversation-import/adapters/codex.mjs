@@ -3,7 +3,7 @@
  * Reads local Codex sessions, rollouts, session index, and working context.
  */
 
-import { createHash } from 'node:crypto'
+import { fingerprintTranscript, trackTranscript } from './transcript-fingerprint.mjs'
 import { createReadStream } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -61,10 +61,10 @@ function isInternalUserContext(value) {
 function sessionIdFromRef(value) {
   return basename(value).replace(/\.jsonl(?:\.zst)?$|\.json$/iu, '')
 }
-function createCodexReadStream(filePath, options = {}) {
-  if (!/\.jsonl\.zst$/iu.test(filePath)) return createReadStream(filePath, options)
+function createCodexReadStream(filePath, options = {}, sourceStream) {
+  if (!/\.jsonl\.zst$/iu.test(filePath)) return sourceStream ?? createReadStream(filePath, options)
   const { encoding, ...sourceOptions } = options
-  const source = createReadStream(filePath, sourceOptions)
+  const source = sourceStream ?? createReadStream(filePath, sourceOptions)
   if (typeof zlib.createZstdDecompress !== 'function') {
     source.destroy(new Error('This Node runtime cannot read Codex .jsonl.zst archives'))
     return source
@@ -499,11 +499,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
           const fileStats = await stat(filePath).catch(() => null)
           if (!fileStats) return null
           const peek = await this._peekSessionFast(filePath, indexMap, globalState)
-          // Keep the discovery fingerprint identical to fingerprint(), which
-          // is used again during confirmation to reject a stale preview.
-          // Using the raw stat tuple here made every Codex batch item look
-          // changed because confirm compares against the SHA-256 digest.
-          const fp = await this.fingerprint(filePath).catch(() => `${fileStats.size}:${Math.round(fileStats.mtimeMs)}`)
+          const fp = options.deferFingerprints ? '' : await this.fingerprint(filePath).catch(() => '')
           return {
             filePath,
             fileStats,
@@ -568,6 +564,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
     this._sessionCache = sessionMap
     this._indexedRoot = root
     this._indexedIncludeAll = options.includeAll === true
+    this._indexedDeferred = options.deferFingerprints === true
 
     const sortedProjects = Array.from(projectsMap.values())
       .sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0))
@@ -588,6 +585,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
     if (
       this._sessionCache.has(projectRef)
       && this._indexedRoot === requestedRoot
+      && this._indexedDeferred === (options.deferFingerprints === true)
       && (options.includeAll !== true || this._indexedIncludeAll === true)
     ) {
       return this._sessionCache.get(projectRef)
@@ -713,7 +711,9 @@ export class CodexAdapter extends ExternalConversationAdapter {
       return true
     }
 
-    const fileStream = createCodexReadStream(sessionRef, { highWaterMark: 256 * 1024 })
+    const raw = createReadStream(sessionRef, { highWaterMark: 256 * 1024 })
+    const digest = trackTranscript(raw)
+    const fileStream = createCodexReadStream(sessionRef, {}, raw)
     const boundedStream = createBoundedLineStream(fileStream, {
       maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
     })
@@ -1086,7 +1086,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
       }
     }
 
-    const fp = await this.fingerprint(sessionRef).catch(() => '')
+    const fp = digest()
 
     return {
       schemaVersion: IMPORT_SCHEMA_VERSION_V2,
@@ -1132,10 +1132,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
   }
 
   async fingerprint(sessionRef) {
-    const fileStats = await stat(sessionRef)
-    const hash = createHash('sha256')
-    hash.update(`${fileStats.size}:${Math.round(fileStats.mtimeMs)}`)
-    return hash.digest('hex')
+    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_CODEX_FILE_SIZE_BYTES)
   }
 
   _extractText(content) {

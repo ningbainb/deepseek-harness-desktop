@@ -3,7 +3,7 @@
  * Reads local Claude Code session transcripts, projects, and working context.
  */
 
-import { createHash } from 'node:crypto'
+import { fingerprintTranscript, trackTranscript } from './transcript-fingerprint.mjs'
 import { createReadStream } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -219,7 +219,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
         if (!fileStats) continue
 
         const peek = await this._peekSession(filePath)
-        const fp = await this.fingerprint(filePath).catch(() => '')
+        const fp = options.deferFingerprints ? '' : await this.fingerprint(filePath).catch(() => '')
 
         results.push({
           sessionRef: filePath,
@@ -274,6 +274,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
     let maxEventsReached = false
 
     const fileStream = createReadStream(sessionRef)
+    const digest = trackTranscript(fileStream)
     const boundedStream = createBoundedLineStream(fileStream, {
       maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
     })
@@ -505,7 +506,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
       }
     }
 
-    const fp = await this.fingerprint(sessionRef).catch(() => '')
+    const fp = digest()
 
     return {
       schemaVersion: IMPORT_SCHEMA_VERSION_V2,
@@ -551,10 +552,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
   }
 
   async fingerprint(sessionRef) {
-    const fileStats = await stat(sessionRef)
-    const hash = createHash('sha256')
-    hash.update(`${fileStats.size}:${Math.round(fileStats.mtimeMs)}`)
-    return hash.digest('hex')
+    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_FILE_SIZE_BYTES)
   }
 
   _extractText(content) {
