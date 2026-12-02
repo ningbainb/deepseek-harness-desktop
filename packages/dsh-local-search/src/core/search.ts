@@ -81,6 +81,11 @@ export function isExact(document: SearchDocument, key: string): boolean {
   return key.length > 0 && (normalized(document.title) === key || document.tags?.some(tag => normalized(tag) === key) === true)
 }
 
+export function keywordTitle(document: SearchDocument): string {
+  if (!document.headings?.length) return document.title
+  return [...document.headings.filter(heading => heading !== document.title), document.title].join(' ')
+}
+
 export function withSearchFilter(document: SearchDocument, filter: SearchFilter): boolean {
   if (document.expiresAt !== undefined && document.expiresAt <= (filter.now ?? Date.now())) return false
   if (filter.exclude?.has(document.id)) return false
@@ -128,7 +133,7 @@ export function lexicalFallback(query: string, documents: readonly SearchDocumen
   const rows = documents.map(row => {
     const tokens = tokenize(row.text)
     const frequency = new Map<string, number>()
-    for (const [text, weight] of [[tokens, 1], [tokenize(row.title), 3], [tokenize(row.tags?.join(' ') ?? ''), 2]] as const) {
+    for (const [text, weight] of [[tokens, 1], [tokenize(keywordTitle(row)), 3], [tokenize(row.tags?.join(' ') ?? ''), 2]] as const) {
       for (const term of text) if (terms.has(term)) frequency.set(term, (frequency.get(term) ?? 0) + weight)
     }
     for (const term of frequency.keys()) counts.set(term, (counts.get(term) ?? 0) + 1)

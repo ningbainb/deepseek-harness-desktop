@@ -76,6 +76,45 @@ test('chunks Markdown around headings and keeps breadcrumb and adjacent context'
   expect(chunks.at(-1)?.headings).toEqual(['Guide', 'Update'])
 })
 
+const payrollChunk = {
+  id: 'setup', scope: 'workspace' as const, workspaceId: 'hr', title: 'Setup',
+  headings: ['Payroll', 'Setup'], text: 'Choose monthly or weekly.', updatedAt: 1,
+}
+
+test.each([false, true])('finds an ancestor heading without changing the chunk title or body (fallback=%s)', async forceFallback => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-headings-'))
+  const index = new PrincipalIndex(root, 'alpha', { forceFallback })
+  try {
+    index.replace('knowledge', 'guide', '1', [
+      payrollChunk, { ...payrollChunk, id: 'other', headings: ['Onboarding', 'Setup'] },
+    ])
+    expect(index.search('payroll', { namespace: 'knowledge' })).toMatchObject([
+      { id: 'setup', title: 'Setup', text: 'Choose monthly or weekly.', reasons: ['keyword'] },
+    ])
+  } finally {
+    index.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('finds ancestor headings in an existing on-disk index after upgrade', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-upgrade-headings-'))
+  try {
+    const seed = new PrincipalIndex(root, 'alpha')
+    try { seed.replace('knowledge', 'guide', '1', [payrollChunk]) } finally { seed.close() }
+    const db = new DatabaseSync(databasePath(root, 'alpha'))
+    try {
+      // The original index stored only the leaf heading in its FTS title column.
+      db.exec("UPDATE content_fts SET title = 'setup'; PRAGMA user_version = 0")
+    } finally { db.close() }
+    const index = new PrincipalIndex(root, 'alpha')
+    try {
+      expect(index.search('payroll', { namespace: 'knowledge' }).map(hit => hit.id)).toEqual(['setup'])
+      expect(index.revision('knowledge', 'guide')).toBe('1')
+    } finally { index.close() }
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 test('retains BM25 and quantized vector ranking without native SQLite', () => {
   const index = new PrincipalIndex('.', 'test-fallback', { forceFallback: true })
   try {

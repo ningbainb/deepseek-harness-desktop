@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { dirname, join, relative } from 'node:path'
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite'
 import {
-  MAX_CHANNEL_RESULTS, fuse, isExact, lexicalFallback, matchExpression, normalized, quantize, tokenize,
+  MAX_CHANNEL_RESULTS, fuse, isExact, keywordTitle, lexicalFallback, matchExpression, normalized, quantize, tokenize,
   vectorSimilarity, withSearchFilter, type Channels, type Namespace, type SearchDocument, type SearchFilter, type SearchHit,
 } from '../core/search.ts'
 
@@ -157,9 +157,29 @@ function openDatabase(file: string, Database: typeof DatabaseSync, nativeVector:
     if (db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok') throw new Error('Local-search database failed quick_check')
     db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA cache_size = -2048; PRAGMA temp_store = FILE; PRAGMA busy_timeout = 1000')
     db.exec(SCHEMA)
+    upgradeHeadingKeywords(db)
     return { db, nativeVectors }
   } catch (error) {
     db.close()
+    throw error
+  }
+}
+
+/** Older knowledge rows retain their heading breadcrumbs in the payload. */
+function upgradeHeadingKeywords(db: DatabaseSync): void {
+  if (Number(db.prepare('PRAGMA user_version').get()?.user_version) !== 0) return
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const rows = db.prepare(`SELECT rowid, payload FROM documents WHERE namespace = 'knowledge'
+      AND json_array_length(payload, '$.headings') > 1`).iterate()
+    const update = db.prepare('UPDATE content_fts SET title = ? WHERE rowid = ?')
+    for (const row of rows) {
+      const doc = readRow(row as unknown as DocumentRow)
+      update.run(tokenize(keywordTitle(doc)).join(' '), row.rowid!)
+    }
+    db.exec('PRAGMA user_version = 1; COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
     throw error
   }
 }
@@ -327,7 +347,7 @@ export class PrincipalIndex {
           quantized ? new Uint8Array(quantized.buffer) : null,
         )
         if (quantized) vectors.get(quantized.length)?.run(lastInsertRowid, new Uint8Array(quantized.buffer))
-        fts.run(lastInsertRowid, tokenize(doc.title).join(' '), tokenize(doc.tags?.join(' ') ?? '').join(' '), tokenize(doc.text).join(' '))
+        fts.run(lastInsertRowid, tokenize(keywordTitle(doc)).join(' '), tokenize(doc.tags?.join(' ') ?? '').join(' '), tokenize(doc.text).join(' '))
       }
       db.prepare('INSERT INTO source_revisions VALUES (?, ?, ?)').run(namespace, source, revision)
       db.exec('COMMIT')
