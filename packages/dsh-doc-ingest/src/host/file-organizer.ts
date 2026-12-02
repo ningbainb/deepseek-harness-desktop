@@ -415,8 +415,8 @@ export class FileOrganizer {
     return this.transaction(scope.root, async () => {
       const path = await this.journalPath(id, false)
       const journal = await this.readJournal(path, scope, id)
-      const base = await this.directory(scope.root, journal.folder, journal)
       if (await this.isRestored(path)) return []
+      const base = await this.directory(scope.root, journal.folder, journal)
       const pending: Move[] = []
       for (const move of journal.moves) {
         signal?.throwIfAborted()
@@ -500,9 +500,9 @@ export class FileOrganizer {
     return this.transaction(scope.root, async () => {
       const path = await this.journalPath(id, false)
       const journal = await this.readJournal(path, scope, id)
-      const base = await this.directory(scope.root, journal.folder, journal)
       check()
       if (await this.isRestored(path)) return { id, restored: 0 }
+      const base = await this.directory(scope.root, journal.folder, journal)
       const items: MovePlacement[] = []
       for (const move of journal.moves) {
         const initial = await placement(base, move)

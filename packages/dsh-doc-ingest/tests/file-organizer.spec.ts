@@ -255,6 +255,24 @@ describe('workspace file organization', () => {
     await expect(readFile(join(workspace, 'Documents', 'a.pdf'), 'utf8')).resolves.toBe('a')
   })
 
+  it('recognizes a completed undo after the user renames the selected folder', async () => {
+    const organizer = new FileOrganizer(profile)
+    const folder = join(workspace, 'drafts')
+    await mkdir(folder)
+    await writeFile(join(folder, 'a.pdf'), 'a')
+    const plan = await organizer.plan(scope, 'drafts')
+    await organizer.apply(scope, plan.id!, () => {})
+    await organizer.undo(scope, plan.id!, () => {})
+    const renamed = join(workspace, 'finished')
+    await rename(folder, renamed)
+
+    const reopened = new FileOrganizer(profile)
+    await expect(reopened.pendingUndoMoves(scope, plan.id!)).resolves.toEqual([])
+    await expect(reopened.undo(scope, plan.id!, () => {})).resolves.toEqual({ id: plan.id, restored: 0 })
+    await expect(readFile(join(renamed, 'a.pdf'), 'utf8')).resolves.toBe('a')
+    expect(existsSync(folder)).toBe(false)
+  })
+
   it('keeps undo idempotent across restart and a later organization of the same file', async () => {
     const organizer = new FileOrganizer(profile)
     await writeFile(join(workspace, 'a.pdf'), 'a')
