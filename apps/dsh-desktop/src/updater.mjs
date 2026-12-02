@@ -188,9 +188,11 @@ export class DesktopUpdateController extends EventEmitter {
     }
     if (!manual) {
       const previousAttempt = this.updateAttempt
-      const allowed = await this.#schedule('shouldCheck', this.updateChannel)
+      const channel = this.updateChannel
+      const allowed = await this.#schedule('shouldCheck', channel)
       // A manual or scheduled check may have started (and even finished) during this read.
       if (this.updateAttempt !== previousAttempt) return false
+      if (channel !== this.updateChannel) return this.check()
       if (allowed === false) {
         this.#appendDiagnostic('[updater] automatic check deferred by persistent cooldown')
         return false
@@ -213,12 +215,29 @@ export class DesktopUpdateController extends EventEmitter {
     this.#publish({ phase: 'checking', visible: manual })
     this.#appendDiagnostic(`[updater] checking from ${this.currentVersion}`)
     try {
-      await this.updater.checkForUpdates()
+      this.pendingCheck = this.updater.checkForUpdates()
+      await this.pendingCheck
       return true
     } catch (error) {
       if (this.checking && this.updateAttempt === attempt) await this.#handleError(error)
       return false
+    } finally {
+      if (this.updateAttempt === attempt) this.pendingCheck = undefined
     }
+  }
+
+  #retryChangedChannel() {
+    const attempt = this.updateAttempt
+    if (!this.checking || attempt.channel === this.updateChannel) return false
+    // electron-updater shares its pending promise. Wait until it releases the old feed.
+    const retry = () => {
+      if (!this.started || !this.checking || this.updateAttempt !== attempt) return
+      this.checking = false
+      if (!this.manualCheck) this.#publish({ phase: 'idle', visible: false })
+      void this.check({ manual: this.manualCheck })
+    }
+    Promise.resolve(this.pendingCheck).then(retry, retry)
+    return true
   }
 
   #listen(event, listener) {
@@ -227,7 +246,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleAvailable(info) {
-    if (this.downloading) return
+    if (this.downloading || this.#retryChangedChannel()) return
     const decision = evaluateUpdateForChannel({
       currentVersion: this.currentVersion,
       candidateVersion: info?.version,
@@ -277,6 +296,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleNotAvailable() {
+    if (this.#retryChangedChannel()) return
     const manual = this.manualCheck
     this.checking = false
     this.manualCheck = false
@@ -384,6 +404,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleError(error, forceVisible = false) {
+    if (this.#retryChangedChannel()) return
     if (this.downloading && this.downloadRouter?.shouldDeferError?.(error)) {
       this.#logUpdateDiagnostic('retrying', error)
       this.#appendDiagnostic(`[updater] ${asErrorMessage(error)}; retrying another source`)

@@ -147,6 +147,49 @@ test('a late download failure or progress event cannot undo a retry or a ready u
   controller.dispose()
 })
 
+test('switching channels during a check waits for the old feed and checks the new one', async () => {
+  const successes = []
+  const { controller, updater } = createHarness({
+    scheduleStore: { recordSuccess: channel => successes.push(channel) },
+  })
+  const stable = Promise.withResolvers()
+  const checked = []
+  updater.checkForUpdates = async () => {
+    checked.push(updater.channel)
+    if (updater.channel === 'latest') {
+      await stable.promise
+      updater.emit('update-not-available')
+    } else {
+      updater.emit('update-available', { version: '1.1.0-beta.1' })
+    }
+  }
+  const checking = controller.check({ manual: true })
+  controller.setUpdateChannel('beta')
+  stable.resolve()
+  await checking
+  await tick()
+  assert.deepEqual(successes, [])
+  assert.deepEqual(checked, ['latest', 'beta'])
+  assert.equal(controller.getStatus().phase, 'downloading')
+  controller.dispose()
+})
+
+test('a stale feed error and its rejected promise trigger only one new check', async () => {
+  const { controller, updater } = createHarness()
+  const first = Promise.withResolvers()
+  updater.checkForUpdates = () => first.promise
+  const pending = controller.check({ manual: true })
+  controller.setUpdateChannel('beta')
+  updater.checkForUpdates = async () => { updater.checks++ }
+  updater.emit('error', new Error('old feed unavailable'))
+  first.reject(new Error('old feed unavailable'))
+  await pending
+  await tick()
+  assert.equal(updater.checks, 1)
+  assert.equal(controller.getStatus().phase, 'checking')
+  controller.dispose()
+})
+
 test('updater selects beta metadata only when the persisted channel is beta', () => {
   const stable = createHarness()
   assert.equal(stable.controller.getChannel(), 'stable')
