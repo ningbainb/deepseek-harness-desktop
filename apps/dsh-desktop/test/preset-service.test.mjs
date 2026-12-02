@@ -60,6 +60,32 @@ function archive() {
   })
 }
 
+for (const when of ['before staging', 'before apply']) {
+  test(`preset import preserves a local skill created ${when} after preview`, async t => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-preset-new-conflict-'))
+    t.after(() => rm(dshHome, { recursive: true, force: true }))
+    const service = new PresetService({ dshHome, desktopVersion: '6.0.0', runtimeVersion: '0.2.3',
+      pluginManager: pluginManager(), runtimeProvider: runtimeProvider() })
+    const preview = await service.previewBuffer(archive())
+    assert.equal(preview.skills[0].status, 'install')
+    const local = join(dshHome, 'skills', 'review')
+    const createLocalSkill = async () => {
+      await mkdir(local, { recursive: true })
+      await writeFile(join(local, 'SKILL.md'), 'locally authored after preview')
+    }
+    if (when === 'before staging') await createLocalSkill()
+    let transaction
+    await assert.rejects(async () => {
+      transaction = await service.stageConfig(service.resolvePlan(preview.id), { skills: { review: 'preset' } })
+      if (when === 'before apply') await createLocalSkill()
+      await transaction.apply()
+    }, /preview/i)
+    await transaction?.rollback()
+    assert.equal(await readFile(join(local, 'SKILL.md'), 'utf8'), 'locally authored after preview')
+    assert.equal((await service.previewBuffer(archive())).skills[0].status, 'conflict')
+  })
+}
+
 test('preset preview reports trust, capabilities, required secret names, and explicit conflicts', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'dsh-preset-preview-'))
   try {

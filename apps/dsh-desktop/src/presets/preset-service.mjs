@@ -1,6 +1,6 @@
 import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { createHash, randomUUID } from 'node:crypto'
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 
 import YAML from 'yaml'
@@ -42,6 +42,11 @@ async function exists(path) {
     if (error?.code === 'ENOENT') return undefined
     throw error
   }
+}
+
+function sameDirectory(before, current) {
+  if (!before || !current) return before === current
+  return current.isDirectory() && before.dev === current.dev && before.ino === current.ino && before.birthtimeMs === current.birthtimeMs
 }
 
 async function replaceFile(path, content) {
@@ -360,16 +365,18 @@ export class PresetService {
         if (choice === 'skip') continue
         const target = join(this.skillsRoot, item.name)
         const targetMetadata = await exists(target)
+        if (Boolean(targetMetadata) !== (item.status === 'conflict')) {
+          throw new Error(`Skill changed after preview. Preview the preset again: ${item.name}`)
+        }
         if (targetMetadata?.isSymbolicLink()) throw new Error(`skill conflict target is a symbolic link: ${item.name}`)
         if (targetMetadata && !targetMetadata.isDirectory()) throw new Error(`skill conflict target is not a directory: ${item.name}`)
-        if (targetMetadata) await cp(target, join(backupSkillsRoot, item.name), { recursive: true, dereference: false })
         const staged = join(stagedSkillsRoot, item.name)
         for (const [relativePath, content] of parsed.skills.get(item.name)) {
           const path = join(staged, ...relativePath.split('/'))
           await mkdir(dirname(path), { recursive: true })
           await writeFile(path, content, { flag: 'wx' })
         }
-        selectedSkills.push(Object.freeze({ name: item.name, hadExisting: Boolean(targetMetadata) }))
+        selectedSkills.push({ name: item.name, before: targetMetadata })
       }
     } catch (error) {
       await rm(stageRoot, { recursive: true, force: true })
@@ -378,17 +385,16 @@ export class PresetService {
 
     let active = true
     let applied = false
+    const changedSkills = []
     const rollback = async () => {
       if (!active) return false
       const errors = []
       if (applied) {
-        for (const skill of selectedSkills) {
-          const target = join(this.skillsRoot, skill.name)
+        for (const { target, backup, installed } of changedSkills.toReversed()) {
           try {
-            await rm(target, { recursive: true, force: true })
-            if (skill.hadExisting) {
-              await cp(join(backupSkillsRoot, skill.name), target, { recursive: true, dereference: false })
-            }
+            if (!sameDirectory(installed, await exists(target))) throw new Error(`Cannot roll back a changed skill directory: ${target}`)
+            if (installed) await rename(target, join(stagedSkillsRoot, relative(this.skillsRoot, target)))
+            if (backup) await rename(backup, target)
           } catch (error) {
             errors.push(error)
           }
@@ -401,6 +407,7 @@ export class PresetService {
         }
       }
       active = false
+      if (errors.length > 0) throw new AggregateError(errors, `Preset rollback incomplete. Recovery files retained at ${stageRoot}`)
       try { await rm(stageRoot, { recursive: true, force: true }) } catch (error) { errors.push(error) }
       if (errors.length > 0) throw new AggregateError(errors, 'preset configuration rollback failed')
       return true
@@ -413,10 +420,19 @@ export class PresetService {
           await replaceFile(this.settingsPath, settingsAfter)
         }
         if (templatesChoice === 'preset') await replaceFile(this.taskTemplatesPath, Buffer.from(`${JSON.stringify(parsed.taskTemplates, null, 2)}\n`))
-        for (const skill of selectedSkills) {
-          const target = join(this.skillsRoot, skill.name)
-          await rm(target, { recursive: true, force: true })
-          await rename(join(stagedSkillsRoot, skill.name), target)
+        for (const { name, before } of selectedSkills) {
+          const target = join(this.skillsRoot, name)
+          const current = await exists(target)
+          if (!sameDirectory(before, current)) {
+            throw new Error(`Skill changed after preview. Preview the preset again: ${name}`)
+          }
+          const staged = join(stagedSkillsRoot, name)
+          const stagedDirectory = await lstat(staged)
+          const change = { target, backup: before ? join(backupSkillsRoot, name) : undefined, installed: undefined }
+          if (change.backup) await rename(target, change.backup)
+          changedSkills.push(change)
+          await rename(staged, target)
+          change.installed = stagedDirectory
         }
         return true
       },
