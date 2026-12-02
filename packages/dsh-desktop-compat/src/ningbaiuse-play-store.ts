@@ -1,7 +1,8 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises'
+import type { BigIntStats } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -99,11 +100,40 @@ export function identifyPlay(scope: string, play: PlayDefinition): string {
   return playDigest(scope, play.version, play.driver, play.surface, play.status, play.steps).slice(0, 32)
 }
 
-async function readPlayFile(file: string, scope: string, id: string): Promise<Play> {
-  const stat = await lstat(file)
-  if (!stat.isFile() || stat.nlink !== 1) throw new Error('Invalid replay file.')
+const stagingName = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/u
+const sameFile = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino
+
+async function checkSyncLinks(file: string, opened: BigIntStats): Promise<void> {
+  const current = await lstat(file, { bigint: true })
+  if (!current.isFile() || !sameFile(current, opened)) throw new Error('Invalid replay file.')
+  if (current.nlink === 1n) return
+  if (current.nlink !== 2n || !current.ino) throw new Error('Invalid replay file.')
+  // A completed no-clobber publication may still have its temporary name
+  // after a crash, or while another store finishes its unlink. Both names
+  // must be regular files in this scope and account for every hard link.
+  const folder = dirname(file)
+  let scanned = 0
+  for await (const entry of await opendir(folder)) {
+    if (++scanned > MAX_SYNC_PLAYS * 2 + 1) break
+    if (!entry.isFile() || !stagingName.test(entry.name)) continue
+    const peer = await lstat(join(folder, entry.name), { bigint: true }).catch(error => {
+      if (error?.code !== 'ENOENT') throw error
+    })
+    if (peer?.isFile() && peer.nlink === 2n && sameFile(peer, current)) return
+  }
+  // The writer can remove its temporary name during the directory walk.
+  const settled = await lstat(file, { bigint: true })
+  if (!settled.isFile() || !sameFile(settled, current) || settled.nlink !== 1n) throw new Error('Invalid replay file.')
+}
+
+async function readPlayFile(file: string, scope: string, id: string, forSync: boolean): Promise<Play> {
+  const stat = await lstat(file, { bigint: true })
+  if (!stat.isFile()) throw new Error('Invalid replay file.')
   const handle = await open(file, 'r')
   try {
+    const opened = await handle.stat({ bigint: true })
+    if (!opened.isFile() || !sameFile(opened, stat)) throw new Error('Invalid replay file.')
+    if (forSync) await checkSyncLinks(file, opened)
     const buffer = Buffer.alloc(MAX_PLAY_SIZE + 1)
     let used = 0
     while (used < buffer.length) {
@@ -131,13 +161,13 @@ export class NingbaiusePlayStore {
     return join(this.root, playDigest(scope, 'storage'))
   }
 
-  async read(scope: string, id: string): Promise<Play> {
+  async read(scope: string, id: string, forSync = false): Promise<Play> {
     if (!playId.test(id)) throw new Error('Invalid replay ID.')
     await this.writes.get(scope)
     const folder = this.folder(scope)
     if (!(await lstat(this.root!)).isDirectory() || !(await lstat(folder)).isDirectory()) throw new Error('Replay storage is unavailable.')
     const file = join(folder, id + '.dshplay')
-    return readPlayFile(file, scope, id)
+    return readPlayFile(file, scope, id, forSync)
   }
 
   async exportSync(scope: string): Promise<PlaySyncRecord[]> {
@@ -155,7 +185,7 @@ export class NingbaiusePlayStore {
       if (!/^[a-f0-9]{32}\.dshplay$/u.test(entry.name)) continue
       if (items.length === MAX_SYNC_PLAYS || !entry.isFile()) throw new Error('Replay backup is unavailable.')
       const id = entry.name.slice(0, 32)
-      items.push({ scope, id, play: await this.read(scope, id) })
+      items.push({ scope, id, play: await this.read(scope, id, true) })
     }
     return items.sort((left, right) => left.id.localeCompare(right.id))
   }
@@ -196,7 +226,7 @@ export class NingbaiusePlayStore {
           catch (error) {
             if ((error as NodeJS.ErrnoException)?.code === 'EEXIST') {
               // A valid local revision wins. A corrupt collision is not a completed restore.
-              await readPlayFile(target, scope, id)
+              await readPlayFile(target, scope, id, true)
               return false
             }
             throw error
