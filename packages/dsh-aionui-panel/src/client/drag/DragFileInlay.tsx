@@ -271,16 +271,18 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
       const clipboardItems = event.clipboardData?.items
       if (!clipboardItems || clipboardItems.length === 0) return
 
-      const imageFiles: File[] = []
-      for (let i = 0; i < clipboardItems.length; i++) {
-        const item = clipboardItems[i]
-        if (item.kind === 'file' && item.type.startsWith('image/')) {
-          const file = item.getAsFile()
-          if (file) imageFiles.push(file)
-        }
+      const files: File[] = []
+      for (const item of Array.from(clipboardItems)) {
+        if (item.kind !== 'file') continue
+        // The native intake has a separate directory-rejection contract.
+        if (item.webkitGetAsEntry?.()?.isDirectory) return
+        const file = item.getAsFile()
+        if (file) files.push(file)
       }
-
+      const imageFiles = files.filter(isImageFile)
       if (imageFiles.length === 0) return
+      const mixed = imageFiles.length !== files.length
+      if (mixed && !props.addFiles && !props.fileQueue) return
 
       const needsCompression = imageFiles.some(
         (f) => f.size > MAX_SAFE_IMAGE_BYTES || f.size > 2 * 1024 * 1024
@@ -290,7 +292,8 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
       event.preventDefault()
       event.stopImmediatePropagation()
 
-      processImages(imageFiles)
+      if (mixed && !props.addFiles) props.fileQueue?.add(files.filter(file => !isImageFile(file)))
+      processImages(imageFiles, mixed && props.addFiles ? files : undefined)
     }
 
     const onDragEnd = (): void => reset()

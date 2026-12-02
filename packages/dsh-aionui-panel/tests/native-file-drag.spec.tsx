@@ -180,3 +180,33 @@ it('retains large-image preprocessing for a background paste with one composer',
   await act(async () => {})
   expect(addImages).toHaveBeenCalledExactlyOnceWith([file])
 })
+
+it('keeps every pasted file in order when one image needs preprocessing', async () => {
+  const addFiles = vi.fn(() => true), addImages = vi.fn(() => true)
+  render({ addFiles, addImages })
+  container.setAttribute('data-composer-seat', '')
+  const editor = document.createElement('textarea'), card = document.createElement('div')
+  card.setAttribute('data-composer-card', '')
+  container.append(card)
+  card.append(editor)
+  const pdf = new File(['pdf'], 'notes.pdf', { type: 'application/pdf' })
+  const png = oversizedPng(), small = new File(['small'], 'diagram.jpg', { type: 'image/jpeg' })
+  const text = new File(['draft'], 'draft.txt', { type: 'text/plain' })
+  vi.mocked(processImageFilesSequentially).mockResolvedValueOnce([small])
+  expect(pasteFiles(editor, [pdf, png, text]).defaultPrevented).toBe(true)
+  await act(async () => {})
+  expect(addFiles).toHaveBeenCalledExactlyOnceWith([pdf, small, text])
+  expect(addImages).not.toHaveBeenCalled()
+})
+
+it('retains non-image files in the legacy queue for mixed clipboard files', async () => {
+  const add = vi.fn(), addImages = vi.fn(() => true)
+  const queue = { subscribe: () => () => {}, snapshot: () => emptyEntries, add }
+  render({ fileQueue: queue as never, addImages })
+  container.setAttribute('data-composer-seat', '')
+  const file = new File(['notes'], 'notes.txt', { type: 'text/plain' }), png = oversizedPng()
+  expect(pasteFiles(document.body, [file, png]).defaultPrevented).toBe(true)
+  await act(async () => {})
+  expect(add).toHaveBeenCalledExactlyOnceWith([file])
+  expect(addImages).toHaveBeenCalledExactlyOnceWith([png])
+})
