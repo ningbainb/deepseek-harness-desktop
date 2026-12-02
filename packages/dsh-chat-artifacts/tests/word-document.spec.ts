@@ -76,6 +76,19 @@ describe('reviewed Word draft', () => {
     expect(() => selectWordDocumentSections(reviewed, [false, false, false, false])).toThrow()
   })
 
+  it('can reject a heading padded with a full-width space without losing the preceding section', () => {
+    const reviewed = { title: '会议纪要', body: '# 已确定事项\n周五交付\n## \u3000待确认预算\n费用估算', review: true }
+    const original = strFromU8(unzipSync(exportWordDocument(reviewed))['word/document.xml'])
+    expect(original).toContain('<w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t xml:space="preserve">待确认预算')
+    expect(splitWordDocumentSections(reviewed.body)).toEqual(['# 已确定事项\n周五交付', '## \u3000待确认预算\n费用估算'])
+
+    const selected = selectWordDocumentSections(reviewed, [true, false])
+    const exported = strFromU8(unzipSync(exportWordDocument(selected))['word/document.xml'])
+    expect(exported).toContain('周五交付')
+    expect(exported).not.toContain('待确认预算')
+    expect(exported).not.toContain('费用估算')
+  })
+
   it('supports individual paragraph review when the draft has no headings', () => {
     expect(splitWordDocumentSections('First paragraph\n\nSecond paragraph\n')).toEqual(['First paragraph', 'Second paragraph'])
   })

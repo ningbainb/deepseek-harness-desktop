@@ -46,15 +46,19 @@ export function isWordDocumentDraft(value: unknown): value is WordDocumentDraft 
     && (draft.review === undefined || (draft.review === true && splitWordDocumentSections(draft.body).length <= WORD_REVIEW_SECTION_LIMIT))
 }
 
-const reviewHeading = /^#{1,3} +\S/u
+export function parseWordDocumentHeading(line: string): { level: number; label: string } | undefined {
+  const match = /^(#{1,3}) +(.*)$/u.exec(line)
+  const label = match?.[2].trim()
+  return match && label ? { level: match[1].length, label } : undefined
+}
 
 export function splitWordDocumentSections(body: string): string[] {
   const lines = body.split('\n').filter(line => line.trim())
-  if (!lines.some(line => reviewHeading.test(line))) return lines
+  if (!lines.some(line => parseWordDocumentHeading(line))) return lines
 
   const sections: string[][] = []
   for (const line of lines) {
-    if (!sections.length || reviewHeading.test(line)) sections.push([])
+    if (!sections.length || parseWordDocumentHeading(line)) sections.push([])
     sections.at(-1)!.push(line)
   }
   return sections.map(section => section.join('\n'))

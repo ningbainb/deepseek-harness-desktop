@@ -1,4 +1,4 @@
-import { isWordDocumentDraft, type WordDocumentDraft } from '../core/word-document.ts'
+import { isWordDocumentDraft, parseWordDocumentHeading, type WordDocumentDraft } from '../core/word-document.ts'
 import { escapeXml, officeArchive, officeFilename, OFFICE_RELS, PACKAGE_RELS, XML_HEADER } from './ooxml-package.ts'
 
 export const WORD_DOCUMENT_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
@@ -40,9 +40,8 @@ export function exportWordDocument(draft: WordDocumentDraft): Uint8Array<ArrayBu
   const paragraphs = [paragraph('Title', draft.title)]
   for (const line of draft.body.split('\n')) {
     if (!line.trim()) continue
-    const heading = /^(#{1,3}) +(.*)$/u.exec(line)
-    const label = heading?.[2].trim()
-    paragraphs.push(heading && label ? paragraph(`Heading${heading[1].length}`, label) : paragraph('Normal', line))
+    const heading = parseWordDocumentHeading(line)
+    paragraphs.push(heading ? paragraph(`Heading${heading.level}`, heading.label) : paragraph('Normal', line))
   }
   const parts = {
     '[Content_Types].xml': `${XML_HEADER}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
