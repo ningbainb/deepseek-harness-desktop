@@ -2922,7 +2922,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 311 | settings.models.footer |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 317 | sidebar.footer.action |
 | slot | packages/dsh-web-ui-settings/src/client/index.ts | 332 | root |
-| slot | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 121 | conversation.input.left |
+| slot | packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts | 117 | conversation.input.left |
 | slot | packages/dsh-web-ui-settings/src/client/work-mode/StarterPromptDock.tsx | 36 | conversation.input.dock |
 | slot | packages/dsh-win-control/src/client/index.ts | 27 | conversation.input.left |
 | slot | packages/dsh-win-control/src/client/index.ts | 35 | conversation.input.model.options |

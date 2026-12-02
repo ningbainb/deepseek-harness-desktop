@@ -19849,7 +19849,7 @@
     {
       "category": "slot",
       "path": "packages/dsh-web-ui-settings/src/client/settings-sdk-adapter.ts",
-      "line": 121,
+      "line": 117,
       "operation": "conversation.input.left"
     },
     {
