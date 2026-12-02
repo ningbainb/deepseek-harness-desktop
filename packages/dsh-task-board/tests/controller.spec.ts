@@ -331,6 +331,36 @@ describe('run loop', () => {
     expect(reloaded.getSnapshot().tasks[0].status).toBe('todo')
   })
 
+  it('saves review evidence for a shared run settled after reopening the board', async () => {
+    const store = new InMemoryTaskStore()
+    const evidenceStore = new InMemoryEvidenceStore()
+    const { task } = startExecution(seedTask(store), NOW, 'recovered-run')
+    const run = {
+      runId: 'recovered-run', workspaceId: 'shared-workspace', sessionId: 'previous-session',
+      startedAt: NOW, resultStatus: 'running' as const, runtimeProviderEvidence: {},
+    }
+    store.save([{ ...task, executions: [{ ...task.executions[0], sessionId: run.sessionId, workspaceId: run.workspaceId }], runs: [run] }])
+    const stub = new StubExec()
+    stub.reconcileResult = { kind: 'settled', taskId: task.id, executionId: run.runId, outcome: 'succeeded' }
+    const controller = new BoardController({
+      store, evidenceStore, exec: stub as unknown as ExecutionService,
+      sessions: new FakeSessions(), now: () => NOW + 10, uuid,
+    })
+    try {
+      controller.start()
+      await flush()
+      await controller.waitForPersistence()
+      expect(stub.runCalls).toHaveLength(0)
+      expect(store.load()[0]).toMatchObject({ status: 'done', executions: [{ result: 'succeeded' }] })
+      expect(evidenceStore.list()).toMatchObject([{
+        evidenceId: 'ev-recovered-run', runId: run.runId, sessionId: 'previous-session',
+        workspaceId: 'shared-workspace', resultStatus: 'awaiting-review', diffSource: 'unavailable',
+      }])
+      expect(store.load()[0].runs?.[0].evidenceId).toBe('ev-recovered-run')
+      expect(controller.getLatestEvidence(task.id)?.evidenceId).toBe('ev-recovered-run')
+    } finally { controller.dispose() }
+  })
+
   it('settles an orphaned running execution on the next session-list change', async () => {
     const stub = new StubExec()
     stub.reconcileResult = { kind: 'settled', taskId: 'task-a', executionId: 'e1', outcome: 'cancelled', error: 'gone' }

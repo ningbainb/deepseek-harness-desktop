@@ -614,9 +614,13 @@ export class BoardController {
         // overwrite fields the sibling wrote.
         const task = this.tasks.find(candidate => candidate.id === taskId)
         if (task === undefined) continue
-        const next = settleRunReference(settleExecution(task, event.executionId, event.outcome, this.now(), event.error), event.executionId, event.outcome, this.now(), event.error)
-        if (next === task) continue
+        if (task.status !== 'running' || task.executions.at(-1)?.id !== event.executionId) continue
+        const now = this.now()
+        const settled = settleExecution(task, event.executionId, event.outcome, now, event.error)
+        if (settled === task) continue
+        const next = settleRunReference(settled, event.executionId, event.outcome, now, event.error)
         this.tasks = this.tasks.map(candidate => candidate.id === taskId ? next : candidate)
+        if (this.shouldPersistSharedEvidence(next, event.executionId)) void this.persistSharedEvidence(next, event)
         this.notifyExecutionSettled(task, event)
         changed = true
       }
