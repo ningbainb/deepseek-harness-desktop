@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -68,10 +69,6 @@ export async function verifyPdfAttachmentDraft({ page, composer, conversation, t
       ])
       assert.equal(response.ok(), true, 'upload ' + doc.name + ' returned ' + response.status())
       assert.equal(response.request().headers()['x-dsh-session'], sessionId)
-      const { path } = await response.json()
-      assert.match(path, /^\.\/\.dsh-attachments\/[a-f0-9]+\/file-[a-zA-Z0-9]+\/[a-z-]+\.pdf$/u)
-      assert.deepEqual(await readFile(join(workspace, path)), bytes)
-      doc.path = path
     } finally {
       await transfer.dispose()
     }
@@ -79,17 +76,34 @@ export async function verifyPdfAttachmentDraft({ page, composer, conversation, t
     const summary = card.getByRole('button', { name: /提取文本摘要|Extract text excerpt/u })
     const reference = card.getByRole('button', { name: /路径引用|Path reference/u })
     assert.equal(await reference.getAttribute('aria-pressed', { timeout }), 'true')
-    assert.ok(!(await readDraft()).includes(doc.original))
+    // Chromium can evict custom-protocol response bodies. The delivered draft
+    // and the bytes in this session's disk bucket remain observable.
+    const draft = await readDraft()
+    const bucket = createHash('sha256').update(sessionId).digest('hex').slice(0, 32)
+    const paths = [...draft.matchAll(/<([.]\/\.dsh-attachments\/[a-f0-9]+\/file-[a-zA-Z0-9]+\/[a-z-]+\.pdf)>/gu)]
+      .map(match => match[1]).filter(path => path.startsWith('./.dsh-attachments/' + bucket + '/') && path.endsWith('/' + doc.name))
+    assert.equal(paths.length, 1, 'one uploaded reference must appear in the target session draft')
+    doc.path = paths[0]
+    assert.deepEqual(await readFile(join(workspace, doc.path)), bytes)
+    assert.ok(!draft.includes(doc.original))
     await summary.click({ timeout })
     await summary.and(card.locator('[aria-pressed="true"]')).waitFor({ timeout })
     await selectExcerpt(editor, doc.original)
     await page.keyboard.insertText(doc.edited)
     assert.ok((await readDraft()).includes(doc.edited), 'edit must reach the native draft before switching')
-    if (doc === docs[0]) await reference.click({ timeout })
-    else await card.getByRole('button', { name: /^(?:移除|Remove) remove-attachment\.pdf$/u }).click({ timeout })
+    if (doc === docs[0]) {
+      await reference.click({ timeout })
+      await reference.and(card.locator('[aria-pressed="true"]')).waitFor({ timeout })
+    } else {
+      await card.getByRole('button', { name: /^(?:移除|Remove) remove-attachment\.pdf$/u }).click({ timeout })
+      await card.waitFor({ state: 'detached', timeout })
+    }
+    const draftAfterAction = await readDraft()
+    assert.ok(!draftAfterAction.includes(doc.edited), 'retired text must leave the editor')
+    assert.ok(!draftAfterAction.includes('dsh-document-excerpt'), 'retired excerpt markup must leave the editor')
   }
 
-  await composer.locator('button[aria-busy]').click({ timeout })
+  await composer.getByRole('button', { name: /^(?:发送消息|Send message)$/iu }).click({ timeout })
   await conversation.getByText(pdfDraftReply, { exact: true }).waitFor({ timeout })
   assert.ok(turns.length, 'the local model must receive the actual chat turn')
   for (const messages of turns) {
