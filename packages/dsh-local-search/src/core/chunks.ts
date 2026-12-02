@@ -11,9 +11,11 @@ export function chunkMarkdown(markdown: string): MarkdownChunk[] {
   const chunks: MarkdownChunk[] = []
   const headings: string[] = []
   let section: string[] = []
+  let headingText = ''
   let fence: string | undefined
-  const flush = () => {
-    const body = section.join('\n').trim()
+  const flush = (nextLevel = 0) => {
+    // Ancestors are searchable through their children's breadcrumbs. An empty leaf needs its own chunk.
+    const body = section.join('\n').trim() || (nextLevel <= headings.length ? headingText : '')
     section = []
     if (!body) return
     const words = Array.from(body.matchAll(/\p{Script=Han}|(?:(?!\p{Script=Han})[^\s]){1,24}/gu), word => word.index)
@@ -41,10 +43,11 @@ export function chunkMarkdown(markdown: string): MarkdownChunk[] {
       section.push(line)
       continue
     }
-    flush()
     const level = heading[1]!.length
+    flush(level)
+    headingText = heading[2]!
     headings.length = level
-    headings[level - 1] = heading[2]!.slice(0, 160)
+    headings[level - 1] = headingText.slice(0, 160)
   }
   flush()
   return chunks

@@ -430,8 +430,9 @@ export class LocalSearchService {
 
 function excerpt(value: string, query: string): string {
   const normalized = value.toLowerCase()
-  const match = tokenize(query).map(term => normalized.indexOf(term)).filter(index => index >= 0)
-  const from = Math.max(0, (match.length ? Math.min(...match) : 0) - 60)
+  const phrase = normalized.indexOf(query.trim().toLowerCase())
+  const matches = phrase >= 0 ? [phrase] : tokenize(query).map(term => normalized.indexOf(term)).filter(index => index >= 0)
+  const from = Math.max(0, (matches.length ? Math.min(...matches) : 0) - 60)
   const to = Math.min(value.length, from + 420)
   return (from ? '…' : '') + value.slice(from, to).replace(/\s+/gu, ' ').trim() + (to < value.length ? '…' : '')
 }
