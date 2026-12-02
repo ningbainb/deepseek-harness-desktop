@@ -77,9 +77,8 @@ function nameAllowed(name: string): boolean {
 }
 
 function folderPath(folder: string): string[] {
-  if (folder === '.') return []
-  const parts = folder.split(/[\\/]/u)
-  if (folder.length > 768 || parts.length > 12 || !parts.every(nameAllowed)) {
+  const parts = folder.split(/[\\/]/u).filter(part => part !== '.' && part !== '')
+  if (!folder || /^[\\/]/u.test(folder) || folder.length > 768 || parts.length > 12 || !parts.every(nameAllowed)) {
     throw new Error('Choose a relative folder path inside the current workspace.')
   }
   return parts

@@ -22,6 +22,23 @@ beforeEach(async () => {
 afterEach(async () => { await rm(home, { recursive: true, force: true }) })
 
 describe('workspace file organization', () => {
+  it('accepts relative folder notation and shows canonical paths throughout the move', async () => {
+    const organizer = new FileOrganizer(profile)
+    const inbox = join(workspace, 'Inbox')
+    await mkdir(inbox)
+    await writeFile(join(inbox, 'report.pdf'), 'report')
+    for (const folder of ['./Inbox/', '.\\Inbox\\', 'Inbox/.']) {
+      const plan = await organizer.plan(scope, folder)
+      expect(plan.moves).toEqual([{ from: 'Inbox/report.pdf', to: 'Inbox/Documents/report.pdf' }])
+      await expect(organizer.apply(scope, plan.id!, () => {})).resolves.toEqual({ id: plan.id, moved: 1 })
+      await expect(organizer.undo(scope, plan.id!, () => {})).resolves.toEqual({ id: plan.id, restored: 1 })
+      await expect(readFile(join(inbox, 'report.pdf'), 'utf8')).resolves.toBe('report')
+    }
+    for (const folder of ['', '/Inbox', '\\\\host\\Inbox', '../Inbox', 'Inbox/../Inbox', 'C:Inbox', '.hidden']) {
+      await expect(organizer.plan(scope, folder)).rejects.toThrow(/relative folder path/i)
+    }
+  })
+
   it('previews regular files, moves without copying, and undoes after a restart', async () => {
     await Promise.all([
       writeFile(join(workspace, 'paper.pdf'), 'paper'),
