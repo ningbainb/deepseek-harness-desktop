@@ -64,6 +64,20 @@ describe('task persistence recovery', () => {
     ctx.controller.dispose()
   })
 
+  it('checks scheduled admission again after waiting for a pending save', async () => {
+    const ctx = setup()
+    const saving = deferred<void>()
+    vi.mocked(ctx.store.save).mockImplementationOnce(() => saving.promise)
+    ctx.controller.updateTask('task-a', { description: 'Pending edit' })
+    const run = ctx.controller.runTask('task-a', () => ctx.controller.getSnapshot().tasks[0].schedule?.enabled === true)
+    ctx.controller.setSchedule('task-a', { enabled: false })
+    saving.resolve()
+    expect(await run).toBe(false)
+    expect(ctx.saved()[0].executions).toEqual([])
+    expect(ctx.exec.run).not.toHaveBeenCalled()
+    ctx.controller.dispose()
+  })
+
   it('reports synchronous write exceptions without throwing out of a UI event', () => {
     const ctx = setup()
     vi.mocked(ctx.store.save).mockImplementation(() => { throw new Error('disk full') })

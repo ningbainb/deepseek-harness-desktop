@@ -445,9 +445,9 @@ export class BoardController {
    * and hand off to the ExecutionService. A second call while the task is
    * already running is ignored.
    */
-  async runTask(id: string): Promise<boolean> {
+  async runTask(id: string, canStart?: () => boolean): Promise<boolean> {
     if (this.writeQueue !== undefined) await this.waitForPersistence()
-    if (this.persistence !== 'saved') return false
+    if (this.persistence !== 'saved' || (canStart !== undefined && !canStart())) return false
     const task = this.tasks.find(candidate => candidate.id === id)
     if (task === undefined || task.personalRoutineOwner !== undefined || task.status === 'running') return false
     const beforeStart = this.tasks

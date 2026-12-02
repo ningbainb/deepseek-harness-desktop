@@ -30,7 +30,7 @@ export interface SchedulerDeps {
   /** Trigger one task's real execution (the controller's runTask); resolves
    *  true when the run was accepted, false when rejected (e.g. the task is
    *  already running). */
-  runTask(id: string): Promise<boolean>
+  runTask(id: string, canStart?: () => boolean): Promise<boolean>
   /** Persist a rolled-forward schedule (next due + this trigger instant). */
   applySchedule(id: string, nextRunAt: number | undefined, lastTriggeredAt: number | undefined): void
   /** Tick cadence; defaults to 60_000 ms. */
@@ -135,10 +135,22 @@ export class SchedulerService {
       for (const task of this.deps.tasks()) {
         const schedule = task.schedule
         if (task.personalRoutineOwner !== undefined || schedule === undefined || !schedule.enabled) continue
+        if (schedule.nextRunAt !== undefined && schedule.nextRunAt > now) continue
         if (this.deps.canRunTask !== undefined && !await this.deps.canRunTask(task)) continue
         // A Host ownership probe can suspend briefly. Never dispatch or roll
         // a browser-owned cursor after this board was unloaded in flight.
         if (this.disposed) return
+        // The Host check and the run can each span an edit, a disable, or a
+        // ledger reload. Compare rule values because a reload clones tasks.
+        const scheduleIsCurrent = () => {
+          const current = this.deps.tasks().find(candidate => candidate.id === task.id)
+          const rule = current?.schedule
+          return current?.personalRoutineOwner === undefined && rule?.enabled === true
+            && rule.cron === schedule.cron && rule.timezone === schedule.timezone
+            && rule.misfirePolicy === schedule.misfirePolicy && rule.nextRunAt === schedule.nextRunAt
+            && rule.lastTriggeredAt === schedule.lastTriggeredAt
+        }
+        if (!scheduleIsCurrent()) continue
         if (schedule.nextRunAt === undefined) {
           // Missing next-run instant (repaired/legacy data): recompute from the
           // cron expression and wait; an unparseable expression is skipped.
@@ -147,14 +159,13 @@ export class SchedulerService {
           this.deps.applySchedule(task.id, repaired, undefined)
           continue
         }
-        if (schedule.nextRunAt > now) continue
         const { missed, nextRunAt: next } = advanceDueSlot(schedule.cron, schedule.nextRunAt, now, schedule.timezone)
         if (missed && schedule.misfirePolicy !== 'run-once') {
           this.deps.applySchedule(task.id, next, schedule.lastTriggeredAt)
           continue
         }
-        const accepted = await this.deps.runTask(task.id)
-        if (accepted) this.deps.applySchedule(task.id, next, now)
+        const accepted = await this.deps.runTask(task.id, () => !this.disposed && scheduleIsCurrent())
+        if (accepted && scheduleIsCurrent()) this.deps.applySchedule(task.id, next, now)
       }
     } finally {
       this.ticking = false

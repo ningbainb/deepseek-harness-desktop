@@ -233,7 +233,7 @@ export function apply(ctx: ClientContext): void {
       const scheduler = new SchedulerService({
         tasks: () => controller.getSnapshot().tasks,
         now: () => Date.now(),
-        runTask: id => controller.runTask(id),
+        runTask: (id, canStart) => controller.runTask(id, canStart),
         applySchedule: (id, nextRunAt, lastTriggeredAt) =>
           controller.applyScheduleNextRun(id, nextRunAt, lastTriggeredAt),
         ready: () => sessions.list.getSnapshot().phase === 'ready',

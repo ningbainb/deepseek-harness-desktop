@@ -220,6 +220,37 @@ describe('SchedulerService.tick', () => {
     expect(h.applied.map(entry => entry.id)).toEqual(['t-browser-owned'])
   })
 
+  it('does not start a task disabled while checking Host ownership', async () => {
+    let resume!: (allowed: boolean) => void
+    const h = makeHarness({
+      canRunTask: () => new Promise(resolve => { resume = resolve }),
+    })
+    const due = at(2026, 1, 1, 10, 0)
+    h.setTasks([scheduledTask('a', '* * * * *', due)])
+    const tick = h.scheduler.tick()
+    h.setTasks([scheduledTask('a', '* * * * *', undefined, false)])
+    resume(true)
+    await tick
+    expect(h.runs).toEqual([])
+    expect(h.applied).toEqual([])
+  })
+
+  it('keeps a replacement schedule when an earlier scheduled run returns', async () => {
+    let finish!: (accepted: boolean) => void
+    const h = makeHarness({
+      runTask: () => new Promise(resolve => { finish = resolve }),
+    })
+    h.setTasks([scheduledTask('a', '* * * * *', at(2026, 1, 1, 10, 0))])
+    const tick = h.scheduler.tick()
+    h.setTasks([scheduledTask('a', '0 12 * * *', at(2026, 1, 1, 12, 0))])
+    finish(true)
+    await tick
+    expect(h.applied).toEqual([])
+    h.setNow(at(2026, 1, 1, 10, 1))
+    await h.scheduler.tick()
+    expect(h.applied).toEqual([])
+  })
+
   it('serializes overlapping async ticks so a due slot is not admitted twice', async () => {
     let resolveRun: (() => void) | undefined
     const h = makeHarness({
