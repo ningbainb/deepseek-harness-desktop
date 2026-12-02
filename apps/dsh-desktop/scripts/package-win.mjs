@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { verifyWorkspaceOrigins } from './verify-workspace-origins.mjs'
 import { prepareReleaseDirectory } from './prepare-release-directory.mjs'
 import { buildVerifiedWindowsInstaller } from './package-win-stages.mjs'
 import { prepareInstallerElectronPayload, stageInstallerRestorationHelper } from './installer-electron-payload.mjs'
@@ -70,6 +71,7 @@ function run(command, args) {
   })
 }
 
+verifyWorkspaceOrigins()
 const runtimeSupportEvidence = JSON.parse(await readFile(resolve(APP_DIRECTORY, 'runtime-support/known-good.json'), 'utf8'))
 await run(process.execPath, [
   resolve(APP_DIRECTORY, '../../scripts/generate-runtime-support.mjs'),

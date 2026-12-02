@@ -6,6 +6,7 @@ import { buildVerifiedWindowsInstaller } from '../scripts/package-win-stages.mjs
 
 test('the Windows release command uses packed and unpacked integrity verification before compression', async () => {
   const source = await readFile(new URL('../scripts/package-win.mjs', import.meta.url), 'utf8')
+  assert.match(source, /\nverifyWorkspaceOrigins\(\)[\s\S]*await prepareReleaseDirectory\(\)/u)
   assert.match(source, /await buildVerifiedWindowsInstaller\(/u)
   assert.match(source, /verifyDirectory: async resources =>/u)
   assert.match(source, /await assertPackagedUpdateIdentity\(join\(resources, 'app-update.yml'\)\)/u)

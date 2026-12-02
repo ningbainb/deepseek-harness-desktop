@@ -108,6 +108,10 @@ export default async function beforePack(context) {
   const { config, info: { appDir } } = context.packager
   if (prepared.has(config)) return prepared.get(config)
   const preparing = (async () => {
+    if (context.electronPlatformName === 'win32') {
+      const { verifyWorkspaceOrigins } = await import('./verify-workspace-origins.mjs')
+      verifyWorkspaceOrigins({ appDir })
+    }
     const { desktopPackageAliases } = await import('../src/desktop-package-identity.mjs')
     // The original workspace package manifests reside outside node_modules.
     // Keep their raw data through electron-builder's manifest transformation.

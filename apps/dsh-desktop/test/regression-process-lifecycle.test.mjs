@@ -106,7 +106,7 @@ test('complete release regression includes the real original plugin configuratio
   assert.doesNotMatch(verifier, /force: true/u)
 })
 
-async function regressionFixture({ collectFailures, acceptedIssues = [], errorWithoutResult = false, successfulOnly = false, packaged = false, preparationFails = false }) {
+async function regressionFixture({ collectFailures, acceptedIssues = [], errorWithoutResult = false, successfulOnly = false, packaged = false, preparationFails = false, originFails = false }) {
   const source = await readFile(new URL('../scripts/run-regression-e2e.mjs', import.meta.url), 'utf8')
   const start = source.indexOf('async function main() {')
   const end = source.indexOf('main().catch(', start)
@@ -117,6 +117,10 @@ async function regressionFixture({ collectFailures, acceptedIssues = [], errorWi
   const output = []
   const processFixture = { env: packaged ? { DSH_DESKTOP_E2E_EXECUTABLE: 'fixture-packaged.exe' } : {}, exit: code => { throw new Error(`exit ${code}`) }, exitCode: 0 }
   const preparations = []
+  const verifyWorkspaceOrigins = () => {
+    preparations.push('workspace-origins')
+    if (originFails) throw new Error('foreign workspace dependency')
+  }
   const prepareSourceSkins = async () => {
     assert.deepEqual(executed, [], 'source preparation must finish before any suite launches')
     preparations.push('source-skins')
@@ -130,10 +134,10 @@ async function regressionFixture({ collectFailures, acceptedIssues = [], errorWi
     if (status === 'failed') throw Object.assign(new Error(suite.name), errorWithoutResult ? {} : { suiteResult: result })
     return result
   }
-  const main = new Function('IS_FULL', 'CORE_SUITES', 'PACKAGED_SUITES', 'COLLECT_FAILURES', 'runSuite', 'writeReceipt', 'acceptedIssues', 'process', 'console', 'setTimeout', 'prepareSourceSkins', 'SKIN_REGRESSION', 'skinRegressionSuiteArgs', `${source.slice(start, end)}; return main`)(
+  const main = new Function('IS_FULL', 'CORE_SUITES', 'PACKAGED_SUITES', 'COLLECT_FAILURES', 'runSuite', 'writeReceipt', 'acceptedIssues', 'process', 'console', 'setTimeout', 'prepareSourceSkins', 'verifyWorkspaceOrigins', 'SKIN_REGRESSION', 'skinRegressionSuiteArgs', `${source.slice(start, end)}; return main`)(
     true, suites.slice(0, 2), suites.slice(2), collectFailures, runSuite,
     receipt => receipts.push(structuredClone(receipt)), acceptedIssues, processFixture,
-    { log: message => output.push(message), error: message => output.push(message) }, callback => callback(), prepareSourceSkins,
+    { log: message => output.push(message), error: message => output.push(message) }, callback => callback(), prepareSourceSkins, verifyWorkspaceOrigins,
     selectSkinRegression(['--full']), skinRegressionSuiteArgs,
   )
   return { main, executed, receipts, output, processFixture, preparations }
@@ -142,12 +146,20 @@ async function regressionFixture({ collectFailures, acceptedIssues = [], errorWi
 test('source preparation completes once before regression while packaged assets remain untouched', async () => {
   const source = await regressionFixture({ collectFailures: true, successfulOnly: true })
   await source.main()
-  assert.deepEqual(source.preparations, ['source-skins'])
+  assert.deepEqual(source.preparations, ['workspace-origins', 'source-skins'])
   assert.equal(source.executed.length, 3)
   const packaged = await regressionFixture({ collectFailures: true, successfulOnly: true, packaged: true })
   await packaged.main()
   assert.deepEqual(packaged.preparations, [])
   assert.equal(packaged.executed.length, 3)
+})
+
+test('a foreign workspace dependency blocks source preparation and launch', async () => {
+  const fixture = await regressionFixture({ collectFailures: true, originFails: true })
+  await assert.rejects(fixture.main(), /foreign workspace dependency/u)
+  assert.deepEqual(fixture.preparations, ['workspace-origins'])
+  assert.deepEqual(fixture.executed, [])
+  assert.deepEqual(fixture.receipts, [])
 })
 
 test('failed source preparation blocks every suite without a passing checkpoint', async () => {

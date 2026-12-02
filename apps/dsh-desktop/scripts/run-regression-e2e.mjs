@@ -58,6 +58,7 @@ function readOption(name) {
   return undefined
 }
 
+const verifyWorkspaceOrigins = async () => (await import('./verify-workspace-origins.mjs')).verifyWorkspaceOrigins()
 const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const IS_FULL = process.argv.includes('--full')
 const SKIN_REGRESSION = selectSkinRegression(process.argv, {
@@ -699,6 +700,7 @@ function writeReceipt({
 
 async function main() {
   if (!process.env.DSH_DESKTOP_E2E_EXECUTABLE) {
+    await verifyWorkspaceOrigins()
     const restored = await prepareSourceSkins()
     console.log(`Verified source Skin Center assets: restored ${restored.length} offline skins`)
   }
