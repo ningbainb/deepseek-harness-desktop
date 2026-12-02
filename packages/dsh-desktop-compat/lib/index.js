@@ -5728,6 +5728,24 @@ function parsePlaySyncRecords(value) {
 function identifyPlay(scope, play) {
 	return playDigest(scope, play.version, play.driver, play.surface, play.status, play.steps).slice(0, 32);
 }
+async function readPlayFile(file, scope, id) {
+	const stat = await lstat(file);
+	if (!stat.isFile() || stat.nlink !== 1) throw new Error("Invalid replay file.");
+	const handle = await open(file, "r");
+	try {
+		const buffer = Buffer.alloc(24001);
+		let used = 0;
+		while (used < buffer.length) {
+			const { bytesRead } = await handle.read(buffer, used, buffer.length - used, null);
+			if (!bytesRead) break;
+			used += bytesRead;
+		}
+		if (used > MAX_PLAY_SIZE) throw new Error("Replay file exceeds its size limit.");
+		return parsePlay(buffer.toString("utf8", 0, used), scope, id);
+	} finally {
+		await handle.close();
+	}
+}
 var NingbaiusePlayStore = class {
 	root;
 	writes = /* @__PURE__ */ new Map();
@@ -5745,22 +5763,7 @@ var NingbaiusePlayStore = class {
 		await this.writes.get(scope);
 		const folder = this.folder(scope);
 		if (!(await lstat(this.root)).isDirectory() || !(await lstat(folder)).isDirectory()) throw new Error("Replay storage is unavailable.");
-		const file = join(folder, id + ".dshplay");
-		if (!(await lstat(file)).isFile()) throw new Error("Invalid replay file.");
-		const handle = await open(file, "r");
-		try {
-			const buffer = Buffer.alloc(24001);
-			let used = 0;
-			while (used < buffer.length) {
-				const { bytesRead } = await handle.read(buffer, used, buffer.length - used, null);
-				if (!bytesRead) break;
-				used += bytesRead;
-			}
-			if (used > MAX_PLAY_SIZE) throw new Error("Replay file exceeds its size limit.");
-			return parsePlay(buffer.toString("utf8", 0, used), scope, id);
-		} finally {
-			await handle.close();
-		}
+		return readPlayFile(join(folder, id + ".dshplay"), scope, id);
 	}
 	async exportSync(scope) {
 		if (!hasDigest(scope)) throw new Error("Invalid replay scope.");
@@ -5769,19 +5772,19 @@ var NingbaiusePlayStore = class {
 		const items = [];
 		try {
 			if (!(await lstat(this.root)).isDirectory() || !(await lstat(folder)).isDirectory()) throw new Error("Replay storage is unavailable.");
-			for await (const entry of await opendir(folder)) {
-				if (!/^[a-f0-9]{32}\.dshplay$/u.test(entry.name)) continue;
-				if (items.length === MAX_SYNC_PLAYS || !entry.isFile()) throw new Error("Replay backup is unavailable.");
-				if ((await lstat(join(folder, entry.name))).nlink !== 1) throw new Error("Replay backup is unavailable.");
-				const id = entry.name.slice(0, 32);
-				items.push({
-					scope,
-					id,
-					play: await this.read(scope, id)
-				});
-			}
 		} catch (error) {
-			if (error?.code !== "ENOENT" || items.length) throw error;
+			if (error?.code === "ENOENT") return [];
+			throw error;
+		}
+		for await (const entry of await opendir(folder)) {
+			if (!/^[a-f0-9]{32}\.dshplay$/u.test(entry.name)) continue;
+			if (items.length === MAX_SYNC_PLAYS || !entry.isFile()) throw new Error("Replay backup is unavailable.");
+			const id = entry.name.slice(0, 32);
+			items.push({
+				scope,
+				id,
+				play: await this.read(scope, id)
+			});
 		}
 		return items.sort((left, right) => left.id.localeCompare(right.id));
 	}
@@ -5826,7 +5829,10 @@ var NingbaiusePlayStore = class {
 				if (noClobber) try {
 					await link(temp, target);
 				} catch (error) {
-					if (error?.code === "EEXIST") return false;
+					if (error?.code === "EEXIST") {
+						await readPlayFile(target, scope, id);
+						return false;
+					}
 					throw error;
 				}
 				else await rename(temp, target);
