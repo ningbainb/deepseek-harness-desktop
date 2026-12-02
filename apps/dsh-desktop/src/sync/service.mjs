@@ -76,7 +76,9 @@ export class EncryptedSyncService {
       try {
         domains[domain] = await plans[domain]()
       } catch {
-        throw new SyncError('restore-incomplete', 'A local store could not finish restoring. The backup can be retried.', { domains })
+        const label = { memory: 'memories', plays: 'verified scripts', apps: 'private apps' }[domain]
+        throw new SyncError('restore-incomplete', 'Could not finish restoring ' + label
+          + '. Check the local data before retrying. Completed records are kept.', { domains, failedDomain: domain })
       }
     }
     return { status: 'restored', domains }

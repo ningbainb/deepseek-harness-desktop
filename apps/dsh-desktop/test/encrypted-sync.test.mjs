@@ -297,7 +297,7 @@ test('backup adapters round-trip the authorized datasets and compare-and-add on 
     const args = { destination: { kind: 'webdav', url: 'https://backup.example/fixture.dshsync' },
       credentials: { username: 'fixture', password: 'synthetic-password' }, passphrase }
     await assert.rejects(sync.restore(args), error => error.code === 'restore-incomplete'
-      && error.details?.domains?.memory?.skipped === 1 && !Object.hasOwn(error.details.domains, 'plays'))
+      && error.details?.failedDomain === 'plays' && error.details?.domains?.memory?.skipped === 1 && !Object.hasOwn(error.details.domains, 'plays'))
     assert.equal(await readFile(localPlay, 'utf8'), 'incomplete local record')
     await unlink(localPlay)
     assert.deepEqual((await sync.restore(args)).domains, {

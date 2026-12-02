@@ -69,7 +69,10 @@ function statusMessage(result) {
   }
   if (result?.status === 'restored') return summarize(result.domains)
   if (result?.status === 'error') {
-    const message = translate(result.message, errors[result.code] ?? '备份或恢复暂不可用。')
+    const domain = { memory: '记忆', plays: '已验证剧本', apps: '私人小应用' }[result.details?.failedDomain]
+    const localized = result.code === 'restore-incomplete' && domain
+      ? domain + '未能全部恢复。请检查本地数据后重试，已恢复的记录会保留。' : errors[result.code]
+    const message = translate(result.message, localized ?? '备份或恢复暂不可用。')
     return Object.keys(result.details?.domains ?? {}).length ? message + ' ' + summarize(result.details.domains) : message
   }
   return translate('Encrypted backup is unavailable.', '加密备份暂不可用。')
