@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { createHash, createHmac } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -287,6 +287,23 @@ test('backup adapters round-trip the authorized datasets and compare-and-add on 
       assert.deepEqual(await (await target[domain].prepare(rows[domain]))(), { added: 0, skipped: 1 })
       assert.deepEqual(await target[domain].read(), rows[domain])
     }
+
+    const [folder] = await readdir(playRoot(targetHome))
+    const localPlay = join(playRoot(targetHome), folder, rows.plays[0].id + '.dshplay')
+    await writeFile(localPlay, 'incomplete local record')
+    const envelope = await encryptSyncSnapshot(rows, passphrase)
+    const sync = new EncryptedSyncService({ stores: target, confirm: async () => true,
+      request: async () => new Response(envelope, { status: 200 }) })
+    const args = { destination: { kind: 'webdav', url: 'https://backup.example/fixture.dshsync' },
+      credentials: { username: 'fixture', password: 'synthetic-password' }, passphrase }
+    await assert.rejects(sync.restore(args), error => error.code === 'restore-incomplete'
+      && error.details?.domains?.memory?.skipped === 1 && !Object.hasOwn(error.details.domains, 'plays'))
+    assert.equal(await readFile(localPlay, 'utf8'), 'incomplete local record')
+    await unlink(localPlay)
+    assert.deepEqual((await sync.restore(args)).domains, {
+      memory: { added: 0, skipped: 1 }, plays: { added: 1, skipped: 0 }, apps: { added: 0, skipped: 1 },
+    })
+    assert.deepEqual(await target.plays.read(), rows.plays)
   } finally {
     await Promise.all([source.close(), target.close(), mismatched.close()])
   }
