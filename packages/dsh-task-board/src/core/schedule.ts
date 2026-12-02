@@ -158,6 +158,13 @@ export function nextRunAtMsInTimeZone(expr: string, fromMs: number, timeZone: st
   return undefined
 }
 
+/** Advance a due slot past a sleep gap without replaying its backlog. */
+export function advanceDueSlot(cron: string, due: number, now: number, timezone: string | undefined) {
+  const following = nextRunAtMsInTimeZone(cron, due, timezone)
+  const missed = following !== undefined && following <= now
+  return { missed, nextRunAt: missed ? nextRunAtMsInTimeZone(cron, now, timezone) : following }
+}
+
 /** Parse one comma-list field into the match set. */
 function parseField(field: string, min: number, max: number, out: Set<number>): boolean {
   if (field === '*') {

@@ -9,7 +9,7 @@
  */
 
 import { createTaskRunReference, type Evidence, type Project, type RuntimeProviderEvidence, type TaskRunReference } from '../core/runs.ts'
-import { defaultTimeZone, isValidTimeZone, nextRunAtMsInTimeZone } from '../core/schedule.ts'
+import { advanceDueSlot, defaultTimeZone, isValidTimeZone, nextRunAtMsInTimeZone } from '../core/schedule.ts'
 import {
   canHostSchedulerOwnTask,
   isHostSchedulerActive,
@@ -372,20 +372,12 @@ export class HostDurableScheduler {
     }
 
     const scheduledAt = schedule.nextRunAt
-    const nextAfterDue = nextRunAtMsInTimeZone(schedule.cron, scheduledAt, timezone)
-    const missedAnAdditionalSlot = nextAfterDue !== undefined && now >= nextAfterDue
-    if (missedAnAdditionalSlot && (schedule.misfirePolicy ?? 'skip') === 'skip') {
-      document.tasks[index] = withSchedule(task, {
-        ...patchBase,
-        nextRunAt: nextRunAtMsInTimeZone(schedule.cron, now, timezone),
-      }, now)
+    const { missed, nextRunAt } = advanceDueSlot(schedule.cron, scheduledAt, now, timezone)
+    if (missed && schedule.misfirePolicy !== 'run-once') {
+      document.tasks[index] = withSchedule(task, { ...patchBase, nextRunAt }, now)
       return { result: { kind: 'none' }, changed: true }
     }
 
-    // run-once coalesces any sleep/restart gap into the one persisted due slot.
-    const nextRunAt = missedAnAdditionalSlot
-      ? nextRunAtMsInTimeZone(schedule.cron, now, timezone)
-      : nextAfterDue
     if (running) {
       document.tasks[index] = withSchedule(task, {
         ...patchBase,

@@ -93,6 +93,33 @@ describe('SchedulerService.tick', () => {
     expect(h.applied[0].nextRunAt).toBe(at(2026, 1, 1, 10, 1, 0))
   })
 
+  it.each([undefined, 'skip'] as const)('skips a sleep gap with policy %s and preserves the last trigger', async misfirePolicy => {
+    const h = makeHarness()
+    const lastTriggeredAt = at(2026, 1, 1, 9, 55)
+    const task = scheduledTask('a', '*/5 * * * *', at(2026, 1, 1, 10, 0))
+    h.setTasks([withSchedule(task, { lastTriggeredAt, misfirePolicy }, lastTriggeredAt)])
+    h.setNow(at(2026, 1, 1, 12, 17))
+    await h.scheduler.tick()
+    await h.scheduler.tick()
+    expect(h.runs).toEqual([])
+    expect(h.applied).toEqual([{ id: 't-a', nextRunAt: at(2026, 1, 1, 12, 20), lastTriggeredAt }])
+    h.setNow(at(2026, 1, 1, 12, 20))
+    await h.scheduler.tick()
+    expect(h.runs).toEqual(['t-a'])
+  })
+
+  it('coalesces a sleep gap to one accepted run for an explicit run-once rule', async () => {
+    const h = makeHarness()
+    const due = at(2026, 1, 1, 10, 0)
+    const now = at(2026, 1, 1, 12, 17)
+    h.setTasks([withSchedule(scheduledTask('a', '*/5 * * * *', due), { misfirePolicy: 'run-once' }, due)])
+    h.setNow(now)
+    await h.scheduler.tick()
+    await h.scheduler.tick()
+    expect(h.runs).toEqual(['t-a'])
+    expect(h.applied).toEqual([{ id: 't-a', nextRunAt: at(2026, 1, 1, 12, 20), lastTriggeredAt: now }])
+  })
+
   it('rolls */5 schedules to the next 5-minute boundary', async () => {
     const h = makeHarness()
     h.setNow(at(2026, 1, 1, 10, 3, 0))

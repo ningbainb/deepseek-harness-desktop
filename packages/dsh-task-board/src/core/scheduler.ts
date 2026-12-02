@@ -18,7 +18,7 @@
  * Framework-free: all runtime access flows through the injected deps
  * (structural faces), so tests drive ticks directly without timers.
  */
-import { nextRunAtMsInTimeZone } from './schedule.ts'
+import { advanceDueSlot, nextRunAtMsInTimeZone } from './schedule.ts'
 import type { TaskRecord } from './tasks.ts'
 
 /** Everything the scheduler needs from its host (the board controller). */
@@ -148,9 +148,11 @@ export class SchedulerService {
           continue
         }
         if (schedule.nextRunAt > now) continue
-        // Advance from the due instant (not this tick's wall-clock) and only
-        // after the run is accepted: a rejected run keeps its due slot.
-        const next = nextRunAtMsInTimeZone(schedule.cron, schedule.nextRunAt, schedule.timezone)
+        const { missed, nextRunAt: next } = advanceDueSlot(schedule.cron, schedule.nextRunAt, now, schedule.timezone)
+        if (missed && schedule.misfirePolicy !== 'run-once') {
+          this.deps.applySchedule(task.id, next, schedule.lastTriggeredAt)
+          continue
+        }
         const accepted = await this.deps.runTask(task.id)
         if (accepted) this.deps.applySchedule(task.id, next, now)
       }
