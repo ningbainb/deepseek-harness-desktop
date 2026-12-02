@@ -48,6 +48,15 @@ export async function checkDesktopDataOwnership(home, { selected = false } = {})
   if (selected && classification === 'unknown' && (await readdir(home)).length !== 0) throw Error('Desktop data Home ownership is unknown; choose an empty directory or an existing Community Home')
 }
 
+export function parseDesktopDataLocation(contents) {
+  let saved
+  try { saved = JSON.parse(contents) } catch { /* Report invalid metadata consistently. */ }
+  if (saved?.schemaVersion !== 1 || saved.owner !== owner || typeof saved.home !== 'string') {
+    throw Error('Invalid persisted Desktop data location metadata')
+  }
+  return saved
+}
+
 export async function writeDesktopDataLocation(userData, home, migration) {
   const selectionPath = join(userData, DESKTOP_DATA_LOCATION_FILE)
   const temporary = join(userData, `${DESKTOP_DATA_LOCATION_FILE}.${randomUUID()}.tmp`)
@@ -71,9 +80,7 @@ export async function resolveDesktopDataLocation({ env = process.env, userData, 
   if (await pathExists(selectionPath)) {
     const info = await lstat(selectionPath)
     if (!info.isFile() || info.isSymbolicLink()) throw Error('Invalid persisted Desktop data location metadata')
-    let saved
-    try { saved = JSON.parse(await readFile(selectionPath, 'utf8')) } catch { throw Error('Invalid persisted Desktop data location metadata') }
-    if (saved.schemaVersion !== 1 || saved.owner !== owner || typeof saved.home !== 'string') throw Error('Invalid persisted Desktop data location metadata')
+    const saved = parseDesktopDataLocation(await readFile(selectionPath, 'utf8'))
     const home = await existingLaunchPath(saved.home)
     await checkDesktopDataOwnership(home)
     return result(home, 'persisted', typeof saved.migration?.id === 'string')

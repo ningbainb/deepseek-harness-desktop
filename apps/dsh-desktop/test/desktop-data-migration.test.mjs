@@ -118,3 +118,26 @@ test('quarantines truncated or NUL-filled migration journal during prepareBoot w
   const files = await readdir(f.options.userData)
   assert.ok(files.some(name => name.startsWith('desktop-data-migration.json.corrupt-')))
 })
+
+for (const damage of ['missing target', 'unreadable previous selection']) {
+  test('restart preserves the active Home when migration history is incomplete: ' + damage, async t => {
+    const f = await fixture(t)
+    const selected = join(f.options.userData, 'desktop-data-location.json')
+    const previous = JSON.stringify({ schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: f.home })
+    await writeFile(selected, previous)
+    await f.execute(createDesktopDataMigration(f.options))
+    const saved = await readFile(selected)
+    const journal = join(f.options.userData, 'desktop-data-migration.json')
+    const record = JSON.parse(await readFile(journal))
+    record.phase = 'booting'
+    if (damage === 'missing target') delete record.target
+    else record.previous = Buffer.from('{"schemaVersion":').toString('base64')
+    await writeFile(journal, JSON.stringify(record))
+    assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), false)
+    assert.deepEqual(await readFile(selected), saved)
+    assert.equal((await f.resolve()).home, f.target)
+    assert.deepEqual(await readFile(join(f.home, 'cache', 'session')), f.payload)
+    assert.deepEqual(await readFile(join(f.target, 'cache', 'session')), f.payload)
+    await assert.rejects(readFile(journal), { code: 'ENOENT' })
+  })
+}

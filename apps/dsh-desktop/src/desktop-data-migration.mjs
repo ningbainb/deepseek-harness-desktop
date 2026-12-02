@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, constants } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, rmdir, readlink, stat, statfs, symlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { checkDesktopDataOwnership, DESKTOP_DATA_LOCATION_FILE, validateDesktopDataPath, writeDesktopDataLocation } from './desktop-data-location.mjs'
+import { checkDesktopDataOwnership, DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation, validateDesktopDataPath, writeDesktopDataLocation } from './desktop-data-location.mjs'
 
 const journalName = 'desktop-data-migration.json'
 
@@ -66,6 +66,23 @@ async function scan(home, destination, roots) {
   return bytes
 }
 
+function isMigrationRecord(record) {
+  const absolutePath = value => typeof value === 'string' && isAbsolute(value) && !value.includes('\0')
+  if (!record || typeof record !== 'object' || typeof record.id !== 'string'
+    || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(record.id)
+    || !['copying', 'ready-to-boot', 'booting', 'complete', 'rolled-back'].includes(record.phase)
+    || !absolutePath(record.source) || !absolutePath(record.target) || typeof record.existed !== 'boolean'
+    || contains(record.source, record.target) || contains(record.target, record.source)) return false
+  if (record.previous === null) return true
+  if (typeof record.previous !== 'string') return false
+  const bytes = Buffer.from(record.previous, 'base64')
+  if (bytes.toString('base64') !== record.previous) return false
+  try {
+    const { home } = parseDesktopDataLocation(bytes.toString('utf8'))
+    return absolutePath(home) && relative(home, record.source) === ''
+  } catch { return false }
+}
+
 export function createDesktopDataMigration({ userData, forbidden = [], choose, confirm, stop, restart, relaunch, available = () => true, requiredReadiness = () => 'ready-full' }) {
   const journalPath = join(userData, journalName)
   const metadata = join(userData, DESKTOP_DATA_LOCATION_FILE)
@@ -78,7 +95,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
   const persist = record => atomicWrite(journalPath, JSON.stringify(record) + '\n')
   const read = async ({ recoverCorrupt = false } = {}) => {
     const raw = await optional(() => readFile(journalPath, 'utf8'))
-    if (!raw) return undefined
+    if (raw === undefined) return undefined
     const quarantine = async () => {
       await rename(journalPath, `${journalPath}.corrupt-${Date.now()}`).catch(() => {})
       return undefined
@@ -94,7 +111,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
       if (recoverCorrupt) return quarantine()
       throw error
     }
-    if (!record || typeof record !== 'object' || !/^[a-f0-9-]{36}$/.test(record.id) || !['copying', 'ready-to-boot', 'booting', 'complete', 'rolled-back'].includes(record.phase)) {
+    if (!isMigrationRecord(record)) {
       if (recoverCorrupt) return quarantine()
       throw Error('Invalid data migration journal')
     }
