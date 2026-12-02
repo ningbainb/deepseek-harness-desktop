@@ -66,6 +66,17 @@ describe('document parser worker', () => {
     expect(result.markdown).not.toContain('表一明细')
   }, 15_000)
 
+  it('preserves significant whitespace inside spreadsheet formula strings', async () => {
+    const invoice = '"ACME  West\tOps"'
+    const multiline = 'IF(1,"two\nlines","")'
+    await writeFile(join(workspace, 'invoice.xlsx'), workbookWithSheets([{
+      name: 'Invoice', rows: '<row r="1"><c r="A1"><f>' + invoice + '</f><v>0</v></c><c r="B1"><f>' + multiline + '</f><v>0</v></c></row>',
+    }]))
+    const { markdown } = await readDocument(workspace, 'invoice.xlsx')
+    expect(markdown).toContain('=' + invoice)
+    expect(markdown.replace(/^  /gmu, '')).toContain('=' + multiline)
+  })
+
   it('charges the formula limit only to selected, visible Excel sheets', async () => {
     const details = Array.from({ length: 5001 }, (_, n) =>
       `<row r="${n + 1}"><c r="A${n + 1}"><f>1+2</f><v>3</v></c></row>`).join('')

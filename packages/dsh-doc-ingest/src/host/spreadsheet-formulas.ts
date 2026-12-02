@@ -31,13 +31,23 @@ function utf8(bytes: Buffer): string {
   return new TextDecoder().decode(bytes)
 }
 
+function codeFence(text: string, minimum: number): string {
+  let length = minimum
+  for (const run of text.matchAll(/`+/gu)) length = Math.max(length, run[0].length + 1)
+  return '`'.repeat(length)
+}
+
 function markdownLiteral(text: string): string {
-  const inline = text.replace(/\s+/gu, ' ').trim()
-  let fence = '`'
-  for (const run of inline.matchAll(/`+/gu)) {
-    if (run[0].length >= fence.length) fence = '`'.repeat(run[0].length + 1)
-  }
-  return `${fence} ${inline} ${fence}`
+  const inline = text.replace(/[\r\n]/gu, ' ')
+  const fence = codeFence(inline, 1)
+  return fence + ' ' + inline + ' ' + fence
+}
+
+function formulaLine({ address, expression }: Formula): string {
+  if (!/[\r\n]/u.test(expression)) return '- ' + address + ' ' + markdownLiteral(expression)
+  const fence = codeFence(expression, 3)
+  const lines = expression.replace(/\r\n?/gu, '\n').split('\n')
+  return ['- ' + address, '', ...[fence, ...lines, fence].map(line => '  ' + line)].join('\n')
 }
 
 function columnName(index: number): string {
@@ -159,8 +169,7 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
         const key = format === 'ods' ? name : idToPart.get(sheetToId.get(name) ?? '') ?? ''
         const entries = worksheetFormulas.get(key) ?? []
         if (!entries.length) return []
-        return [`\n\n### Formulas in ${markdownLiteral(name)}\n\n${entries.map(({ address, expression }) =>
-          `- ${address} ${markdownLiteral(expression)}`).join('\n')}`]
+        return [`\n\n### Formulas in ${markdownLiteral(name)}\n\n${entries.map(formulaLine).join('\n')}`]
       })
       return sections.join('')
     },
