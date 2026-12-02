@@ -49,7 +49,14 @@ export async function verifyPdfAttachmentDraft({ page, composer, conversation, t
     { name: 'retain-reference.pdf', original: 'OriginalRetainedPdfExcerpt', edited: 'EditedRetainedPdfExcerpt' },
     { name: 'remove-attachment.pdf', original: 'OriginalRemovedPdfExcerpt', edited: 'EditedRemovedPdfExcerpt' },
   ]
+  const unfinishedText = 'Compare [draft totals'
   for (const doc of docs) {
+    if (doc === docs[1]) {
+      await editor.focus()
+      await page.keyboard.press('ControlOrMeta+End')
+      await page.keyboard.insertText(' ' + unfinishedText)
+      assert.ok((await readDraft()).includes(unfinishedText))
+    }
     const bytes = pdfWithStreams([`BT /F1 12 Tf 72 720 Td (${doc.original}) Tj ET`])
     const file = join(temporary, doc.name)
     await writeFile(file, bytes)
@@ -97,6 +104,7 @@ export async function verifyPdfAttachmentDraft({ page, composer, conversation, t
     } else {
       await card.getByRole('button', { name: /^(?:移除|Remove) remove-attachment\.pdf$/u }).click({ timeout })
       await card.waitFor({ state: 'detached', timeout })
+      assert.ok((await readDraft()).includes(unfinishedText), 'removing the attachment must preserve adjacent user text')
     }
     const draftAfterAction = await readDraft()
     assert.ok(!draftAfterAction.includes(doc.edited), 'retired text must leave the editor')
@@ -109,6 +117,7 @@ export async function verifyPdfAttachmentDraft({ page, composer, conversation, t
   for (const messages of turns) {
     const actual = messages.findLast(message => message.role === 'user' && JSON.stringify(message.content).includes(pdfDraftPrompt))
     assert.ok(actual && JSON.stringify(actual.content).includes(docs[0].path), 'the retained reference belongs in the sent user message')
+    assert.ok(JSON.stringify(actual.content).includes(unfinishedText), 'the original text must reach the model')
     assert.ok(!JSON.stringify(actual.content).includes('dsh-document-excerpt'))
     const payload = JSON.stringify(messages)
     for (const value of [docs[1].path, docs[1].name, ...docs.flatMap(doc => [doc.original, doc.edited])]) {
