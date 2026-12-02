@@ -48,6 +48,18 @@ describe('workspace table analysis', () => {
       .toEqual({ ok: false, error: 'unclosed-table-quote' })
   })
 
+  it('enforces the column limit on rows outside the preview even for row-count-only requests', async () => {
+    const root = await workspace()
+    const path = 'wide.csv'
+    const firstRow = 'field\nnormal\n'
+    await writeFile(join(root, path), firstRow + Array(257).fill('x').join(','))
+    for (const head of [0, 1, 2]) {
+      expect(await analyzeTableFile(root, { path, head })).toEqual({ ok: false, error: 'table-column-limit' })
+    }
+    await writeFile(join(root, path), firstRow + Array(256).fill('x').join(','))
+    expect(await analyzeTableFile(root, { path, head: 0 })).toMatchObject({ ok: true, totalRows: 2 })
+  })
+
   it('finishes exactly 100000 rows and rejects a larger table without returning partial sums', async () => {
     const root = await workspace()
     const path = join(root, 'one.tsv')

@@ -27,8 +27,8 @@ export function* delimitedRows(
   let pos = 0
   let recordStart = 0
   while (pos < text.length) {
-    if (column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
-      // A skipped record with no quotes can jump directly to its line ending.
+    if (maxColumns === Infinity && column === 0 && pos === start && !quoted && !hasText && columns?.size === 0) {
+      // Jump over unselected records only when their width does not need validation.
       controls.lastIndex = pos
       if (!controls.test(text)) { yield []; return }
       const end = controls.lastIndex - 1
