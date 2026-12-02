@@ -221,7 +221,7 @@ export async function importConversationIntoHost(
   let session
   try {
     const requestedSessionId = request.sessionId === undefined ? undefined : SessionId(request.sessionId)
-    const persistence = (ctx.get?.('sessionPersistence', false) ?? ctx.sessionPersistence) as SessionPersistence | undefined
+    const persistence = (ctx.get ? ctx.get('sessionPersistence', false) : ctx.sessionPersistence) as SessionPersistence | undefined
     if (persistence) {
       const existing = requestedSessionId && await persistence.stat(requestedSessionId)
       if (existing && existing.header.cwd !== canonicalCwd) return failure('session-conflict', 'requested session belongs to a different project directory')
