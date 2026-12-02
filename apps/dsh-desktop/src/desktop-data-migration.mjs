@@ -29,6 +29,11 @@ async function hash(path) {
   return digest.digest('hex')
 }
 
+function mapLink(source, link, roots) {
+  const absolute = resolve(dirname(source), link)
+  return contains(roots.source, absolute) ? resolve(roots.target, relative(roots.source, absolute)) : absolute
+}
+
 async function scan(home, destination, roots) {
   let bytes = 0
   for (const name of await readdir(home)) {
@@ -38,8 +43,7 @@ async function scan(home, destination, roots) {
     if (info.isSymbolicLink()) {
       if (target) {
         const link = await readlink(source)
-        const absolute = resolve(dirname(source), link)
-        const mapped = contains(roots.source, absolute) ? resolve(roots.target, relative(roots.source, absolute)) : absolute
+        const mapped = mapLink(source, link, roots)
         const type = process.platform === 'win32' && (await optional(() => stat(source)))?.isDirectory() ? 'junction' : 'file'
         // Never copy the contents of a junction or symlink.
         await symlink(mapped, target, type)
@@ -64,6 +68,28 @@ async function scan(home, destination, roots) {
     }
   }
   return bytes
+}
+
+// The ownership marker identifies the copy, but the new Home may already have
+// been used. Keep the whole target if the original cannot reproduce it.
+async function unchangedCopy(source, target, roots, markerName) {
+  const names = new Set(await readdir(source))
+  for (const name of await readdir(target)) {
+    if (name === markerName) continue
+    if (!names.delete(name)) return false
+    const from = join(source, name)
+    const to = join(target, name)
+    const a = await lstat(from)
+    const b = await lstat(to)
+    if (a.isDirectory() && b.isDirectory()) {
+      if (!await unchangedCopy(from, to, roots)) return false
+    } else if (a.isFile() && b.isFile()) {
+      if (a.size !== b.size || await hash(from) !== await hash(to)) return false
+    } else if (a.isSymbolicLink() && b.isSymbolicLink()) {
+      if (relative(mapLink(from, await readlink(from), roots), resolve(dirname(to), await readlink(to))) !== '') return false
+    } else return false
+  }
+  return names.size === 0
 }
 
 function isMigrationRecord(record) {
@@ -118,8 +144,29 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
     return record
   }
   const staging = record => join(dirname(record.target), '.dsh-migration-' + record.id)
-  const marker = record => join(record.target, '.dsh-migration-' + record.id)
+  const marker = (record, home = record.target) => join(home, '.dsh-migration-' + record.id)
   const checked = path => validateDesktopDataPath(path, excluded)
+
+  async function cleanPublishedCopy(record, target) {
+    const parked = await validateDesktopDataPath(join(dirname(target), '.dsh-rollback-' + record.id), [...excluded, record.source])
+    // Detach the copy before verifying it so a writer using the selected path
+    // cannot add files to the directory about to be removed. After a crash
+    // the same journal can resume verification of the parked directory.
+    if (!await optional(() => lstat(parked))) {
+      if (await optional(() => readFile(marker(record), 'utf8')) !== record.id) return true
+      await rename(target, parked)
+    }
+    if (await optional(() => readFile(marker(record, parked), 'utf8')) !== record.id) return false
+    const duplicate = await validateDesktopDataPath(record.source, forbidden)
+      .then(source => unchangedCopy(source, parked, record, '.dsh-migration-' + record.id))
+      .catch(() => false)
+    if (duplicate) {
+      await rm(parked, { recursive: true })
+      return true
+    }
+    if (!await optional(() => lstat(target))) await rename(parked, target)
+    return false
+  }
 
   async function rollback(record) {
     const previous = record.previous
@@ -129,9 +176,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
     const stage = await checked(staging(record)).catch(() => undefined)
     cleanupIncomplete = !target || !stage
     try {
-      if (target && await optional(() => readFile(marker(record), 'utf8')) === record.id) {
-        await rm(target, { recursive: true })
-      }
+      if (target && !await cleanPublishedCopy(record, target)) cleanupIncomplete = true
       if (target && record.existed && !await optional(() => lstat(target))) await mkdir(target)
       if (stage) await rm(stage, { recursive: true, force: true })
     } catch { cleanupIncomplete = true }

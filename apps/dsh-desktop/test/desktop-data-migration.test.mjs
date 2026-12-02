@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import test from 'node:test'
@@ -66,6 +66,41 @@ test('an interrupted verification is rolled back at the next launch', async t =>
   assert.equal((await f.resolve()).home, f.home)
 })
 
+for (const change of ['edited session', 'new file']) {
+  test('interrupted verification retains destination data: ' + change, async t => {
+    const f = await fixture(t)
+    await f.execute(createDesktopDataMigration(f.options))
+    assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), true)
+    const path = join(f.target, 'cache', change === 'edited session' ? 'session' : 'after-copy')
+    const latest = Buffer.from([4, 3, 2, 1])
+    await writeFile(path, latest)
+    const recovery = createDesktopDataMigration(f.options)
+    assert.equal(await recovery.prepareBoot({}), false)
+    assert.equal((await f.resolve()).home, f.home)
+    assert.deepEqual(await readFile(join(f.home, 'cache', 'session')), f.payload)
+    assert.deepEqual(await readFile(path), latest)
+    assert.equal((await recovery.status(f.location)).cleanupIncomplete, true)
+  })
+}
+
+test('resumes interrupted rollback without overwriting files created at the destination', async t => {
+  const f = await fixture(t)
+  await f.execute(createDesktopDataMigration(f.options))
+  assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), true)
+  const record = JSON.parse(await readFile(join(f.options.userData, 'desktop-data-migration.json')))
+  const parked = join(f.root, '.dsh-rollback-' + record.id)
+  await writeFile(join(f.target, 'cache', 'session'), 'first boot')
+  await rename(f.target, parked)
+  await mkdir(f.target)
+  await writeFile(join(f.target, 'external'), 'keep')
+  const recovery = createDesktopDataMigration(f.options)
+  assert.equal(await recovery.prepareBoot({}), false)
+  assert.equal((await f.resolve()).home, f.home)
+  assert.equal(await readFile(join(f.target, 'external'), 'utf8'), 'keep')
+  assert.equal(await readFile(join(parked, 'cache', 'session'), 'utf8'), 'first boot')
+  assert.equal((await recovery.status(f.location)).cleanupIncomplete, true)
+})
+
 test('a failure after stopping restarts the original Runtime', async t => {
   const f = await fixture(t)
   const migration = createDesktopDataMigration({ ...f.options, relaunch: async () => { throw Error('launch failed') } })
@@ -107,6 +142,21 @@ test('recreates profile junctions without copying the linked directory', async t
   await writeFile(join(f.target, 'cache', 'session'), 'new data')
   assert.equal(await readFile(join(f.target, 'linked-cache', 'session'), 'utf8'), 'new data')
   assert.deepEqual(await readFile(join(f.home, 'cache', 'session')), f.payload)
+})
+
+test('rollback cleans an unchanged copy with relocated junctions and leaves linked files intact', async t => {
+  const f = await fixture(t)
+  await symlink(join(f.home, 'cache'), join(f.home, 'linked-cache'), 'junction')
+  await symlink(f.program, join(f.home, 'external-directory'), 'junction')
+  await writeFile(join(f.program, 'external-file'), 'unchanged')
+  await f.execute(createDesktopDataMigration(f.options))
+  const startup = createDesktopDataMigration(f.options)
+  assert.equal(await startup.prepareBoot({}), true)
+  await startup.finishBoot('failed')
+  assert.equal((await startup.status(f.location)).cleanupIncomplete, false)
+  await assert.rejects(readFile(join(f.target, 'cache', 'session')), { code: 'ENOENT' })
+  assert.deepEqual(await readFile(join(f.home, 'linked-cache', 'session')), f.payload)
+  assert.equal(await readFile(join(f.program, 'external-file'), 'utf8'), 'unchanged')
 })
 
 test('quarantines truncated or NUL-filled migration journal during prepareBoot without throwing', async t => {
