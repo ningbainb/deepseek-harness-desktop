@@ -81,6 +81,52 @@ test('notification service suppresses foreground, duplicate, and rapid category 
   assert.equal(shown.length, 2)
 })
 
+test('coalesces overlapping desktop notifications by id and category', async () => {
+  const shown = []
+  const service = new DesktopNotificationService({
+    now: () => 10_000,
+    showNative: ({ id }) => { shown.push(id); return true },
+  })
+  const task = { category: 'task', id: 'task:first', title: 'Done', body: 'First task complete' }
+  assert.deepEqual(await Promise.all([
+    service.show(task), service.show(task), service.show({ ...task, id: 'task:second' }),
+  ]), [{ shown: true }, { shown: false, reason: 'duplicate' }, { shown: false, reason: 'rate-limited' }])
+  assert.deepEqual(shown, ['task:first'])
+})
+
+test('a pending notification leaves independent categories available and ids global', async () => {
+  const gate = Promise.withResolvers()
+  const service = new DesktopNotificationService({
+    showNative: ({ category }) => category === 'task' ? gate.promise : true,
+  })
+  const task = { category: 'task', id: 'task:item', title: 'Done', body: 'Task complete' }
+  const first = service.show(task)
+  const duplicate = service.show({ ...task, category: 'session' })
+  try {
+    assert.deepEqual(await service.show({ ...task, category: 'session', id: 'session:item' }), { shown: true })
+  } finally {
+    gate.resolve(true)
+  }
+  assert.deepEqual(await first, { shown: true })
+  assert.deepEqual(await duplicate, { shown: false, reason: 'duplicate' })
+})
+
+test('an overlapping retry can present if the first native notification fails', async () => {
+  let attempts = 0
+  const service = new DesktopNotificationService({
+    showNative: async () => {
+      if (++attempts === 1) throw new Error('presenter temporarily unavailable')
+      return true
+    },
+  })
+  const task = { category: 'task', id: 'task:retry', title: 'Done', body: 'Task complete' }
+  const first = service.show(task)
+  const retry = service.show(task)
+  await assert.rejects(first, /temporarily unavailable/u)
+  assert.deepEqual(await retry, { shown: true })
+  assert.deepEqual(await service.show(task), { shown: false, reason: 'duplicate' })
+})
+
 test('session recovery notification can be shown while the app is foregrounded', async () => {
   let shown = 0
   const service = new DesktopNotificationService({

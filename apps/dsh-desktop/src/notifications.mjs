@@ -133,10 +133,18 @@ export class DesktopNotificationService {
     this.protocol = protocol
     this.ids = new Map()
     this.categories = new Map()
+    this.pendingIds = new Map()
+    this.pendingCategories = new Map()
   }
 
   async show(value, { force = false } = {}) {
     const notification = normalizeDesktopNotification(value, this.protocol)
+    // Wait only for presenters that can affect this notification's admission.
+    // Recheck after each wait so an unsuccessful presentation leaves room for a retry.
+    let pending
+    while ((pending = this.pendingIds.get(notification.id) ?? this.pendingCategories.get(notification.category))) {
+      await pending
+    }
     const now = this.now()
     if (!force && this.isForeground()) return Object.freeze({ shown: false, reason: 'foreground' })
     if (this.ids.has(notification.id)) return Object.freeze({ shown: false, reason: 'duplicate' })
@@ -144,19 +152,29 @@ export class DesktopNotificationService {
     if (lastCategory !== undefined && now - lastCategory < this.minimumIntervalMs) {
       return Object.freeze({ shown: false, reason: 'rate-limited' })
     }
-    const shown = await this.showNative({
-      category: notification.category,
-      id: notification.id,
-      title: notification.title,
-      body: notification.body,
-      onClick: notification.deepLink === undefined
-        ? undefined
-        : () => { void this.routeDeepLink(notification.deepLink) },
-    })
-    if (shown !== true) return Object.freeze({ shown: false, reason: 'unsupported' })
-    this.ids.set(notification.id, now)
-    this.categories.set(notification.category, now)
-    if (this.ids.size > 512) this.ids.delete(this.ids.keys().next().value)
-    return Object.freeze({ shown: true })
+    const { promise, resolve } = Promise.withResolvers()
+    this.pendingIds.set(notification.id, promise)
+    this.pendingCategories.set(notification.category, promise)
+    try {
+      const shown = await this.showNative({
+        category: notification.category,
+        id: notification.id,
+        title: notification.title,
+        body: notification.body,
+        onClick: notification.deepLink === undefined
+          ? undefined
+          : () => { void this.routeDeepLink(notification.deepLink) },
+      })
+      if (shown !== true) return Object.freeze({ shown: false, reason: 'unsupported' })
+      const presentedAt = this.now()
+      this.ids.set(notification.id, presentedAt)
+      this.categories.set(notification.category, presentedAt)
+      if (this.ids.size > 512) this.ids.delete(this.ids.keys().next().value)
+      return Object.freeze({ shown: true })
+    } finally {
+      this.pendingIds.delete(notification.id)
+      this.pendingCategories.delete(notification.category)
+      resolve()
+    }
   }
 }

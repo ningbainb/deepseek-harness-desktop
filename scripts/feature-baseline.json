@@ -1026,7 +1026,8 @@
         "tray-restoration-persistent-choice-and-unavailable-tray-taskbar-fallback",
         "tray-quit-reaps-owned-runtime-processes",
         "default-close-to-tray-preserves-explicit-quit-and-ask",
-        "coalesced-task-status-refresh-and-unchanged-native-menu-reuse"
+        "coalesced-task-status-refresh-and-unchanged-native-menu-reuse",
+        "overlapping-native-notifications-honor-deduplication-and-category-intervals"
       ]
     },
     {
