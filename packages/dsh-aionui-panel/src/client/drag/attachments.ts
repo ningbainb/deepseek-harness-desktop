@@ -19,6 +19,17 @@ type SummarizeFile = (path: string, signal: AbortSignal) => Promise<string>
 const EXCERPT_START = '\n\n<!-- dsh-document-excerpt -->\n'
 const EXCERPT_END = '\n<!-- /dsh-document-excerpt -->'
 
+function excerptAfter(text: string, start: number): string | undefined {
+  if (!text.startsWith(EXCERPT_START, start)) return
+  const content = start + EXCERPT_START.length
+  const end = text.indexOf(EXCERPT_END, content)
+  if (end < 0) return
+  // An unfinished block cannot borrow the closing marker of another excerpt.
+  const next = text.indexOf(EXCERPT_START, content)
+  if (next >= 0 && next < end) return
+  return text.slice(start, end + EXCERPT_END.length)
+}
+
 export function attachmentReference(name: string, path: string): string {
   const label = name.replace(/[\\[\]]/g, '\\$&')
   return `[${label}](<${encodeURI(path).replace(/[<>#?()]/g, char => '%' + char.charCodeAt(0).toString(16))}>)`
@@ -34,30 +45,37 @@ export class FileAttachmentQueue {
   constructor(private draft: AttachmentDraft, private upload: UploadFile, private check?: (path: string) => Promise<boolean>, private summarize?: SummarizeFile) {
     this.restoreReferences()
     this.off = draft.subscribe(() => {
-      const text = draft.read()
-      const next = this.entries.filter(entry => !entry.reference || text.includes(entry.reference))
-      const removed = next.length !== this.entries.length
-      for (const entry of this.entries) if (!next.includes(entry)) entry.abort?.abort()
-      this.entries = next
-      // Input persistence may restore the draft after the queue mounts.
-      if (this.restoreReferences() || removed) this.publish()
+      // Input persistence may restore or edit the draft after the queue mounts.
+      if (this.restoreReferences()) this.publish()
     })
   }
   private restoreReferences(): boolean {
-    let added = false
+    let changed = false
+    let excerptEnd = 0
+    const references = new Set<string>()
     const text = this.draft.read()
     for (const match of text.matchAll(/\[((?:\\.|[^\]\\\n])+)\]\(<(\.\/\.dsh-attachments\/[^>\n]+)>\)/g)) {
-      if (this.entries.some(entry => entry.reference === match[0])) continue
-      added = true
+      if (match.index < excerptEnd) continue
+      const start = match.index + match[0].length
+      const summaryBlock = excerptAfter(text, start)
+      if (summaryBlock) excerptEnd = start + summaryBlock.length
+      if (references.has(match[0])) continue
+      references.add(match[0])
+      const existing = this.entries.find(entry => entry.reference === match[0])
+      if (existing) {
+        if (existing.summaryBlock !== summaryBlock) {
+          existing.summaryBlock = summaryBlock
+          existing.summaryState = summaryBlock ? 'ready' : undefined
+          changed = true
+        }
+        continue
+      }
+      changed = true
       const check = this.check
       const entry: FileEntry = { id: crypto.randomUUID(), name: match[1]!.replace(/\\([\\[\]])/g, '$1'), size: 0, state: check ? 'pending' : 'ready', reference: match[0], path: match[2] }
-      const excerptStart = match.index + match[0].length
-      if (text.startsWith(EXCERPT_START, excerptStart)) {
-        const excerptEnd = text.indexOf(EXCERPT_END, excerptStart + EXCERPT_START.length)
-        if (excerptEnd >= 0) {
-          entry.summaryBlock = text.slice(excerptStart, excerptEnd + EXCERPT_END.length)
-          entry.summaryState = 'ready'
-        }
+      if (summaryBlock) {
+        entry.summaryBlock = summaryBlock
+        entry.summaryState = 'ready'
       }
       this.entries.push(entry)
       if (check) void check(match[2]!).catch(() => false).then(exists => {
@@ -67,7 +85,13 @@ export class FileAttachmentQueue {
         this.publish()
       })
     }
-    return added
+    this.entries = this.entries.filter(entry => {
+      if (!entry.reference || references.has(entry.reference)) return true
+      entry.abort?.abort()
+      changed = true
+      return false
+    })
+    return changed
   }
   snapshot = (): readonly FileEntry[] => this.entries
   canSummarize = (entry: FileEntry): boolean => Boolean(this.summarize && this.draft.replace && entry.path && isIngestibleDocument(entry.name))
@@ -105,7 +129,7 @@ export class FileAttachmentQueue {
     const entry = this.entries.find(item => item.id === id)
     if (!entry?.reference) return
     entry.abort?.abort()
-    if (entry.summaryBlock) this.draft.replace?.(entry.reference + entry.summaryBlock, entry.reference)
+    if (entry.summaryBlock && !this.draft.replace?.(entry.reference + entry.summaryBlock, entry.reference)) return
     entry.summaryState = undefined
     entry.summaryBlock = undefined
     this.publish()

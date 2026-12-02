@@ -102,3 +102,63 @@ it('includes a local excerpt only after explicit selection and restores path mod
   expect(input.read()).not.toContain('Scope total')
   remounted.dispose()
 })
+
+it.each(['reference', 'remove'])('takes the edited document excerpt out of the draft on %s', async action => {
+  const input = draft()
+  const reference = attachmentReference('notes.pdf', './.dsh-attachments/owner/file/notes.pdf')
+  input.insert(reference)
+  const queue = new FileAttachmentQueue(input, vi.fn(), undefined, async () => 'First sentence.\nSecond sentence.')
+  const id = queue.snapshot()[0]!.id
+  try {
+    await queue.useSummary(id)
+    expect(input.replace('First sentence.', 'Edited excerpt.')).toBe(true)
+    input.insert('User text outside the excerpt.')
+    if (action === 'remove') queue.remove(id)
+    else queue.useReference(id)
+    expect(input.read()).not.toContain('Edited excerpt.')
+    expect(input.read()).not.toContain('Second sentence.')
+    expect(input.read()).toContain('User text outside the excerpt.')
+    expect(input.read().includes(reference)).toBe(action === 'reference')
+    expect(queue.snapshot().some(entry => entry.summaryState === 'ready')).toBe(false)
+    queue.dispose()
+    const reopened = new FileAttachmentQueue(input, vi.fn())
+    try { expect(reopened.snapshot()).toHaveLength(action === 'reference' ? 1 : 0) } finally { reopened.dispose() }
+  } finally { queue.dispose() }
+})
+
+it('does not pair a broken excerpt with the closing marker of the next attachment after reopening', async () => {
+  const input = draft()
+  const first = attachmentReference('one.pdf', './.dsh-attachments/owner/one/one.pdf')
+  const second = attachmentReference('two.pdf', './.dsh-attachments/owner/two/two.pdf')
+  input.insert(first)
+  input.insert(second)
+  const queue = new FileAttachmentQueue(input, vi.fn(), undefined, async path => path.endsWith('one.pdf') ? 'first excerpt' : 'second excerpt')
+  await queue.useSummary(queue.snapshot()[0]!.id)
+  await queue.useSummary(queue.snapshot()[1]!.id)
+  queue.dispose()
+  expect(input.replace('\n<!-- /dsh-document-excerpt -->', '')).toBe(true)
+  const reopened = new FileAttachmentQueue(input, vi.fn())
+  try {
+    reopened.remove(reopened.snapshot()[0]!.id)
+    expect(input.read()).toContain(second)
+    expect(input.read()).toContain('second excerpt')
+    expect(input.read()).toContain('first excerpt')
+  } finally { reopened.dispose() }
+})
+
+it('keeps an attachment link quoted inside a document excerpt out of the reopened attachment list', async () => {
+  const input = draft()
+  const reference = attachmentReference('notes.pdf', './.dsh-attachments/owner/file/notes.pdf')
+  const quoted = attachmentReference('old.pdf', './.dsh-attachments/owner/archived/old.pdf')
+  input.insert(reference)
+  const queue = new FileAttachmentQueue(input, vi.fn(), undefined, async () => 'Earlier document: ' + quoted)
+  await queue.useSummary(queue.snapshot()[0]!.id)
+  queue.dispose()
+  const check = vi.fn(async () => true)
+  const reopened = new FileAttachmentQueue(input, vi.fn(), check)
+  try {
+    expect(reopened.snapshot().map(entry => entry.name)).toEqual(['notes.pdf'])
+    expect(check).toHaveBeenCalledExactlyOnceWith('./.dsh-attachments/owner/file/notes.pdf')
+    expect(input.read()).toContain(quoted)
+  } finally { reopened.dispose() }
+})
