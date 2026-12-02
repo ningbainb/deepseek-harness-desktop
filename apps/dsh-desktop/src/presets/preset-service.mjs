@@ -1,7 +1,8 @@
 import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { createHash, randomUUID } from 'node:crypto'
-import { lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join, relative, sep } from 'node:path'
+import { constants } from 'node:fs'
+import { copyFile, link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, join, relative, sep } from 'node:path'
 
 import YAML from 'yaml'
 
@@ -96,9 +97,33 @@ async function replaceFile(path, content) {
   }
 }
 
-async function restoreFile(path, content) {
-  if (content === undefined) await rm(path, { force: true })
-  else await replaceFile(path, content)
+async function installExclusive(source, path) {
+  try { await link(source, path) } catch (error) {
+    // Removable volumes can support exclusive file creation without hard links.
+    if (!['ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EPERM', 'EINVAL'].includes(error?.code)) throw error
+    await copyFile(source, path, constants.COPYFILE_EXCL)
+  }
+}
+
+async function swapConfig(path, expected, replacement, stageRoot, recoveryErrors) {
+  const changed = () => new Error(`Configuration changed. Review the preset again: ${basename(path)}`)
+  const current = await readFileIfPresent(path)
+  if (expected === undefined ? current !== undefined : !current?.equals(expected)) throw changed()
+
+  // Claim the current file before checking its bytes again. Publish only into an
+  // empty name so an editor creating the file during the swap always wins.
+  const displaced = expected === undefined ? undefined : join(stageRoot, `displaced-${basename(path)}-${randomUUID()}`)
+  if (displaced) await rename(path, displaced)
+  try {
+    if (displaced && !(await readFile(displaced)).equals(expected)) throw changed()
+    if (replacement) await installExclusive(replacement, path)
+  } catch (error) {
+    if (displaced) {
+      try { await installExclusive(displaced, path) } catch (restoreError) { recoveryErrors.push(restoreError) }
+    }
+    if (error?.code === 'EEXIST') throw changed()
+    throw error
+  }
 }
 
 async function collectSkillFiles(root) {
@@ -377,7 +402,20 @@ export class PresetService {
     await mkdir(stagedSkillsRoot, { recursive: true })
     await mkdir(backupSkillsRoot, { recursive: true })
     const selectedSkills = []
+    const configs = [
+      [this.settingsPath, settingsBefore, settingsAfter],
+      [this.taskTemplatesPath, templatesBefore, templatesChoice === 'preset' ? Buffer.from(`${JSON.stringify(parsed.taskTemplates, null, 2)}\n`) : undefined],
+    ].filter(([, before, after]) => after !== undefined && !before?.equals(after))
+      .map(([path, before, after]) => ({ path, before, after, staged: join(stageRoot, 'next-' + basename(path)),
+        backup: before === undefined ? undefined : join(stageRoot, 'backup-config', basename(path)) }))
     try {
+      for (const { before, after, staged, backup } of configs) {
+        await writeFile(staged, after, { flag: 'wx', mode: 0o600 })
+        if (backup) {
+          await mkdir(dirname(backup), { recursive: true, mode: 0o700 })
+          await writeFile(backup, before, { flag: 'wx', mode: 0o600 })
+        }
+      }
       for (const item of record.skills) {
         const choice = validateChoice(
           decisions.skills?.[item.name],
@@ -407,10 +445,12 @@ export class PresetService {
 
     let active = true
     let applied = false
+    const changedConfigs = []
+    const recoveryErrors = []
     const changedSkills = []
     const rollback = async () => {
       if (!active) return false
-      const errors = []
+      const errors = recoveryErrors
       if (applied) {
         for (const { name, target, backup, installed } of changedSkills.toReversed()) {
           try {
@@ -431,11 +471,8 @@ export class PresetService {
             errors.push(error)
           }
         }
-        if (settingsChoice === 'preset') {
-          try { await restoreFile(this.settingsPath, settingsBefore) } catch (error) { errors.push(error) }
-        }
-        if (templatesChoice === 'preset') {
-          try { await restoreFile(this.taskTemplatesPath, templatesBefore) } catch (error) { errors.push(error) }
+        for (const { path, after, backup } of changedConfigs.toReversed()) {
+          try { await swapConfig(path, after, backup, stageRoot, errors) } catch (error) { errors.push(error) }
         }
       }
       active = false
@@ -448,10 +485,10 @@ export class PresetService {
       apply: async () => {
         if (!active || applied) throw new Error('preset configuration transaction is not applicable')
         applied = true
-        if (settingsChoice === 'preset') {
-          await replaceFile(this.settingsPath, settingsAfter)
+        for (const config of configs) {
+          await swapConfig(config.path, config.before, config.staged, stageRoot, recoveryErrors)
+          changedConfigs.push(config)
         }
-        if (templatesChoice === 'preset') await replaceFile(this.taskTemplatesPath, Buffer.from(`${JSON.stringify(parsed.taskTemplates, null, 2)}\n`))
         for (const { name, before } of selectedSkills) {
           const target = join(this.skillsRoot, name)
           const current = await exists(target)

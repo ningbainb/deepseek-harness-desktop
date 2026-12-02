@@ -137,6 +137,41 @@ test('preset preview reports trust, capabilities, required secret names, and exp
   }
 })
 
+for (const filename of ['settings.yaml', 'task-templates.json']) {
+  test(`preset apply preserves ${filename} edited after staging`, async t => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-preset-config-'))
+    t.after(() => rm(dshHome, { recursive: true, force: true }))
+    const service = new PresetService({ dshHome, pluginManager: pluginManager(), runtimeProvider: runtimeProvider() })
+    const preview = await service.previewBuffer(archive())
+    const transaction = await service.stageConfig(service.resolvePlan(preview.id))
+    await writeFile(join(dshHome, filename), 'user edit after staging\n')
+    await assert.rejects(transaction.apply(), /changed/i)
+    await transaction.rollback()
+    assert.equal(await readFile(join(dshHome, filename), 'utf8'), 'user edit after staging\n')
+    const other = filename === 'settings.yaml' ? 'task-templates.json' : 'settings.yaml'
+    await assert.rejects(readFile(join(dshHome, other)), { code: 'ENOENT' })
+  })
+
+  test(`preset rollback preserves ${filename} edited after apply and retains its original`, async t => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-preset-config-'))
+    t.after(() => rm(dshHome, { recursive: true, force: true }))
+    const original = filename === 'settings.yaml' ? '# original\nlanguage: zh-CN\n' : '[{"id":"old"}]\n'
+    const path = join(dshHome, filename)
+    await writeFile(path, original)
+    const service = new PresetService({ dshHome, pluginManager: pluginManager(), runtimeProvider: runtimeProvider() })
+    const preview = await service.previewBuffer(archive())
+    const transaction = await service.stageConfig(service.resolvePlan(preview.id))
+    await transaction.apply()
+    await writeFile(path, 'user edit after apply\n')
+    await assert.rejects(transaction.rollback(), /Recovery files retained/)
+    assert.equal(await readFile(path, 'utf8'), 'user edit after apply\n')
+    const other = filename === 'settings.yaml' ? 'task-templates.json' : 'settings.yaml'
+    await assert.rejects(readFile(join(dshHome, other)), { code: 'ENOENT' })
+    const recovery = (await readdir(dshHome)).find(name => name.startsWith('.dshpreset-stage-'))
+    assert.equal(await readFile(join(dshHome, recovery, 'backup-config', filename), 'utf8'), original)
+  })
+}
+
 test('preset staged settings, task templates, and skill conflicts restore exactly on rollback', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'dsh-preset-rollback-'))
   const settingsPath = join(dshHome, 'settings.yaml')
