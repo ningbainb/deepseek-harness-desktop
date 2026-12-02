@@ -449,8 +449,7 @@ export class FileOrganizer {
   }
 
   async pendingUndoMoves(scope: OrganizeScope, id: string, signal?: AbortSignal) {
-    return this.withJournal(scope, id, async (path, journal, db) => {
-      if (await this.isRestored(path)) return []
+    return this.withJournal<PublicMove[]>(scope, id, () => [], async (_path, journal, db) => {
       const base = await this.directory(scope.root, journal.folder, journal)
       const pending: Move[] = []
       for (const move of journal.moves) {
@@ -461,12 +460,13 @@ export class FileOrganizer {
     })
   }
 
-  private async withJournal<T>(scope: OrganizeScope, id: string,
+  private async withJournal<T>(scope: OrganizeScope, id: string, finished: () => T,
     run: (path: string, journal: Journal, db: DatabaseSync) => Promise<T>) {
     return this.transaction(scope.root, async () => {
       const path = await this.journalPath(id, false)
       const journal = await this.readJournal(path, scope, id)
-      return withMoveOwnership(path, db => run(path, journal, db))
+      if (await this.isRestored(path)) return finished()
+      return withMoveOwnership(path, async db => await this.isRestored(path) ? finished() : run(path, journal, db))
     })
   }
 
@@ -559,12 +559,12 @@ export class FileOrganizer {
   }
 
   async undo(scope: OrganizeScope, id: string, check: () => void, expectedMoves?: readonly PublicMove[]) {
-    return this.withJournal(scope, id, async (path, journal, db) => {
+    return this.withJournal(scope, id, () => {
       check()
-      if (await this.isRestored(path)) {
-        this.plans.delete(id)
-        return { id, restored: 0 }
-      }
+      this.plans.delete(id)
+      return { id, restored: 0 }
+    }, async (path, journal, db) => {
+      check()
       const base = await this.directory(scope.root, journal.folder, journal)
       const items: MovePlacement[] = []
       for (const move of journal.moves) {

@@ -439,6 +439,20 @@ describe('workspace file organization', () => {
     await expect(readFile(invalid, 'utf8')).resolves.toBe('unrecognized existing contents')
   })
 
+  it('recognizes a completed undo without opening a subsequently damaged ownership index', async () => {
+    const organizer = new FileOrganizer(profile)
+    await writeFile(join(workspace, 'a.pdf'), 'a')
+    const plan = await organizer.plan(scope, '.')
+    await organizer.apply(scope, plan.id!, () => {})
+    await organizer.undo(scope, plan.id!, () => {})
+    const file = join(profile, 'move_journal', 'organizer-ownership.sqlite')
+    await writeFile(file, 'damaged since the completed operation')
+    const reopened = new FileOrganizer(profile)
+    await expect(reopened.pendingUndoMoves(scope, plan.id!)).resolves.toEqual([])
+    await expect(reopened.undo(scope, plan.id!, () => {})).resolves.toEqual({ id: plan.id, restored: 0 })
+    await expect(readFile(file, 'utf8')).resolves.toBe('damaged since the completed operation')
+  })
+
   it('retains the newer recovery journal when applying the overlapping move only partially succeeds', async () => {
     const organizer = new FileOrganizer(profile)
     for (const name of ['a.pdf', 'b.pdf']) await writeFile(join(workspace, name), name)
