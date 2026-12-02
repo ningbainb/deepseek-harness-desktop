@@ -403,20 +403,32 @@ export class PrincipalIndex {
     const vector = filter.vector === undefined ? undefined : quantize(filter.vector)
     const lists: Channels = {}
     const key = normalized(query)
+    const singleHan = /^\p{Script=Han}$/u.test(key)
     const db = this.store
     if (!db) {
       const corpus = [...(this.memory.get(filter.namespace) ?? [])]
         .filter(([source]) => !filter.allowedSources || filter.allowedSources.has(source))
         .flatMap(([, record]) => record.documents)
         .filter(row => withSearchFilter(row, filter))
-      lists.keyword = key ? lexicalFallback(query, corpus) : corpus.sort(byRecency).slice(0, MAX_CHANNEL_RESULTS)
+      if (singleHan) {
+        lists.keyword = corpus.filter(row => [keywordTitle(row), row.tags?.join(' ') ?? '', row.text]
+          .some(text => normalized(text).includes(key))).sort(byRecency).slice(0, MAX_CHANNEL_RESULTS)
+      } else {
+        lists.keyword = key ? lexicalFallback(query, corpus) : corpus.sort(byRecency).slice(0, MAX_CHANNEL_RESULTS)
+      }
       if (key) lists.tags = corpus.filter(row => isExact(row, key)).sort(byRecency).slice(0, MAX_CHANNEL_RESULTS)
       if (vector) lists.vector = bestVectors(quantizedCandidates(corpus), vector)
       return fuse(lists, filter)
     }
     const { clause, args } = where(filter)
     const expression = matchExpression(query)
-    if (expression) {
+    if (singleHan) {
+      // Existing Han tokens are bigrams and trigrams. Prefix MATCH misses the last character.
+      const rows = db.prepare(`SELECT d.payload FROM documents d JOIN content_fts f ON f.rowid = d.rowid
+        WHERE ${clause} AND (instr(f.title, ?) OR instr(f.tags, ?) OR instr(f.body, ?))
+        ORDER BY coalesce(json_extract(d.payload, '$.pinned'), 0) DESC, d.updated_at DESC, d.id LIMIT 50`).all(...args, key, key, key)
+      lists.keyword = rows.map(row => readRow(row as unknown as DocumentRow))
+    } else if (expression) {
       const rows = db.prepare(`SELECT d.payload FROM content_fts JOIN documents d ON d.rowid = content_fts.rowid
         WHERE content_fts MATCH ? AND ${clause}
         ORDER BY bm25(content_fts, 3, 2, 1), d.updated_at DESC, d.id LIMIT 50`).all(expression, ...args)

@@ -81,6 +81,24 @@ const payrollChunk = {
   headings: ['Payroll', 'Setup'], text: 'Choose monthly or weekly.', updatedAt: 1,
 }
 
+test.each([false, true])('finds a single Han character inside indexed words (fallback=%s)', async forceFallback => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-han-'))
+  const index = new PrincipalIndex(root, 'alpha', { forceFallback })
+  try {
+    index.replace('knowledge', 'guide', '1', [
+      { ...payrollChunk, text: '财务报表' }, { ...payrollChunk, id: 'other' },
+    ])
+    index.replace('knowledge', 'hidden', '1', [{ ...payrollChunk, id: 'hidden', text: '财务报表' }])
+    for (const query of ['财', '务', '表']) {
+      expect(index.search(query, { namespace: 'knowledge', allowedSources: new Set(['guide']) })
+        .map(row => row.id)).toEqual(['setup'])
+    }
+  } finally {
+    index.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test.each([false, true])('finds an ancestor heading without changing the chunk title or body (fallback=%s)', async forceFallback => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-headings-'))
   const index = new PrincipalIndex(root, 'alpha', { forceFallback })
