@@ -12,7 +12,7 @@ import { mobileCopy } from '../copy.ts'
  *   permission pickers, both as bottom sheets.
  */
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { HistoryEntry, MobileMuxFrame, SessionModels } from '../../mobile-contract.ts'
 import { errorText, formatTime, staleHostHint, type SessionView } from './presentation.ts'
 import { fetchMobilePreferences, loadHistory, prompt, models, selectModel, sendCommand } from '../api.ts'
@@ -253,17 +253,22 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
 
   // The public SDK has no session-model change event. Reconcile only on
   // lifecycle signals; the model sheet also performs a fresh read on open.
+  const modelScope = useMemo(() => ({ sessionId: session.sessionId, issued: 0, applied: 0, active: true }), [session.sessionId])
+  const readModels = useCallback(async () => {
+    const request = ++modelScope.issued
+    const directory = await models(modelScope.sessionId)
+    if (modelScope.active && request > modelScope.applied) {
+      modelScope.applied = request
+      setCurrentModel(directory.current)
+    }
+    return directory
+  }, [modelScope])
   useEffect(() => {
-    let cancelled = false
-    let generation = 0
+    modelScope.active = true
+    setCurrentModel(undefined)
+    setSheet(null)
     const refresh = (): void => {
-      const request = ++generation
-      void models(session.sessionId).then(
-        directory => {
-          if (!cancelled && request === generation) setCurrentModel(directory.current)
-        },
-        () => { /* chip keeps its last confirmed value */ },
-      )
+      void readModels().catch(() => { /* chip keeps its last confirmed value */ })
     }
     const onVisible = (): void => { if (document.visibilityState === 'visible') refresh() }
     refresh()
@@ -271,13 +276,13 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
     window.addEventListener('focus', refresh)
     window.addEventListener('online', refresh)
     return () => {
-      cancelled = true
-      generation += 1
+      modelScope.active = false
+      modelScope.applied = modelScope.issued
       document.removeEventListener('visibilitychange', onVisible)
       window.removeEventListener('focus', refresh)
       window.removeEventListener('online', refresh)
     }
-  }, [session.sessionId])
+  }, [modelScope, readModels])
 
   // Live frames: fold session events for this session in as they arrive.
   useEffect(() => {
@@ -480,9 +485,20 @@ export function ChatView({ session, mux, onBack }: ChatViewProps) {
       </div>
       {sheet === 'model' && (
         <ModelSheet
+          key={session.sessionId}
           sessionId={session.sessionId}
+          readModels={readModels}
           current={currentModel}
-          onCurrent={(selection) => { setCurrentModel(selection) }}
+          onCurrent={(selection, stillOpen) => {
+            if (!modelScope.active) return
+            if (!stillOpen) {
+              // Another sheet may have submitted a newer selection in this session.
+              void readModels().catch(() => {})
+              return
+            }
+            modelScope.applied = modelScope.issued
+            setCurrentModel(selection)
+          }}
           onClose={() => { setSheet(null) }}
         />
       )}
@@ -633,10 +649,11 @@ function Sheet({ title, onClose, children }: { title: string; onClose(): void; c
 }
 
 /** The model + thinking-effort picker (fresh advisory directory per open). */
-function ModelSheet({ sessionId, current, onCurrent, onClose }: {
+function ModelSheet({ sessionId, readModels, current, onCurrent, onClose }: {
+  readModels(): Promise<SessionModels>
   sessionId: string
   current: { provider: string; model: string; reasoningEffort?: string } | undefined
-  onCurrent(selection: { provider: string; model: string; reasoningEffort?: string }): void
+  onCurrent(selection: { provider: string; model: string; reasoningEffort?: string }, stillOpen: boolean): void
   onClose(): void
 }) {
   const t = mobileCopy()
@@ -646,13 +663,18 @@ function ModelSheet({ sessionId, current, onCurrent, onClose }: {
 
   const load = useCallback(() => {
     setState({ status: 'loading' })
-    void models(sessionId).then(
+    void readModels().then(
       data => { setState({ status: 'ready', data }) },
       (reason: unknown) => { setState({ status: 'error', message: errorText(reason) }) },
     )
-  }, [sessionId])
+  }, [readModels])
 
-  useEffect(() => { load() }, [load])
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    load()
+    return () => { mounted.current = false }
+  }, [load])
 
   /** Select model/effort and close on success (one-shot action per sheet). */
   const apply = useCallback((selection: { provider: string; model: string; reasoningEffort?: string }) => {
@@ -662,8 +684,8 @@ function ModelSheet({ sessionId, current, onCurrent, onClose }: {
     void selectModel(sessionId, selection).then(
       (result) => {
         setBusy(false)
-        onCurrent(result.selected)
-        onClose()
+        onCurrent(result.selected, mounted.current)
+        if (mounted.current) onClose()
       },
       (reason: unknown) => {
         setBusy(false)

@@ -295,6 +295,49 @@ describe('ChatView initial-load race', () => {
 })
 
 describe('ChatView model sheet', () => {
+  it('uses the fresh directory after another device changes the model', async () => {
+    loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
+    const directory = await modelsMock('s-1')
+    render(<ChatView session={session} onBack={() => {}} />)
+    const chip = await screen.findByRole('button', { name: /fx-1/ })
+    modelsMock.mockResolvedValueOnce({ ...directory, current: { provider: 'fx', model: 'fx-2' } })
+    fireEvent.click(chip)
+    await screen.findByRole('button', { name: /FX 深度/ })
+    expect(chip.textContent).toContain('fx-2')
+    expect(screen.getByRole('button', { name: /^高/ })).toBeTruthy()
+  })
+
+  it('ignores a focus read that completes after a confirmed model switch', async () => {
+    loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
+    const directory = await modelsMock('s-1')
+    render(<ChatView session={session} onBack={() => {}} />)
+    const chip = await screen.findByRole('button', { name: /fx-1/ })
+    fireEvent.click(chip)
+    const deep = await screen.findByRole('button', { name: /FX 深度/ })
+    let finish!: (directory: SessionModels) => void
+    modelsMock.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    fireEvent.focus(window)
+    fireEvent.click(deep)
+    await waitFor(() => expect(chip.textContent).toContain('fx-2'))
+    await act(async () => finish(directory))
+    expect(chip.textContent).toContain('fx-2')
+  })
+
+  it('ignores a model switch receipt from the previous session', async () => {
+    loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
+    const { rerender } = render(<ChatView session={session} onBack={() => {}} />)
+    fireEvent.click(await screen.findByRole('button', { name: /fx-1/ }))
+    let finish!: () => void
+    selectModelMock.mockReturnValueOnce(new Promise(resolve => {
+      finish = () => resolve({ selected: { provider: 'fx', model: 'fx-2' } })
+    }))
+    fireEvent.click(await screen.findByRole('button', { name: /FX 深度/ }))
+    rerender(<ChatView session={{ ...session, sessionId: 's-2' }} onBack={() => {}} />)
+    await screen.findByRole('button', { name: /fx-1/ })
+    await act(async () => finish())
+    expect(screen.getByRole('button', { name: /模型/ }).textContent).toContain('fx-1')
+  })
+
   it('labels the toolbar chip with the current model and selects a new one', async () => {
     loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
     render(<ChatView session={session} onBack={() => {}} />)
