@@ -1,5 +1,4 @@
-import { readFileIfPresent } from './read-file-if-present.mjs'
-import { createHash } from 'node:crypto'
+import { captureMigrationBackup, readVerifiedMigrationBackup } from './desktop-migration-backup.mjs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
@@ -81,39 +80,16 @@ export class DesktopV42Migration {
   async #prepare() {
     const existing = await this.readMarker()
     if (existing?.state === 'COMMITTED' || existing?.state === 'PREPARED') {
-      if (existing.state === 'PREPARED') await this.#assertBackup(existing)
+      if (existing.state === 'PREPARED') await readVerifiedMigrationBackup(this.dshHome, this.migrationVersion, this.backupFiles, existing)
       return Object.freeze({ ...existing })
     }
 
-    const captured = []
-    const backupHashes = {}
-    const hash = createHash('sha256').update(this.migrationVersion)
-    for (const relativePath of this.backupFiles) {
-      const content = await readFileIfPresent(join(this.dshHome, relativePath))
-      captured.push({ relativePath, content })
-      hash.update(relativePath).update(content === undefined ? 'missing' : 'present')
-      if (content !== undefined) {
-        hash.update(content)
-        backupHashes[relativePath] = createHash('sha256').update(content).digest('hex')
-      }
-    }
-    const sourceFingerprint = hash.digest('hex')
-    const backupId = sourceFingerprint.slice(0, 20)
-    const backupRoot = join(this.dshHome, 'community', 'backups', this.migrationVersion, backupId)
-    for (const { relativePath, content } of captured) {
-      if (content === undefined) continue
-      const target = join(backupRoot, relativePath)
-      await mkdir(dirname(target), { recursive: true })
-      await writeFile(target, content, { mode: 0o600 })
-    }
+    const { metadata } = await captureMigrationBackup(this.dshHome, this.migrationVersion, this.backupFiles)
     const marker = {
       migration: this.migrationVersion,
       desktopVersion: this.desktopVersion,
       state: 'PREPARED',
-      sourceFingerprint,
-      backupId,
-      presentFiles: captured.filter(item => item.content !== undefined).map(item => item.relativePath),
-      backupHashes,
+      ...metadata,
       preserved: [
         'sessions', 'workspaces', 'model settings', 'credential references', 'skills',
         'user plugins', 'skins', 'pet settings', 'Agent Team', 'value mode',
@@ -124,45 +100,11 @@ export class DesktopV42Migration {
     return Object.freeze(marker)
   }
 
-  async #assertBackup(marker) {
-    if (!/^[a-f0-9]{20}$/u.test(marker.backupId ?? '')
-      || !Array.isArray(marker.presentFiles)
-      || !isRecord(marker.backupHashes)
-      || !/^[a-f0-9]{64}$/u.test(marker.sourceFingerprint ?? '')) {
-      throw new Error('Desktop 4.2 migration backup metadata is invalid')
-    }
-    const allowed = new Set(this.backupFiles)
-    const seen = new Set()
-    const sourceHash = createHash('sha256').update(this.migrationVersion)
-    const backupRoot = join(this.dshHome, 'community', 'backups', this.migrationVersion, marker.backupId)
-    const backupContents = new Map()
-    for (const relativePath of marker.presentFiles) {
-      if (!allowed.has(relativePath) || seen.has(relativePath)) throw new Error('Desktop 4.2 migration backup contains an unexpected file')
-      seen.add(relativePath)
-      const backup = join(backupRoot, relativePath)
-      const content = await readFileIfPresent(backup)
-      if (content === undefined) throw new Error('Desktop 4.2 migration backup is incomplete')
-      if (createHash('sha256').update(content).digest('hex') !== marker.backupHashes[relativePath]) {
-        throw new Error('Desktop 4.2 migration backup checksum mismatch')
-      }
-      backupContents.set(relativePath, content)
-    }
-    for (const relativePath of this.backupFiles) {
-      const content = backupContents.get(relativePath)
-      sourceHash.update(relativePath).update(content === undefined ? 'missing' : 'present')
-      if (content !== undefined) sourceHash.update(content)
-    }
-    if (Object.keys(marker.backupHashes).length !== seen.size || sourceHash.digest('hex') !== marker.sourceFingerprint
-      || marker.backupId !== marker.sourceFingerprint.slice(0, 20)) {
-      throw new Error('Desktop 4.2 migration backup metadata is invalid')
-    }
-  }
-
   async commitHealthy() {
     const marker = await this.readMarker()
     if (marker?.state === 'COMMITTED') return Object.freeze({ ...marker })
     if (marker?.state !== 'PREPARED') throw new Error('Desktop 4.2 migration is not prepared')
-    await this.#assertBackup(marker)
+    await readVerifiedMigrationBackup(this.dshHome, this.migrationVersion, this.backupFiles, marker)
     const committed = { ...marker, state: 'COMMITTED', committedAt: new Date().toISOString() }
     await writeAtomic(this.markerPath, Buffer.from(`${JSON.stringify(committed, null, 2)}\n`, 'utf8'))
     return Object.freeze(committed)
@@ -172,12 +114,10 @@ export class DesktopV42Migration {
     const marker = await this.readMarker()
     if (marker?.state === 'ROLLED_BACK') return Object.freeze({ ...marker })
     if (marker?.state !== 'PREPARED') throw new Error('Desktop 4.2 migration is not prepared')
-    await this.#assertBackup(marker)
-    const present = new Set(marker.presentFiles)
-    const backupRoot = join(this.dshHome, 'community', 'backups', this.migrationVersion, marker.backupId)
-    for (const relativePath of this.backupFiles) {
+    const contents = await readVerifiedMigrationBackup(this.dshHome, this.migrationVersion, this.backupFiles, marker)
+    for (const [relativePath, content] of contents) {
       const target = join(this.dshHome, relativePath)
-      if (present.has(relativePath)) await writeAtomic(target, await readFile(join(backupRoot, relativePath)))
+      if (content !== undefined) await writeAtomic(target, content)
       else await rm(target, { force: true })
     }
     const rolledBack = {

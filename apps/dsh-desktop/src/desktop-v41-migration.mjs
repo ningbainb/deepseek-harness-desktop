@@ -1,5 +1,4 @@
-import { readFileIfPresent } from './read-file-if-present.mjs'
-import { createHash } from 'node:crypto'
+import { captureMigrationBackup, readVerifiedMigrationBackup } from './desktop-migration-backup.mjs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { parse, stringify } from 'yaml'
@@ -95,29 +94,16 @@ export class DesktopV41Migration {
 
   async #prepare() {
     const existing = await this.readMarker()
-    if (existing?.state === 'COMMITTED' || existing?.state === 'PREPARED') return Object.freeze({ ...existing })
+    if (existing?.state === 'COMMITTED' || existing?.state === 'PREPARED') {
+      if (existing.state === 'PREPARED') await readVerifiedMigrationBackup(this.dshHome, DESKTOP_V41_MIGRATION_VERSION, BACKUP_FILES, existing)
+      return Object.freeze({ ...existing })
+    }
 
-    const captured = []
-    const hash = createHash('sha256').update(DESKTOP_V41_MIGRATION_VERSION)
-    for (const relativePath of BACKUP_FILES) {
-      const content = await readFileIfPresent(join(this.dshHome, relativePath))
-      captured.push({ relativePath, content })
-      hash.update(relativePath).update(content ?? Buffer.alloc(0))
-    }
-    const sourceFingerprint = hash.digest('hex')
-    const backupId = sourceFingerprint.slice(0, 20)
-    const backupRoot = join(this.dshHome, 'community', 'backups', DESKTOP_V41_MIGRATION_VERSION, backupId)
-    await mkdir(backupRoot, { recursive: true })
-    for (const item of captured) {
-      if (item.content === undefined) continue
-      const target = join(backupRoot, item.relativePath)
-      await mkdir(dirname(target), { recursive: true })
-      await writeFile(target, item.content, { mode: 0o600 })
-    }
+    const { metadata, contents } = await captureMigrationBackup(this.dshHome, DESKTOP_V41_MIGRATION_VERSION, BACKUP_FILES)
 
     let e2bRetired = false
     let officialEndpointMigrated = false
-    const settings = captured.find(item => item.relativePath === 'settings.yaml')?.content
+    const settings = contents.get('settings.yaml')
     if (settings !== undefined) {
       const document = parse(settings.toString('utf8'))
       const result = migrateDesktopV41Settings(document)
@@ -130,8 +116,7 @@ export class DesktopV41Migration {
       migration: DESKTOP_V41_MIGRATION_VERSION,
       desktopVersion: this.desktopVersion,
       state: 'PREPARED',
-      sourceFingerprint,
-      backupId,
+      ...metadata,
       preserved: [
         'sessions', 'workspaces', 'model settings', 'credential references', 'skills', 'plugins',
         'skins', 'pet settings', 'Agent Team', 'value mode',
@@ -148,6 +133,7 @@ export class DesktopV41Migration {
     const marker = await this.readMarker()
     if (marker?.state === 'COMMITTED') return Object.freeze({ ...marker })
     if (marker?.state !== 'PREPARED') throw new Error('Desktop 4.1 migration is not prepared')
+    await readVerifiedMigrationBackup(this.dshHome, DESKTOP_V41_MIGRATION_VERSION, BACKUP_FILES, marker)
     const committed = { ...marker, state: 'COMMITTED', committedAt: new Date().toISOString() }
     await writeAtomic(this.markerPath, Buffer.from(`${JSON.stringify(committed, null, 2)}\n`, 'utf8'))
     return Object.freeze(committed)
@@ -159,11 +145,9 @@ export class DesktopV41Migration {
     if (marker?.state !== 'PREPARED' || typeof marker.backupId !== 'string') {
       throw new Error('Desktop 4.1 migration is not prepared')
     }
-    const backupRoot = join(this.dshHome, 'community', 'backups', DESKTOP_V41_MIGRATION_VERSION, marker.backupId)
-    for (const relativePath of BACKUP_FILES) {
-      const source = join(backupRoot, relativePath)
+    const contents = await readVerifiedMigrationBackup(this.dshHome, DESKTOP_V41_MIGRATION_VERSION, BACKUP_FILES, marker)
+    for (const [relativePath, content] of contents) {
       const target = join(this.dshHome, relativePath)
-      const content = await readFileIfPresent(source)
       if (content === undefined) await rm(target, { force: true })
       else await writeAtomic(target, content)
     }

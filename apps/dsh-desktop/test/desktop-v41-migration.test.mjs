@@ -52,3 +52,45 @@ test('4.1 migration commits only after a prepared transaction', async (t) => {
   assert.equal((await migration.commitHealthy()).state, 'COMMITTED')
   assert.equal((await migration.prepare()).state, 'COMMITTED')
 })
+
+for (const damage of ['missing', 'wrong bytes', 'missing empty file']) {
+  test('4.1 migration refuses a damaged backup before changing any live file: ' + damage, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-v41-integrity-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const relative = 'desktop-control-center.json'
+    await writeFile(join(root, 'settings.yaml'), 'model: original\n')
+    await writeFile(join(root, relative), damage === 'missing empty file' ? '' : 'original')
+    const migration = new DesktopV41Migration({ dshHome: root })
+    const marker = await migration.prepare()
+    const backup = join(root, 'community', 'backups', marker.migration, marker.backupId, relative)
+    if (damage === 'wrong bytes') await writeFile(backup, 'replaced')
+    else await rm(backup)
+    await writeFile(join(root, 'settings.yaml'), 'model: live\n')
+    await writeFile(join(root, relative), 'live')
+    await assert.rejects(migration.rollback(), /backup/u)
+    await assert.rejects(migration.commitHealthy(), /backup/u)
+    await assert.rejects(new DesktopV41Migration({ dshHome: root }).prepare(), /backup/u)
+    assert.equal(await readFile(join(root, 'settings.yaml'), 'utf8'), 'model: live\n')
+    assert.equal(await readFile(join(root, relative), 'utf8'), 'live')
+    assert.equal((await migration.readMarker()).state, 'PREPARED')
+  })
+}
+
+test('an already prepared legacy 4.1 backup restores known bytes and preserves ambiguous files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-v41-legacy-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const migration = new DesktopV41Migration({ dshHome: root })
+  const sourceFingerprint = '83dc5619d0ce76e307752130c7b72de6f274c01d8a598539dd9aad1c615c3de3'
+  const backupId = sourceFingerprint.slice(0, 20)
+  const backup = join(root, 'community', 'backups', 'desktop-v4.1.0', backupId)
+  await mkdir(backup, { recursive: true })
+  await mkdir(join(root, 'community', 'migrations'), { recursive: true })
+  await writeFile(migration.markerPath, JSON.stringify({ migration: 'desktop-v4.1.0', state: 'PREPARED', backupId, sourceFingerprint }))
+  await writeFile(join(root, 'desktop-control-center.json'), 'newer state')
+  await assert.rejects(migration.prepare(), /backup/u)
+  await writeFile(join(backup, 'settings.yaml'), 'model: original\n')
+  assert.equal((await migration.prepare()).backupId, backupId)
+  assert.equal((await migration.rollback()).state, 'ROLLED_BACK')
+  assert.equal(await readFile(join(root, 'settings.yaml'), 'utf8'), 'model: original\n')
+  assert.equal(await readFile(join(root, 'desktop-control-center.json'), 'utf8'), 'newer state')
+})
