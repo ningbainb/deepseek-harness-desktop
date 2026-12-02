@@ -9,6 +9,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
+import { Readable } from 'node:stream'
 import * as zlib from 'node:zlib'
 
 import { createBoundedLineStream } from '../bounded-lines.mjs'
@@ -70,9 +71,22 @@ function createCodexReadStream(filePath, options = {}) {
   }
   const decoder = zlib.createZstdDecompress()
   source.once('error', (error) => decoder.destroy(error))
+  decoder.once('close', () => source.destroy())
   source.pipe(decoder)
   if (encoding) decoder.setEncoding(encoding)
   return decoder
+}
+
+async function* readDiscoveryPrefix(filePath) {
+  let remaining = IMPORT_LIMITS.MAX_SEARCH_FILE_BYTES
+  for await (const chunk of createCodexReadStream(filePath, { highWaterMark: 64 * 1024 })) {
+    if (chunk.length >= remaining) {
+      yield chunk.subarray(0, remaining)
+      return
+    }
+    remaining -= chunk.length
+    yield chunk
+  }
 }
 
 function parseToolArgumentValue(value) {
@@ -262,17 +276,17 @@ export class CodexAdapter extends ExternalConversationAdapter {
       }
     }
 
+    const boundedStream = createBoundedLineStream(Readable.from(readDiscoveryPrefix(filePath)), {
+      maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
+    })
     try {
-      const stream = createCodexReadStream(filePath, { highWaterMark: 64 * 1024 })
-      const boundedStream = createBoundedLineStream(stream, {
-        maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
-      })
       const rl = createInterface({ input: boundedStream, crlfDelay: Infinity })
       let linesCount = 0
 
       for await (const line of rl) {
         linesCount++
-        if (linesCount > 25) {
+        // Most previews are ready within 25 lines. Metadata alone cannot rule out a real conversation.
+        if (internalSession || (linesCount > 25 && hasVisibleUser)) {
           rl.close()
           break
         }
@@ -368,6 +382,8 @@ export class CodexAdapter extends ExternalConversationAdapter {
       if (boundedStream.oversizedLineCount > 0) isPartial = true
     } catch {
       isPartial = true
+    } finally {
+      boundedStream.destroy()
     }
 
     const effectiveTitle = !isGenericCodexTitle(title) ? title : firstUserTitle

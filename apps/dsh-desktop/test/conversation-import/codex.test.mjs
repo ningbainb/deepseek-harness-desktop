@@ -180,6 +180,30 @@ test('CodexAdapter ignores generic auto summaries when deriving session titles',
   }
 })
 
+test('CodexAdapter discovers a visible conversation after a long metadata preamble', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-discovery-preamble-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const folder = join(root, 'sessions')
+  await mkdir(folder)
+  const project = join(root, 'work')
+  for (const compressed of [false, true]) {
+    const title = compressed ? 'Review the archived notes' : 'Review the meeting notes'
+    const lines = [
+      { type: 'session_meta', payload: { cwd: project } },
+      ...Array.from({ length: 32 }, () => ({ type: 'turn_context', payload: { cwd: project } })),
+      { type: 'event_msg', payload: { type: 'user_message', message: title } },
+    ].map(record => JSON.stringify(record)).join('\n')
+    await writeFile(join(folder, compressed ? 'older.jsonl.zst' : 'newer.jsonl'),
+      compressed ? zstdCompressSync(Buffer.from(lines)) : lines)
+  }
+  const adapter = new CodexAdapter({ rootDir: root })
+  const projects = await adapter.discoverProjects()
+  assert.equal(projects.length, 1)
+  assert.equal(projects[0].sessionCount, 2)
+  const sessions = await adapter.discoverSessions(projects[0].projectRef)
+  assert.deepEqual(sessions.map(session => session.title).sort(), ['Review the archived notes', 'Review the meeting notes'])
+})
+
 test('CodexAdapter hides internal history-review rollouts from discovery', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'codex-internal-rollout-test-'))
   try {
