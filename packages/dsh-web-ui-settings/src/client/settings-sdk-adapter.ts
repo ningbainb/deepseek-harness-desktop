@@ -48,19 +48,15 @@ export interface OfficeAppsIntegrationOptions<K extends string> {
   onOpenExtensions: () => void
 }
 
-interface SessionsLike {
-  current?(): string | undefined
-}
-
 interface WorkspacesLike {
   list?: { getSnapshot(): { items?: ReadonlyArray<{ workspaceId?: string; id?: string }> } }
 }
 
 export function ensureOfficeWorkSession(ctx: Context): void {
-  const runtimeCtx = ctx as Context & {
-    sessions?: SessionsLike
-  }
-  if (runtimeCtx.sessions?.current?.()) return
+  const sessions = ctx.get('sessions') as Context['sessions'] | undefined
+  if (!sessions) return
+  const { byId } = sessions.list.getSnapshot()
+  if (Object.values(byId).some(summary => (summary.retainedBy.mainView ?? 0) > 0)) return
   startOfficeWorkSession(ctx)
 }
 

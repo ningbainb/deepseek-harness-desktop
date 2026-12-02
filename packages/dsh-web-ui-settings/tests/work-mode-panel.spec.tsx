@@ -7,6 +7,7 @@ import { workModeEn, workModeZh, type WorkModeLocaleKey } from '../src/client/wo
 import { openExternalUrl as openDesktopExternalUrl } from '../src/client/open-external.ts'
 import { EXPERIENCE_MODE_STORAGE_KEY, officeAppsStore, type WorkModeSnapshot } from '../src/client/work-mode/office-apps-store.ts'
 import { installSidebarModeSwitcher } from '../src/client/work-mode/sidebar-mode-switcher.ts'
+import { ensureOfficeWorkSession } from '../src/client/settings-sdk-adapter.ts'
 
 afterEach(() => {
   cleanup()
@@ -18,6 +19,22 @@ afterEach(() => {
 })
 
 const EMOJI_PATTERN = /(?:\p{Extended_Pictographic}|\uFE0F)/u
+
+describe('entering office mode', () => {
+  it.each([true, false])('preserves the existing conversation when a main view is retained (%s)', retained => {
+    const startSession = vi.fn()
+    const services: Record<string, unknown> = {
+      sessions: { list: { getSnapshot: () => ({
+        byId: { existing: { id: 'existing', retainedBy: retained ? { mainView: 1 } : { recentView: 1 } } },
+      }) } },
+      uiWorkspace: { startSession },
+      workspaces: { list: { getSnapshot: () => ({ items: [{ workspaceId: 'workspace' }] }) } },
+    }
+    ensureOfficeWorkSession({ get: (name: string) => services[name] } as Parameters<typeof ensureOfficeWorkSession>[0])
+    if (retained) expect(startSession).not.toHaveBeenCalled()
+    else expect(startSession).toHaveBeenCalledExactlyOnceWith('workspace', { agentPreset: 'work-office' })
+  })
+})
 
 const SAMPLE_SNAPSHOT: WorkModeSnapshot = {
   catalogVersion: '2026.11.25-1',
