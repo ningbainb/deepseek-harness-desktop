@@ -347,7 +347,14 @@ export function semanticReplay(ctx: Context, root?: string) {
         finally { active.call = undefined }
       }
 
-      let completed = 0, cached = 0, healed = 0, lastSnapshot: string | undefined
+      let completed = 0, cached = 0, healed = 0
+      const snapshots = new Set<string>()
+      function freshSnapshot(id?: string): boolean {
+        if (!desktop) return true
+        if (!id || snapshots.has(id)) return false
+        snapshots.add(id)
+        return true
+      }
       const report = () => `Replay ${completed}/${command.rows.length} rows verified. ${cached} cached, ${healed} healed.`
       const partial = ' Steps already dispatched for the stopped row may have applied.'
       for (const row of command.rows) {
@@ -357,7 +364,7 @@ export function semanticReplay(ctx: Context, root?: string) {
           const step = play.steps[index]!
           const value = step.slot === undefined ? undefined : row[step.slot]
           const observation = await dispatch(tools.observe, observationArgs, { kind: 'step', step, value })
-          if (!observation?.view || !observation.grounded || (desktop && lastSnapshot === observation.view.window?.snapshot_id)
+          if (!observation?.view || !observation.grounded || !freshSnapshot(observation.view.window?.snapshot_id)
             || (index === play.steps.length - 1 && observation.statusAlreadyVisible)) {
             return report() + ` Stopped before row ${completed + 1}, step ${index + 1}: fresh target or status transition unavailable.`
               + (index ? partial : '')
@@ -366,13 +373,12 @@ export function semanticReplay(ctx: Context, root?: string) {
           const group = play.locators[step.group]!
           if (group[step.control] === locator) hits++
           else replacements.push({ step, locator })
-          lastSnapshot = observation.view.window?.snapshot_id
           if (!await dispatch(tools[step.action], replayArguments(observation.view, ref, step.action, value))) {
             return report() + ` Stopped at row ${completed + 1}, step ${index + 1}: native action did not confirm success.` + partial
           }
         }
         const verified = await dispatch(tools.observe, observationArgs, { kind: 'verify' })
-        if (!verified?.verified || (desktop && lastSnapshot === verified.view?.window?.snapshot_id)) {
+        if (!verified?.verified || !freshSnapshot(verified.view?.window?.snapshot_id)) {
           return report() + ` Stopped at row ${completed + 1}: result verification unavailable.` + partial
         }
         completed++

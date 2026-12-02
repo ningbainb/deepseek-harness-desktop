@@ -190,12 +190,14 @@ it('replays a verified desktop action through the same window and a fresh snapsh
     const window = { window_id: 42, pid: 37 }
     const observe = { ...window, include_screenshot: false }
     let saved = false, index = 18, count = 0
+    const snapshotSequence: string[] = []
     const actions: Record<string, unknown>[] = []
     const { native } = replayTransport(f, (name, args) => {
       if (name === click) { actions.push(args); saved = true; return { isError: false, content: [] } }
-      const snapshotId = 's' + String(++count).padStart(8, '0')
+      const snapshotId = snapshotSequence.shift() ?? 's' + String(++count).padStart(8, '0')
       const text = `window_id=42 pid=37 elements=1\n- Window "Editor"\n  - [${index}] Button "Save"`
         + (saved ? '\n  - Text "Saved successfully"' : '')
+      if (snapshotSequence.length) saved = false
       return { isError: false, content: [{ type: 'text', text }], value: { structuredContent: { ...window, snapshot_id: snapshotId,
         elements: [{ element_index: index, enabled: true }] } } }
     })
@@ -216,6 +218,19 @@ it('replays a verified desktop action through the same window and a fresh snapsh
     f.user(`/dshplay replay ${id} window 42:37\n[[]]`)
     expect(await replay()).toMatch(/1\/1.*1 healed/u)
     expect(actions[1]).toEqual({ ...window, snapshot_id: 's00000004', element_index: 25, delivery_mode: 'background' })
+
+    // A stale successful result must not verify a later row or allow row three.
+    saved = false
+    snapshotSequence.push('s00000010', 's00000011', 's00000012', 's00000011')
+    f.user(`/dshplay replay ${id} window 42:37\n[[],[],[]]`)
+    expect(await replay()).toMatch(/1\/3.*Stopped at row 2: result verification unavailable/u)
+    expect(actions).toHaveLength(4)
+
+    saved = false
+    snapshotSequence.push('s00000020', 's00000021', 's00000021')
+    f.user(`/dshplay replay ${id} window 42:37\n[[],[]]`)
+    expect(await replay()).toMatch(/1\/2.*Stopped before row 2, step 1/u)
+    expect(actions).toHaveLength(5)
   } finally {
     await rm(root, { recursive: true, force: true })
   }
