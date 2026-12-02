@@ -3,8 +3,17 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { openSqliteEndpoint } from '../src/host/private-app-endpoint.ts'
-import { APP_STORAGE_QUOTA, APP_VALUE_LIMIT, parsePrivateAppBundle, parsePrivateAppSyncRecords } from '../src/core/private-app.ts'
+import { APP_STORAGE_QUOTA, APP_VALUE_LIMIT, nextDueFlashcard, parsePrivateAppBundle, parsePrivateAppSyncRecords } from '../src/core/private-app.ts'
 import { PrivateAppStore } from '../src/host/private-app-store.ts'
+
+it('keeps the current question visible when an earlier card becomes due again', () => {
+  const entries = [{ due: 60_000 }, { due: 1000 }, { due: 1000 }]
+  expect(nextDueFlashcard(entries, 999)).toBeUndefined()
+  expect(nextDueFlashcard(entries, 1000)).toBe(entries[1])
+  expect(nextDueFlashcard(entries, 60_000)).toBe(entries[1])
+  const newCards = [{ due: 60_000 }, {}, { due: 0 }]
+  expect(nextDueFlashcard(newCards, 60_000)).toBe(newCards[1])
+})
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {

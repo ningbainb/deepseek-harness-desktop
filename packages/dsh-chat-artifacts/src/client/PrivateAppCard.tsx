@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { asObject, McpAppError, type JsonRecord } from '../core/mcp-apps.ts'
 import {
-  APP_STORAGE_QUOTA, PRIVATE_APP_API, PRIVATE_APP_STATE_KEY, flashcardGrades, privateAppCardData,
+  APP_STORAGE_QUOTA, PRIVATE_APP_API, PRIVATE_APP_STATE_KEY, flashcardGrades, nextDueFlashcard, privateAppCardData,
   type FlashcardGrade, type PrivateAppCardData,
 } from '../core/private-app.ts'
 import type { ChatArtifactsKey } from './locales.ts'
@@ -210,7 +210,7 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
   const remaining = Math.max(0, Math.ceil(((state.deadline ?? 0) - now) / 1000))
   const timer = Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0')
   const total = state.entries.reduce((sum, entry) => sum + (entry.cents ?? 0), 0)
-  const due = state.entries.find(item => (item.due ?? 0) <= now)
+  const due = app.kind === 'flashcards' ? nextDueFlashcard(state.entries, now) : undefined
   const rows = app.kind === 'flashcards' ? due ? [due] : [] : state.entries
   const disabled = !ready || pending
 

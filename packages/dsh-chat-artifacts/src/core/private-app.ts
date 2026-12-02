@@ -13,6 +13,16 @@ export type PrivateAppKind = typeof privateAppKinds[number]
 export const flashcardGrades = ['again', 'hard', 'good', 'easy'] as const
 export type FlashcardGrade = typeof flashcardGrades[number]
 
+export function nextDueFlashcard<T extends { due?: number }>(entries: readonly T[], now: number): T | undefined {
+  // A timer waking for a later deadline must not replace the question being answered.
+  let next: T | undefined
+  for (const item of entries) {
+    const due = item.due ?? 0
+    if (due <= now && (!next || due < (next.due ?? 0))) next = item
+  }
+  return next
+}
+
 export interface FlashcardReview {
   cardId: string
   grade: FlashcardGrade
