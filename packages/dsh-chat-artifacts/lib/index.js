@@ -1540,8 +1540,8 @@ function text(value, max, label, multiline = false) {
 	return value;
 }
 function nonemptyLine(value, max, label) {
-	const line = text(value, max, label).trim();
-	if (!line) throw new Error(label + " cannot be empty.");
+	const line = text(value, max, label);
+	if (!line.trim()) throw new Error(label + " cannot be empty.");
 	return line;
 }
 function normalizeCell(value) {
@@ -1575,7 +1575,7 @@ function normalizeValidation(value) {
 }
 function normalizeWorkbookDraft(value) {
 	if (!isObject(value) || !Array.isArray(value.rows) || value.rows.length < 1 || value.rows.length > 2e3) throw new Error("An Excel workbook requires 1 to 2000 rows.");
-	const title = nonemptyLine(value.title, 160, "Workbook title");
+	const title = nonemptyLine(value.title, 160, "Workbook title").trim();
 	let cells = 0;
 	let bytes = 0;
 	const encoder = new TextEncoder();

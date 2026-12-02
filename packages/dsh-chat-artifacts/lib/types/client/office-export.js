@@ -11,7 +11,7 @@ function columnLabel(index) {
     return label;
 }
 function sheetText(value) {
-    return escapeXml(value.replace(/_x[0-9a-f]{4}_/giu, match => '_x005F_' + match.slice(1))).replaceAll('\r', '&#13;');
+    return escapeXml(value.replace(/_(?=x[0-9a-f]{4}_)/giu, '_x005F_')).replaceAll('\r', '&#13;');
 }
 function writeCell(ref, cell) {
     const start = '<c r="' + ref + '"';
@@ -25,25 +25,47 @@ function writeCell(ref, cell) {
         return start + ' t="inlineStr"><is><t xml:space="preserve">' + sheetText(cell.text) + '</t></is></c>';
     return '';
 }
-export function exportWorkbook(input) {
-    const { rows, validations } = normalizeWorkbookDraft(input);
+function worksheet(rows, validations = '') {
     const rowXml = rows.map((row, index) => {
         const number = index + 1;
         return '<row r="' + number + '">' + row.map((cell, column) => writeCell(columnLabel(column) + number, cell)).join('') + '</row>';
     }).join('');
-    const validationXml = !validations?.length ? '' : '<dataValidations count="' + validations.length + '">'
-        + validations.map(({ range, choices }) => '<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="' + range
-            + '"><formula1>"' + sheetText(choices.join(',')) + '"</formula1></dataValidation>').join('')
-        + '</dataValidations>';
+    return XML_HEADER + '<worksheet xmlns="' + SPREADSHEET_NS + '"><sheetData>' + rowXml + '</sheetData>' + validations + '</worksheet>';
+}
+export function exportWorkbook(input) {
+    const { rows, validations = [] } = normalizeWorkbookDraft(input);
+    const choiceRows = [];
+    const names = [];
+    const rules = validations.map(({ range, choices }) => {
+        let formula = '"' + sheetText(choices.join(',')) + '"';
+        // Inline lists can trim leading spaces or read OOXML escape sequences as ordinary formula text.
+        if (choices.some(choice => choice !== choice.trim() || /_x[0-9a-f]{4}_/iu.test(choice))) {
+            const row = choiceRows.push(choices.map(text => ({ text })));
+            formula = 'Dropdown_' + row;
+            names.push('<definedName name="' + formula + '">Dropdowns!$A$' + row + ':$' + columnLabel(choices.length - 1) + '$' + row + '</definedName>');
+        }
+        return '<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="' + range
+            + '"><formula1>' + formula + '</formula1></dataValidation>';
+    });
+    const validationXml = rules.length ? '<dataValidations count="' + rules.length + '">' + rules.join('') + '</dataValidations>' : '';
+    const worksheetType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml';
+    const types = { 'xl/workbook.xml': WORKBOOK_MIME + '.main+xml', 'xl/worksheets/sheet1.xml': worksheetType };
+    const sheets = { 'xl/worksheets/sheet1.xml': worksheet(rows, validationXml) };
+    const relationships = [['worksheet', 'worksheets/sheet1.xml']];
+    if (choiceRows.length) {
+        types['xl/worksheets/sheet2.xml'] = worksheetType;
+        sheets['xl/worksheets/sheet2.xml'] = worksheet(choiceRows);
+        relationships.push(['worksheet', 'worksheets/sheet2.xml']);
+    }
     return officeArchive({
-        '[Content_Types].xml': officeContentTypes({
-            'xl/workbook.xml': WORKBOOK_MIME + '.main+xml',
-            'xl/worksheets/sheet1.xml': 'application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml',
-        }),
+        '[Content_Types].xml': officeContentTypes(types),
         '_rels/.rels': officeRelationships([['officeDocument', 'xl/workbook.xml']]),
-        'xl/_rels/workbook.xml.rels': officeRelationships([['worksheet', 'worksheets/sheet1.xml']]),
+        'xl/_rels/workbook.xml.rels': officeRelationships(relationships),
         'xl/workbook.xml': XML_HEADER + '<workbook xmlns="' + SPREADSHEET_NS + '" xmlns:r="' + OFFICE_RELS + '">'
-            + '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets><calcPr calcId="0" fullCalcOnLoad="1"/></workbook>',
-        'xl/worksheets/sheet1.xml': XML_HEADER + '<worksheet xmlns="' + SPREADSHEET_NS + '"><sheetData>' + rowXml + '</sheetData>' + validationXml + '</worksheet>',
+            + '<sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/>'
+            + (choiceRows.length ? '<sheet name="Dropdowns" sheetId="2" state="hidden" r:id="rId2"/>' : '')
+            + '</sheets>' + (names.length ? '<definedNames>' + names.join('') + '</definedNames>' : '')
+            + '<calcPr calcId="0" fullCalcOnLoad="1"/></workbook>',
+        ...sheets,
     });
 }
