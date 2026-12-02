@@ -32,6 +32,12 @@ test('isolates index and knowledge source catalogs even when two principals shar
     const matches = await service.searchKnowledge(agentA, '量化向量')
     expect(matches[0]).toMatchObject({ path: 'guide.md', headings: ['Guide'] })
     expect(await service.readKnowledge(agentA, matches[0]!.id)).toMatchObject({ text: '本地量化向量' })
+    // Compatibility ligatures expand in the index. The excerpt must still use original offsets.
+    const marker = '\uff33\uff31\uff2c'
+    await writeFile(join(workspace, 'notes.md'), '\ufb03'.repeat(500) + ' ' + marker + ' example')
+    await service.changePath(a, 'workspace', 'notes.md', 'add')
+    const notes = await service.searchKnowledge(agentA, 'sql')
+    expect(notes[0]?.excerpt).toContain(marker + ' example')
     current = b
     expect((await service.status(b, 'workspace')).sources).toEqual([])
     expect(await service.searchKnowledge(agentB, '量化向量')).toEqual([])

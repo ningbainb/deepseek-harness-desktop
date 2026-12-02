@@ -428,11 +428,26 @@ export class LocalSearchService {
   }
 }
 
+function foldExcerpt(text: string): string {
+  return text.normalize('NFKC').toLowerCase()
+}
+
+function originalOffset(text: string, offset: number): number {
+  if (!offset || foldExcerpt(text.slice(0, offset)).length === offset) return offset
+  // A single original grapheme can expand (ligatures) or contract (combining marks).
+  for (const { index, segment } of new Intl.Segmenter().segment(text)) {
+    offset -= foldExcerpt(segment).length
+    if (offset < 0) return index
+  }
+  return text.length
+}
+
 function excerpt(value: string, query: string): string {
-  const normalized = value.toLowerCase()
-  const phrase = normalized.indexOf(query.trim().toLowerCase())
+  const normalized = foldExcerpt(value)
+  const phrase = normalized.indexOf(foldExcerpt(query.trim()))
   const matches = phrase >= 0 ? [phrase] : tokenize(query).map(term => normalized.indexOf(term)).filter(index => index >= 0)
-  const from = Math.max(0, (matches.length ? Math.min(...matches) : 0) - 60)
+  const position = matches.length ? originalOffset(value, Math.min(...matches)) : 0
+  const from = Math.max(0, position - 60)
   const to = Math.min(value.length, from + 420)
   return (from ? '…' : '') + value.slice(from, to).replace(/\s+/gu, ' ').trim() + (to < value.length ? '…' : '')
 }
