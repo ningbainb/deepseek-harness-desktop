@@ -36,8 +36,8 @@ async function* readClaudeRecords(lines) {
       record = JSON.parse(buffered + line)
     } catch {
       // A restarted writer can append a complete JSONL record after a torn one.
-      // Indented nested objects still belong to the current multiline record.
-      if (buffered && line.startsWith('{')) {
+      // After a colon, comma or opening array the object can be a nested value.
+      if (buffered && line.trimStart().startsWith('{') && ![':', ',', '['].includes(buffered.trimEnd().at(-1))) {
         try {
           record = JSON.parse(line)
         } catch {
@@ -259,7 +259,6 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
       crlfDelay: Infinity,
     })
 
-
     const processRecord = (parsed) => {
       parsedEvents++
 
@@ -359,65 +358,28 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
 
       // 2. Assistant message
       if (parsed.type === 'assistant' || parsed.role === 'assistant' || parsed.message?.role === 'assistant') {
-        const contentBlocks = Array.isArray(parsed.message?.content) ? parsed.message.content : Array.isArray(parsed.content) ? parsed.content : []
-
-        let textPart = ''
-        if (contentBlocks.length > 0) {
-          for (const block of contentBlocks) {
-            if (typeof block === 'string') {
-              textPart += (textPart ? '\n' : '') + block
-            } else if (block && typeof block === 'object') {
-              if (block.type === 'text' && block.text) {
-                textPart += (textPart ? '\n' : '') + block.text
-              } else if (block.type === 'tool_use' || block.name) {
-                // If there was accumulated text before tool use, emit message event first
-                if (textPart.trim()) {
-                  const cleanText = Redactor.redact(textPart)
-                  currentSequence++
-                  visibleMessageCount++
-                  events.push(
-                    createTranscriptEvent({
-                      sequence: currentSequence,
-                      type: EVENT_TYPES.MESSAGE,
-                      role: EVENT_ROLES.ASSISTANT,
-                      content: cleanText,
-                      sourceEventId: parsed.id || `msg-${currentSequence}`,
-                      sourceTimestamp,
-                      timestampQuality,
-                      sourceSessionId,
-                    }),
-                  )
-                  messages.push({ role: 'assistant', content: cleanText, timestamp: sourceTimestamp, kind: 'text' })
-                  textPart = ''
-                }
-
-                toolCallCount++
-                this._inspectToolUse(block, referencedFiles, modifiedFiles, commands)
-                currentSequence++
-                events.push(
-                  createTranscriptEvent({
-                    sequence: currentSequence,
-                    type: EVENT_TYPES.TOOL_CALL,
-                    role: EVENT_ROLES.ASSISTANT,
-                    toolName: block.name || block.tool || 'tool',
-                    toolCallId: block.id || `call-${currentSequence}`,
-                    toolArgs: block.input || block.arguments || {},
-                    sourceEventId: block.id || `call-${currentSequence}`,
-                    sourceTimestamp,
-                    timestampQuality,
-                    sourceSessionId,
-                  }),
-                )
-              }
-            }
+        for (const block of this._assistantParts(parsed)) {
+          if (typeof block !== 'string') {
+            toolCallCount++
+            this._inspectToolUse(block, referencedFiles, modifiedFiles, commands)
+            currentSequence++
+            events.push(
+              createTranscriptEvent({
+                sequence: currentSequence,
+                type: EVENT_TYPES.TOOL_CALL,
+                role: EVENT_ROLES.ASSISTANT,
+                toolName: block.name || block.tool || 'tool',
+                toolCallId: block.id || `call-${currentSequence}`,
+                toolArgs: block.input || block.arguments || {},
+                sourceEventId: block.id || `call-${currentSequence}`,
+                sourceTimestamp,
+                timestampQuality,
+                sourceSessionId,
+              }),
+            )
+            continue
           }
-        } else {
-          const rawText = this._extractText(parsed.message?.content ?? parsed.content ?? parsed.text)
-          if (rawText) textPart = rawText
-        }
-
-        if (textPart.trim()) {
-          const cleanText = Redactor.redact(textPart)
+          const cleanText = Redactor.redact(block)
           currentSequence++
           visibleMessageCount++
           events.push(
@@ -593,6 +555,29 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
     return ''
   }
 
+  *_assistantParts(parsed) {
+    const content = parsed.message?.content ?? parsed.content ?? parsed.text
+    if (!Array.isArray(content)) {
+      const text = this._extractText(content)
+      if (text.trim()) yield text
+      return
+    }
+
+    let text = ''
+    for (const block of content) {
+      if (typeof block === 'string') {
+        text += (text ? '\n' : '') + block
+      } else if (block?.type === 'text' && block.text) {
+        text += (text ? '\n' : '') + block.text
+      } else if (block && (block.type === 'tool_use' || block.name)) {
+        if (text.trim()) yield text
+        text = ''
+        yield block
+      }
+    }
+    if (text.trim()) yield text
+  }
+
   _inspectToolUse(toolBlock, referencedFiles, modifiedFiles, commands) {
     const name = toolBlock.name || toolBlock.tool || ''
     const input = toolBlock.input || toolBlock.arguments || {}
@@ -627,22 +612,23 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
     const rl = createInterface({ input: boundedStream, crlfDelay: Infinity })
 
     try {
-      for await (const line of rl) {
-        if (!line || !line.trim()) continue
-        try {
-          const parsed = JSON.parse(line)
-          if (parsed.type === 'user' || parsed.role === 'user' || parsed.message?.role === 'user') {
-            messageCount++
-            const text = this._extractText(parsed.message?.content ?? parsed.content ?? parsed.text)
-            if (text) {
-              if (!title) title = text.slice(0, 60).replace(/[\r\n]+/gu, ' ')
-              if (!snippet) snippet = text.slice(0, 150).replace(/[\r\n]+/gu, ' ')
-            }
-          } else if (parsed.type === 'assistant' || parsed.role === 'assistant' || parsed.message?.role === 'assistant') {
-            messageCount++
-          }
-        } catch {
+      for await (const parsed of readClaudeRecords(rl)) {
+        if (parsed === undefined) {
           isPartial = true
+          continue
+        }
+        if (!parsed || ['reasoning', 'thinking', 'internal_trace'].includes(parsed.type)) continue
+        if (parsed.type === 'user' || parsed.role === 'user' || parsed.message?.role === 'user') {
+          const text = this._extractText(parsed.message?.content ?? parsed.content ?? parsed.text)
+          if (text) {
+            messageCount++
+            if (!title) title = text.slice(0, 60).replace(/[\r\n]+/gu, ' ')
+            if (!snippet) snippet = text.slice(0, 150).replace(/[\r\n]+/gu, ' ')
+          }
+        } else if (parsed.type === 'assistant' || parsed.role === 'assistant' || parsed.message?.role === 'assistant') {
+          for (const block of this._assistantParts(parsed)) {
+            if (typeof block === 'string') messageCount++
+          }
         }
       }
     } catch {

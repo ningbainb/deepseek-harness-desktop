@@ -135,3 +135,32 @@ test('ClaudeCodeAdapter recovers later messages after an interrupted JSONL write
   assert.equal(result.stats.malformedEvents, 1)
   assert.equal(result.stats.partial, true)
 })
+
+test('ClaudeCodeAdapter lists the visible messages in a multiline tool-assisted conversation', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-list-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'tool-assisted.jsonl')
+  const records = [
+    '{"type":"user","message":\n{"role":"user","content":"Review\\nthe draft"}\n}',
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
+      { type: 'text', text: 'Opening the file.' },
+      { type: 'tool_use', id: 'call-1', name: 'Read', input: { file_path: 'draft.txt' } },
+      { type: 'text', text: 'I will check its contents.' },
+    ] } }),
+    JSON.stringify({ type: 'user', message: { role: 'user', content: [
+      { type: 'tool_result', tool_use_id: 'call-1', content: 'Local file contents' },
+    ] } }),
+    JSON.stringify({ type: 'assistant', message: { role: 'assistant', content: [
+      { type: 'thinking', thinking: 'Internal' },
+    ] } }),
+    JSON.stringify({ type: 'assistant', content: 'Draft reviewed.' }),
+  ]
+  await writeFile(file, records.join('\n'))
+  const adapter = new ClaudeCodeAdapter({ rootDir: root })
+  const [listed] = await adapter.discoverSessions(root)
+  const imported = await adapter.readConversation(file)
+  assert.equal(imported.conversation.visibleMessageCount, 4)
+  assert.equal(listed.status, ADAPTER_STATUS.RECOGNIZED)
+  assert.equal(listed.title, 'Review the draft')
+  assert.equal(listed.messageCount, 4)
+})
