@@ -33,6 +33,24 @@ function enoent(error: unknown): boolean {
 const noFollow = process.platform === 'win32' ? 0 : (constants.O_NOFOLLOW ?? 0)
 const nonBlocking = process.platform === 'win32' ? 0 : (constants.O_NONBLOCK ?? 0)
 
+// A file can keep the same identity while another application edits it. On
+// failure, remove only the bytes this writer produced, including a short write.
+async function matchesOutput(node: NodeIdentity, bytes: Uint8Array, complete: boolean): Promise<boolean> {
+  const size = Number(node.stats.size)
+  if (size > bytes.length || (complete && size !== bytes.length)) return false
+  const file = await open(node.path, constants.O_RDONLY | noFollow | nonBlocking)
+  try {
+    if (!unchangedFile(node.stats, await file.stat({ bigint: true }))) return false
+    const chunk = Buffer.allocUnsafe(Math.min(size, 64 * 1024))
+    for (let offset = 0; offset < size;) {
+      const { bytesRead } = await file.read(chunk, 0, Math.min(chunk.length, size - offset), offset)
+      if (!bytesRead || !chunk.subarray(0, bytesRead).equals(bytes.subarray(offset, offset + bytesRead))) return false
+      offset += bytesRead
+    }
+    return unchangedFile(node.stats, await file.stat({ bigint: true }))
+  } finally { await file.close() }
+}
+
 export class Workspace {
   private readonly root: NodeIdentity
   private readonly checkScope: ScopeCheck
@@ -157,6 +175,7 @@ export class Workspace {
     requireDistinctPaths(entries.map(({ path, bytes }) => ({ path, directory: !bytes })))
     for (const { path } of entries) safePath(`${destination}/${path}`)
     const owned = new Map<string, NodeIdentity>()
+    const outputs = new Map<string, { bytes: Uint8Array; complete: boolean }>()
     const parentOf = (path: string) => path.includes('/') ? posix.dirname(path) : ''
     const parentPath = parentOf(destination)
     const parent = await this.locate(parentPath)
@@ -194,9 +213,12 @@ export class Workspace {
         try {
           const stats = await file.stat({ bigint: true })
           owned.set(path, { path: target, stats })
+          const output = { bytes: entry.bytes, complete: false }
+          outputs.set(path, output)
           if (!sameNode(stats, (await this.locate(path, tracked)).stats)) throw new Error('Workspace output changed before writing.')
           await this.check()
           await file.writeFile(entry.bytes, { signal: this.signal })
+          output.complete = true
           if (!sameNode(stats, (await this.locate(path, tracked)).stats)) throw new Error('Workspace output changed while writing.')
         } finally {
           await file.close()
@@ -210,6 +232,12 @@ export class Workspace {
         try {
           const current = await this.locate(path, tracked)
           if (!sameNode(node.stats, current.stats)) continue
+          const output = outputs.get(path)
+          if (output && (!await matchesOutput(current, output.bytes, output.complete)
+            || !unchangedFile(current.stats, (await this.locate(path, tracked)).stats))) {
+            incomplete = true
+            continue
+          }
           await (node.stats.isDirectory() ? rmdir(node.path) : unlink(node.path))
         } catch (cleanupError) {
           if (!enoent(cleanupError)) incomplete = true

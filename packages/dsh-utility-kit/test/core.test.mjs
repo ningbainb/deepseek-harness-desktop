@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { existsSync, writeFileSync } from 'node:fs'
 import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -112,6 +113,27 @@ test('workspace snapshots reject replaced roots and clean up only their own unfi
   await assert.rejects(revoked.writeNewTree('output', [{ path: 'folder/file.txt', bytes: bytes('data') }]), /scope revoked/u)
   await assert.rejects(readFile(join(root, 'output')), { code: 'ENOENT' })
 })
+
+for (const edit of ['user', 'pl', undefined]) {
+  test('cancelled extraction keeps external edits and removes untouched output: ' + (edit ?? 'unchanged'), async t => {
+    const root = await fixture(t)
+    const controller = new AbortController()
+    const first = join(root, 'output', 'notes.txt')
+    const second = join(root, 'output', 'later.txt')
+    const workspace = await Workspace.capture(root, () => {
+      if (!controller.signal.aborted && existsSync(second)) {
+        if (edit !== undefined) writeFileSync(first, edit)
+        controller.abort(new Error('cancelled during extraction'))
+      }
+    }, controller.signal)
+    await assert.rejects(workspace.writeNewTree('output', [
+      { path: 'notes.txt', bytes: bytes('plan') }, { path: 'later.txt', bytes: bytes('later') },
+    ]), edit === undefined ? /cancelled during extraction/u : /could not be fully cleaned up/u)
+    if (edit !== undefined) assert.equal(await readFile(first, 'utf8'), edit)
+    else assert.equal(existsSync(join(root, 'output')), false)
+    await assert.rejects(readFile(second), { code: 'ENOENT' })
+  })
+}
 
 test('a live local tool delivers a file block and rejects foreign or moved sessions', async t => {
   const root = await fixture(t)
