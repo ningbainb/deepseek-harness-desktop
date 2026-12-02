@@ -666,7 +666,6 @@ export function registerExtensionIpc({
         const packageTransaction = prepared
           ? await pluginManager.applyPreparedBatch(prepared)
           : undefined
-        await configTransaction.apply()
         return {
           // Declared order is the unwind order: config is staged before the
           // packages and must therefore unwind before them. This preserves the
@@ -679,6 +678,7 @@ export function registerExtensionIpc({
           result: { packageTransaction },
         }
       },
+      afterApply: ({ configTransaction }) => configTransaction.apply(),
       finalize: (plan) => {
         const record = planRecord
         const packageTransaction = plan?.result?.packageTransaction
@@ -1423,13 +1423,13 @@ export function registerExtensionIpc({
         const packageTransaction = prepared
           ? await pluginManager.applyPreparedBatch(prepared)
           : undefined
-        await configTransaction.apply()
         return {
           transactions: [configTransaction, packageTransaction].filter(Boolean),
           commitTransactions: [packageTransaction, configTransaction].filter(Boolean),
           result: { packageTransaction, configTransaction },
         }
       },
+      afterApply: ({ configTransaction }) => configTransaction.apply(),
       finalize: (plan) => {
         migrationService.forget(request.id)
         emitProgress('profile-migration', 'committed')

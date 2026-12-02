@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parse, stringify } from 'yaml'
 
+import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
 import { registerExtensionIpc } from '../src/extension-ipc.mjs'
 import { DESKTOP_ERROR_CODES } from '../src/desktop-contract.mjs'
 import { DesktopSurfaceRegistry } from '../src/desktop-surfaces.mjs'
@@ -1419,6 +1420,58 @@ test('preset runtime health failure rolls back staged config, packages, and the 
   ])
   unregister()
 })
+
+for (const channel of ['extensions:preset-import', 'extensions:migration-apply']) {
+  test(`${channel} restores activated dependencies and partial config before restarting after a config write failure`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-config-apply-'))
+    const profileDir = join(root, 'profile')
+    const manager = new PluginStagingManager({ profileDir, transactionRoot: join(root, 'transactions') })
+    const dependency = join(profileDir, 'node_modules', 'version')
+    const config = join(root, 'setting')
+    const ipcMain = new FakeIpcMain()
+    let unregister
+    try {
+      await mkdir(join(profileDir, 'node_modules'), { recursive: true })
+      await writeFile(join(profileDir, 'package.json'), '{"private":true}')
+      await writeFile(dependency, 'old')
+      await writeFile(config, 'old')
+      const staging = await manager.begin({ operation: 'plugin-install', pluginIds: ['fixture-plugin'] })
+      await mkdir(join(staging.stageDir, 'node_modules'), { recursive: true })
+      await writeFile(join(staging.stageDir, 'node_modules', 'version'), 'new')
+      await staging.markDependenciesResolved()
+      await staging.markGraphValidated()
+      const restartSnapshots = []
+      const stageConfig = async () => ({
+        async apply() {
+          assert.equal(await readFile(dependency, 'utf8'), 'new')
+          await writeFile(config, 'partial')
+          throw new Error('fixture configuration write failed')
+        },
+        async rollback() { await writeFile(config, 'old') },
+      })
+      const record = { id: 'fixture', sha256: 'b'.repeat(64), parsed: { manifest: { name: 'Fixture' } } }
+      const specs = ['fixture-plugin@2.0.0']
+      unregister = registerExtensionIpc({
+        ipcMain, dialog: {}, shell: {}, getWindow: () => undefined, projectRoot: root, dshHome: root,
+        qqBotBinding: Object.assign(new EventEmitter(), { status: () => ({ bound: false }) }), ensureProfile: async () => {},
+        controller: { stop: async () => {}, start: async () => {
+          restartSnapshots.push([await readFile(dependency, 'utf8'), await readFile(config, 'utf8')])
+        } },
+        pluginManager: { prepareMany: async () => ({ items: [], staging }), applyPreparedBatch: () => staging.activate() },
+        presetService: { resolvePlan: () => record, packageSpecs: () => specs, verifyPreparedPackages() {}, stageConfig },
+        migrationService: { resolveSelection: () => ({ record, specs, names: ['fixture-plugin'] }), stageConfig },
+      })
+      const request = channel === 'extensions:preset-import' ? { id: record.id, confirmed: true, decisions: {} }
+        : { id: record.id, names: ['fixture-plugin'], allowUnknown: false }
+      await assert.rejects(ipcMain.handlers.get(channel)(undefined, request), /fixture configuration write failed/u)
+      assert.deepEqual(restartSnapshots, [['old', 'old']])
+      assert.deepEqual(await manager.list(), [])
+    } finally {
+      unregister?.()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+}
 
 test('web profile migration applies selected packages and attributable config in one runtime transaction', async () => {
   const ipcMain = new FakeIpcMain()

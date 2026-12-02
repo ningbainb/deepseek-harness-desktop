@@ -177,6 +177,8 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
    *   is still up, so registry lookups and package warming cost no downtime
    * @param {(prepared: unknown) => Promise<object|undefined>} mutation.apply
    *   runs with the Runtime stopped; returns a plan
+   * @param {(prepared: unknown) => Promise<unknown>} [mutation.afterApply]
+   *   runs with the returned rollback handles available, before profile repair
    * @param {(prepared: unknown) => Promise<void>} [mutation.abandon]
    *   releases prepared staging when Runtime never reaches the stopped state
    * @param {(plan: object|undefined) => Promise<unknown>} [mutation.finalize]
@@ -193,6 +195,7 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
     label = 'plugin change',
     prepare,
     apply,
+    afterApply,
     abandon,
     finalize,
     onRecovered,
@@ -223,6 +226,7 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
     let plan
     try {
       plan = normalizeMutationPlan(await apply(prepared))
+      if (afterApply) await afterApply(prepared)
       await ensureProfile()
       for (const transaction of plan?.transactions ?? []) {
         await transaction.validateActivated?.()
