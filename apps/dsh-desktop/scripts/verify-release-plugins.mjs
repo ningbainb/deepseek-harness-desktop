@@ -38,7 +38,9 @@ const owners = {
 }
 const args = process.argv.slice(2)
 const promptOnly = args.includes('--prompt-only')
-if (args.some(argument => argument !== '--prompt-only' && !argument.startsWith('--output='))) throw new Error('Usage: node scripts/verify-release-plugins.mjs [--prompt-only] [--output=absolute-directory]')
+const promptSessionsOnly = args.includes('--prompt-sessions-only')
+if (promptOnly && promptSessionsOnly) throw new Error('Choose only one Prompt Pilot scenario.')
+if (args.some(argument => argument !== '--prompt-only' && argument !== '--prompt-sessions-only' && !argument.startsWith('--output='))) throw new Error('Usage: node scripts/verify-release-plugins.mjs [--prompt-only | --prompt-sessions-only] [--output=absolute-directory]')
 assert.equal(process.platform, 'win32', 'This fixture records native Windows window visibility; other platforms require native equivalents')
 assert.equal(process.env.DSH_DESKTOP_E2E_EXECUTABLE, undefined, 'This source-native fixture must not be reported as packaged acceptance')
 await assertNativeFixtureStorage()
@@ -53,7 +55,7 @@ const home = join(temporary, 'home')
 const userData = join(temporary, 'user-data')
 const workspace = join(temporary, 'workspace')
 const report = {
-  schemaVersion: 1, mode: 'source-native-windows-electron', scope: promptOnly ? 'prompt-only' : 'full', startedAt: new Date().toISOString(),
+  schemaVersion: 1, mode: 'source-native-windows-electron', scope: promptOnly ? 'prompt-only' : promptSessionsOnly ? 'prompt-sessions-only' : 'full', startedAt: new Date().toISOString(),
   passed: false, output, temporary, checks: [], screenshots: [], requests: [],
   rendererErrors: [], rendererConsole: [], blockedRendererRequests: [], promptSubmissions: [], originalPetReads: 0, cleanup: { passed: false },
 }
@@ -280,6 +282,99 @@ async function switchSession(id) {
   assert.equal(await main.locator(`[data-row-key=${JSON.stringify('session:' + id)}]`).getAttribute('aria-selected'), 'true')
 }
 
+async function verifyPromptSessions({ companionName } = {}) {
+  stage = 'prompt-session-isolation'
+  if (companionName !== undefined) await main.locator('[data-dsh-pet-root]').waitFor({ state: 'detached' })
+  const created = await rpc('workspace/create', { path: workspace })
+  const workspaceId = created.workspace?.workspaceId ?? created.workspaceId
+  assert.equal(typeof workspaceId, 'string')
+  const sessionA = await main.evaluate(id => globalThis.__releasePluginsFixture.create(id), workspaceId)
+  await rpc('session/selectModel', { sessionId: sessionA, provider: PROVIDER, model: MODEL })
+  await composer(sessionA).fill(markers.A)
+  if (companionName !== undefined) assert.equal(await main.locator('.dfy-root').isVisible(), true, 'Verify ordinary sending while the full-body companion is active')
+  await main.locator(`[data-conversation-session=${JSON.stringify(sessionA)}]`)
+    .getByRole('button', { name: /^(?:发送消息|Send message)$/u }).click()
+  await waitUntil(() => report.requests.find(row => row.kind === 'prediction' && row.session === 'A'), 'real A prediction reaches local model')
+  const sessionB = await main.evaluate(id => globalThis.__releasePluginsFixture.create(id), workspaceId)
+  assert.notEqual(sessionA, sessionB)
+  await rpc('session/selectModel', { sessionId: sessionB, provider: PROVIDER, model: MODEL })
+  await composer(sessionB).fill(markers.B)
+  await main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}]`)
+    .getByRole('button', { name: /^(?:发送消息|Send message)$/u }).click()
+  await waitForGhost(sessionB, suggestions.B)
+  const guideWindow = await application.browserWindow(main)
+  const guideBounds = await guideWindow.evaluate(window => window.getBounds())
+  await guideWindow.evaluate(window => window.setContentSize(880, 640))
+  await main.waitForFunction(() => innerWidth <= 880 && innerHeight <= 640)
+  await waitForGhost(sessionB, suggestions.B)
+  await checkpoint('prompt-guide-narrow')
+  await guideWindow.evaluate((window, bounds) => window.setBounds(bounds), guideBounds)
+  releasePredictionA()
+  await waitUntil(() => report.requests.some(row => row.kind === 'prediction' && row.session === 'A' && row.completed), 'late A model response released while B is active')
+  await checkpoint('prompt-b-after-late-a')
+  await switchSession(sessionA)
+  await waitForGhost(sessionA, suggestions.A)
+  await checkpoint('prompt-a-restored')
+  await switchSession(sessionB)
+  await waitForGhost(sessionB, suggestions.B)
+  const guideContext = main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}] button[aria-haspopup="dialog"]`)
+    .filter({ has: main.locator('svg[viewBox="0 0 14 14"]') })
+  const guideContextBefore = await guideContext.boundingBox()
+  assert.ok(guideContextBefore, 'The real context control must be visible beside the prediction guide')
+  stage = 'prompt-cross-window-preferences'
+  const timeOrigin = await main.evaluate(() => performance.timeOrigin)
+  const syncedPrompt = await pluginSection(...owners.prompt)
+  const enabled = syncedPrompt.getByLabel('自动预测', { exact: true })
+  await enabled.uncheck()
+  await main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}] .pp-inline-active`).waitFor({ state: 'hidden' })
+  assert.equal(await main.locator('[data-dsh-prompt-shortcut]:visible').count(), 0, 'Disabling predictions also hides the shortcut guide')
+  const guideContextAfter = await guideContext.boundingBox()
+  assert.ok(guideContextAfter)
+  assert.ok(Math.abs(guideContextAfter.x - guideContextBefore.x) <= 1, 'Hiding the guide must not move the real context control horizontally')
+  assert.ok(Math.abs(guideContextAfter.y - guideContextBefore.y) <= 1, 'Hiding the guide must not move the real context control vertically')
+  const hiddenGuideLayout = await main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}] [data-dsh-prompt-shortcut]`)
+    .evaluate(element => { const style = getComputedStyle(element); return { display: style.display, visibility: style.visibility } })
+  assert.notEqual(hiddenGuideLayout.display, 'none')
+  assert.equal(hiddenGuideLayout.visibility, 'hidden')
+  passed('prediction-guide-hiding-preserves-native-context-control-position', { before: guideContextBefore, after: guideContextAfter, hiddenGuideLayout })
+  const unsent = 'UNSENT_DRAFT_MUST_SURVIVE_SETTINGS'
+  await composer(sessionB).fill(unsent)
+  assert.equal(await main.locator('[data-dsh-prompt-shortcut]:visible').count(), 0, 'Typing a draft must not retain the prediction guide')
+  const budgetChoice = syncedPrompt.locator('select').filter({ has: settings.locator('option[value="eco"]') })
+  await budgetChoice.selectOption('balanced')
+  await budgetChoice.selectOption('eco')
+  await enabled.check()
+  assert.equal(await composer(sessionB).innerText(), unsent, 'Settings changes preserve the unsent draft')
+  assert.equal(await main.evaluate(() => performance.timeOrigin), timeOrigin, 'Cross-window preferences never reload main')
+  assert.equal(await main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}] .pp-inline-active`).count(), 0,
+    'The vendor dismisses a suggestion for the current turn once the user types; settings must not resurrect it over the draft')
+  if (companionName !== undefined) await assertNoSettingsPets(companionName)
+  await checkpoint('prompt-live-preferences-draft-preserved', settings)
+  await dock.close()
+  dock = settings = undefined
+  passed('prompt-preferences-sync-without-main-reload-or-draft-loss')
+  await switchSession(sessionA)
+  await waitForGhost(sessionA, suggestions.A)
+  const predictionCount = report.requests.filter(row => row.kind === 'prediction').length
+  assert.equal(predictionCount, 2, 'One actual model prediction per completed session turn; revisiting uses the vendor cache')
+  assert.equal(report.promptSubmissions.length, 2, 'Both fixture turns must traverse the real Session prompt API')
+  await composer(sessionA).click()
+  await composer(sessionA).press('Tab')
+  await main.waitForFunction(({ id, suggestion }) => [...document.querySelectorAll('[data-conversation-session]')].some(owner =>
+    owner.getAttribute('data-conversation-session') === id && owner.querySelector('[data-composer-input]')?.textContent === suggestion),
+  { id: sessionA, suggestion: suggestions.A }, { timeout: 30_000 })
+  assert.equal(await composer(sessionA).innerText(), suggestions.A)
+  assert.equal(await main.locator('[data-dsh-prompt-shortcut]:visible').count(), 0, 'Tab acceptance removes the ghost suggestion and its guide together')
+  assert.equal(report.requests.filter(row => row.kind === 'prediction').length, predictionCount)
+  const sessionState = await main.evaluate(id => globalThis.__releasePluginsFixture.snapshot(id), sessionA)
+  assert.equal(sessionState.running, false, 'Tab accepts a draft without sending a new turn')
+  assert.equal(report.promptSubmissions.length, 2, 'Tab must not submit a third prompt')
+  await checkpoint('prompt-tab-draft-only')
+  await switchSession(sessionB)
+  assert.equal(await composer(sessionB).innerText(), unsent, 'Navigating to accept A must also preserve the unsent B draft')
+  passed('prompt-local-model-late-response-session-switch-tab', { sessionA, sessionB, predictionCount })
+}
+
 async function verify() {
   await new Promise((accept, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', accept) })
   origin = `http://127.0.0.1:${server.address().port}`
@@ -362,6 +457,15 @@ async function verify() {
   await dismissRuntimeOnboarding(main)
   passed('native-startup-isolated', { native })
 
+  if (promptSessionsOnly) {
+    await verifyPromptSessions()
+    assert.deepEqual((await post('status')).blocked, [], 'Only the local Host fixture may receive requests')
+    report.blockedRendererRequests = await application.evaluate(() => globalThis.releasePluginsNativeStartup.blockedRequests)
+    assert.deepEqual(report.blockedRendererRequests, [])
+    assert.deepEqual(report.rendererErrors, [])
+    assert.equal(report.serverError, undefined)
+    return
+  }
   if (promptOnly) {
     stage = 'prediction-after-fresh-turn'
     const created = await rpc('workspace/create', { path: workspace })
@@ -568,96 +672,7 @@ async function verify() {
   dock = settings = undefined
   await main.locator('.dfy-root').waitFor({ state: 'visible' })
 
-  stage = 'prompt-session-isolation'
-  await main.locator('[data-dsh-pet-root]').waitFor({ state: 'detached' })
-  const created = await rpc('workspace/create', { path: workspace })
-  const workspaceId = created.workspace?.workspaceId ?? created.workspaceId
-  assert.equal(typeof workspaceId, 'string')
-  const sessionA = await main.evaluate(id => globalThis.__releasePluginsFixture.create(id), workspaceId)
-  await rpc('session/selectModel', { sessionId: sessionA, provider: PROVIDER, model: MODEL })
-  await composer(sessionA).fill(markers.A)
-  assert.equal(await main.locator('.dfy-root').isVisible(), true, 'Verify ordinary sending while the full-body companion is active')
-  await main.locator(`[data-conversation-session=${JSON.stringify(sessionA)}]`)
-    .getByRole('button', { name: /^(?:发送消息|Send message)$/u }).click()
-  await waitUntil(() => report.requests.find(row => row.kind === 'prediction' && row.session === 'A'), 'real A prediction reaches local model')
-  const sessionB = await main.evaluate(id => globalThis.__releasePluginsFixture.create(id), workspaceId)
-  assert.notEqual(sessionA, sessionB)
-  await rpc('session/selectModel', { sessionId: sessionB, provider: PROVIDER, model: MODEL })
-  await composer(sessionB).fill(markers.B)
-  await main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}]`)
-    .getByRole('button', { name: /^(?:发送消息|Send message)$/u }).click()
-  await waitForGhost(sessionB, suggestions.B)
-  const guideWindow = await application.browserWindow(main)
-  const guideBounds = await guideWindow.evaluate(window => window.getBounds())
-  await guideWindow.evaluate(window => window.setContentSize(880, 640))
-  await main.waitForFunction(() => innerWidth <= 880 && innerHeight <= 640)
-  await waitForGhost(sessionB, suggestions.B)
-  await checkpoint('prompt-guide-narrow')
-  await guideWindow.evaluate((window, bounds) => window.setBounds(bounds), guideBounds)
-  releasePredictionA()
-  await waitUntil(() => report.requests.some(row => row.kind === 'prediction' && row.session === 'A' && row.completed), 'late A model response released while B is active')
-  await checkpoint('prompt-b-after-late-a')
-  await switchSession(sessionA)
-  await waitForGhost(sessionA, suggestions.A)
-  await checkpoint('prompt-a-restored')
-  await switchSession(sessionB)
-  await waitForGhost(sessionB, suggestions.B)
-  const guideContext = main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}] button[aria-haspopup="dialog"]`)
-    .filter({ has: main.locator('svg[viewBox="0 0 14 14"]') })
-  const guideContextBefore = await guideContext.boundingBox()
-  assert.ok(guideContextBefore, 'The real context control must be visible beside the prediction guide')
-  stage = 'prompt-cross-window-preferences'
-  const timeOrigin = await main.evaluate(() => performance.timeOrigin)
-  const syncedPrompt = await pluginSection(...owners.prompt)
-  const enabled = syncedPrompt.getByLabel('自动预测', { exact: true })
-  await enabled.uncheck()
-  await main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}] .pp-inline-active`).waitFor({ state: 'hidden' })
-  assert.equal(await main.locator('[data-dsh-prompt-shortcut]:visible').count(), 0, 'Disabling predictions also hides the shortcut guide')
-  const guideContextAfter = await guideContext.boundingBox()
-  assert.ok(guideContextAfter)
-  assert.ok(Math.abs(guideContextAfter.x - guideContextBefore.x) <= 1, 'Hiding the guide must not move the real context control horizontally')
-  assert.ok(Math.abs(guideContextAfter.y - guideContextBefore.y) <= 1, 'Hiding the guide must not move the real context control vertically')
-  const hiddenGuideLayout = await main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}] [data-dsh-prompt-shortcut]`)
-    .evaluate(element => { const style = getComputedStyle(element); return { display: style.display, visibility: style.visibility } })
-  assert.notEqual(hiddenGuideLayout.display, 'none')
-  assert.equal(hiddenGuideLayout.visibility, 'hidden')
-  passed('prediction-guide-hiding-preserves-native-context-control-position', { before: guideContextBefore, after: guideContextAfter, hiddenGuideLayout })
-  const unsent = 'UNSENT_DRAFT_MUST_SURVIVE_SETTINGS'
-  await composer(sessionB).fill(unsent)
-  assert.equal(await main.locator('[data-dsh-prompt-shortcut]:visible').count(), 0, 'Typing a draft must not retain the prediction guide')
-  const budgetChoice = syncedPrompt.locator('select').filter({ has: settings.locator('option[value="eco"]') })
-  await budgetChoice.selectOption('balanced')
-  await budgetChoice.selectOption('eco')
-  await enabled.check()
-  assert.equal(await composer(sessionB).innerText(), unsent, 'Settings changes preserve the unsent draft')
-  assert.equal(await main.evaluate(() => performance.timeOrigin), timeOrigin, 'Cross-window preferences never reload main')
-  assert.equal(await main.locator(`[data-conversation-session=${JSON.stringify(sessionB)}] .pp-inline-active`).count(), 0,
-    'The vendor dismisses a suggestion for the current turn once the user types; settings must not resurrect it over the draft')
-  await assertNoSettingsPets(originalState.pet.displayName)
-  await checkpoint('prompt-live-preferences-draft-preserved', settings)
-  await dock.close()
-  dock = settings = undefined
-  passed('prompt-preferences-sync-without-main-reload-or-draft-loss')
-  await switchSession(sessionA)
-  await waitForGhost(sessionA, suggestions.A)
-  const predictionCount = report.requests.filter(row => row.kind === 'prediction').length
-  assert.equal(predictionCount, 2, 'One actual model prediction per completed session turn; revisiting uses the vendor cache')
-  assert.equal(report.promptSubmissions.length, 2, 'Both fixture turns must traverse the real Session prompt API')
-  await composer(sessionA).click()
-  await composer(sessionA).press('Tab')
-  await main.waitForFunction(({ id, suggestion }) => [...document.querySelectorAll('[data-conversation-session]')].some(owner =>
-    owner.getAttribute('data-conversation-session') === id && owner.querySelector('[data-composer-input]')?.textContent === suggestion),
-  { id: sessionA, suggestion: suggestions.A }, { timeout: 30_000 })
-  assert.equal(await composer(sessionA).innerText(), suggestions.A)
-  assert.equal(await main.locator('[data-dsh-prompt-shortcut]:visible').count(), 0, 'Tab acceptance removes the ghost suggestion and its guide together')
-  assert.equal(report.requests.filter(row => row.kind === 'prediction').length, predictionCount)
-  const sessionState = await main.evaluate(id => globalThis.__releasePluginsFixture.snapshot(id), sessionA)
-  assert.equal(sessionState.running, false, 'Tab accepts a draft without sending a new turn')
-  assert.equal(report.promptSubmissions.length, 2, 'Tab must not submit a third prompt')
-  await checkpoint('prompt-tab-draft-only')
-  await switchSession(sessionB)
-  assert.equal(await composer(sessionB).innerText(), unsent, 'Navigating to accept A must also preserve the unsent B draft')
-  passed('prompt-local-model-late-response-session-switch-tab', { sessionA, sessionB, predictionCount })
+  await verifyPromptSessions({ companionName: originalState.pet.displayName })
 
   stage = 'browser-visiblewindow-dom'
   const opened = await post('open')
@@ -754,8 +769,13 @@ try { await verify() } catch (error) {
   }
   server.closeAllConnections()
   await new Promise(resolveClose => server.close(resolveClose))
-  if (promptOnly && !failure && (report.requests.filter(row => row.kind === 'prediction').length !== 1 || report.promptSubmissions.length !== 1)) {
-    failure = new Error('A second prediction or prompt appeared before shutdown')
+  if ((promptOnly || promptSessionsOnly) && !failure) {
+    const expected = promptSessionsOnly ? ['A', 'B'] : ['B']
+    const predictions = report.requests.filter(row => row.kind === 'prediction')
+    if (report.promptSubmissions.length !== expected.length || predictions.length !== expected.length
+      || !expected.every(session => predictions.some(row => row.session === session && row.promptPilotInstruction && row.completed))) {
+      failure = new Error('Expected one submitted turn and one completed Prompt Pilot prediction per selected session through shutdown')
+    }
   }
   report.cleanup = { passed: cleanupErrors.length === 0, trackedPids: [...trackedPids], errors: cleanupErrors }
   if (cleanupErrors.length) failure ??= new Error('Release plugin cleanup failed: ' + cleanupErrors.join('; '))
