@@ -35,6 +35,8 @@ interface WatchOptions {
 
 interface RuleObservation {
   root?: string
+  debounceDeadline?: number
+  queued?: boolean
   dispose?: () => void
   timer?: ReturnType<typeof setTimeout>
 }
@@ -236,12 +238,22 @@ export class FolderWatchRules {
       observation = {}
       this.observations.set(rule.id, observation)
     }
-    if (observation.timer !== undefined && !reset) return
+    if (observation.queued || (observation.timer !== undefined && !reset)) return
+    if (reset) {
+      // A busy file must not postpone checking stable neighbours indefinitely.
+      const now = performance.now()
+      observation.debounceDeadline ??= now + STABILITY_MS
+      if (observation.timer !== undefined && now >= observation.debounceDeadline) return
+      delay = Math.min(delay, Math.max(0, observation.debounceDeadline - now))
+    }
     clearTimeout(observation.timer)
     observation.timer = setTimeout(() => {
       observation.timer = undefined
+      observation.debounceDeadline = undefined
+      observation.queued = true
       void this.enqueue(async () => {
-        if (this.stopped || this.observations.get(rule.id) !== observation || observation.timer !== undefined) return
+        observation.queued = false
+        if (this.stopped || this.observations.get(rule.id) !== observation) return
         const current = (await this.load()).find(entry => entry.id === rule.id)
         if (current !== undefined) await this.inspect(current)
       }).catch(() => {

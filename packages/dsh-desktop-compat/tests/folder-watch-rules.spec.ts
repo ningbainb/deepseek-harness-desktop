@@ -111,6 +111,32 @@ describe('folder watcher', () => {
     expect(resolve).not.toHaveBeenCalled()
   })
 
+  it('archives a stable file while another file keeps generating native events', async () => {
+    const { inbox, archive, file, resolveWorkspace } = await fixture()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    let changed!: (event: string, name: string | null) => void
+    const rules = new FolderWatchRules(file, resolveWorkspace, { subscribe: (_root, onChange) => {
+      changed = onChange
+      return () => {}
+    } })
+    watchers.push(rules)
+    await rules.create('alice', 'registered', 'inbox', 'archive', new AbortController().signal)
+    rules.start()
+    await rules.list('alice')
+
+    await writeFile(join(inbox, 'finished.txt'), 'complete')
+    changed('rename', 'inbox/finished.txt')
+    for (let i = 1; i <= 70; i++) {
+      await writeFile(join(inbox, 'busy.txt'), 'x'.repeat(i))
+      changed('change', 'inbox/busy.txt')
+      await vi.advanceTimersByTimeAsync(500)
+      await rules.list('alice')
+    }
+    expect(await readFile(join(archive, 'finished.txt'), 'utf8')).toBe('complete')
+    expect(await readFile(join(inbox, 'busy.txt'), 'utf8')).toBe('x'.repeat(70))
+    await expect(readFile(join(archive, 'busy.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('polls in recovery and returns to native events after the handle recovers', async () => {
     const { inbox, archive, file, resolveWorkspace } = await fixture()
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
