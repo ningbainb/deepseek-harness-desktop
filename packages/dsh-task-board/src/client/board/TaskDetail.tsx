@@ -12,7 +12,7 @@ import { MANUAL_STATUSES, type ExecutionRecord, type TaskRecord, type TaskStatus
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
 import { ConfirmDialog } from './ConfirmDialog.tsx'
-import { formatTime } from './TaskCard.tsx'
+import { formatScheduleTime, formatTime } from './TaskCard.tsx'
 import { EvidencePanel } from './EvidencePanel.tsx'
 import { PersistenceNotice } from './PersistenceNotice.tsx'
 import type { PersistenceStatus } from '../../core/persistence.ts'
@@ -121,8 +121,8 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
     ? t('detail.schedule.notScheduled')
     : nextRunAt <= Date.now()
       ? t('detail.schedule.dueSoon')
-      : new Date(nextRunAt).toLocaleString()
-  const lastLabel = lastTriggeredAt === undefined ? '—' : new Date(lastTriggeredAt).toLocaleString()
+      : formatScheduleTime(nextRunAt, schedule?.timezone)
+  const lastLabel = lastTriggeredAt === undefined ? '—' : formatScheduleTime(lastTriggeredAt, schedule?.timezone)
 
   return (
     <section className={css.detailSection}>

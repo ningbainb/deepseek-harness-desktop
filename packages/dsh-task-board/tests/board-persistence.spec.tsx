@@ -27,6 +27,23 @@ async function mount(initialTask?: TaskRecord) {
   return { store, saved: () => saved, container }
 }
 
+it.each(['UTC', 'Asia/Shanghai', undefined])('shows schedule times in the indicated zone (%s)', async timezone => {
+  const nextRunAt = Date.now() + 86_400_000
+  const lastTriggeredAt = nextRunAt - 86_400_000
+  const { container } = await mount({
+    ...createTask({ title: 'Daily briefing', description: '', prompt: 'Prepare a checklist.' }, 1, 'routine'),
+    personalRoutineOwner: 'local:test',
+    schedule: { cron: '0 9 * * *', enabled: true, nextRunAt, lastTriggeredAt, ...(timezone && { timezone }) },
+  })
+  const detail = container.querySelector('[role="dialog"]')!.textContent
+  const next = new Date(nextRunAt).toLocaleString(undefined, { timeZone: timezone })
+  expect(detail).toContain(next)
+  expect(detail).toContain(new Date(lastTriggeredAt).toLocaleString(undefined, { timeZone: timezone }))
+  const tooltip = Array.from(container.querySelectorAll('[title]')).find(node => node.getAttribute('title')?.includes(next))
+  expect(tooltip).toBeDefined()
+  if (timezone) expect(tooltip!.getAttribute('title')).toContain(timezone)
+})
+
 it.each(['blur', 'preset'])('preserves a due personal routine when confirming its unchanged cron via %s', async action => {
   const due = Date.parse('2026-01-02T09:00:00Z')
   const schedule = { cron: '0 9 * * *', timezone: 'UTC', enabled: true, nextRunAt: due, lastTriggeredAt: due - 86_400_000 }

@@ -13,6 +13,10 @@ import { executionLabel } from '../../core/tasks.ts'
 import { t } from '../locales.ts'
 import css from '../board.module.css'
 
+export function formatScheduleTime(ms: number, timeZone?: string): string {
+  return new Date(ms).toLocaleString(undefined, { timeZone })
+}
+
 /** Compact relative/absolute time label. */
 export function formatTime(ms: number): string {
   const date = new Date(ms)
@@ -44,7 +48,7 @@ function TaskCardInner({ task, onClick }: { task: TaskRecord; onClick: () => voi
           <span
             className={css.cardSchedule}
             title={task.schedule.nextRunAt !== undefined
-              ? `${t('card.scheduled')} · ${new Date(task.schedule.nextRunAt).toLocaleString()}`
+              ? [t('card.scheduled'), formatScheduleTime(task.schedule.nextRunAt, task.schedule.timezone), task.schedule.timezone].filter(Boolean).join(' · ')
               : t('card.scheduled')}
           >
             {t('card.scheduled')}
