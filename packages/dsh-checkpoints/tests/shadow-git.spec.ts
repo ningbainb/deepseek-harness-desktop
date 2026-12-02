@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -651,6 +651,26 @@ describe('isolated workspace checkpoints', () => {
     } finally { edit.mockRestore(); fail.mockRestore(); engine.dispose() }
     const reopened = fixtureEngine({ homePath, gitPath })
     expect((await reopened.list(workspace))[0]?.source).toBe('pre-restore')
+  }, 30_000)
+
+  it('does not report success when an editor changes a restored file before the last replacement', async () => {
+    const { workspace, engine } = await fixture()
+    const first = join(workspace, 'first.txt')
+    const second = join(workspace, 'second.txt')
+    await writeFile(first, 'old first')
+    await writeFile(second, 'old second')
+    const { checkpointId } = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    await writeFile(first, 'current first')
+    await writeFile(second, 'current second')
+    const { token } = await engine.previewRestore(workspace, checkpointId)
+    await expect(engine.restore(workspace, { checkpointId, sessionId, token,
+      beforeApply() {
+        if (readFileSync(first, 'utf8') === 'old first') writeFileSync(first, 'concurrent edit')
+      },
+    })).rejects.toThrow('saved pre-restore checkpoint')
+    expect(await readFile(first, 'utf8')).toBe('concurrent edit')
+    expect(await readFile(second, 'utf8')).toBe('current second')
+    expect((await engine.list(workspace, sessionId))[0]?.source).toBe('pre-restore')
   }, 30_000)
 
   it('preserves the durable undo checkpoint if authorization is revoked mid-restore', async () => {

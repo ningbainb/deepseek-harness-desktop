@@ -691,6 +691,14 @@ export class ShadowGit {
           }
         }
         const tree = await this.#workingTree(repository, undefined, true)
+        // An editor may have saved an earlier file while the remaining batches were applied.
+        for (const path of paths) {
+          const actual = tree.entries.get(path)
+          const expected = plan.target.get(path)
+          if (actual?.id !== expected?.id || actual?.mode !== expected?.mode) {
+            throw new Error('The workspace changed during checkpoint restore')
+          }
+        }
         const checkpoint = await this.#record(repository, { ...origin, source: 'restore' }, tree, summarize(plan.files))
         return { checkpoint, undoCheckpoint, files: plan.files }
       } catch (error) {
