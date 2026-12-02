@@ -498,6 +498,7 @@ export function installSessionPersistenceRecovery(
 
   const skippedPaths = new Set<string>()
   const recoveredPaths = new Set<string>()
+  const pendingHeaders = new Map<string, Promise<boolean>>()
   const pendingRecoveries = new Map<string, Promise<unknown>>()
   const hadOwnHeaderReader = Object.prototype.hasOwnProperty.call(backend, 'readFirstZstdLine')
   const hadOwnStoredLogReader = Object.prototype.hasOwnProperty.call(backend, 'readStoredLog')
@@ -522,16 +523,47 @@ export function installSessionPersistenceRecovery(
     }
   }
 
+  async function repairHeader(path: string, signal?: AbortSignal): Promise<boolean> {
+    signal?.throwIfAborted()
+    const active = pendingHeaders.get(path)
+    if (active !== undefined) {
+      try {
+        const repaired = await active
+        signal?.throwIfAborted()
+        return repaired
+      } catch {
+        // A cancelled listing relinquishes the repair. A still-live reader may retry.
+        signal?.throwIfAborted()
+        return repairHeader(path, signal)
+      }
+    }
+    const pending = recoverPlaintextZstdArtifact(path, signal).catch(() => {
+      signal?.throwIfAborted()
+      return false
+    })
+    pendingHeaders.set(path, pending)
+    try { return await pending } finally { pendingHeaders.delete(path) }
+  }
+
   const wrappedHeaderReader: ReadFirstZstdLine | undefined = typeof originalHeaderReader === 'function'
     ? async function (this: JsonlSessionPersistenceTarget, path, signal) {
       try {
         return await originalHeaderReader.call(this, path, signal)
       } catch (error) {
         if (!isConfirmedSessionRecoveryError(error)) throw error
-        const recovered = await recoverPlaintextZstdArtifact(path, signal).catch(() => false)
+        const recovered = await repairHeader(path, signal)
+        signal?.throwIfAborted()
         if (recovered) {
+          const header = await originalHeaderReader.call(this, path, signal)
           noteRecovered(path, SESSION_RECOVERED_KIND)
-          return originalHeaderReader.call(this, path, signal)
+          return header
+        }
+        // The initial native read may have failed just before a different scan
+        // finished its repair. Check the current file before omitting its session.
+        if (recoveredPaths.has(path)) {
+          try { return await originalHeaderReader.call(this, path, signal) } catch (retryError) {
+            if (!isConfirmedSessionRecoveryError(retryError)) throw retryError
+          }
         }
         noteSkipped(typeof path === 'string' ? path : '<unknown-session-path>', SESSION_RECOVERY_KIND)
         return undefined

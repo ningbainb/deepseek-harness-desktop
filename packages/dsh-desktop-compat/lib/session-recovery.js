@@ -402,6 +402,7 @@ function installSessionPersistenceRecovery(target, { onSkipped = () => {}, onRec
 	if (typeof originalHeaderReader !== "function" && typeof originalStoredLogReader !== "function" && typeof originalMigrationReader !== "function") return noOpInstall();
 	const skippedPaths = /* @__PURE__ */ new Set();
 	const recoveredPaths = /* @__PURE__ */ new Set();
+	const pendingHeaders = /* @__PURE__ */ new Map();
 	const pendingRecoveries = /* @__PURE__ */ new Map();
 	const hadOwnHeaderReader = Object.prototype.hasOwnProperty.call(backend, "readFirstZstdLine");
 	const hadOwnStoredLogReader = Object.prototype.hasOwnProperty.call(backend, "readStoredLog");
@@ -426,14 +427,44 @@ function installSessionPersistenceRecovery(target, { onSkipped = () => {}, onRec
 			});
 		} catch {}
 	};
+	async function repairHeader(path, signal) {
+		signal?.throwIfAborted();
+		const active = pendingHeaders.get(path);
+		if (active !== void 0) try {
+			const repaired = await active;
+			signal?.throwIfAborted();
+			return repaired;
+		} catch {
+			signal?.throwIfAborted();
+			return repairHeader(path, signal);
+		}
+		const pending = recoverPlaintextZstdArtifact(path, signal).catch(() => {
+			signal?.throwIfAborted();
+			return false;
+		});
+		pendingHeaders.set(path, pending);
+		try {
+			return await pending;
+		} finally {
+			pendingHeaders.delete(path);
+		}
+	}
 	const wrappedHeaderReader = typeof originalHeaderReader === "function" ? async function(path, signal) {
 		try {
 			return await originalHeaderReader.call(this, path, signal);
 		} catch (error) {
 			if (!isConfirmedSessionRecoveryError(error)) throw error;
-			if (await recoverPlaintextZstdArtifact(path, signal).catch(() => false)) {
+			const recovered = await repairHeader(path, signal);
+			signal?.throwIfAborted();
+			if (recovered) {
+				const header = await originalHeaderReader.call(this, path, signal);
 				noteRecovered(path, SESSION_RECOVERED_KIND);
-				return originalHeaderReader.call(this, path, signal);
+				return header;
+			}
+			if (recoveredPaths.has(path)) try {
+				return await originalHeaderReader.call(this, path, signal);
+			} catch (retryError) {
+				if (!isConfirmedSessionRecoveryError(retryError)) throw retryError;
 			}
 			noteSkipped(typeof path === "string" ? path : "<unknown-session-path>", SESSION_RECOVERY_KIND);
 			return;

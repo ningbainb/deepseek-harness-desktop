@@ -221,6 +221,56 @@ describe('session persistence recovery', () => {
     }
   })
 
+  it('returns the repaired header to every concurrent listing without reporting a missing session', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'dsh-session-header-list-'))
+    const path = join(directory, 'session.jsonl.zstd')
+    const source = JSON.stringify(legacyHeader) + '\n'
+    const allRead = Promise.withResolvers<void>()
+    let firstReads = 0
+    const target = { readFirstZstdLine: async (candidate: string) => {
+      const bytes = await readFile(candidate)
+      if (bytes[0] === 0x7b) {
+        if (++firstReads === 6) allRead.resolve()
+        await allRead.promise
+        throw new Error(CONFIRMED_SESSION_RECOVERY_ERROR)
+      }
+      return (await zstdDecompressAsync(bytes)).toString('utf8')
+    } }
+    const install = installSessionPersistenceRecovery(target)
+    try {
+      await writeFile(path, source)
+      const results = await Promise.all(Array.from({ length: 6 }, () => target.readFirstZstdLine(path)))
+      expect(results).toEqual(Array(6).fill(source))
+      expect(install.getSkippedCount()).toBe(0)
+      expect(install.getRecoveredCount()).toBe(1)
+      expect(await readFile(path + '.desktop-plaintext-backup-v3.4.0', 'utf8')).toBe(source)
+    } finally {
+      install.restore()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('does not mark a cancelled listing as a missing session', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'dsh-session-header-abort-'))
+    const path = join(directory, 'session.jsonl.zstd')
+    const controller = new AbortController()
+    const reason = new Error('listing cancelled')
+    const target = { readFirstZstdLine: async (_candidate: string, _signal: AbortSignal) => {
+      controller.abort(reason)
+      throw new Error(CONFIRMED_SESSION_RECOVERY_ERROR)
+    } }
+    const install = installSessionPersistenceRecovery(target)
+    try {
+      await writeFile(path, JSON.stringify(legacyHeader) + '\n')
+      await expect(target.readFirstZstdLine(path, controller.signal)).rejects.toBe(reason)
+      expect(install.getSkippedCount()).toBe(0)
+      expect(await readdir(directory)).toEqual(['session.jsonl.zstd'])
+    } finally {
+      install.restore()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it('normalizes only origin default in a released-v0 permission preset and preserves the source', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'dsh-session-permission-preset-'))
     const path = join(directory, 'session.jsonl.zstd')
