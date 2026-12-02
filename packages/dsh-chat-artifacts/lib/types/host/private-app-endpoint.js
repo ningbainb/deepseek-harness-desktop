@@ -125,7 +125,8 @@ export function openSqliteEndpoint(options) {
         });
     }
     function exportSync(principal) {
-        const snapshot = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? ORDER BY app');
+        // Carry sidebar order in the existing backup array, newest first.
+        const snapshot = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? ORDER BY updated_at DESC, app');
         const total = db.prepare(`
       SELECT COALESCE(SUM(value.bytes), 0) AS bytes FROM private_app_value AS value
       JOIN private_app AS app USING (principal, app) WHERE app.principal = ?
@@ -152,8 +153,9 @@ export function openSqliteEndpoint(options) {
             const newRecords = records.filter(record => !app.get(principal, record.id));
             if (Number(appCount.get(principal)?.count) + newRecords.length > 128)
                 return fail('app-limit');
-            for (const { id, revision, pinned, bundle } of newRecords) {
-                insert.run(principal, id, JSON.stringify(bundle.definition), revision, pinned ? 1 : 0, Date.now());
+            const restoredAt = Date.now();
+            for (const [index, { id, revision, pinned, bundle }] of newRecords.entries()) {
+                insert.run(principal, id, JSON.stringify(bundle.definition), revision, pinned ? 1 : 0, restoredAt - index);
                 for (const item of bundle.entries) {
                     const entry = encodeEntry(item.key, item.value);
                     set.run(principal, id, entry.key, entry.json, entry.bytes);
@@ -207,7 +209,7 @@ export function openSqliteEndpoint(options) {
             if (operation === 'sync-restore')
                 return restoreSync(owner.principal, args[2]);
             if (operation === 'list-pinned') {
-                const pinned = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? AND pinned = 1 ORDER BY updated_at DESC');
+                const pinned = db.prepare('SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? AND pinned = 1 ORDER BY updated_at DESC, app');
                 return pinned.all(owner.principal).map(row => describe(String(row.app), row).card);
             }
             if (operation === 'create')

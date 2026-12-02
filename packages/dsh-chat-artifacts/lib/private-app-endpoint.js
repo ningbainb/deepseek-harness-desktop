@@ -196,7 +196,7 @@ function openSqliteEndpoint(options) {
 		});
 	}
 	function exportSync(principal) {
-		const snapshot = db.prepare("SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? ORDER BY app");
+		const snapshot = db.prepare("SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? ORDER BY updated_at DESC, app");
 		const total = db.prepare(`
       SELECT COALESCE(SUM(value.bytes), 0) AS bytes FROM private_app_value AS value
       JOIN private_app AS app USING (principal, app) WHERE app.principal = ?
@@ -227,8 +227,9 @@ function openSqliteEndpoint(options) {
 		return transaction(db, () => {
 			const newRecords = records.filter((record) => !app.get(principal, record.id));
 			if (Number(appCount.get(principal)?.count) + newRecords.length > 128) return fail("app-limit");
-			for (const { id, revision, pinned, bundle } of newRecords) {
-				insert.run(principal, id, JSON.stringify(bundle.definition), revision, pinned ? 1 : 0, Date.now());
+			const restoredAt = Date.now();
+			for (const [index, { id, revision, pinned, bundle }] of newRecords.entries()) {
+				insert.run(principal, id, JSON.stringify(bundle.definition), revision, pinned ? 1 : 0, restoredAt - index);
 				for (const item of bundle.entries) {
 					const entry = encodeEntry(item.key, item.value);
 					set.run(principal, id, entry.key, entry.json, entry.bytes);
@@ -283,7 +284,7 @@ function openSqliteEndpoint(options) {
 			if (!owner.app.startsWith("app_")) return fail("invalid");
 			if (operation === "sync-export") return exportSync(owner.principal);
 			if (operation === "sync-restore") return restoreSync(owner.principal, args[2]);
-			if (operation === "list-pinned") return db.prepare("SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? AND pinned = 1 ORDER BY updated_at DESC").all(owner.principal).map((row) => describe(String(row.app), row).card);
+			if (operation === "list-pinned") return db.prepare("SELECT app, definition, revision, pinned FROM private_app WHERE principal = ? AND pinned = 1 ORDER BY updated_at DESC, app").all(owner.principal).map((row) => describe(String(row.app), row).card);
 			if (operation === "create") return addApp(owner, args[2], []);
 			if (operation === "import") {
 				const bundle = parsePrivateAppBundle(args[2]);

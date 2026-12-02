@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
-import { APP_STORAGE_QUOTA, APP_VALUE_LIMIT, parsePrivateAppBundle } from '../src/core/private-app.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { openSqliteEndpoint } from '../src/host/private-app-endpoint.ts'
+import { APP_STORAGE_QUOTA, APP_VALUE_LIMIT, parsePrivateAppBundle, parsePrivateAppSyncRecords } from '../src/core/private-app.ts'
 import { PrivateAppStore } from '../src/host/private-app-store.ts'
 
 const cleanups: (() => Promise<void>)[] = []
@@ -23,6 +24,27 @@ async function fixture() {
 }
 
 describe('private app SQLite storage', () => {
+  it('restores the visible order of sidebar pins from a backup', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-private-app-pins-'))
+    const source = openSqliteEndpoint({ path: join(root, 'source.sqlite') })
+    cleanups.push(async () => { source.close(); await rm(root, { recursive: true, force: true }) })
+    const ids = ['1', '2', '3'].map(digit => 'app_' + digit.repeat(32))
+    const { store } = await fixture()
+    const clock = vi.spyOn(Date, 'now')
+    try {
+      for (const id of ids) source.dispatch('create', ['owner', id, { kind: 'ledger', title: 'Expenses' }])
+      for (const [index, id] of [ids[2], ids[0], ids[1]].entries()) {
+        clock.mockReturnValue(1_800_000_000_000 + index)
+        source.dispatch('pin', ['owner', id, true])
+      }
+    } finally { clock.mockRestore() }
+    const sourcePins = source.dispatch('list-pinned', ['owner', ids[0]])
+    expect(sourcePins).toMatchObject([{ appId: ids[1] }, { appId: ids[0] }, { appId: ids[2] }])
+    const backup = parsePrivateAppSyncRecords(source.dispatch('sync-export', ['owner', ids[0]]))
+    await expect(store.restoreSync('owner', backup)).resolves.toEqual({ added: 3, skipped: 0 })
+    await expect(store.pinned('owner')).resolves.toEqual(sourcePins)
+  })
+
   it('persists a reviewed legacy flashcard and preserves its original due date until review', async () => {
     const { store, open } = await fixture()
     const { card } = await store.create('owner', { kind: 'flashcards', title: 'Review' })
