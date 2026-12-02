@@ -1048,6 +1048,45 @@
       }
     },
     {
+      "packageName": "@ningbainb/dsh-council",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-council/package.json",
+      "license": "BSD-3-Clause",
+      "compatibility": null,
+      "installScripts": [],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "6.0.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-council build",
+          "pnpm --filter @ningbainb/dsh-council test",
+          "pnpm --filter @ningbainb/dsh-council typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
       "packageName": "@ningbainb/dsh-data-location",
       "version": "0.1.0",
       "manifestPath": "packages/dsh-data-location/package.json",
@@ -1852,6 +1891,50 @@
           "pnpm --filter @ningbainb/dsh-user-scope build",
           "pnpm --filter @ningbainb/dsh-user-scope test",
           "pnpm --filter @ningbainb/dsh-user-scope typecheck"
+        ]
+      },
+      "ci": {
+        "workflow": ".github/workflows/desktop-ci.yml",
+        "status": "not-recorded"
+      },
+      "smoke": {
+        "date": "2026-09-10",
+        "status": "not-recorded"
+      },
+      "desktopVerified": false,
+      "requirementsSatisfied": {
+        "license": true,
+        "exactVersion": true,
+        "compatibilityDeclared": false,
+        "buildDeclared": true,
+        "testsDeclared": true,
+        "ciPassed": false,
+        "smokePassed": false
+      }
+    },
+    {
+      "packageName": "@ningbainb/dsh-utility-kit",
+      "version": "0.1.0",
+      "manifestPath": "packages/dsh-utility-kit/package.json",
+      "license": "BSD-3-Clause",
+      "compatibility": null,
+      "installScripts": [
+        {
+          "name": "prepare",
+          "command": "tsdown --config-loader native"
+        }
+      ],
+      "build": {
+        "declared": true,
+        "status": "not-recorded"
+      },
+      "testCombination": {
+        "desktopVersion": "6.0.0",
+        "upstreamVersion": "0.2.3-alpha.2",
+        "commands": [
+          "pnpm --filter @ningbainb/dsh-utility-kit build",
+          "pnpm --filter @ningbainb/dsh-utility-kit test",
+          "pnpm --filter @ningbainb/dsh-utility-kit typecheck"
         ]
       },
       "ci": {

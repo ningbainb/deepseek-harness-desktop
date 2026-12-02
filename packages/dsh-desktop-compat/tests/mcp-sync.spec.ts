@@ -1,4 +1,4 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -20,7 +20,7 @@ describe('cross-CLI MCP transaction', () => {
   const sourceConfig = `{"mcpServers":{"${name}":{"type":"http","url":"${url}"}}}\n`
 
   beforeEach(async () => {
-    root = await mkdtemp(join(tmpdir(), 'dsh-mcp-fixture-'))
+    root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-mcp-fixture-'))
     home = join(root, 'home')
     state = join(root, 'state')
     claude = join(home, '.claude.json')

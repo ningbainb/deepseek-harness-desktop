@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -20,7 +20,7 @@ afterEach(async () => {
 })
 
 async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-folder-watch-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'dsh-folder-watch-'))
   roots.push(root)
   const workspace = join(root, 'workspace')
   const inbox = join(workspace, 'inbox')
