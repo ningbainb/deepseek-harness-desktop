@@ -166,9 +166,28 @@ test('hide-main recapture hides the main window, opens a fresh overlay without c
   const [secondOverlay] = await secondReady
   assert.equal(secondOverlay.preview.canHideMain, false)
   f.emitOverlay(secondOverlay, 'desktop:screenshot-overlay-ready', requestId)
+  f.emitOverlay(firstOverlay, 'desktop:screenshot-overlay-finish', requestId, { left: 0, top: 0, right: 1, bottom: 1 })
+  firstOverlay.webContents.emit('render-process-gone')
+  assert.equal(f.cropCalls(), 0)
+  assert.equal(secondOverlay.isDestroyed(), false)
 
   const cancelled = once(f.sent, 'cancel')
   f.emitOverlay(secondOverlay, 'desktop:screenshot-overlay-cancel', requestId)
   await cancelled
   assert.equal(f.showCalls(), 1, 'cancelling after hide-main must restore the main window')
+})
+
+test('renderer loss during hidden recapture restores the window without sending to another frame', async t => {
+  const f = fixture(t)
+  f.hotkeys.get(SCREENSHOT_SHORTCUT)()
+  const { requestId } = f.frames.at(-1)
+  const preview = once(f.overlays, 'preview')
+  f.emitMain('desktop:screenshot-start-result', requestId)
+  const [overlay] = await preview
+  f.emitOverlay(overlay, 'desktop:screenshot-overlay-ready', requestId)
+  f.emitOverlay(overlay, 'desktop:screenshot-overlay-hide-main', requestId)
+  f.contents.mainFrame = { ...f.contents.mainFrame }
+  f.contents.emit('render-process-gone')
+  assert.equal(f.showCalls(), 1)
+  assert.deepEqual(f.frames.map(frame => frame.phase), ['start'])
 })
