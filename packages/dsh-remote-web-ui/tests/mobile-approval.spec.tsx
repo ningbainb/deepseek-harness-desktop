@@ -43,6 +43,26 @@ const review = async () => fireEvent.click(await button('Review request'))
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+it('drops stale approvals and reloads the list when the mobile long poll stops responding', async () => {
+  const deadline = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
+    ms > 25_000 && !deadline.signal.aborted ? deadline.signal : new AbortController().signal)
+  const follow = vi.fn<Route>((_, signal) => new Promise((_, reject) => {
+    signal!.addEventListener('abort', () => reject(new Error('connection lost')), { once: true })
+  }))
+  try {
+    show({ review: () => ok(detail('r1')), follow })
+    await review()
+    await button('Allow once')
+    await waitFor(() => expect(follow).toHaveBeenCalledOnce())
+    await act(async () => deadline.abort())
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull()
+    await screen.findByRole('button', { name: 'Review request' }, { timeout: 2500 })
+  } finally {
+    timeout.mockRestore()
+  }
+})
+
 it('keeps the full arguments and both explicit choices together in the reviewed tool region', async () => {
   const args = JSON.stringify({ path: 'reports/' + 'x'.repeat(160) }, null, 2)
   const decide = vi.fn<Route>()

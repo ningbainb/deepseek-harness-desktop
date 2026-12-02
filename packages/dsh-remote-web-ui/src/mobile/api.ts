@@ -156,7 +156,10 @@ export type ApprovalDetail = NonNullable<ReturnType<WorkbenchService['detail']>>
 export type ApprovalDecision = Parameters<WorkbenchService['decide']>[1]
 
 export function readActivity(cursor: string | undefined, signal: AbortSignal) {
-  return callUnary<WorkbenchSnapshot | null>('workbench.read', { cursor }, signal)
+  // The Host waits up to 25 seconds for changes. Bound silent network stalls
+  // so useActivity can discard stale reviews and reconnect without a cursor.
+  const deadline = AbortSignal.timeout(cursor === undefined ? 15_000 : 40_000)
+  return callUnary<WorkbenchSnapshot | null>('workbench.read', { cursor }, AbortSignal.any([signal, deadline]))
 }
 
 /** The Host masks closed and inaccessible requests with the same response. */
