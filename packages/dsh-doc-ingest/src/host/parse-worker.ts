@@ -222,7 +222,7 @@ async function readOffice(request: DocumentRequest): Promise<DocumentResult> {
   } else {
     const key = createHash('sha256').update(format).update(bytes).digest('hex')
     const checked = archiveChecks.has(key)
-    if (!checked || formulas) await validateArchive(bytes, format, formulas, checked)
+    if (!checked || formulas?.index) await validateArchive(bytes, format, formulas?.index, checked)
     archiveChecks.delete(key)
     if (archiveChecks.size >= MAX_ARCHIVE_CHECKS) archiveChecks.delete(archiveChecks.values().next().value!)
     archiveChecks.add(key)
@@ -264,9 +264,14 @@ async function readOffice(request: DocumentRequest): Promise<DocumentResult> {
   } else if (format === 'xlsx' || format === 'ods') {
     ast.content = sheets
   }
-  const { value } = await ast.to('md', { includeImages: false })
   const sheetNames = ast.content.filter(node => node.type === 'sheet').map(node => node.metadata?.sheetName)
     .filter((name): name is string => name !== undefined)
+  // Only visible, selected sheets count against the formula budget. The first
+  // archive pass checked every member and indexed workbook relationships.
+  if (formulas && (format === 'xlsx' || format === 'ods') && sheetNames.length) {
+    await validateArchive(bytes, format, formulas.select(sheetNames), true)
+  }
+  const { value } = await ast.to('md', { includeImages: false })
   const fullMarkdown = value + (formulas?.markdown(sheetNames) ?? '')
   const markdown = selection.section === undefined ? fullMarkdown : selectHeading(fullMarkdown, selection.section)
   return { metadata, markdown: normalizeMarkdown(markdown) }

@@ -1,4 +1,4 @@
-import { basename } from 'node:path/posix'
+import { resolve } from 'node:path/posix'
 import type { DOMParser, Element } from 'linkedom'
 
 interface Formula {
@@ -6,7 +6,10 @@ interface Formula {
   expression: string
 }
 
-type MarkdownFormulas = (sheetNames: readonly string[]) => string
+interface ArchiveParts {
+  shouldRead(name: string): boolean
+  readPart(name: string, data: Buffer): void
+}
 type XmlDocument = ReturnType<DOMParser['parseFromString']>
 
 const MAX_FORMULAS = 5000
@@ -54,9 +57,9 @@ function repeatLength(node: Element, attribute: string): number {
 }
 
 export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Promise<{
-  shouldRead: (name: string) => boolean
-  readPart: (name: string, data: Buffer) => void
-  markdown: MarkdownFormulas
+  index?: ArchiveParts
+  select(sheetNames: readonly string[]): ArchiveParts
+  markdown(sheetNames: readonly string[]): string
 }> {
   const { DOMParser } = await import('linkedom')
   const worksheetFormulas = new Map<string, Formula[]>()
@@ -88,7 +91,7 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
         const path = rel.getAttribute('Target')
         const relation = rel.getAttribute('Type')
         if (id && path && relation?.endsWith('/worksheet') && rel.getAttribute('TargetMode') !== 'External') {
-          idToPart.set(id, basename(path))
+          idToPart.set(id, resolve('/xl', path).slice(1))
         }
       }
     } else {
@@ -104,16 +107,16 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
           if (/^\d{1,8}$/u.test(sharedGroup)) pushFormula(formulas, address, `Shared formula group ${sharedGroup}`)
         }
       }
-      if (formulas.length) worksheetFormulas.set(basename(name), formulas)
+      if (formulas.length) worksheetFormulas.set(name, formulas)
     }
   }
 
-  function readOdsPart(xml: XmlDocument): void {
+  function readOdsPart(xml: XmlDocument, selected: ReadonlySet<string>): void {
     const spreadsheet = selectDescendants(xml, 'spreadsheet')[0]
     if (!spreadsheet) return
     for (const sheet of selectChildren(spreadsheet, 'table')) {
       const name = sheet.getAttribute('table:name')
-      if (!name) continue
+      if (!name || !selected.has(name)) continue
       const formulas: Formula[] = []
       let row = 1
       for (const record of selectDescendants(sheet, 'table-row')) {
@@ -135,17 +138,25 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
   }
 
   return {
-    shouldRead: format === 'ods'
-      ? name => name === 'content.xml'
-      : name => name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels' || /^xl\/worksheets\/[^/]+\.xml$/iu.test(name),
-    readPart(name, data) {
-      const xml = new DOMParser().parseFromString(utf8(data), 'text/xml')
-      if (format === 'xlsx') readXlsxPart(name, xml)
-      else readOdsPart(xml)
+    index: format === 'xlsx' ? {
+      shouldRead: name => name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels',
+      readPart(name, data) { readXlsxPart(name, new DOMParser().parseFromString(utf8(data), 'text/xml')) },
+    } : undefined,
+    select(sheetNames) {
+      const selected = new Set(sheetNames)
+      const parts = new Set(sheetNames.map(name => idToPart.get(sheetToId.get(name) ?? '')))
+      return {
+        shouldRead: name => format === 'ods' ? name === 'content.xml' : parts.has(name),
+        readPart(name, data) {
+          const xml = new DOMParser().parseFromString(utf8(data), 'text/xml')
+          if (format === 'xlsx') readXlsxPart(name, xml)
+          else readOdsPart(xml, selected)
+        },
+      }
     },
     markdown(sheetNames) {
       const sections = sheetNames.flatMap(name => {
-        const key = format === 'ods' ? name : idToPart.get(sheetToId.get(name) ?? '') ?? name
+        const key = format === 'ods' ? name : idToPart.get(sheetToId.get(name) ?? '') ?? ''
         const entries = worksheetFormulas.get(key) ?? []
         if (!entries.length) return []
         return [`\n\n### Formulas in ${markdownLiteral(name)}\n\n${entries.map(({ address, expression }) =>

@@ -8,6 +8,28 @@ import { inspectDocument, readDocument } from '../src/index.ts'
 import { runParseWorker } from '../src/host/worker.ts'
 import { pdfWithStreams, SCAN_IMAGE } from './pdf-fixture.ts'
 
+function workbookWithSheets(sheets: Array<{ name: string; rows: string; hidden?: boolean }>): Uint8Array {
+  const ns = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'
+  const rel = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+  const packageNs = 'http://schemas.openxmlformats.org/package/2006'
+  const types = 'application/vnd.openxmlformats-officedocument.spreadsheetml'
+  const parts: Record<string, Uint8Array> = {}
+  const sheetNames: string[] = [], relationships: string[] = [], contentTypes: string[] = []
+  for (const [index, sheet] of sheets.entries()) {
+    const id = index + 1, part = `worksheets/sheet${id}.xml`
+    sheetNames.push(`<sheet name="${sheet.name}" sheetId="${id}" r:id="rId${id}"${sheet.hidden ? ' state="hidden"' : ''}/>`)
+    relationships.push(`<Relationship Id="rId${id}" Type="${rel}/worksheet" Target="${part}"/>`)
+    contentTypes.push(`<Override PartName="/xl/${part}" ContentType="${types}.worksheet+xml"/>`)
+    parts['xl/' + part] = strToU8(`<worksheet xmlns="${ns}"><sheetData>${sheet.rows}</sheetData></worksheet>`)
+  }
+  // Worksheet data can legally precede the relationship index in the ZIP.
+  parts['[Content_Types].xml'] = strToU8(`<Types xmlns="${packageNs}/content-types"><Override PartName="/xl/workbook.xml" ContentType="${types}.sheet.main+xml"/>${contentTypes.join('')}</Types>`)
+  parts['_rels/.rels'] = strToU8(`<Relationships xmlns="${packageNs}/relationships"><Relationship Id="doc" Type="${rel}/officeDocument" Target="xl/workbook.xml"/></Relationships>`)
+  parts['xl/workbook.xml'] = strToU8(`<workbook xmlns="${ns}" xmlns:r="${rel}"><sheets>${sheetNames.join('')}</sheets></workbook>`)
+  parts['xl/_rels/workbook.xml.rels'] = strToU8(`<Relationships xmlns="${packageNs}/relationships">${relationships.join('')}</Relationships>`)
+  return zipSync(parts, { level: 0 })
+}
+
 let workspace: string
 
 beforeEach(async () => {
@@ -32,15 +54,10 @@ describe('document parser worker', () => {
   }, 15_000)
 
   it('exposes workbook names and extracts the selected sheet only', async () => {
-    const sheet = (name: string) => `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>${name}</t></is></c><c r="B1"><f>40+2</f><v>42</v></c></row></sheetData></worksheet>`
-    await writeFile(join(workspace, 'workbook.xlsx'), zipSync({
-      '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>'),
-      '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="doc" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>'),
-      'xl/workbook.xml': strToU8('<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="第一季度" sheetId="1" r:id="rId1"/><sheet name="第二季度" sheetId="2" r:id="rId2"/></sheets></workbook>'),
-      'xl/_rels/workbook.xml.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>'),
-      'xl/worksheets/sheet1.xml': strToU8(sheet('表一明细')),
-      'xl/worksheets/sheet2.xml': strToU8(sheet('表二明细')),
-    }))
+    const rows = (label: string) => `<row r="1"><c r="A1" t="inlineStr"><is><t>${label}</t></is></c><c r="B1"><f>40+2</f><v>42</v></c></row>`
+    await writeFile(join(workspace, 'workbook.xlsx'), workbookWithSheets([
+      { name: '第一季度', rows: rows('表一明细') }, { name: '第二季度', rows: rows('表二明细') },
+    ]))
     const result = await readDocument(workspace, 'workbook.xlsx', { sheet: '第二季度' })
     expect(result.metadata.sheets).toEqual(['第一季度', '第二季度'])
     expect(result.markdown).toContain('表二明细')
@@ -48,6 +65,39 @@ describe('document parser worker', () => {
     expect(result.markdown).toContain('=40+2')
     expect(result.markdown).not.toContain('表一明细')
   }, 15_000)
+
+  it('charges the formula limit only to selected, visible Excel sheets', async () => {
+    const details = Array.from({ length: 5001 }, (_, n) =>
+      `<row r="${n + 1}"><c r="A${n + 1}"><f>1+2</f><v>3</v></c></row>`).join('')
+    const sheets = [
+      { name: 'Details', rows: details, hidden: false },
+      { name: 'Summary', rows: '<row r="1"><c r="A1"><f>20+22</f><v>42</v></c></row>' },
+    ]
+    await writeFile(join(workspace, 'monthly.xlsx'), workbookWithSheets(sheets))
+    const summary = await readDocument(workspace, 'monthly.xlsx', { sheet: 'Summary' })
+    expect(summary.markdown).toContain('=20+22')
+    expect(summary.markdown).not.toContain('=1+2')
+    await expect(readDocument(workspace, 'monthly.xlsx', { sheet: 'Details' })).rejects.toThrow(/formula data exceeds/i)
+    sheets[0].hidden = true
+    await writeFile(join(workspace, 'monthly.xlsx'), workbookWithSheets(sheets))
+    const visible = await readDocument(workspace, 'monthly.xlsx')
+    expect(visible.markdown).toContain('=20+22')
+    expect(visible.markdown).not.toContain('=1+2')
+  }, 20_000)
+
+  it('ignores formula data from unselected OpenDocument sheets', async () => {
+    const row = (formula: string) => `<table:table-row><table:table-cell table:formula="of:=${formula}" office:value-type="float" office:value="3"><text:p>3</text:p></table:table-cell></table:table-row>`
+    const content = `<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:of="urn:oasis:names:tc:opendocument:xmlns:of:1.2"><office:body><office:spreadsheet>
+      <table:table table:name="Details">${row('1+2').repeat(5001)}</table:table>
+      <table:table table:name="Summary">${row('2+1')}</table:table>
+      </office:spreadsheet></office:body></office:document-content>`
+    await writeFile(join(workspace, 'monthly.ods'), zipSync({
+      mimetype: strToU8('application/vnd.oasis.opendocument.spreadsheet'), 'content.xml': strToU8(content),
+    }, { level: 0 }))
+    const result = await readDocument(workspace, 'monthly.ods', { sheet: 'Summary' })
+    expect(result.markdown).toContain('of:=2+1')
+    expect(result.markdown).not.toContain('of:=1+2')
+  }, 20_000)
 
   it('extracts RTF text and filters credential-like values', async () => {
     await writeFile(join(workspace, 'report.rtf'), '{\\rtf1\\ansi Authorized report.\\par token=sample-token-value}')
