@@ -95,13 +95,14 @@ export class ImportLedgerStore {
     const exactKey = ImportLedgerStore.makeKey(sourceKind, sourceSessionId, sourceFingerprint, mappingVersion)
     if (data.records[exactKey]) return data.records[exactKey]
 
-    // Fallback search across any fingerprint for this session and kind
-    for (const [k, rec] of Object.entries(data.records)) {
-      if (rec.sourceKind === sourceKind && rec.sourceSessionId === sourceSessionId) {
-        return rec
-      }
+    // Only a published version can provide a continuation target for a changed source.
+    let latest = null
+    for (const rec of Object.values(data.records)) {
+      if (rec.sourceKind !== sourceKind || rec.sourceSessionId !== sourceSessionId
+        || rec.status !== LEDGER_STATUS.SUCCEEDED || !(rec.sessionId || rec.targetSessionId)) continue
+      if (!latest || (rec.completedAt ?? rec.createdAt ?? 0) >= (latest.completedAt ?? latest.createdAt ?? 0)) latest = rec
     }
-    return null
+    return latest
   }
 
   async findReusableImport(sourceKind, sourceSessionId, currentFingerprint, mappingVersion = IMPORT_SCHEMA_VERSION_V2) {

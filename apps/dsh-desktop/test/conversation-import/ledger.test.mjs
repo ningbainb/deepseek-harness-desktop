@@ -36,6 +36,28 @@ test('an unreadable current ledger cannot be replaced with a stale legacy ledger
   }
 })
 
+test('after restart an updated source points to its latest successful import, never a failed target', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ledger-history-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const store = new ImportLedgerStore({ dshHome: home })
+  const source = { sourceKind: 'codex', sourceSessionId: 'live' }
+  const fail = async sourceFingerprint => {
+    await store.beginImport({ ...source, sourceFingerprint, sessionId: 'missing', importId: sourceFingerprint })
+    await store.failImport({ ...source, sourceFingerprint, error: 'offline' })
+  }
+  await fail('first')
+  assert.equal((await store.checkSessionStatus('codex', 'live', 'second')).status, 'not-imported')
+  await store.recordImport({ ...source, sourceFingerprint: 'second', targetSessionId: 'older' })
+  await store.recordImport({ ...source, sourceFingerprint: 'third', targetSessionId: 'latest' })
+  await fail('fourth')
+  const restarted = new ImportLedgerStore({ dshHome: home })
+  const check = fp => restarted.checkSessionStatus('codex', 'live', fp)
+  assert.equal((await check('second')).targetSessionId, 'older')
+  assert.equal((await check('fourth')).status, LEDGER_STATUS.FAILED)
+  assert.equal((await check('fifth')).targetSessionId, 'latest')
+  assert.equal((await check('fifth')).status, LEDGER_STATUS.SOURCE_UPDATED)
+})
+
 test('ImportLedgerStore records import and detects fingerprint updates', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'ledger-test-'))
   try {
