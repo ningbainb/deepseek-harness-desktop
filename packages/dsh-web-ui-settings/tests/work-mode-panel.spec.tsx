@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OfficeAppsComposerTrigger, OfficeStarterDock } from '../src/client/work-mode/OfficeAppsComposerBar.tsx'
-import { StarterPromptDock } from '../src/client/work-mode/StarterPromptDock.tsx'
+import { registerStarterPromptDock, StarterPromptDock } from '../src/client/work-mode/StarterPromptDock.tsx'
 import { workModeEn, workModeZh, type WorkModeLocaleKey } from '../src/client/work-mode/locales.ts'
 import { openExternalUrl as openDesktopExternalUrl } from '../src/client/open-external.ts'
 import { EXPERIENCE_MODE_STORAGE_KEY, officeAppsStore, type WorkModeSnapshot } from '../src/client/work-mode/office-apps-store.ts'
@@ -87,6 +87,104 @@ describe('Unified Office Apps Integration & Experience Mode Switcher', () => {
     awaitingFirstTurn = true
     rerender(view())
     expect(screen.queryByRole('group', { name: workModeZh.starterPromptGroup })).toBeNull()
+  })
+
+  it('portals Pro starter prompts below the composer card, hides them in office mode, and reflects active/subdued draft states', () => {
+    let draft = ''
+    const useSession: Parameters<typeof StarterPromptDock>[0]['useSession'] = select => select({
+      blank: true, running: false, awaitingFirstTurn: false, subagent: null,
+    } as Parameters<typeof select>[0])
+    const useInput: NonNullable<Parameters<typeof StarterPromptDock>[0]['useInput']> = select => select({
+      draft,
+    } as Parameters<typeof select>[0])
+    const view = () => (
+      <div data-composer-seat="">
+        <div data-slot="conversation.input.dock">
+          <StarterPromptDock useSession={useSession} useInput={useInput} t={key => workModeZh[key]} draftPrompt={vi.fn()} />
+        </div>
+        <div data-composer-card="" />
+        <div data-composer-dock="" />
+      </div>
+    )
+    const { container, rerender } = render(view())
+    const inputDock = container.querySelector('[data-slot="conversation.input.dock"]')!
+    const composerDock = container.querySelector('[data-composer-dock]')!
+    expect(inputDock.querySelector('[data-dsh-starter-prompts]')).toBeNull()
+    expect(composerDock.querySelector('[data-dsh-starter-prompts]')).not.toBeNull()
+
+    draft = workModeZh.starterCouncilPrompt
+    rerender(view())
+    const councilBtn = screen.getByRole('button', { name: '多模型会诊' })
+    expect(councilBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(composerDock.querySelector('[data-dsh-starter-prompts]')?.getAttribute('data-subdued')).toBeNull()
+
+    draft = '自定义提问内容'
+    rerender(view())
+    expect(councilBtn.getAttribute('aria-pressed')).toBe('false')
+    expect(composerDock.querySelector('[data-dsh-starter-prompts]')?.getAttribute('data-subdued')).toBe('true')
+
+    act(() => officeAppsStore.setExperienceMode('office'))
+    expect(composerDock.querySelector('[data-dsh-starter-prompts]')).toBeNull()
+  })
+
+  it('replaces unmodified starter drafts, toggles off the active starter, and preserves custom drafts by appending', () => {
+    let currentDraft = ''
+    const focus = vi.fn()
+    const requestDraftInitialization = vi.fn((_binding, opts: { prompt?: string; whenDraftExists?: string }) => {
+      if (opts.whenDraftExists === 'replace') currentDraft = opts.prompt ?? ''
+      else currentDraft = currentDraft ? `${currentDraft}\n${opts.prompt ?? ''}` : (opts.prompt ?? '')
+      return 'applied'
+    })
+    let registeredInject: ((sessionId: string) => { draftPrompt(prompt: string): void }) | undefined
+    const ctx = {
+      slots: {
+        inject: (_name: string, install: () => () => void) => install(),
+        register: (spec: { inject: (sessionId: string) => { draftPrompt(prompt: string): void } }) => {
+          registeredInject = spec.inject
+          return () => {}
+        },
+      },
+      sessions: { binding: () => ({ ctx: {} }) },
+      locale: { bind: () => (key: WorkModeLocaleKey) => workModeZh[key] },
+      conversation: {
+        input: {
+          for: () => ({ state: { getSnapshot: () => ({ draft: currentDraft }) }, focus }),
+          requestDraftInitialization,
+        },
+      },
+    }
+    registerStarterPromptDock(ctx as unknown as Parameters<typeof registerStarterPromptDock>[0])
+    const { draftPrompt } = registeredInject!('session-1')
+
+    draftPrompt(workModeZh.starterPdfPrompt)
+    expect(currentDraft).toBe(workModeZh.starterPdfPrompt)
+    expect(requestDraftInitialization).toHaveBeenLastCalledWith(expect.anything(), {
+      prompt: workModeZh.starterPdfPrompt,
+      whenDraftExists: 'append',
+    })
+
+    // Switching to another starter replaces instead of concatenating two templates.
+    draftPrompt(workModeZh.starterCouncilPrompt)
+    expect(currentDraft).toBe(workModeZh.starterCouncilPrompt)
+    expect(requestDraftInitialization).toHaveBeenLastCalledWith(expect.anything(), {
+      prompt: workModeZh.starterCouncilPrompt,
+      whenDraftExists: 'replace',
+    })
+
+    // Clicking the same unmodified starter clears it cleanly.
+    draftPrompt(workModeZh.starterCouncilPrompt)
+    expect(currentDraft).toBe('')
+
+    // Custom user input is preserved via append.
+    currentDraft = '帮我审查当前仓库'
+    draftPrompt(workModeZh.starterCouncilPrompt)
+    expect(requestDraftInitialization).toHaveBeenLastCalledWith(expect.anything(), {
+      prompt: workModeZh.starterCouncilPrompt,
+      whenDraftExists: 'append',
+    })
+    expect(currentDraft).toContain('帮我审查当前仓库')
+    expect(currentDraft).toContain(workModeZh.starterCouncilPrompt)
+    expect(focus).toHaveBeenCalledTimes(4)
   })
 
   it('releases the native composer dock as soon as the first turn is admitted', () => {

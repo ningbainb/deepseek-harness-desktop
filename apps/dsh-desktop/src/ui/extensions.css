@@ -1549,3 +1549,784 @@ form, .skill-actions, .migration-card, .recovery-primary, .environment-repair { 
   font-size: 13px;
   font-weight: 500;
 }
+
+/* Extension Dock IA & visual polish: exact 220/180px sidebar matching WebContentsView + Relay spotlight + native dark parity. */
+.settings-shell {
+  grid-template-columns: 220px minmax(0, 1fr);
+}
+
+.settings-sidebar {
+  padding: 14px 10px 10px;
+}
+
+.settings-sidebar header {
+  padding: 0 6px 9px;
+}
+
+.settings-sidebar .dock-search {
+  margin: 0 0 9px;
+}
+
+.settings-sidebar .dock-search input {
+  height: 31px;
+  min-height: 31px;
+  border-radius: 8px;
+}
+
+/* Primary 5-category segmented switcher (2-row pill grid, eliminates stacked double-list confusion). */
+.settings-sidebar > nav:not([data-tab-group]) {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--harness-text) 5%, var(--harness-bg-subtle));
+}
+
+html[data-dsh-desktop-theme="dark"] .settings-sidebar > nav:not([data-tab-group]) {
+  background: #121316;
+}
+
+.settings-sidebar > nav:not([data-tab-group]) > button.tab {
+  grid-column: span 2;
+  justify-content: center;
+  height: 29px;
+  min-height: 29px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  gap: 2px;
+}
+
+.settings-sidebar > nav:not([data-tab-group]) > button.tab[data-group="desktop-settings"],
+.settings-sidebar > nav:not([data-tab-group]) > button.tab[data-group="more-tools"] {
+  grid-column: span 3;
+}
+
+.settings-sidebar > nav:not([data-tab-group]) > button.tab .tab-title {
+  flex: 0 1 auto;
+  justify-content: center;
+  gap: 3px;
+}
+
+.settings-sidebar > nav:not([data-tab-group]) > button.tab .native-card-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.settings-sidebar > nav:not([data-tab-group]) > button.tab small {
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--harness-text) 8%, transparent);
+  font-size: 10px;
+  line-height: 14px;
+}
+
+.settings-sidebar > nav:not([data-tab-group]) > button.tab:hover {
+  background: color-mix(in srgb, var(--harness-bg) 65%, transparent);
+}
+
+.settings-sidebar > nav:not([data-tab-group]) > button.tab.active {
+  background: var(--harness-bg);
+  color: var(--harness-text);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+html[data-dsh-desktop-theme="dark"] .settings-sidebar > nav:not([data-tab-group]) > button.tab.active {
+  background: #2b2d33;
+  color: var(--harness-text);
+}
+
+.settings-sidebar > nav:not([data-tab-group]) button.tab.active .tab-icon,
+.settings-sidebar > nav:not([data-tab-group]) button.tab.active .native-card-icon {
+  color: var(--harness-accent);
+  opacity: 1;
+}
+
+/* Single clear vertical list for the active category */
+.settings-sidebar nav.page-tabs {
+  gap: 2px;
+  margin: 10px 0 4px;
+  padding-top: 0;
+  border-top: 0;
+}
+
+.settings-sidebar .page-tabs-heading {
+  display: block;
+  padding: 8px 9px 2px;
+  color: var(--harness-text-tertiary);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  letter-spacing: 0.02em;
+  user-select: none;
+}
+
+.settings-sidebar .page-tabs-heading:first-child {
+  padding-top: 0;
+}
+
+.settings-sidebar nav.page-tabs button {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 9px;
+  color: var(--harness-text);
+  font-size: 12.5px;
+  font-weight: 450;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.settings-sidebar nav.page-tabs button:hover {
+  background: color-mix(in srgb, var(--harness-bg-hover) 72%, transparent);
+  color: var(--harness-text);
+}
+
+.settings-sidebar nav.page-tabs button[data-hint]::after {
+  content: attr(data-hint);
+  margin-inline-start: auto;
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--harness-accent) 11%, transparent);
+  color: var(--harness-accent);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.settings-sidebar nav.page-tabs button[data-desktop-tool]::after,
+.settings-sidebar nav.page-tabs button[data-native-only]::after {
+  content: '↗';
+  margin-inline-start: auto;
+  flex: none;
+  color: var(--harness-text-tertiary);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1;
+}
+
+.settings-sidebar nav.page-tabs button[data-desktop-tool]:hover::after,
+.settings-sidebar nav.page-tabs button[data-native-only]:hover::after {
+  color: var(--harness-text-secondary);
+}
+
+/* Compact horizontal 3-pill sub-bar directly under 备份与迁移 (eliminates vertical overflow!) */
+.settings-sidebar nav.page-tabs.page-sub-tabs {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.24fr);
+  gap: 3px;
+  margin: 2px 0 6px 6px;
+  padding: 3px 0 3px 6px;
+  border-top: 0;
+  border-left: 1px solid var(--harness-border-strong);
+}
+
+.settings-sidebar nav.page-tabs.page-sub-tabs button {
+  justify-content: center;
+  height: 25px;
+  min-height: 25px;
+  padding: 0 2px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--harness-text) 4%, transparent);
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--harness-text-secondary);
+  text-align: center;
+  white-space: nowrap;
+}
+
+.settings-sidebar nav.page-tabs.page-sub-tabs button:hover,
+.settings-sidebar nav.page-tabs.page-sub-tabs button.active,
+.settings-sidebar nav.page-tabs.page-sub-tabs button[aria-selected="true"] {
+  background: var(--harness-bg-hover);
+  color: var(--harness-text);
+}
+
+.desktop-storage-locations {
+  margin-top: auto;
+  padding: 9px 7px 2px;
+  border-top: 1px solid var(--harness-border);
+  font-size: 11.5px;
+  color: var(--harness-text-secondary);
+}
+
+.desktop-storage-locations > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--harness-text-secondary);
+  font-weight: 500;
+}
+
+.desktop-storage-locations > summary::-webkit-details-marker {
+  display: none;
+}
+
+.desktop-storage-locations > summary::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+}
+
+.desktop-storage-locations[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.desktop-storage-locations > summary:hover {
+  color: var(--harness-text);
+}
+
+@media (max-height: 720px) {
+  .settings-sidebar {
+    padding: 8px 8px 8px;
+  }
+  .settings-sidebar header {
+    padding: 0 4px 6px;
+  }
+  .settings-sidebar .dock-search {
+    margin-bottom: 6px;
+  }
+  .settings-sidebar .dock-search input {
+    height: 28px;
+    min-height: 28px;
+  }
+  .settings-sidebar > nav:not([data-tab-group]) {
+    gap: 2px;
+    padding: 2px;
+  }
+  .settings-sidebar > nav:not([data-tab-group]) > button.tab {
+    height: 27px;
+    min-height: 27px;
+    font-size: 11.5px;
+  }
+  .settings-sidebar nav.page-tabs {
+    margin: 8px 0 2px;
+    gap: 1px;
+  }
+  .settings-sidebar .page-tabs-heading {
+    padding: 6px 8px 2px;
+    font-size: 10px;
+    line-height: 14px;
+  }
+  .settings-sidebar .page-tabs-heading:first-child {
+    padding-top: 0;
+  }
+  .settings-sidebar nav.page-tabs button {
+    height: 27px;
+    min-height: 27px;
+    font-size: 12px;
+  }
+  .settings-sidebar nav.page-tabs.page-sub-tabs {
+    margin: 2px 0 2px 5px;
+    padding: 2px 0 2px 5px;
+  }
+  .settings-sidebar nav.page-tabs.page-sub-tabs button {
+    height: 24px;
+    min-height: 24px;
+    font-size: 10.5px;
+  }
+  .desktop-storage-locations {
+    padding: 6px 6px 2px;
+    font-size: 11px;
+  }
+}
+
+@media (max-height: 640px) {
+  .settings-sidebar .page-tabs-heading {
+    padding: 4px 8px 1px;
+    font-size: 10px;
+    line-height: 13px;
+  }
+  .settings-sidebar nav.page-tabs button {
+    height: 24px;
+    min-height: 24px;
+    font-size: 11.5px;
+  }
+  .settings-sidebar nav.page-tabs.page-sub-tabs button {
+    height: 23px;
+    min-height: 23px;
+  }
+}
+
+@media (max-width: 800px) {
+  .settings-shell {
+    grid-template-columns: 180px minmax(0, 1fr);
+  }
+  .settings-sidebar {
+    padding: 10px 7px 8px;
+  }
+  .settings-sidebar > nav:not([data-tab-group]) > button.tab {
+    padding: 0 2px;
+    font-size: 11px;
+    gap: 2px;
+  }
+  .settings-sidebar > nav:not([data-tab-group]) > button.tab .native-card-icon {
+    display: none;
+  }
+  .settings-sidebar nav.page-tabs button {
+    padding: 0 7px;
+    font-size: 11.5px;
+  }
+  .settings-sidebar nav.page-tabs button[data-hint]::after {
+    display: none;
+  }
+  .settings-sidebar nav.page-tabs.page-sub-tabs {
+    gap: 2px;
+    margin-left: 3px;
+    padding-left: 4px;
+  }
+  .settings-sidebar nav.page-tabs.page-sub-tabs button {
+    padding: 0 1px;
+    font-size: 9.5px;
+  }
+}
+
+/* Flagship Relay Spotlight Banner inside Extension Dock */
+.dock-relay-spotlight {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 15px 16px;
+  border: 1px solid color-mix(in srgb, var(--harness-accent) 30%, var(--harness-border));
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--harness-accent) 6%, var(--harness-bg));
+  transition: border-color 0.14s ease;
+}
+
+.dock-relay-spotlight:hover {
+  border-color: color-mix(in srgb, var(--harness-accent) 48%, var(--harness-border));
+}
+
+.dock-relay-spotlight.compact {
+  padding: 13px 15px;
+}
+
+.dock-relay-spotlight-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  border: 1px solid color-mix(in srgb, var(--harness-accent) 28%, var(--harness-border));
+  border-radius: 11px;
+  color: var(--harness-accent);
+  background: color-mix(in srgb, var(--harness-accent) 12%, var(--harness-bg));
+}
+
+.dock-relay-spotlight-copy {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dock-relay-spotlight-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+.dock-relay-spotlight-head h3 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--harness-text);
+}
+
+.dock-relay-spotlight-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--harness-accent) 14%, transparent);
+  color: var(--harness-accent);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.dock-relay-spotlight-copy p {
+  margin: 0;
+  color: var(--harness-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.dock-relay-families {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.dock-relay-families span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border: 1px solid var(--harness-border);
+  border-radius: 999px;
+  background: var(--harness-bg);
+  color: var(--harness-text-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.dock-relay-families span::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--harness-accent);
+}
+
+.dock-relay-families span[data-family="claude"]::before { background: #d97757; }
+.dock-relay-families span[data-family="gpt"]::before { background: #10a37f; }
+.dock-relay-families span[data-family="gemini"]::before { background: #4285f4; }
+.dock-relay-families span[data-family="deepseek"]::before { background: #4d6bfe; }
+
+.dock-relay-spotlight-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+
+.dock-relay-spotlight.compact .dock-relay-spotlight-actions {
+  flex-direction: row;
+}
+
+.dock-relay-spotlight-actions button {
+  min-width: 108px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 550;
+  white-space: nowrap;
+}
+
+@media (max-width: 720px) {
+  .dock-relay-spotlight {
+    grid-template-columns: 42px minmax(0, 1fr);
+  }
+  .dock-relay-spotlight-actions {
+    grid-column: 1 / -1;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+}
+
+/* Subtle section subhead inside local panels (avoids competing with #workspace-title) */
+.panel .panel-head {
+  align-items: center;
+  margin-bottom: 16px;
+}
+
+.panel .panel-head h2 {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--harness-text);
+}
+
+#presets .panel-head > div {
+  display: none;
+}
+
+/* Uniform rotating chevron for local Dock disclosure summaries (replaces raw browser triangles) */
+.native-catalog-disclosure > summary,
+.recovery-advanced > summary,
+.install-disclosure > summary,
+.preset-export-details > summary,
+#legacy-context-guide > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-left: -8px;
+  border-radius: 7px;
+  list-style: none;
+  cursor: pointer;
+  color: var(--harness-text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+  user-select: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.native-catalog-disclosure > summary::-webkit-details-marker,
+.recovery-advanced > summary::-webkit-details-marker,
+.install-disclosure > summary::-webkit-details-marker,
+.preset-export-details > summary::-webkit-details-marker,
+#legacy-context-guide > summary::-webkit-details-marker {
+  display: none;
+}
+
+.native-catalog-disclosure > summary::before,
+.recovery-advanced > summary::before,
+.install-disclosure > summary::before,
+.preset-export-details > summary::before,
+#legacy-context-guide > summary::before {
+  content: '';
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border: solid currentColor;
+  border-width: 0 1.4px 1.4px 0;
+  transform: rotate(-45deg);
+  transition: transform 140ms ease;
+  opacity: 0.72;
+}
+
+.native-catalog-disclosure[open] > summary::before,
+.recovery-advanced[open] > summary::before,
+.install-disclosure[open] > summary::before,
+.preset-export-details[open] > summary::before,
+#legacy-context-guide[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.native-catalog-disclosure > summary:hover,
+.recovery-advanced > summary:hover,
+.install-disclosure > summary:hover,
+.preset-export-details > summary:hover,
+#legacy-context-guide > summary:hover {
+  color: var(--harness-text);
+  background: var(--harness-bg-hover);
+}
+
+/* Main canvas hubs: crisp 2-column Bento layout & capability launchpad */
+.workspace-heading,
+.dock-destinations {
+  max-width: 860px;
+}
+
+.workspace-heading {
+  margin-bottom: 18px;
+}
+
+.workspace-heading h2 {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.workspace-subtitle {
+  margin: 4px 0 0;
+  color: var(--harness-text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.dock-destinations {
+  gap: 20px;
+}
+
+.dock-destination-grid,
+.dock-capability-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.dock-destinations .dock-destination {
+  min-height: 68px;
+  padding: 13px 14px;
+  border-radius: 12px;
+}
+
+.dock-destinations .dock-destination-copy strong {
+  font-size: 14px;
+  line-height: 1.35;
+}
+
+.dock-capability-section {
+  display: grid;
+  gap: 10px;
+}
+
+.dock-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding: 0 2px;
+}
+
+.dock-section-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--harness-text);
+  letter-spacing: -0.01em;
+}
+
+.dock-section-head p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--harness-text-secondary);
+}
+
+.dock-capability-card {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 8px;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 11px 13px;
+  border: 1px solid var(--harness-border);
+  border-radius: 12px;
+  background: var(--harness-bg);
+  color: var(--harness-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.dock-capability-card:hover {
+  background: var(--harness-bg-hover);
+  border-color: var(--harness-border-strong);
+}
+
+.dock-capability-card:focus-visible {
+  outline: 2px solid var(--harness-accent);
+  outline-offset: -2px;
+}
+
+.dock-capability-card::after {
+  width: 5px;
+  height: 5px;
+  border-block-start: 1.4px solid currentColor;
+  border-inline-end: 1.4px solid currentColor;
+  color: var(--harness-text-tertiary);
+  content: '';
+  transform: rotate(45deg);
+}
+
+.dock-capability-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--harness-border);
+  border-radius: 10px;
+  color: var(--harness-accent);
+  background: color-mix(in srgb, var(--harness-accent) 8%, var(--harness-bg));
+}
+
+.dock-capability-icon .native-card-icon {
+  width: 17px;
+  height: 17px;
+}
+
+#settings-home .dock-capability-card {
+  grid-template-columns: 42px minmax(0, 1fr) 10px;
+  gap: 14px;
+  min-height: 68px;
+  padding: 13px 14px;
+}
+
+#settings-home .dock-capability-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 11px;
+}
+
+#settings-home .dock-capability-icon .native-card-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.dock-capability-copy {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 6px;
+  min-width: 0;
+}
+
+.dock-capability-copy strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--harness-text);
+}
+
+.dock-capability-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--harness-accent) 10%, var(--harness-bg-subtle));
+  color: var(--harness-accent);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.dock-capability-copy > span {
+  flex: 1 0 100%;
+  color: var(--harness-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workbench-suite {
+  margin-top: 2px;
+  padding: 2px 14px;
+  border: 1px solid var(--harness-border);
+  border-radius: 12px;
+  background: var(--harness-bg-subtle);
+}
+
+.workbench-suite > summary {
+  padding: 10px 0;
+  font-size: 13px;
+}
+
+.workbench-suite-caption {
+  color: var(--harness-text-secondary);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+#dock-settings-state {
+  margin: 48px auto;
+  width: fit-content;
+  padding: 8px 16px;
+  border: 1px solid var(--harness-border);
+  border-radius: 999px;
+  background: var(--harness-bg-subtle);
+  color: var(--harness-text-secondary);
+  font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .dock-destination-grid,
+  .dock-capability-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

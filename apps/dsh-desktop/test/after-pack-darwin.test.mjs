@@ -169,6 +169,8 @@ test('afterPack on darwin writes a prune report using the macOS bundle layout', 
       '@img/sharp-darwin-arm64',
       '@img/sharp-libvips-darwin-arm64',
       '@koromix/koffi-darwin-arm64',
+      '@napi-rs/canvas',
+      '@napi-rs/canvas-darwin-arm64',
       '@vscode/ripgrep-darwin-arm64',
       'lightningcss-darwin-arm64',
       'node-addon-require-builtin-darwin-arm64',
@@ -178,8 +180,7 @@ test('afterPack on darwin writes a prune report using the macOS bundle layout', 
       await mkdir(packageRoot, { recursive: true })
       await writeFile(join(packageRoot, 'package.json'), JSON.stringify({
         name: packageName,
-        os: ['darwin'],
-        cpu: ['arm64'],
+        ...(packageName === '@napi-rs/canvas' ? {} : { os: ['darwin'], cpu: ['arm64'] }),
       }))
     }
 

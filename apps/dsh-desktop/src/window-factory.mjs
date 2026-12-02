@@ -287,7 +287,7 @@ export function createDesktopWindowFactory({
       ...(process.platform === 'win32' ? { skipTaskbar: false } : { parent: mainWindow }),
       title: 'Extension Dock',
       icon: appIcon,
-      backgroundColor: chromeTheme === 'dark' ? '#0a141b' : '#ffffff',
+      backgroundColor: chromeTheme === 'dark' ? '#161618' : '#ffffff',
       ...windowChromeBrowserOptions(chromeTheme),
       webPreferences: secondaryWindowWebPreferences({ preload: extensionPreload }),
     })
@@ -340,7 +340,7 @@ export function createDesktopWindowFactory({
       parent: mainWindow,
       title: '从其他 AI 工具继续工作 - DeepSeek Harness',
       icon: appIcon,
-      backgroundColor: chromeTheme === 'dark' ? '#0a141b' : '#ffffff',
+      backgroundColor: chromeTheme === 'dark' ? '#161618' : '#ffffff',
       ...windowChromeBrowserOptions(chromeTheme),
       webPreferences: secondaryWindowWebPreferences({ preload: mainPreload }),
     })
@@ -382,7 +382,7 @@ export function createDesktopWindowFactory({
         parent: mainWindow,
         title: '加入社群',
         icon: appIcon,
-        backgroundColor: chromeTheme === 'dark' ? '#0a141b' : '#f7f8fa',
+        backgroundColor: chromeTheme === 'dark' ? '#161618' : '#f7f8fa',
         ...windowChromeBrowserOptions(chromeTheme),
         webPreferences: secondaryWindowWebPreferences(),
       })

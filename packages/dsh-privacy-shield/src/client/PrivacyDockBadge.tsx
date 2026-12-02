@@ -30,7 +30,7 @@ function RecentActivity({ state, t }: { state: PrivacyState; t: Translate }) {
   </details>
 }
 
-export function PrivacyDockBadge({ t }: { t: Translate }) {
+export function PrivacyDockBadge({ t, surface = 'dock' }: { t: Translate; surface?: 'hero' | 'dock' }) {
   const { state, unavailable } = usePrivacyState()
   const [mode, setMode] = useState<'closed' | 'preview' | 'pinned'>('closed')
   const root = useRef<HTMLDivElement>(null)
@@ -63,7 +63,8 @@ export function PrivacyDockBadge({ t }: { t: Translate }) {
       const below = window.innerHeight - rect.bottom - 14
       const placeAbove = above >= below
       menu.style.maxHeight = Math.max(0, placeAbove ? above : below) + 'px'
-      menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + 'px'
+      const idealLeft = surface === 'hero' ? rect.right - menu.offsetWidth : rect.left
+      menu.style.left = Math.max(8, Math.min(idealLeft, window.innerWidth - menu.offsetWidth - 8)) + 'px'
       menu.style.top = placeAbove ? 'auto' : Math.max(8, rect.bottom + 6) + 'px'
       menu.style.bottom = placeAbove ? Math.max(8, window.innerHeight - rect.top + 6) + 'px' : 'auto'
     }
@@ -78,7 +79,7 @@ export function PrivacyDockBadge({ t }: { t: Translate }) {
       window.removeEventListener('scroll', place, true)
       if (menu.matches(':popover-open')) menu.hidePopover()
     }
-  }, [visible])
+  }, [visible, surface])
   useEffect(() => {
     if (!visible) return
     function outside(event: PointerEvent) { if (!root.current?.contains(event.target as Node)) close() }
@@ -104,7 +105,7 @@ export function PrivacyDockBadge({ t }: { t: Translate }) {
   const tone = !state ? 'neutral' : protectedNow ? 'healthy' : 'partial'
   const heading = !state ? t(unavailable ? 'unavailable' : 'loading')
     : !protectedNow ? t('shieldPartial') : state.effectivePolicy.network.strictOfflineMode ? t('shieldOffline') : t('shieldActive')
-  return <div className={css.dock} ref={root} data-dsh-privacy-dock=""
+  return <div className={css.dock} ref={root} data-dsh-privacy-dock="" data-surface={surface}
     onPointerEnter={event => {
       if (event.pointerType !== 'mouse') return
       clearTimer()
@@ -121,7 +122,7 @@ export function PrivacyDockBadge({ t }: { t: Translate }) {
     <button ref={trigger} type="button" className={css.pill} data-tone={tone} aria-haspopup="dialog"
       aria-label={heading} aria-expanded={visible} aria-controls={visible ? id : undefined}
       onClick={() => { clearTimer(); setMode(current => current === 'pinned' ? 'closed' : 'pinned') }}>
-      <PrivacyIcon name="shield" size={13}/>
+      <PrivacyIcon name="shield" size={surface === 'hero' ? 15 : 13}/>
       <span>{!state || !protectedNow || state.effectivePolicy.network.strictOfflineMode ? heading : t('shield')}</span>
       <span className={css.pillDot} aria-hidden="true"/>
     </button>

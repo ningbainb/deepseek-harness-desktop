@@ -17,8 +17,13 @@ test('control approval fixture suppresses only the current release prompt before
     const store = new StarPromptStore({ path: join(root, 'star-prompt-state.json') })
     assert.equal(await store.claim(STAR_PROMPT_VERSION), false, 'the release prompt must not cover the real send button')
     assert.match(source, /import\s*\{\s*STAR_PROMPT_VERSION\s*\}\s*from '\.\.\/src\/star-prompt\.mjs'/u)
-    const nextRelease = new StarPromptStore({ path: join(root, 'star-prompt-state.json'), targetVersion: `${STAR_PROMPT_VERSION}-next` })
-    assert.equal(await nextRelease.claim(`${STAR_PROMPT_VERSION}-next`), true, 'future release prompts must remain enabled')
+    const nextVersion = `${STAR_PROMPT_VERSION}-next`
+    const nextRelease = new StarPromptStore({ path: join(root, 'star-prompt-state.json'), targetVersion: nextVersion })
+    assert.equal(await nextRelease.claim(nextVersion), false, 'the next release still requires three successful turns')
+    assert.equal(await nextRelease.recordSuccess('isolated-chat', 1), false)
+    assert.equal(await nextRelease.recordSuccess('isolated-chat', 2), false)
+    assert.equal(await nextRelease.recordSuccess('isolated-chat', 3), true)
+    assert.equal(await nextRelease.claim(nextVersion), true, 'the current release receipt does not suppress future prompts')
   } finally {
     await rm(root, { recursive: true, force: true })
   }

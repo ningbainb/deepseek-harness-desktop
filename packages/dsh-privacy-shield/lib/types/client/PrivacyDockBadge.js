@@ -10,7 +10,7 @@ function RecentActivity({ state, t }) {
     return _jsxs("details", { className: css.activity, children: [_jsxs("summary", { className: css.activitySummary, children: [_jsx("span", { children: t('recentActivity') }), _jsxs("span", { className: css.counts, children: [blockedTotal > 0 && _jsxs("span", { children: [t('totalBlocked'), " ", blockedTotal] }), scrubbedEnvVarsTotal > 0 && _jsxs("span", { children: [t('totalFiltered'), " ", scrubbedEnvVarsTotal] })] }), _jsx("span", { className: css.chevron, children: _jsx(PrivacyIcon, { name: "chevron", size: 13 }) })] }), _jsxs("div", { className: css.activityBody, children: [_jsx("h4", { className: css.activityGroupTitle, children: t('domains') }), state.outboundHosts.length ? _jsx("ul", { className: css.activityRows, children: state.outboundHosts.slice(0, 4).map(row => _jsxs("li", { children: [_jsx("span", { children: row.host }), _jsxs("span", { title: t('count'), children: ["\u00D7 ", row.requests] })] }, row.host)) })
                         : _jsx("p", { className: css.activityNote, children: t('empty') }), _jsx("h4", { className: css.activityGroupTitle, children: t('recent') }), events.length ? _jsx("ul", { className: css.activityRows, children: events.map(row => _jsxs("li", { children: [_jsx("span", { children: auditTarget(t, row) }), _jsx("span", { title: auditLabel(t, 'reason', row.detailCode), children: auditLabel(t, 'action', row.action) })] }, row.id)) }) : _jsx("p", { className: css.activityNote, children: t('empty') })] })] });
 }
-export function PrivacyDockBadge({ t }) {
+export function PrivacyDockBadge({ t, surface = 'dock' }) {
     const { state, unavailable } = usePrivacyState();
     const [mode, setMode] = useState('closed');
     const root = useRef(null);
@@ -47,7 +47,8 @@ export function PrivacyDockBadge({ t }) {
             const below = window.innerHeight - rect.bottom - 14;
             const placeAbove = above >= below;
             menu.style.maxHeight = Math.max(0, placeAbove ? above : below) + 'px';
-            menu.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - menu.offsetWidth - 8)) + 'px';
+            const idealLeft = surface === 'hero' ? rect.right - menu.offsetWidth : rect.left;
+            menu.style.left = Math.max(8, Math.min(idealLeft, window.innerWidth - menu.offsetWidth - 8)) + 'px';
             menu.style.top = placeAbove ? 'auto' : Math.max(8, rect.bottom + 6) + 'px';
             menu.style.bottom = placeAbove ? Math.max(8, window.innerHeight - rect.top + 6) + 'px' : 'auto';
         }
@@ -63,7 +64,7 @@ export function PrivacyDockBadge({ t }) {
             if (menu.matches(':popover-open'))
                 menu.hidePopover();
         };
-    }, [visible]);
+    }, [visible, surface]);
     useEffect(() => {
         if (!visible)
             return;
@@ -91,7 +92,7 @@ export function PrivacyDockBadge({ t }) {
     const tone = !state ? 'neutral' : protectedNow ? 'healthy' : 'partial';
     const heading = !state ? t(unavailable ? 'unavailable' : 'loading')
         : !protectedNow ? t('shieldPartial') : state.effectivePolicy.network.strictOfflineMode ? t('shieldOffline') : t('shieldActive');
-    return _jsxs("div", { className: css.dock, ref: root, "data-dsh-privacy-dock": "", onPointerEnter: event => {
+    return _jsxs("div", { className: css.dock, ref: root, "data-dsh-privacy-dock": "", "data-surface": surface, onPointerEnter: event => {
             if (event.pointerType !== 'mouse')
                 return;
             clearTimer();
@@ -107,5 +108,5 @@ export function PrivacyDockBadge({ t }) {
                         setMode(current => current === 'preview' ? 'closed' : current);
                 }, 240);
         }, onBlur: event => { if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget))
-            close(); }, children: [_jsxs("button", { ref: trigger, type: "button", className: css.pill, "data-tone": tone, "aria-haspopup": "dialog", "aria-label": heading, "aria-expanded": visible, "aria-controls": visible ? id : undefined, onClick: () => { clearTimer(); setMode(current => current === 'pinned' ? 'closed' : 'pinned'); }, children: [_jsx(PrivacyIcon, { name: "shield", size: 13 }), _jsx("span", { children: !state || !protectedNow || state.effectivePolicy.network.strictOfflineMode ? heading : t('shield') }), _jsx("span", { className: css.pillDot, "aria-hidden": "true" })] }), visible && _jsxs("div", { id: id, role: "dialog", "aria-labelledby": id + '-title', ref: panel, className: css.popover, "data-tone": tone, onPointerDown: () => { clearTimer(); setMode('pinned'); }, children: [_jsxs("header", { className: css.popHeader, children: [_jsx("span", { className: css.shieldTile, children: _jsx(PrivacyIcon, { name: protectedNow ? 'shieldCheck' : 'shield', size: 18 }) }), _jsx("h3", { id: id + '-title', className: css.popTitle, children: heading }), _jsx("button", { type: "button", className: css.settingsLink, title: t('openSettings'), "aria-label": t('openSettings'), onClick: () => { close(); window.dispatchEvent(new Event('dsh-privacy-shield:open-settings')); }, children: _jsx(PrivacyIcon, { name: "settings", size: 16 }) })] }), state && _jsxs(_Fragment, { children: [_jsx(LiveChecks, { state: state, t: t }), _jsx(RecentActivity, { state: state, t: t }), _jsx(SelfCheckButton, { t: t, compact: true })] })] })] });
+            close(); }, children: [_jsxs("button", { ref: trigger, type: "button", className: css.pill, "data-tone": tone, "aria-haspopup": "dialog", "aria-label": heading, "aria-expanded": visible, "aria-controls": visible ? id : undefined, onClick: () => { clearTimer(); setMode(current => current === 'pinned' ? 'closed' : 'pinned'); }, children: [_jsx(PrivacyIcon, { name: "shield", size: surface === 'hero' ? 15 : 13 }), _jsx("span", { children: !state || !protectedNow || state.effectivePolicy.network.strictOfflineMode ? heading : t('shield') }), _jsx("span", { className: css.pillDot, "aria-hidden": "true" })] }), visible && _jsxs("div", { id: id, role: "dialog", "aria-labelledby": id + '-title', ref: panel, className: css.popover, "data-tone": tone, onPointerDown: () => { clearTimer(); setMode('pinned'); }, children: [_jsxs("header", { className: css.popHeader, children: [_jsx("span", { className: css.shieldTile, children: _jsx(PrivacyIcon, { name: protectedNow ? 'shieldCheck' : 'shield', size: 18 }) }), _jsx("h3", { id: id + '-title', className: css.popTitle, children: heading }), _jsx("button", { type: "button", className: css.settingsLink, title: t('openSettings'), "aria-label": t('openSettings'), onClick: () => { close(); window.dispatchEvent(new Event('dsh-privacy-shield:open-settings')); }, children: _jsx(PrivacyIcon, { name: "settings", size: 16 }) })] }), state && _jsxs(_Fragment, { children: [_jsx(LiveChecks, { state: state, t: t }), _jsx(RecentActivity, { state: state, t: t }), _jsx(SelfCheckButton, { t: t, compact: true })] })] })] });
 }

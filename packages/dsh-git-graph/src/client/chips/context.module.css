@@ -17,6 +17,7 @@
   background: var(--dsw-specific-selector);
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
 }
 
 @media (hover: hover) {
@@ -30,9 +31,22 @@
   background: var(--dsw-alias-interactive-bg-active);
 }
 
+.chip:active {
+  transform: scale(0.95);
+}
+
 .chip:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chip {
+    transition: none;
+  }
+  .chip:active {
+    transform: none;
+  }
 }
 
 .backdrop {

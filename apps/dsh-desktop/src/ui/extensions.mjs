@@ -1322,6 +1322,12 @@ for (const [id, icon] of Object.entries(navigationIcons)) document.querySelector
 for (const destination of document.querySelectorAll('.dock-destination[data-destination-icon]')) {
   destination.insertAdjacentHTML('afterbegin', `<span class="dock-destination-icon" aria-hidden="true">${nativeIconSvg(destination.dataset.destinationIcon)}</span>`)
 }
+for (const capability of document.querySelectorAll('.dock-capability-card[data-capability-icon]')) {
+  capability.insertAdjacentHTML('afterbegin', `<span class="dock-capability-icon" aria-hidden="true">${nativeIconSvg(capability.dataset.capabilityIcon)}</span>`)
+}
+for (const spotlight of document.querySelectorAll('.dock-relay-spotlight[data-spotlight-icon]')) {
+  spotlight.insertAdjacentHTML('afterbegin', `<span class="dock-relay-spotlight-icon" aria-hidden="true">${nativeIconSvg(spotlight.dataset.spotlightIcon)}</span>`)
+}
 const tabs = Array.from(document.querySelectorAll('[data-tab]'))
 let settingsRequest = 0
 let navigationRequest = 0
@@ -1393,6 +1399,16 @@ async function activateTab(tab, focus = false, settingOverride, plugin, userActi
   const isHomePanel = ['plugins-home', 'settings-home'].includes(tab.dataset.tab) || tab.id === 'skills-tab'
   document.querySelector('#workspace-breadcrumb').textContent = isHomePanel ? '' : (title || group)
   document.querySelector('#workspace-title').textContent = isHomePanel ? title : leafTitle
+  const subtitleEl = document.querySelector('#workspace-subtitle')
+  if (subtitleEl) {
+    const homeSubtitles = {
+      'plugins-home': '管理已安装插件与创意工坊，或一键直达核心桌面能力',
+      'settings-home': '按功能分组配置模型策略、工作偏好、审批与数据备份',
+    }
+    const subtitle = homeSubtitles[tab.dataset.tab] ?? ''
+    subtitleEl.textContent = subtitle
+    subtitleEl.hidden = !subtitle
+  }
   document.querySelector('main').scrollTop = 0
   try { localStorage.setItem('dsh-dock-setting', setting ?? '') } catch { /* optional navigation state */ }
   const settingState = document.querySelector('#dock-settings-state')
@@ -1485,41 +1501,46 @@ for (const tab of tabs) {
 for (const button of document.querySelectorAll('[data-open-dock-tab], [data-open-legacy-dock-tab]')) {
   button.addEventListener('click', () => {
     const target = document.getElementById(button.dataset.openDockTab ?? button.dataset.openLegacyDockTab)
-    if (target) void activateTab(target, true, undefined, undefined, button.hasAttribute('data-open-dock-tab'), button.dataset.nativeDestination)
+    if (!target) return
+    if (target.dataset.desktopTool) {
+      target.click()
+      return
+    }
+    void activateTab(target, true, undefined, undefined, button.hasAttribute('data-open-dock-tab'), button.dataset.nativeDestination)
   })
 }
 const searchEntries = [
-  ['皮肤与壁纸', '外观 试穿 配色 背景 Wallpaper 主题', 'skins-page-tab'],
-  ['模型与能力', '模型目录 图片输入 推理档位 供应商 bai 中转站 连接聚合中转 聚合模型中转 Model Relay Claude GPT Gemini 登录 账号 充值 API Key Codex ChatGPT 启用 停用 模型接入', 'models-page-tab'],
-  ['用量与余额', '统计 token 额度 套餐 费用 供应商', 'usage-tab'],
-  ['会话管理', '聊天历史 搜索 归档 恢复 清理', 'sessions-tab'],
-  ['共享浏览器', '独立组件 下载 取消 重试 浏览器权限', 'shared-browser-tab'],
-  ['ningbaiuse', '智能操控 Smart Control Browser Use Computer Use 浏览器 电脑 Playwright Cua', 'control-page-tab'],
-  ['Windows 桌面操控', 'Windows-MCP Win Control 桌面自动化 截屏 工具门控', 'win-control-tab'],
-  ['nbfast', 'fastops fast-ops Fast Ops 省 Token 批量操作 Token-Efficient Batch Toolkit 批量读取 搜索 CAS 编辑 表格 结果缓存', 'fast-ops-tab'],
-  ['IM 远程通道中心', 'IM Hub 飞书 钉钉 企业微信 Webhook 双端审批', 'im-hub-tab'],
-  ['团队功能开关', 'Agent Team 协作 多智能体', 'agent-team-tab'],
-  ['任务看板', '任务 管理 进度 Task Board Kanban', 'task-board-tool'],
-  ['SSH 远程开发', '服务器 连接 终端 Remote', 'ssh-tool'],
-  ['模型高级 (Value Mode)', '模型协作 性价比模式 Value Mode 主控 执行模型 成本 策略', 'value-mode-tab'],
-  ['回复偏好', '个人偏好 Prompt 提示词 全局 工作区', 'personal-prompt-tab', 'personal-prompt'],
-  ['记忆', '个人偏好 本地记忆 待确认建议 全局 项目 会话 Memory', 'personal-prompt-tab', 'memory'],
-  ['图像理解', '视觉模型 图片 端点', 'describe-image-tab'],
-  ['已安装插件', '社区扩展 更新 卸载 本地目录', 'plugins-tab'],
-  ['创意工坊', '创意工坊 插件市场 社区 群友作品', 'market-tab'],
-  ['插件设置', '自动更新 未知兼容 开发者 内置能力', 'plugin-settings-tab'],
-  ['插件自带配置', '插件选项 参数 原生设置', 'plugin-options-tab'],
+  ['皮肤与壁纸', '外观 试穿 配色 背景 Wallpaper 主题 15套皮肤 赛博 二次元', 'skins-page-tab'],
+  ['模型与能力', '模型目录 图片输入 推理档位 供应商 bai 中转站 连接聚合中转 聚合模型中转 聚合中转 Model Relay Claude GPT Gemini DeepSeek 一键接入 一键登录 登录 账号 充值 API Key Codex ChatGPT 启用 停用 模型接入', 'models-page-tab'],
+  ['用量与余额', '统计 token 额度 套餐 费用 供应商 缓存命中 消费', 'usage-tab'],
+  ['会话管理', '聊天历史 搜索 归档 恢复 清理 检查点 导出 回放', 'sessions-tab'],
+  ['共享浏览器', '独立组件 下载 取消 重试 浏览器权限 网页抓取', 'shared-browser-tab'],
+  ['ningbaiuse', '智能操控 Smart Control Browser Use Computer Use 浏览器 电脑 Playwright Cua 网页操控 填表', 'control-page-tab'],
+  ['Windows 桌面操控', 'Windows-MCP Win Control 桌面自动化 截屏 工具门控 窗口操控', 'win-control-tab'],
+  ['nbfast', 'fastops fast-ops Fast Ops 省 Token 省token 批量操作 Token-Efficient Batch Toolkit 批量读取 搜索 CAS 编辑 表格 结果缓存 仓库地图 代码大纲', 'fast-ops-tab'],
+  ['IM 远程通道中心', 'IM Hub 飞书 钉钉 企业微信 企微 Webhook 双端审批 通知 手机远程', 'im-hub-tab'],
+  ['团队功能开关', 'Agent Team 协作 多智能体 团队', 'agent-team-tab'],
+  ['任务看板', '任务 管理 进度 Task Board Kanban 定时 自动化', 'task-board-tool'],
+  ['SSH 远程开发', '服务器 连接 终端 Remote 主机 OpenSSH', 'ssh-tool'],
+  ['模型高级 (Value Mode)', '模型协作 性价比模式 Value Mode 主控 执行模型 成本 策略 提示词定制', 'value-mode-tab'],
+  ['回复偏好', '个人偏好 Prompt 提示词 全局 工作区 办公模式 专业模式', 'personal-prompt-tab', 'personal-prompt'],
+  ['记忆', '个人偏好 本地记忆 待确认建议 全局 项目 会话 Memory 知识库', 'personal-prompt-tab', 'memory'],
+  ['图像理解', '视觉模型 图片 端点 截屏 框选截图 扫描 PDF', 'describe-image-tab'],
+  ['已安装插件', '社区扩展 更新 卸载 本地目录 办公连接器 隐私防护 私人小应用', 'plugins-tab'],
+  ['创意工坊', '创意工坊 插件市场 社区 群友作品 发现', 'market-tab'],
+  ['插件设置', '自动更新 未知兼容 开发者 内置能力 维护', 'plugin-settings-tab'],
+  ['插件自带配置', '插件选项 参数 原生设置 隐私 桌宠', 'plugin-options-tab'],
   ['本地技能', '技能中心 导入技能 Skill', 'skills-local-tab'],
   ['技能市场', 'Skills MCP Hooks 套件 来源', 'skill-market-tab'],
-  ['QQ 机器人', '绑定 扫码', 'qqbot-tab'],
-  ['外观与动效', '鲸鱼粒子 主题', 'particle-theme-tab'],
-  ['环境预设', '备份与迁移 导入 导出 Preset', 'presets-tab'],
-  ['对话导入', 'Claude Codex 历史', 'conversation-tab'],
-  ['旧配置迁移', 'Web Profile', 'migration-tab'],
-  ['诊断与恢复', '故障 隔离 网络 检查 重置', 'recovery-tab'],
+  ['QQ 机器人', '绑定 扫码 私聊 群聊', 'qqbot-tab'],
+  ['外观与动效', '鲸鱼粒子 主题 粒子背景 动效', 'particle-theme-tab'],
+  ['环境预设', '备份与迁移 导入 导出 Preset dshpack 场景套装', 'presets-tab'],
+  ['对话导入', 'Claude Codex 历史 导入', 'conversation-tab'],
+  ['旧配置迁移', 'Web Profile 迁移', 'migration-tab'],
+  ['诊断与恢复', '故障 隔离 网络 检查 重置 快照 隐私自检', 'recovery-tab'],
   ['数据目录迁移', '迁移 数据目录 缓存 磁盘 Data Location', 'data-location-tab'],
-  ['审批收件箱', '多 Agent 待审批 工具调用 Git Diff 工作区变更 Approval Inbox', 'agent-inbox-tab'],
-  ['Antigravity CLI (Gemini)', '模型 Google Gemini 订阅 agy 供应商', 'llm-antigravity-tab'],
+  ['审批收件箱', '多 Agent 待审批 工具调用 Git Diff 工作区变更 Approval Inbox 任务动态', 'agent-inbox-tab'],
+  ['Antigravity CLI (Gemini)', '模型 Google Gemini 订阅 agy 供应商 本地助手', 'llm-antigravity-tab'],
   ['存储位置', '程序目录 安装路径 数据 缓存 文件夹', 'desktop-storage-locations'],
 ]
 const dockSearch = document.querySelector('#dock-search')
@@ -1540,6 +1561,7 @@ function resetFeatureSearch() {
 function searchRank(title, keywords, query, terms) {
   if (title === query) return 0
   if (title.startsWith(query)) return 1
+  if (keywords.split(/\s+/u).includes(query)) return 1.5
   if (title.includes(query)) return 2
   if (keywords.includes(query)) return 3
   if (terms.every(term => title.includes(term) || keywords.includes(term))) return 4

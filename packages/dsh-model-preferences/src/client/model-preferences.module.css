@@ -12,9 +12,9 @@
   width: auto;
   max-width: min(360px, 45cqw);
   height: 28px;
-  padding: 0 4px 0 8px;
+  padding: 0 6px 0 8px;
   border: 0;
-  border-radius: 24px;
+  border-radius: var(--dsw-radius-sm, 8px);
   outline: none;
   background: transparent;
   color: var(--dsw-alias-label-secondary, #6b7280);
@@ -23,33 +23,37 @@
   font-size: 13px;
   font-weight: 500;
   line-height: 20px;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
-.trigger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, .06)); }
-.trigger:focus-visible { box-shadow: 0 0 0 2px var(--dsw-alias-border-l3, rgba(0, 0, 0, .18)); }
+.trigger:hover:not(:disabled),
+.trigger[aria-expanded="true"] {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, .06));
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
+.trigger:focus-visible {
+  box-shadow: 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #416bd4));
+}
 .trigger:disabled { color: var(--dsw-alias-label-dimmed, #a1a1aa); cursor: default; }
 .triggerLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .triggerEffort { flex: none; color: var(--dsw-alias-label-caption, #9ca3af); }
 .chevron {
-  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: none;
-  width: 14px;
-  height: 14px;
+  width: 12px;
+  height: 12px;
   color: var(--dsw-alias-label-caption, #9ca3af);
-  transition: transform .12s;
+  transition: transform 120ms ease, color 120ms ease;
 }
-.chevron::before {
-  position: absolute;
-  top: 3px;
-  left: 4px;
-  width: 5px;
-  height: 5px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  content: '';
-  transform: rotate(45deg);
+.trigger:hover:not(:disabled) .chevron {
+  color: var(--dsw-alias-label-secondary, #6b7280);
 }
-.chevronOpen { transform: rotate(180deg); }
+.chevronOpen {
+  transform: rotate(180deg);
+  color: var(--dsw-alias-label-primary, #1f2329);
+}
 
 .menu {
   position: absolute;
@@ -187,8 +191,8 @@
   border: 0;
   border-radius: 999px;
   padding: 1px 7px;
-  background: color-mix(in srgb, var(--dsw-alias-brand-primary, #3370ff) 10%, transparent);
-  color: var(--dsw-alias-brand-primary, #3370ff);
+  background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, #3370ff 12%, transparent));
+  color: var(--dsw-alias-state-business-primary, #3370ff);
   font-size: 11px;
   font-weight: 500;
   line-height: 16px;

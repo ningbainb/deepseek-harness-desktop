@@ -517,14 +517,23 @@ export const CONVERSATION_SKILLS_CSS = `
   align-items: center;
 }
 
+.dsh-desktop-skills-button {
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+
+.dsh-desktop-skills-button:active:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-active);
+  transform: scale(0.95);
+}
+
 .dsh-desktop-skills-button[data-active] {
-  color: var(--dsw-alias-label-primary, #111827) !important;
-  background: var(--dsw-alias-bg-hover, #ebeff2) !important;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--dsw-alias-label-caption, #64748b) 18%, transparent);
+  color: var(--dsw-alias-label-primary) !important;
+  background: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover-solid)) !important;
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
 }
 
 .dsh-desktop-skills-button:focus-visible {
-  outline: 2px solid var(--dsw-alias-accent-primary, #4d78e8) !important;
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d78e8)) !important;
   outline-offset: 2px;
 }
 
@@ -534,12 +543,14 @@ export const CONVERSATION_SKILLS_CSS = `
   bottom: calc(100% + 7px);
   left: 50%;
   width: max-content;
-  padding: 4px 7px;
-  border-radius: 6px;
-  color: #fff;
-  background: rgba(15, 17, 21, 0.9);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
-  font: 11px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  padding: 3px 7px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  color: var(--dsw-alias-tooltip-label, #ffffff);
+  background: var(--dsw-alias-tooltip-bg, rgba(15, 17, 21, 0.92));
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  white-space: nowrap;
   opacity: 0;
   pointer-events: none;
   transform: translate(-50%, 2px);
@@ -550,6 +561,10 @@ export const CONVERSATION_SKILLS_CSS = `
 .dsh-desktop-skills-button:focus-visible + .dsh-desktop-skills-tooltip {
   opacity: 1;
   transform: translate(-50%, 0);
+}
+
+.dsh-desktop-skills-button[aria-expanded="true"] + .dsh-desktop-skills-tooltip {
+  opacity: 0 !important;
 }
 
 #dsh-desktop-skills-menu {
@@ -563,15 +578,13 @@ export const CONVERSATION_SKILLS_CSS = `
   max-height: 320px !important;
   padding: 0 !important;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-label-caption, #64748b) 18%, transparent);
-  border-radius: 14px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.18));
+  border-radius: var(--dsw-radius-md, 12px);
   color: var(--dsw-alias-label-primary, #0f1115);
-  background: color-mix(in srgb, var(--dsw-alias-bg-base, #ffffff) 97%, transparent);
-  box-shadow: 0 0 1px rgba(0, 0, 0, 0.2), 0 12px 32px rgba(0, 0, 0, 0.14);
-  -webkit-backdrop-filter: blur(22px) saturate(135%);
-  backdrop-filter: blur(22px) saturate(135%);
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  box-shadow: var(--dsw-shadow-lv3, 0 12px 32px rgba(0, 0, 0, 0.16));
   color-scheme: light dark;
-  font: 12px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  font: 13px/1.45 var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
 }
 
 #dsh-desktop-skills-menu[hidden] { display: none !important; }
@@ -583,8 +596,8 @@ export const CONVERSATION_SKILLS_CSS = `
   display: flex;
   gap: 8px;
   align-items: center;
-  padding: 9px;
-  border-bottom: 1px solid color-mix(in srgb, var(--dsw-alias-label-caption, #64748b) 12%, transparent);
+  padding: 8px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1, rgba(128, 128, 128, 0.12));
   background: inherit;
 }
 
@@ -594,38 +607,40 @@ export const CONVERSATION_SKILLS_CSS = `
   height: 32px;
   flex: 1;
   padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-label-caption, #64748b) 18%, transparent);
-  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.18));
+  border-radius: var(--dsw-radius-sm, 8px);
   outline: none;
   color: inherit;
-  background: color-mix(in srgb, var(--dsw-alias-bg-base, #ffffff) 82%, var(--dsw-alias-bg-hover, #f3f4f6));
+  background: var(--dsw-alias-bg-layer-2, transparent);
   font: inherit;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .dsh-desktop-skills-search:focus {
-  border-color: var(--dsw-alias-accent-primary, #4d78e8);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-alias-accent-primary, #4d78e8) 16%, transparent);
+  border-color: var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d78e8));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d78e8)) 18%, transparent);
 }
 
 .dsh-desktop-skills-count {
   flex: none;
   color: var(--dsw-alias-label-caption, #6b7280);
-  font-size: 10px;
+  font-size: 11px;
+  font-weight: 500;
 }
 
 .dsh-desktop-skills-list {
   max-height: 260px;
-  padding: 5px;
+  padding: 4px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-caption, #64748b) 28%, transparent) transparent;
+  scrollbar-color: var(--dsw-alias-scrollbar-bg-l2, rgba(128, 128, 128, 0.28)) transparent;
   scrollbar-width: thin;
 }
 
 .dsh-desktop-skills-group {
-  padding: 7px 8px 4px;
-  color: var(--dsw-alias-label-caption, #6b7280);
-  font-size: 10px;
+  padding: 6px 8px 4px;
+  color: var(--dsw-alias-label-tertiary, #81858c);
+  font-size: 11px;
   font-weight: 500;
 }
 
@@ -633,28 +648,29 @@ export const CONVERSATION_SKILLS_CSS = `
   display: flex;
   box-sizing: border-box;
   width: 100%;
-  min-height: 42px;
-  gap: 12px;
+  min-height: 40px;
+  gap: 10px;
   align-items: center;
   justify-content: space-between;
-  padding: 6px 9px;
+  padding: 6px 8px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--dsw-radius-sm, 8px);
   outline: none;
   color: inherit;
   background: transparent;
   font: inherit;
   text-align: left;
   cursor: pointer;
+  transition: background-color 100ms ease;
 }
 
 .dsh-desktop-skills-option:hover,
 .dsh-desktop-skills-option[data-active] {
-  background: var(--dsw-alias-bg-hover, #ebeff2);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08));
 }
 
 .dsh-desktop-skills-option:focus-visible {
-  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--dsw-alias-accent-primary, #4d78e8) 56%, transparent);
+  box-shadow: inset 0 0 0 2px var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d78e8));
 }
 
 .dsh-desktop-skills-copy {
@@ -665,7 +681,7 @@ export const CONVERSATION_SKILLS_CSS = `
 
 .dsh-desktop-skills-copy strong {
   overflow: hidden;
-  font-size: 12px;
+  font-size: 13px;
   font-weight: 500;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -673,8 +689,8 @@ export const CONVERSATION_SKILLS_CSS = `
 
 .dsh-desktop-skills-copy small {
   overflow: hidden;
-  color: var(--dsw-alias-label-caption, #6b7280);
-  font-size: 10px;
+  color: var(--dsw-alias-label-tertiary, #6b7280);
+  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -682,10 +698,11 @@ export const CONVERSATION_SKILLS_CSS = `
 .dsh-desktop-skills-source {
   flex: none;
   padding: 1px 6px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-label-caption, #64748b) 16%, transparent);
-  border-radius: 7px;
-  color: var(--dsw-alias-label-caption, #6b7280);
-  font-size: 9px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.16));
+  border-radius: 999px;
+  color: var(--dsw-alias-label-tertiary, #6b7280);
+  font-size: 10px;
+  line-height: 16px;
 }
 
 .dsh-desktop-skills-status {
@@ -695,7 +712,7 @@ export const CONVERSATION_SKILLS_CSS = `
   justify-content: center;
   gap: 8px;
   padding: 14px;
-  color: var(--dsw-alias-label-caption, #6b7280);
+  color: var(--dsw-alias-label-tertiary, #6b7280);
   text-align: center;
 }
 
@@ -703,8 +720,8 @@ export const CONVERSATION_SKILLS_CSS = `
 .dsh-desktop-skills-status button {
   height: 28px;
   padding: 0 10px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-label-caption, #64748b) 20%, transparent);
-  border-radius: 14px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  border-radius: var(--dsw-radius-sm, 8px);
   color: inherit;
   background: transparent;
   cursor: pointer;
@@ -715,25 +732,27 @@ export const CONVERSATION_SKILLS_CSS = `
   z-index: 2147483647;
   right: 24px;
   bottom: 24px;
-  padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-label-caption, #64748b) 20%, transparent);
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
   border-radius: 10px;
   color: var(--dsw-alias-label-primary, #0f1115);
-  background: var(--dsw-alias-bg-base, #ffffff);
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14);
-  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  box-shadow: var(--dsw-shadow-lv3, 0 10px 28px rgba(0, 0, 0, 0.14));
+  font: 12px/1.4 var(--dsw-font-family, -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif);
 }
 
 @media (prefers-color-scheme: dark) {
   #dsh-desktop-skills-menu {
     color: var(--dsw-alias-label-primary, #f3f4f6);
-    background: color-mix(in srgb, var(--dsw-alias-bg-base, #17191d) 96%, transparent);
-    box-shadow: 0 0 1px rgba(255, 255, 255, 0.12), 0 16px 36px rgba(0, 0, 0, 0.4);
+    background: var(--dsw-alias-bg-layer-1, #17191d);
+    box-shadow: var(--dsw-shadow-lv3, 0 0 1px rgba(255, 255, 255, 0.12), 0 16px 36px rgba(0, 0, 0, 0.4));
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .dsh-desktop-skills-button,
   .dsh-desktop-skills-tooltip { transition: none; }
+  .dsh-desktop-skills-button:active:not(:disabled) { transform: none; }
 }
 `
 

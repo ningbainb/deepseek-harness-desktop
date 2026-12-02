@@ -1,23 +1,82 @@
+/* Match the native DSH composer's circular action buttons (+, Skills, Git). */
 .button {
+  position: relative;
+  box-sizing: border-box;
   display: grid;
   place-items: center;
   flex: none;
-  width: 28px;
-  height: 28px;
+  width: 32px;
+  height: 32px;
   padding: 0;
-  color: var(--dsw-alias-label-secondary);
-  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-specific-selector);
   border: 0;
-  border-radius: var(--dsw-radius-sm, 6px);
+  border-radius: 999px;
+  corner-shape: round;
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
 }
 
-.button:hover {
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-interactive-bg-hover);
+.button::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  z-index: 1100;
+  bottom: calc(100% + 7px);
+  left: 50%;
+  width: max-content;
+  max-width: 240px;
+  padding: 3px 7px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  background: var(--dsw-alias-tooltip-bg, rgba(15, 17, 21, 0.92));
+  color: var(--dsw-alias-tooltip-label, #ffffff);
+  font-family: var(--dsw-font-family, inherit);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 20px;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 2px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+
+@media (hover: hover) {
+  .button:hover {
+    background: var(--dsw-alias-interactive-bg-hover-solid);
+  }
+
+  .button:hover::after {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+.button:active {
+  background: var(--dsw-alias-interactive-bg-active);
+  transform: scale(0.95);
+}
+
+.button:active::after {
+  opacity: 0;
 }
 
 .button:focus-visible {
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 1px;
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
+  outline-offset: 2px;
+}
+
+.button:focus-visible::after {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button,
+  .button::after {
+    transition: none;
+  }
+
+  .button:active {
+    transform: none;
+  }
 }

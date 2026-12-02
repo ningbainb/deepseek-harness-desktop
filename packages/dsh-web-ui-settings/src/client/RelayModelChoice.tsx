@@ -39,9 +39,9 @@ export function RelayModelChoice({ models, scope, snapshot, t, buttonSize = 'md'
     setChoice({ id: choice.id, revision: scope.getSnapshot().revision })
     setResult('failed')
   }
-  return <div className={css.form}>
+  return <div className={`${css.form} ${css.modelChoicePanel}`}>
     <label className={css.label}>{t('models')}
-      <select className={css.input} size={Math.min(5, Math.max(2, models.length))}
+      <select className={`${css.input} ${css.modelSelect}`} size={Math.min(5, Math.max(2, models.length))}
         autoFocus value={listed ? selectedId : ''} disabled={result === 'saving'} onChange={event => {
           setChoice({ id: event.currentTarget.value, revision: snapshot?.revision })
           setResult('idle')
@@ -51,7 +51,7 @@ export function RelayModelChoice({ models, scope, snapshot, t, buttonSize = 'md'
       </select>
     </label>
     {writable
-      ? <div className={css.actions}><Button type="button" size={buttonSize} variant="outline" disabled={!canApply}
+      ? <div className={css.actions}><Button type="button" size={buttonSize} variant="primary" disabled={!canApply}
           onClick={() => { void apply() }}>{t('applyDefaultModel')}</Button></div>
       : <p className={css.muted}>{t('chooseInChat')}</p>}
     {result === 'failed' && <p className={css.error} role="alert">{t('defaultSaveFailed')}</p>}

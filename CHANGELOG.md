@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.0.0 - Release candidate
+
+- Process PDFs and images locally, generate editable Word and Excel files, and preview or undo file organization from chat.
+- Use an anonymous model council, pin private apps, and bring in supported Claude and Codex sessions.
+- Schedule personal routines, watch folders and public pages, and export encrypted backups.
+- Preserve local edits during data migration, preset import and plugin recovery.
+
+See the [68-item bilingual feature catalog](docs/launch/release-notes.md) and the [three-platform release workflow](docs/launch/desktop-release-workflow.md).
+
 ## 5.6.0 - 2026-11-29
 
 - 三端同版发布（Windows x64 正式版，macOS arm64 / Linux x64 Preview），随包适配官方 DSH `0.2.3-alpha.2` 与 Cordis `4.2.0-alpha.1`；汇集多款本机 AI 助手与右栏 `/acp` 并排协作、`nbfast` 批量省额度代码读写与实时省额显示、全局 `Ctrl+K` 历史与知识库检索、办公文档与 PDF 直读、Word/Mermaid 离线渲染导出、每轮文件修改检查点对比与可撤销恢复点、飞书/钉钉/企业微信通知、按需电脑操控，以及内置 `https://download.1521003.xyz/releases/` 国内加速更新默认线路（可自动回退 GitHub）。

@@ -10,6 +10,7 @@ import sharp from 'sharp'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { openNativeSettings } from './native-settings-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const outputArgument = process.argv.find(argument => argument.startsWith('--output='))
@@ -161,6 +162,7 @@ try {
   const mainPage = await application.firstWindow()
   await mainPage.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
   await mainPage.locator('#dsh-desktop-window-chrome').waitFor({ state: 'visible', timeout: 30_000 })
+  await dismissFirstRunModelChooserWhenShown(mainPage)
   await dismissMainObstructions(mainPage)
   await setWindowContentSize(mainPage, 1440, 900)
   await delay(700)

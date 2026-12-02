@@ -270,6 +270,15 @@ export function PrivateAppCard({ initial, t }: { initial: PrivateAppCardData; t:
   </section>
 }
 
+function PrivateAppsIcon({ size }: { size: number }) {
+  return <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2.2" y="2.2" width="4.6" height="4.6" rx="1.2" />
+    <rect x="9.2" y="2.2" width="4.6" height="4.6" rx="1.2" />
+    <rect x="2.2" y="9.2" width="4.6" height="4.6" rx="1.2" />
+    <rect x="9.2" y="9.2" width="4.6" height="4.6" rx="1.2" />
+  </svg>
+}
+
 export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const fileInput = useRef<HTMLInputElement>(null)
@@ -313,12 +322,15 @@ export function PrivateAppsSidebar({ t, wide }: { t: Translate; wide: boolean })
 
   if (!canUseApps()) return null
   return <>
-    <button type="button" className={css.actionButton} data-private-app-sidebar="" title={t('private.sidebar')} aria-label={t('private.sidebar')} onClick={() => {
+    <button type="button" className={css.privateSidebarTrigger} data-private-app-sidebar="" data-wide={wide ? 'wide' : 'rail'} title={t('private.sidebar')} aria-label={t('private.sidebar')} onClick={() => {
       setSelected(undefined)
       setError(false)
       dialog.current?.showModal()
       setOpen(true)
-    }}>{wide ? t('private.sidebar') : 'App'}</button>
+    }}>
+      <PrivateAppsIcon size={wide ? 15 : 18} />
+      {wide && <span className={css.privateSidebarLabel}>{t('private.sidebar')}</span>}
+    </button>
     <dialog className={css.privateDialog} ref={dialog} onClose={() => { setOpen(false); setSelected(undefined) }} aria-label={t('private.sidebar')}>
       <header className={css.privateAppHeader}>
         <strong>{t('private.sidebar')}</strong>

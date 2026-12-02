@@ -8,43 +8,46 @@ const SWITCHER_CSS = `
 [${HOST_ATTR}] {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px;
+  gap: 2px;
   padding: 3px;
-  margin: 4px 0 6px;
-  border-radius: var(--dsw-radius-sm, 10px);
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-bg-layer-2);
+  margin: 0 0 6px;
+  border: 0;
+  border-radius: var(--dsw-radius-md, 12px);
+  background: var(--dsw-alias-interactive-bg-hover);
   grid-column: 2;
 }
 [${HOST_ATTR}] button[data-mode-tab] {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  min-block-size: 30px;
-  padding: 4px 8px;
+  gap: 5px;
+  min-block-size: 28px;
+  padding: 0 8px;
   border: 0;
-  border-radius: var(--dsw-radius-xs, 7px);
+  border-radius: var(--dsw-radius-sm, 8px);
   background: transparent;
   color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 12px;
+  line-height: 18px;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
-[${HOST_ATTR}] button[data-mode-tab]:hover {
-  color: var(--dsw-alias-label-primary);
+@media (hover: hover) {
+  [${HOST_ATTR}] button[data-mode-tab]:hover {
+    color: var(--dsw-alias-label-primary);
+  }
 }
 [${HOST_ATTR}] button[data-mode-tab][aria-selected="true"] {
-  background: var(--dsw-alias-bg-layer-1);
+  background: var(--dsw-alias-bg-layer-3, var(--dsw-alias-bg-layer-1));
   color: var(--dsw-alias-label-primary);
-  font-weight: 600;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--dsw-elevation-soft, 0 1px 2px rgba(0, 0, 0, 0.08));
 }
 [${HOST_ATTR}] button[data-mode-tab]:focus-visible {
-  outline: 2px solid var(--dsw-alias-state-business-primary, #4d78e8);
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d78e8));
   outline-offset: -2px;
 }
 [${HOST_ATTR}] [data-mode-badge] {
@@ -55,7 +58,7 @@ const SWITCHER_CSS = `
   height: 16px;
   padding: 0 4px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--dsw-alias-state-success-primary, #10a37f) 16%, transparent);
+  background: var(--dsw-alias-state-success-tertiary, color-mix(in srgb, var(--dsw-alias-state-success-primary, #10a37f) 16%, transparent));
   color: var(--dsw-alias-state-success-primary, #10a37f);
   font-size: 10px;
   font-weight: 600;
@@ -71,14 +74,19 @@ const SWITCHER_CSS = `
 [data-pane="sidebar"][data-sidebar-collapsed] [${HOST_ATTR}] {
   grid-template-columns: 1fr;
   margin: 4px auto 6px;
-  width: 38px;
+  width: 36px;
 }
 [data-pane="sidebar"][data-sidebar-collapsed] [${HOST_ATTR}] [data-mode-label],
 [data-pane="sidebar"][data-sidebar-collapsed] [${HOST_ATTR}] [data-mode-badge] {
   display: none;
 }
 [data-pane="sidebar"][data-sidebar-collapsed] [${HOST_ATTR}] button[data-mode-tab] {
-  padding: 5px;
+  padding: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  [${HOST_ATTR}] button[data-mode-tab] {
+    transition: none;
+  }
 }
 `
 
@@ -96,7 +104,7 @@ function createCodeSvg(doc: Document): SVGSVGElement {
   svg.setAttribute('height', '14')
   svg.setAttribute('fill', 'none')
   svg.setAttribute('stroke', 'currentColor')
-  svg.setAttribute('stroke-width', '1.85')
+  svg.setAttribute('stroke-width', '1.65')
   svg.setAttribute('stroke-linecap', 'round')
   svg.setAttribute('stroke-linejoin', 'round')
   svg.setAttribute('aria-hidden', 'true')
@@ -116,7 +124,7 @@ function createWorkSvg(doc: Document): SVGSVGElement {
   svg.setAttribute('height', '14')
   svg.setAttribute('fill', 'none')
   svg.setAttribute('stroke', 'currentColor')
-  svg.setAttribute('stroke-width', '1.85')
+  svg.setAttribute('stroke-width', '1.65')
   svg.setAttribute('stroke-linecap', 'round')
   svg.setAttribute('stroke-linejoin', 'round')
   svg.setAttribute('aria-hidden', 'true')

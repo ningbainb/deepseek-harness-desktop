@@ -17,8 +17,10 @@ interface ClientServices {
             order: number;
             locale: string;
             label?: () => string;
+            inject?: () => Record<string, unknown>;
         }, component: ComponentType<{
             t: Translate;
+            surface?: 'hero' | 'dock';
         }>): () => void;
     };
     configForms: {

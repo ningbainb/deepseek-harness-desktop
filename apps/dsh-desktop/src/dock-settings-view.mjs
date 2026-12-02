@@ -182,7 +182,7 @@ export function createDockSettingsView({ WebContentsView, window, mainWindow, ge
         if (!contents.isDestroyed()) void contents.executeJavaScript(PET_CONTROL_CLEARANCE_SCRIPT).catch(onError)
       })
       onWebContentsCreated(view.webContents)
-      view.setBackgroundColor?.(theme === 'dark' ? '#0a141b' : '#ffffff')
+      view.setBackgroundColor?.(theme === 'dark' ? '#161618' : '#ffffff')
       installNavigationPolicy({ webContents: view.webContents, getRuntimeOrigin, openExternal, relayReturn, ownerWindow: window })
       view.webContents.on('will-redirect', (event, url) => {
         if (classifyNavigation(url, getRuntimeOrigin()) !== 'allow') event.preventDefault()
@@ -264,7 +264,7 @@ export function createDockSettingsView({ WebContentsView, window, mainWindow, ge
     syncTheme: nextTheme => {
       theme = nextTheme
       palette = null
-      view?.setBackgroundColor?.(theme === 'dark' ? '#0a141b' : '#ffffff')
+      view?.setBackgroundColor?.(theme === 'dark' ? '#161618' : '#ffffff')
       if (view && !view.webContents.isDestroyed()) void view.webContents.executeJavaScript(`window.dispatchEvent(new CustomEvent('dsh:dock-theme', { detail: ${JSON.stringify(theme)} }))`).catch(() => {})
     },
   }

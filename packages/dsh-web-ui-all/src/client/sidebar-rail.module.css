@@ -30,7 +30,10 @@
 
 :global([data-dsh-frame][data-sidebar-collapsed] [data-pane='sidebar'] [class*='dockEntry']),
 :global([data-sidebar-collapsed] [data-pane='sidebar'] [class*='dockEntry']),
-:global([data-pane='sidebar'] [class*='dockEntry'][data-wide='rail']) {
+:global([data-pane='sidebar'] [class*='dockEntry'][data-wide='rail']),
+:global([data-dsh-frame][data-sidebar-collapsed] [data-pane='sidebar'] [data-private-app-sidebar]),
+:global([data-sidebar-collapsed] [data-pane='sidebar'] [data-private-app-sidebar]),
+:global([data-pane='sidebar'] [data-private-app-sidebar][data-wide='rail']) {
   width: 36px;
   min-width: 36px;
   height: 36px;

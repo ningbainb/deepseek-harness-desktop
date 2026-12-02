@@ -149,8 +149,18 @@ test('release guide surface script renders 4 cards, triggers dock actions, and c
   assert.equal(seenEvents[0].version, RELEASE_GUIDE_VERSION)
 
   const actionButtons = [...root.querySelectorAll('.dsh-rg-action')]
+  assert.equal(actionButtons.length, 4)
+  assert.ok(root.querySelectorAll('.dsh-rg-tag').length >= 12)
   actionButtons[0].click()
   assert.deepEqual(JSON.parse(JSON.stringify(dockCalls)), [{ setting: 'models' }])
+
+  // Reopen & verify privacy action dispatches native settings event
+  let privacyOpened = 0
+  window.addEventListener('dsh-privacy-shield:open-settings', () => { privacyOpened++ })
+  assert.equal(vm.runInContext(script, context), true)
+  const privacyReopened = document.getElementById(RELEASE_GUIDE_SURFACE_ID)
+  privacyReopened.querySelectorAll('.dsh-rg-action')[3].click()
+  assert.equal(privacyOpened, 1)
 
   // Reopen & test Escape dismissal
   assert.equal(vm.runInContext(script, context), true)
@@ -332,4 +342,16 @@ test('Help menu exposes What’s New entry when openReleaseGuide is wired', () =
   assert.ok(whatsNew)
   whatsNew.click()
   assert.deepEqual(calls, ['opened'])
+})
+
+test('cumulative feature catalog preserves all core desktop pillars for ongoing upgrades', () => {
+  const guide = getReleaseGuide(RELEASE_GUIDE_VERSION)
+  assert.ok(guide)
+  const topicIds = guide.zh.groups.map(group => group.id)
+  assert.deepEqual(topicIds, ['workbench', 'devices', 'knowledge', 'nbfast', 'ningbaiuse', 'privacy', 'desktop', 'local-workflows'])
+  const entryIds = new Set(guide.zh.groups.flatMap(group => group.entries.map(entry => entry.id)))
+  for (const required of ['agents', 'relay', 'sidebar-pro-ui', 'activity', 'mobile', 'search', 'checkpoint', 'private-apps', 'find-follow', 'browser', 'audit', 'screenshot', 'skins-and-terminal', 'ssh-trust', 'council', 'organizer-undo', 'encrypted-backup']) {
+    assert.ok(entryIds.has(required), `cumulative catalog must preserve ${required}`)
+  }
+  assert.equal(guide.zh.groups.flatMap(g => g.entries).length, guide.en.groups.flatMap(g => g.entries).length)
 })

@@ -1,6 +1,9 @@
 import { type PrivateAppCardData } from '../core/private-app.ts';
 export declare function openSqliteEndpoint(options: unknown): {
     dispatch(operation: string, args: readonly unknown[]): PrivateAppCardData[] | {
+        card: PrivateAppCardData;
+        pinned: boolean;
+    } | {
         saved: boolean;
         revision: string;
     } | {
@@ -43,9 +46,6 @@ export declare function openSqliteEndpoint(options: unknown): {
     }[] | {
         added: number;
         skipped: number;
-    } | {
-        card: PrivateAppCardData;
-        pinned: boolean;
     } | Promise<{
         value: {
             entries: unknown[];

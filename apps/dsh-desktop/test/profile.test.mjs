@@ -100,6 +100,7 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
     'fast-ops',
     'privacy-shield',
     'doc-ingest',
+    'utility-kit',
     'im-hub',
     'particle-theme',
     'ui-web-ui-compat',
@@ -117,7 +118,7 @@ test('published rc.2 Web aggregate cannot silently remove Desktop-only profile r
     'ui-community-plugins': 'web-ui-community-plugins',
     'ui-skin-center': 'web-ui-skin-center',
   }
-  assert.equal(legacyIds.size, 35)
+  assert.equal(legacyIds.size, 36)
   assert.equal(BUILTIN_BUNDLES.filter(name => name === legacy || name === alpha).length, 1,
     'the two aggregate patches reuse loader IDs and must not be mounted together')
   const active = BUILTIN_BUNDLES.includes(alpha) ? alpha : legacy
@@ -1621,6 +1622,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     '@ningbainb/dsh-personal-prompt',
     '@ningbainb/dsh-privacy-shield',
     '@ningbainb/dsh-user-scope',
+    '@ningbainb/dsh-utility-kit',
     '@ningbainb/dsh-win-control',
     '@ningbainb/nbfast',
   ].toSorted())
@@ -1674,7 +1676,7 @@ test('runtime resolver finds every bundled and desktop support package', async (
     assert.equal(manifest.version, version, `${name} must use its reviewed public release`)
   }
   for (const packageName of DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES) {
-    assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-council|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-privacy-shield|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-win-control|nbfast|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
+    assert.match(resolved.get(packageName), /packages[\\/](?:dsh-agent-inbox|dsh-llm-antigravity|dsh-aionui-panel|dsh-chat-artifacts|dsh-checkpoints|dsh-council|dsh-data-location|dsh-git-graph|dsh-model-preferences|dsh-task-board|dsh-memory|dsh-personal-prompt|dsh-privacy-shield|dsh-pet|dsh-ssh|dsh-tool-describe-image|dsh-user-scope|dsh-utility-kit|dsh-win-control|nbfast|dsh-doc-ingest|dsh-local-search|dsh-im-hub|skins[\\/]skin-center)$/u)
   }
   const aionRoot = resolved.get('@ningbainb/dsh-client-ui-aionui-panel')
   assert.match(aionRoot, /packages[\\/]dsh-aionui-panel$/u)

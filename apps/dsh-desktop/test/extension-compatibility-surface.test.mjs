@@ -31,7 +31,7 @@ test('Extension Dock separates unified management from Creative Workshop discove
   assert.match(group, /id="market-tab"[^>]*data-native-page="workshop"/u)
   assert.match(html, /用户技能默认写入 <code>~\/.dsh\/skills<\/code>/u)
   assert.match(html, /兼容扫描 <code>~\/.agents\/skills<\/code>/u)
-  assert.match(html, /data-open-dock-tab="models-page-tab"><span class="dock-destination-copy"><strong>模型<\/strong><span>连接供应商与设置默认模型/u)
+  assert.match(html, /data-open-dock-tab="models-page-tab"><span class="dock-destination-copy"><strong>模型<\/strong><span>连接供应商、聚合中转与默认模型<\/span>/u)
 })
 
 test('Extension Dock retains Agent Team configuration under more tools and uses the rc3 runtime', async () => {

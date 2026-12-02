@@ -13,10 +13,16 @@
   background: var(--dsw-specific-selector);
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
 }
 
 @media (hover: hover) {
   .composerTriggerBtn:hover { background: var(--dsw-alias-interactive-bg-hover-solid); }
+}
+
+.composerTriggerBtn:active {
+  background: var(--dsw-alias-interactive-bg-active);
+  transform: scale(0.95);
 }
 
 .composerTriggerBtn[data-connected="true"]::after {
@@ -31,17 +37,41 @@
 }
 
 .composerTriggerBtn:focus-visible {
-  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-alias-state-business-primary);
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary));
   outline-offset: 2px;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .composerTriggerBtn { transition: none; }
+  .composerTriggerBtn:active { transform: none; }
+}
+
+.starterSeat {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  pointer-events: none;
+}
+
 .starterDock {
+  width: 100%;
+  max-width: var(--dsh-composer-card-max-width, 720px);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
   gap: 8px;
   padding-top: 10px;
+  transition: opacity 160ms ease;
+}
+
+.starterDock[data-subdued="true"] {
+  opacity: 0.62;
+}
+
+.starterDock[data-subdued="true"]:hover,
+.starterDock[data-subdued="true"]:focus-within {
+  opacity: 1;
 }
 
 :global([data-conversation-content]):has(:global([data-antigravity-acp-chat][data-has-messages])) .starterDock {
@@ -49,23 +79,60 @@
 }
 
 .starterPill {
+  box-sizing: border-box;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 11px;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
   border-radius: 999px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  background: var(--dsw-alias-card-fill);
-  color: var(--dsw-alias-label-primary);
+  corner-shape: round;
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
   font: inherit;
   font-size: 12px;
+  line-height: 18px;
+  font-weight: 500;
+  white-space: nowrap;
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease;
+  transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
 }
 
-.starterPill:hover {
-  background: var(--dsw-alias-card-fill-hover);
-  border-color: var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
+.starterIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  transition: color 120ms ease;
+}
+
+@media (hover: hover) {
+  .starterPill:hover {
+    background: var(--dsw-alias-interactive-bg-hover);
+    color: var(--dsw-alias-label-primary);
+    box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) var(--dsw-alias-border-l3, var(--dsw-alias-border-l2));
+  }
+
+  .starterPill:hover .starterIcon {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+.starterPill:active {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.starterPill[data-active="true"] {
+  background: var(--dsw-alias-state-business-tertiary);
+  color: var(--dsw-alias-state-business-primary);
+  box-shadow: inset 0 0 0 var(--dsh-hairline-width, 0.5px) color-mix(in srgb, var(--dsw-alias-state-business-primary) 28%, transparent);
+}
+
+.starterPill[data-active="true"] .starterIcon {
+  color: var(--dsw-alias-state-business-primary);
 }
 
 .starterPill:focus-visible {
@@ -653,7 +720,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .composerTriggerBtn,
+  .starterDock,
   .starterPill,
+  .starterIcon,
   .primaryBtn,
   .secondaryBtn,
   .quietBtn,

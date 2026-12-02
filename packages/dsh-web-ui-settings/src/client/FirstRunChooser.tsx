@@ -116,10 +116,10 @@ export function FirstRunChooser({
             <h3 className={css.firstRunCardTitle}>{t('firstRunRelayTitle')}</h3>
             <p className={css.firstRunCardDesc}>{t('firstRunRelayDesc')}</p>
             <div className={`${css.firstRunChips} ${css.firstRunChipsGrid}`}>
-              <span>Claude</span>
-              <span>GPT</span>
-              <span>Gemini</span>
-              <span>DeepSeek</span>
+              <span data-family="claude">Claude</span>
+              <span data-family="gpt">GPT</span>
+              <span data-family="gemini">Gemini</span>
+              <span data-family="deepseek">DeepSeek</span>
             </div>
             <div className={css.firstRunCardActions}>
               <Button

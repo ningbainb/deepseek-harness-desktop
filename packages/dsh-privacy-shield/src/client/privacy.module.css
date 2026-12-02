@@ -70,6 +70,24 @@
   line-height: 20px;
   white-space: nowrap;
 }
+/* Hero options row mirrors native WorkspaceChip & AgentPresetSeat (28px, 13px wt500, radius-sm). */
+.dock[data-surface="hero"] {
+  font-size: 13px;
+}
+.dock[data-surface="hero"] .pill {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 8px;
+  border-radius: var(--dsw-radius-sm, 8px);
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 500;
+}
+.dock[data-surface="hero"] .pillDot {
+  width: 6px;
+  height: 6px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--privacy-status) 18%, transparent);
+}
 .pill:hover, .pill[aria-expanded="true"], .settingsLink:hover, .activitySummary:hover {
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
@@ -99,8 +117,8 @@
   overflow: auto;
   overscroll-behavior: contain;
   padding: 15px;
-  border: 1px solid var(--dsw-alias-border-l1);
-  border-radius: 16px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-radius-lg, 16px);
   background-color: rgb(from var(--dsw-alias-button-floating-fill, var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-base))) r g b / 1);
   box-shadow: 0 3px 7px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 15%, transparent),
     0 12px 36px color-mix(in srgb, var(--dsw-alias-bg-mask-1) 30%, transparent);

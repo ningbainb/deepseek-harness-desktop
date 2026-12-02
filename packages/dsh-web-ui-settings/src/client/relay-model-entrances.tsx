@@ -135,6 +135,7 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
   }
   const authenticated = !authRejected && status?.configured && status.sync?.error !== 'relay-auth'
   const isZh = /[\u4e00-\u9fff]/.test(translate('accessTitle'))
+  const familyOf = (id: string) => id.split('-')[0] || 'deepseek'
   const statusLine = status === null
     ? translate('statusLoading')
     : connected
@@ -149,8 +150,12 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
   return <div className={css.accessBackdrop}>
     <div ref={dialog} className={`${css.card} ${css.accessDialog}`} role="dialog" aria-modal="true" aria-label={translate('accessTitle')}>
       <header className={css.header}>
-        <div>
-          <h3 className={css.title}>{translate('accessTitle')}</h3>
+        <div className={css.headerCopy}>
+          <div className={css.titleRow}>
+            <h3 className={css.title}>{translate('accessTitle')}</h3>
+            {connected && <span className={css.badgeReady}>{isZh ? '已就绪' : 'Connected'}</span>}
+            {!connected && authenticated && <span className={css.badgeReady}>{isZh ? '已连接' : 'Active'}</span>}
+          </div>
           {status && !authenticated && !connected && <p className={css.description}>{translate(pending ? 'notSignedIn' : 'description')}</p>}
         </div>
         <button
@@ -165,23 +170,37 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
           </svg>
         </button>
       </header>
-      {statusLine && <p role="status" className={css.muted}>{statusLine}</p>}
-      {status && !authenticated && !connected && !pending && !autoConnect && <div className={css.featuredSection} data-relay-featured-models="true">
-        <span className={css.featuredLabel}>{translate('featuredModelsTitle')}</span>
-        <div className={css.featuredGrid}>
-          {RELAY_FEATURED_MODELS.map(model => (
-            <span key={model.id} className={css.modelChip}>
-              <span className={css.modelChipName}>{model.name}</span>
-              <span className={css.modelChipTag}>{isZh ? model.tagZh : model.tagEn}</span>
-            </span>
-          ))}
+      {statusLine && (pending
+        ? <div className={css.connectingBanner} data-phase={connection.phase}>
+            <div className={css.connectingHead}>
+              <span className={css.connectingPulse} aria-hidden="true" />
+              <p role="status" className={css.connectingMessage}>{statusLine}</p>
+            </div>
+            <div className={css.connectingProgress} aria-hidden="true">
+              <span data-active={connection.phase !== 'connecting' ? 'true' : 'done'}>{isZh ? '1. 浏览器登录授权' : '1. Browser sign-in'}</span>
+              <span className={css.connectingArrow}>→</span>
+              <span data-active={connection.phase === 'connecting' ? 'true' : 'pending'}>{isZh ? '2. 验证并同步模型' : '2. Verify & sync models'}</span>
+            </div>
+          </div>
+        : <p role="status" className={connected || authenticated ? css.statusCalloutSuccess : css.muted}>{statusLine}</p>)}
+      {status && !authenticated && !connected && !pending && !autoConnect && <div className={css.showcasePanel}>
+        <div className={css.featuredSection} data-relay-featured-models="true">
+          <span className={css.featuredLabel}>{translate('featuredModelsTitle')}</span>
+          <div className={css.featuredGrid}>
+            {RELAY_FEATURED_MODELS.map(model => (
+              <span key={model.id} className={css.modelChip} data-family={familyOf(model.id)}>
+                <span className={css.modelChipName}>{model.name}</span>
+                <span className={css.modelChipTag}>{isZh ? model.tagZh : model.tagEn}</span>
+              </span>
+            ))}
+          </div>
         </div>
       </div>}
       {status?.writable === false && <p role="status" className={css.muted}>{translate('readonly')}</p>}
       <div className={css.actions}>
-        {connected && <Button type="button" variant="primary" onClick={onClose}>{translate('returnToDsh')}</Button>}
-        {!connected && !pending && !authenticated && <Button type="button" variant="primary" disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('connect')}</Button>}
-        {connection.phase === 'pending' && connection.url && <Button type="button" variant="primary" onClick={() => openBrowser(connection.url!)}>{translate('continueBrowser')}</Button>}
+        {connected && <Button type="button" variant="primary" className={css.primaryWide} onClick={onClose}>{translate('returnToDsh')}</Button>}
+        {!connected && !pending && !authenticated && <Button type="button" variant="primary" className={css.primaryWide} disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('connect')}</Button>}
+        {connection.phase === 'pending' && connection.url && <Button type="button" variant="primary" className={css.primaryWide} onClick={() => openBrowser(connection.url!)}>{translate('continueBrowser')}</Button>}
         {authenticated && !pending && <Button type="button" variant={connected ? 'outline' : 'primary'} disabled={busy || status?.writable !== true} onClick={() => { void refresh() }}>{translate('refreshModels')}</Button>}
         <Button type="button" variant="outline" onClick={() => openBrowser(RELAY_WALLET_URL)}>{translate('openWallet')}</Button>
         {authenticated && !pending && <Button type="button" variant="outline" disabled={busy || status?.writable !== true} onClick={() => { void connect() }}>{translate('reconnect')}</Button>}
@@ -189,11 +208,13 @@ export function RelayAccessDialog({ t: translate, onClose, autoConnect, forceAut
       </div>
       <details className={css.detailsDisclosure}>
         <summary>{translate('detailsSummary')}</summary>
-        <p className={css.notice}>{translate('notice')}</p>
-        <p className={css.muted}>{translate('autoRefreshNotice')}</p>
+        <div className={css.disclosureBody}>
+          <p className={css.notice}>{translate('notice')}</p>
+          <p className={css.muted}>{translate('autoRefreshNotice')}</p>
+        </div>
       </details>
-      {connection.phase === 'expired' && <p role="status">{translate('expiredConnect')}</p>}
-      {connection.phase === 'failed' && <p role="alert">{translate('errorConnect')}</p>}
+      {connection.phase === 'expired' && <p role="status" className={css.statusWarn}>{translate('expiredConnect')}</p>}
+      {connection.phase === 'failed' && <p role="alert" className={css.error}>{translate('errorConnect')}</p>}
       {error && <p role="alert" className={css.error}>{error}</p>}
     </div>
   </div>

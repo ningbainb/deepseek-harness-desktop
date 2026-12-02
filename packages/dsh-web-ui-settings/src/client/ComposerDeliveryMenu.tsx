@@ -1,7 +1,7 @@
 import { useCallback, useRef, useState } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import {
-  Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, Menu, type PropsRuntime,
+  Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, Menu, Tooltip, type PropsRuntime,
 } from './settings-sdk-adapter.ts'
 import type { WebUIPluginsKey } from './locales.ts'
 import css from './composer-delivery.module.css'
@@ -27,23 +27,27 @@ export function ComposerDeliveryMenu(props: Pick<PropsRuntime<'conversation.inpu
   return <>
     <AskAboutSelection sessionId={sessionId} label={props.t('aside.askSelection')}
       onAsk={quote => openQuestion('side', quote)} />
-    <span className={css.actions}>
-      <Button type="button" size="sm" variant="ghost" className={css.sideAction}
-        data-dsh-aside-action="" title={props.t('sendSide')} onClick={() => openQuestion('side')}>
-        {props.t('sideAction')}
-      </Button>
+    <span className={css.actions} data-open={open ? 'true' : undefined} data-running={running ? 'true' : undefined}>
+      <Tooltip label={props.t('sideActionTip')} side="top" delayMs={450} disabled={open} portal>
+        <Button type="button" size="sm" variant="ghost" className={css.sideAction}
+          data-dsh-aside-action="" onClick={() => openQuestion('side')}>
+          {props.t('sideAction')}
+        </Button>
+      </Tooltip>
       <Menu open={open} align="end" side="top" portal compact autoFocus
-        anchor={<Button type="button" size="sm" variant="ghost" className={css.trigger}
-          data-dsh-delivery-menu="" aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open}
-          onClick={() => setOpen(value => !value)}
-          onKeyDown={event => {
-            if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-              event.preventDefault()
-              setOpen(true)
-            }
-          }}>
-          <IconChevronDownOutlineRegular size={10} />
-        </Button>}
+        anchor={<Tooltip label={props.t(running ? 'sendModeBusyTip' : 'sendModeIdleTip')} side="top" delayMs={450} disabled={open} portal>
+          <Button type="button" size="sm" variant="ghost" className={css.trigger}
+            data-dsh-delivery-menu="" aria-label={label} aria-haspopup="menu" aria-expanded={open}
+            onClick={() => setOpen(value => !value)}
+            onKeyDown={event => {
+              if (!open && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+                event.preventDefault()
+                setOpen(true)
+              }
+            }}>
+            <IconChevronDownOutlineRegular size={12} className={open ? css.chevronOpen : css.chevron} />
+          </Button>
+        </Tooltip>}
         items={[
           ...(running ? [
             { id: 'queue', label: props.t('sendQueued') },

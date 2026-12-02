@@ -14,7 +14,17 @@ interface ClientServices {
   }
   slots: {
     inject(name: string, setup: () => () => void): () => void
-    register(spec: { name: string; id: string; order: number; locale: string; label?: () => string }, component: ComponentType<{ t: Translate }>): () => void
+    register(
+      spec: {
+        name: string
+        id: string
+        order: number
+        locale: string
+        label?: () => string
+        inject?: () => Record<string, unknown>
+      },
+      component: ComponentType<{ t: Translate; surface?: 'hero' | 'dock' }>,
+    ): () => void
   }
   configForms: {
     get(name: string): { set(field: string, value: unknown): Promise<boolean> }
@@ -45,9 +55,11 @@ export function apply(ctx: Context) {
   }, PrivacySettingsPage)))
   ctx.effect(() => slots.inject('conversation.composer.dock', () => slots.register({
     name: 'conversation.composer.dock', id: 'privacy-shield-dock', order: 106, locale: namespace,
+    inject: () => ({ surface: 'dock' as const }),
   }, PrivacyDockBadge)))
   // Blank sessions have their own options row above the composer.
   ctx.effect(() => slots.inject('conversation.hero.options', () => slots.register({
     name: 'conversation.hero.options', id: 'privacy-shield-welcome', order: 106, locale: namespace,
+    inject: () => ({ surface: 'hero' as const }),
   }, PrivacyDockBadge)))
 }

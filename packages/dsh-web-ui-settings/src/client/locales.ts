@@ -8,7 +8,10 @@ import { asideMessages } from './aside-messages.ts'
 export const zh = {
   ...asideMessages.zh,
   sideAction: '旁问',
+  sideActionTip: '独立旁问 · 不打断主对话 (/side)',
   sendMode: '更多输入操作',
+  sendModeIdleTip: '快速只读提问 (/btw)',
+  sendModeBusyTip: '排到下一轮、插入当前任务或快速提问',
   sendNow: '立即发送',
   sendQueued: '排到下一轮',
   sendSteer: '插入当前任务',
@@ -108,7 +111,10 @@ export type WebUIPluginsKey = keyof typeof zh
 export const en = {
   ...asideMessages.en,
   sideAction: 'Side chat',
+  sideActionTip: 'Side chat without interrupting (/side)',
   sendMode: 'More composer actions',
+  sendModeIdleTip: 'Quick read-only question (/btw)',
+  sendModeBusyTip: 'Queue, steer current task, or ask quickly',
   sendNow: 'Send now',
   sendQueued: 'Queue for next turn',
   sendSteer: 'Steer current task',

@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url'
 export const SCREENSHOT_SHORTCUT = 'CommandOrControl+Alt+Shift+4'
 const SCREENSHOT_PNG_LIMIT = 8 * 1024 * 1024
 const SCREENSHOT_MAX_AXIS = 4096
-const SCREENSHOT_PREVIEW_AXIS = 1920
+const SCREENSHOT_PREVIEW_AXIS = 2560
+const HIDE_MAIN_CAPTURE_DELAY_MS = 220
 const START = 'desktop:screenshot-start'
 const START_RESULT = 'desktop:screenshot-start-result'
 const SELECTION = 'desktop:screenshot-selection'
@@ -12,6 +13,7 @@ const OVERLAY_PREVIEW = 'desktop:screenshot-overlay-preview'
 const OVERLAY_READY = 'desktop:screenshot-overlay-ready'
 const OVERLAY_FINISH = 'desktop:screenshot-overlay-finish'
 const OVERLAY_CANCEL = 'desktop:screenshot-overlay-cancel'
+const OVERLAY_HIDE_MAIN = 'desktop:screenshot-overlay-hide-main'
 const overlayPath = fileURLToPath(new URL('./ui/screenshot-selection.html', import.meta.url))
 const overlayPreload = fileURLToPath(new URL('./preload-screenshot-selection.cjs', import.meta.url))
 
@@ -84,9 +86,10 @@ export function installDesktopScreenshotSelection({
     if (current !== operation) return
     current = undefined
     clearTimeout(operation.timer)
+    clearTimeout(operation.recaptureTimer)
     if (operation.overlay && !operation.overlay.isDestroyed()) operation.overlay.destroy()
-    if (phase === 'capture' && frameIsCurrent(operation.frame)) {
-      if (window.isMinimized()) window.restore()
+    if ((phase === 'capture' || operation.hidMainWindow) && frameIsCurrent(operation.frame)) {
+      if (window.isMinimized?.()) window.restore?.()
       window.show()
       window.focus()
     }
@@ -127,7 +130,10 @@ export function installDesktopScreenshotSelection({
     contents.setWindowOpenHandler(() => ({ action: 'deny' }))
     contents.on('will-navigate', event => event.preventDefault())
     contents.on('render-process-gone', () => finish(operation, 'error', { message: 'selection-unavailable' }))
-    overlay.once('closed', () => finish(operation, 'cancel'))
+    overlay.once('closed', () => {
+      if (operation.retryingHidden && operation.overlay !== overlay) return
+      finish(operation, 'cancel')
+    })
     const fromOverlay = (event, requestId) => current === operation && frameIsCurrent(operation.frame)
       && event.sender === contents && event.senderFrame === contents.mainFrame && requestId === operation.requestId
     contents.ipc.on(OVERLAY_READY, (event, requestId) => {
@@ -138,6 +144,25 @@ export function installDesktopScreenshotSelection({
     })
     contents.ipc.on(OVERLAY_CANCEL, (event, requestId) => {
       if (fromOverlay(event, requestId)) finish(operation, 'cancel')
+    })
+    contents.ipc.on(OVERLAY_HIDE_MAIN, (event, requestId) => {
+      if (!fromOverlay(event, requestId) || !operation.ready || operation.retryingHidden) return
+      operation.retryingHidden = true
+      operation.hidMainWindow = true
+      operation.ready = false
+      operation.overlay = undefined
+      if (!overlay.isDestroyed()) overlay.destroy()
+      if (!window.isDestroyed()) {
+        if (typeof window.hide === 'function') window.hide()
+        else window.minimize?.()
+      }
+      clearTimeout(operation.recaptureTimer)
+      operation.recaptureTimer = setTimeout(() => {
+        if (current !== operation || !frameIsCurrent(operation.frame)) return
+        operation.retryingHidden = false
+        void capturePreview(operation)
+      }, HIDE_MAIN_CAPTURE_DELAY_MS)
+      operation.recaptureTimer.unref?.()
     })
     contents.ipc.on(OVERLAY_FINISH, (event, requestId, selection) => {
       if (!fromOverlay(event, requestId) || !operation.ready) return
@@ -154,12 +179,14 @@ export function installDesktopScreenshotSelection({
     })
     return overlay.loadFile(overlayPath).then(() => {
       if (current !== operation || !frameIsCurrent(operation.frame)) return
-      const preview = resizeScreenshot(image, SCREENSHOT_PREVIEW_AXIS).toJPEG(80)
+      const preview = resizeScreenshot(image, SCREENSHOT_PREVIEW_AXIS).toJPEG(92)
       if (!preview.length) return finish(operation, 'error', { message: 'capture-unavailable' })
       contents.mainFrame.send(OVERLAY_PREVIEW, {
         requestId: operation.requestId,
         bytes: Uint8Array.from(preview),
         locale,
+        imageSize: image.getSize(),
+        canHideMain: !operation.hidMainWindow,
       })
     })
   }

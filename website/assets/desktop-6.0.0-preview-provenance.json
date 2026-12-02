@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "version": "6.0.0",
+  "platform": "windows-x64",
+  "channel": "source-preview",
+  "sourceCommit": "54832caca045f284403a04373378330ca64d3dc5",
+  "capturedFromWorkingTree": true,
+  "profile": "isolated temporary profile",
+  "script": "apps/dsh-desktop/scripts/capture-all-surfaces.mjs",
+  "captures": [
+    {
+      "file": "desktop-6.0.0-model-chooser.webp",
+      "surface": "First-run model selection",
+      "width": 1600,
+      "height": 1001,
+      "sha256": "880eaff81c811a235cafc50692fee0c44463a9f12dce6e14af2d01d33e11df15",
+      "originalSha256": "9aa17c8998f23a7c595ec39a3a4eeeb124a69610b4d9e91119e93058bc948767"
+    },
+    {
+      "file": "desktop-6.0.0-automation.webp",
+      "surface": "ningbaiuse settings in Extension Dock",
+      "width": 1600,
+      "height": 1001,
+      "sha256": "82de9177fe530d4844c085775f8b053980c2b9890d1f0fdd516789a7e76a0fe7",
+      "originalSha256": "caa1d8e8b260f1b9809a2c58cfa4bbc43181cb61eb11bf2b407d4d2e983c1fb6"
+    }
+  ]
+}

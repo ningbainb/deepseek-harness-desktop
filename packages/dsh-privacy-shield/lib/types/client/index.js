@@ -28,9 +28,11 @@ export function apply(ctx) {
     }, PrivacySettingsPage)));
     ctx.effect(() => slots.inject('conversation.composer.dock', () => slots.register({
         name: 'conversation.composer.dock', id: 'privacy-shield-dock', order: 106, locale: namespace,
+        inject: () => ({ surface: 'dock' }),
     }, PrivacyDockBadge)));
     // Blank sessions have their own options row above the composer.
     ctx.effect(() => slots.inject('conversation.hero.options', () => slots.register({
         name: 'conversation.hero.options', id: 'privacy-shield-welcome', order: 106, locale: namespace,
+        inject: () => ({ surface: 'hero' }),
     }, PrivacyDockBadge)));
 }

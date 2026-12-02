@@ -57,6 +57,114 @@ html[data-dsh-desktop-window-chrome="true"] body [data-phase="active"] [data-slo
     backdrop-filter: none;
   }
 }
+
+/* Composer toolbar IA & visual rhythm:
+   Left: grouped circular tool actions (+, Skills, Office Apps, Screenshot, Git) -> subtle hairline -> execution mode (Permission / Plan / WinControl).
+   Right: subtle hairline separating Delivery/Aside (旁问) from Model selector -> primary Send button. */
+[data-composer-card] :has(> [data-slot="conversation.input.left"]) {
+  gap: 6px;
+}
+
+[data-composer-card] :has(> [data-slot="conversation.input.left"]) > button[aria-haspopup="listbox"] {
+  order: 1;
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+
+[data-composer-card] :has(> [data-slot="conversation.input.left"]) > button[aria-haspopup="listbox"]:active:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-active);
+  transform: scale(0.95);
+}
+
+[data-composer-card] :has(> [data-slot="conversation.input.left"]) > .dsh-desktop-skills-anchor {
+  order: 2;
+}
+
+[data-composer-card] [data-slot="conversation.input.left"] {
+  display: contents;
+}
+
+[data-composer-card] [data-slot="conversation.input.left"] > [data-dsh-office-apps-trigger] {
+  order: 3;
+}
+
+[data-composer-card] [data-slot="conversation.input.left"] > [data-dsh-region-screenshot] {
+  order: 4;
+}
+
+[data-composer-card] [data-slot="conversation.input.left"] > :has(> [data-gitgraph-chip]) {
+  order: 5;
+}
+
+[data-composer-card] [data-slot="conversation.input.left"] > [data-aionui-native-return] {
+  order: 6;
+}
+
+[data-composer-card] :has(> [data-slot="conversation.input.left"]) > :has(> [data-slot="conversation.input.permission"]) {
+  position: relative;
+  order: 20;
+  gap: 6px;
+  margin-inline-start: 6px;
+  padding-inline-start: 4px;
+}
+
+[data-composer-card] :has(> [data-slot="conversation.input.left"]) > :has(> [data-slot="conversation.input.permission"])::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  width: 1px;
+  height: 16px;
+  transform: translateY(-50%);
+  background: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  pointer-events: none;
+}
+
+[data-composer-card] [data-slot="conversation.input.permission"] > button {
+  padding-inline: 8px 6px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+@media (hover: hover) {
+  [data-composer-card] [data-slot="conversation.input.permission"] > button:hover:not(:disabled) {
+    color: var(--dsw-alias-label-primary);
+  }
+}
+
+[data-composer-card] [data-slot="conversation.input.left"] > button[aria-pressed="true"] {
+  order: 30;
+}
+
+[data-composer-card] :has(> [data-slot="conversation.input.model"]) {
+  gap: 4px;
+}
+
+[data-composer-card] :has(> [data-slot="conversation.input.right"] [data-dsh-aside-action]) > [data-slot="conversation.input.model"] > * {
+  position: relative;
+  margin-inline-start: 4px;
+  padding-inline-start: 4px;
+}
+
+[data-composer-card] :has(> [data-slot="conversation.input.right"] [data-dsh-aside-action]) > [data-slot="conversation.input.model"] > *::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 50%;
+  width: 1px;
+  height: 14px;
+  transform: translateY(-50%);
+  background: var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.2));
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-composer-card] :has(> [data-slot="conversation.input.left"]) > button[aria-haspopup="listbox"],
+  [data-composer-card] [data-slot="conversation.input.permission"] > button {
+    transition: none;
+  }
+  [data-composer-card] :has(> [data-slot="conversation.input.left"]) > button[aria-haspopup="listbox"]:active:not(:disabled) {
+    transform: none;
+  }
+}
 `
 
 export async function applyConversationPolish(webContents) {

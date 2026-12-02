@@ -273,9 +273,12 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
 
   const canWrite = status?.writable === true && !loading
   const configured = status?.configured === true
-  const authorized = configured && status.sync?.error !== 'relay-auth'
+  const authExpired = configured && status.sync?.error === 'relay-auth'
+  const authorized = configured && !authExpired
   const showClear = status?.profileConfigured === true || status?.credentialConfigured === true
   const isZh = /[\u4e00-\u9fff]/.test(t('title'))
+  const familyOf = (id: string) => id.split('-')[0] || 'deepseek'
+  const badgeClass = authorized ? css.badgeReady : authExpired ? css.badgeWarn : css.badge
 
   const continueToModels = (): void => {
     if (!showModels) reportBaiAcquisition('continued', 'model-picker')
@@ -306,12 +309,14 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
         <button type="button" className={css.collapse} aria-expanded={expanded} aria-controls="dsh-relay-content" aria-label={t(expanded ? 'collapseRelay' : 'expandRelay')} title={t(expanded ? 'collapseRelay' : 'expandRelay')} onClick={() => setExpanded(value => !value)}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d={expanded ? 'M4 10l4-4 4 4' : 'M4 6l4 4 4-4'} stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
         </button>
-        <div>
-          <h3 className={css.title}>{t('title')}</h3>
+        <div className={css.headerCopy}>
+          <div className={css.titleRow}>
+            <h3 className={css.title}>{t('title')}</h3>
+            <span className={badgeClass}>{statusText(status, loading, t)}</span>
+          </div>
           <p className={css.description}>{t('description')} <a className={css.siteLink} href={RELAY_HOME_URL} target="_blank" rel="noreferrer"
             onClick={event => { event.preventDefault(); openBrowser(RELAY_HOME_URL) }}>{t('visitSite')}</a></p>
         </div>
-        <span className={authorized ? css.badgeReady : css.badge}>{statusText(status, loading, t)}</span>
         {!expanded && <div className={css.actions}>
           {authorized
             ? <Button type="button" size={buttonSize} variant="outline" aria-expanded={showModels} onClick={continueToModels}>{t('chooseModel')}</Button>
@@ -327,12 +332,12 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       </header>
       {authorized && showModels && <RelayModelChoice buttonSize={buttonSize} models={status.models} scope={status.writable ? defaultModelScope : undefined} snapshot={defaultModel} t={t} />}
       <div id="dsh-relay-content" className={css.body} hidden={!expanded}>
-      {!configured && !connecting && <>
+      {!configured && !connecting && <div className={css.showcasePanel}>
         <div className={css.featuredSection} data-relay-featured-models="true">
           <span className={css.featuredLabel}>{t('featuredModelsTitle')}</span>
           <div className={css.featuredGrid}>
             {RELAY_FEATURED_MODELS.map(model => (
-              <span key={model.id} className={css.modelChip}>
+              <span key={model.id} className={css.modelChip} data-family={familyOf(model.id)}>
                 <span className={css.modelChipName}>{model.name}</span>
                 <span className={css.modelChipTag}>{isZh ? model.tagZh : model.tagEn}</span>
               </span>
@@ -344,7 +349,19 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
           <span>{t('benefitLocal')}</span>
           <span>{t('benefitRevoke')}</span>
         </div>
-      </>}
+      </div>}
+
+      {connecting && <div className={css.connectingBanner} data-phase={connection.phase}>
+        <div className={css.connectingHead}>
+          <span className={css.connectingPulse} aria-hidden="true" />
+          <p role="status" className={css.connectingMessage}>{connection.phase === 'connecting' ? t('syncingModels') : t('waitingBrowser')}</p>
+        </div>
+        <div className={css.connectingProgress} aria-hidden="true">
+          <span data-active={connection.phase !== 'connecting' ? 'true' : 'done'}>{isZh ? '1. 浏览器登录授权' : '1. Browser sign-in'}</span>
+          <span className={css.connectingArrow}>→</span>
+          <span data-active={connection.phase === 'connecting' ? 'true' : 'pending'}>{isZh ? '2. 验证并同步模型' : '2. Verify & sync models'}</span>
+        </div>
+      </div>}
 
       <div className={css.actions}>
         {authorized
@@ -358,94 +375,113 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
           {connection.url && <Button type="button" size={buttonSize} variant="primary" onClick={() => { if (connection.url) openBrowser(connection.url) }}>{t('continueBrowser')}</Button>}
           <Button type="button" size={buttonSize} variant="outline" onClick={() => { void cancel() }}>{t('cancelConnect')}</Button>
         </>}
+        {showClear && authorized && <Button type="button" size={buttonSize} variant="outline" className={css.subtleDanger} disabled={!canWrite || saving || clearing || connecting} onClick={clear}>{clearing ? t('clearing') : t('clear')}</Button>}
       </div>
-      {connecting && <p role="status" className={css.muted}>{connection.phase === 'connecting' ? t('syncingModels') : t('waitingBrowser')}</p>}
-      {connection.phase === 'expired' && <p role="status" className={css.muted}>{t('expiredConnect')}</p>}
+      {connection.phase === 'expired' && <p role="status" className={css.statusWarn}>{t('expiredConnect')}</p>}
       {connection.phase === 'failed' && <p role="alert" className={css.error}>{t('errorConnect')}</p>}
 
-      <details className={css.detailsDisclosure}>
-        <summary>{t('detailsSummary')}</summary>
-        <p className={css.notice}>{t('notice')}</p>
-        <p className={css.muted}>{t('autoRefreshNotice')}</p>
-        {!configured && <section className={css.section}>
-          <strong>{t('stepsTitle')}</strong>
-          <ol className={css.steps}>
-            <li>{t('step1')}</li>
-            <li>{t('step2')}</li>
-            <li>{t('step3')}</li>
-          </ol>
-        </section>}
-      </details>
-
-      <details className={css.accountTools}>
-        <summary>{t('accountTools')}</summary>
-        <div className={css.links}>
-          <a
-            href={RELAY_SIGN_UP_URL}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(event) => {
-              event.preventDefault()
-              openBrowser(RELAY_SIGN_UP_URL)
-            }}
-          >
-            {t('openRegister')}
-          </a>
-          <a
-            href={RELAY_WALLET_URL}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(event) => {
-              event.preventDefault()
-              openBrowser(RELAY_WALLET_URL)
-            }}
-          >
-            {t('openWallet')}
-          </a>
-          <a
-            href={RELAY_KEYS_URL}
-            target="_blank"
-            rel="noreferrer"
-            onClick={(event) => {
-              event.preventDefault()
-              openBrowser(RELAY_KEYS_URL)
-            }}
-          >
-            {t('openKeys')}
-          </a>
-        </div>
-      </details>
-
-      <details className={css.manual}>
-      <summary>{t('manualConnect')}</summary>
-      <form className={css.form} onSubmit={configure}>
-        <label className={css.label} htmlFor="dsh-relay-api-key">{t('keyLabel')}</label>
-        <input
-          id="dsh-relay-api-key"
-          className={css.input}
-          type="password"
-          value={apiKey}
-          maxLength={4096}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder={t('keyPlaceholder')}
-          disabled={!canWrite || saving || clearing || connecting}
-          onChange={event => setApiKey(event.target.value)}
-        />
-        <div className={css.actions}>
-          <Button type="submit" data-dock-save="true" size={buttonSize} variant="primary" disabled={!canWrite || saving || clearing || connecting}>
-            {saving ? t('saving') : t('save')}
-          </Button>
-        </div>
-      </form>
-      </details>
-      {showClear && <div className={css.actions}><Button type="button" size={buttonSize} variant="outline" disabled={!canWrite || saving || clearing || connecting} onClick={clear}>{clearing ? t('clearing') : t('clear')}</Button></div>}
-
       {status !== null && status.modelCount > 0 && (
-        <p className={css.models}>
-          {countText(t('modelCount'), status.modelCount)} · {t('models')}: {status.models.slice(0, 8).map(model => model.name).join(', ')}{status.modelCount > 8 ? '…' : ''}
-        </p>
+        <div className={css.syncedCatalog}>
+          <p className={css.syncedCatalogHead}>
+            <strong>{countText(t('modelCount'), status.modelCount)}</strong>
+            <span>{t('models')}</span>
+          </p>
+          <div className={css.syncedModelChips}>
+            {status.models.slice(0, 8).map(model => (
+              <span key={model.id} className={css.syncedModelPill} title={model.id}>{model.name}</span>
+            ))}
+            {status.modelCount > 8 && <span className={css.syncedModelMore}>+{status.modelCount - 8}</span>}
+          </div>
+        </div>
       )}
+
+      <div className={css.disclosureGroup}>
+        <details className={css.detailsDisclosure}>
+          <summary>{t('detailsSummary')}</summary>
+          <div className={css.disclosureBody}>
+            <p className={css.notice}>{t('notice')}</p>
+            <p className={css.muted}>{t('autoRefreshNotice')}</p>
+            {!configured && <section className={css.section}>
+              <strong>{t('stepsTitle')}</strong>
+              <ol className={css.steps}>
+                <li>{t('step1')}</li>
+                <li>{t('step2')}</li>
+                <li>{t('step3')}</li>
+              </ol>
+            </section>}
+          </div>
+        </details>
+
+        <details className={css.accountTools}>
+          <summary>{t('accountTools')}</summary>
+          <div className={css.disclosureBody}>
+            <div className={css.links}>
+              <a
+                href={RELAY_SIGN_UP_URL}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                  event.preventDefault()
+                  openBrowser(RELAY_SIGN_UP_URL)
+                }}
+              >
+                {t('openRegister')}
+              </a>
+              <a
+                href={RELAY_WALLET_URL}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                  event.preventDefault()
+                  openBrowser(RELAY_WALLET_URL)
+                }}
+              >
+                {t('openWallet')}
+              </a>
+              <a
+                href={RELAY_KEYS_URL}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                  event.preventDefault()
+                  openBrowser(RELAY_KEYS_URL)
+                }}
+              >
+                {t('openKeys')}
+              </a>
+            </div>
+          </div>
+        </details>
+
+        <details className={css.manual}>
+          <summary>{t('manualConnect')}</summary>
+          <div className={css.disclosureBody}>
+            <form className={css.form} onSubmit={configure}>
+              <label className={css.label} htmlFor="dsh-relay-api-key">{t('keyLabel')}</label>
+              <div className={css.manualFormRow}>
+                <input
+                  id="dsh-relay-api-key"
+                  className={css.input}
+                  type="password"
+                  value={apiKey}
+                  maxLength={4096}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={t('keyPlaceholder')}
+                  disabled={!canWrite || saving || clearing || connecting}
+                  onChange={event => setApiKey(event.target.value)}
+                />
+                <Button type="submit" data-dock-save="true" size={buttonSize} variant="primary" disabled={!canWrite || saving || clearing || connecting}>
+                  {saving ? t('saving') : t('save')}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </details>
+      </div>
+
+      {showClear && !authorized && <div className={css.actions}><Button type="button" size={buttonSize} variant="outline" className={css.subtleDanger} disabled={!canWrite || saving || clearing || connecting} onClick={clear}>{clearing ? t('clearing') : t('clear')}</Button></div>}
+
       {status?.writable === false && <p className={css.muted}>{t('readonly')}</p>}
       {status?.sync?.phase === 'failed' && <p className={css.error} role="alert">{errorText(status.sync.error ?? 'request-failed', t)}</p>}
       {notice !== undefined && <p className={css.success} role="status">{notice}</p>}

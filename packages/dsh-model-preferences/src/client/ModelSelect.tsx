@@ -376,7 +376,11 @@ export function ModelSelect(props: ModelSelectProps) {
       >
         <span className={styles.triggerLabel}>{modelLabel}</span>
         {effortLabel !== undefined && <span className={styles.triggerEffort}>{effortLabel}</span>}
-        <span aria-hidden="true" className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`} />
+        <span aria-hidden="true" className={`${styles.chevron} ${open ? styles.chevronOpen : ''}`}>
+          <svg viewBox="0 0 12 12" width="12" height="12" fill="none">
+            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
       </button>
 
       {open && (

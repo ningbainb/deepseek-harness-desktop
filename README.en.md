@@ -8,6 +8,14 @@ DeepSeek Harness Desktop is a community-maintained, open-source workspace built 
 
 [Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 5.6.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
 
+## 6.0.0 Release Candidate
+
+Process local PDFs and images, create editable Word and Excel files, or preview and undo file organization from chat. The workbench includes an anonymous model council, private apps that can be pinned to the sidebar, personal schedules, and encrypted backups.
+
+[68 features in Chinese and English](docs/launch/release-notes.md) · [Windows candidate screenshot provenance](website/assets/desktop-6.0.0-preview-provenance.json)
+
+![Model selection in the Windows 6.0.0 candidate](website/assets/desktop-6.0.0-model-chooser.webp)
+
 ## What's new in 5.6.0
 
 - **Multiple local AI assistants in one workspace.** Switch between local Gemini (Antigravity CLI), Codex, OpenCode, and companion agents per conversation or side by side via `/acp`. [ACP Guide](docs/acp-and-antigravity.md) · [nbfast](packages/nbfast/README.md)

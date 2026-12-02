@@ -31,7 +31,16 @@ function fixture(t) {
     send(channel, payload) { frames.push(payload); sent.emit(payload.phase, payload) },
   }
   contents.isDestroyed = () => closed
-  Object.assign(main, { webContents: contents, isDestroyed: () => closed, isMinimized: () => false, show() {}, focus() {} })
+  let hideCalls = 0
+  let showCalls = 0
+  Object.assign(main, {
+    webContents: contents,
+    isDestroyed: () => closed,
+    isMinimized: () => false,
+    hide() { hideCalls++ },
+    show() { showCalls++ },
+    focus() {},
+  })
   const screen = new EventEmitter()
   Object.assign(screen, { getCursorScreenPoint: () => ({ x: -50, y: 150 }), getDisplayNearestPoint: () => displays[1], getAllDisplays: () => displays })
   const picture = {
@@ -82,7 +91,10 @@ function fixture(t) {
   const emitMain = (channel, ...args) => contents.ipc.emit(channel, { sender: contents, senderFrame: contents.mainFrame }, ...args)
   const emitOverlay = (overlay, channel, ...args) => overlay.webContents.ipc.emit(channel,
     { sender: overlay.webContents, senderFrame: overlay.webContents.mainFrame }, ...args)
-  return { displays, contents, frames, sent, overlays, requests, selected, screen, hotkeys, emitMain, emitOverlay, cropCalls: () => cropCalls }
+  return {
+    displays, contents, frames, sent, overlays, requests, selected, screen, hotkeys, emitMain, emitOverlay,
+    cropCalls: () => cropCalls, hideCalls: () => hideCalls, showCalls: () => showCalls,
+  }
 }
 
 test('maps normalized overlay selection onto a high DPI capture and bounds the request size', () => {
@@ -132,4 +144,31 @@ test('navigation cancels an in-flight capture and discards the pending result', 
   f.emitOverlay(overlay, 'desktop:screenshot-overlay-finish', requestId, { left: 0, top: 0, right: 1, bottom: 1 })
   assert.equal(f.cropCalls(), 0)
   assert.ok(!f.frames.some(frame => frame.phase === 'capture'))
+})
+
+test('hide-main recapture hides the main window, opens a fresh overlay without cancelling, and restores on cancel', async t => {
+  const f = fixture(t)
+  f.hotkeys.get(SCREENSHOT_SHORTCUT)()
+  const { requestId } = f.frames.at(-1)
+  const firstReady = once(f.overlays, 'preview')
+  f.emitMain('desktop:screenshot-start-result', requestId)
+  const [firstOverlay] = await firstReady
+  assert.deepEqual(firstOverlay.preview.imageSize, { width: 3840, height: 2160 })
+  assert.equal(firstOverlay.preview.canHideMain, true)
+  f.emitOverlay(firstOverlay, 'desktop:screenshot-overlay-ready', requestId)
+
+  const secondReady = once(f.overlays, 'preview')
+  f.emitOverlay(firstOverlay, 'desktop:screenshot-overlay-hide-main', requestId)
+  assert.equal(firstOverlay.destroyed, true)
+  assert.equal(f.hideCalls(), 1)
+  assert.ok(!f.frames.some(frame => frame.phase === 'cancel'), 're-capturing must not cancel the session')
+
+  const [secondOverlay] = await secondReady
+  assert.equal(secondOverlay.preview.canHideMain, false)
+  f.emitOverlay(secondOverlay, 'desktop:screenshot-overlay-ready', requestId)
+
+  const cancelled = once(f.sent, 'cancel')
+  f.emitOverlay(secondOverlay, 'desktop:screenshot-overlay-cancel', requestId)
+  await cancelled
+  assert.equal(f.showCalls(), 1, 'cancelling after hide-main must restore the main window')
 })

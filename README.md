@@ -8,6 +8,14 @@ DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，�
 
 [下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 国内加速 5.6.0（[Windows x64](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-Setup-5.6.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v5.6.0/DeepSeek-Harness-Desktop-5.6.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
 
+## 6.0.0 发布候选
+
+在对话中处理本地 PDF 和图片，生成可编辑的 Word 与 Excel，或先预览文件整理方案再一键撤回。支持多模型匿名议会、可固定到侧栏的私人小应用，以及个人定时任务和加密备份。
+
+[68 项双语功能清单](docs/launch/release-notes.md) · [Windows 候选版截图来源](website/assets/desktop-6.0.0-preview-provenance.json)
+
+![6.0.0 Windows 候选版模型接入界面](website/assets/desktop-6.0.0-model-chooser.webp)
+
 ## 5.6.0 正式版
 
 - **多款本机 AI 助手同窗协作。** 按会话选用本机 Gemini（Antigravity CLI）、Codex、OpenCode 等助手，右侧栏并排协作并支持 `/acp` 快捷呼出。[ACP 指南](docs/acp-and-antigravity.md) · [nbfast 省钱引擎](packages/nbfast/README.zh.md)

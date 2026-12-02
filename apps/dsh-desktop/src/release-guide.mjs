@@ -14,49 +14,105 @@ export const RELEASE_GUIDE_SURFACE_ID = 'dsh-desktop-release-guide'
 export const RELEASE_GUIDES = Object.freeze({
   '6.0.0': Object.freeze({
     zh: Object.freeze({
-      badge: '版本新功能',
+      badge: '全量功能指南',
       title: 'Agent 工作台 6.0',
-      subtitle: '从 5.5.0 到 6.0.0，看看网页与电脑操控、代码搜索、跨设备任务和隐私保护有哪些变化。',
+      subtitle: '多助手工作台与侧边栏重构、网页电脑操控与 nbfast、跨设备协作与检查点、增强截屏与全链路隐私；每次升级持续保留全部功能清单。',
       allUpdates: '全部更新（{count}）',
       highlights: '返回亮点',
+      topicsSummary: '{topics} 大主题 · 每次升级持续保留',
       jump: '跳转到主题',
       groups: releaseChanges.zh,
-      hint: '可在帮助菜单中再次打开「本版本新功能」',
+      hint: '所有已发布功能将随每次升级持续保留，可随时在顶部「新功能」回顾',
       done: '开始使用',
       closeLabel: '关闭版本新功能引导',
       items: Object.freeze([
-        Object.freeze({ id: 'browser-workflow', icon: 'layout', title: '填写网页表单并核对结果',
-          description: '试试说“把 Production 的通知频率改成每周，保存后告诉我结果，保留 Staging”。',
-          actionLabel: '选择模型', actionKind: 'models' }),
-        Object.freeze({ id: 'window-controls', icon: 'inbox', title: '点对同名按钮',
-          description: '可以说“保存项目分组，个人设置保持原样”。找不到目标或有多个相同候选时，ningbaiuse 会拦下点击。' }),
-        Object.freeze({ id: 'visual-preview', icon: 'layout', title: '按需看一眼画面',
-          description: '用支持图像输入的模型要求预览当前网页或窗口。日常操作使用控件文本，点击前会重新定位。' }),
-        Object.freeze({ id: 'nbfast-follow', icon: 'terminal', title: '只读需要的搜索结果',
-          description: '用 nbfast 搜索代码，选中命中项再读上下文。长字段可以分段读完，原有按行分页仍可用。' }),
+        Object.freeze({
+          id: 'workbench-and-modes',
+          icon: 'sparkles',
+          title: '多助手工作台与双模式重构',
+          description: '会话内切换 Gemini、Codex、OpenCode 与聚合中转，支持 /acp 并排、专业/办公双模式与全新侧边栏；运行中支持插话、排队、/side 旁问与划词追问。',
+          tags: Object.freeze(['多助手 /acp', '插话排队', '旁问划词', '双模式侧栏']),
+          actionLabel: '配置模型与助手',
+          actionKind: 'models',
+        }),
+        Object.freeze({
+          id: 'automation-and-nbfast',
+          icon: 'terminal',
+          title: '网页电脑操控与 nbfast 加速',
+          description: 'ningbaiuse 支持网页表单核对、Windows 窗口防误点控件定位与按需预览；nbfast 提供仓库地图、AST 搜索、批读校验编辑与终端去噪省流。',
+          tags: Object.freeze(['表单核对', '防误点校验', 'AST/批读', '去噪省流']),
+          actionLabel: '打开拓展坞',
+          actionKind: 'dock',
+        }),
+        Object.freeze({
+          id: 'collab-knowledge-recovery',
+          icon: 'inbox',
+          title: '跨设备协作、文档与安全恢复',
+          description: '支持任务动态、审批收件箱、手机 /m 续办、飞书/钉钉/企微通知与桌宠；Ctrl+K 搜知识库、直读 Office/PDF，支持检查点还原、图表、小应用与截屏。',
+          tags: Object.freeze(['手机/IM', 'Ctrl+K 检索', '检查点还原', '小应用/截屏']),
+          actionLabel: '打开审批收件箱',
+          actionKind: 'agent-inbox',
+        }),
+        Object.freeze({
+          id: 'privacy-ssh-performance',
+          icon: 'shield',
+          title: '全链路隐私防护与桌面升级',
+          description: '隐私胶囊实时审计出站域名，发送前拦截疑似密钥，敏感文件单次审批并隔离 Shell/MCP 环境；支持 OpenSSH 跳板机与主机密钥核对、加速更新及启动提速。',
+          tags: Object.freeze(['密钥与出站', '子进程隔离', 'OpenSSH', '加速提速']),
+          actionLabel: '查看隐私与安全',
+          actionKind: 'privacy',
+        }),
       ]),
     }),
     en: Object.freeze({
-      badge: "What's New",
+      badge: 'Feature Guide',
       title: 'Agent Workbench 6.0',
-      subtitle: 'Explore what changed from 5.5.0 to 6.0.0 in browser and desktop control, code search, cross-device tasks and privacy.',
+      subtitle: 'Multi-agent workbench & sidebar redesign, browser/desktop control with nbfast, cross-device tasks & checkpoints, enhanced capture and privacy — preserved across every upgrade.',
       allUpdates: 'All updates ({count})',
       highlights: 'Back to highlights',
+      topicsSummary: '{topics} topics · preserved on every upgrade',
       jump: 'Jump to topic',
       groups: releaseChanges.en,
-      hint: "Reopen What's New from the Help menu",
+      hint: "Every shipped capability stays preserved here across upgrades — reopen from What's New anytime",
       done: 'Get started',
       closeLabel: "Close What's New guide",
       items: Object.freeze([
-        Object.freeze({ id: 'browser-workflow', icon: 'layout', title: 'Fill a web form and check the result',
-          description: 'Try “Set Production notifications to Weekly, save, and tell me what changed. Leave Staging untouched.”',
-          actionLabel: 'Choose a model', actionKind: 'models' }),
-        Object.freeze({ id: 'window-controls', icon: 'inbox', title: 'Choose the right Save button',
-          description: 'Ask to save Project and leave Personal untouched. ningbaiuse blocks the click if the target is missing or multiple controls match.' }),
-        Object.freeze({ id: 'visual-preview', icon: 'layout', title: 'Request a visual preview',
-          description: 'Ask an image-capable model to preview the current page or window. Routine actions use control text and locate the target again before clicking.' }),
-        Object.freeze({ id: 'nbfast-follow', icon: 'terminal', title: 'Read the search results you need',
-          description: 'Search with nbfast, then open a match for context. Read long fields in chunks or use the existing row-based pagination.' }),
+        Object.freeze({
+          id: 'workbench-and-modes',
+          icon: 'sparkles',
+          title: 'Multi-Agent Workbench & Modes',
+          description: 'Switch local Gemini, Codex, OpenCode and relays per chat with /acp panels, Pro/Office modes and a cleaner sidebar; steer, queue, /side or quote-ask live.',
+          tags: Object.freeze(['/acp agents', 'Steer/queue', 'Side & quote', 'Pro/Office']),
+          actionLabel: 'Configure models',
+          actionKind: 'models',
+        }),
+        Object.freeze({
+          id: 'automation-and-nbfast',
+          icon: 'terminal',
+          title: 'Browser, Desktop & nbfast',
+          description: 'ningbaiuse verifies web forms, guards ambiguous Windows clicks and supports visual previews; nbfast adds repo maps, AST search, safe edits and compact logs.',
+          tags: Object.freeze(['Form verify', 'Safe match', 'AST/batch', 'Compact logs']),
+          actionLabel: 'Open Extension Dock',
+          actionKind: 'dock',
+        }),
+        Object.freeze({
+          id: 'collab-knowledge-recovery',
+          icon: 'inbox',
+          title: 'Cross-Device, Docs & Recovery',
+          description: 'Track Task activity, Approval Inbox, mobile /m, Feishu/DingTalk/WeCom alerts and whale companion; Ctrl+K search, Office/PDF, checkpoints, mini-apps & capture.',
+          tags: Object.freeze(['Mobile & IM', 'Ctrl+K docs', 'Checkpoints', 'Apps/capture']),
+          actionLabel: 'Open Approval Inbox',
+          actionKind: 'agent-inbox',
+        }),
+        Object.freeze({
+          id: 'privacy-ssh-performance',
+          icon: 'shield',
+          title: 'Privacy Shield, SSH & Speed',
+          description: 'Audit outbound domains, catch secrets before sending, approve sensitive reads and isolate subprocesses; adds OpenSSH host-key verification and faster startup.',
+          tags: Object.freeze(['DLP & audit', 'Env isolation', 'OpenSSH', 'Faster boot']),
+          actionLabel: 'Privacy & Security',
+          actionKind: 'privacy',
+        }),
       ]),
     }),
   }),
@@ -420,8 +476,15 @@ export const RELEASE_GUIDES = Object.freeze({
   }),
 })
 
+const LATEST_CUMULATIVE_GUIDE = RELEASE_GUIDES['6.0.0']
+
 export function getReleaseGuide(version = RELEASE_GUIDE_VERSION) {
-  return typeof version === 'string' && Object.hasOwn(RELEASE_GUIDES, version) ? RELEASE_GUIDES[version] : undefined
+  if (typeof version !== 'string') return undefined
+  if (Object.hasOwn(RELEASE_GUIDES, version)) return RELEASE_GUIDES[version]
+  // When the desktop package bumps to a newer release without defining a
+  // bespoke entry yet, retain the full cumulative feature catalog automatically.
+  if (version === RELEASE_GUIDE_VERSION) return LATEST_CUMULATIVE_GUIDE
+  return undefined
 }
 
 export class ReleaseGuideStore {
@@ -503,14 +566,14 @@ export const RELEASE_GUIDE_CSS = `
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    width: min(100%, 676px);
+    width: min(100%, 780px);
     max-height: 100%;
     overflow: hidden;
     border: 1px solid var(--rg-border);
-    border-radius: 18px;
+    border-radius: var(--dsw-radius-panel, 20px);
     outline: none;
-    background: var(--dsw-alias-bg-layer-1, var(--rg-paper));
-    box-shadow: var(--rg-shadow);
+    background: var(--dsw-alias-bg-layer-2, var(--rg-paper));
+    box-shadow: var(--dsw-elevation-prominent, var(--rg-shadow));
     text-align: start;
     overflow-wrap: anywhere;
   }
@@ -525,24 +588,24 @@ export const RELEASE_GUIDE_CSS = `
 
   & .dsh-rg-header {
     align-items: flex-start;
-    padding-block: 22px 16px;
-    border-bottom: 1px solid color-mix(in srgb, var(--rg-border) 65%, transparent);
-    background: radial-gradient(ellipse 80% 120% at 12% 0%, color-mix(in srgb, var(--rg-accent) 9%, transparent), transparent 72%);
+    padding-block: 16px 12px;
+    border-bottom: 1px solid color-mix(in srgb, var(--rg-border) 68%, transparent);
+    background: radial-gradient(ellipse 75% 120% at 10% 0%, color-mix(in srgb, var(--rg-accent) 8%, transparent), transparent 72%);
   }
 
   & .dsh-rg-badge {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    margin: 0 0 10px;
-    padding: 3px 10px;
+    margin: 0 0 6px;
+    padding: 2px 10px;
     border: 1px solid color-mix(in srgb, var(--rg-accent) 22%, transparent);
     border-radius: 999px;
-    background: color-mix(in srgb, var(--rg-accent) 10%, transparent);
+    background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--rg-accent) 10%, transparent));
     color: var(--rg-accent);
     font-size: 11px;
     font-weight: 600;
-    line-height: 1.4;
+    line-height: 18px;
     font-variant-numeric: tabular-nums;
   }
 
@@ -555,8 +618,8 @@ export const RELEASE_GUIDE_CSS = `
 
   & .dsh-rg-title {
     margin: 0;
-    font-size: 19px;
-    font-weight: 650;
+    font-size: 18px;
+    font-weight: 600;
     letter-spacing: -0.015em;
     line-height: 1.35;
   }
@@ -565,11 +628,11 @@ export const RELEASE_GUIDE_CSS = `
   & .dsh-rg-card p,
   & .dsh-rg-hint {
     color: var(--rg-secondary);
-    font-size: 13px;
+    font-size: 12.5px;
     line-height: 1.5;
   }
 
-  & .dsh-rg-subtitle { margin: 5px 0 0; }
+  & .dsh-rg-subtitle { margin: 4px 0 0; }
 
   & .dsh-rg-grid,
   & .dsh-rg-changes {
@@ -583,87 +646,129 @@ export const RELEASE_GUIDE_CSS = `
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     align-content: start;
-    gap: 12px;
-    padding-block: 16px 20px;
+    gap: 10px;
+    padding-block: 12px 14px;
   }
 
   & .dsh-rg-toolbar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 8px;
-    padding: 7px var(--rg-pad);
-    border-bottom: 1px solid var(--rg-border);
+    gap: 10px;
+    padding: 8px var(--rg-pad);
+    border-bottom: 1px solid color-mix(in srgb, var(--rg-border) 72%, transparent);
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, var(--rg-card)) 48%, transparent);
     flex: none;
   }
+  & .dsh-rg-toolbar-meta {
+    color: var(--dsw-alias-label-tertiary, var(--rg-secondary));
+    font-size: 12px;
+    line-height: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   & .dsh-rg-all-toggle {
-    padding-inline: 0;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--dsw-radius-sm, 8px);
+    font-size: 12.5px;
     font-weight: 500;
     color: var(--rg-accent);
-    background: transparent;
+    background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--rg-accent) 10%, transparent));
+    transition: background-color 120ms ease;
   }
-  & .dsh-rg-all-toggle:hover { text-decoration: underline; }
+  & .dsh-rg-all-toggle:hover {
+    background: color-mix(in srgb, var(--rg-accent) 16%, transparent);
+  }
   & .dsh-rg-jump {
     min-width: 0;
-    max-width: 56%;
-    padding: 3px 6px;
+    max-width: 58%;
+    height: 28px;
+    padding: 0 10px;
     border: 1px solid var(--rg-border);
-    border-radius: 5px;
+    border-radius: var(--dsw-radius-sm, 8px);
     color: var(--rg-text);
-    background: var(--dsw-alias-bg-overlay, var(--rg-paper));
+    background: var(--dsw-alias-bg-layer-1, var(--rg-paper));
     font: inherit;
-    font-size: 13px;
+    font-size: 12.5px;
   }
-  & .dsh-rg-changes { scrollbar-gutter: stable; }
+  & .dsh-rg-changes { scrollbar-gutter: stable; padding-block: 6px 14px; }
   & .dsh-rg-changes section { padding-block: 12px; }
   & .dsh-rg-changes section + section { border-top: 1px solid var(--rg-border); }
-  & .dsh-rg-changes h3 { margin: 0 0 8px; font-size: 15px; line-height: 1.4; }
-  & .dsh-rg-changes ul { list-style: none; margin: 0; padding: 0; }
-  & .dsh-rg-changes li + li { margin-top: 9px; }
-  & .dsh-rg-changes strong { font-size: 13px; font-weight: 600; }
-  & .dsh-rg-changes p { margin: 2px 0 0; font-size: 13px; line-height: 1.5; color: var(--rg-secondary); }
+  & .dsh-rg-changes h3 { margin: 0 0 10px; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--rg-text); }
+  & .dsh-rg-changes ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+  & .dsh-rg-changes li {
+    padding: 9px 12px;
+    border-radius: var(--dsw-radius-md, 10px);
+    background: color-mix(in srgb, var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.08)) 55%, transparent);
+  }
+  & .dsh-rg-changes strong { display: block; font-size: 13px; font-weight: 600; color: var(--rg-text); }
+  & .dsh-rg-changes p { margin: 3px 0 0; font-size: 12.5px; line-height: 1.55; color: var(--rg-secondary); }
   & .dsh-rg-jump:focus-visible,
-  & .dsh-rg-changes:focus-visible { outline: 2px solid var(--rg-accent); outline-offset: -2px; }
+  & .dsh-rg-changes:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--rg-accent)); outline-offset: -2px; }
   & .dsh-rg-panel [hidden] { display: none; }
 
   & .dsh-rg-card {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    padding: 16px 17px;
+    gap: 8px;
+    padding: 13px 14px;
     border: 1px solid var(--rg-border);
-    border-radius: 14px;
-    background: var(--dsw-alias-bg-layer-2, var(--rg-card));
+    border-radius: var(--dsw-radius-lg, 14px);
+    background: var(--dsw-alias-bg-layer-1, var(--rg-card));
+    transition: border-color 140ms ease, box-shadow 140ms ease;
   }
   & .dsh-rg-card:hover {
     border-color: color-mix(in srgb, var(--rg-accent) 34%, var(--rg-border));
-    box-shadow: 0 6px 18px -6px rgb(15 23 42 / 10%);
+    box-shadow: var(--dsw-elevation-soft, 0 6px 18px -6px rgb(15 23 42 / 10%));
   }
   & .dsh-rg-card-head { display: flex; align-items: center; gap: 10px; }
   & .dsh-rg-icon {
     display: grid;
     place-items: center;
     flex: none;
-    width: 32px;
-    height: 32px;
+    width: 30px;
+    height: 30px;
     border: 1px solid color-mix(in srgb, var(--rg-accent) 18%, transparent);
-    border-radius: 9px;
+    border-radius: var(--dsw-radius-sm, 8px);
     color: var(--rg-accent);
-    background: color-mix(in srgb, var(--rg-accent) 10%, transparent);
+    background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--rg-accent) 10%, transparent));
   }
 
-  & .dsh-rg-card h3 { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 1.4; }
-  & .dsh-rg-card p { flex: 1; margin: 0; font-size: 12.25px; line-height: 1.58; }
+  & .dsh-rg-card h3 { margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; }
+  & .dsh-rg-card p { margin: 0; font-size: 12.5px; line-height: 1.58; }
+  & .dsh-rg-tags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    margin-top: auto;
+    padding-top: 2px;
+  }
+  & .dsh-rg-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.09));
+    color: var(--rg-secondary);
+    font-size: 11px;
+    font-weight: 500;
+    line-height: 16px;
+    white-space: nowrap;
+  }
   & button {
     border: 0;
-    border-radius: 5px;
+    border-radius: var(--dsw-radius-sm, 8px);
     padding: 4px 6px;
     font: inherit;
     font-size: 13px;
     line-height: 1.4;
     cursor: pointer;
   }
-  & button:focus-visible { outline: 2px solid var(--rg-accent); outline-offset: 2px; }
+  & button:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--rg-accent)); outline-offset: 2px; }
 
   & .dsh-rg-close,
   & .dsh-rg-action {
@@ -672,46 +777,48 @@ export const RELEASE_GUIDE_CSS = `
     justify-content: center;
     background: transparent;
   }
-  & .dsh-rg-close { flex: none; width: 28px; height: 28px; color: var(--rg-secondary); }
+  & .dsh-rg-close { flex: none; width: 28px; height: 28px; border-radius: var(--dsw-radius-sm, 8px); color: var(--rg-secondary); }
+  & .dsh-rg-close:hover { background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.12)); color: var(--rg-text); }
   & .dsh-rg-card .dsh-rg-action {
     align-self: flex-start;
     gap: 4px;
     padding: 4px 10px;
-    border-radius: 7px;
+    border-radius: var(--dsw-radius-sm, 8px);
     color: var(--rg-accent);
-    background: color-mix(in srgb, var(--rg-accent) 10%, transparent);
+    background: var(--dsw-alias-state-business-tertiary, color-mix(in srgb, var(--rg-accent) 10%, transparent));
     font-size: 12px;
     font-weight: 500;
+    transition: background-color 120ms ease;
   }
   & .dsh-rg-action svg { flex: none; }
-  & .dsh-rg-close:hover,
-  & .dsh-rg-card .dsh-rg-action:hover { background: color-mix(in srgb, var(--rg-accent) 16%, transparent); }
+  & .dsh-rg-card .dsh-rg-action:hover { background: color-mix(in srgb, var(--rg-accent) 18%, transparent); }
 
   & .dsh-rg-footer {
     align-items: center;
-    padding-block: 14px 18px;
+    padding-block: 10px 13px;
     border-top: 1px solid var(--rg-border);
-    background: color-mix(in srgb, var(--dsw-alias-bg-layer-2, var(--rg-card)) 55%, transparent);
+    background: color-mix(in srgb, var(--dsw-alias-bg-layer-1, var(--rg-card)) 55%, transparent);
   }
   & .dsh-rg-hint { margin: 0; font-size: 12px; }
   & .dsh-rg-primary {
     flex: none;
-    min-height: 36px;
-    padding: 6px 22px;
-    border-radius: 10px;
-    color: var(--dsw-alias-button-primary-label, white);
+    min-height: 34px;
+    padding: 6px 20px;
+    border-radius: var(--dsw-radius-md, 10px);
+    color: var(--dsw-alias-label-primary-inverted, #ffffff);
     background: var(--dsw-alias-button-primary-fill, #385fc4);
     font-weight: 500;
   }
   & .dsh-rg-primary:hover { background: var(--dsw-alias-button-primary-hover, #3053ae); }
 }
 
-html[data-dsh-desktop-chrome-theme="dark"] #${RELEASE_GUIDE_SURFACE_ID} {
-  --rg-paper: #151b26;
-  --rg-card: #1c2432;
+html[data-dsh-desktop-chrome-theme="dark"] #${RELEASE_GUIDE_SURFACE_ID},
+body[data-ds-dark-theme] #${RELEASE_GUIDE_SURFACE_ID} {
+  --rg-paper: #232324;
+  --rg-card: #1b1b1c;
   --rg-ink: #e8eef5;
   --rg-subtle: #9aa7b8;
-  --rg-rule: #283244;
+  --rg-rule: #323336;
   --rg-brand: #6390ff;
   --rg-mask: rgb(3 7 15 / 56%);
   --rg-shadow: 0 28px 68px -12px rgb(0 0 0 / 56%), 0 0 0 1px rgb(255 255 255 / 4%) inset;
@@ -741,6 +848,7 @@ const FEATURE_ICON_PATHS = {
   search: '<circle cx="11" cy="11" r="7" /><path d="M20 20l-3.5-3.5" />',
   history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" /><path d="M12 7v5l3 2" />',
   bolt: '<path d="M13 2L4.5 13.5H12L11 22L19.5 10.5H12L13 2Z" />',
+  shield: '<path d="M12 3l7 3v5.5c0 4.6-3 8-7 9.5-4-1.5-7-4.9-7-9.5V6l7-3z" /><path d="M9.5 12.2l1.8 1.8 3.6-3.8" />',
 }
 
 // Serialized with the guide script and executed in the Runtime document.
@@ -756,11 +864,18 @@ function createReleaseChangesView(document, copy, grid) {
   toggle.textContent = allUpdates
   toggle.setAttribute('aria-expanded', 'false')
 
+  const meta = document.createElement('span')
+  meta.className = 'dsh-rg-toolbar-meta'
+  meta.textContent = typeof copy.topicsSummary === 'string'
+    ? copy.topicsSummary.replace('{topics}', String(copy.groups.length))
+    : ''
+  meta.hidden = !meta.textContent
+
   const jump = document.createElement('select')
   jump.className = 'dsh-rg-jump'
   jump.setAttribute('aria-label', copy.jump)
   jump.hidden = true
-  toolbar.append(toggle, jump)
+  toolbar.append(toggle, meta, jump)
 
   const list = document.createElement('div')
   list.className = 'dsh-rg-changes'
@@ -805,6 +920,7 @@ function createReleaseChangesView(document, copy, grid) {
     const expand = list.hidden
     if (expand && !sections.size) populate()
     list.hidden = jump.hidden = !expand
+    meta.hidden = expand || !meta.textContent
     grid.hidden = expand
     toggle.setAttribute('aria-expanded', String(expand))
     toggle.textContent = expand ? copy.highlights : allUpdates
@@ -904,6 +1020,10 @@ export function createReleaseGuideSurfaceScript({
         void api?.openExtensionDock?.()?.catch(() => {});
         return;
       }
+      if (kind === 'privacy') {
+        window.dispatchEvent(new window.Event('dsh-privacy-shield:open-settings'));
+        return;
+      }
       if (kind === 'agent-inbox') {
         const direct = document.querySelector('[data-agent-inbox-entry]');
         if (direct instanceof HTMLElement) {
@@ -941,6 +1061,17 @@ export function createReleaseGuideSurfaceScript({
       cardHead.append(iconBox, h3);
       card.setAttribute('aria-labelledby', h3.id);
       card.append(cardHead, desc);
+      if (Array.isArray(item.tags) && item.tags.length) {
+        const tagList = document.createElement('div');
+        tagList.className = 'dsh-rg-tags';
+        for (const tag of item.tags) {
+          const chip = document.createElement('span');
+          chip.className = 'dsh-rg-tag';
+          chip.textContent = tag;
+          tagList.append(chip);
+        }
+        card.append(tagList);
+      }
       if (item.actionKind) {
         const btn = document.createElement('button');
         btn.type = 'button';

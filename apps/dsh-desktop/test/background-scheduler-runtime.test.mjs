@@ -48,6 +48,7 @@ test('explicit Desktop background opt-in exposes the durable Task Board Host sch
       taskOwnership: {
         requiresProject: true,
         requiresPrompt: true,
+        supportsPersonalRoutines: true,
         supportedIsolationModes: ['shared-workspace'],
       },
       ownedTaskIds: [],

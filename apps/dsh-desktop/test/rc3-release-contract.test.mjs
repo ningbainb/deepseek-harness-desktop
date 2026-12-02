@@ -18,7 +18,7 @@ test('next Desktop has an unambiguous candidate version and exact official Alpha
 
 test('the 6.0 upgrade guide pairs its topics by locale and retains the 5.7 privacy guide', () => {
   const current = getReleaseGuide(manifest.version)
-  const topics = ['browser-workflow', 'window-controls', 'visual-preview', 'nbfast-follow']
+  const topics = ['workbench-and-modes', 'automation-and-nbfast', 'collab-knowledge-recovery', 'privacy-ssh-performance']
   for (const locale of ['zh', 'en']) {
     assert.deepEqual(current[locale].items.map(item => item.id), topics)
     assert.ok(getReleaseGuide('5.7.0')[locale].items.some(item => item.id === 'privacy-audit'))

@@ -8,39 +8,43 @@
 - 在 Windows 窗口里可按分组区分同名按钮。目标缺失、控件有歧义或模型猜测旧编号时，Host 会在点击前拦下操作。需要观察布局时，可向支持图像输入的模型请求当前网页或窗口的视觉预览。
 - nbfast 先列出匹配项，再按需展开上下文。超过 64 KiB 的单个字段可用 `fast_result` 的字段游标继续读到结尾，同一份结果也可以按行分页。参见 [nbfast 使用说明](../../packages/nbfast/README.zh.md)。
 
-### 从 5.5.0 到 6.0.0 的全部更新
+### 6.0.0 发布候选功能清单
 
-以下 47 项按用户能做的事归类。对照范围从 `desktop-v5.5.0` 到本地 6.0.0 测试版，含尚未发布的桌面改动。同一功能的多次修复合并说明。
+以下 68 项为发布候选功能目录。沿用原 47 项清单的主题，并补入后续功能和修复。其中包含 5.6.0 已发布的能力。
 
-#### 对话与工作台
+#### 对话与多助手工作台
 
-- **在会话里切换本机助手** 在模型菜单选择已安装并登录的 Gemini、Codex 或 OpenCode。用 /acp 在侧栏并排打开助手。
-- **识别本机 Codex 登录与 Gemini 面板** 在设置中检查可复用的本机 Codex 登录；Gemini 的独立面板可在同一工作台中展开。
-- **切换性价比模式，查看实际用量** 在空白会话切换性价比模式后，下一条请求采用当前预设。悬停用量行可查看 Token 和可用的缓存命中、写入明细。
-- **工作中插话或排队** 空闲时直接发送。运行中可把要求加入后续步骤，也可排到下一轮。需要优先换任务时，先停止并检查队列。
-- **主任务旁边提问** 用 /side 单独追问几轮，或用 /btw 就当前进度快问一次。旁问使用支持的 HTTP 模型，只读可见对话。
-- **选中文字直接追问** 选中消息里的文字，点「问这段」。可在桌面输入框旁或手机底部面板补充问题、移除引用，并随时回到主对话。
-- **输入栏跟随工作模式** 办公与专业模式按需显示操作。可从原生工具栏进入办公应用、切换 Git 分支，或从命令菜单打开 ACP 工作台。
+- **在会话里切换本机助手** 在模型菜单选择已安装并登录的 Gemini、Codex 或 OpenCode，支持用 /acp 在右侧栏并排打开多助手协作。
+- **自动识别本机 Codex 与 Antigravity CLI (Gemini)** 在设置中复用本机 Codex 登录并自动检测本机 agy 环境同步可用 Gemini 模型，独立面板可在同一工作台展开。
+- **聚合模型中转（bai）一键接入** 支持登录前预览 Claude / GPT / Gemini / DeepSeek 系列，完成授权回到原窗口选默认模型，限流或超时时可快速切换继续对话。
+- **切换性价比模式，查看实际用量与缓存** 在空白会话切换性价比模式后下一条请求即刻生效；底部用量卡片与悬停明细可查看消费、Token 及缓存命中/写入。
+- **运行中随时插话或排队** 空闲时直接发送；Agent 运行中可把补充要求插入后续步骤，或排入下一轮自动执行，也可随时停止检查队列。
+- **主任务旁独立提问（/side 与 /btw）** 从输入栏旁问菜单或指令发起 /side 多轮旁问、/btw 单次快问，只读可见上下文而不打断主任务执行。
+- **选中文字直接「问这段」** 选中任意消息片段点击「问这段」，可在桌面输入框旁或手机底部面板补充追问、移除引用并随时返回主对话。
+- **专业模式 / 办公模式与八款办公连接器** 侧边栏一键切换专业模式与办公模式；办公模式可连接飞书、钉钉、企微等八款办公应用，工具栏按模式精简显示。
+- **原生专业工作台与侧边栏结构优化** 侧边栏采用原生分段模式切换、精准计数的防裁切工具收纳抽屉与底部三层分区（用量、拓展坞与私人小应用快捷栏、系统操作）；输入栏配齐原生快捷提示胶囊。
 
 #### 任务与跨设备协作
 
-- **跨会话查看任务进度** 打开「任务动态」查看运行、等待审批、等待回答、完成、失败及中断的任务，点一条即可返回原会话。
-- **在配对设备上核对审批** 在手机查看完整工具参数再决定。多台设备使用同一个主机结果，回执丢失后会重新核对待办状态。
-- **手机接着桌面的任务走** 在配对后的 /m 工作区查看任务、插话、排队或旁问。重连时重新核对会话进度与待处理请求。
-- **让任务提醒抵达常用聊天工具** 可配置飞书、钉钉、企业微信及 Webhook。已授权接收方可查询任务，能核对完整参数的审批可在受支持通道内处理。
-- **区分本机、远程主机与配对设备** 从会话标题旁打开主机列表，查看本机能力或登记远程 HTTPS 地址。远程执行仍需受信任的 DSH 传输，SSH 连接单独管理。
-- **从鲸鱼桌宠接手待办** 从桌宠打开任务与审批、搜索项目资料或向指定会话旁问。主动提醒可按日间频率开启。
+- **跨会话任务动态与审批收件箱** 打开「任务动态 / 审批收件箱」集中查看运行中、待审批、待回答与已完成的跨会话任务，以及工作区 Git Diff 总览，一点即回原会话。
+- **配对设备核对完整参数并同步审批** 在手机端查看完整工具参数后再批准或拒绝，多设备共享主机权威结果，网络波动后自动重核待办状态。
+- **手机 /m 远程续办桌面任务** 扫码配对后在移动端 /m 工作区查看任务进度、插话、排队或旁问，断线重连自动同步进度与待审批项。
+- **飞书 / 钉钉 / 企业微信与 Webhook 通知** 支持配置主流办公 IM 与自定义 Webhook，及时推送任务完成或等待审批提醒，授权通道支持直接查任务与核对审批。
+- **任务看板与自动化定时任务** 内置任务看板与自动化计划面板，支持多任务并行跟踪、定时触发与工作区协同管理。
+- **本机、远程主机与配对设备统一管理** 从会话标题旁打开主机列表，查看本机能力、登记远程 HTTPS 主机地址，并与独立 SSH 连接清晰区分。
+- **鲸鱼桌宠快捷接办待办** 从桌面鲸鱼桌宠一键打开任务动态与审批、搜索项目资料或向指定会话旁问，支持按日间频率开启主动提醒。
 
-#### 资料、回放与文件恢复
+#### 资料、产物与文件恢复
 
-- **从历史对话搜到项目资料** 按 Ctrl+K（macOS 用 Cmd+K）搜索历史对话、项目文档和可访问的记忆。支持中英文和代码名称，可跳回来源。
-- **自己决定哪些资料进入知识库** 从文件列表选取要加入项目知识库的文件。检索按工作区与权限限定范围，可审查和移除已收录内容。
-- **拖入办公文档或读取公开网页** 拖入 Word、Excel、PPT 或 PDF，可只传路径，也可按章节、工作表或页码提取内容。扫描 PDF 可在办公模式下指定最多四页，逐次确认后由已配置的视觉服务转写。也可授权读取公开网页。
-- **预览并恢复 Agent 的文件修改** 在有改动的轮次下打开差异，按文件或整轮恢复。独立检查点保留项目 Git 历史，恢复前可预览，恢复后仍可撤销。
-- **预览脱敏内容后再分享** 从回答菜单选择单条、一段或整场对话，在本地预览并导出 Markdown、HTML、JSON 或含时间轴数据的独立 HTML 包。导出会筛除隐藏内容并处理已识别的敏感字段。
-- **沿时间轴回看执行过程** 只读时间轴展示可见回答、工具状态和可用的检查点摘要。如需恢复文件，进入检查点预览并另行确认。
-- **在对话里迭代产物、导出图表** 预览 HTML 或 SVG，按版本查看产物更新。Mermaid 可离线渲染并导出 SVG 或 PNG。对话也可生成可编辑的 Word 文档，重开会话后仍能下载。
-- **在对话卡片里操作工具** 已配置的 MCP Apps 可在隔离卡片中交互。插件可按设备和界面区域声明原生显示能力，复杂界面沿用受支持的回退视图。
+- **Ctrl+K 全局搜索对话、文档与记忆** 按 Ctrl+K（macOS 用 Cmd+K）秒搜历史对话、项目文档与可访问记忆，支持中英文及代码标识符并一键跳回来源。
+- **自主可控的项目知识库** 从工作区文件列表勾选需要纳入知识库的资料，检索按工作区与权限隔离，支持随时审查或移除已收录内容。
+- **拖入 Office / PDF 直读与网页提取** 拖入 Word、Excel、PPT 或 PDF 可按章节、工作表或页码提取；办公模式支持逐次确认转写最多 4 页扫描 PDF，并可授权读取公开网页。
+- **工作区检查点：差异对比与安全还原** 每轮文件修改自动生成独立检查点（不污染项目 Git 历史），支持分栏差异对比、单文件或整轮预览还原及撤销恢复。
+- **脱敏预览后再分享导出对话** 支持选择单条、片段或整场对话，在本地预览脱敏结果后导出 Markdown、HTML、JSON 或含时间轴数据的独立 HTML 包。
+- **沿执行时间轴只读回放** 按时间轴回看可见回答、工具调用结果与检查点摘要，需要回滚文件时进入检查点预览单独确认。
+- **对话内交互产物、可视化图表与 Word 导出** 原生预览 HTML、SVG、思维导图、ECharts 图表与 Excalidraw 白板并查看迭代版本；Mermaid 离线渲染导出 SVG/PNG，支持生成可编辑 Word 文档。
+- **私人小应用与 .dshapp 导入导出** 在对话中创建本地清单、账本、看板、计时器与 FSRS 间隔复习闪卡，固定到侧栏底部随时打开，并支持 .dshapp 备份导入导出。
+- **对话卡片内运行 MCP Apps** 已配置的 MCP Apps 可在隔离聊天卡片中安全交互，支持按设备与区域声明原生能力并优雅回退。
 
 #### nbfast 代码与数据工具
 
@@ -54,31 +58,51 @@
 #### ningbaiuse 网页与电脑操控
 
 - **按分组填写网页并核对保存结果** 可要求 Agent 翻页、填写指定分组、选择选项并保存。它在操作后重新观察页面，以实际显示的结果核对任务。
-- **找不到控件时停止点击** 控件定位结合可见名称、角色与所属分组。目标缺失、不唯一或编号过期时，Host 会在操作前校验。
+- **找不到控件时停止点击** 控件定位结合可见名称、角色与所属分组。目标缺失、不唯一或编号过期时，Host 会在操作前校验并拦截误点。
 - **在指定 Windows 窗口内操作** 按需启用 Windows 桌面操控并检查驱动。可在目标窗口内按名称与分组填写字段、点击按钮，再读取控件状态确认效果。
-- **按需查看网页或窗口缩略图** 需要判断布局时，可让支持图像输入的模型查看当前网页或窗口的有界缩略图。需启用相应原生截图工具。
+- **按需查看网页或窗口缩略图** 需要判断布局时，可让支持图像输入的模型查看当前网页或窗口的有界缩略图（需启用相应原生截图工具）。
 
-#### 隐私与环境隔离
+#### 隐私防护与环境隔离
 
-- **在拓展坞查看出站记录** 隐私胶囊可查看观察到的出站域名、拦截与清洗记录，运行自检或打开完整设置。
-- **分别控制遥测与匿名统计** 在「隐私与安全」单独设置产品遥测、会话日志、插件清单、社区匿名统计和匿名标识策略。
-- **发送前处理疑似密钥** 草稿命中规则时可编辑、替换为占位符或确认发送。旁问也检查引用与上下文，必要时可仅发送当前问题。
-- **对受保护文件单次放行** 工具读取 SSH 私钥或环境配置等敏感路径时可拒绝或单次允许，审批与具体读取请求关联。
-- **限制子进程继承的信息与联网范围** 可查看被移除的环境变量名并设置例外，桌面诊断日志会遮盖识别出的凭据。遵循代理设置的 Shell 与 MCP 子进程可使用域名白名单。
-- **设置离线例外与外发域名** 可设置禁止访问的域名及严格离线模式的例外项，并可在远程模型上下文中缩短用户主目录路径。
+- **隐私胶囊实时查看出站审计** 顶部隐私胶囊可查看观察到的出站域名、拦截与清洗记录，一键运行隐私自检或直达完整「隐私与安全」设置。
+- **分别控制遥测与匿名统计** 在「隐私与安全」单独设置产品遥测、会话日志、插件清单、社区匿名统计和匿名标识轮换策略。
+- **发送前拦截疑似密钥与敏感信息** 草稿命中密钥或口令规则时可返回编辑、替换为占位符或原样发送；旁问同步检查引用上下文并支持仅发送当前问题。
+- **对受保护敏感文件单次审批** 工具读取 SSH 私钥、凭据或 .env 等敏感路径时可拒绝或单次放行，审批精确绑定当次读取请求。
+- **子进程环境变量防火墙与域名白名单** 查看隐藏的环境变量名并添加豁免，诊断日志自动遮盖凭据；遵循代理设置的 Shell 与 MCP 子进程支持域名白名单。
+- **严格离线模式与路径隐私保护** 可设置禁止访问域名、严格离线例外项，并支持在远程模型上下文中自动折叠本机用户主目录路径。
 
-#### 连接、内置能力与桌面体验
+#### 连接、截屏、皮肤与桌面体验
 
-- **导入 OpenSSH 别名与默认值** SSH 主机设置支持多个 Host 别名、通配默认值和排除项。连接跳板与目标主机时分别核对身份。
-- **连接使用键盘交互认证的 SSH 主机** 密码主机可按需使用 PAM 键盘交互认证。配置导入支持带引号的 IdentityFile、Windows 用户目录及同目录的默认私钥。
-- **连接与重连时核对 SSH 主机密钥** 可匹配 known_hosts 中的哈希主机记录，首次连接可核对 SHA-256 指纹。密钥变化或撤销会阻止连接。桌面使用操作系统保护所选数据目录中的 SSH 和 IM 凭据。
-- **连接聚合中转** 从模型列表的「连接聚合中转」或拓展坞找到入口。完成浏览器授权后回到原窗口，查看实际模型列表并选择新会话默认模型。
-- **从一个目录找到内置能力** ningbainbdsh 在拓展坞集中展示组件，可直接打开任务看板、SSH 或相应设置。新旧包名都能用于查找。
-- **内置插件默认启用并记住选择** 自研功能插件默认随桌面加载。在原生设置中关闭支持切换的组件后，重启仍沿用你的选择。涉及设备、通道或受保护操作的功能仍需相应授权。
-- **鼠标侧键安全前进和后退** 鼠标侧键在工作台历史内移动，走到边界时留在当前窗口。帮助菜单可随时重开本版本的更新说明。
-- **加速检查与下载更新** Windows 默认使用内置加速线路，遇到线路故障可回退到 GitHub。模型目录读取超时后，也可重新发起读取。
-- **意外退出后恢复本地配置** 配置保存和恢复会核对现有文件。断电或写入中断后可沿用可恢复的备份，升级时迁移旧包名与已有设置。
-- **缩短启动等待并降低常驻开销** 启动时复用环境预检，SSH 与 MCP 传输按需加载。大前端资源改为流式读取，Windows 后台任务使用轻量控制台宿主。
+- **增强框选截屏（准星、像素标尺、全屏与隐藏主窗）** 点击输入栏截屏按钮或按 Ctrl+Alt+Shift+4 启动：提供高精度对齐准星、实时物理像素尺寸、一键截取全屏，以及「隐藏主窗重截」抓取底层窗口并直接插入对话。
+- **导入 OpenSSH 别名、通配默认值与跳板机** SSH 主机设置支持多 Host 别名、通配默认值与排除项，连接跳板机与目标主机时分别独立核对身份。
+- **支持 PAM 键盘交互认证与私钥自动解析** 密码主机可按需回退 PAM 键盘交互认证，导入支持带引号的 IdentityFile、Windows 用户目录及同目录默认私钥。
+- **SSH 主机密钥核对与系统级凭据保护** 匹配 known_hosts 哈希记录并在首次连接核对 SHA-256 指纹，密钥变更或撤销即阻断；使用操作系统加密保护 SSH 与 IM 凭据。
+- **拓展坞统一目录、插件归属与创意工坊** 在拓展坞一站管理内置组件、查看插件来源归属、发现创意工坊扩展并支持场景预设包快速导入，新旧包名均可搜索。
+- **15 套主题皮肤、粒子效果与内置终端** 内置皮肤中心提供 15 套风格皮肤与可选动态粒子背景；支持 Ctrl+Alt+T 唤起内置终端，并可在拓展坞迁移数据目录。
+- **内置自研插件默认启用并记忆选择** 自研功能插件默认随桌面加载，在原生设置关闭支持切换的组件后重启仍记忆你的选择；涉及设备与受保护操作仍按需授权。
+- **鼠标侧键导航与托盘驻留直觉** 鼠标侧键在工作台历史内安全前进后退；点最小化停留在任务栏，点关闭优雅驻留托盘；帮助菜单可随时回顾本指南。
+- **国内加速更新线路与自动回退** Windows 默认启用内置加速下载线路，遇到异常自动切回 GitHub；模型目录读取超时后支持一键重试。
+- **意外退出配置恢复与平滑升级迁移** 配置写入前自动核对并留存备份，断电或中断后自动恢复；版本升级无缝迁移旧包名与已有设置。
+- **启动预检复用与更低常驻开销** 启动复用环境预检并按需加载 SSH/MCP 传输，大前端资源流式读取，Windows 后台任务采用轻量控制台宿主。
+
+#### 本地交付、自动化与恢复
+
+- **对话内按需启用工具** 能力未启用时在当前会话确认授权，随后可使用对应的文件、办公和本地工具。
+- **多模型匿名议会** 使用 /council 启动快速综合、匿名交叉评审或正反辩论，并在裁决卡查看共识和分歧。
+- **本地 PDF 处理** PDF 可合并、拆分页、旋转、加页码和中文水印，还可压缩、加密、用已知密码解密，或与图片互转。原件保留。
+- **本地图片处理** 批量转换格式、缩放、裁剪或添加水印，可另存去除 EXIF 和 GPS 信息的副本。
+- **生成可编辑 Excel** 生成包含真实公式和数据验证的 XLSX；读取工作表时保留公式空格、原始编号和下拉标签。
+- **文件整理预览和一键撤回** 先看整理计划再确认移动。对话卡提供撤回，已手工放回的文件或被占用的位置会单独核对。
+- **导入其他助手的会话** 导入支持的 Claude、Codex 等历史记录。重复导入沿用已有会话，重启后仍可继续对话。
+- **一句话安排个人定时任务** 提醒和个人日程可在没有项目的情况下创建。任务取消或失败时按实际状态通知。
+- **持续整理指定文件夹** 建立目录规则后，等待文件写入稳定再执行整理，并保存操作记录。
+- **监测公开网页变化** 定期检查指定公开网页的正文变化，并保留变化记录。
+- **保存和复用桌面操作剧本** 成功的工作流程可沉淀为本地 .dshplay；再次操作优先复用定位，敏感动作仍需审批。
+- **跨 CLI 同步 MCP 配置** 预览后同步允许的非敏感 MCP 配置到 Claude Code、Codex 或 OpenCode，并支持事务回滚。
+- **加密备份和跨设备同步** 可按配置备份记忆、剧本和私人小应用，通过自有 WebDAV 或 S3 保存加密副本。
+- **制作便携预设包** 可将支持的设置、插件清单和技能导出为便携预设。覆盖导出采用原子替换，导入会复核同名技能是否被编辑。
+- **轻量本地交付工具** 可以创建 EPUB、日历 ICS、二维码、ZIP 归档和 SKILL.md 草稿。
+- **恢复时保护用户的新修改** 迁移数据目录或恢复插件配置失败时会保留可恢复资料。同名技能、文件和配置发生并行修改时保留原始记录或提示冲突。
 
 ### 验证
 
@@ -90,7 +114,7 @@
 
 ### 下载与校验
 
-本轮面向本机 Windows x64 测试目录。程序文件可原地更新，原有 `test-data` 保存已有会话与设置。公开安装包以项目实际发布记录为准。
+正式安装包与校验文件以 [GitHub Releases](https://github.com/ningbainb/deepseek-harness-desktop/releases) 为准。Windows x64 发布 EXE，macOS arm64 Preview 提供 DMG 和 ZIP，Linux x64 Preview 提供 AppImage 和 DEB。待三端资产核验后，按[镜像发布流程](./desktop-release-workflow.md#stable-download-mirror)验证国内加速下载和 Windows 自动更新回退。
 
 ### 说明
 
@@ -104,77 +128,101 @@
 - Identify Windows controls by group when several buttons share a label. The host blocks clicks on missing, ambiguous, or stale targets. Ask an image-capable model for a visual preview of the current browser viewport or window when its layout matters.
 - Search with nbfast, then follow a specific result for context. A field larger than 64 KiB can be read to the end with a `fast_result` field cursor. The same snapshot also supports row-based pagination. [nbfast guide](../../packages/nbfast/README.md)
 
-### All changes from 5.5.0 to 6.0.0
+### Features in the 6.0.0 release candidate
 
-These 47 entries cover user-facing changes from `desktop-v5.5.0` through the local 6.0.0 test build, including local desktop changes awaiting release. Related fixes are grouped by workflow.
+These 68 entries expand the earlier 47-item review with later features and fixes. The catalog includes capabilities already available in 5.6.0.
 
-#### Chat and workbench
+#### Chat & Multi-Agent Workbench
 
 - **Choose a local agent per conversation** Choose an installed, signed-in Gemini, Codex or OpenCode agent from the model menu. Open /acp to work with agents side by side.
-- **Use local Codex sign-in and the Gemini panel** Check settings for an available local Codex sign-in. Expand the Gemini panel in the same workbench.
-- **Switch Value Mode and inspect usage** Switch Value Mode in an empty conversation and the next request follows the active preset. Hover over usage to see tokens and available cache read and write counts.
-- **Steer a running task or queue the next one** Send immediately when idle. While an agent works, add guidance to its next step or queue a separate turn. To change priority, stop the task and review its queue.
-- **Ask alongside a running task** Use /side for a short separate conversation or /btw for a one-off question about current progress. Both use a supported HTTP model and read only visible chat context.
-- **Ask about selected text** Select text in a message and choose Ask about this. Edit the question or remove the quotation beside the desktop composer or in the mobile sheet.
-- **Use the composer in office or professional mode** The composer adapts to office and professional modes. Open office apps and switch Git branches from the toolbar, or open the ACP workbench from the command menu.
+- **Local Codex sign-in & Antigravity CLI (Gemini)** Reuse an available local Codex sign-in and auto-detect local agy environments for Gemini models, with an expandable panel in the same workbench.
+- **Multi-Model Relay (bai) quick onboarding** Preview Claude, GPT, Gemini and DeepSeek families before sign-in, authorize and return to choose a default model, with fast fallback on rate limits or timeouts.
+- **Switch Value Mode and inspect usage & cache** Switch Value Mode in a blank chat so the next turn follows the preset. Inspect spend, tokens, and cache read/write breakdowns in usage surfaces.
+- **Steer a running task or queue the next one** Send immediately when idle. While an agent works, add guidance to its next step or queue a separate turn, and inspect the queue anytime.
+- **Ask alongside a running task (/side & /btw)** Use the composer aside menu or /side and /btw for quick side questions using visible chat context without interrupting the main task.
+- **Ask about selected text** Select text in any message and choose Ask about this to refine your follow-up beside the desktop composer or in the mobile sheet.
+- **Pro / Office modes & office app connectors** Switch between Pro and Office modes in the sidebar; connect Feishu and seven other office apps in Office mode while keeping the composer focused.
+- **Refined native workbench & sidebar architecture** Native segmented mode switcher, an unclipped collapsible tool drawer with accurate counts, a three-tier footer pairing Extension Dock and Private Apps, and native composer starters.
 
-#### Tasks and connected devices
+#### Tasks & Connected Devices
 
-- **Track tasks across conversations** Open Task activity to find running, blocked, completed, failed or interrupted work. Select a row to return to its conversation.
-- **Review approvals on a paired device** Review the full tool arguments on your phone before deciding. Devices share the host decision and check its status again after a lost receipt.
-- **Continue a desktop task on your phone** Use the paired /m workspace to check tasks, steer, queue or ask a side question. Reconnecting reconciles session progress and pending requests.
-- **Receive task updates in your messaging app** Configure Feishu, DingTalk, WeCom or a webhook. Authorized recipients can query tasks. Supported channels can present approvals whose arguments can be fully reviewed.
-- **Identify hosts and paired devices** Open the host list beside the session title to inspect local capabilities or register a remote HTTPS bookmark. Remote execution requires a trusted DSH transport. SSH has its own connections.
-- **Pick up work from the whale companion** Open tasks and approvals, search project knowledge or ask a side question from the companion. Enable daytime reminders at your preferred interval.
+- **Cross-session Task Activity & Approval Inbox** Track running, awaiting-approval, blocked and completed tasks plus workspace Git diffs in one modal, and jump straight back to any session.
+- **Review full approvals on paired devices** Inspect full tool arguments on your phone before deciding. Devices share one authoritative host decision and reconcile after drops.
+- **Continue desktop tasks on mobile /m** Scan to pair and check tasks, steer, queue or ask side questions from the /m mobile workspace with automatic reconnect sync.
+- **Feishu, DingTalk, WeCom & Webhook alerts** Configure team messaging channels or webhooks for task notifications, status queries and supported full-argument approvals.
+- **Task Board & scheduled automations** Track parallel tasks on the built-in Task Board and manage recurring scheduled automations directly from the workbench.
+- **Unified hosts & paired device directory** Inspect local capabilities or bookmark remote HTTPS hosts beside the session title, cleanly separated from dedicated SSH connections.
+- **Whale companion quick pickup** Open tasks and approvals, search project knowledge or send a side question from the desktop companion with optional daytime reminders.
 
-#### Knowledge, replay and recovery
+#### Knowledge, Artifacts & Recovery
 
-- **Search conversations and project knowledge** Press Ctrl+K (Cmd+K on macOS) to search chat history, project documents and accessible memories. Search Chinese, English or a code identifier and open its source.
-- **Choose project knowledge sources** Choose files in the workspace to include in project knowledge. Search respects workspace scope and permissions, and indexed content can be reviewed and removed.
-- **Read office files and public pages** Drop a Word, Excel, PowerPoint or PDF file. Share its path or read a section, sheet or page range where available. In Office mode, select up to four scanned PDF pages to transcribe with your configured vision service after approval. You can also approve reading public pages.
-- **Review and restore agent edits** Open the diff beneath a changed turn and restore individual files or the whole turn. Checkpoints have their own history. Preview a restore and undo it afterward.
-- **Preview a redacted conversation before sharing** Select an answer, a range or a full conversation. Preview and export locally as Markdown, HTML, JSON or a standalone HTML package with timeline data. Export filters hidden content and redacts recognized sensitive fields.
-- **Replay a conversation timeline** Follow visible responses, tool outcomes and available checkpoint summaries on a read-only timeline. Open the checkpoint preview and confirm separately to restore files.
-- **Revise artifacts and export diagrams in chat** Preview HTML or SVG and inspect artifact revisions. Render Mermaid diagrams offline and export them as SVG or PNG. Generate an editable Word document and download it again after reopening the conversation.
-- **Interact with tools inside chat cards** Configured MCP Apps run inside isolated chat cards. Plugins can declare native coverage by device and surface, with supported fallback views for more complex interactions.
+- **Ctrl+K global search across chats & docs** Press Ctrl+K (Cmd+K on macOS) to search chat history, project docs and memories in Chinese, English or code symbols and jump straight to the source.
+- **User-controlled project knowledge sources** Select workspace files to index into project knowledge with workspace and permission scoping, plus full review and removal controls.
+- **Drop-in Office / PDF reading & web extraction** Drop Word, Excel, PowerPoint or PDF files to read sections, sheets or pages; transcribe up to four scanned PDF pages in Office mode after approval, or approve public web reads.
+- **Workspace checkpoints & safe restore** Every edited turn captures an isolated checkpoint without polluting Git history; preview side-by-side diffs, restore a file or whole turn, and undo restores.
+- **Redacted preview & multi-format chat export** Export one answer, a range or a full chat as Markdown, HTML, JSON or a standalone timeline HTML bundle after previewing automatic redaction.
+- **Read-only conversation timeline replay** Step through visible answers, tool outcomes and checkpoint summaries on a timeline, opening checkpoint previews separately before restoring files.
+- **Interactive artifacts, visualizations & Word export** Preview HTML, SVG, mindmaps, ECharts and Excalidraw with revision history; export offline Mermaid diagrams as SVG/PNG or generate editable Word files.
+- **Private mini-apps with .dshapp import/export** Build local checklists, ledgers, kanban boards, timers and FSRS flashcards in chat, pin them to the sidebar quick bar, and import/export .dshapp bundles.
+- **Isolated MCP Apps inside chat cards** Interact with configured MCP Apps inside isolated chat cards with surface-aware native rendering and clean fallbacks.
 
-#### Code and data with nbfast
+#### Code & Data with nbfast
 
 - **Find candidates, then follow one match** Use fast_find for candidate files, then fast_follow for the selected match, line numbers and context. A unique match can return its snippet immediately.
 - **Explore a repository or syntax tree on demand** Use fast_discover to enable tools for a task. Start with paths and declarations in the repository map or outline, then inspect syntax matches and preview a rewrite.
 - **Read several file ranges at once** Batch reads return line ranges, continuation positions and file revisions. Multiple ranges from the same file share one read in that batch.
 - **Apply revision-checked edits** Preview a diff, literal replacement or syntax rewrite before applying it. A changed revision stops the write and requires a fresh read.
 - **Read an oversized field to the end** Use fast_result to page by row or follow a field cursor through a value larger than 64 KiB. Select the rows and columns you need from CSV or TSV.
-- **Compact terminal output and keep diagnostics** Collapse repeated test, build and Git output. Follow cached references to inspect the original, and review estimated savings and cache statistics in the relevant panels.
+- **Compact terminal output and keep diagnostics** Collapse repeated test, build and Git output. Follow cached references to inspect the original, and review estimated savings and cache statistics.
 
-#### Browser and desktop control with ningbaiuse
+#### Browser & Desktop Control (ningbaiuse)
 
 - **Complete a web form and verify the result** Ask the agent to navigate, fill a named group, select an option and save. It observes the page again after acting and checks the visible result.
 - **Stop when a target cannot be identified** Control matching uses visible names, roles and groups. The host validates the target before acting when a match is missing, ambiguous or stale.
-- **Work inside the intended Windows window** Enable Windows control when needed and check the driver status. Target fields and buttons by name and group inside a specific window, then read their state back.
-- **Request a visual preview on demand** When layout matters, ask an image-capable model to inspect a bounded thumbnail of the current page or window. The corresponding native capture tool must be enabled.
+- **Work inside the intended Windows window** Enable Windows control when needed and check driver status. Target fields and buttons by name and group inside a specific window, then read their state back.
+- **Request a visual preview on demand** When layout matters, ask an image-capable model to inspect a bounded thumbnail of the current page or window with the capture tool enabled.
 
-#### Privacy and process isolation
+#### Privacy Shield & Process Isolation
 
-- **Review outbound connections from the dock** Open the privacy badge to review observed outbound domains, blocks and redactions, run a self-check or open settings.
-- **Choose which telemetry to allow** Review product telemetry, session log and plugin inventory controls, community statistics and anonymous identifier options in Privacy & Security.
-- **Review possible secrets before sending** Edit a flagged draft, replace suspected secrets with placeholders or confirm sending. Side questions also check quoted context and can be retried with just the current question.
-- **Grant one-time access to a protected file** Deny a tool access to a sensitive path, such as an SSH key or environment file, or grant access for that request.
-- **Limit subprocess credentials and network access** Review removed environment variable names and add exceptions. Desktop diagnostics mask recognized credentials. Shell and MCP processes that honor proxy settings can use a domain allowlist.
-- **Set offline exceptions and blocked domains** Configure blocked domains and exceptions for strict offline mode. Optionally shorten home directory paths in remote model context.
+- **Review outbound connections from the privacy badge** Open the privacy badge to review observed outbound domains, blocks and redactions, run a self-check or open Privacy & Security settings.
+- **Fine-grained telemetry controls** Configure product telemetry, session log uploads, plugin inventory, community statistics and anonymous identifier policy independently.
+- **Review possible secrets before sending** Edit a flagged draft, replace suspected secrets with placeholders or confirm sending; side questions also inspect quoted context.
+- **One-time approval for protected files** Deny a tool reading SSH keys, credentials or .env files, or grant single-request access bound to that exact read.
+- **Subprocess env firewall & domain allowlist** Review stripped environment variable names and add exceptions, mask credentials in diagnostics, and enable proxy domain allowlists for Shell/MCP subprocesses.
+- **Strict offline exceptions & path folding** Configure blocked domains, strict offline exceptions and optional home-directory folding in remote model prompts.
 
-#### Connections, built-ins and desktop improvements
+#### Connections, Capture, Skins & Desktop
 
-- **Import OpenSSH aliases and defaults** SSH settings read multiple Host aliases, wildcard defaults and exclusions. The connection verifies jump hosts and destinations individually.
-- **Connect to SSH hosts using keyboard-interactive authentication** Password hosts can fall back to PAM keyboard-interactive authentication. Config imports handle quoted IdentityFile paths, Windows home paths and default keys in the config directory.
-- **Check SSH host keys on connection and reconnect** Match hashed entries in known_hosts and review the SHA-256 fingerprint on first connection. Changed or revoked host keys block the connection. Desktop uses operating system protection for SSH and IM credentials in the selected data directory.
-- **Connect an aggregator relay** Open Connect an aggregator relay in the model list or find it in the dock. Return from browser authorization to the original window, review the available models and choose a default for new chats.
-- **Find built-in capabilities in one directory** Browse components in the ningbainbdsh dock directory and open the task board, SSH or the relevant settings. Both current and legacy package names are searchable.
-- **Start with first-party features enabled** First-party functional plugins load by default. Supported toggles retain your choice after restart. Device access, messaging channels and protected operations still require their respective permissions.
-- **Navigate with mouse Back and Forward** Mouse side buttons move through workbench history and keep the window open at either end. Reopen the version guide from Help at any time.
-- **Use the regional update route** Windows uses the built-in accelerated update route with GitHub fallback. A model catalog request can also be retried after a timeout.
-- **Recover local settings after an interrupted startup** Settings recovery checks the current files and uses recoverable backups after an interrupted write or power loss. Upgrades migrate legacy package names and existing settings.
-- **Reduce startup work and resident memory** Startup reuses runtime checks and loads SSH and MCP transports on demand. Large frontend assets stream in chunks, and Windows background jobs use a smaller console host.
+- **Enhanced region screenshot (crosshair, live size, full-screen & hide-window)** Start from the composer or Ctrl+Alt+Shift+4 with alignment crosshairs, live pixel dimensions, one-click full-screen capture, and Hide DSH capture to grab windows behind the app.
+- **Import OpenSSH aliases, defaults & jump hosts** SSH settings read multiple Host aliases, wildcard defaults and exclusions, verifying jump hosts and destinations individually.
+- **SSH keyboard-interactive auth & key discovery** Fall back to PAM keyboard-interactive authentication and parse quoted IdentityFile paths, Windows home paths and default keys cleanly.
+- **SSH host-key verification & OS credential storage** Verify hashed known_hosts entries and SHA-256 fingerprints on connect, blocking changed keys, with OS-protected storage for SSH and IM credentials.
+- **Extension Dock, plugin attribution & Workshop** Browse built-in components, inspect plugin maintainers, discover Creative Workshop extensions and import scene presets from one dock.
+- **15 built-in skins, particle themes & terminal** Choose from 15 built-in skins and optional particle effects, open the built-in terminal with Ctrl+Alt+T, and migrate your data directory safely.
+- **First-party plugins enabled by default** First-party functional plugins load out of the box and persist your toggle preferences across restarts while preserving permission prompts.
+- **Mouse side-button navigation & tray behavior** Navigate workbench history with mouse Back/Forward; minimize stays on taskbar while close rests cleanly in the tray.
+- **Accelerated update routes with GitHub fallback** Windows uses the built-in regional update route with automatic GitHub fallback, plus retry recovery for model catalog timeouts.
+- **Crash-safe config recovery & upgrade migration** Settings writes verify files and keep recoverable backups after power loss or interruption, while upgrades migrate legacy names smoothly.
+- **Faster startup & lower resident memory** Reuses runtime checks, lazy-loads SSH/MCP transports, streams large frontend assets and uses a lighter Windows background job host.
+
+#### Local Deliverables, Automation & Recovery
+
+- **Consent to tools in the conversation** Authorize a capability in the current chat before using the matching file, office, or local tools.
+- **Anonymous model council** Use /council for quick synthesis, anonymous peer review, or a debate. Open the decision card to inspect agreements and disagreements.
+- **Local PDF processing** Merge, split, remove or rotate pages, add numbers or watermarks, compress, encrypt, unlock with a known password, or convert images. Originals are retained.
+- **Local image processing** Convert, resize, crop, or watermark images in batches and save copies with EXIF and GPS data removed.
+- **Create editable Excel workbooks** Create XLSX workbooks with formulas and data validation. Reading sheets preserves formula whitespace, identifiers, and dropdown labels.
+- **Preview and undo file organization** Review the plan before moving files. The chat card offers undo and checks manually restored files or occupied paths individually.
+- **Import chats from other assistants** Import supported Claude and Codex histories. Repeated imports reuse the existing session, which can be continued after restarting.
+- **Schedule personal routines in chat** Create reminders and personal schedules without a project. Notifications reflect the actual cancelled or failed outcome.
+- **Watch a folder for completed files** A folder rule waits for writes to settle before organizing files and records the completed operations.
+- **Track changes to public web pages** Periodically check the text of a selected public web page and retain a history of changes.
+- **Save and reuse desktop workflows** Successful workflows can be stored as local .dshplay files. Replays reuse saved locators and still ask for approval for sensitive actions.
+- **Sync MCP configuration across CLIs** Preview and sync supported, non-sensitive MCP settings across Claude Code, Codex, and OpenCode with rollback.
+- **Encrypted backup and sync** Back up selected memory, workflows, and private apps to encrypted storage on your own WebDAV or S3 endpoint.
+- **Create portable preset packs** Export supported settings, plugin manifests, and skills. Exports replace the destination atomically, and imports recheck conflicting skills for edits.
+- **Local delivery utilities** Create EPUBs, ICS calendars, QR codes, ZIP archives, and SKILL.md drafts.
+- **Preserve user changes during recovery** Data relocation and plugin recovery keep recoverable data on failure. Concurrent changes to skills, files, or settings are preserved or reported as conflicts.
 
 ### Verification
 
@@ -186,7 +234,7 @@ In the same nested Windows test directory, Git previously failed to read a 276-c
 
 ### Download and verification
 
-This iteration targets the local Windows x64 test directory. The application files can be updated in place while existing conversations and settings stay in `test-data`. Public downloads follow the project's published releases.
+[GitHub Releases](https://github.com/ningbainb/deepseek-harness-desktop/releases) is the source for installers and checksums. Windows x64 ships an EXE, macOS arm64 Preview ships DMG and ZIP files, and Linux x64 Preview ships AppImage and DEB files. The [mirror release process](./desktop-release-workflow.md#stable-download-mirror) verifies regional downloads and Windows update fallback once all three platforms have verified assets.
 
 ### Notice
 

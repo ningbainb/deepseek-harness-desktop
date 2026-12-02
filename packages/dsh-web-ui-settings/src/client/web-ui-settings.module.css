@@ -493,9 +493,10 @@
 .dockEntry[data-wide='wide'] .dockTrigger {
   width: auto;
   min-width: 36px;
-  gap: 8px;
-  padding: 0 10px;
-  border-radius: 9px;
+  height: 32px;
+  gap: 6px;
+  padding: 0 9px;
+  border-radius: var(--dsw-radius-sm, 8px);
 }
 
 /* The official footer action seat is a single nowrap row. Stack Desktop's
@@ -524,7 +525,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 13px;
-  line-height: 1;
+  font-weight: 500;
+  line-height: 20px;
 }
 
 .dockBrandIcon {
@@ -533,7 +535,12 @@
   max-width: 22px;
   max-height: 22px;
   object-fit: contain;
-  border-radius: 6px;
+  border-radius: 5px;
+}
+
+.dockEntry[data-wide='wide'] .dockBrandIcon {
+  width: 17px;
+  height: 17px;
 }
 
 .dockTrigger:hover:not(:disabled) {
@@ -546,8 +553,8 @@
 }
 
 .dockTrigger:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-2), 0 0 0 4px var(--dsw-alias-brand-primary);
+  outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d78e8));
+  outline-offset: -2px;
 }
 
 .dockTrigger:disabled {

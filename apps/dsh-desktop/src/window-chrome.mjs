@@ -287,7 +287,7 @@ html[data-dsh-desktop-window-chrome="true"] body > [role="listbox"] {
 
 #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-button:focus-visible,
 #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-item:focus-visible {
-  outline: 2px solid #72d9f1;
+  outline: 2px solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, #4d78e8));
   outline-offset: 1px;
 }
 
@@ -296,17 +296,15 @@ html[data-dsh-desktop-window-chrome="true"] body > [role="listbox"] {
   top: 31px;
   right: 0;
   width: max-content;
-  min-width: 214px;
+  min-width: 216px;
   max-width: calc(100vw - 20px);
-  padding: 6px;
-  border: 1px solid rgba(173, 230, 244, 0.2);
+  padding: 4px;
+  border: 1px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.12));
   border-radius: 12px;
-  background: rgba(6, 16, 23, 0.82);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  backdrop-filter: blur(24px) saturate(160%);
-  animation: dsh-chrome-menu-in 160ms cubic-bezier(0.2, 0.75, 0.2, 1);
-  box-shadow: 0 16px 40px rgba(0, 3, 7, 0.42);
-  color: #e7f7fb;
+  background: var(--dsw-alias-bg-layer-1, #1e1f22);
+  animation: dsh-chrome-menu-in 140ms cubic-bezier(0.2, 0.75, 0.2, 1);
+  box-shadow: var(--dsw-shadow-lv3, 0 12px 32px rgba(0, 0, 0, 0.36));
+  color: var(--dsw-alias-label-primary, #f3f4f6);
 }
 
 #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-popup[hidden] {
@@ -317,37 +315,44 @@ html[data-dsh-desktop-window-chrome="true"] body > [role="listbox"] {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 22px;
+  gap: 20px;
   width: 100%;
-  padding: 8px 10px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: 8px;
   color: inherit;
   background: transparent;
   cursor: pointer;
   font: inherit;
+  font-size: 13px;
+  line-height: 20px;
   text-align: left;
+  transition: background-color 120ms ease;
 }
 
 #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-shortcut {
-  color: rgba(215, 239, 245, 0.62);
+  color: var(--dsw-alias-label-tertiary, rgba(243, 244, 246, 0.56));
   font-size: 11px;
   white-space: nowrap;
 }
 
 #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-item:hover {
-  background: rgba(114, 217, 241, 0.12);
+  background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.08));
 }
 
 html[data-dsh-desktop-chrome-theme="light"] #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-popup {
-  border-color: rgba(51, 65, 85, 0.16);
-  background: rgba(250, 252, 255, 0.88);
-  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
-  color: #172033;
+  border-color: var(--dsw-alias-border-l2, rgba(15, 23, 42, 0.12));
+  background: var(--dsw-alias-bg-layer-1, #ffffff);
+  box-shadow: var(--dsw-shadow-lv3, 0 12px 32px rgba(15, 23, 42, 0.14));
+  color: var(--dsw-alias-label-primary, #0f1115);
 }
 
 html[data-dsh-desktop-chrome-theme="light"] #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-shortcut {
-  color: rgba(23, 32, 51, 0.58);
+  color: var(--dsw-alias-label-tertiary, rgba(15, 23, 42, 0.52));
+}
+
+html[data-dsh-desktop-chrome-theme="light"] #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-item:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(15, 23, 42, 0.06));
 }
 
 html[data-dsh-desktop-chrome-theme="light"] #${WINDOW_CHROME_ID} .dsh-window-chrome-menu-button {

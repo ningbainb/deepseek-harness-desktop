@@ -10,10 +10,16 @@
   <body>
     <img id="screenshot-preview" alt="" draggable="false">
     <div id="screenshot-shade" aria-hidden="true"></div>
+    <div id="screenshot-crosshair-x" aria-hidden="true" hidden></div>
+    <div id="screenshot-crosshair-y" aria-hidden="true" hidden></div>
     <div id="screenshot-selection" aria-hidden="true" hidden></div>
-    <aside>
+    <div id="screenshot-size-badge" aria-hidden="true" hidden></div>
+    <aside id="screenshot-hud">
       <span id="screenshot-instructions">拖动框选截图区域</span>
-      <button id="screenshot-cancel" type="button">取消</button>
+      <span class="hud-sep" aria-hidden="true"></span>
+      <button id="screenshot-fullscreen" type="button">截取全屏</button>
+      <button id="screenshot-hide-main" type="button">隐藏主窗重截</button>
+      <button id="screenshot-cancel" type="button">取消 (Esc)</button>
     </aside>
   </body>
 </html>

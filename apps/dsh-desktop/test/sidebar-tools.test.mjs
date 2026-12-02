@@ -194,3 +194,28 @@ test('rc3 grid sidebar gives tools a content-column row without covering the nat
 test('collapsed sidebar keeps primary panel button visible when present', () => {
   assert.match(SIDEBAR_TOOLS_CSS, /\[data-dsh-primary-panel="true"\]/u)
 })
+
+test('tool count reflects actual panel entries without counting unpin controls or the overflow menu', async () => {
+  const { JSDOM } = createRequire(new URL('../../../packages/dsh-web-ui-settings/package.json', import.meta.url))('jsdom')
+  const dom = new JSDOM(`<!doctype html><html lang="zh-CN"><body>
+    <aside data-pane="sidebar"><div class="scrollArea">
+      <nav class="panelList" aria-label="全局面板">
+        <div class="panelEntry"><button>插件</button></div>
+        <div class="panelEntry"><button>自动化任务</button><button class="panelUnpin" aria-label="取消固定"></button></div>
+        <div class="panelEntry"><button>技能中心</button><button class="panelUnpin" aria-label="取消固定"></button></div>
+        <span class="moreAnchor"><button aria-haspopup="menu">更多</button></span>
+        <button data-agent-inbox-entry data-pending-count="0">审批收件箱</button>
+      </nav>
+      <div class="regionArea"><div data-slot="sidebar.workspaces"></div></div>
+    </div></aside></body></html>`, { url: 'https://desktop.invalid', runScripts: 'outside-only' })
+  try {
+    dom.window.eval(SIDEBAR_TOOLS_SCRIPT)
+    const toggle = dom.window.document.querySelector('[data-dsh-tools-toggle]')
+    assert.equal(toggle.querySelector('[data-dsh-tools-label]').textContent, '工具')
+    assert.equal(toggle.querySelector('[data-dsh-tools-count]').textContent, '4')
+    assert.equal(toggle.getAttribute('aria-label'), '展开工具')
+  } finally {
+    dom.window.dshSidebarToolsController?.dispose()
+    dom.window.close()
+  }
+})

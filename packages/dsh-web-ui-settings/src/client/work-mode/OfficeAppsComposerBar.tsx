@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionSnapshot } from '@deepseek-ai/dsh-api-session-controller/client'
+import { IconDeliverDocRegular, Tooltip } from '../settings-sdk-adapter.ts'
 import { BriefcaseIcon } from './ConnectorIcon.tsx'
 import { OfficeAppsModal } from './OfficeAppsModal.tsx'
 import type { WorkModeLocaleKey } from './locales.ts'
@@ -60,6 +61,9 @@ export function OfficeAppsComposerTrigger({
           .replace('{total}', String(connected.length))
 
   const accessibleName = connected.length ? `${t('officeAppsButton')} · ${label}` : label
+  const tooltipLabel = connected.length > 1
+    ? `${t('officeAppsButton')} · ${connected.map(c => c.entry.name[locale]).join(' / ')}`
+    : accessibleName
 
   const starterNode = (
     <OfficeStarterDock
@@ -71,19 +75,20 @@ export function OfficeAppsComposerTrigger({
   )
 
   return <>
-    <button
-      ref={triggerRef}
-      type="button"
-      className={css.composerTriggerBtn}
-      data-dsh-office-apps-trigger
-      data-connected={connected.length > 0 ? 'true' : undefined}
-      aria-label={accessibleName}
-      aria-haspopup="dialog"
-      title={connected.length > 1 ? `${t('officeAppsButton')} · ${connected.map(c => c.entry.name[locale]).join(' / ')}` : accessibleName}
-      onClick={() => officeAppsStore.openCatalog()}
-    >
-      <BriefcaseIcon size={14} />
-    </button>
+    <Tooltip label={tooltipLabel} side="top" delayMs={450} portal>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={css.composerTriggerBtn}
+        data-dsh-office-apps-trigger
+        data-connected={connected.length > 0 ? 'true' : undefined}
+        aria-label={accessibleName}
+        aria-haspopup="dialog"
+        onClick={() => officeAppsStore.openCatalog()}
+      >
+        <BriefcaseIcon size={15} />
+      </button>
+    </Tooltip>
 
     {dockTarget ? createPortal(starterNode, dockTarget) : null}
 
@@ -138,22 +143,31 @@ export function OfficeStarterDock({
         <span>{example.title[locale]}</span>
       </button>
     })}
-    <button
-      type="button"
-      className={css.starterPill}
-      data-starter-local-doc="true"
-      onClick={() => onRunPrompt(t('localDocStarterPrompt'))}
-    >
-      <span>{t('localDocStarterChip')}</span>
-    </button>
-    <button
-      type="button"
-      className={css.starterPill}
-      data-starter-manage-office="true"
-      onClick={() => officeAppsStore.openCatalog()}
-    >
-      <BriefcaseIcon size={13} />
-      <span>{connectedItems.length > 0 ? t('manageOfficeAppsChip') : t('connectOfficeAppsChip')}</span>
-    </button>
+    <Tooltip label={t('localDocStarterTip')} side="bottom" delayMs={350} maxWidth={260} portal>
+      <button
+        type="button"
+        className={css.starterPill}
+        data-starter-local-doc="true"
+        onClick={() => onRunPrompt(t('localDocStarterPrompt'))}
+      >
+        <span className={css.starterIcon} aria-hidden="true">
+          <IconDeliverDocRegular size={14} />
+        </span>
+        <span>{t('localDocStarterChip')}</span>
+      </button>
+    </Tooltip>
+    <Tooltip label={connectedItems.length > 0 ? t('manageOfficeAppsTip') : t('connectOfficeAppsTip')} side="bottom" delayMs={350} maxWidth={260} portal>
+      <button
+        type="button"
+        className={css.starterPill}
+        data-starter-manage-office="true"
+        onClick={() => officeAppsStore.openCatalog()}
+      >
+        <span className={css.starterIcon} aria-hidden="true">
+          <BriefcaseIcon size={13} />
+        </span>
+        <span>{connectedItems.length > 0 ? t('manageOfficeAppsChip') : t('connectOfficeAppsChip')}</span>
+      </button>
+    </Tooltip>
   </div>
 }

@@ -21,14 +21,14 @@
 
 html[data-dsh-desktop-theme="dark"] {
   color-scheme: dark;
-  --harness-bg: #0a141b;
-  --harness-bg-subtle: #101d26;
-  --harness-bg-hover: #162631;
-  --harness-text: #e6f1f6;
-  --harness-text-secondary: #93a7b1;
-  --harness-text-tertiary: #647983;
-  --harness-border: rgba(174, 232, 245, 0.12);
-  --harness-border-strong: rgba(174, 232, 245, 0.22);
+  --harness-bg: #161618;
+  --harness-bg-subtle: #1c1d20;
+  --harness-bg-hover: #26272c;
+  --harness-text: #f3f4f6;
+  --harness-text-secondary: #9ca3af;
+  --harness-text-tertiary: #6b7280;
+  --harness-border: rgba(255, 255, 255, 0.08);
+  --harness-border-strong: rgba(255, 255, 255, 0.14);
   --harness-accent: #5b85ec;
   --harness-accent-hover: #6f97f0;
   --harness-danger: #e06666;

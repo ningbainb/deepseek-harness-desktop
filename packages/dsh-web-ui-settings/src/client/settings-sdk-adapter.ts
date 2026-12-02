@@ -10,7 +10,20 @@ export type { HostObservable, PropsRuntime, PropsRenderSlots, RenderFactorySlot,
 export type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 export type { Context }
 
-export { Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconQueueOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+export {
+  Button,
+  IconAlarmClockOutlineRegular,
+  IconChevronDownOutlineRegular,
+  IconCloseOutlineRegular,
+  IconDeliverDocRegular,
+  IconFolderOpenOutlineRegular,
+  IconListPenOutlineRegular,
+  IconPlayOutlineRegular,
+  IconQueueOutlineRegular,
+  IconUsersOutlineRegular,
+  Menu,
+  Tooltip,
+} from '@deepseek-ai/dsh-client-ui-primitives'
 
 export const WORK_OFFICE_PRESET_ID = 'work-office'
 
@@ -60,8 +73,12 @@ export function startOfficeWorkSession(
     workspaces?: WorkspacesLike
     get?(service: string): unknown
   }
-  const workspace = (runtimeCtx.uiWorkspace ?? runtimeCtx.get?.('uiWorkspace')) as Pick<UiWorkspace, 'startSession'> | undefined
-  const workspacesSvc = (runtimeCtx.workspaces ?? runtimeCtx.get?.('workspaces')) as WorkspacesLike | undefined
+  const workspace = (typeof runtimeCtx.get === 'function'
+    ? runtimeCtx.get('uiWorkspace')
+    : runtimeCtx.uiWorkspace) as Pick<UiWorkspace, 'startSession'> | undefined
+  const workspacesSvc = (typeof runtimeCtx.get === 'function'
+    ? runtimeCtx.get('workspaces')
+    : runtimeCtx.workspaces) as WorkspacesLike | undefined
   const firstWs = workspacesSvc?.list?.getSnapshot().items?.[0]
   const workspaceId = (firstWs?.workspaceId ?? firstWs?.id) as Parameters<UiWorkspace['startSession']>[0]
   workspace?.startSession?.(workspaceId, {
