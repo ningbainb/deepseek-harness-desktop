@@ -291,6 +291,15 @@ async function verify() {
       await rpc(page, 'session/selectModel', { sessionId, provider: 'scan-fixture', model: 'scan-fixture-vision' })
     }
     await composer.getByRole('textbox').fill(attempt.prompt)
+    if (attempt.primary) {
+      const privacy = conversation.locator('[data-composer-dock] [data-dsh-privacy-dock]')
+      await privacy.locator('button[aria-haspopup="dialog"]').hover({ timeout })
+      const preview = privacy.getByRole('dialog')
+      await preview.waitFor({ timeout })
+      const [panel, input] = await Promise.all([preview.boundingBox(), composer.boundingBox()])
+      assert.ok(panel && input && panel.y + panel.height <= input.y,
+        'the hovering privacy preview must leave the active composer unobstructed')
+    }
     await composer.getByRole('button', { name: /^(?:发送消息|Send message)$/iu }).click({ timeout })
     const pending = page.locator('[data-approval-key]').filter({ hasText: filename })
     await waitForFixture(pending.waitFor({ timeout }))
