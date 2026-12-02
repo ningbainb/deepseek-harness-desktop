@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
 import test from 'node:test'
 import { dismissStartupContinuationDialogs } from '../scripts/dismiss-onboarding-fixture.mjs'
+import { selectShardSuites } from '../scripts/regression-e2e-shards.mjs'
 import { selectSkinRegression, skinRegressionSuiteArgs } from '../scripts/skin-regression-fixture.mjs'
 
 test('regression suites classify their result only after their output pipes close', async () => {
@@ -76,6 +77,22 @@ test('Skin Center runs once in source core and in the packaged release gate', as
   const packaged = suites(false, environment)
   assert.equal(extract(packaged.CORE_SUITES).length, 0)
   assert.equal(extract(packaged.PACKAGED_SUITES).length, 1)
+})
+
+test('full release shards schedule each document scenario once and core retains only the scan approval case', async () => {
+  const runner = await readFile(new URL('../scripts/run-regression-e2e.mjs', import.meta.url), 'utf8')
+  const start = runner.indexOf('const CORE_SUITES = [')
+  const end = runner.indexOf('function runSuite(', start)
+  const suites = new Function('SOURCE_ONLY', 'process', `${runner.slice(start, end)}; return { CORE_SUITES, PACKAGED_SUITES }`)
+  const documentSuites = list => list.filter(suite => suite.script === 'scripts/verify-scanned-pdf.mjs')
+  for (const source of [true, false]) {
+    const { CORE_SUITES, PACKAGED_SUITES } = suites(source, { platform: 'win32', env: {} })
+    assert.deepEqual(documentSuites(CORE_SUITES).map(suite => suite.args), [[]])
+    const all = [...CORE_SUITES, ...PACKAGED_SUITES]
+    const scheduled = documentSuites([1, 2, 3, 4].flatMap(index => selectShardSuites(all, { index, total: 4 })))
+    assert.deepEqual(scheduled.map(suite => suite.args.join(' ')).sort(), ['', '--pdf-attachment-only', '--workbook-read-only'])
+    assert.equal(new Set(scheduled.map(suite => suite.name)).size, 3)
+  }
 })
 
 for (const completedAt of [89_999, 90_000, 90_001]) {

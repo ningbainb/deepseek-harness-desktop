@@ -428,6 +428,16 @@ const CORE_SUITES = [
 ]
 
 const PACKAGED_SUITES = [
+  {
+    name: 'PDF Attachment Excerpts in Sent Chat Turns',
+    script: 'scripts/verify-scanned-pdf.mjs',
+    args: ['--pdf-attachment-only'],
+  },
+  {
+    name: 'Work Mode Workbook Read by Selected Sheet',
+    script: 'scripts/verify-scanned-pdf.mjs',
+    args: ['--workbook-read-only'],
+  },
   ...(process.platform === 'win32' ? [{
     name: 'Packaged Browser: Normal Main, Verified Browser Component, Visible DOM and Cookie Isolation',
     script: 'scripts/verify-packaged-release-browser.mjs',

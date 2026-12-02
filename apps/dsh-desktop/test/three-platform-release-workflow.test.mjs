@@ -9,6 +9,19 @@ import YAML from 'yaml'
 
 const workflowPath = join(import.meta.dirname, '..', '..', '..', '.github', 'workflows', 'desktop-three-platform-release.yml')
 
+test('macOS and Linux run all three document scenarios against the packaged executable', async () => {
+  const { jobs } = YAML.parse(await readFile(workflowPath, 'utf8'))
+  for (const platform of ['macos', 'linux']) {
+    const prefix = platform === 'linux' ? 'xvfb-run -a ' : ''
+    const command = prefix + 'node apps/dsh-desktop/scripts/verify-scanned-pdf.mjs'
+    const runs = jobs[platform].steps.flatMap(step => (step.run ?? '').trim().split(/\r?\n/u)
+      .filter(line => line.includes('scripts/verify-scanned-pdf.mjs'))
+      .map(line => ({ line, executable: step.env?.DSH_DESKTOP_E2E_EXECUTABLE })))
+    assert.deepEqual(runs.map(item => item.line).sort(), [command, command + ' --pdf-attachment-only', command + ' --workbook-read-only'])
+    for (const run of runs) assert.ok(run.executable?.includes('/apps/dsh-desktop/dist/'), `${platform} needs a packaged executable`)
+  }
+})
+
 test('Windows CI prepares confined native storage in its own step before verification', async () => {
   const workflow = YAML.parse(await readFile(workflowPath, 'utf8'))
   const steps = workflow.jobs['windows-build'].steps
