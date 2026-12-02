@@ -167,19 +167,16 @@ async function placement(base: Directory, move: Move, purpose: 'change' | 'inspe
   await verifyDirectory(base)
   const paths = movePaths(base.path, move)
   const original = await inspect(paths.original)
-  // An unchanged, single-link original proves this move needs no reversal.
-  // Its old category path may now belong to an unrelated file or directory.
+  // A single-link file with the recorded identity is already back, even if edited.
+  // Leave it and any new occupant of the category path untouched.
   if (purpose === 'inspectUndo' && original?.isFile() && original.nlink === 1n
-    && snapshot(original) === move.revision) return 'original'
+    && move.revision.startsWith(`${original.dev}:${original.ino}:`)) return 'original'
   const folder = await inspect(paths.directory)
   const identity = folder && directoryIdentity(await directDirectory(paths.directory))
   if (move.destinationIdentity && identity !== move.destinationIdentity && (folder || purpose === 'change')) {
     throw new Error(`A destination directory changed: ${move.name}`)
   }
   const organized = folder ? await inspect(paths.organized) : undefined
-  // A file already returned to its original location needs no write during undo.
-  if (purpose === 'inspectUndo' && !organized && original?.isFile() && original.nlink === 1n
-    && move.revision.startsWith(`${original.dev}:${original.ino}:`)) return 'original'
   for (const file of [original, organized]) {
     if (file && (!file.isFile() || snapshot(file) !== move.revision)) {
       throw new Error(`A file changed or its destination is occupied: ${move.name}`)

@@ -293,7 +293,7 @@ describe('workspace file organization', () => {
     await expect(readFile(join(workspace, 'Documents', 'a.pdf'), 'utf8')).resolves.toBe('a')
   })
 
-  it('leaves edits to a file already moved back while undoing the remaining file', async () => {
+  it.each([false, true])('preserves a manually returned and edited file (category path reused: %s)', async reused => {
     const organizer = new FileOrganizer(profile)
     await writeFile(join(workspace, 'a.pdf'), 'a')
     await writeFile(join(workspace, 'b.pdf'), 'b')
@@ -302,11 +302,14 @@ describe('workspace file organization', () => {
     const returned = join(workspace, 'b.pdf')
     await rename(join(workspace, 'Documents', 'b.pdf'), returned)
     await writeFile(returned, 'user edits after moving this file back')
+    const categoryPath = join(workspace, 'Documents', 'b.pdf')
+    if (reused) await writeFile(categoryPath, 'different document')
     const reopened = new FileOrganizer(profile)
     const remaining = [{ from: 'a.pdf', to: 'Documents/a.pdf' }]
     await expect(reopened.pendingUndoMoves(scope, plan.id!)).resolves.toEqual(remaining)
     await expect(reopened.undo(scope, plan.id!, () => {}, remaining)).resolves.toEqual({ id: plan.id, restored: 1 })
     await expect(readFile(returned, 'utf8')).resolves.toBe('user edits after moving this file back')
+    if (reused) await expect(readFile(categoryPath, 'utf8')).resolves.toBe('different document')
     await expect(readFile(join(workspace, 'a.pdf'), 'utf8')).resolves.toBe('a')
   })
 
