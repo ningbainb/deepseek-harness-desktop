@@ -2,10 +2,12 @@
 
 import { realpath, stat } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
+import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { desktopJsonPost, writeJson } from './desktop-json-post.ts'
 import { isPlainRecord } from './plain-record.mjs'
@@ -39,6 +41,7 @@ type ImportSuccess = {
   title: string
   seedEventCount: number
   eventCount: number
+  reused?: true
 }
 
 /**
@@ -55,6 +58,7 @@ type SessionTitleAuthority = {
 type ConversationImportContext = Pick<Context, 'sessions' | 'workspaceRegistry'> & {
   get?: (name: string, strict?: boolean) => unknown
   sessionTitle?: SessionTitleAuthority
+  sessionPersistence?: SessionPersistence
 }
 
 type ImportSessionStore = ConversationImportContext['sessions']
@@ -188,6 +192,7 @@ function normalizeRequest(value: unknown): {
 export async function importConversationIntoHost(
   ctx: ConversationImportContext,
   request: ReturnType<typeof normalizeRequest>,
+  requirePersistence = false,
 ): Promise<ImportSuccess | ImportFailure> {
   if (request === undefined) return failure('bad-request', 'conversation import request is invalid')
 
@@ -216,6 +221,66 @@ export async function importConversationIntoHost(
   let session
   try {
     const requestedSessionId = request.sessionId === undefined ? undefined : SessionId(request.sessionId)
+    const persistence = (ctx.get?.('sessionPersistence', false) ?? ctx.sessionPersistence) as SessionPersistence | undefined
+    if (persistence) {
+      const existing = requestedSessionId && await persistence.stat(requestedSessionId)
+      if (existing && existing.header.cwd !== canonicalCwd) return failure('session-conflict', 'requested session belongs to a different project directory')
+      let id = requestedSessionId
+      let publishedLength = 0
+      if (!existing || !id) {
+        if (id && ctx.sessions.get(id)) return failure('session-conflict', 'requested session is already live')
+        const fresh = ctx.sessions.prepare(id, {
+          seed: [...request.seed], meta: { cwd: canonicalCwd, ...(request.createdAt === undefined ? {} : { createdAt: request.createdAt }) },
+        })
+        id = fresh.id
+        // The SDK routes live events only to a claimed writer. It does not
+        // implicitly create storage for a session published outside an agent.
+        const writer = await persistence.create(fresh.header, { inheritedEventCount: fresh.inheritedEventCount })
+        try {
+          await writer.append(fresh.snapshotEvents())
+          const detach = ctx.sessions.enter(fresh)
+          try {
+            ctx.sessions.announce(fresh)
+            persistedTitle = persistSessionTitle(ctx, fresh, effectiveTitle)
+            await ctx.sessions.flush(fresh)
+            await writer.flush()
+            publishedLength = fresh.seq
+          } finally { detach() }
+        } finally { await writer.close() }
+      } else {
+        const live = ctx.sessions.get(id)
+        if (live) await ctx.sessions.flush(live)
+      }
+      // Validate the original seed before attaching or returning a reused ID.
+      // Source logs without timestamps receive a new envelope time on retry.
+      const reader = await persistence.open(id, 'read')
+      let eventCount
+      try {
+        if (reader.header.cwd !== canonicalCwd) return failure('session-conflict', 'stored session has a different project directory')
+        // JSONL validates the whole physical log for each read, so take one snapshot.
+        const { events } = await reader.read()
+        if (events.length < publishedLength) return failure('session-import-failed', 'published session events are missing from storage')
+        const boundary = request.seed.at(-1)?.type === 'session/end-seed' ? request.seed.length - 1 : request.seed.length
+        if (events[boundary]?.type !== 'session/end-seed') {
+          return failure('session-conflict', 'stored session is missing the expected seed boundary')
+        }
+        if (!request.seed.every((expected, index) => isDeepStrictEqual({ ...events[index], time: expected.time }, expected))) {
+          return failure('session-conflict', 'stored session has a different transcript')
+        }
+        for (let i = events.length - 1; i >= 0; i--) {
+          const event = events[i]!
+          if (event.type === 'session/title' && isPlainRecord(event.data) && typeof event.data.title === 'string') {
+            persistedTitle = event.data.title
+            break
+          }
+        }
+        eventCount = events.length
+      } finally { await reader.close() }
+      await workspace.attachSession(id)
+      return { ok: true, workspaceId: String(workspace.id), sessionId: String(id), projectCwd: canonicalCwd, title: persistedTitle,
+        seedEventCount: request.seed.length, eventCount, ...(existing ? { reused: true } : {}) }
+    }
+    if (requirePersistence) return failure('session-import-failed', 'session storage is unavailable')
     session = requestedSessionId === undefined ? undefined : ctx.sessions.get(requestedSessionId)
     if (session !== undefined && session.header.cwd !== canonicalCwd) {
       return failure('session-conflict', 'requested session belongs to a different project directory')
@@ -260,7 +325,7 @@ export async function importConversationIntoHost(
 
 export function createDesktopConversationImportRoute(
   ctx: ConversationImportContext,
-  { capabilityToken = process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV] }: { capabilityToken?: string } = {},
+  { capabilityToken = process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV], requirePersistence = false }: { capabilityToken?: string; requirePersistence?: boolean } = {},
 ): WebRoute {
   return {
     kind: 'exact',
@@ -273,7 +338,7 @@ export function createDesktopConversationImportRoute(
       }
 
       try {
-        const result = await importConversationIntoHost(ctx, requestValue)
+        const result = await importConversationIntoHost(ctx, requestValue, requirePersistence)
         writeJson(response, result.ok ? 200 : 422, result)
       } catch (error) {
         writeJson(response, 500, failure('internal-error', error instanceof Error ? error.message : String(error)))
@@ -285,5 +350,6 @@ export function createDesktopConversationImportRoute(
 export function registerDesktopConversationImportRoute(ctx: Context): () => void {
   return ctx.webServer.register(createDesktopConversationImportRoute(ctx, {
     capabilityToken: process.env[DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV],
+    requirePersistence: true,
   }))
 }
