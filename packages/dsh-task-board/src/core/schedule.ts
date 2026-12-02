@@ -88,13 +88,13 @@ export function isValidCron(expr: string): boolean {
 export function nextRunAtMs(expr: string, fromMs: number): number | undefined {
   const schedule = parseCron(expr)
   if (schedule === null) return undefined
-  const from = new Date(fromMs)
-  // Scan from the next minute; Date rolls overflow (Feb 30 → Mar 2) for free.
-  const scan = new Date(from.getFullYear(), from.getMonth(), from.getDate(), from.getHours(), from.getMinutes() + 1, 0, 0)
+  // Local setters resolve an ambiguous wall-clock minute to its first
+  // occurrence. Advance the instant instead so the cursor never goes back.
+  const scan = new Date((Math.floor(fromMs / 60_000) + 1) * 60_000)
   const limitMs = fromMs + 366 * 24 * 60 * 60 * 1000
   while (scan.getTime() <= limitMs) {
     if (matches(schedule, scan)) return scan.getTime()
-    scan.setMinutes(scan.getMinutes() + 1)
+    scan.setTime(scan.getTime() + 60_000)
   }
   return undefined
 }

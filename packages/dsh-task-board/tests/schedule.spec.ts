@@ -2,6 +2,7 @@
  * Cron parser + next-run tests: expression validity, field-set parsing, and
  * next-run computation across minute/day/month/weekday boundaries.
  */
+import { execFileSync } from 'node:child_process'
 import { describe, expect, it } from 'vitest'
 import { isValidCron, isValidTimeZone, nextRunAtMs, nextRunAtMsInTimeZone, parseCron } from '../src/core/schedule.ts'
 
@@ -77,6 +78,21 @@ describe('nextRunAtMs', () => {
     expect(nextRunAtMs('* * * * *', at(2026, 1, 1, 10, 0, 30))).toBe(at(2026, 1, 1, 10, 1, 0))
     // Already exactly on a minute boundary → the next minute.
     expect(nextRunAtMs('* * * * *', at(2026, 1, 1, 10, 0, 0))).toBe(at(2026, 1, 1, 10, 1, 0))
+  })
+
+  it('advances legacy local schedules through the repeated autumn hour', () => {
+    // Start a separate runtime so the test never changes the host process time zone.
+    const module = new URL('../src/core/schedule.ts', import.meta.url).href
+    const script = `import { nextRunAtMs } from ${JSON.stringify(module)};
+      const repeated = Date.UTC(2026, 10, 1, 6, 10);
+      console.log(JSON.stringify([
+        nextRunAtMs('* * * * *', repeated),
+        nextRunAtMs('30 1 * * *', Date.UTC(2026, 10, 1, 5, 30)),
+      ]))`
+    const output = execFileSync(process.execPath, ['--input-type=module', '-e', script], {
+      env: { ...process.env, TZ: 'America/New_York' }, encoding: 'utf8', windowsHide: true,
+    })
+    expect(JSON.parse(output)).toEqual([Date.UTC(2026, 10, 1, 6, 11), Date.UTC(2026, 10, 1, 6, 30)])
   })
 
   it('honours step expressions', () => {

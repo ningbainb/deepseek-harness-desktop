@@ -477,6 +477,7 @@
         "desktop-dock-opens-existing-board-with-web-entry-and-background-scheduler-preserved",
         "host-scheduler-claims-one-ledger-revision-per-tick",
         "browser-scheduler-honors-skip-and-run-once-after-sleep",
+        "legacy-local-schedule-cursors-advance-through-repeated-hours",
         "browser-scheduler-preserves-rules-edited-during-admission-and-execution",
         "task-ledger-v3-sqlite-updates-changed-rows-with-revision-admission",
         "approved-owner-scoped-personal-cron-runs-without-project-binding",
