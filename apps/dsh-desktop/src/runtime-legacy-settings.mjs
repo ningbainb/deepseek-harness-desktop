@@ -134,22 +134,8 @@ function within(home, path) {
 }
 
 export function adaptRuntimeLegacySettingsPatches(patches) {
-  let officialProvider
-  const usesOfficialProvider = () => {
-    const name = indexEntries(composeEntries(patches)).get('llm-deepseek')?.name
-    return ['@deepseek-ai/dsh-llm-deepseek', '@deepseek-ai/dsh-llm-deepseek-api-key'].includes(name)
-  }
   const adapt = row => {
     const result = { ...row }
-    // The 4.1 migration recorded an explicit public Chat endpoint. The current
-    // official adapter speaks Messages and rejects even the presence of protocol.
-    if (row.id === 'llm-deepseek' && record(row.config)
-      && row.config.protocol === 'chat-completions' && typeof row.config.baseURL === 'string'
-      && row.config.baseURL.trim().replace(/\/+$/u, '') === 'https://api.deepseek.com' && (officialProvider ??= usesOfficialProvider())) {
-      result.config = { ...row.config }
-      delete result.config.protocol
-      result.config.baseURL = PUBLIC_BASE_URL
-    }
     if (row.name === SDK_SETTINGS) result.name = ADAPTER_SETTINGS
     if (row.name === SDK_CONFIG_EDITOR) result.name = ADAPTER_CONFIG_EDITOR
     if (row.name === SDK_PERMISSION_PRESETS) result.name = ADAPTER_PERMISSION_PRESETS
@@ -157,7 +143,19 @@ export function adaptRuntimeLegacySettingsPatches(patches) {
     if (row.group && Array.isArray(row.config)) result.config = row.config.map(adapt)
     return result
   }
-  return patches.map(adapt)
+  const adapted = patches.map(adapt)
+  // Cordis resolves group overrides against their target. Looking up the effective
+  // entry avoids treating ordinary plugins' array-valued configuration as entries.
+  const provider = indexEntries(composeEntries(patches)).get('llm-deepseek')
+  const config = provider?.config
+  if (['@deepseek-ai/dsh-llm-deepseek', '@deepseek-ai/dsh-llm-deepseek-api-key'].includes(provider?.name)
+    && record(config) && config.protocol === 'chat-completions' && typeof config.baseURL === 'string'
+    && config.baseURL.trim().replace(/\/+$/u, '') === 'https://api.deepseek.com') {
+    const mapped = { ...config, baseURL: PUBLIC_BASE_URL }
+    delete mapped.protocol
+    adapted.push({ id: provider.id, name: provider.name, config: mapped })
+  }
+  return adapted
 }
 
 function indexEntries(entries, result = new Map()) {

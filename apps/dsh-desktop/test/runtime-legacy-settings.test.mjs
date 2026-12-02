@@ -657,3 +657,29 @@ test('the official SDK can boot the historical Desktop public endpoint without c
     assert.deepEqual(composeEntries(adaptRuntimeLegacySettingsPatches(custom)), composeEntries(custom))
   }
 })
+
+test('historical public provider overrides inside inherited groups survive boot and HMR composition', async () => {
+  const { PUBLIC_BASE_URL, resolveAdapterOptions } = await import('@deepseek-ai/dsh-llm-deepseek')
+  const provider = { id: 'llm-deepseek', name: '@deepseek-ai/dsh-llm-deepseek-api-key',
+    config: { protocol: 'chat-completions', baseURL: 'https://api.deepseek.com/', apiKeyEnv: 'FIXTURE_KEY' } }
+  const data = [null, { ...provider }, 'ordinary plugin data']
+  const patches = [
+    { insert: [{ id: 'root', group: true, config: [{ id: 'providers', group: true, config: [] }] },
+      { id: 'data', name: 'fixture-array-plugin' }] },
+    { id: 'providers', config: [{ id: 'subgroup', group: true, config: [provider] }] },
+    { id: 'data', config: data },
+  ]
+  const original = structuredClone(patches)
+  const adapted = adaptRuntimeLegacySettingsPatches(patches)
+  const [root, plugin] = composeEntries(adapted)
+  const config = root.config[0].config[0].config[0].config
+  assert.equal(resolveAdapterOptions(config).baseURL, PUBLIC_BASE_URL)
+  assert.equal(config.apiKeyEnv, 'FIXTURE_KEY')
+  assert.deepEqual(plugin.config, data)
+  assert.deepEqual(adaptRuntimeLegacySettingsPatches(adapted), adapted)
+  assert.deepEqual(patches, original)
+
+  const privatePatches = structuredClone(patches)
+  privatePatches[1].config[0].config[0].name = 'fixture-private-provider'
+  assert.deepEqual(composeEntries(adaptRuntimeLegacySettingsPatches(privatePatches)), composeEntries(privatePatches))
+})
