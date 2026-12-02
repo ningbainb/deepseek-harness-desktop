@@ -21,7 +21,7 @@ export interface SessionsExecutionFace {
     getSnapshot(): {
       /** Baseline arrival lifecycle — 'pending' until the host list has loaded. */
       phase: 'pending' | 'ready'
-      byId: Record<string, { running: boolean; completed?: boolean }>
+      byId: Record<string, { running: boolean; completed?: boolean; updatedAt?: number }>
     }
     subscribe(fn: () => void): () => void
   }
@@ -103,12 +103,29 @@ function messageOf(error: unknown): string {
   return String(error)
 }
 
-/** Whether a `turn/end` payload closed the turn with an error reason. */
-function isErrorTurnEnd(data: unknown): boolean {
-  if (typeof data !== 'object' || data === null) return false
-  const reason = (data as { reason?: unknown }).reason
-  return typeof reason === 'object' && reason !== null
-    && (reason as { kind?: unknown }).kind === 'error'
+type TurnOutcome = Pick<Extract<ExecutionEvent, { kind: 'settled' }>, 'outcome' | 'error'>
+
+/** Both the live window and the durable history expose SDK turn/end reasons in chronological order. */
+function latestTurnOutcome(entries: readonly (ExecutionHistoryEvent | { event: ExecutionHistoryEvent })[], lastError?: string | null): TurnOutcome | undefined {
+  for (let index = entries.length - 1; index >= 0; index--) {
+    const entry = entries[index]
+    const event = 'event' in entry ? entry.event : entry
+    if (event.type !== 'turn/end') continue
+    const reason = (event.data as { reason?: { kind?: unknown; error?: { message?: unknown } } } | null)?.reason
+    if (typeof reason?.kind !== 'string') return undefined
+    if (reason.kind === 'completed') return { outcome: 'succeeded' }
+    if (reason.kind === 'aborted') return { outcome: 'cancelled' }
+    const detail = reason.kind === 'error' ? reason.error?.message : undefined
+    return { outcome: 'failed', error: typeof detail === 'string' ? detail.slice(0, 500)
+      : reason.kind === 'error' ? lastError ?? 'agent turn failed' : `agent turn ended with ${reason.kind}`.slice(0, 500) }
+  }
+  return undefined
+}
+
+function snapshotOutcome(binding: NonNullable<ReturnType<SessionsExecutionFace['binding']>>, lastError: string | null): TurnOutcome {
+  const entries = binding.eventSource?.getSnapshot().entries
+  return (entries && latestTurnOutcome(entries, lastError)) ?? (lastError === null
+    ? { outcome: 'succeeded' } : { outcome: 'failed', error: lastError })
 }
 
 /**
@@ -121,6 +138,10 @@ function isErrorTurnEnd(data: unknown): boolean {
  *   every failure path is reported as a settled event.
  */
 export class ExecutionService {
+  // Retaining/releasing a session also notifies the list. Do not reopen an unavailable
+  // history on every such notification; a new Host update may retry immediately.
+  private readonly coldReads = new WeakMap<ExecutionRecord, { updatedAt?: number; retryAfter: number }>()
+
   /** @param env - the runtime faces (real or fake). */
   constructor(private readonly env: ExecutionEnvironment) {}
 
@@ -177,10 +198,8 @@ export class ExecutionService {
    * runtime only maintains the window for the staged/current session), so the
    * settled outcome is decided by the strongest available signal, in order:
    * 1. the list summary — missing session → cancelled; still running → pending;
-   * 2. a warm conversation snapshot → `lastAgentError` decides failed/succeeded;
-   * 3. the raw history tail (when a history face is wired) — a `turn/end`
-   *    error reason proves failure;
-   * 4. otherwise a finished session counts as succeeded.
+   * 2. the latest turn/end reason in a warm event window or cold history;
+   * 3. legacy summaries without a reason retain their snapshot-based fallback.
    *
    * @param task - a task whose latest execution has no endedAt.
    * @returns a settled event when the session state proves completion, else undefined.
@@ -200,34 +219,40 @@ export class ExecutionService {
     const binding = this.bindingOf(execution.sessionId)
     if (binding !== undefined) {
       const snapshot = binding.session.getSnapshot()
+      if (snapshot.running) return undefined
       if (this.turnEndCount(binding) > 0) {
-        const outcome = snapshot.lastAgentError !== null ? 'failed' : 'succeeded'
-        return {
-          kind: 'settled', taskId: task.id, executionId: execution.id, outcome,
-          error: snapshot.lastAgentError ?? undefined,
-        }
+        return { kind: 'settled', taskId: task.id, executionId: execution.id, ...snapshotOutcome(binding, snapshot.lastAgentError) }
       }
     }
-    const failed = await this.historyShowsFailure(execution.sessionId)
-    if (failed) {
-      return { kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed', error: 'agent turn failed' }
+    // A cold desktop binding has no events until the public Session reference opens.
+    // Retain only while reading it. Opening history does not enqueue another prompt.
+    if (this.env.sessions.acquire !== undefined) {
+      const prior = this.coldReads.get(execution)
+      if (prior && prior.updatedAt === summary.updatedAt && prior.retryAfter > Date.now()) return undefined
+      let reference: ReturnType<NonNullable<SessionsExecutionFace['acquire']>> | undefined
+      try {
+        reference = this.env.sessions.acquire(execution.sessionId)
+        await reference.ready
+        const snapshot = reference.binding.session.getSnapshot()
+        if (snapshot.running || this.turnEndCount(reference.binding) === 0) return undefined
+        return { kind: 'settled', taskId: task.id, executionId: execution.id,
+          ...snapshotOutcome(reference.binding, snapshot.lastAgentError) }
+      } catch {
+        // A failed history open is not evidence of completion. The next reconcile can retry.
+        return undefined
+      } finally {
+        this.coldReads.set(execution, { updatedAt: summary.updatedAt, retryAfter: Date.now() + 5_000 })
+        reference?.release()
+      }
     }
-    return { kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'succeeded' }
-  }
-
-  /** Best-effort failure probe over the raw history tail (false when unavailable). */
-  private async historyShowsFailure(sessionId: string): Promise<boolean> {
-    const history = this.env.history
-    if (history === undefined) return false
+    let outcome: TurnOutcome | undefined
     try {
-      const tail = await history.loadTail(sessionId)
-      if (tail === undefined) return false
-      return tail.events.some(event => event.type === 'turn/end' && isErrorTurnEnd(event.data))
+      const tail = await this.env.history?.loadTail(execution.sessionId)
+      if (tail) outcome = latestTurnOutcome(tail.events)
     } catch (error) {
-      // A failed history read must not block settlement; fall back to success.
-      console.error('[dsh-task-board] history failure probe failed', error)
-      return false
+      console.error('[dsh-task-board] history outcome probe failed', error)
     }
+    return { kind: 'settled', taskId: task.id, executionId: execution.id, ...(outcome ?? { outcome: 'succeeded' }) }
   }
 
   private async connectSession(): Promise<{ sessionId: string; workspaceId: string }> {
@@ -296,8 +321,7 @@ export class ExecutionService {
       try {
         onEvent({
           kind: 'settled', taskId, executionId,
-          outcome: snapshot.lastAgentError !== null ? 'failed' : 'succeeded',
-          error: snapshot.lastAgentError ?? undefined,
+          ...snapshotOutcome(binding, snapshot.lastAgentError),
         })
       } finally { release?.() }
     }

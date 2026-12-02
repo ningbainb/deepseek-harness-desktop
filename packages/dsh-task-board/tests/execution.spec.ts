@@ -2,6 +2,12 @@
  * Execution-service tests: real dsh session driving — session creation,
  * prompt delivery, rename, and settlement from the watched snapshot.
  */
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { BoardController } from '../src/core/controller.ts'
+import { notifyDesktopExecutionSettled } from '../src/client/desktop-notifications.ts'
+import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { ExecutionService, type ExecutionEnvironment, type SessionDriver } from '../src/core/execution.ts'
 import { createTask, startExecution } from '../src/core/tasks.ts'
@@ -21,8 +27,8 @@ class FakeEventSource {
     return () => { this.listeners.delete(fn) }
   }
 
-  setTurnEnds(count: number): void {
-    this.entries = Array.from({ length: count }, () => ({ event: { type: 'turn/end' } }))
+  setTurnEnds(count: number, reason?: string): void {
+    this.entries = Array.from({ length: count }, () => ({ event: { type: 'turn/end', data: { reason: { kind: reason } } } }))
     for (const fn of [...this.listeners]) fn()
   }
 }
@@ -59,11 +65,11 @@ class FakeDriver implements SessionDriver {
     return () => { this.listeners.delete(fn) }
   }
 
-  setSnapshot(snapshot: { running: boolean; lastAgentError?: string | null; turns?: number }): void {
+  setSnapshot(snapshot: { running: boolean; lastAgentError?: string | null; turns?: number; reason?: string }): void {
     const turns = new Map<number, number>()
     for (let i = 1; i <= (snapshot.turns ?? 0); i += 1) turns.set(i, i * 10)
     this.snapshot = { running: snapshot.running, lastAgentError: snapshot.lastAgentError ?? null, turnEnds: turns }
-    this.eventSource.setTurnEnds(snapshot.turns ?? 0)
+    this.eventSource.setTurnEnds(snapshot.turns ?? 0, snapshot.reason)
     for (const fn of [...this.listeners]) fn()
   }
 }
@@ -75,7 +81,7 @@ function makeEnv(overrides: {
   promptResult?: { ok: true } | { ok: false; error: unknown }
 } = {}) {
   const drivers = new Map<string, FakeDriver>()
-  const summaries = new Map<string, { running: boolean }>()
+  const summaries = new Map<string, { running: boolean; updatedAt?: number }>()
   const connectCalls: string[] = []
   const env: ExecutionEnvironment = {
     sessions: {
@@ -274,6 +280,98 @@ describe('ExecutionService.run', () => {
     await expect(service.run(task, execution, event => { events.push(event.kind) })).resolves.toBeUndefined()
     expect(events).toEqual(['settled'])
   })
+})
+
+describe('scheduled execution turn outcomes', () => {
+  it.each([['aborted', 'cancelled'], ['blocked', 'failed'], ['max-tokens', 'failed']])(
+    'uses the explicit %s turn end while watching and after reloading a warm session', async (reason, outcome) => {
+      const { env, drivers, summaries } = makeEnv()
+      const service = new ExecutionService(env)
+      const { execution, task } = startExecution(sampleTask(), NOW, 'slot')
+      const events: unknown[] = []
+      await service.run(task, execution, event => { events.push(event) })
+      drivers.get('s-1')!.setSnapshot({ running: false, turns: 1, reason })
+      expect(events.at(-1)).toMatchObject({ kind: 'settled', outcome })
+      summaries.set('s-1', { running: false })
+      const persisted = { ...task, executions: [{ ...execution, sessionId: 's-1' }] }
+      expect(await service.reconcile(persisted)).toMatchObject({ kind: 'settled', outcome })
+    })
+
+  it('opens a cold session history on reload, then releases it without sending a prompt', async () => {
+    const { env, summaries } = makeEnv()
+    summaries.set('s-1', { running: false })
+    const driver = new FakeDriver()
+    const ready = Promise.resolve().then(() => driver.setSnapshot({ running: false, turns: 1, reason: 'aborted' }))
+    const release = vi.fn()
+    env.sessions.acquire = () => ({ binding: { session: driver, eventSource: driver.eventSource }, ready, release })
+    const { execution, task } = startExecution(sampleTask(), NOW, 'slot')
+    const service = new ExecutionService(env)
+    expect(await service.reconcile({ ...task, executions: [{ ...execution, sessionId: 's-1' }] }))
+      .toMatchObject({ kind: 'settled', outcome: 'cancelled' })
+    expect(driver.promptCalls).toEqual([])
+    expect(release).toHaveBeenCalledOnce()
+  })
+
+  it('keeps an unreadable cold session pending until a subsequent reconciliation can load it', async () => {
+    const { env, summaries } = makeEnv()
+    summaries.set('s-1', { running: false })
+    const driver = new FakeDriver()
+    const release = vi.fn()
+    env.sessions.acquire = () => ({ binding: { session: driver, eventSource: driver.eventSource },
+      ready: Promise.reject(new Error('session unavailable')), release })
+    const { execution, task } = startExecution(sampleTask(), NOW, 'slot')
+    const input = { ...task, executions: [{ ...execution, sessionId: 's-1' }] }
+    const service = new ExecutionService(env)
+    expect(await service.reconcile(input)).toBeUndefined()
+    expect(await service.reconcile(input)).toBeUndefined()
+    expect(release).toHaveBeenCalledOnce()
+    summaries.set('s-1', { running: false, updatedAt: NOW + 1 })
+    driver.setSnapshot({ running: false, turns: 1, reason: 'interrupted' })
+    env.sessions.acquire = () => ({ binding: { session: driver, eventSource: driver.eventSource }, ready: Promise.resolve(), release })
+    expect(await service.reconcile(input)).toMatchObject({ kind: 'settled', outcome: 'failed' })
+    expect(release).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([['aborted', 'cancelled', 'todo'], ['interrupted', 'failed', 'failed'], ['completed', 'succeeded', 'done']])(
+    'restores the latest %s turn from a reopened SQLite ledger and sends the matching notice', async (reason, outcome, status) => {
+      const root = await mkdtemp(join(tmpdir(), 'dsh-scheduled-outcome-'))
+      const options = { path: join(root, 'tasks-v3.json'), storage: 'sqlite' as const }
+      let store = new HostTaskStoreV3(options)
+      let board: BoardController | undefined
+      try {
+        const { task, execution } = startExecution(sampleTask(), NOW, 'slot')
+        await store.save({ tasks: [{ ...task, schedule: { cron: '0 9 * * *', enabled: true, nextRunAt: NOW + 86_400_000, lastTriggeredAt: NOW },
+          executions: [{ ...execution, sessionId: 's-1' }] }], projects: [], evidences: [] })
+        await store.close()
+        store = new HostTaskStoreV3(options)
+        const { env, summaries } = makeEnv()
+        summaries.set('s-1', { running: false })
+        const showNotification = vi.fn()
+        board = new BoardController({
+          store: { clear: async () => { await store.save([]) }, load: async () => (await store.load()).tasks, save: async tasks => {
+            await store.mutate(doc => { doc.tasks = [...tasks]; return { changed: true, result: undefined } })
+          } },
+          sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open() {} },
+          exec: new ExecutionService({ ...env, history: { loadTail: async () => ({ events: [
+            { type: 'turn/end', data: { reason: { kind: reason === 'completed' ? 'error' : 'completed' } } },
+            { type: 'turn/end', data: { reason: { kind: reason } } },
+          ] }) } }),
+          onExecutionSettled: event => notifyDesktopExecutionSettled({ showNotification }, event),
+        })
+        await board.start()
+        await vi.waitFor(() => expect(board!.getSnapshot().tasks[0]?.status).not.toBe('running'))
+        expect(await board.waitForPersistence()).toBe(true)
+        await store.close()
+        store = new HostTaskStoreV3(options)
+        expect((await store.load()).tasks[0]).toMatchObject({ status, executions: [{ id: 'slot', result: outcome }] })
+        if (outcome === 'cancelled') expect(showNotification).not.toHaveBeenCalled()
+        else expect(showNotification).toHaveBeenCalledWith(expect.objectContaining({ title: outcome === 'failed' ? 'Task failed' : 'Task completed' }))
+      } finally {
+        board?.dispose()
+        await store.close()
+        await rm(root, { recursive: true, force: true })
+      }
+    })
 })
 
 describe('ExecutionService.reconcile', () => {
