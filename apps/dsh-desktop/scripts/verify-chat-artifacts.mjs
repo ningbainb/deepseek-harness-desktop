@@ -664,7 +664,7 @@ async function verifyFileOrganization() {
   console.log('PASS file organization preview and one-time approval, conversation undo card, cancel and confirmed restore of 2 files')
 }
 
-try {
+async function prepareFixture() {
   await Promise.all([mkdir(home), mkdir(userData), mkdir(fastOpsWorkspace), mkdir(documentsDir, { recursive: true }),
     mkdir(artifactWorkspace), mkdir(organizerWorkspace)])
   await Promise.all(filesToOrganize.map(({ name, contents }) => writeFile(join(organizerWorkspace, name), contents)))
@@ -691,6 +691,9 @@ try {
   }))
 
   await launch()
+}
+
+async function verifyAllArtifacts() {
   const artifactWorkspaceId = await createFixtureWorkspace(page, artifactWorkspace)
   const sessionId = await createSessionInWorkspace(page, artifactWorkspaceId)
   const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
@@ -955,6 +958,16 @@ try {
   console.log('PASS nbfast lazy discovery, native AST, scoped terminal reference paging and metrics')
   console.log('PASS nbfast legacy projection and complete multi-page recovery of a structured field over 64 KiB')
   console.log('Artifact E2E evidence: ' + temporary)
+}
+
+try {
+  await prepareFixture()
+  if (process.argv.includes('--organizer-only')) {
+    await verifyFileOrganization()
+    assert.deepEqual(fixtureErrors, [])
+  } else {
+    await verifyAllArtifacts()
+  }
 } catch (error) {
   await page?.screenshot({ path: join(temporary, 'failure.png'), timeout: 5_000 }).catch(() => {})
   const streamVisibility = await page?.locator('[data-artifact-streaming]').evaluateAll(cards => cards.map(card => {
