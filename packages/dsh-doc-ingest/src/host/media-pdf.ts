@@ -8,7 +8,7 @@ import {
   MAX_IMAGE_PIXELS, MAX_MEDIA_FILES, MAX_MEDIA_OUTPUT_BYTES, MAX_MEDIA_PAGES,
   type ImageOutput, type MediaInput, type MediaJob, type MediaProduct, type MediaTransformation,
 } from '../core/media-types.ts'
-import { transformImage } from './media-image.ts'
+import { encodeCanvas, transformImage } from './media-image.ts'
 import { splitPageSelection } from './normalize.ts'
 
 type PdfJob = Extract<MediaJob, { kind: 'pdf' }>
@@ -159,8 +159,7 @@ async function renderPage(document: PDFiumDocument, number: number, dpi: number,
       const { createCanvas, ImageData } = await import('@napi-rs/canvas')
       const canvas = createCanvas(width, height)
       canvas.getContext('2d').putImageData(new ImageData(Uint8ClampedArray.from(data), width, height), 0, 0)
-      return format === 'png' ? canvas.toBuffer('image/png')
-        : format === 'jpeg' ? canvas.toBuffer('image/jpeg', quality / 100) : canvas.toBuffer('image/webp', quality / 100)
+      return encodeCanvas(canvas, format, quality)
     } })
     return { data: Uint8Array.from(image.data), width: image.width, height: image.height,
       points: [width, height] as [number, number] }

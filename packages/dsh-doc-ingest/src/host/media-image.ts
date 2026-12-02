@@ -103,6 +103,10 @@ export function drawImageWatermark(canvas: CanvasModule, size: Size, text: strin
   return surface.toBuffer('image/png')
 }
 
+export function encodeCanvas(surface: import('@napi-rs/canvas').Canvas, format: ImageOutput, quality: number): Buffer {
+  return format === 'png' ? surface.encodeSync('png') : surface.encodeSync(format, quality)
+}
+
 async function canvasTransform(input: MediaInput, crop: ImageCrop, resultSize: Size, format: ImageOutput, options: ImageTransform): Promise<Buffer> {
   const engine = await import('@napi-rs/canvas')
   const image = await engine.loadImage(input.bytes)
@@ -114,9 +118,7 @@ async function canvasTransform(input: MediaInput, crop: ImageCrop, resultSize: S
   }
   drawing.drawImage(image, crop.left, crop.top, crop.width, crop.height, 0, 0, resultSize.width, resultSize.height)
   if (options.watermark) drawing.drawImage(await engine.loadImage(drawImageWatermark(engine, resultSize, options.watermark)), 0, 0)
-  if (format === 'png') return surface.toBuffer('image/png')
-  const quality = (options.quality ?? 88) / 100
-  return format === 'jpeg' ? surface.toBuffer('image/jpeg', quality) : surface.toBuffer('image/webp', quality)
+  return encodeCanvas(surface, format, options.quality ?? 88)
 }
 
 export async function transformImage(input: MediaInput, options: ImageTransform) {
