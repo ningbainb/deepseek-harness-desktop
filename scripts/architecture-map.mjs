@@ -9,13 +9,18 @@ import { copyEntries } from './sync-shared.mjs'
 // pnpm reports the active workspace, including projects with no dependencies.
 const projects = await json(process.stdin)
 if (!Array.isArray(projects) || !projects.length) throw new Error('Expected pnpm workspace list on stdin')
-const workspaces = projects.map(({ path }) => ({
-  directory: relative(process.cwd(), path).split(sep).join('/') || '.',
-  manifest: JSON.parse(readFileSync(resolve(path, 'package.json'), 'utf8')),
-}))
-const sourceEntries = new Set(workspaces.flatMap(({ directory, manifest }) => {
+const repository = realpathSync(process.cwd())
+const workspaces = projects.map(({ path }) => {
+  const root = realpathSync(path)
+  return {
+    root,
+    directory: relative(repository, root).split(sep).join('/') || '.',
+    manifest: JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')),
+  }
+})
+const sourceEntries = new Set(workspaces.flatMap(({ root, manifest }) => {
   if (manifest.scripts?.build || typeof manifest.main !== 'string') return []
-  return [relative(process.cwd(), resolve(directory, manifest.main)).split(sep).join('/')]
+  return [relative(repository, resolve(root, manifest.main)).split(sep).join('/')]
 }))
 
 // Include local packages before their first commit. Ignore generated and deleted files.
@@ -26,13 +31,13 @@ const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--
   .filter(file => existsSync(file))
   .sort()
 const sourceFiles = new Set(files)
-const workspaceRoots = new Map(workspaces.map(({ directory, manifest }) => [manifest.name, realpathSync(directory)]))
+const workspaceRoots = new Map(workspaces.map(({ root, manifest }) => [manifest.name, root]))
 const edgeKinds = { 'static-import': 'static', 'static-export': 'static', 'dynamic-import': 'dynamic', require: 'require' }
 const localImports = []
 const workspaceArtifactImports = []
 const bodies = new Map()
 const options = { allowJs: true, moduleResolution: ts.ModuleResolutionKind.Bundler }
-const moduleCache = ts.createModuleResolutionCache(process.cwd(), ts.sys.useCaseSensitiveFileNames ? s => s : s => s.toLowerCase(), options)
+const moduleCache = ts.createModuleResolutionCache(repository, ts.sys.useCaseSensitiveFileNames ? s => s : s => s.toLowerCase(), options)
 
 function workspaceArtifactTarget(packageName, resolvedModule) {
   const workspaceRoot = workspaceRoots.get(packageName)
@@ -53,7 +58,7 @@ function workspaceArtifactTarget(packageName, resolvedModule) {
     const lookupSubpath = relative(workspaceRoot, lookupPath).split(sep).join('/')
     if (!/^(?:lib|dist)\//u.test(lookupSubpath)) return
   }
-  return relative(process.cwd(), physicalFile).split(sep).join('/')
+  return relative(repository, physicalFile).split(sep).join('/')
 }
 
 for (const file of files) {
@@ -63,9 +68,9 @@ for (const file of files) {
     if (packageName !== undefined && !workspaceRoots.has(packageName)) return
     // The containing file's installed link determines whether a package reference
     // reaches workspace source. Registry copies resolve outside the source set.
-    const result = ts.resolveModuleName(specifier, resolve(file), options, ts.sys, moduleCache)
+    const result = ts.resolveModuleName(specifier, resolve(repository, file), options, ts.sys, moduleCache)
     if (!result.resolvedModule) return
-    const target = relative(process.cwd(), result.resolvedModule.resolvedFileName).split(sep).join('/')
+    const target = relative(repository, result.resolvedModule.resolvedFileName).split(sep).join('/')
     const edgeKind = typeOnly ? 'type' : edgeKinds[kind]
     if (sourceFiles.has(target)) {
       localImports.push({ file, target, kind: edgeKind })

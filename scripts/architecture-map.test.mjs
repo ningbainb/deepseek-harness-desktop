@@ -172,15 +172,19 @@ test('workspace imports follow the installed link and exclude registry copies wi
 })
 
 test('plugin runtime layers stay separate through unclassified helpers and lazy loads', t => {
-  const cwd = mkdtempSync(join(tmpdir(), 'dsh-runtime-layers-'))
-  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const fixture = mkdtempSync(join(tmpdir(), 'dsh-runtime-layers-'))
+  t.after(() => rmSync(fixture, { recursive: true, force: true }))
+  const cwd = join(fixture, 'repository')
+  const alias = join(fixture, 'aliased-repository')
+  mkdirSync(cwd)
+  symlinkSync(cwd, alias, 'junction')
   const plugin = join(cwd, 'packages/example')
   const src = join(plugin, 'src')
   for (const layer of ['host', 'core', 'client']) mkdirSync(join(src, layer), { recursive: true })
   writeFileSync(join(plugin, 'package.json'), JSON.stringify({ name: 'example', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
   execFileSync('git', ['init', '--quiet'], { cwd })
   const script = fileURLToPath(new URL('./architecture-map.mjs', import.meta.url))
-  const options = { cwd, input: JSON.stringify([{ path: plugin }]), encoding: 'utf8' }
+  const options = { cwd, input: JSON.stringify([{ path: join(alias, 'packages/example') }]), encoding: 'utf8' }
   const check = () => spawnSync(process.execPath, [script, '--check'], options)
   writeFileSync(join(src, 'index.ts'), 'export type Config = string')
   writeFileSync(join(src, 'client/view.ts'), "export { load } from '../helper.ts'")
