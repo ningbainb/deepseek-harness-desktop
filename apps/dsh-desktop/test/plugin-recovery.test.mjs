@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -95,6 +95,56 @@ test('Electron startup leaves baseline quarantine and compatibility mutation out
   assert.match(bootstrap, /pluginManager\.inspectCompatibility\(/u)
   assert.match(bootstrap, /automatic: false/u)
 })
+
+for (const action of ['restore snapshot', 'enable plugin']) {
+  test(action + ' keeps recovery settings if the custom plugin fails to start', async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-restore-retry-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const profileDir = join(root, 'profile')
+    const stateDir = join(root, 'recovery')
+    const custom = join(root, 'private-plugin')
+    const name = '@community/private-plugin'
+    const spec = 'link:../private-plugin'
+    await mkdir(custom)
+    await mkdir(join(profileDir, 'node_modules', '@community'), { recursive: true })
+    await symlink(custom, join(profileDir, 'node_modules', name), 'junction')
+    await writeFile(join(custom, 'package.json'), JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    await writeFile(join(custom, 'cordis.patch.yml'), '[]\n')
+    const manifest = join(profileDir, 'package.json')
+    await writeFile(manifest, JSON.stringify({ dependencies: { [name]: spec }, dsh: { profile: { bundles: [name] } } }))
+    const store = new PluginRecoveryStore({ profileDir, stateDir })
+    const snapshot = await store.captureSnapshot()
+    const pluginManager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {} })
+    const disabled = await pluginManager.enterSafeMode()
+    disabled.commit()
+    await store.rememberDisabledDependencies(disabled.result.disabledDependencies)
+    await store.setSafeMode(true)
+    const isolated = await readFile(manifest, 'utf8')
+    let failNextStart = true
+    const controller = Object.assign(new EventEmitter(), {
+      stop: async () => {},
+      start: async () => {
+        if (failNextStart) {
+          failNextStart = false
+          assert.equal(JSON.parse(await readFile(manifest)).dependencies[name], spec)
+          throw new Error('custom plugin startup failed')
+        }
+      },
+    })
+    const recovery = new DesktopPluginRecovery({ pluginManager, controller, store, automatic: false, ensureProfile: async () => {} })
+    t.after(() => recovery.dispose())
+    const run = () => action === 'restore snapshot' ? recovery.restoreSnapshotAndRestart(snapshot.id) : recovery.setPluginEnabledAndRestart(name, true)
+    await assert.rejects(run(), /custom plugin startup failed/u)
+    assert.equal(await readFile(manifest, 'utf8'), isolated)
+    const reopened = () => new PluginRecoveryStore({ profileDir, stateDir })
+    assert.equal(await reopened().getDisabledDependency(name), spec)
+    assert.equal((await reopened().getState()).safeMode, true)
+    await run()
+    assert.equal(JSON.parse(await readFile(manifest)).dependencies[name], spec)
+    assert.equal(await reopened().getDisabledDependency(name), undefined)
+    assert.equal((await reopened().getState()).safeMode, false)
+  })
+}
 
 test('plugin failure classifier identifies a missing dependency through a Unicode Windows path', () => {
   const result = classifyPluginFailure([

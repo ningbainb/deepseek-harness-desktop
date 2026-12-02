@@ -1142,20 +1142,21 @@ export class DesktopPluginRecovery extends EventEmitter {
       try {
         transaction = await this.pluginManager.setEnabled(name, enabled, { dependencySpec })
         await this.ensureProfile()
-        if (enabled) await this.store.setSafeMode(false)
         await this.controller.start()
-        transaction.commit()
-        if (enabled) await this.store.forgetDisabledDependency(name)
-        else if (transaction.result.dependencySpec) {
-          await this.store.rememberDisabledDependencies({ [name]: transaction.result.dependencySpec })
-        }
-        return transaction.result
       } catch (error) {
         await transaction?.rollback()
         await this.ensureProfile()
         await this.controller.start().catch(() => {})
         throw error
       }
+      transaction.commit()
+      if (enabled) {
+        await this.store.setSafeMode(false)
+        await this.store.forgetDisabledDependency(name)
+      } else if (transaction.result.dependencySpec) {
+        await this.store.rememberDisabledDependencies({ [name]: transaction.result.dependencySpec })
+      }
+      return transaction.result
     })
   }
 
@@ -1167,16 +1168,18 @@ export class DesktopPluginRecovery extends EventEmitter {
       try {
         await this.pluginManager.restoreSnapshot(snapshot, { reason: 'recovery-center' })
         await this.ensureProfile()
-        await this.store.setSafeMode(false)
-        await this.store.clearDisabledDependencies()
         await this.controller.start()
-        return true
       } catch (error) {
         await this.pluginManager.restoreSnapshot(previous, { reason: 'restore-rollback' })
         await this.ensureProfile()
         await this.controller.start().catch(() => {})
         throw error
       }
+      // Keep the old profile's recovery metadata until the replacement starts.
+      // A metadata write failure must not swap files under a running Runtime.
+      await this.store.setSafeMode(false)
+      await this.store.clearDisabledDependencies()
+      return true
     })
   }
 
