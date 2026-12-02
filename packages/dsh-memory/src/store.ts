@@ -179,9 +179,10 @@ export class MemoryStore {
     })
   }
 
+  /** Return null from the callback to keep the locked snapshot without writing a new revision. */
   async update(
     principalId: PrincipalId,
-    update: (current: MemorySnapshot) => MemorySnapshot | Promise<MemorySnapshot>,
+    update: (current: MemorySnapshot) => MemorySnapshot | null | Promise<MemorySnapshot | null>,
   ): Promise<MemorySnapshot> {
     const filename = this.filenameForPrincipal(principalId)
     await this.ensureRoot()
@@ -189,6 +190,7 @@ export class MemoryStore {
     return this.withLock(filename, async () => {
       const current = await this.loadUnlocked(filename, principalId)
       const next = await update(current.snapshot)
+      if (next === null) return current.snapshot
       assertMemorySnapshot(next, principalId)
       const db = this.sqlite(principalId)
       if (db) await this.writeDatabase(db, filename, current.revision, next)

@@ -607,6 +607,7 @@ export class MemoryService {
       const index = current.items.findIndex(candidate => candidate.id === item.id)
       const existing = current.items[index]
       if (existing && this.targetContext(context, existing) === undefined) throw new MemoryAccessError()
+      if (source === 'confirmed-suggestion' && draft.expectedUpdatedAt !== undefined && (!existing || !sameTarget(existing, item))) throw new MemoryAccessError('invalid-target')
       if (draft.expectedUpdatedAt !== undefined && existing?.updatedAt !== draft.expectedUpdatedAt) throw new MemoryValidationError('memory changed; reload before saving', 'conflict')
       const duplicate = current.items.find(candidate => candidate.id !== item.id && sameTarget(candidate, item) && normalizedContent(candidate.content) === normalizedContent(item.content))
       if (duplicate) throw new MemoryValidationError('memory already exists', 'duplicate')
@@ -622,19 +623,20 @@ export class MemoryService {
 
   async remove(context: MemoryRequestContext, id: string, expectedUpdatedAt?: number): Promise<boolean> {
     if (!isSafeMemoryId(id)) throw new MemoryAccessError('invalid-target')
-    const snapshot = await this.readForMutation(context)
-    const item = snapshot.items.find(candidate => candidate.id === id)
-    if (item === undefined) return false
-    if (this.targetContext(context, item) === undefined) throw new MemoryAccessError('access-denied')
+    if (!this.authorizedContext(context)) throw new MemoryAccessError()
+    let removed = false
     this.invalidate(context.scope.principalId)
     const next = await this.store.update(context.scope.principalId, current => {
+      if (!this.authorizedContext(context)) throw new MemoryAccessError()
       const live = current.items.find(candidate => candidate.id === id)
       if (live && this.targetContext(context, live) === undefined) throw new MemoryAccessError()
       if (expectedUpdatedAt !== undefined && live?.updatedAt !== expectedUpdatedAt) throw new MemoryValidationError('memory changed', 'conflict')
+      if (!live) return null
+      removed = true
       return { version: 1, items: current.items.filter(candidate => candidate.id !== id) }
     })
     this.publish(context.scope.principalId, next)
-    return next.items.length !== snapshot.items.length
+    return removed
   }
 
   async clear(context: MemoryRequestContext): Promise<void> {
@@ -786,11 +788,6 @@ export class MemoryService {
     if (!this.authorizedContext(context)) throw new MemoryAccessError('access-denied')
     const pending = this.pending.get(context.scope.principalId)?.get(id)
     if (pending === undefined) throw new MemoryNotFoundError()
-    if (replacement) {
-      const snapshot = await this.readForMutation(context)
-      const existing = snapshot.items.find(item => item.id === replacement.id)
-      if (!existing || !sameTarget(existing, pending)) throw new MemoryAccessError('invalid-target')
-    }
     const saved = await this.save(context, {
       id: replacement?.id ?? pending.id,
       ...(replacement ? { expectedUpdatedAt: replacement.updatedAt } : {}),
@@ -851,13 +848,6 @@ export class MemoryService {
       this.report('scope-unavailable')
       return false
     }
-  }
-
-  private async readForMutation(context: MemoryRequestContext): Promise<MemorySnapshot> {
-    if (!this.authorizedContext(context)) throw new MemoryAccessError()
-    const snapshot = await this.loadPrincipal(context.scope.principalId)
-    if (snapshot === undefined) throw new MemoryAccessError('scope-unavailable')
-    return snapshot
   }
 
   private sessionOwnership(sessionId: SessionId): SessionOwnershipLike | undefined {

@@ -108,6 +108,19 @@ describe('memory reliability and visible controls', () => {
     expect((await service.listManaged(context)).value?.map(item => item.id)).toEqual([workspace.id])
   })
 
+  it.each([true, false])('deletes from the live store with the target already cached: %s', async cached => {
+    const { service, context, store } = await fixture()
+    const other = new MemoryStore({ rootDir: store.rootDir })
+    const target = createMemoryItem({ id: 'target', principalId: owner, scope: 'global', content: 'target note', source: 'explicit', createdAt: 1, updatedAt: 1 })
+    const keep = { ...target, id: 'keep', content: 'second note' }
+    if (cached) await other.save(owner, { version: 1, items: [target] })
+    await service.preload(context)
+    await other.save(owner, { version: 1, items: [target, keep] })
+    expect(await service.remove(context, target.id, target.updatedAt)).toBe(true)
+    expect((await other.load(owner)).items).toEqual([keep])
+    expect(await service.remove(context, target.id)).toBe(false)
+  })
+
   it('deduplicates suggestions and makes replacement an explicit version-checked action', async () => {
     const { service, context, store } = await fixture()
     const existing = await service.save(context, { scope: 'global', content: 'Prefer JavaScript' })
@@ -119,6 +132,23 @@ describe('memory reliability and visible controls', () => {
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({ id: existing.id, content: 'Prefer TypeScript', source: 'confirmed-suggestion' })
     await expect(service.save(context, { scope: 'global', content: 'Prefer TypeScript' })).rejects.toMatchObject({ code: 'duplicate' })
+  })
+
+  it('checks a suggested replacement against the reviewed record in live storage', async () => {
+    const { service, context, store } = await fixture()
+    await service.preload(context)
+    const other = new MemoryStore({ rootDir: store.rootDir })
+    const original = createMemoryItem({ id: 'replace', principalId: owner, scope: 'global', content: 'old note', source: 'explicit', createdAt: 1, updatedAt: 1 })
+    await other.save(owner, { version: 1, items: [original] })
+    const suggestion = service.suggest(context, { scope: 'global', content: 'new note' })
+    const saved = await service.confirm(context, suggestion.id, original)
+    expect(saved).toMatchObject({ id: original.id, content: 'new note' })
+    const pending = service.suggest(context, { scope: 'global', content: 'next note' })
+    const moved = { ...saved, scope: 'workspace' as const, workspaceId, updatedAt: saved.updatedAt + 1 }
+    await other.save(owner, { version: 1, items: [moved] })
+    await expect(service.confirm(context, pending.id, moved)).rejects.toMatchObject({ code: 'invalid-target' })
+    expect((await other.load(owner)).items).toEqual([moved])
+    expect(service.listPending(context)).toHaveLength(1)
   })
 
   it('explains prepared context and ignores only the selected session without deleting data', async () => {
