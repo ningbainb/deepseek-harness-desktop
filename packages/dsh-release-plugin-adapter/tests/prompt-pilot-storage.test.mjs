@@ -23,10 +23,10 @@ for (let offset = 0; offset + 512 <= tar.length && tar[offset];) {
 function patchedFiles(rawPatch = readFileSync(new URL('../../../patches/@local__dsh-prompt-pilot@1.2.3.patch', import.meta.url), 'utf8')) {
   const result = new Map(files)
   const patch = rawPatch.replace(/\r\n/g, '\n')
-  let filename
+  let filename, delta = 0
   const lines = patch.split('\n')
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].startsWith('+++ b/')) filename = lines[i].slice(6)
+    if (lines[i].startsWith('+++ b/')) { filename = lines[i].slice(6); delta = 0 }
     const header = /^@@ -(\d+),(\d+) \+(\d+),(\d+) @@/.exec(lines[i])
     if (!header) continue
     const before = [], after = []
@@ -38,7 +38,8 @@ function patchedFiles(rawPatch = readFileSync(new URL('../../../patches/@local__
     assert.equal(before.length, Number(header[2]))
     assert.equal(after.length, Number(header[4]))
     const source = result.get(filename).split('\n')
-    const start = Number(header[1]) - 1
+    const start = Number(header[1]) - 1 + delta
+    delta += after.length - before.length
     assert.deepEqual(source.slice(start, start + before.length), before, `patch context: ${filename}`)
     source.splice(start, before.length, ...after)
     result.set(filename, source.join('\n'))
@@ -93,6 +94,8 @@ function storageHub() {
 
 function mount(source, page) {
   const entries = new Map(), cleanups = [], subscriptions = [], effects = [], timers = new Map()
+  const refs = [], requests = []
+  let refIndex = 0, watchEffect, watchCleanup
   let plugin, changes = 0, timerId = 0, pendingSignal
   const React = {
     createElement: (type, props, ...children) => ({ type, props: props ?? {}, children }),
@@ -101,7 +104,7 @@ function mount(source, page) {
       return snapshot()
     },
     useState: value => [value, () => {}],
-    useRef: value => ({ current: value }),
+    useRef: value => refs[refIndex++] ??= { current: value },
     useEffect: (run, dependencies) => { effects.push({ run, dependencies }) },
   }
   const window = {
@@ -116,7 +119,12 @@ function mount(source, page) {
     document: { baseURI: 'http://localhost/' },
     setTimeout(fn) { const id = ++timerId; timers.set(id, fn); return id },
     clearTimeout(id) { timers.delete(id) },
-    fetch(_url, options) { pendingSignal = options.signal; return new Promise(() => {}) },
+    fetch(_url, options) {
+      const body = JSON.parse(options.body)
+      requests.push(body)
+      if (body.request.action === 'observe') return Promise.resolve({ ok: true, json: async () => ({ observedAt: 'test-token' }) })
+      pendingSignal = options.signal; return new Promise(() => {})
+    },
   })
   runInContext(source, context)
   assert.deepEqual(Object.keys(plugin).sort(), ['apply', 'inject'])
@@ -132,26 +140,34 @@ function mount(source, page) {
     return flatten(entries.get('prompt-pilot')()).filter(node => node.type === 'input' || node.type === 'select')
   }
   return {
-    controls, timers,
+    controls, timers, requests,
     get changes() { return changes },
     get pendingSignal() { return pendingSignal },
     preference() { const [enabled, route, budget] = controls(); return { enabled: enabled.props.checked, route: route.props.value, budget: budget.props.value } },
     set(index, value) { controls()[index].props.onChange({ target: index === 0 ? { checked: value } : { value } }) },
-    predictionEffect(draft = '') {
+    predictionEffect(draft = '', { sessionId = 'existing-session', boundary = 1, running = false } = {}) {
       effects.length = 0
+      refIndex = 0
       const props = {
-        sessionId: 'existing-session',
+        sessionId,
         useInput: select => select({ draft, phase: 'plain', attachmentIds: [] }),
-        useSession: select => select({ running: false, blank: false }),
-        useProjection: (name, select) => select(name === 'promptPilotContext' ? { completedSeq: 1 } : { next: { provider: 'p', model: 'm' } }),
+        useSession: select => select({ running, blank: false }),
+        useProjection: (name, select) => select(name === 'promptPilotContext' ? (boundary == null ? undefined : { completedSeq: boundary }) : { next: { provider: 'p', model: 'm' } }),
         useSessionStatus: select => select(new Map()),
         inputActions: { captureInsertion() { throw Error('must not change draft') }, insertText() { throw Error('must not change draft') } },
       }
       const entry = entries.get('prompt-pilot-inline')(props)
       entry.type(entry.props)
-      return effects[0]
+      if (effects.length === 3) return effects[0] // Original archive has no observation effect.
+      const [watch, prediction] = effects
+      if (!watchEffect || watch.dependencies.some((item, i) => item !== watchEffect.dependencies[i])) {
+        watchCleanup?.()
+        watchCleanup = watch.run()
+        watchEffect = watch
+      }
+      return prediction
     },
-    dispose() { for (const fn of subscriptions.splice(0)) fn(); for (const fn of cleanups.splice(0).reverse()) fn() },
+    dispose() { watchCleanup?.(); for (const fn of subscriptions.splice(0)) fn(); for (const fn of cleanups.splice(0).reverse()) fn() },
     reapply() { plugin.apply(ctx) },
   }
 }
@@ -246,12 +262,14 @@ test('unload removes storage listeners and reapply installs exactly one listener
   main.dispose(); assert.equal(page.listeners.size, 0)
 })
 
-test('a remote disable reaches the real prediction effect without reload or draft writes', () => {
+test('a remote disable reaches the real prediction effect without reload or draft writes', async () => {
   const hub = storageHub(), main = mount(candidate.get('client.js'), hub.connect()), dock = mount(candidate.get('client.js'), hub.connect())
+  main.predictionEffect('', { boundary: -1 }).run()
   const active = main.predictionEffect()
   const cancel = active.run()
   assert.equal(main.timers.size, 1)
   const pending = main.timers.values().next().value()
+  await pending
   assert.equal(main.pendingSignal.aborted, false)
   dock.set(0, false); hub.flush()
   const disabled = main.predictionEffect('keep this draft')
@@ -264,4 +282,116 @@ test('a remote disable reaches the real prediction effect without reload or draf
   assert.equal(disabled.run(), undefined)
   void pending
   main.dispose(); dock.dispose()
+})
+test('displaying a completed conversation does not schedule automatic prediction', () => {
+  const hub = storageHub(), main = mount(candidate.get('client.js'), hub.connect())
+  main.predictionEffect().run()
+  assert.equal(main.timers.size, 0)
+  main.dispose()
+})
+test('hydration, preferences and switching do not send a prediction, fresh turns do', async () => {
+  const hub = storageHub(), page = mount(candidate.get('client.js'), hub.connect())
+  let cleanup
+  function render(sessionId, boundary, running = false) {
+    cleanup?.()
+    cleanup = page.predictionEffect('', { sessionId, boundary, running }).run()
+  }
+  async function tick() { for (const [id, run] of page.timers) { page.timers.delete(id); await run() } }
+  const sent = () => page.requests.filter(row => row.request.action === 'predict')
+  render('A', null); render('A', 42)
+  page.set(0, false); render('A', 42); page.set(0, true); render('A', 42)
+  page.set(2, 'balanced'); render('A', 42)
+  render('B', 13); render('A', 42); await tick()
+  assert.deepEqual(sent(), [])
+  render('A', 42, true); render('A', 49); await tick()
+  render('A', 49, true); render('A', 56); await tick()
+  assert.deepEqual(sent().map(r => [r.sessionId, r.completedSeq]), [['A', 49], ['A', 56]])
+  render('B', 13); render('A', 56); await tick()
+  assert.equal(sent().length, 2, 'switching back may reuse only an existing prediction')
+  cleanup?.(); page.dispose()
+})
+
+const loadSource = (sources, path) => import('data:text/javascript;base64,' + Buffer.from(sources.get(path)).toString('base64'))
+async function predictionHost(sources) {
+  const core = await loadSource(sources, 'core.js'), transport = await loadSource(sources, 'transport.js')
+  let state = core.initialState(), seq = 0, resolves = 0
+  const payloads = [], agent = { id: 'example', session: { firstLiveSeq: 0 }, options: { provider: 'local', model: 'mock' }, status: 'idle' }
+  const ctx = {
+    agents: { get: id => id === agent.id ? agent : undefined },
+    sessionController: { resolveAgent: async () => { resolves++; return { agent } } },
+    sessionProjections: { stateOf: () => state },
+    llm: { resolveModelInfo: async () => ({}), async *stream(row) {
+      payloads.push(row.messages[0].content[0].text)
+      yield { type: 'text-delta', text: 'Suggestion' }; yield { type: 'finish', reason: { kind: 'stop' } }
+    } },
+  }
+  const ops = core.createOperations(ctx), route = transport.createPredictionRoute(ctx, ops)
+  const send = async (request, meta = {}, sessionId = agent.id) => (await route.fetch(new Request('http://localhost/api/prompt-pilot', {
+    method: 'POST', body: JSON.stringify({ sessionId, request, ...meta }),
+  }))).json()
+  const predict = { action: 'predict', budget: 'eco' }
+  function append(type, data, live = false) {
+    const event = { seq: seq++, type, data }
+    state = core.foldContext(state, event)
+    if (live) ops.observeEvent(agent.session, event)
+  }
+  function turn(text, live = false, source = 'user', reason = 'completed') {
+    const turn = seq
+    append('turn/start', { turn }, live)
+    append('user/message', { role: 'user', source: { kind: source }, content: [{ type: 'text', text }] }, live)
+    append('assistant/message', { message: { role: 'assistant', content: [{ type: 'text', text: 'Reply ' + text }] } }, live)
+    append('turn/end', { turn, reason: { kind: reason } }, live)
+  }
+  return { send, append, turn, ops, agent, predict, payloads, get resolves() { return resolves }, get boundary() { return state.completedSeq } }
+}
+test('original transport forwards seeded text on cold open without observing a turn', async () => {
+  const host = await predictionHost(files)
+  host.turn('seed-private')
+  host.append('session/end-seed', { inherited: true })
+  assert.equal((await host.send(host.predict)).ok, true)
+  assert.match(host.payloads[0], /seed-private/)
+  host.ops.dispose()
+})
+test('automatic transport requires an observed live direct user turn, explicit tool keeps historical context', async () => {
+  const h = await predictionHost(candidate)
+  const stamp = async (id) => (await h.send({ action: 'observe' }, {}, id)).observedAt
+  const token = await stamp(), other = await stamp('another-session')
+  const auto = (observedAt = token, completedSeq = h.boundary) => h.send(h.predict, { observedAt, completedSeq })
+  h.turn('seed-private')
+  h.append('session/end-seed', { inherited: true }); h.append('session/end-seed', {})
+  assert.equal((await auto()).ok, false)
+  assert.equal((await h.send(h.predict)).ok, false, 'old client transport fails closed')
+  assert.equal((await h.send(h.predict, { observedAt: other, completedSeq: h.boundary }, 'another-session')).ok, false)
+  assert.equal(h.resolves, 0, 'opening or requesting a dormant session must not resolve it')
+  assert.deepEqual(h.payloads, [])
+  assert.equal((await h.ops.run(h.predict, h.agent)).ok, true, 'the original explicit tool can request a historical suggestion')
+  assert.match(h.payloads.pop(), /seed-private/)
+  h.agent.session.firstLiveSeq = h.boundary + 3
+  h.turn('live-one', true)
+  assert.equal((await auto(other)).ok, false, 'observation belongs to the mounted conversation')
+  assert.equal((await auto(await stamp())).ok, false, 'remounting after a completed turn cannot replay it')
+  assert.equal((await auto(token, h.boundary - 1)).ok, false)
+  assert.equal((await auto()).ok, true)
+  assert.match(h.payloads[0], /live-one/)
+  assert.doesNotMatch(h.payloads[0], /seed-private/)
+  h.turn('live-two', true); assert.equal((await auto()).ok, true)
+  assert.match(h.payloads[1], /live-two/)
+  h.turn('system-only', true, 'scheduled'); assert.equal((await auto()).ok, false)
+  h.turn('failed-user', true, 'user', 'failed'); assert.equal((await auto()).ok, false)
+  h.turn('live-three', true)
+  assert.equal((await auto()).ok, true)
+  assert.doesNotMatch(h.payloads[2], /system-only|failed-user|seed-private/)
+  h.append('session/end-seed', {}, true)
+  assert.equal((await auto()).ok, false, 'repeated seed boundaries invalidate eligibility')
+  h.turn('live-four', true); h.agent.session = { firstLiveSeq: h.boundary + 1 }
+  assert.equal((await auto()).ok, false, 'a newly resolved Session object must not inherit eligibility')
+  assert.equal(h.payloads.length, 3)
+  h.ops.dispose()
+})
+test('published patch hash matches the lockfile pin and both package resolutions', () => {
+  const patch = readFileSync(new URL('../../../patches/@local__dsh-prompt-pilot@1.2.3.patch', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  const hash = createHash('sha256').update(patch).digest('hex')
+  const lock = readFileSync(new URL('../../../pnpm-lock.yaml', import.meta.url), 'utf8')
+  assert.ok(lock.includes(`'@local/dsh-prompt-pilot@1.2.3': ${hash}`))
+  assert.equal(lock.split(`dsh-prompt-pilot-1.2.3.tgz(patch_hash=${hash})`).length - 1, 2)
 })

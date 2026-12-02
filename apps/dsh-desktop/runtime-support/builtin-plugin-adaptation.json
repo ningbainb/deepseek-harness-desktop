@@ -167,13 +167,15 @@
       "reason": "Preserve the verified public tarball and mount prediction through the official SDK profile; share the reviewed Zod identity with the Runtime.",
       "desktopContracts": [
         "Predictions belong to the current conversation",
+        "Cold history, hydration, preference changes and session switches cannot send transcript text to a model",
         "Tab acceptance preserves typed input and composition",
         "Existing skill and attachment controls remain available"
       ],
       "validation": {
         "automatedChecks": [
           "apps/dsh-desktop/test/release-plugin-profile.test.mjs",
-          "packages/dsh-release-plugin-adapter/tests/contracts.spec.ts"
+          "packages/dsh-release-plugin-adapter/tests/contracts.spec.ts",
+          "packages/dsh-release-plugin-adapter/tests/prompt-pilot-storage.test.mjs"
         ],
         "desktopAcceptance": [
           "Configure prediction, generate a real simulated-model suggestion, accept and cancel it, and change conversations without leaking stale text."

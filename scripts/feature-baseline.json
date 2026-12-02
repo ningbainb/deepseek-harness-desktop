@@ -10,6 +10,7 @@
       "description": "按当前会话预测下一条提示词，保留输入与显式接受行为",
       "features": [
         "conversation-scoped-prompt-prediction",
+        "automatic-prediction-requires-a-new-observed-user-turn",
         "explicit-tab-acceptance",
         "preserve-existing-composer-tools",
         "auto-prediction-default-on-and-explicit-disable-preserved",

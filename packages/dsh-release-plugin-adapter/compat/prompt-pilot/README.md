@@ -1,6 +1,6 @@
-# Prompt Pilot 1.2.3 跨文档偏好同步补丁
+# Prompt Pilot 1.2.3 偏好同步与自动预测隐私补丁
 
-状态：补丁已通过 pnpm 安装并记录锁文件哈希，原包内存验证 10/10 通过；隔离 Windows 原生验收已通过配置同步、草稿保留、A/B 会话隔离与 Tab 仅填入草稿。打包版验收仍在进行。客户端首次载入修补版本后建立同步监听。
+此前的 Windows 原生验收覆盖配置同步、草稿保留、A/B 会话隔离与 Tab 填入草稿。下述测试单独验证新的自动预测隐私边界。
 
 ## 接口核实与选择
 
@@ -18,7 +18,9 @@ SHA-256：`9941974e4175a2854b54a09a6966bde1cd2c9557e407b70b2e66ba7274fb0d2a`。
 
 ## 补丁行为
 
-`1.2.3.patch` 为三个客户端文件各添加相同的 15 行 storage 订阅，保留源码与两个产物一致。
+客户端源码及两个构建入口使用相同的偏好订阅和预测逻辑。挂载或重新启用预测时，客户端只向本地路由请求当前会话的观察凭证。首次收到的投影视为历史基线。切回会话可以显示已经请求的结果，无需重新发送正文。
+
+Host 以 `session/event` 跟踪当前 Session 对象的实时追加事件，忽略恢复前缀。自动预测须同时匹配会话凭证、新开始且已完成的用户轮次、客户端看到的完成序号。Host 只向模型提供本次运行中真实用户轮次的文本，遇到 `session/end-seed` 即清除这段上下文。显式使用 `prompt_pilot` 工具保留对历史的预测能力。
 
 仅响应当前 localStorage 的 `dsh-prompt-pilot-v1` 或 clear 事件。收到事件后重读最新存储值，调用 vendor 原有 `normalizePreferences`；仅当 enabled、route 或 budget 变化时更新原闭包并通知原订阅者。接收端不写存储，避免事件回环。重读而不直接采用 `event.newValue`，防止排队的旧事件回滚最新选择。
 
@@ -35,7 +37,7 @@ patchedDependencies:
   '@local/dsh-prompt-pilot@1.2.3': patches/@local__dsh-prompt-pilot@1.2.3.patch
 ```
 
-`apps/dsh-desktop/package.json` 中现有的 `file:../../vendor/plugins-20261026/dsh-prompt-pilot-1.2.3.tgz` 依赖保持原样。不要把该差异用 `git apply` 应用到仓库或官方源码；三个路径均相对于社区包安装根目录，由 pnpm 应用。
+`apps/dsh-desktop/package.json` 中现有的 `file:../../vendor/plugins-20261026/dsh-prompt-pilot-1.2.3.tgz` 依赖保持原样。不要把该差异用 `git apply` 应用到仓库或官方源码；补丁内的路径均相对于社区包安装根目录，由 pnpm 应用。
 
 已在 E 盘构建环境执行 pnpm 安装，锁文件记录 patch 哈希及对应社区包解析项，并核验实际安装的三个入口均已应用补丁。补丁应用于 workspace 安装，不手改 node_modules。打包验收仍需确认归档包含修补后的 `client.js`。测试验证由修补后的 source 重建仍得到相同产物；补丁同时覆盖旧入口，避免旧客户端元数据仍引用 `client-inline.js` 时漏修。
 
