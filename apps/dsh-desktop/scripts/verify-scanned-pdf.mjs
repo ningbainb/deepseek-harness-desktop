@@ -268,7 +268,7 @@ async function verify() {
   if (workbookOnly) {
     stage = 'workbook-read-summary'
     await composer.getByRole('textbox').fill(workbookReadPrompt)
-    await composer.locator('button[aria-busy]').click({ timeout })
+    await composer.getByRole('button', { name: /^(?:发送消息|Send message)$/iu }).click({ timeout })
     await waitForFixture(conversation.getByText(workbookReadReply, { exact: true }).waitFor({ timeout }))
     assert.equal(workbookResults, 1, 'the loopback model must receive the doc_read tool result')
     assert.deepEqual(failures, [])
@@ -291,7 +291,7 @@ async function verify() {
       await rpc(page, 'session/selectModel', { sessionId, provider: 'scan-fixture', model: 'scan-fixture-vision' })
     }
     await composer.getByRole('textbox').fill(attempt.prompt)
-    await composer.locator('button[aria-busy]').click({ timeout })
+    await composer.getByRole('button', { name: /^(?:发送消息|Send message)$/iu }).click({ timeout })
     const pending = page.locator('[data-approval-key]').filter({ hasText: filename })
     await waitForFixture(pending.waitFor({ timeout }))
     const disclosure = await pending.innerText()
