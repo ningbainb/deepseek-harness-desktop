@@ -164,3 +164,30 @@ test('ClaudeCodeAdapter lists the visible messages in a multiline tool-assisted 
   assert.equal(listed.title, 'Review the draft')
   assert.equal(listed.messageCount, 4)
 })
+
+test('ClaudeCodeAdapter recovers complete records following a torn value without promoting valid nested records', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-torn-value-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const adapter = new ClaudeCodeAdapter({ rootDir: root })
+  const torn = '{"type":"user","content":'
+  const note = { type: 'user', content: 'Recovered note' }
+  const reply = { type: 'assistant', content: 'Reply after restart' }
+  const nested = '{"type":"metadata","example":\n' + JSON.stringify(note) + '\n}'
+  const cases = [
+    ['end', [torn, JSON.stringify(note)], ['Recovered note'], 1],
+    ['next', [torn, JSON.stringify(note), JSON.stringify(reply)], ['Recovered note', 'Reply after restart'], 1],
+    ['pretty', [torn, JSON.stringify(note, null, 2)], ['Recovered note'], 1],
+    ['array', ['{"type":"user","content":[', JSON.stringify(note)], ['Recovered note'], 1],
+    ['comma', ['{"type":"user",', JSON.stringify(note)], ['Recovered note'], 1],
+    ['nested', [nested, JSON.stringify(reply)], ['Reply after restart'], 0],
+    ['unknown', [torn, '{"text":"unrelated data"}'], [], 1],
+  ]
+  for (const [name, lines, expected, malformed] of cases) {
+    const file = join(root, name + '.jsonl')
+    await writeFile(file, lines.join('\n'))
+    const result = await adapter.readConversation(file)
+    assert.deepEqual(result.messages.map(({ content }) => content), expected, name)
+    assert.equal(result.stats.malformedEvents, malformed, name)
+    assert.equal(result.stats.parsedEvents, name === 'nested' ? 2 : expected.length, name)
+  }
+})

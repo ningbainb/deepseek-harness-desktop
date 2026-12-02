@@ -27,39 +27,62 @@ import {
 } from '../schema.mjs'
 import { ExternalConversationAdapter } from './external-adapter.mjs'
 
+function recoverClaudeRecord(buffer, start) {
+  if (start < 0) return
+  try {
+    const record = JSON.parse(buffer.slice(start))
+    const role = record.type || record.role || record.message?.role
+    const content = record.message?.content ?? record.content ?? record.text
+    if (['user', 'assistant', 'system'].includes(role) && content != null) return record
+    if (role === 'tool_use' && typeof record.name === 'string') return record
+    if (role === 'tool_result' && (record.tool_use_id || record.toolCallId || record.call_id)) return record
+  } catch {
+    // The suffix was incomplete too.
+  }
+}
+
 async function* readClaudeRecords(lines) {
   let buffered = ''
+  let lastChar = ''
+  let recoveryStart = -1
+
+  function* discardIncomplete() {
+    yield undefined
+    const recovered = recoverClaudeRecord(buffered, recoveryStart)
+    if (recovered) yield recovered
+    buffered = ''
+    recoveryStart = -1
+  }
+
   for await (const line of lines) {
-    if (!line.trim()) continue
+    const trimmed = line.trim()
+    if (!trimmed) continue
+    if (buffered && trimmed.startsWith('{')) {
+      if (![':', ',', '['].includes(lastChar)) {
+        // JSON cannot start an adjacent object without a separator.
+        yield* discardIncomplete()
+      } else if (recoveryStart < 0) {
+        // Prefer a valid enclosing record. Only try this suffix if it never closes.
+        recoveryStart = buffered.length
+      }
+    }
     let record
     try {
       record = JSON.parse(buffered + line)
     } catch {
-      // A restarted writer can append a complete JSONL record after a torn one.
-      // After a colon, comma or opening array the object can be a nested value.
-      if (buffered && line.trimStart().startsWith('{') && ![':', ',', '['].includes(buffered.trimEnd().at(-1))) {
-        try {
-          record = JSON.parse(line)
-        } catch {
-          // Continue collecting this multiline record.
-        }
+      if (buffered || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+        buffered += line + '\n'
+        lastChar = trimmed.at(-1)
+        if (buffered.length < 512 * 1024) continue
       }
-      if (record !== undefined) {
-        yield undefined
-      } else {
-        if (buffered || line.trimStart().startsWith('{') || line.trimStart().startsWith('[')) {
-          buffered += line + '\n'
-          if (buffered.length < 512 * 1024) continue
-        }
-        yield undefined
-        buffered = ''
-        continue
-      }
+      yield* discardIncomplete()
+      continue
     }
     buffered = ''
+    recoveryStart = -1
     yield record
   }
-  if (buffered) yield undefined
+  if (buffered) yield* discardIncomplete()
 }
 
 export class ClaudeCodeAdapter extends ExternalConversationAdapter {
