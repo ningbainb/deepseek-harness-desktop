@@ -179,7 +179,7 @@ export class DesktopUpdateController extends EventEmitter {
       }
       return false
     }
-    if (this.checking || this.downloading || this.installing) {
+    if (this.checking || this.downloading || this.installing || this.status.phase === 'ready') {
       if (manual) this.#publish({ ...this.status, visible: true })
       return false
     }

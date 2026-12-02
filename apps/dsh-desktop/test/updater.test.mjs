@@ -270,6 +270,27 @@ test('downloaded update waits for an explicit renderer install action', async ()
   harness.controller.dispose()
 })
 
+test('an offline recheck preserves a downloaded update for explicit installation', async t => {
+  const { controller, updater } = createHarness()
+  t.after(() => controller.dispose())
+  await controller.check({ manual: true })
+  updater.emit('update-available', { version: '1.1.0' })
+  updater.emit('update-downloaded', { version: '1.1.0' })
+  controller.dismiss()
+  let rechecks = 0
+  updater.checkForUpdates = async () => { rechecks++; throw new Error('offline') }
+
+  assert.equal(await controller.check(), false)
+  assert.equal(controller.getStatus().phase, 'ready')
+  assert.equal(controller.getStatus().visible, false)
+  assert.equal(await controller.check({ manual: true }), false)
+  assert.equal(controller.getStatus().visible, true)
+  assert.equal(controller.getStatus().version, '1.1.0')
+  assert.equal(rechecks, 0)
+  assert.equal(await controller.install(), true)
+  assert.equal(updater.installs, 1)
+})
+
 test('taskbar progress failures cannot interrupt update downloads', async () => {
   const harness = createHarness({
     getWindow: () => ({
