@@ -120,3 +120,63 @@ it('keeps missing legacy references visible without a duplicate file picker', as
   expect(container.querySelector('[role="alert"]')).not.toBeNull()
   expect(container.querySelector('input[type="file"]')).toBeNull()
 })
+
+function pasteFiles(target: Element, files: File[]) {
+  const event = new Event('paste', { bubbles: true, cancelable: true, composed: true })
+  Object.defineProperty(event, 'clipboardData', { value: {
+    items: files.map(file => ({ kind: 'file', type: file.type, getAsFile: () => file })),
+  } })
+  act(() => { target.dispatchEvent(event) })
+  return event
+}
+
+function oversizedPng() {
+  return new File([new Uint8Array(2 * 1024 * 1024 + 1)], 'diagram.png', { type: 'image/png' })
+}
+
+it('leaves a large-image paste in another editor to that editor', async () => {
+  const addImages = vi.fn(() => true)
+  render({ addImages })
+  container.setAttribute('data-composer-seat', '')
+  const dialog = document.createElement('div')
+  dialog.setAttribute('role', 'dialog')
+  const editor = document.createElement('textarea')
+  dialog.append(editor)
+  document.body.append(dialog)
+  cleanups.push(() => dialog.remove())
+  const receive = vi.fn()
+  editor.addEventListener('paste', receive)
+  const event = pasteFiles(editor, [oversizedPng()])
+  await act(async () => {})
+  expect(event.defaultPrevented).toBe(false)
+  expect(receive).toHaveBeenCalledOnce()
+  expect(addImages).not.toHaveBeenCalled()
+})
+
+it('preprocesses a large image only for the composer where it was pasted', async () => {
+  const first = vi.fn(() => true), second = vi.fn(() => true)
+  render({ addImages: first })
+  container.setAttribute('data-composer-seat', '')
+  const seat = document.createElement('div')
+  seat.setAttribute('data-composer-seat', '')
+  seat.innerHTML = '<div class="dock"></div><div data-composer-card><textarea></textarea></div>'
+  document.body.append(seat)
+  const other = createRoot(seat.querySelector('.dock')!)
+  act(() => other.render(<DragFileInlay {...{ insertPath: vi.fn(), addImages: second } as never} />))
+  cleanups.push(() => { act(() => other.unmount()); seat.remove() })
+  const file = oversizedPng()
+  expect(pasteFiles(seat.querySelector('textarea')!, [file]).defaultPrevented).toBe(true)
+  await act(async () => {})
+  expect(first).not.toHaveBeenCalled()
+  expect(second).toHaveBeenCalledExactlyOnceWith([file])
+})
+
+it('retains large-image preprocessing for a background paste with one composer', async () => {
+  const addImages = vi.fn(() => true)
+  render({ addImages })
+  container.setAttribute('data-composer-seat', '')
+  const file = oversizedPng()
+  expect(pasteFiles(document.body, [file]).defaultPrevented).toBe(true)
+  await act(async () => {})
+  expect(addImages).toHaveBeenCalledExactlyOnceWith([file])
+})

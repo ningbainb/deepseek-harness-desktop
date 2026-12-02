@@ -60,6 +60,7 @@ export type DragFileInlayProps =
 export function DragFileInlay(props: DragFileInlayProps): ReactElement {
   const [active, setActive] = useState(false)
   const [phase, setPhase] = useState<'idle' | ImageProcessingPhase | 'submitting' | 'failed' | 'directory'>('idle')
+  const inlay = useRef<HTMLDivElement>(null)
   const depth = useRef(0)
   const imageBatch = useRef<AbortController | null>(null)
   const generation = useRef(0)
@@ -254,7 +255,19 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
 
     // Auto-compress oversized images pasted directly from clipboard (Ctrl+V)
     const onPaste = (event: ClipboardEvent): void => {
-      if (!props.addImages) return
+      if (!props.addImages || event.defaultPrevented) return
+      // Several session docks can coexist. Only preprocess an addressed composer;
+      // let the SDK route ambiguous background pastes and other editors' input.
+      const seat = inlay.current?.closest('[data-composer-seat]')
+      if (!seat || seat.closest('[inert], [hidden]')) return
+      const origin = event.composedPath().find((node): node is Element => node instanceof Element)
+      const editor = origin?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')
+      if (editor && !editor.matches('[data-composer-input], [data-composer-card] textarea')) return
+      const addressed = origin?.closest('[data-composer-seat]')
+      if (addressed ? addressed !== seat : editor || document.querySelectorAll('[data-composer-seat]').length !== 1) return
+      const foreground = Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"]'))
+        .filter(element => !element.closest('[hidden], [inert]')).at(-1)
+      if (foreground && !foreground.contains(seat)) return
       const clipboardItems = event.clipboardData?.items
       if (!clipboardItems || clipboardItems.length === 0) return
 
@@ -322,6 +335,7 @@ export function DragFileInlay(props: DragFileInlayProps): ReactElement {
 
   return (
     <><div
+      ref={inlay}
       className={visible ? `${dragCss.strip} ${dragCss.stripActive}` : dragCss.strip}
       data-testid="aionui-drag-inlay"
       data-phase={phase}
