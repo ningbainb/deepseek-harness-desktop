@@ -1,10 +1,59 @@
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 import { ConversationImportService } from '../../src/conversation-import/service.mjs'
+
+test('overlapping previews of the same transcript publish one seed to durable session storage', async () => {
+  const base = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-base/package.json'))
+  const { Context } = await import(pathToFileURL(base.resolve('@deepseek-ai/cordis')))
+  const jsonl = await import(pathToFileURL(base.resolve('@deepseek-ai/dsh-session-persistence-jsonl')))
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-publish-'))
+  const ctx = new Context()
+  try {
+    await ctx.plugin(jsonl, { root: join(home, 'stored'), compression: 'zstd' })
+    const claudeRootDir = join(home, 'claude'), project = join(claudeRootDir, 'projects', 'example')
+    await mkdir(project, { recursive: true })
+    const sessionRef = join(project, 'same.jsonl')
+    await writeFile(sessionRef, [JSON.stringify({ cwd: project, title: 'Overlap' }),
+      JSON.stringify({ role: 'user', content: 'Persistent test message' })].join('\n'))
+    const offered = []
+    const service = new ConversationImportService({
+      dshHome: home, claudeRootDir, currentWorkspaceDir: project,
+      getRuntimeOrigin: () => 'http://127.0.0.1:4321', getCapabilityToken: () => 'test',
+      fetchImpl: async (_url, init) => {
+        const { sessionId, seed, projectCwd } = JSON.parse(init.body)
+        offered.push(sessionId)
+        const session = Session.create(SessionId(sessionId), seed)
+        const handle = await ctx.sessionPersistence.create({ ...session.header, cwd: projectCwd })
+        try { await handle.append(session.snapshotEvents()); await handle.flush() }
+        finally { await handle.close() }
+        return Response.json({ ok: true, workspaceId: 'workspace', sessionId })
+      },
+    })
+    const preview = () => service.createPreviewPlan({ sourceKind: 'claude-code', sessionRef })
+    const plans = [await preview(), await preview()]
+    const outcomes = await Promise.allSettled(plans.map(plan => service.confirmAndImport(plan.planId)))
+    assert.equal(offered.length, 1, 'two confirmations must not both publish the same session')
+    const results = outcomes.map(result => { if (result.status === 'rejected') throw result.reason; return result.value })
+    assert.deepEqual(results.map(result => result.sessionId), [offered[0], offered[0]])
+    assert.equal(results.filter(result => result.reused).length, 1)
+    const reader = await ctx.sessionPersistence.open(offered[0], 'read')
+    try {
+      const { events } = await reader.read()
+      assert.equal(events.filter(event => event.type === 'user/message').length, 1)
+      assert.equal(events.at(-1).type, 'session/end-seed')
+    } finally { await reader.close() }
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
 
 test('ConversationImportService coordinates discovery, plan creation, import execution, and ledger commit', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'service-test-'))

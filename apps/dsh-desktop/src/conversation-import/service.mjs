@@ -21,6 +21,7 @@ export class ConversationImportService {
     this.bridge = new DSHSessionBridge(options)
     this.currentWorkspaceDir = options.currentWorkspaceDir || process.cwd()
     this.activePlans = new Map()
+    this.importsInFlight = new Map()
     this.activeBatchPlans = new Map()
     this.batchControllers = new Map()
     this.batchProgressListeners = new Set()
@@ -634,7 +635,27 @@ export class ConversationImportService {
       }
     }
 
-    // 2. Execute session bridge import
+    // The Host detaches each freshly flushed session. A second publish of the
+    // same target may therefore race the first or attempt to create a cold ID.
+    const pending = this.importsInFlight.get(effectiveSessionId)
+    if (pending) {
+      if (pending.cwd !== effectiveCwd) throw new Error('This import is already targeting a different project directory.')
+      const result = await pending.result
+      this.activePlans.delete(planId)
+      return { ...result, reused: true, message: '已复用之前导入的会话' }
+    }
+    const result = this._publishSession(plan, effectiveImportId, effectiveSessionId, sourceSessionId)
+    this.importsInFlight.set(effectiveSessionId, { cwd: effectiveCwd, result })
+    try {
+      const completed = await result
+      this.activePlans.delete(planId)
+      return completed
+    } finally {
+      this.importsInFlight.delete(effectiveSessionId)
+    }
+  }
+
+  async _publishSession({ effectiveCwd, conversation, sourceKind, fingerprint }, effectiveImportId, effectiveSessionId, sourceSessionId) {
     const bridgeResult = await this.bridge.importConversationSession({
       projectCwd: effectiveCwd,
       conversation,
@@ -664,9 +685,6 @@ export class ConversationImportService {
       eventCount: bridgeResult.importedEventCount || conversation.events?.length || 0,
       transcriptHash: bridgeResult.transcriptHash,
     })
-
-    // Clean up plan
-    this.activePlans.delete(planId)
 
     return {
       ok: true,
