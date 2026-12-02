@@ -70,7 +70,11 @@ const installedTargets = new WeakMap<object, SessionPersistenceRecoveryInstall>(
 
 /** Match only the storage error proven to be safe to isolate at the list seam. */
 export function isConfirmedSessionRecoveryError(error: unknown): boolean {
-  return error instanceof Error && error.message === CONFIRMED_SESSION_RECOVERY_ERROR
+  if (!(error instanceof Error)) return false
+  if (error.message === CONFIRMED_SESSION_RECOVERY_ERROR) return true
+  return error.name === 'SessionPersistenceCorruptionError'
+    && error.message.startsWith('corrupt Zstandard session log: header frame failed validation:')
+    && error.cause instanceof Error && error.cause.message === CONFIRMED_SESSION_RECOVERY_ERROR
 }
 
 /** Match the one released-v0 schema refusal reproduced from an affected 3.3 user artifact. */

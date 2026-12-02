@@ -1202,6 +1202,7 @@
         "plaintext-zstd-session-recovery",
         "plaintext-session-recovery-preserves-concurrent-appends",
         "concurrent-session-listings-share-one-header-repair",
+        "installed-runtime-lists-and-reopens-recovered-plaintext-history",
         "released-v0-permission-preset-origin-recovery",
         "released-v0-subagent-descriptor-v2-recovery",
         "official-jsonl-historical-open-and-resume-recovery",

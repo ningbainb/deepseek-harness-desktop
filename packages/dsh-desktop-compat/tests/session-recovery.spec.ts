@@ -60,6 +60,12 @@ describe('session persistence recovery', () => {
     expect(isConfirmedSessionRecoveryError(new Error(CONFIRMED_SESSION_RECOVERY_ERROR))).toBe(true)
     expect(isConfirmedSessionRecoveryError(new Error('corrupt Zstandard session log: invalid frame magic at byte 1'))).toBe(false)
     expect(isConfirmedSessionRecoveryError(new Error('corrupt Zstandard session log: header frame failed validation'))).toBe(false)
+    const cause = new Error(CONFIRMED_SESSION_RECOVERY_ERROR)
+    expect(isConfirmedSessionRecoveryError(new Error('unrelated I/O failure', { cause }))).toBe(false)
+    const wrapper = Object.assign(new Error('corrupt Zstandard session log: header frame failed validation: checksum', {
+      cause: new Error('corrupt Zstandard session log: header checksum mismatch'),
+    }), { name: 'SessionPersistenceCorruptionError' })
+    expect(isConfirmedSessionRecoveryError(wrapper)).toBe(false)
     expect(isConfirmedSessionRecoveryError('corrupt Zstandard session log: invalid frame magic at byte 0')).toBe(false)
   })
 

@@ -50,7 +50,9 @@ const ZSTD_OPTIONS = Object.freeze({ params: { [constants$1.ZSTD_c_checksumFlag]
 const installedTargets = /* @__PURE__ */ new WeakMap();
 /** Match only the storage error proven to be safe to isolate at the list seam. */
 function isConfirmedSessionRecoveryError(error) {
-	return error instanceof Error && error.message === "corrupt Zstandard session log: invalid frame magic at byte 0";
+	if (!(error instanceof Error)) return false;
+	if (error.message === "corrupt Zstandard session log: invalid frame magic at byte 0") return true;
+	return error.name === "SessionPersistenceCorruptionError" && error.message.startsWith("corrupt Zstandard session log: header frame failed validation:") && error.cause instanceof Error && error.cause.message === "corrupt Zstandard session log: invalid frame magic at byte 0";
 }
 /** Match the one released-v0 schema refusal reproduced from an affected 3.3 user artifact. */
 function isConfirmedLegacyPermissionPresetError(error) {
