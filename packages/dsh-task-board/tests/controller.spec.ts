@@ -304,7 +304,7 @@ describe('run loop', () => {
     expect(store.load()[0].executions[0].error).toBe('boom')
   })
 
-  it('rerunTask re-plans a settled task to todo before running again', async () => {
+  it('rerunTask launches a new attempt for a settled task', async () => {
     const stub = new StubExec()
     const { controller, stub: exec } = makeController(stub)
     const task = controller.createTask({ title: '任务A', description: '', prompt: '干活' })!

@@ -500,14 +500,8 @@ export class BoardController {
     this.notify()
   }
 
-  /** Re-run a settled task: move it back to 'todo' first, then execute. */
+  /** Start the next attempt only if its running record can be persisted. */
   async rerunTask(id: string): Promise<void> {
-    const task = this.tasks.find(candidate => candidate.id === id)
-    if (task === undefined || task.personalRoutineOwner !== undefined) return
-    if (task.status !== 'running') {
-      this.tasks = this.tasks.map(candidate => candidate.id === id ? withStatus(candidate, 'todo', this.now()) : candidate)
-      this.persistAndNotify()
-    }
     await this.runTask(id)
   }
 

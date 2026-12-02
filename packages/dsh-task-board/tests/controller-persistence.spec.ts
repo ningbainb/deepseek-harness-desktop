@@ -327,6 +327,27 @@ describe('task persistence recovery', () => {
     ctx.controller.dispose()
   })
 
+  it('preserves a completed task and its history when a manual rerun cannot be saved', async () => {
+    const previous: TaskRecord = {
+      ...initial(), status: 'done', executions: [{
+        id: 'completed-run', sessionId: 'previous-session', startedAt: NOW - 10,
+        endedAt: NOW, result: 'succeeded', error: undefined,
+      }],
+    }
+    const ctx = setup([previous])
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      vi.mocked(ctx.store.save).mockImplementation(tasks => {
+        if (tasks.some(task => task.status === 'running')) return Promise.reject(new Error('disk full'))
+        ctx.setSaved(structuredClone([...tasks]))
+      })
+      await ctx.controller.rerunTask('task-a')
+      expect(ctx.exec.run).not.toHaveBeenCalled()
+      expect(ctx.saved()).toEqual([previous])
+      expect(ctx.controller.getSnapshot().tasks).toEqual([previous])
+    } finally { ctx.controller.dispose(); log.mockRestore() }
+  })
+
   it('does not persist a ghost run when execution admission fails before a queued title edit', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     const ctx = setup()
