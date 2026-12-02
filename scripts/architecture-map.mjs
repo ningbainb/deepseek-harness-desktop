@@ -32,6 +32,32 @@ const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--
   .sort()
 const sourceFiles = new Set(files)
 const workspaceRoots = new Map(workspaces.map(({ root, manifest }) => [manifest.name, root]))
+const workspaceNamesByRoot = new Map(workspaces.map(({ root, manifest }) => [root, manifest.name]))
+const packages = workspaces.map(({ root, directory, manifest }) => {
+  const dependencies = []
+  for (const kind of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
+    for (const [name, specifier] of Object.entries(manifest[kind] ?? {})) {
+      const reference = specifier.startsWith('workspace:') ? specifier.slice('workspace:'.length) : ''
+      const alias = /^((?:@[^/@]+\/)?[^/@]+)@.+$/u.exec(reference)?.[1]
+      const target = reference.startsWith('.') ? workspaceNamesByRoot.get(resolve(root, reference)) : alias ?? name
+      if (workspaceRoots.has(target)) {
+        dependencies.push({ name, kind, specifier, ...(name === target ? {} : { target }) })
+      }
+    }
+  }
+  return { directory, name: manifest.name, dependencies }
+})
+const aliasesByDirectory = new Map(packages.map(({ directory, dependencies }) => [
+  directory, new Map(dependencies.filter(edge => edge.target).map(edge => [edge.name, edge.target])),
+]))
+
+function packageAliasesFor(file) {
+  for (let end = file.lastIndexOf('/'); end > 0; end = file.lastIndexOf('/', end - 1)) {
+    const aliases = aliasesByDirectory.get(file.slice(0, end))
+    if (aliases) return aliases
+  }
+  return aliasesByDirectory.get('.')
+}
 const edgeKinds = { 'static-import': 'static', 'static-export': 'static', 'dynamic-import': 'dynamic', require: 'require' }
 const localImports = []
 const workspaceArtifactImports = []
@@ -39,7 +65,7 @@ const bodies = new Map()
 const options = { allowJs: true, moduleResolution: ts.ModuleResolutionKind.Bundler }
 const moduleCache = ts.createModuleResolutionCache(repository, ts.sys.useCaseSensitiveFileNames ? s => s : s => s.toLowerCase(), options)
 
-function workspaceArtifactTarget(packageName, resolvedModule) {
+function workspaceArtifactTarget(packageName, importName, resolvedModule) {
   const workspaceRoot = workspaceRoots.get(packageName)
   const physicalFile = realpathSync(resolvedModule.resolvedFileName)
   const subpath = relative(workspaceRoot, physicalFile).split(sep).join('/')
@@ -48,7 +74,7 @@ function workspaceArtifactTarget(packageName, resolvedModule) {
   // Check the installed package itself too: a registry copy can symlink an
   // individual export into the workspace without being a workspace link.
   const lookupPath = resolvedModule.originalPath ?? resolvedModule.resolvedFileName
-  const marker = '/node_modules/' + packageName + '/'
+  const marker = '/node_modules/' + importName + '/'
   const start = lookupPath.lastIndexOf(marker)
   if (start >= 0) {
     const installedRoot = lookupPath.slice(0, start + marker.length - 1)
@@ -62,9 +88,11 @@ function workspaceArtifactTarget(packageName, resolvedModule) {
 }
 
 for (const file of files) {
+  const aliases = packageAliasesFor(file)
   const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
   visitSourceImports(source, (_node, specifier, kind, typeOnly) => {
-    const packageName = specifier.startsWith('.') ? undefined : specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/')
+    const importName = specifier.startsWith('.') ? undefined : specifier.split('/', specifier.startsWith('@') ? 2 : 1).join('/')
+    const packageName = aliases?.get(importName) ?? importName
     if (packageName !== undefined && !workspaceRoots.has(packageName)) return
     // The containing file's installed link determines whether a package reference
     // reaches workspace source. Registry copies resolve outside the source set.
@@ -75,7 +103,7 @@ for (const file of files) {
     if (sourceFiles.has(target)) {
       localImports.push({ file, target, kind: edgeKind })
     } else if (packageName !== undefined) {
-      const artifact = workspaceArtifactTarget(packageName, result.resolvedModule)
+      const artifact = workspaceArtifactTarget(packageName, importName, result.resolvedModule)
       if (artifact) workspaceArtifactImports.push({ file, specifier, packageName, target: artifact, kind: edgeKind })
     }
   })
@@ -90,15 +118,22 @@ for (const file of files) {
   }
 }
 
-const packages = workspaces.map(({ directory, manifest }) => {
-  const dependencies = []
-  for (const kind of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
-    for (const [name, specifier] of Object.entries(manifest[kind] ?? {})) {
-      if (workspaceRoots.has(name)) dependencies.push({ name, kind, specifier })
+function assertAcyclic(edges, label) {
+  const finished = new Set()
+  const active = new Set()
+  function check(node) {
+    if (finished.has(node)) return
+    if (active.has(node)) {
+      const path = [...active]
+      throw new Error(label + ': ' + path.slice(path.indexOf(node)).concat(node).join(' -> '))
     }
+    active.add(node)
+    for (const dependency of edges.get(node)) check(dependency)
+    active.delete(node)
+    finished.add(node)
   }
-  return { directory, name: manifest.name, dependencies }
-})
+  for (const node of edges.keys()) check(node)
+}
 
 // Follow resolved runtime imports, including lazy loads, across intermediate files.
 // Each layer traverses a module once. Parent links explain the shortest violating path.
@@ -137,6 +172,12 @@ function checkPluginLayers() {
 
 const duplicateFunctions = [...bodies.values()].filter(group => group.files.length > 1)
 if (process.argv.includes('--check')) {
+  const packageImports = new Map(packages.map(({ name, dependencies }) => [
+    name,
+    dependencies.filter(({ kind, specifier }) => (kind === 'dependencies' || kind === 'optionalDependencies')
+      && specifier.startsWith('workspace:')).map(edge => edge.target ?? edge.name),
+  ]))
+  assertAcyclic(packageImports, 'Workspace package dependency cycle')
   // Plugin source contracts also obey the direction of module dependencies.
   // Dynamic imports and require remain visible in the report as separate edge kinds.
   const pluginSource = /^packages\/(?:skins\/)?[^/]+\/src\//u
@@ -146,22 +187,9 @@ if (process.argv.includes('--check')) {
       imports.get(file).push(target)
     }
   }
-  const finished = new Set()
-  const active = new Set()
-  function check(file) {
-    if (finished.has(file)) return
-    if (active.has(file)) {
-      const cycle = [...active].slice([...active].indexOf(file)).concat(file)
-      throw new Error('Source dependency cycle: ' + cycle.join(' -> '))
-    }
-    active.add(file)
-    for (const dependency of imports.get(file)) check(dependency)
-    active.delete(file)
-    finished.add(file)
-  }
-  for (const file of files) check(file)
+  assertAcyclic(imports, 'Source dependency cycle')
   checkPluginLayers()
-  console.log(`Checked plugin runtime layers, static imports and plugin type dependencies across ${files.length} source files, including resolved workspace links.`)
+  console.log(`Checked workspace package cycles, plugin runtime layers, static imports and plugin type dependencies across ${files.length} source files.`)
 } else {
   const root = process.cwd()
   const mirrorOwners = new Map(copyEntries(root).map(({ target, sourceRel }) => [

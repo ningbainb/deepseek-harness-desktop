@@ -60,6 +60,46 @@ test('architecture check distinguishes a type reference from a circular value im
   execFileSync(process.execPath, [script, '--check'], options)
 })
 
+test('workspace aliases report the declared and installed target and enforce package cycles', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'dsh-workspace-alias-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const app = join(cwd, 'app')
+  const core = join(cwd, 'core')
+  mkdirSync(join(app, 'node_modules', '@old'), { recursive: true })
+  mkdirSync(join(core, 'lib'), { recursive: true })
+  const appManifest = { name: 'app', dependencies: { '@old/core': 'workspace:@current/core@*' } }
+  const coreManifest = { name: '@current/core', scripts: { build: 'build' }, exports: './lib/index.js' }
+  writeFileSync(join(app, 'package.json'), JSON.stringify(appManifest))
+  writeFileSync(join(core, 'package.json'), JSON.stringify({ ...coreManifest, devDependencies: { app: 'workspace:*' } }))
+  writeFileSync(join(app, 'main.mjs'), "export { item } from '@old/core'")
+  writeFileSync(join(core, 'lib', 'index.js'), 'export const item = 1')
+  symlinkSync(core, join(app, 'node_modules', '@old', 'core'), 'junction')
+  writeFileSync(join(cwd, '.gitignore'), 'node_modules/\n')
+  execFileSync('git', ['init', '--quiet'], { cwd })
+  const script = fileURLToPath(new URL('./architecture-map.mjs', import.meta.url))
+  const options = { cwd, input: JSON.stringify([app, core].map(path => ({ path }))), encoding: 'utf8' }
+  const report = JSON.parse(execFileSync(process.execPath, [script], options))
+  assert.deepEqual(report.packages[0].dependencies, [
+    { name: '@old/core', kind: 'dependencies', specifier: 'workspace:@current/core@*', target: '@current/core' },
+  ])
+  assert.deepEqual(report.workspaceArtifactImports, [
+    { file: 'app/main.mjs', specifier: '@old/core', packageName: '@current/core', target: 'core/lib/index.js', kind: 'static' },
+  ])
+  // A declared alias alone cannot prove that the installed artifact belongs to the workspace.
+  const other = join(cwd, 'app', 'node_modules', 'published')
+  mkdirSync(join(other, 'lib'), { recursive: true })
+  writeFileSync(join(other, 'package.json'), JSON.stringify(coreManifest))
+  writeFileSync(join(other, 'lib', 'index.js'), 'export const item = 2')
+  unlinkSync(join(app, 'node_modules', '@old', 'core'))
+  symlinkSync(other, join(app, 'node_modules', '@old', 'core'), 'junction')
+  assert.deepEqual(JSON.parse(execFileSync(process.execPath, [script], options)).workspaceArtifactImports, [])
+  execFileSync(process.execPath, [script, '--check'], options)
+  writeFileSync(join(core, 'package.json'), JSON.stringify({ ...coreManifest, optionalDependencies: { app: 'workspace:*' } }))
+  const result = spawnSync(process.execPath, [script, '--check'], options)
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /Workspace package dependency cycle: app -> @current\/core -> app/u)
+})
+
 test('duplicate function reports collapse only declared copies with a matching source function', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'dsh-duplicate-functions-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
