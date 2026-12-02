@@ -59,3 +59,8 @@ node --test packages/dsh-release-plugin-adapter/tests/prompt-pilot-storage.test.
 反证命令：将 `PROMPT_PILOT_TEST_ORIGINAL=1` 后执行同一测试，预期跨文档同步用例失败。默认命令必须全部通过。测试不写 node_modules，也不运行安装、vendor 构建脚本或 Electron。
 
 隔离 Windows 原生记录位于构建产物目录 `desktop-5.2.0-adaptation-20261026/release-plugins-native-11/result.json`。10 组插件检查已通过，包含自动预测关闭同步、预算修改后未发送草稿保留、主文档不重载、A/B 延迟回复隔离与 Tab 不提交第三轮。用户开始输入后，vendor 按当前会话与轮次主动收起建议；设置变化不得在该草稿上重新弹出建议。完整源码回归、打包行为及安装升级验收需另行记录，不能由此推断通过。
+
+
+2026-12-02 的 Windows 源码 Electron 探针通过会话导入 IPC 导入合成 Claude Code、Codex 记录，退出并重启桌面，再打开、核对和复用原 ID。修复前，自动预测会把导入正文发往本机测试服务。修复后，两次启动只产生不含正文的余额查询，模型生成和嵌入请求均为零。运行 `test:conversation-import-restart:e2e` 可复查。
+
+新会话正向专项 `node scripts/verify-release-plugins.mjs --prompt-only` 使用同一份已安装的插件。用户主动发送一次后，只产生一次预测并显示建议。以上均使用隔离的临时资料，没有调用外部模型。
