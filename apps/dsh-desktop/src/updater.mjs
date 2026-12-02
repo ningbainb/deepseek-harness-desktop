@@ -208,6 +208,7 @@ export class DesktopUpdateController extends EventEmitter {
     this.checking = true
     this.manualCheck = manual
     this.updateAttempt = { attemptId: randomUUID(), sourceVersion: this.currentVersion, channel: this.updateChannel, source: 'github', sourceAttempt: 0 }
+    const attempt = this.updateAttempt
     this.updateStage = 'check'
     this.#publish({ phase: 'checking', visible: manual })
     this.#appendDiagnostic(`[updater] checking from ${this.currentVersion}`)
@@ -215,7 +216,7 @@ export class DesktopUpdateController extends EventEmitter {
       await this.updater.checkForUpdates()
       return true
     } catch (error) {
-      if (this.checking) await this.#handleError(error)
+      if (this.checking && this.updateAttempt === attempt) await this.#handleError(error)
       return false
     }
   }
@@ -246,6 +247,7 @@ export class DesktopUpdateController extends EventEmitter {
     // An available update is successful only after its download completes.
     this.#appendDiagnostic(`[updater] version ${info?.version || 'unknown'} is available`)
     this.downloading = true
+    const attempt = this.updateAttempt
     this.updateStage = 'download'
     if (this.updateAttempt) this.updateAttempt.targetVersion = info?.version
     this.#publish({
@@ -259,6 +261,7 @@ export class DesktopUpdateController extends EventEmitter {
     this.#setProgress(0)
     try {
       const onSource = (source) => {
+        if (!this.downloading || this.updateAttempt !== attempt) return
         if (this.updateAttempt) {
           this.updateAttempt.source = source?.id === 'github' ? 'github' : source?.id ? 'configured_mirror' : 'unknown'
           this.updateAttempt.sourceAttempt = Number.isInteger(source?.attempt) ? source.attempt : 1
@@ -269,7 +272,7 @@ export class DesktopUpdateController extends EventEmitter {
       if (this.downloadRouter) await this.downloadRouter.downloadUpdate(info, { onSource })
       else await this.updater.downloadUpdate()
     } catch (error) {
-      if (this.downloading) await this.#handleError(error, true)
+      if (this.downloading && this.updateAttempt === attempt) await this.#handleError(error, true)
     }
   }
 
@@ -283,6 +286,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   #handleProgress(progress) {
+    if (!this.downloading) return
     const percent = Number(progress?.percent)
     if (!Number.isFinite(percent)) return
     const bounded = Math.max(0, Math.min(100, percent))

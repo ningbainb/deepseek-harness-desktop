@@ -113,6 +113,40 @@ function createHarness({
   return { controller, updater, progress, logs, states, beforeInstallCalls: () => beforeInstallCalls }
 }
 
+test('a late check failure cannot replace the status of a manual retry', async () => {
+  const { controller, updater } = createHarness()
+  const first = Promise.withResolvers()
+  updater.checkForUpdates = () => first.promise
+  const checking = controller.check({ manual: true })
+  updater.emit('error', new Error('offline'))
+  updater.checkForUpdates = async () => {}
+  await controller.check({ manual: true })
+  first.reject(new Error('offline'))
+  assert.equal(await checking, false)
+  assert.equal(controller.getStatus().phase, 'checking')
+  controller.dispose()
+})
+
+test('a late download failure or progress event cannot undo a retry or a ready update', async () => {
+  const { controller, updater, progress } = createHarness()
+  const first = Promise.withResolvers()
+  updater.downloadUpdate = () => first.promise
+  await controller.check({ manual: true })
+  updater.emit('update-available', { version: '1.1.0' })
+  updater.emit('error', new Error('offline'))
+  updater.downloadUpdate = async () => {}
+  await controller.check({ manual: true })
+  updater.emit('update-available', { version: '1.1.0' })
+  first.reject(new Error('offline'))
+  await tick()
+  assert.equal(controller.getStatus().phase, 'downloading')
+  updater.emit('update-downloaded', { version: '1.1.0' })
+  updater.emit('download-progress', { percent: 99 })
+  assert.equal(controller.getStatus().phase, 'ready')
+  assert.equal(progress.at(-1), -1)
+  controller.dispose()
+})
+
 test('updater selects beta metadata only when the persisted channel is beta', () => {
   const stable = createHarness()
   assert.equal(stable.controller.getChannel(), 'stable')
