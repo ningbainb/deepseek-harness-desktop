@@ -440,6 +440,7 @@ export class ConversationImportService {
     const safeSessionRef = await this.discovery.assertSafePath(sessionRef)
 
     // 1. Read conversation
+    const fp = await adapter.fingerprint(safeSessionRef)
     const conversation = await adapter.readConversation(safeSessionRef, {
       rootDir: this.discovery.getSourceRoot(sourceKind),
     })
@@ -463,8 +464,10 @@ export class ConversationImportService {
       currentRevision: matchResult.currentRevision,
     })
 
-    // 4. Compute fingerprint & check ledger for existing import
-    const fp = await adapter.fingerprint(safeSessionRef).catch(() => '')
+    // Never associate an older transcript with a newer source's import receipt.
+    if (!fp || await adapter.fingerprint(safeSessionRef).catch(() => '') !== fp) {
+      throw new Error('源会话在预览期间发生变化或无法读取，请重新扫描并预览后再导入')
+    }
     const existingRec = await this.ledger.findReusableImport(sourceKind, conversation.source.sessionId, fp)
 
     // 5. Store plan
@@ -570,7 +573,7 @@ export class ConversationImportService {
     // the transcript body.
     if (fingerprint && typeof adapter?.fingerprint === 'function') {
       const latestFingerprint = await adapter.fingerprint(sessionRef).catch(() => '')
-      if (latestFingerprint && latestFingerprint !== fingerprint) {
+      if (latestFingerprint !== fingerprint) {
         this.activePlans.delete(planId)
         throw new Error('源会话在预览后发生变化，请重新扫描并预览后再导入')
       }

@@ -9,6 +9,32 @@ import { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 import { ConversationImportService } from '../../src/conversation-import/service.mjs'
 
+test('a live transcript cannot be previewed under a newer fingerprint or imported after removal', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-live-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const claudeRootDir = join(home, 'claude')
+  const project = join(claudeRootDir, 'projects', 'example')
+  await mkdir(project, { recursive: true })
+  const sessionRef = join(project, 'live.jsonl')
+  await writeFile(sessionRef, JSON.stringify({ cwd: project, role: 'user', content: 'First message' }))
+  const service = new ConversationImportService({ dshHome: home, claudeRootDir, currentWorkspaceDir: project })
+  const adapter = service.discovery.getAdapter('claude-code')
+  const read = adapter.readConversation.bind(adapter)
+  const liveRead = t.mock.method(adapter, 'readConversation', async (...args) => {
+    const conversation = await read(...args)
+    await writeFile(sessionRef, '\n' + JSON.stringify({ role: 'assistant', content: 'New reply' }), { flag: 'a' })
+    return conversation
+  })
+  const preview = () => service.createPreviewPlan({ sourceKind: 'claude-code', sessionRef, manualProjectCwd: project })
+  await assert.rejects(preview(), /重新扫描/u)
+  liveRead.mock.restore()
+  const plan = await preview()
+  assert.match(JSON.stringify(service.activePlans.get(plan.planId).conversation.events), /New reply/u)
+  await rm(sessionRef)
+  await assert.rejects(service.confirmAndImport(plan.planId), /重新扫描/u)
+  assert.deepEqual((await service.ledger.load()).records, {})
+})
+
 test('overlapping previews of the same transcript publish one seed to durable session storage', async () => {
   const base = createRequire(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-base/package.json'))
   const { Context } = await import(pathToFileURL(base.resolve('@deepseek-ai/cordis')))
