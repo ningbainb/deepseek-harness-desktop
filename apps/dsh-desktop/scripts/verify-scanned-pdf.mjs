@@ -10,6 +10,7 @@ import { _electron as electron } from 'playwright'
 import { imageSize } from '../../../packages/dsh-doc-ingest/src/host/media-image.ts'
 import { pdfWithStreams, SCAN_IMAGE } from '../../../packages/dsh-doc-ingest/tests/pdf-fixture.ts'
 import { pdfDraftPrompt, pdfDraftReply, verifyPdfAttachmentDraft } from './pdf-attachment-fixture.mjs'
+import { monthlyWorkbook, verifyWorkbookResult, workbookFilename, workbookReadPrompt, workbookReadReply } from './workbook-read-fixture.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -20,6 +21,10 @@ import { rpc } from './runtime-rpc-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 
 const attachmentOnly = process.argv.includes('--pdf-attachment-only')
+const workbookOnly = process.argv.includes('--workbook-read-only')
+assert.ok(!(attachmentOnly && workbookOnly), 'Choose one focused E2E mode per run.')
+const workbookCallId = 'workbook-read-summary'
+let workbookResults = 0
 const attachmentTurns = []
 const appDir = fileURLToPath(new URL('..', import.meta.url))
 const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
@@ -83,6 +88,25 @@ const server = createServer(async (req, res) => {
     }
     const visualPart = body.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
       .find(part => part.type === 'image_url')
+    if (workbookOnly) {
+      assert.equal(req.url, '/model/v1/chat/completions', 'local workbook extraction must not call the vision endpoint')
+      assert.ok(!visualPart, 'the text model must not receive workbook images')
+      assert.doesNotMatch(JSON.stringify(body.messages), /data:image\/[\w.+-]+;base64,[a-z0-9+/=]+/iu)
+      if (body.tools?.length && body.messages.some(message =>
+        message.role === 'user' && JSON.stringify(message.content).includes(workbookReadPrompt))) {
+        const reply = body.messages.find(message => message.role === 'tool' && message.tool_call_id === workbookCallId)
+        if (reply) {
+          verifyWorkbookResult(reply.content)
+          workbookResults++
+          writeFixtureCompletion(res, { id: 'workbook-result', model: body.model }, { role: 'assistant', content: workbookReadReply }, 'stop')
+        } else {
+          assert.ok(body.tools.some(entry => entry.function?.name === 'doc_read'), 'Work Mode must advertise doc_read')
+          writeFixtureCompletion(res, { id: 'workbook-request', model: body.model },
+            toolCall('doc_read', workbookCallId, { path: workbookFilename, sheet: 'Summary' }), 'tool_calls')
+        }
+        return
+      }
+    }
     if (req.url === '/model/v1/chat/completions' && visualPart) {
       mainVisionRequests++
       assert.equal(approvalsGranted, 2, 'the active model receives the page only after its own approval')
@@ -186,7 +210,8 @@ async function verifyDocx(conversation) {
 
 async function verify() {
   await Promise.all([mkdir(home), mkdir(userData), mkdir(workspace)])
-  if (!attachmentOnly) await writeFile(join(workspace, filename), pdfWithStreams(['', SCAN_IMAGE]))
+  if (workbookOnly) await writeFile(join(workspace, workbookFilename), monthlyWorkbook())
+  else if (!attachmentOnly) await writeFile(join(workspace, filename), pdfWithStreams(['', SCAN_IMAGE]))
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
   await seedPrimaryRuntimePermissionForTest({ userData })
   await new Promise((ready, reject) => {
@@ -239,6 +264,18 @@ async function verify() {
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
   const conversation = page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
   const composer = conversation.locator('[data-composer-card]')
+
+  if (workbookOnly) {
+    stage = 'workbook-read-summary'
+    await composer.getByRole('textbox').fill(workbookReadPrompt)
+    await composer.locator('button[aria-busy]').click({ timeout })
+    await waitForFixture(conversation.getByText(workbookReadReply, { exact: true }).waitFor({ timeout }))
+    assert.equal(workbookResults, 1, 'the loopback model must receive the doc_read tool result')
+    assert.deepEqual(failures, [])
+    console.log(JSON.stringify({ passed: true, mode: executable ? 'packaged-electron' : 'source-electron',
+      workbookReadSummary: true, toolResults: workbookResults, visionRequests, mainVisionRequests }))
+    return
+  }
 
   if (attachmentOnly) {
     stage = 'pdf-attachment-draft'
