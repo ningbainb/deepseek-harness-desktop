@@ -137,6 +137,10 @@ describe('nextRunAtMs', () => {
     expect(nextRunAtMs('0 9 31 * *', at(2026, 1, 1, 0, 0))).toBe(at(2026, 1, 31, 9, 0))
   })
 
+  it('keeps a leap-day schedule armed across the non-leap century', () => {
+    expect(nextRunAtMs('0 9 29 2 *', at(2096, 2, 29, 9, 0))).toBe(at(2104, 2, 29, 9, 0))
+  })
+
   it('returns undefined for impossible dates (Feb 30)', () => {
     expect(nextRunAtMs('0 0 30 2 *', at(2026, 1, 1, 0, 0))).toBeUndefined()
   })
@@ -151,6 +155,12 @@ describe('nextRunAtMsInTimeZone', () => {
     const from = Date.UTC(2026, 0, 1, 0, 30, 0)
     // 09:00 Asia/Shanghai is 01:00 UTC on this date.
     expect(nextRunAtMsInTimeZone('0 9 * * *', from, 'Asia/Shanghai')).toBe(Date.UTC(2026, 0, 1, 1, 0, 0))
+  })
+
+  it('finds the next leap-day reminder in its saved zone after a restart in a non-leap year', () => {
+    const now = Date.UTC(2025, 5, 1)
+    expect(nextRunAtMsInTimeZone('0 0 29 2 *', now, 'Pacific/Kiritimati')).toBe(Date.UTC(2028, 1, 28, 10))
+    expect(nextRunAtMsInTimeZone('0 23 29 2 *', now, 'America/Los_Angeles')).toBe(Date.UTC(2028, 2, 1, 7))
   })
 
   it('validates zones and rejects a malformed durable-zone rule safely', () => {

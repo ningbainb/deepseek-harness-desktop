@@ -108,6 +108,33 @@ function runner(
 }
 
 describe('HostDurableScheduler', () => {
+  it('repairs a leap-day cursor in the durable ledger and dispatches it after reopening', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-task-board-leap-day-'))
+    roots.push(root)
+    let now = Date.UTC(2025, 5, 1)
+    const options = { path: join(root, 'tasks-v3.json'), storage: 'sqlite' as const, now: () => now }
+    const first = new HostTaskStoreV3(options)
+    const calls: HostScheduledRunInput[] = []
+    const due = Date.UTC(2028, 1, 28, 10)
+    try {
+      const task = withSchedule(scheduledTask({ cron: '0 0 29 2 *' }), { nextRunAt: undefined, timezone: 'Pacific/Kiritimati' }, now)
+      await first.save({ projects: [], evidences: [], tasks: [task] })
+      await new HostDurableScheduler({ store: first, ownerId: 'first', now: options.now, runner: runner(calls) }).tick()
+      expect((await first.load()).tasks[0]?.schedule?.nextRunAt).toBe(due)
+      expect(calls).toHaveLength(0)
+    } finally { await first.close() }
+
+    now = due
+    const reopened = new HostTaskStoreV3(options)
+    try {
+      const scheduler = new HostDurableScheduler({ store: reopened, ownerId: 'second', now: options.now, runner: runner(calls) })
+      await scheduler.tick()
+      await scheduler.drain()
+      expect(calls.map(call => call.scheduledAt)).toEqual([due])
+      expect((await reopened.load()).tasks[0]?.schedule?.nextRunAt).toBe(Date.UTC(2032, 1, 28, 10))
+    } finally { await reopened.close() }
+  })
+
   it('atomically advances the cron cursor and persists its deterministic TaskRun before invoking the runner', async () => {
     let now = at(10, 0, 30)
     const store = await makeStore([scheduledTask()], () => now)

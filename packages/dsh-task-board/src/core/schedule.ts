@@ -82,21 +82,12 @@ export function isValidCron(expr: string): boolean {
 /**
  * Compute the next matching instant after `fromMs` (ms epoch), in local time,
  * at minute granularity, strictly greater than `fromMs`. Returns the ms epoch
- * of the matching minute's start, or undefined when nothing matches within
- * 366 days (e.g. `0 0 30 2 *`).
+ * of the matching minute's start, or undefined for an impossible calendar rule.
  */
 export function nextRunAtMs(expr: string, fromMs: number): number | undefined {
   const schedule = parseCron(expr)
   if (schedule === null) return undefined
-  // Local setters resolve an ambiguous wall-clock minute to its first
-  // occurrence. Advance the instant instead so the cursor never goes back.
-  const scan = new Date((Math.floor(fromMs / 60_000) + 1) * 60_000)
-  const limitMs = fromMs + 366 * 24 * 60 * 60 * 1000
-  while (scan.getTime() <= limitMs) {
-    if (matches(schedule, scan)) return scan.getTime()
-    scan.setTime(scan.getTime() + 60_000)
-  }
-  return undefined
+  return scanCalendar(schedule, fromMs, at => matches(schedule, new Date(at)))
 }
 
 /**
@@ -149,11 +140,34 @@ export function nextRunAtMsInTimeZone(expr: string, fromMs: number, timeZone: st
     minute: 'numeric',
     hourCycle: 'h23',
   })
-  const minuteMs = 60_000
-  const first = Math.floor(fromMs / minuteMs) * minuteMs + minuteMs
-  const limitMs = fromMs + 366 * 24 * 60 * minuteMs
-  for (let at = first; at <= limitMs; at += minuteMs) {
-    if (matchesParts(schedule, timeZoneParts(format, at))) return at
+  return scanCalendar(schedule, fromMs, at => matchesParts(schedule, timeZoneParts(format, at)))
+}
+
+const MINUTE_MS = 60_000
+const DAY_MS = 24 * 60 * MINUTE_MS
+
+/** Check absolute minutes only on UTC dates that can contain a matching local date. */
+function scanCalendar(schedule: CronSchedule, fromMs: number, matchesInstant: (at: number) => boolean): number | undefined {
+  if (!Number.isFinite(new Date(fromMs).getTime())) return undefined
+  const first = (Math.floor(fromMs / MINUTE_MS) + 1) * MINUTE_MS
+  // Eight years cover the leap-day gap across a non-leap century such as 2100.
+  const limit = Math.min(8_640_000_000_000_000, fromMs + 8 * 366 * DAY_MS)
+  for (let day = Math.floor(first / DAY_MS) * DAY_MS; day <= limit; day += DAY_MS) {
+    // A zone offset can move a local date to either adjacent UTC day.
+    let possible = false
+    for (let shift = -1; shift <= 1; shift++) {
+      const date = new Date(day + shift * DAY_MS)
+      if (matchesCalendar(schedule, date.getUTCMonth() + 1, date.getUTCDate(), date.getUTCDay())) {
+        possible = true
+        break
+      }
+    }
+    if (!possible) continue
+    const last = Math.min(limit, day + DAY_MS - MINUTE_MS)
+    // Absolute steps keep the two real occurrences of a repeated hour distinct.
+    for (let at = Math.max(first, day); at <= last; at += MINUTE_MS) {
+      if (matchesInstant(at)) return at
+    }
   }
   return undefined
 }
@@ -212,9 +226,13 @@ function matches(schedule: CronSchedule, date: Date): boolean {
 function matchesParts(schedule: CronSchedule, date: CronDateParts): boolean {
   if (!schedule.minutes.has(date.minute)) return false
   if (!schedule.hours.has(date.hour)) return false
-  if (!schedule.months.has(date.month)) return false
-  const dayMatches = schedule.days.has(date.day)
-  const weekdayMatches = schedule.weekdays.has(date.weekday)
+  return matchesCalendar(schedule, date.month, date.day, date.weekday)
+}
+
+function matchesCalendar(schedule: CronSchedule, month: number, day: number, weekday: number): boolean {
+  if (!schedule.months.has(month)) return false
+  const dayMatches = schedule.days.has(day)
+  const weekdayMatches = schedule.weekdays.has(weekday)
   if (schedule.dayWildcard) return weekdayMatches
   if (schedule.weekdayWildcard) return dayMatches
   return dayMatches || weekdayMatches

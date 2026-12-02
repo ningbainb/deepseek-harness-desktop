@@ -160,6 +160,18 @@ describe('SchedulerService.tick', () => {
     expect(h.applied).toHaveLength(1)
   })
 
+  it('persists the next leap-day slot when repairing a missing cursor after reopening', async () => {
+    const h = makeHarness()
+    const now = Date.UTC(2025, 5, 1)
+    h.setNow(now)
+    h.setTasks([withSchedule(scheduledTask('leap', '0 0 29 2 *', undefined), { timezone: 'Pacific/Kiritimati' }, now)])
+    await h.scheduler.tick()
+    expect(h.applied).toEqual([{ id: 't-leap', nextRunAt: Date.UTC(2028, 1, 28, 10), lastTriggeredAt: undefined }])
+    await h.scheduler.tick()
+    expect(h.applied).toHaveLength(1)
+    expect(h.runs).toEqual([])
+  })
+
   it('skips rules whose cron cannot be recomputed', async () => {
     const h = makeHarness()
     h.setTasks([scheduledTask('a', 'not a cron', undefined)])
