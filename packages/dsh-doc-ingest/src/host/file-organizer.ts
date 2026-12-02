@@ -166,12 +166,17 @@ function movePaths(base: string, move: Move) {
 async function placement(base: Directory, move: Move, purpose: 'change' | 'inspectUndo' = 'change'): Promise<Placement> {
   await verifyDirectory(base)
   const paths = movePaths(base.path, move)
+  const original = await inspect(paths.original)
+  // An unchanged, single-link original proves this move needs no reversal.
+  // Its old category path may now belong to an unrelated file or directory.
+  if (purpose === 'inspectUndo' && original?.isFile() && original.nlink === 1n
+    && snapshot(original) === move.revision) return 'original'
   const folder = await inspect(paths.directory)
   const identity = folder && directoryIdentity(await directDirectory(paths.directory))
   if (move.destinationIdentity && identity !== move.destinationIdentity && (folder || purpose === 'change')) {
     throw new Error(`A destination directory changed: ${move.name}`)
   }
-  const [original, organized] = await Promise.all([inspect(paths.original), folder ? inspect(paths.organized) : undefined])
+  const organized = folder ? await inspect(paths.organized) : undefined
   // A file already returned to its original location needs no write during undo.
   if (purpose === 'inspectUndo' && !organized && original?.isFile() && original.nlink === 1n
     && move.revision.startsWith(`${original.dev}:${original.ino}:`)) return 'original'

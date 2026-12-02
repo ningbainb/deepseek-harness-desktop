@@ -329,6 +329,31 @@ describe('workspace file organization', () => {
     expect(existsSync(documents)).toBe(false)
   })
 
+  it.each([false, true])('leaves a new file at the vacated destination when undoing the rest (replaced category: %s)', async replaceFolder => {
+    const organizer = new FileOrganizer(profile)
+    const documents = join(workspace, 'Documents')
+    const original = join(workspace, 'a.pdf')
+    const vacated = join(documents, 'a.pdf')
+    await mkdir(documents)
+    await writeFile(original, 'original')
+    await writeFile(join(workspace, 'b.png'), 'remaining')
+    const plan = await organizer.plan(scope, '.')
+    await organizer.apply(scope, plan.id!, () => {})
+    await rename(vacated, original)
+    if (replaceFolder) {
+      await rename(documents, join(workspace, 'old-documents'))
+      await mkdir(documents)
+    }
+    await writeFile(vacated, 'new unrelated file')
+    const reopened = new FileOrganizer(profile)
+    const remaining = [{ from: 'b.png', to: 'Images/b.png' }]
+    await expect(reopened.pendingUndoMoves(scope, plan.id!)).resolves.toEqual(remaining)
+    await expect(reopened.undo(scope, plan.id!, () => {}, remaining)).resolves.toEqual({ id: plan.id, restored: 1 })
+    await expect(readFile(vacated, 'utf8')).resolves.toBe('new unrelated file')
+    await expect(readFile(original, 'utf8')).resolves.toBe('original')
+    await expect(readFile(join(workspace, 'b.png'), 'utf8')).resolves.toBe('remaining')
+  })
+
   it('still rejects a replaced category while a file remains there to be restored', async () => {
     const organizer = new FileOrganizer(profile)
     const documents = join(workspace, 'Documents')
