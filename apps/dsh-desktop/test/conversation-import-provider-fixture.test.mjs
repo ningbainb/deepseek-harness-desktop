@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { createImportProviderProbe } from '../scripts/conversation-import-provider-fixture.mjs'
+import { createImportProviderProbe, hasPromptPilotInstruction } from '../scripts/conversation-import-provider-fixture.mjs'
 
 const text = 'Synthetic original conversation message'
 async function withProbe(run, options) {
@@ -47,8 +48,17 @@ test('optional classification emits only fixed labels and never allows a model r
   ], tools: [{ name: 'private-tool-name' }], max_tokens: 1 }
   const response = await fetch(origin + '/chat/completions', { method: 'POST', body: JSON.stringify(body) })
   assert.equal(response.status, 403)
-  assert.deepEqual(probe.records[0].classification, { shape: 'json', purpose: 'other', instructionHints: ['title'],
+  assert.deepEqual(probe.records[0].classification, { shape: 'json', purpose: 'other', promptPilotInstruction: false, instructionHints: ['title'],
     roles: ['system', 'user'], sourceRoles: ['user'], verbatimSourceRoles: ['user'], tools: 'one', tokenCap: 'one', stream: false })
   assert.doesNotMatch(JSON.stringify(probe.records), /never-log|private-tool|Hidden instruction|Synthetic original/u)
   assert.throws(() => probe.assertNoUnexpectedRequests())
 }, { classify: true }))
+
+test('exact Prompt Pilot system instruction is recognized without echoing or trusting user content', async () => {
+  const source = await readFile(new URL('../node_modules/@local/dsh-prompt-pilot/core.js', import.meta.url), 'utf8')
+  const instruction = /const SYSTEM = `([\s\S]*?)`;/u.exec(source)?.[1]
+  assert.ok(instruction, 'the pinned package must supply its fixed instruction')
+  assert.equal(hasPromptPilotInstruction({ messages: [{ role: 'system', content: instruction }] }), true)
+  assert.equal(hasPromptPilotInstruction({ messages: [{ role: 'user', content: instruction }] }), false)
+  assert.equal(hasPromptPilotInstruction({ system: instruction + ' changed' }), false)
+})

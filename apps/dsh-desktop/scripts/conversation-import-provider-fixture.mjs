@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 
 const catalog = { object: 'list', data: [{ id: 'offline', object: 'model', owned_by: 'isolated-fixture' }] }
@@ -14,6 +15,19 @@ const metadata = new Map([
 ])
 const safeNames = new Set([...metadata.keys(), ...['/chat/completions', '/completions', '/embeddings', '/responses', '/messages']
   .flatMap(path => [path, '/v1' + path])])
+
+// Digest of the full, fixed system instruction in the pinned Prompt Pilot 1.2.3 package.
+const PROMPT_PILOT_DIGEST = 'e73266c5a1a3f25ea064cacb86a16640d0c788d872c6d764432c615108143f78'
+export function hasPromptPilotInstruction(body) {
+  const instructions = [body?.system, body?.instructions]
+  if (Array.isArray(body?.messages)) for (const message of body.messages) {
+    if (message?.role === 'system' || message?.role === 'developer') instructions.push(message.content)
+  }
+  return instructions.some(value => {
+    const parts = Array.isArray(value) ? value.map(block => block?.text) : [value]
+    return parts.some(text => typeof text === 'string' && createHash('sha256').update(text).digest('hex') === PROMPT_PILOT_DIGEST)
+  })
+}
 
 // Diagnostics never return text from the request, including purpose names or tool identifiers.
 function classifyBody(chunks, texts) {
@@ -49,7 +63,7 @@ function classifyBody(chunks, texts) {
     ? body.purpose : typeof body.purpose === 'string' ? 'other' : 'not-supplied'
   const tokenCap = body.max_completion_tokens ?? body.max_output_tokens ?? body.max_tokens
   const toolCount = Array.isArray(body.tools) ? body.tools.length : 0
-  return { shape: 'json', purpose, instructionHints: hint, roles: [...roles], sourceRoles: [...sourceRoles],
+  return { shape: 'json', purpose, promptPilotInstruction: hasPromptPilotInstruction(body), instructionHints: hint, roles: [...roles], sourceRoles: [...sourceRoles],
     verbatimSourceRoles: [...verbatimRoles], tools: toolCount === 0 ? 'none' : toolCount === 1 ? 'one' : 'multiple',
     tokenCap: tokenCap === 1 ? 'one' : Number.isSafeInteger(tokenCap) ? 'other' : 'not-supplied', stream: body.stream === true }
 }

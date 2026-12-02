@@ -11,6 +11,7 @@ import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { ensureDesktopProfile } from '../src/profile.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { hasPromptPilotInstruction } from './conversation-import-provider-fixture.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -36,7 +37,8 @@ const owners = {
   pet: ['@ningbainb/dsh-release-plugin-adapter', 'release-plugin-adapter'],
 }
 const args = process.argv.slice(2)
-if (args.some(argument => !argument.startsWith('--output='))) throw new Error('Usage: node scripts/verify-release-plugins.mjs [--output=absolute-directory]')
+const promptOnly = args.includes('--prompt-only')
+if (args.some(argument => argument !== '--prompt-only' && !argument.startsWith('--output='))) throw new Error('Usage: node scripts/verify-release-plugins.mjs [--prompt-only] [--output=absolute-directory]')
 assert.equal(process.platform, 'win32', 'This fixture records native Windows window visibility; other platforms require native equivalents')
 assert.equal(process.env.DSH_DESKTOP_E2E_EXECUTABLE, undefined, 'This source-native fixture must not be reported as packaged acceptance')
 await assertNativeFixtureStorage()
@@ -51,7 +53,7 @@ const home = join(temporary, 'home')
 const userData = join(temporary, 'user-data')
 const workspace = join(temporary, 'workspace')
 const report = {
-  schemaVersion: 1, mode: 'source-native-windows-electron', startedAt: new Date().toISOString(),
+  schemaVersion: 1, mode: 'source-native-windows-electron', scope: promptOnly ? 'prompt-only' : 'full', startedAt: new Date().toISOString(),
   passed: false, output, temporary, checks: [], screenshots: [], requests: [],
   rendererErrors: [], rendererConsole: [], blockedRendererRequests: [], promptSubmissions: [], originalPetReads: 0, cleanup: { passed: false },
 }
@@ -105,7 +107,7 @@ async function serve(request, response) {
   const transcript = JSON.stringify(body.messages ?? [])
   const kind = transcript.includes('Suggest the single most useful next message') ? 'prediction' : 'other'
   const session = transcript.includes(markers.B) ? 'B' : transcript.includes(markers.A) ? 'A' : null
-  const row = { index: report.requests.length, kind, session, model: body.model, stream: body.stream === true, completed: false }
+  const row = { index: report.requests.length, kind, session, promptPilotInstruction: hasPromptPilotInstruction(body), model: body.model, stream: body.stream === true, completed: false }
   report.requests.push(row)
   if (kind === 'prediction') {
     assert.ok(session, 'Prediction context must identify its actual fixture session')
@@ -278,7 +280,7 @@ async function switchSession(id) {
   assert.equal(await main.locator(`[data-row-key=${JSON.stringify('session:' + id)}]`).getAttribute('aria-selected'), 'true')
 }
 
-try {
+async function verify() {
   await new Promise((accept, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', accept) })
   origin = `http://127.0.0.1:${server.address().port}`
   await Promise.all([mkdir(home), mkdir(userData), mkdir(workspace)])
@@ -359,6 +361,30 @@ try {
   assert.equal(await (await application.browserWindow(main)).evaluate(window => window.isVisible()), true)
   await dismissRuntimeOnboarding(main)
   passed('native-startup-isolated', { native })
+
+  if (promptOnly) {
+    stage = 'prediction-after-fresh-turn'
+    const created = await rpc('workspace/create', { path: workspace })
+    const workspaceId = created.workspace?.workspaceId ?? created.workspaceId
+    assert.equal(typeof workspaceId, 'string')
+    const id = await main.evaluate(workspaceId => globalThis.__releasePluginsFixture.create(workspaceId), workspaceId)
+    await rpc('session/selectModel', { sessionId: id, provider: PROVIDER, model: MODEL })
+    await composer(id).fill(markers.B)
+    const chat = main.locator(`[data-conversation-session=${JSON.stringify(id)}]`).filter({ visible: true })
+    await chat.getByRole('button', { name: /^(?:发送消息|Send message)$/u }).click()
+    await waitForGhost(id, suggestions.B)
+    await checkpoint('fresh-turn-prediction')
+    const predictions = report.requests.filter(row => row.kind === 'prediction')
+    assert.equal(predictions.length, 1)
+    assert.ok(predictions[0].session === 'B' && predictions[0].completed && predictions[0].promptPilotInstruction)
+    assert.equal(report.promptSubmissions.length, 1, 'Showing the suggestion must not submit a second prompt')
+    assert.deepEqual((await post('status')).blocked, [])
+    assert.deepEqual(await application.evaluate(() => globalThis.releasePluginsNativeStartup.blockedRequests), [])
+    assert.deepEqual(report.rendererErrors, [])
+    assert.equal(report.serverError, undefined)
+    passed('one-new-completed-turn-produces-one-visible-prompt-pilot-suggestion')
+    return
+  }
 
   stage = 'official-skin-default'
   await main.locator('body[data-dsh-skin-center]').waitFor({ state: 'visible' })
@@ -702,7 +728,9 @@ try {
   assert.equal(report.promptSubmissions.length, 2, 'Browser/settings work and Tab acceptance must not submit another prompt')
   assert.equal(report.serverError, undefined)
   passed('only-loopback-model-and-pages-no-production-telemetry')
-} catch (error) {
+}
+
+try { await verify() } catch (error) {
   failure = error
   report.failure = { stage, name: error.name, message: error.message, stack: error.stack }
   if (main && !main.isClosed()) await checkpoint('failure-main').catch(captureError => { report.failure.screenshotError = captureError.message })
@@ -726,6 +754,9 @@ try {
   }
   server.closeAllConnections()
   await new Promise(resolveClose => server.close(resolveClose))
+  if (promptOnly && !failure && (report.requests.filter(row => row.kind === 'prediction').length !== 1 || report.promptSubmissions.length !== 1)) {
+    failure = new Error('A second prediction or prompt appeared before shutdown')
+  }
   report.cleanup = { passed: cleanupErrors.length === 0, trackedPids: [...trackedPids], errors: cleanupErrors }
   if (cleanupErrors.length) failure ??= new Error('Release plugin cleanup failed: ' + cleanupErrors.join('; '))
   if (!failure) {
