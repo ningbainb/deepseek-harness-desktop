@@ -171,7 +171,6 @@ export declare class MemoryService {
     private queryFor;
     private targetContext;
     private authorizedContext;
-    private readForMutation;
     private sessionOwnership;
     private allowed;
     private loadPrincipal;

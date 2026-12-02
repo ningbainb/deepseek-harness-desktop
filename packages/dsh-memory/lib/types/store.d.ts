@@ -30,7 +30,8 @@ export declare class MemoryStore {
     private sqlite;
     private loadUnlocked;
     save(principalId: PrincipalId, snapshot: MemorySnapshot): Promise<MemorySnapshot>;
-    update(principalId: PrincipalId, update: (current: MemorySnapshot) => MemorySnapshot | Promise<MemorySnapshot>): Promise<MemorySnapshot>;
+    /** Return null from the callback to keep the locked snapshot without writing a new revision. */
+    update(principalId: PrincipalId, update: (current: MemorySnapshot) => MemorySnapshot | null | Promise<MemorySnapshot | null>): Promise<MemorySnapshot>;
     private writeDatabase;
     private withLock;
     private ensureRoot;

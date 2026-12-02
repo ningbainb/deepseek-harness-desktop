@@ -282,6 +282,7 @@ var MemoryStore = class {
 			return normalizeMemorySnapshot(snapshot, principalId);
 		});
 	}
+	/** Return null from the callback to keep the locked snapshot without writing a new revision. */
 	async update(principalId, update) {
 		const filename = this.filenameForPrincipal(principalId);
 		await this.ensureRoot();
@@ -289,6 +290,7 @@ var MemoryStore = class {
 		return this.withLock(filename, async () => {
 			const current = await this.loadUnlocked(filename, principalId);
 			const next = await update(current.snapshot);
+			if (next === null) return current.snapshot;
 			assertMemorySnapshot(next, principalId);
 			const db = this.sqlite(principalId);
 			if (db) await this.writeDatabase(db, filename, current.revision, next);
@@ -980,6 +982,7 @@ var MemoryService = class {
 			const index = current.items.findIndex((candidate) => candidate.id === item.id);
 			const existing = current.items[index];
 			if (existing && this.targetContext(context, existing) === void 0) throw new MemoryAccessError();
+			if (source === "confirmed-suggestion" && draft.expectedUpdatedAt !== void 0 && (!existing || !sameTarget(existing, item))) throw new MemoryAccessError("invalid-target");
 			if (draft.expectedUpdatedAt !== void 0 && existing?.updatedAt !== draft.expectedUpdatedAt) throw new MemoryValidationError("memory changed; reload before saving", "conflict");
 			if (current.items.find((candidate) => candidate.id !== item.id && sameTarget(candidate, item) && normalizedContent(candidate.content) === normalizedContent(item.content))) throw new MemoryValidationError("memory already exists", "duplicate");
 			if (index < 0 && current.items.length >= 2e3) throw new MemoryValidationError("memory capacity is full", "capacity");
@@ -1000,22 +1003,23 @@ var MemoryService = class {
 	}
 	async remove(context, id, expectedUpdatedAt) {
 		if (!isSafeMemoryId(id)) throw new MemoryAccessError("invalid-target");
-		const snapshot = await this.readForMutation(context);
-		const item = snapshot.items.find((candidate) => candidate.id === id);
-		if (item === void 0) return false;
-		if (this.targetContext(context, item) === void 0) throw new MemoryAccessError("access-denied");
+		if (!this.authorizedContext(context)) throw new MemoryAccessError();
+		let removed = false;
 		this.invalidate(context.scope.principalId);
 		const next = await this.store.update(context.scope.principalId, (current) => {
+			if (!this.authorizedContext(context)) throw new MemoryAccessError();
 			const live = current.items.find((candidate) => candidate.id === id);
 			if (live && this.targetContext(context, live) === void 0) throw new MemoryAccessError();
 			if (expectedUpdatedAt !== void 0 && live?.updatedAt !== expectedUpdatedAt) throw new MemoryValidationError("memory changed", "conflict");
+			if (!live) return null;
+			removed = true;
 			return {
 				version: 1,
 				items: current.items.filter((candidate) => candidate.id !== id)
 			};
 		});
 		this.publish(context.scope.principalId, next);
-		return next.items.length !== snapshot.items.length;
+		return removed;
 	}
 	async clear(context) {
 		if (!this.authorizedContext(context)) throw new MemoryAccessError();
@@ -1190,10 +1194,6 @@ var MemoryService = class {
 		if (!this.authorizedContext(context)) throw new MemoryAccessError("access-denied");
 		const pending = this.pending.get(context.scope.principalId)?.get(id);
 		if (pending === void 0) throw new MemoryNotFoundError();
-		if (replacement) {
-			const existing = (await this.readForMutation(context)).items.find((item) => item.id === replacement.id);
-			if (!existing || !sameTarget(existing, pending)) throw new MemoryAccessError("invalid-target");
-		}
 		const saved = await this.save(context, {
 			id: replacement?.id ?? pending.id,
 			...replacement ? { expectedUpdatedAt: replacement.updatedAt } : {},
@@ -1248,12 +1248,6 @@ var MemoryService = class {
 			this.report("scope-unavailable");
 			return false;
 		}
-	}
-	async readForMutation(context) {
-		if (!this.authorizedContext(context)) throw new MemoryAccessError();
-		const snapshot = await this.loadPrincipal(context.scope.principalId);
-		if (snapshot === void 0) throw new MemoryAccessError("scope-unavailable");
-		return snapshot;
 	}
 	sessionOwnership(sessionId) {
 		return this.userScope.snapshot().sessions.find((item) => item.sessionId === sessionId);
