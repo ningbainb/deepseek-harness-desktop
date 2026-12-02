@@ -470,6 +470,33 @@ test('manual checks do not wait for schedule persistence', async () => {
   finishWrite()
 })
 
+test('a pending automatic cooldown read cannot supersede a manual check', async t => {
+  let releaseRead
+  const { controller, updater } = createHarness({
+    scheduleStore: { shouldCheck: () => new Promise(resolve => { releaseRead = resolve }) },
+  })
+  t.after(() => controller.dispose())
+  const automatic = controller.check()
+  assert.equal(await controller.check({ manual: true }), true)
+  releaseRead(true)
+  assert.equal(await automatic, false)
+  assert.equal(updater.checks, 1)
+  updater.emit('update-not-available')
+  assert.equal(controller.getStatus().phase, 'current')
+  assert.equal(controller.getStatus().visible, true)
+})
+
+test('joining an automatic check manually keeps its terminal result visible', async t => {
+  const { controller, updater } = createHarness()
+  t.after(() => controller.dispose())
+  await controller.check()
+  assert.equal(await controller.check({ manual: true }), false)
+  assert.equal(updater.checks, 1)
+  updater.emit('error', new Error('offline'))
+  assert.equal(controller.getStatus().phase, 'error')
+  assert.equal(controller.getStatus().visible, true)
+})
+
 test('offline automatic checks are deferred without publishing an update failure', async () => {
   const calls = []
   const scheduleStore = {

@@ -180,11 +180,17 @@ export class DesktopUpdateController extends EventEmitter {
       return false
     }
     if (this.checking || this.downloading || this.installing || this.status.phase === 'ready') {
-      if (manual) this.#publish({ ...this.status, visible: true })
+      if (manual) {
+        if (this.checking) this.manualCheck = true
+        this.#publish({ ...this.status, visible: true })
+      }
       return false
     }
     if (!manual) {
+      const previousAttempt = this.updateAttempt
       const allowed = await this.#schedule('shouldCheck', this.updateChannel)
+      // A manual or scheduled check may have started (and even finished) during this read.
+      if (this.updateAttempt !== previousAttempt) return false
       if (allowed === false) {
         this.#appendDiagnostic('[updater] automatic check deferred by persistent cooldown')
         return false
