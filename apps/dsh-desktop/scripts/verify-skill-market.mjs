@@ -31,6 +31,7 @@ const checkout = join(home, 'agent-plugins', '.sources', 'desktop-fixture')
 const run = promisify(execFile)
 const skillName = 'desktop-market-check'
 const localName = 'desktop-retained-local-check'
+const suiteDescription = 'Desktop isolated skill market fixture'
 const statePath = join(home, 'agent-plugins', 'state.json')
 const screenshotDirectory = process.env.DSH_DESKTOP_SKILL_MARKET_EVIDENCE
 const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
@@ -173,15 +174,15 @@ async function verifyTranslationHostWiring() {
   assert.deepEqual((await marketSafetyRead(probePath)).translationRequests, [])
   await setTranslation(true)
   await marketSafetyRead(overviewPath)
-  await waitForAsyncPageFunction(page, async () => {
+  const enabled = await waitForAsyncPageFunction(page, async description => {
     const probe = await (await fetch('/api/desktop-skill-market-probe')).json()
-    return probe.translationRequests?.some(request => request.provider === 'google')
-      && probe.translationRequests.some(request => request.provider === 'microsoft')
-  })
-  const enabled = await marketSafetyRead(probePath)
+    // The first catalog batch may contain a preset suite ahead of this fixture.
+    const providers = probe.translationRequests?.filter(request => JSON.stringify(request.body).includes(description))
+      .map(request => request.provider)
+    return providers?.includes('google') && providers.includes('microsoft') ? probe : undefined
+  }, suiteDescription)
   assert.equal(enabled.settings.translationEnabled, true)
   assert.ok(enabled.translationRequests.every(request => request.method === 'POST'))
-  assert.ok(enabled.translationRequests.some(request => JSON.stringify(request.body).includes('Desktop isolated skill market fixture')))
   await marketSafetyRead(translationPath, documentTarget)
   await waitForAsyncPageFunction(page, async target => {
     const overview = await (await fetch('/api/agent-plugins/overview')).json()
@@ -189,7 +190,8 @@ async function verifyTranslationHostWiring() {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(target),
     })).json()
     return (overview.translationPending ?? 0) === 0
-      && overview.suites.some(suite => suite.translatedDescription?.includes('隔离供应商翻译结果'))
+      && overview.suites.some(suite => suite.sourceId === target.sourceId && suite.suiteId === target.suiteId
+        && suite.translatedDescription?.includes('隔离供应商翻译结果'))
       && translated.pending === 0 && translated.text?.includes('隔离供应商翻译结果')
   }, documentTarget)
   assert.ok((await marketSafetyRead(probePath)).translationRequests.some(request => JSON.stringify(request.body).includes('Read user notes')))
@@ -214,7 +216,7 @@ try {
   assert.equal(JSON.parse(await readFile(controlSentinel, 'utf8')).event, 'started')
   await assert.rejects(readFile(sharedMcp.sentinelPath), { code: 'ENOENT' })
   await writeFile(join(source, '.claude-plugin', 'plugin.json'), JSON.stringify({
-    name: 'desktop-market-suite', version: '1.0.0', description: 'Desktop isolated skill market fixture',
+    name: 'desktop-market-suite', version: '1.0.0', description: suiteDescription,
   }))
   const skill = name => `---\nname: ${name}\ndescription: Isolated Desktop skill acceptance fixture\n---\n\nRead user notes and return a concise summary.\n`
   await writeFile(join(source, 'skills', skillName, 'SKILL.md'), skill(skillName))

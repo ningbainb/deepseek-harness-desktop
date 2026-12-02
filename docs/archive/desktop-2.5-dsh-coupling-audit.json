@@ -8731,7 +8731,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-skill-market.mjs",
-      "line": 43,
+      "line": 44,
       "operation": "DSH_HOME"
     },
     {
