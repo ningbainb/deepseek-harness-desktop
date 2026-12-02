@@ -30,7 +30,7 @@ import { bindScreenshotComposer, getScreenshotBridge, type ScreenshotTarget } fr
 import { ScreenshotButton } from './ScreenshotButton.tsx'
 import { DragFileInlay, type DragFileInjected } from './drag/DragFileInlay.tsx'
 import { insertPathIntoDraft } from './drag/file-drag.ts'
-import { FileAttachmentQueue, uploadAttachment, checkAttachment, summarizeAttachment } from './drag/attachments.ts'
+import { FileAttachmentQueue, replaceAttachmentText, uploadAttachment, checkAttachment, summarizeAttachment } from './drag/attachments.ts'
 import { observeNativeUploadEvents } from './drag/native-upload-events.ts'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { openNativePreview } from './native-preview.ts'
@@ -116,17 +116,17 @@ export function apply(ctx: ClientContext): void {
       let queue = fileQueues.get(sessionId)
       if (!queue) {
         const shell = conversation.input.for(actx)
+        const replace = (from: string, to: string, offset?: number): boolean => {
+          const next = replaceAttachmentText(shell.state.getSnapshot().draft, from, to, offset)
+          if (next === undefined) return false
+          shell.setDraft(next)
+          return shell.state.getSnapshot().draft === next
+        }
         queue = new FileAttachmentQueue({
           read: () => shell.state.getSnapshot().draft,
           insert: reference => insertPath(sessionId, reference),
-          remove: reference => shell.setDraft(shell.state.getSnapshot().draft.replace(reference, '')),
-          replace: (from, to) => {
-            const draft = shell.state.getSnapshot().draft
-            if (!draft.includes(from)) return false
-            const next = draft.replace(from, () => to)
-            shell.setDraft(next)
-            return shell.state.getSnapshot().draft === next
-          },
+          remove: (reference, offset) => { replace(reference, '', offset) },
+          replace,
           subscribe: listener => shell.state.subscribe(listener),
         }, (file, signal) => uploadAttachment(sessionId, file, signal), path => checkAttachment(sessionId, path),
         'dshDesktop' in globalThis ? (path, signal) => summarizeAttachment(sessionId, path, signal) : undefined)

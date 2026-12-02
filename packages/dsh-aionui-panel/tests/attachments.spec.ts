@@ -1,15 +1,17 @@
 import { expect, it, vi } from 'vitest'
-import { FileAttachmentQueue, attachmentReference } from '../src/client/drag/attachments.ts'
+import { FileAttachmentQueue, attachmentReference, replaceAttachmentText } from '../src/client/drag/attachments.ts'
+import { insertPathIntoDraft } from '../src/client/drag/file-drag.ts'
 
-function draft() {
-  let text = 'keep my draft'
+function draft(text = 'keep my draft') {
   const listeners = new Set<() => void>()
-  return { read: () => text, insert: (reference: string) => { text += '\n' + reference; for (const fn of listeners) fn(); return true }, remove: (reference: string) => { text = text.replace(reference, ''); for (const fn of listeners) fn() }, replace: (from: string, to: string) => {
-    if (!text.includes(from)) return false
-    text = text.replace(from, () => to)
-    for (const fn of listeners) fn()
-    return true
-  }, subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } } }
+  const set = (value: string) => { text = value; for (const fn of listeners) fn(); return true }
+  const replace = (from: string, to: string, offset?: number) => {
+    const next = replaceAttachmentText(text, from, to, offset)
+    return next !== undefined && set(next)
+  }
+  return { read: () => text, insert: (reference: string) => set(insertPathIntoDraft(text, reference)),
+    remove: (reference: string, offset?: number) => replace(reference, '', offset), replace,
+    subscribe: (fn: () => void) => { listeners.add(fn); return () => { listeners.delete(fn) } } }
 }
 it('serializes mixed files, retains failed items and does not erase the draft', async () => {
   const telemetry = vi.fn()
@@ -161,4 +163,73 @@ it('keeps an attachment link quoted inside a document excerpt out of the reopene
     expect(check).toHaveBeenCalledExactlyOnceWith('./.dsh-attachments/owner/file/notes.pdf')
     expect(input.read()).toContain(quoted)
   } finally { reopened.dispose() }
+})
+
+it.each([
+  ['Compare [draft totals', 'notes.pdf'],
+  ['Keep [unfinished](<./.dsh-attachments/broken', 'notes.pdf'],
+  ['Compare ]draft] and [new amount', 'year [Q1] [final]#.pdf'],
+  [String.raw`Look at \[draft notes`, 'partial[name.pdf'],
+  [String.raw`Keep C:\logs and [unclosed \\`, 'end]name.pdf'],
+])('removing the dropped file preserves the complete draft %s', async (prefix, name) => {
+  const input = draft(prefix)
+  const path = './.dsh-attachments/owner/file/' + name
+  const queue = new FileAttachmentQueue(input, async () => ({ path }))
+  try {
+    queue.add([new File(['pdf'], name)])
+    await vi.waitFor(() => expect(queue.snapshot()[0]?.state).toBe('ready'))
+    const [entry] = queue.snapshot()
+    const attached = input.read()
+    queue.remove(entry!.id)
+    expect(input.read()).toBe(prefix + ' ')
+    expect(entry!.name).toBe(name)
+    expect(attached).toBe(insertPathIntoDraft(prefix, attachmentReference(name, path)))
+    expect(queue.snapshot()).toHaveLength(0)
+    const saved = draft(attached)
+    const reopened = new FileAttachmentQueue(saved, vi.fn())
+    try {
+      expect(reopened.snapshot().map(item => item.name)).toEqual([name])
+      reopened.remove(reopened.snapshot()[0]!.id)
+      expect(saved.read()).toBe(prefix + ' ')
+    } finally { reopened.dispose() }
+  } finally { queue.dispose() }
+})
+
+it('restores only unescaped link openers and decodes escaped filename characters', () => {
+  const name = String.raw`old\path[Q1].pdf`
+  const reference = attachmentReference(name, './.dsh-attachments/owner/file/old.pdf')
+  for (const count of [1, 2, 3, 4]) {
+    const prefix = '\\'.repeat(count)
+    const input = draft(prefix + reference)
+    const queue = new FileAttachmentQueue(input, vi.fn())
+    try {
+      if (count % 2) {
+        expect(queue.snapshot()).toHaveLength(0)
+        expect(input.read()).toBe(prefix + reference)
+      } else {
+        expect(queue.snapshot().map(item => item.name)).toEqual([name])
+        queue.remove(queue.snapshot()[0]!.id)
+        expect(input.read()).toBe(prefix)
+      }
+    } finally { queue.dispose() }
+  }
+})
+
+it('switches and removes a real reference without altering an identical escaped example earlier in the draft', async () => {
+  const reference = attachmentReference('notes.pdf', './.dsh-attachments/owner/file/notes.pdf')
+  const example = 'Literal \\' + reference
+  const input = draft(example)
+  input.insert(reference)
+  const queue = new FileAttachmentQueue(input, vi.fn(), undefined, async () => 'private excerpt')
+  try {
+    const [entry] = queue.snapshot()
+    expect(queue.snapshot()).toHaveLength(1)
+    await queue.useSummary(entry!.id)
+    expect(input.read()).toContain(example + ' ' + reference + '\n\n<!-- dsh-document-excerpt -->')
+    queue.useReference(entry!.id)
+    expect(input.read()).toBe(example + ' ' + reference)
+    queue.remove(entry!.id)
+    expect(input.read()).toBe(example + ' ')
+    expect(queue.snapshot()).toHaveLength(0)
+  } finally { queue.dispose() }
 })

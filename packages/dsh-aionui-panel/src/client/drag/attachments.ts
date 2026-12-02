@@ -3,15 +3,15 @@ import { isIngestibleDocument } from '../../core/document-attachment.ts'
 
 export interface FileEntry {
   id: string; name: string; size: number; state: 'pending' | 'ready' | 'failed'; error?: string
-  reference?: string; file?: File; abort?: AbortController
+  reference?: string; referenceOffset?: number; file?: File; abort?: AbortController
   identity?: string; duplicate?: boolean
   path?: string; summaryState?: 'loading' | 'ready' | 'failed'; summaryBlock?: string
 }
 export interface AttachmentDraft {
   read(): string
   insert(reference: string): boolean
-  remove(reference: string): void
-  replace?(from: string, to: string): boolean
+  remove(reference: string, offset?: number): void
+  replace?(from: string, to: string, offset?: number): boolean
   subscribe(fn: () => void): () => void
 }
 export type UploadFile = (file: File, signal: AbortSignal) => Promise<{ path: string }>
@@ -28,6 +28,11 @@ function excerptAfter(text: string, start: number): string | undefined {
   const next = text.indexOf(EXCERPT_START, content)
   if (next >= 0 && next < end) return
   return text.slice(start, end + EXCERPT_END.length)
+}
+
+export function replaceAttachmentText(draft: string, from: string, to: string, offset = draft.indexOf(from)): string | undefined {
+  if (offset < 0 || !draft.startsWith(from, offset)) return
+  return draft.slice(0, offset) + to + draft.slice(offset + from.length)
 }
 
 export function attachmentReference(name: string, path: string): string {
@@ -54,7 +59,12 @@ export class FileAttachmentQueue {
     let excerptEnd = 0
     const references = new Set<string>()
     const text = this.draft.read()
-    for (const match of text.matchAll(/\[((?:\\.|[^\]\\\n])+)\]\(<(\.\/\.dsh-attachments\/[^>\n]+)>\)/g)) {
+    // Consume Markdown escapes before looking for an opening bracket. A raw
+    // opening bracket inside a label starts a new candidate, so preceding
+    // user text cannot become part of the generated attachment label. The
+    // destination uses encodeURI, so raw spaces and angle brackets end it.
+    for (const match of text.matchAll(/\\[\\[\]]|\[((?:\\[\\[\]]|[^\[\]\\\n])+)\]\(<(\.\/\.dsh-attachments\/[^<>\s]+)>\)/g)) {
+      if (match[1] === undefined) continue
       if (match.index < excerptEnd) continue
       const start = match.index + match[0].length
       const summaryBlock = excerptAfter(text, start)
@@ -63,6 +73,7 @@ export class FileAttachmentQueue {
       references.add(match[0])
       const existing = this.entries.find(entry => entry.reference === match[0])
       if (existing) {
+        existing.referenceOffset = match.index
         if (existing.summaryBlock !== summaryBlock) {
           existing.summaryBlock = summaryBlock
           existing.summaryState = summaryBlock ? 'ready' : undefined
@@ -72,7 +83,7 @@ export class FileAttachmentQueue {
       }
       changed = true
       const check = this.check
-      const entry: FileEntry = { id: crypto.randomUUID(), name: match[1]!.replace(/\\([\\[\]])/g, '$1'), size: 0, state: check ? 'pending' : 'ready', reference: match[0], path: match[2] }
+      const entry: FileEntry = { id: crypto.randomUUID(), name: match[1].replace(/\\([\\[\]])/g, '$1'), size: 0, state: check ? 'pending' : 'ready', reference: match[0], referenceOffset: match.index, path: match[2] }
       if (summaryBlock) {
         entry.summaryBlock = summaryBlock
         entry.summaryState = 'ready'
@@ -116,7 +127,7 @@ export class FileAttachmentQueue {
     if (!entry) return
     entry.abort?.abort()
     this.entries = this.entries.filter(item => item !== entry)
-    if (entry.reference) this.draft.remove(entry.reference + (entry.summaryBlock ?? ''))
+    if (entry.reference) this.draft.remove(entry.reference + (entry.summaryBlock ?? ''), entry.referenceOffset)
     this.publish()
   }
   retry = (id: string): void => {
@@ -129,7 +140,7 @@ export class FileAttachmentQueue {
     const entry = this.entries.find(item => item.id === id)
     if (!entry?.reference) return
     entry.abort?.abort()
-    if (entry.summaryBlock && !this.draft.replace?.(entry.reference + entry.summaryBlock, entry.reference)) return
+    if (entry.summaryBlock && !this.draft.replace?.(entry.reference + entry.summaryBlock, entry.reference, entry.referenceOffset)) return
     entry.summaryState = undefined
     entry.summaryBlock = undefined
     this.publish()
@@ -145,7 +156,7 @@ export class FileAttachmentQueue {
       const summary = await this.summarize!(entry.path, abort.signal)
       if (abort.signal.aborted || this.disposed || !this.entries.includes(entry)) return
       const block = EXCERPT_START + summary.split(/\r?\n/u).map(line => `> ${line}`).join('\n') + EXCERPT_END
-      if (!this.draft.replace?.(entry.reference, entry.reference + block)) throw new Error('draft changed')
+      if (!this.draft.replace?.(entry.reference, entry.reference + block, entry.referenceOffset)) throw new Error('draft changed')
       entry.summaryBlock = block
       entry.summaryState = 'ready'
     } catch {
