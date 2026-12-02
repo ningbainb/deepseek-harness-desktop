@@ -65,7 +65,7 @@ export class RelayConnectionController {
 
   cancel(): RelayConnection {
     // Once an authorized write has started it must settle before another action.
-    if (this.current.phase === 'connecting' || this.current.phase === 'starting') return this.status()
+    if (this.current.phase === 'connecting' || this.current.phase === 'starting' || this.current.phase === 'connected') return this.status()
     this.current = { phase: 'cancelled' }
     this.close()
     return this.status()

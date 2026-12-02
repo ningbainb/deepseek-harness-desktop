@@ -33,6 +33,7 @@ it('requires the exact relay origin and unguessable state, then stores once with
   expect(f.configure).toHaveBeenCalledExactlyOnceWith('test-only-key')
   const returnReceipt = createHash('sha256').update(f.state).digest('hex')
   expect(f.controller.status()).toEqual({ phase: 'connected', returnReceipt })
+  expect(f.controller.cancel()).toEqual({ phase: 'connected', returnReceipt })
   expect(receipt).not.toContain(returnReceipt)
   await expect(f.post()).rejects.toThrow()
 })

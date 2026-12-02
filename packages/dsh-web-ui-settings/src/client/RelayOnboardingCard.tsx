@@ -144,6 +144,8 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   const initialStatus = useRef(true)
   const connectionRevision = useRef(0)
   const starting = useRef(false)
+  const cancelling = useRef<number | undefined>(undefined)
+  const statusRevision = useRef(0)
   const connecting = ['starting', 'pending', 'connecting'].includes(connection.phase)
   const defaultModel = useSyncExternalStore(
     useCallback((listener: () => void) => defaultModelScope?.subscribe(listener) ?? (() => {}), [defaultModelScope]),
@@ -151,19 +153,22 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
   )
 
   const loadStatus = useCallback(async (): Promise<void> => {
+    const revision = ++statusRevision.current
     setLoading(true)
     try {
       const next = await postJson<RelayStatusResponse>(RELAY_STATUS_PATH, {})
+      if (revision !== statusRevision.current) return
       setStatus(next)
       if (initialStatus.current && next.configured) setExpanded(false)
       initialStatus.current = false
       setError(undefined)
     } catch (reason) {
+      if (revision !== statusRevision.current) return
       initialStatus.current = false
       setStatus(null)
       setError(errorText(reason instanceof RelayClientError ? reason.code : 'request-failed', t))
     } finally {
-      setLoading(false)
+      if (revision === statusRevision.current) setLoading(false)
     }
   }, [t])
 
@@ -175,8 +180,21 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
     void postJson<RelayConnectResponse>(RELAY_CONNECT_STATUS_PATH, {}).then(result => {
       if (!disposed && revision === connectionRevision.current) setConnection(result.connection)
     }).catch(() => {})
-    return () => { disposed = true; connectionRevision.current++ }
+    return () => { disposed = true; connectionRevision.current++; statusRevision.current++ }
   }, [loadStatus])
+
+  const updateConnection = useCallback((next: RelayConnection) => {
+    setConnection(next)
+    if (['pending', 'connecting', 'starting'].includes(next.phase)) return
+    connectionRevision.current++
+    if (next.phase === 'connected') {
+      reportBaiAcquisition('succeeded', 'browser')
+      setApiKey('')
+      setNotice(t('connected'))
+      announceRelayModels('browser', next.returnReceipt)
+      void loadStatus()
+    }
+  }, [loadStatus, t])
 
   useEffect(() => {
     if (!connecting) return
@@ -191,12 +209,12 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
       const revision = connectionRevision.current
       try {
         const result = await postJson<RelayConnectResponse>(RELAY_CONNECT_STATUS_PATH, {})
-        if (disposed || revision !== connectionRevision.current) return
-        setConnection(result.connection)
-        if (result.connection.phase === 'connected') {
-          reportBaiAcquisition('succeeded', 'browser')
-          setApiKey(''); setNotice(t('connected')); announceRelayModels('browser', result.connection.returnReceipt); await loadStatus()
+        if (disposed) return
+        if (revision !== connectionRevision.current) {
+          timer = setTimeout(() => { void poll() }, 1000)
+          return
         }
+        updateConnection(result.connection)
         if (['pending', 'connecting', 'starting'].includes(result.connection.phase)) timer = setTimeout(() => { void poll() }, 1000)
       } catch { if (!disposed) timer = setTimeout(() => { void poll() }, 2000) }
       finally { checking = false }
@@ -205,7 +223,7 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
     window.addEventListener('focus', checkNow)
     timer = setTimeout(checkNow, 1000)
     return () => { disposed = true; clearTimeout(timer); window.removeEventListener('focus', checkNow) }
-  }, [connecting, loadStatus, t])
+  }, [connecting, updateConnection])
 
   const openBrowser = useRelayBrowser(t('errorOpenBrowser'), setError)
 
@@ -226,12 +244,17 @@ export function RelayOnboardingCard(props: RelayOnboardingCardProps) {
     } finally { starting.current = false }
   }
   const cancel = async () => {
+    const revision = connectionRevision.current
+    if (cancelling.current === revision) return
+    cancelling.current = revision
     try {
       const result = await postJson<RelayConnectResponse>(RELAY_CONNECT_CANCEL_PATH, {})
+      if (revision !== connectionRevision.current) return
       connectionRevision.current++
-      setConnection(result.connection)
+      updateConnection(result.connection)
     }
-    catch { setError(t('errorConnect')) }
+    catch { if (revision === connectionRevision.current) setError(t('errorConnect')) }
+    finally { if (cancelling.current === revision) cancelling.current = undefined }
   }
 
   const configure = (event: React.FormEvent<HTMLFormElement>): void => {

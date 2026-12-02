@@ -201,6 +201,45 @@ describe('RelayOnboardingCard external links', () => {
     expect(screen.getByRole('button', { name: t('cancelConnect') })).toBeTruthy()
   })
 
+  it('refreshes account status when browser authorization finishes before cancellation', async () => {
+    let completed = false
+    const readAccount = vi.fn(() => Response.json({ ok: true, configured: completed, writable: true, modelCount: 0, models: [] }))
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.endsWith('/connect/status')) return Response.json({ ok: true, connection: { phase: 'pending' } })
+      if (path.endsWith('/connect/cancel')) {
+        completed = true
+        return Response.json({ ok: true, connection: { phase: 'connected' } })
+      }
+      return readAccount()
+    }))
+    render(<RelayOnboardingCard t={t} />)
+    fireEvent.click(await screen.findByRole('button', { name: t('cancelConnect') }))
+    await waitFor(() => expect(readAccount).toHaveBeenCalledTimes(2))
+    expect(screen.getByText(t('connected'))).toBeTruthy()
+  })
+
+  it('ignores a delayed cancel response after polling sees cancellation and the user retries', async () => {
+    let finishCancel!: (response: Response) => void
+    let phase = 'pending'
+    const cancel = vi.fn(() => new Promise<Response>(resolve => { phase = 'cancelled'; finishCancel = resolve }))
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path.endsWith('/connect/cancel')) return cancel()
+      if (path.endsWith('/connect')) phase = 'pending'
+      if (path.endsWith('/connect/status') || path.endsWith('/connect')) return Response.json({ ok: true, connection: { phase } })
+      return Response.json({ ok: true, configured: false, writable: true, modelCount: 0, models: [] })
+    }))
+    render(<RelayOnboardingCard t={t} />)
+    const button = await screen.findByRole('button', { name: t('cancelConnect') })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    fireEvent.focus(window)
+    fireEvent.click(await screen.findByRole('button', { name: t('connect') }))
+    await screen.findByRole('button', { name: t('cancelConnect') })
+    await act(async () => finishCancel(Response.json({ ok: true, connection: { phase: 'cancelled' } })))
+    expect(screen.getByRole('button', { name: t('cancelConnect') })).toBeTruthy()
+  })
+
   it('offers direct bai login in the compact Models row before revealing connection details', async () => {
     const requests = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input)
