@@ -1,19 +1,26 @@
 diff --git a/client-inline.js b/client-inline.js
-index 8912eaa..fd8ccfb 100644
+index 8912eaa..4dd52d7 100644
 --- a/client-inline.js
 +++ b/client-inline.js
-@@ -37,6 +37,10 @@ function canShowGhost(input, result, key) {
+@@ -37,6 +37,17 @@ function canShowGhost(input, result, key) {
          const t=ctx.locale.bind(NS);
          const listeners=new Set();
          let preference=readPrefs();
 +        // Retain already-requested results across session switches, without sending text again.
 +        const predictions=new Map();
-+        const clearPredictions=()=>{for(const row of predictions.values())row.controller.abort();predictions.clear();};
-+        ctx.effect(()=>()=>clearPredictions());
++        // Preference changes cancel pending work. A completed local result may
++        // be shown again only for its original session, turn, route and budget.
++        const clearPredictions=(all=false)=>{
++          for(const [id,row] of predictions){
++            if(!all&&row.completed&&!row.controller.signal.aborted)continue;
++            row.controller.abort();predictions.delete(id);
++          }
++        };
++        ctx.effect(()=>()=>clearPredictions(true));
          const dismissedKeys=new Map();
          const diagnostics=new Map();
          const diagnosticListeners=new Set();
-@@ -50,7 +54,23 @@ function canShowGhost(input, result, key) {
+@@ -50,7 +61,23 @@ function canShowGhost(input, result, key) {
          };
          const subscribe=fn=>{listeners.add(fn);return()=>listeners.delete(fn);};
          const snapshot=()=>preference;
@@ -38,7 +45,7 @@ index 8912eaa..fd8ccfb 100644
          function Settings() {
            React.useSyncExternalStore(fn=>ctx.locale.subscribe(fn),()=>ctx.locale.getSnapshot());
            const prefs=React.useSyncExternalStore(subscribe,snapshot);
-@@ -91,46 +111,76 @@ function canShowGhost(input, result, key) {
+@@ -91,46 +118,79 @@ function canShowGhost(input, result, key) {
            const attachments=props.useInput(s=>s.attachmentIds.length);
            const running=props.useSession(s=>s.running);
            const blank=props.useSession(s=>s.blank);
@@ -123,8 +130,11 @@ index 8912eaa..fd8ccfb 100644
 +              watch.floor=boundary;
 +              const controller=new AbortController();
 +              const route=prefs.route?JSON.parse(prefs.route):JSON.parse(modelJSON);
-+              const task=call({action:'predict',budget:prefs.budget,...route?{provider:route.provider,model:route.model}:{}},controller.signal,{observedAt,completedSeq:boundary});
-+              const row={key,controller,task};
++              const row={key,controller,completed:false};
++              row.task=call({action:'predict',budget:prefs.budget,...route?{provider:route.provider,model:route.model}:{}},controller.signal,{observedAt,completedSeq:boundary}).then(value=>{
++                row.completed=!!value.suggestion;
++                return value;
++              });
 +              existing?.controller.abort();
 +              predictions.delete(props.sessionId);predictions.set(props.sessionId,row);
 +              if(predictions.size>64){const oldest=predictions.keys().next().value;predictions.get(oldest).controller.abort();predictions.delete(oldest);}
@@ -136,21 +146,28 @@ index 8912eaa..fd8ccfb 100644
            const dismiss=()=>{dismissedKeys.set(props.sessionId,key);if(dismissedKeys.size>64)dismissedKeys.delete(dismissedKeys.keys().next().value);setDismissed(true);requestRef.current?.abort();};
            React.useEffect(()=>{if(draft!==''||attachments>0) dismiss();},[draft,attachments,key]);
 diff --git a/client-source.js b/client-source.js
-index 9a15811..8bdb066 100644
+index 9a15811..c86400a 100644
 --- a/client-source.js
 +++ b/client-source.js
-@@ -21,6 +21,10 @@ window.__ModuleLoader__.load({
+@@ -21,6 +21,17 @@ window.__ModuleLoader__.load({
          const t=ctx.locale.bind(NS);
          const listeners=new Set();
          let preference=readPrefs();
 +        // Retain already-requested results across session switches, without sending text again.
 +        const predictions=new Map();
-+        const clearPredictions=()=>{for(const row of predictions.values())row.controller.abort();predictions.clear();};
-+        ctx.effect(()=>()=>clearPredictions());
++        // Preference changes cancel pending work. A completed local result may
++        // be shown again only for its original session, turn, route and budget.
++        const clearPredictions=(all=false)=>{
++          for(const [id,row] of predictions){
++            if(!all&&row.completed&&!row.controller.signal.aborted)continue;
++            row.controller.abort();predictions.delete(id);
++          }
++        };
++        ctx.effect(()=>()=>clearPredictions(true));
          const dismissedKeys=new Map();
          const diagnostics=new Map();
          const diagnosticListeners=new Set();
-@@ -34,7 +38,23 @@ window.__ModuleLoader__.load({
+@@ -34,7 +45,23 @@ window.__ModuleLoader__.load({
          };
          const subscribe=fn=>{listeners.add(fn);return()=>listeners.delete(fn);};
          const snapshot=()=>preference;
@@ -175,7 +192,7 @@ index 9a15811..8bdb066 100644
          function Settings() {
            React.useSyncExternalStore(fn=>ctx.locale.subscribe(fn),()=>ctx.locale.getSnapshot());
            const prefs=React.useSyncExternalStore(subscribe,snapshot);
-@@ -75,46 +95,76 @@ window.__ModuleLoader__.load({
+@@ -75,46 +102,79 @@ window.__ModuleLoader__.load({
            const attachments=props.useInput(s=>s.attachmentIds.length);
            const running=props.useSession(s=>s.running);
            const blank=props.useSession(s=>s.blank);
@@ -260,8 +277,11 @@ index 9a15811..8bdb066 100644
 +              watch.floor=boundary;
 +              const controller=new AbortController();
 +              const route=prefs.route?JSON.parse(prefs.route):JSON.parse(modelJSON);
-+              const task=call({action:'predict',budget:prefs.budget,...route?{provider:route.provider,model:route.model}:{}},controller.signal,{observedAt,completedSeq:boundary});
-+              const row={key,controller,task};
++              const row={key,controller,completed:false};
++              row.task=call({action:'predict',budget:prefs.budget,...route?{provider:route.provider,model:route.model}:{}},controller.signal,{observedAt,completedSeq:boundary}).then(value=>{
++                row.completed=!!value.suggestion;
++                return value;
++              });
 +              existing?.controller.abort();
 +              predictions.delete(props.sessionId);predictions.set(props.sessionId,row);
 +              if(predictions.size>64){const oldest=predictions.keys().next().value;predictions.get(oldest).controller.abort();predictions.delete(oldest);}
@@ -273,21 +293,28 @@ index 9a15811..8bdb066 100644
            const dismiss=()=>{dismissedKeys.set(props.sessionId,key);if(dismissedKeys.size>64)dismissedKeys.delete(dismissedKeys.keys().next().value);setDismissed(true);requestRef.current?.abort();};
            React.useEffect(()=>{if(draft!==''||attachments>0) dismiss();},[draft,attachments,key]);
 diff --git a/client.js b/client.js
-index 8912eaa..fd8ccfb 100644
+index 8912eaa..4dd52d7 100644
 --- a/client.js
 +++ b/client.js
-@@ -37,6 +37,10 @@ function canShowGhost(input, result, key) {
+@@ -37,6 +37,17 @@ function canShowGhost(input, result, key) {
          const t=ctx.locale.bind(NS);
          const listeners=new Set();
          let preference=readPrefs();
 +        // Retain already-requested results across session switches, without sending text again.
 +        const predictions=new Map();
-+        const clearPredictions=()=>{for(const row of predictions.values())row.controller.abort();predictions.clear();};
-+        ctx.effect(()=>()=>clearPredictions());
++        // Preference changes cancel pending work. A completed local result may
++        // be shown again only for its original session, turn, route and budget.
++        const clearPredictions=(all=false)=>{
++          for(const [id,row] of predictions){
++            if(!all&&row.completed&&!row.controller.signal.aborted)continue;
++            row.controller.abort();predictions.delete(id);
++          }
++        };
++        ctx.effect(()=>()=>clearPredictions(true));
          const dismissedKeys=new Map();
          const diagnostics=new Map();
          const diagnosticListeners=new Set();
-@@ -50,7 +54,23 @@ function canShowGhost(input, result, key) {
+@@ -50,7 +61,23 @@ function canShowGhost(input, result, key) {
          };
          const subscribe=fn=>{listeners.add(fn);return()=>listeners.delete(fn);};
          const snapshot=()=>preference;
@@ -312,7 +339,7 @@ index 8912eaa..fd8ccfb 100644
          function Settings() {
            React.useSyncExternalStore(fn=>ctx.locale.subscribe(fn),()=>ctx.locale.getSnapshot());
            const prefs=React.useSyncExternalStore(subscribe,snapshot);
-@@ -91,46 +111,76 @@ function canShowGhost(input, result, key) {
+@@ -91,46 +118,79 @@ function canShowGhost(input, result, key) {
            const attachments=props.useInput(s=>s.attachmentIds.length);
            const running=props.useSession(s=>s.running);
            const blank=props.useSession(s=>s.blank);
@@ -397,8 +424,11 @@ index 8912eaa..fd8ccfb 100644
 +              watch.floor=boundary;
 +              const controller=new AbortController();
 +              const route=prefs.route?JSON.parse(prefs.route):JSON.parse(modelJSON);
-+              const task=call({action:'predict',budget:prefs.budget,...route?{provider:route.provider,model:route.model}:{}},controller.signal,{observedAt,completedSeq:boundary});
-+              const row={key,controller,task};
++              const row={key,controller,completed:false};
++              row.task=call({action:'predict',budget:prefs.budget,...route?{provider:route.provider,model:route.model}:{}},controller.signal,{observedAt,completedSeq:boundary}).then(value=>{
++                row.completed=!!value.suggestion;
++                return value;
++              });
 +              existing?.controller.abort();
 +              predictions.delete(props.sessionId);predictions.set(props.sessionId,row);
 +              if(predictions.size>64){const oldest=predictions.keys().next().value;predictions.get(oldest).controller.abort();predictions.delete(oldest);}

@@ -94,7 +94,8 @@ function storageHub() {
 
 function mount(source, page) {
   const entries = new Map(), cleanups = [], subscriptions = [], effects = [], timers = new Map()
-  const refs = [], requests = []
+  const refs = [], requests = [], states = [], responses = new Map()
+  let stateIndex, sessionKey, overlay
   let refIndex = 0, watchEffect, watchCleanup
   let plugin, changes = 0, timerId = 0, pendingSignal
   const React = {
@@ -103,7 +104,12 @@ function mount(source, page) {
       subscriptions.push(subscribe(() => { changes++ }))
       return snapshot()
     },
-    useState: value => [value, () => {}],
+    useState(value) {
+      if (stateIndex === undefined) return [value, () => {}]
+      const i = stateIndex++
+      if (!(i in states)) states[i] = value
+      return [states[i], next => { states[i] = next }]
+    },
     useRef: value => refs[refIndex++] ??= { current: value },
     useEffect: (run, dependencies) => { effects.push({ run, dependencies }) },
   }
@@ -123,7 +129,8 @@ function mount(source, page) {
       const body = JSON.parse(options.body)
       requests.push(body)
       if (body.request.action === 'observe') return Promise.resolve({ ok: true, json: async () => ({ observedAt: 'test-token' }) })
-      pendingSignal = options.signal; return new Promise(() => {})
+      pendingSignal = options.signal
+      return new Promise(resolve => responses.set(body.sessionId, suggestion => resolve({ ok: true, json: async () => ({ suggestion }) })))
     },
   })
   runInContext(source, context)
@@ -143,6 +150,8 @@ function mount(source, page) {
     controls, timers, requests,
     get changes() { return changes },
     get pendingSignal() { return pendingSignal },
+    finish(id, suggestion) { assert.ok(responses.has(id)); responses.get(id)(suggestion); responses.delete(id) },
+    get overlay() { return overlay },
     preference() { const [enabled, route, budget] = controls(); return { enabled: enabled.props.checked, route: route.props.value, budget: budget.props.value } },
     set(index, value) { controls()[index].props.onChange({ target: index === 0 ? { checked: value } : { value } }) },
     predictionEffect(draft = '', { sessionId = 'existing-session', boundary = 1, running = false } = {}) {
@@ -157,7 +166,9 @@ function mount(source, page) {
         inputActions: { captureInsertion() { throw Error('must not change draft') }, insertText() { throw Error('must not change draft') } },
       }
       const entry = entries.get('prompt-pilot-inline')(props)
-      entry.type(entry.props)
+      if (sessionKey !== sessionId) { refs.length = states.length = 0; sessionKey = sessionId }
+      stateIndex = 0
+      try { overlay = entry.type(entry.props) } finally { stateIndex = undefined }
       if (effects.length === 3) return effects[0] // Original archive has no observation effect.
       const [watch, prediction] = effects
       if (!watchEffect || watch.dependencies.some((item, i) => item !== watchEffect.dependencies[i])) {
@@ -394,4 +405,39 @@ test('published patch hash matches the lockfile pin and both package resolutions
   const lock = readFileSync(new URL('../../../pnpm-lock.yaml', import.meta.url), 'utf8')
   assert.ok(lock.includes(`'@local/dsh-prompt-pilot@1.2.3': ${hash}`))
   assert.equal(lock.split(`dsh-prompt-pilot-1.2.3.tgz(patch_hash=${hash})`).length - 1, 2)
+})
+test('completed suggestion survives preference changes in another session without generating again', async () => {
+  const hub = storageHub(), main = mount(candidate.get('client.js'), hub.connect()), dock = mount(candidate.get('client.js'), hub.connect())
+  let cleanup
+  async function render(id, boundary, draft = '') {
+    cleanup?.()
+    const props = { sessionId: id, boundary }
+    cleanup = main.predictionEffect(draft, props).run()
+    for (const [timer, run] of main.timers) { main.timers.delete(timer); await run() }
+    await new Promise(resolve => setImmediate(resolve))
+    main.predictionEffect(draft, props)
+    return main.overlay
+  }
+  function change(control, value) { dock.set(control, value); hub.flush() }
+  const predictions = () => main.requests.filter(r => r.request.action === 'predict').map(r => r.sessionId)
+  const cssSuggestion = text => Array.from(text, ch => '\\' + ch.codePointAt(0).toString(16) + ' ').join('')
+  await render('A', -1); await render('A', 5)
+  await render('B', -1); await render('B', 8)
+  main.finish('B', 'Bravo'); main.finish('A', 'Alpha')
+  await new Promise(resolve => setImmediate(resolve))
+  const first = await render('A', 5)
+  assert.ok(first.children.some(child => child.type === 'style' && child.children[0].includes(cssSuggestion('Alpha'))))
+  await render('B', 8, 'unsent')
+  change(0, false); assert.equal(await render('A', 5), null)
+  change(2, 'balanced'); change(0, true); assert.equal(await render('A', 5), null)
+  change(1, '{"provider":"other","model":"different"}'); change(2, 'eco')
+  assert.equal(await render('A', 5), null)
+  await render('B', 8, 'unsent')
+  change(1, '')
+  const restored = await render('A', 5)
+  assert.ok(restored, 'restore the completed A suggestion for the original model and budget')
+  assert.ok(restored.children.some(child => child.type === 'style' && child.children[0].includes(cssSuggestion('Alpha'))))
+  assert.equal(await render('B', 8, 'unsent'), null)
+  assert.deepEqual(predictions(), ['A', 'B'])
+  cleanup?.(); main.dispose(); dock.dispose()
 })

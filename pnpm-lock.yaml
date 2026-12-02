@@ -60,7 +60,7 @@ patchedDependencies:
   '@linxin666/dsh-desktop-launcher@0.3.13': a2d8080ff8fd7e9480adbfbcd25f967db526048a3e9d8cdcae82faf3d483d3c0
   '@linxin666/dsh-pet@0.4.4': 1b1b0934a9879dda692cb8dd828e6c23f7120cd539dfa15ffe87de71c8998fab
   '@linxin666/dsh-usage@0.4.10': d3227af845d85c781a0be4028906e13ffb1ef77ca71abc46ef1ab78a931c0f46
-  '@local/dsh-prompt-pilot@1.2.3': b34b3ba84ddac452bbce099535aaf627e01be650f4ffbf543cdb7d175cd29e44
+  '@local/dsh-prompt-pilot@1.2.3': 4c8b9b11473732195174a7f37375a830eb5ec6c034f846eaae649f392c6952c1
   dsh-agent-plugins-market@0.11.1: 1a433029a195ea716f858b14672a041631034bc01967e3785552e38611c4c95f
   dsh-better-sidebar@0.24.1: 723b3671adcb7d1b9ef9d7a197ffee9f04581c9d61ddd1dead1f25e70a500439
   dsh-dafeiyu-pet@0.2.0: 08854aaed6f6724c501623033823dea79719afa07fb1cb74bcdc4687300eba8e
@@ -494,7 +494,7 @@ importers:
         version: link:../../packages/dsh-web-ui-all
       '@local/dsh-prompt-pilot':
         specifier: file:../../vendor/plugins-20261026/dsh-prompt-pilot-1.2.3.tgz
-        version: file:vendor/plugins-20261026/dsh-prompt-pilot-1.2.3.tgz(patch_hash=b34b3ba84ddac452bbce099535aaf627e01be650f4ffbf543cdb7d175cd29e44)
+        version: file:vendor/plugins-20261026/dsh-prompt-pilot-1.2.3.tgz(patch_hash=4c8b9b11473732195174a7f37375a830eb5ec6c034f846eaae649f392c6952c1)
       '@ningbainb/dsh-agent-inbox':
         specifier: workspace:*
         version: link:../../packages/dsh-agent-inbox
@@ -21160,7 +21160,7 @@ snapshots:
       - react
       - react-dom
 
-  '@local/dsh-prompt-pilot@file:vendor/plugins-20261026/dsh-prompt-pilot-1.2.3.tgz(patch_hash=b34b3ba84ddac452bbce099535aaf627e01be650f4ffbf543cdb7d175cd29e44)':
+  '@local/dsh-prompt-pilot@file:vendor/plugins-20261026/dsh-prompt-pilot-1.2.3.tgz(patch_hash=4c8b9b11473732195174a7f37375a830eb5ec6c034f846eaae649f392c6952c1)':
     dependencies:
       zod: 4.5.4
 
