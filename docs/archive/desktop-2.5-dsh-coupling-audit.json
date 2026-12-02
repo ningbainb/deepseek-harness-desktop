@@ -8107,7 +8107,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-dock-settings.mjs",
-      "line": 157,
+      "line": 181,
       "operation": "DSH_HOME"
     },
     {

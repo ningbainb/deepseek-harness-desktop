@@ -965,7 +965,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-discovery-surfaces.mjs | 82 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dock-clarity.mjs | 74 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dock-model-catalog.mjs | 41 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-dock-settings.mjs | 157 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-dock-settings.mjs | 181 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dsh-host-catalog.mjs | 26 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-encrypted-sync.mjs | 80 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-gemini-remote-settings.mjs | 77 | DSH_HOME |
