@@ -18,7 +18,7 @@ import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:p
 import { isScalar, parseDocument, visit } from 'yaml'
 
 import { UserPluginArchive } from '../user-plugin-archive.mjs'
-import { lstatIfPresent, pathExists, syncDirectory } from '../profile-files.mjs'
+import { lstatIfPresent, pathExists, syncDirectory, writeDurableJournal } from '../profile-files.mjs'
 
 export const PLUGIN_TRANSACTION_SCHEMA_VERSION = 1
 
@@ -219,31 +219,6 @@ async function writeExclusiveJson(path, value) {
   await syncDirectory(dirname(path))
 }
 
-async function replaceJson(path, value) {
-  const temporary = `${path}.tmp-${process.pid}-${Date.now()}`
-  const displaced = `${path}.old-${process.pid}-${Date.now()}`
-  await writeExclusiveJson(temporary, value)
-  let movedExisting = false
-  try {
-    try {
-      await rename(path, displaced)
-      movedExisting = true
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-    await rename(temporary, path)
-    await syncDirectory(dirname(path))
-    if (movedExisting) await rm(displaced, { force: true })
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {})
-    if (movedExisting) {
-      await rm(path, { force: true }).catch(() => {})
-      await rename(displaced, path).catch(() => {})
-    }
-    throw error
-  }
-}
-
 async function replaceLeafFromStage(source, target, transactionId) {
   const sourceStatus = await lstatIfPresent(source)
   if (sourceStatus !== undefined && (!sourceStatus.isFile() || sourceStatus.isSymbolicLink())) {
@@ -363,7 +338,7 @@ export class PluginStagingManager {
 
   async #writeJournal(journal) {
     const validated = assertJournal(journal)
-    await replaceJson(this.journalPath(validated.transactionId), validated)
+    await writeDurableJournal(this.journalPath(validated.transactionId), stableJson(validated))
     this.#notify(validated)
     return validated
   }

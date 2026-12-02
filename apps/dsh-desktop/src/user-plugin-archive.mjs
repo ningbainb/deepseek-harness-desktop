@@ -1,5 +1,5 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
-import { lstatIfPresent, pathExists, syncDirectory } from './profile-files.mjs'
+import { lstatIfPresent, pathExists, syncDirectory, writeDurableJournal } from './profile-files.mjs'
 import { immutableSnapshot } from './immutable-snapshot.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants as fsConstants, createReadStream } from 'node:fs'
@@ -710,7 +710,7 @@ export class UserPluginArchive {
   async #writeJournal(journal) {
     const validated = assertJournal(journal)
     const path = this.#journalPath(validated.transactionId)
-    await replaceLeafAtomically(path, (temporary) => writeDurableFile(temporary, stableJson(validated), { flag: 'wx' }))
+    await writeDurableJournal(path, stableJson(validated))
     return validated
   }
 

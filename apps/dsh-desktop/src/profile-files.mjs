@@ -1,4 +1,6 @@
 import fs from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { dirname } from 'node:path'
 
 /** Inspect the entry itself, including links whose targets are missing. */
 export async function lstatIfPresent(path) {
@@ -37,5 +39,24 @@ export async function syncDirectory(path) {
     if (!['EINVAL', 'EPERM', 'EISDIR', 'UNKNOWN'].includes(error?.code)) throw error
   } finally {
     await handle?.close().catch(() => {})
+  }
+}
+
+/** Publish a complete transaction journal without ever moving the last readable phase out of place. */
+export async function writeDurableJournal(path, content) {
+  const temporary = path + '.tmp-' + randomUUID()
+  const handle = await fs.open(temporary, 'wx')
+  try {
+    try {
+      await handle.writeFile(content)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+    await fs.rename(temporary, path)
+    await syncDirectory(dirname(path))
+  } catch (error) {
+    await fs.rm(temporary, { force: true }).catch(() => {})
+    throw error
   }
 }

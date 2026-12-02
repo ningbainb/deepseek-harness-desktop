@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { lstat, mkdir, mkdtemp, readFile, readlink, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -436,3 +438,39 @@ test('transaction journal phases are ordered and share one diagnostic transactio
     await rm(value.root, { recursive: true, force: true })
   }
 })
+for (const kind of ['archive', 'upgrade']) {
+  test(`restart recovers user files after the ${kind} process exits while replacing its journal`, async () => {
+    const value = await fixture()
+    try {
+      const originalManifest = await readFile(join(value.profileDir, 'package.json'))
+      const local = join(value.profileDir, 'node_modules', 'community-plugin', 'user-edits.bin')
+      const bytes = Buffer.from([0, 17, 255])
+      await writeFile(local, bytes)
+      let id, root
+      if (kind === 'upgrade') {
+        const stage = await prepareChangedStage(value)
+        await stage.activate()
+        id = stage.transactionId
+        root = value.transactionRoot
+      } else {
+        const transaction = await value.profileArchive.begin({ operation: 'repair', nodeModulesTransfer: 'move' })
+        id = transaction.transactionId
+        root = value.archiveDir
+        await writeFile(join(value.profileDir, 'package.json'), '{}')
+      }
+      const child = spawnSync(process.execPath, [fileURLToPath(new URL('./fixtures/plugin-journal-interruption.mjs', import.meta.url)), kind, value.profileDir, root, id], {
+        encoding: 'utf8', windowsHide: true, timeout: 15_000,
+      })
+      assert.equal(child.status, 73, child.stderr || child.error?.message)
+      const restarted = kind === 'upgrade'
+        ? new PluginStagingManager({ profileDir: value.profileDir, transactionRoot: root })
+        : new UserPluginArchive({ profileDir: value.profileDir, archiveDir: root })
+      assert.equal((await restarted.recover()).recovered, true)
+      assert.deepEqual(await readFile(join(value.profileDir, 'package.json')), originalManifest)
+      assert.deepEqual(await readFile(local), bytes)
+      assert.equal((await restarted.recover()).recovered, false)
+    } finally {
+      await rm(value.root, { recursive: true, force: true })
+    }
+  })
+}
