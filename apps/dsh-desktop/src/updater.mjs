@@ -314,29 +314,34 @@ export class DesktopUpdateController extends EventEmitter {
     this.#publish({ ...this.status, phase: 'installing', visible: true })
     try {
       let reportProgress = () => {}
-      const preparation = Promise.resolve().then(() => this.beforeInstall({
-        signal: preparationAbort.signal, onProgress: value => reportProgress(value),
-      }))
+      const { signal } = preparationAbort
+      const preparation = Promise.resolve().then(() => {
+        signal.throwIfAborted()
+        return this.beforeInstall({ signal, onProgress: value => reportProgress(value) })
+      })
       await new Promise((resolve, reject) => {
         let timer
         let settled = false
         const finish = (callback, value) => {
           if (settled) return
           settled = true
+          signal.removeEventListener('abort', onAbort)
           if (timer) this.clearTimeoutFn(timer)
           if (this.installPreparationTimer === timer) this.installPreparationTimer = undefined
           callback(value)
         }
+        const onAbort = () => finish(reject, signal.reason)
         preparation.then(
           (value) => finish(resolve, value),
           (error) => finish(reject, error),
         )
+        if (signal.aborted) { onAbort(); return }
+        signal.addEventListener('abort', onAbort, { once: true })
         const resetTimeout = () => {
           if (timer) this.clearTimeoutFn(timer)
           timer = this.setTimeoutFn(() => {
             const error = new Error(`update preparation did not finish before the timeout (${this.installPreparationTimeoutMs}ms)`)
             preparationAbort.abort(error)
-            finish(reject, error)
           }, this.installPreparationTimeoutMs)
           this.installPreparationTimer = timer
           timer?.unref?.()

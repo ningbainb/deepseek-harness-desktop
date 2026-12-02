@@ -395,6 +395,28 @@ test('an updater error during install invokes runtime recovery exactly once', as
   harness.controller.dispose()
 })
 
+test('an updater error settles install even if preparation never acknowledges cancellation', async t => {
+  let releasePreparation
+  let recoveries = 0
+  const { controller, updater } = createHarness({
+    beforeInstall: () => new Promise(resolve => { releasePreparation = resolve }),
+    onInstallFailure: () => { recoveries++ },
+  })
+  t.after(() => controller.dispose())
+  await controller.check()
+  updater.emit('update-available', { version: '1.1.0' })
+  updater.emit('update-downloaded', { version: '1.1.0' })
+  const install = controller.install()
+  await tick()
+  updater.emit('error', new Error('install preparation interrupted'))
+  assert.equal(await Promise.race([install, tick().then(() => 'pending')]), false)
+  releasePreparation()
+  await tick()
+  assert.equal(updater.installs, 0)
+  assert.equal(recoveries, 1)
+  assert.equal(controller.getStatus().phase, 'error')
+})
+
 test('installer launch timeout restores the runtime instead of leaving a stopped shell', async () => {
   const timers = []
   let recoveries = 0
