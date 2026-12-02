@@ -396,6 +396,35 @@ describe('isolated workspace checkpoints', () => {
     expect(await engine.list(workspace, sessionId)).toHaveLength(3)
   }, 30_000)
 
+  it('rolls back workspace changes when publishing the completed restore checkpoint fails', async () => {
+    const { workspace, engine } = await fixture()
+    const file = join(workspace, 'notes.txt'), extra = join(workspace, 'extra.txt')
+    try {
+      await writeFile(file, 'old notes')
+      const baseline = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      await writeFile(file, 'current notes')
+      await writeFile(extra, 'current extra')
+      const preview = await engine.previewRestore(workspace, baseline.checkpointId)
+      const run = git.runGit
+      const failure = vi.spyOn(git, 'runGit').mockImplementation((...args) => {
+        if (args[3][0] === 'fast-import' && String(args[4]?.input).includes('"source":"restore"')) {
+          throw new Error('Cannot publish restore checkpoint')
+        }
+        return run(...args)
+      })
+      try {
+        await expect(engine.restore(workspace, { sessionId, checkpointId: baseline.checkpointId, token: preview.token }))
+          .rejects.toThrow('Cannot publish restore checkpoint')
+      } finally { failure.mockRestore() }
+      expect(await readFile(file, 'utf8')).toBe('current notes')
+      expect(await readFile(extra, 'utf8')).toBe('current extra')
+      expect((await engine.list(workspace))[0]?.source).toBe('pre-restore')
+      const retry = await engine.previewRestore(workspace, baseline.checkpointId)
+      await engine.restore(workspace, { sessionId, checkpointId: baseline.checkpointId, token: retry.token })
+      expect(await readFile(file, 'utf8')).toBe('old notes')
+    } finally { engine.dispose() }
+  })
+
   it('preserves the durable undo checkpoint if authorization is revoked mid-restore', async () => {
     const { workspace, engine } = await fixture()
     const first = join(workspace, 'first.txt')

@@ -622,7 +622,13 @@ export class ShadowGit {
             applied.push({ path, state: state ? fileFingerprint(state) : undefined })
           }
         }
+        const tree = await this.#workingTree(repository, undefined, true)
+        const checkpoint = await this.#record(repository, { ...origin, source: 'restore' }, tree, summarize(plan.files))
+        return { checkpoint, undoCheckpoint, files: plan.files }
       } catch (error) {
+        // The final scan may have cached the restored files before the history
+        // write failed. Compensation changes them again.
+        if (observation) observation.rescan = true
         let incomplete = false
         applied.reverse()
         for (let start = 0; start < applied.length; start += batchSize) {
@@ -645,9 +651,6 @@ export class ShadowGit {
         if (incomplete) throw new Error('Restore was interrupted. Use the saved pre-restore checkpoint to undo remaining changes.', { cause: error })
         throw error
       }
-      const tree = await this.#workingTree(repository, undefined, true)
-      const checkpoint = await this.#record(repository, { ...origin, source: 'restore' }, tree, summarize(plan.files))
-      return { checkpoint, undoCheckpoint, files: plan.files }
     }, signal)
     if (!result) throw new Error('Checkpoint is unavailable')
     return result
