@@ -337,9 +337,9 @@ async function recoverReleasedV0Artifact(path, expectedId, signal, allowSubagent
 */
 async function recoverPlaintextZstdArtifact(path, signal) {
 	if (typeof path !== "string" || !path.endsWith(".jsonl.zstd")) return false;
+	const identity = await stat(path);
 	const header = await readSessionHeaderRecord(path, signal);
 	if (!isPlausiblePlaintextSessionHeader(header)) return false;
-	const identity = await stat(path);
 	if (!identity.isFile() || identity.size < header.length) return false;
 	const backup = `${path}${RECOVERY_BACKUP_SUFFIX}`;
 	const temporary = `${path}.desktop-recovery-${process.pid}-${Date.now()}.tmp`;
@@ -368,7 +368,7 @@ async function recoverPlaintextZstdArtifact(path, signal) {
 			await temporaryHandle.close();
 		}
 		if (identity.size > header.length) {
-			await pipeline(createReadStream(path, { start: header.length }), createZstdCompress(ZSTD_OPTIONS), createWriteStream(temporary, { flags: "a" }), { signal });
+			await pipeline(createReadStream(backup, { start: header.length }), createZstdCompress(ZSTD_OPTIONS), createWriteStream(temporary, { flags: "a" }), { signal });
 			const completed = await open(temporary, "r+");
 			try {
 				await completed.sync();
@@ -377,6 +377,11 @@ async function recoverPlaintextZstdArtifact(path, signal) {
 			}
 		}
 		signal?.throwIfAborted();
+		if (!await filesMatch(path, backup, signal) || !sameFileIdentity(identity, await stat(path))) {
+			await rm(temporary, { force: true });
+			if (backupCreated) await rm(backup, { force: true });
+			return false;
+		}
 		await rename(temporary, path);
 		return true;
 	} catch (error) {

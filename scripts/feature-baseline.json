@@ -1200,6 +1200,7 @@
         "verified-rollback-result-messaging",
         "noncommitted-upgrade-rollback",
         "plaintext-zstd-session-recovery",
+        "plaintext-session-recovery-preserves-concurrent-appends",
         "released-v0-permission-preset-origin-recovery",
         "released-v0-subagent-descriptor-v2-recovery",
         "official-jsonl-historical-open-and-resume-recovery",

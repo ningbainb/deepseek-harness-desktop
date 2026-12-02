@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { appendFileSync, readdirSync } from 'node:fs'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -127,6 +128,34 @@ describe('session persistence recovery', () => {
       expect(await zstdDecompressAsync(converted.subarray(0, compressedHeader.length))).toEqual(source.subarray(0, headerLength))
       expect(await zstdDecompressAsync(converted.subarray(compressedHeader.length))).toEqual(source.subarray(headerLength))
       expect(await readFile(`${path}.desktop-plaintext-backup-v3.4.0`)).toEqual(source)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves a newly appended event when a plaintext recovery candidate is already on disk', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'dsh-session-recovery-append-'))
+    const path = join(directory, 'session.jsonl.zstd')
+    const source = JSON.stringify(legacyHeader) + '\n'
+    const appended = JSON.stringify({ type: 'permission/preset', seq: 0, time: 1, data: { preset: 'standard' } }) + '\n'
+    const signal = new AbortController().signal
+    let changed = false
+    // Place the concurrent append after candidate creation without filesystem timing assumptions.
+    Object.defineProperty(signal, 'throwIfAborted', { value() {
+      if (!changed && readdirSync(directory).some(name => name.endsWith('.tmp'))) {
+        appendFileSync(path, appended)
+        changed = true
+      }
+    } })
+    try {
+      await writeFile(path, source)
+      const recovered = await recoverPlaintextZstdArtifact(path, signal)
+      expect(changed).toBe(true)
+      expect(await readFile(path)).toEqual(Buffer.from(source + appended))
+      expect(recovered).toBe(false)
+      expect(await readdir(directory)).toEqual(['session.jsonl.zstd'])
+      expect(await recoverPlaintextZstdArtifact(path)).toBe(true)
+      expect(await readFile(path + '.desktop-plaintext-backup-v3.4.0', 'utf8')).toBe(source + appended)
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

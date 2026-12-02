@@ -424,9 +424,9 @@ async function recoverReleasedV0Artifact(
  */
 export async function recoverPlaintextZstdArtifact(path: string, signal?: AbortSignal): Promise<boolean> {
   if (typeof path !== 'string' || !path.endsWith('.jsonl.zstd')) return false
+  const identity = await stat(path)
   const header = await readSessionHeaderRecord(path, signal)
   if (!isPlausiblePlaintextSessionHeader(header)) return false
-  const identity = await stat(path)
   if (!identity.isFile() || identity.size < header.length) return false
 
   const backup = `${path}${RECOVERY_BACKUP_SUFFIX}`
@@ -456,7 +456,7 @@ export async function recoverPlaintextZstdArtifact(path: string, signal?: AbortS
     }
     if (identity.size > header.length) {
       await pipeline(
-        createReadStream(path, { start: header.length }),
+        createReadStream(backup, { start: header.length }),
         createZstdCompress(ZSTD_OPTIONS),
         createWriteStream(temporary, { flags: 'a' }),
         { signal },
@@ -465,6 +465,13 @@ export async function recoverPlaintextZstdArtifact(path: string, signal?: AbortS
       try { await completed.sync() } finally { await completed.close() }
     }
     signal?.throwIfAborted()
+    // Compress the preserved snapshot. A writer can append to the live log
+    // while compression runs; leave the new bytes in place for the next scan.
+    if (!await filesMatch(path, backup, signal) || !sameFileIdentity(identity, await stat(path))) {
+      await rm(temporary, { force: true })
+      if (backupCreated) await rm(backup, { force: true })
+      return false
+    }
     await rename(temporary, path)
     return true
   } catch (error) {
