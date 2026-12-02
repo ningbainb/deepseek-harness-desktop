@@ -42,6 +42,7 @@
     "test:skill-market:e2e": "node scripts/verify-skill-market.mjs",
     "test:directory-picker:e2e": "node scripts/verify-directory-picker.mjs",
     "test:workspace-relocation:e2e": "node scripts/verify-workspace-relocation.mjs",
+    "test:conversation-import-restart:e2e": "node scripts/verify-conversation-import-restart.mjs",
     "test:settings-migration-restart:e2e": "node scripts/verify-settings-migration-restart.mjs",
     "test:profile-migration:e2e": "node scripts/verify-profile-migration.mjs",
     "test:direct-start-matrix:e2e": "node scripts/verify-packaged-direct-start-matrix.mjs",
