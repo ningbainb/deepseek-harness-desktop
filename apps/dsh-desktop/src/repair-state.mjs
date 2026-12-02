@@ -23,6 +23,7 @@ export const DIRECT_STARTUP_REASONS = Object.freeze([
   'profile-permission',
   'profile-installation',
   'profile-failed',
+  'settings-recovery-required',
   'rollback-failed',
   'plugin-archive-blocked',
 ])

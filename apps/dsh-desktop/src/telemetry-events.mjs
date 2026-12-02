@@ -75,7 +75,7 @@ const EVENT_POLICY = Object.freeze({
   }),
   builtins_fallback_ready: Object.freeze({
     outcomes: new Set(['ready']),
-    details: new Set(['no-model', 'repair-failed', 'budget-exhausted', 'full-retry-failed', 'unknown']),
+    details: new Set(['no-model', 'repair-failed', 'budget-exhausted', 'full-retry-failed', 'settings-recovery-required', 'unknown']),
     buckets: new Set(['under-2s', '2-5s', '5-15s', '15-60s', 'over-60s', 'unknown']),
   }),
   installation_repair_required: Object.freeze({

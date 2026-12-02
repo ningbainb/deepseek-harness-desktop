@@ -43,6 +43,7 @@ import {
 } from './local-lan-gateway.mjs'
 import { createDesktopIngress, registerDesktopProtocolClient } from './desktop-ingress.mjs'
 import { CommunityHomeMigration } from './community-home-migration.mjs'
+import { createDesktopStartupMigrations } from './desktop-migration-backup.mjs'
 import { DesktopV41Migration } from './desktop-v41-migration.mjs'
 import { DesktopV42Migration, DesktopV53Migration } from './desktop-v42-migration.mjs'
 import { LegacyPluginRecovery } from './legacy-plugin-recovery.mjs'
@@ -808,12 +809,11 @@ export async function startElectronApp(metadata) {
       await logStore.append(`[migration] community-home preparation failed: ${error instanceof Error ? error.name : 'unknown'}`)
     }
   }
-  const desktopV41Migration = new DesktopV41Migration({ dshHome, desktopVersion })
-  let desktopV41MigrationResult
-  const desktopV42Migration = new DesktopV42Migration({ dshHome, desktopVersion })
-  let desktopV42MigrationResult
-  const desktopV53Migration = new DesktopV53Migration({ dshHome, desktopVersion })
-  let desktopV53MigrationResult
+  const desktopMigrations = createDesktopStartupMigrations([
+    new DesktopV53Migration({ dshHome, desktopVersion }),
+    new DesktopV41Migration({ dshHome, desktopVersion }),
+    new DesktopV42Migration({ dshHome, desktopVersion }),
+  ], line => logStore.append(line))
   const telemetryEndpoint = await resolveTelemetryEndpoint({
     isPackaged: app.isPackaged,
     resourcesPath: process.resourcesPath,
@@ -1451,18 +1451,7 @@ export async function startElectronApp(metadata) {
     const profileStartedAt = performance.now()
     try {
       const repair = async () => {
-        if (mode === 'full') {
-          desktopV53MigrationResult = await desktopV53Migration.prepare()
-          await logStore.append(`[migration] desktop-v5.3 state=${desktopV53MigrationResult.state}`)
-          desktopV41MigrationResult = await desktopV41Migration.prepare()
-          await logStore.append(
-            `[migration] desktop-v4.1 state=${desktopV41MigrationResult.state}`
-            + ` endpoint=${desktopV41MigrationResult.officialEndpointMigrated === true}`
-            + ` e2b=${desktopV41MigrationResult.e2bRetired === true}`,
-          )
-          desktopV42MigrationResult = await desktopV42Migration.prepare()
-          await logStore.append(`[migration] desktop-v4.2 state=${desktopV42MigrationResult.state}`)
-        }
+        if (mode === 'full') await desktopMigrations.prepare()
         const result = await ensureDesktopProfile({ dshHome, packageRoots: runtimePackages, mode })
         if (mode === 'full') {
           await setQqBotProfileEnabled({ profileDir: desktopProfileDir, enabled: Boolean(qqBotCredentials) })
@@ -3184,18 +3173,7 @@ export async function startElectronApp(metadata) {
       }
       if (state === 'rolling-back') await showDirectStartupState('repairing')
       if (state === 'ready-full') {
-        if (desktopV42MigrationResult?.state === 'PREPARED') {
-          desktopV42MigrationResult = await desktopV42Migration.commitHealthy()
-          await logStore.append('[migration] desktop-v4.2 committed after full Runtime health verification')
-        }
-        if (desktopV41MigrationResult?.state === 'PREPARED') {
-          desktopV41MigrationResult = await desktopV41Migration.commitHealthy()
-          await logStore.append('[migration] desktop-v4.1 committed after full Runtime health verification')
-        }
-        if (desktopV53MigrationResult?.state === 'PREPARED') {
-          desktopV53MigrationResult = await desktopV53Migration.commitHealthy()
-          await logStore.append('[migration] desktop-v5.3 committed after full Runtime health verification')
-        }
+        await desktopMigrations.commitHealthy()
         if (
           communityHomeMigration !== undefined
           && typeof communityHomeMigrationResult?.transactionId === 'string'
@@ -3231,25 +3209,8 @@ export async function startElectronApp(metadata) {
         }
       }
       if (state === 'ready-builtins') {
-        if (desktopV42MigrationResult?.state === 'PREPARED') {
-          desktopV42MigrationResult = await desktopV42Migration.rollback('full-runtime-unavailable').catch(async (error) => {
-            await logStore.append(`[migration] desktop-v4.2 rollback failed: ${error instanceof Error ? error.name : 'unknown'}`)
-            return desktopV42MigrationResult
-          })
-        }
-        if (desktopV41MigrationResult?.state === 'PREPARED') {
-          desktopV41MigrationResult = await desktopV41Migration.rollback('full-runtime-unavailable').catch(async (error) => {
-            await logStore.append(`[migration] desktop-v4.1 rollback failed: ${error instanceof Error ? error.name : 'unknown'}`)
-            return desktopV41MigrationResult
-          })
-        }
-        const fallbackReason = builtinsRollbackFailed ? 'rollback-failed' : builtinsFallbackDetail
-        if (desktopV53MigrationResult?.state === 'PREPARED') {
-          desktopV53MigrationResult = await desktopV53Migration.rollback('full-runtime-unavailable').catch(async (error) => {
-            await logStore.append(`[migration] desktop-v5.3 rollback failed: ${error instanceof Error ? error.name : 'unknown'}`)
-            return desktopV53MigrationResult
-          })
-        }
+        const restored = await desktopMigrations.rollback()
+        const fallbackReason = !restored ? 'settings-recovery-required' : builtinsRollbackFailed ? 'rollback-failed' : builtinsFallbackDetail
         await showDirectStartupState(state, { reason: fallbackReason })
         productMetrics.recordBuiltinsFallbackReady({
           detail: fallbackReason,

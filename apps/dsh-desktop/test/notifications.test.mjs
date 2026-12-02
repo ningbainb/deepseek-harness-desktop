@@ -170,3 +170,9 @@ test('blocked archive fallback explains preservation without exposing private re
   assert.match(notification.body, /未被删除/u)
   assert.doesNotMatch(JSON.stringify(notification), /transaction|snapshot|node_modules|C:\\Users/iu)
 })
+
+test('migration fallback requests settings recovery without claiming a successful restore', () => {
+  const notification = builtinsFallbackNotification(undefined, 'settings-recovery-required')
+  assert.equal(notification.title, '设置需要检查')
+  assert.match(notification.body, /保留现有配置及备份/u)
+})

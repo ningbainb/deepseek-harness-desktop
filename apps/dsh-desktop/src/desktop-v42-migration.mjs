@@ -61,7 +61,8 @@ export class DesktopV42Migration {
   async readMarker() {
     try {
       const marker = JSON.parse(await readFile(this.markerPath, 'utf8'))
-      if (!isRecord(marker) || marker.migration !== this.migrationVersion) {
+      if (!isRecord(marker) || marker.migration !== this.migrationVersion
+        || !['PREPARED', 'COMMITTED', 'ROLLED_BACK'].includes(marker.state)) {
         throw new Error('Desktop 4.2 migration marker is invalid')
       }
       return marker
@@ -110,24 +111,34 @@ export class DesktopV42Migration {
     return Object.freeze(committed)
   }
 
-  async rollback(reason = 'runtime-startup-failed') {
+  async prepareRollback(expected) {
     const marker = await this.readMarker()
-    if (marker?.state === 'ROLLED_BACK') return Object.freeze({ ...marker })
+    if (expected && (marker?.state !== 'PREPARED' || marker.sourceFingerprint !== expected.sourceFingerprint)) {
+      throw new Error('Desktop migration journal changed before rollback')
+    }
+    if (marker?.state === 'ROLLED_BACK') return async () => Object.freeze({ ...marker })
     if (marker?.state !== 'PREPARED') throw new Error('Desktop 4.2 migration is not prepared')
     const contents = await readVerifiedMigrationBackup(this.dshHome, this.migrationVersion, this.backupFiles, marker)
-    for (const [relativePath, content] of contents) {
-      const target = join(this.dshHome, relativePath)
-      if (content !== undefined) await writeAtomic(target, content)
-      else await rm(target, { force: true })
+    return async reason => {
+      for (const [relativePath, content] of contents) {
+        const target = join(this.dshHome, relativePath)
+        if (content !== undefined) await writeAtomic(target, content)
+        else await rm(target, { force: true })
+      }
+      const rolledBack = {
+        ...marker,
+        state: 'ROLLED_BACK',
+        rollbackReason: String(reason).slice(0, 80),
+        rolledBackAt: new Date().toISOString(),
+      }
+      await writeAtomic(this.markerPath, Buffer.from(`${JSON.stringify(rolledBack, null, 2)}\n`, 'utf8'))
+      return Object.freeze(rolledBack)
     }
-    const rolledBack = {
-      ...marker,
-      state: 'ROLLED_BACK',
-      rollbackReason: String(reason).slice(0, 80),
-      rolledBackAt: new Date().toISOString(),
-    }
-    await writeAtomic(this.markerPath, Buffer.from(`${JSON.stringify(rolledBack, null, 2)}\n`, 'utf8'))
-    return Object.freeze(rolledBack)
+  }
+
+  async rollback(reason = 'runtime-startup-failed') {
+    const restore = await this.prepareRollback()
+    return restore(reason)
   }
 }
 

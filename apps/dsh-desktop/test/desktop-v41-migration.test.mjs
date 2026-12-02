@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { parse } from 'yaml'
+import { createDesktopStartupMigrations } from '../src/desktop-migration-backup.mjs'
+import { DesktopV42Migration, DesktopV53Migration } from '../src/desktop-v42-migration.mjs'
 import { DesktopV41Migration, migrateDesktopV41Settings } from '../src/desktop-v41-migration.mjs'
 
 test('4.1 settings migration preserves custom endpoints and pins the exact legacy official endpoint to chat protocol', () => {
@@ -152,3 +154,53 @@ for (const stage of ['before settings write', 'after settings write', 'external 
     assert.equal(await readFile(path, 'utf8'), original)
   })
 }
+
+for (const scenario of ['interrupted external edit', 'corrupt backup', 'incomplete journal', 'ordinary fallback']) {
+  test('overlapping startup migrations preserve rollback boundaries: ' + scenario, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-layered-migration-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const settings = join(root, 'settings.yaml')
+    const original = 'llm-deepseek:\n  baseURL: https://api.deepseek.com\n'
+    const edited = 'model: external-edit\n'
+    await writeFile(settings, original)
+    const layers = () => [DesktopV53Migration, DesktopV41Migration, DesktopV42Migration].map(Migration => new Migration({ dshHome: root }))
+    const [outer, inner] = layers()
+    await outer.prepare()
+    const marker = await inner.prepare()
+    const migrations = createDesktopStartupMigrations(layers())
+    if (scenario === 'interrupted external edit') {
+      await writeFile(inner.markerPath, JSON.stringify({ ...marker, state: 'PREPARING' }))
+      await writeFile(settings, edited)
+      await assert.rejects(migrations.prepare(), /settings changed/u)
+      await assert.rejects(migrations.commitHealthy(), /incomplete/u)
+    } else {
+      await migrations.prepare()
+      if (scenario === 'corrupt backup') {
+        await writeFile(join(root, 'community', 'backups', marker.migration, marker.backupId, 'settings.yaml'), 'damaged')
+      }
+      if (scenario === 'incomplete journal') {
+        await writeFile(inner.markerPath, JSON.stringify({ ...marker, state: 'PREPARING' }))
+      }
+      await writeFile(settings, scenario === 'ordinary fallback' ? 'model: profile-bootstrap\n' : edited)
+    }
+    const restored = await migrations.rollback()
+    const healthy = scenario === 'ordinary fallback'
+    assert.equal(await readFile(settings, 'utf8'), healthy ? original : edited)
+    assert.equal(restored, healthy)
+    assert.equal((await outer.readMarker()).state, healthy ? 'ROLLED_BACK' : 'PREPARED')
+    if (scenario === 'interrupted external edit' || scenario === 'incomplete journal') assert.equal((await inner.readMarker()).state, 'PREPARING')
+  })
+}
+
+test('an invalid historical journal cannot be replaced by a fresh outer snapshot', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-layered-migration-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const outer = new DesktopV53Migration({ dshHome: root })
+  const original = await outer.prepare()
+  const journal = JSON.stringify({ ...original, state: 'PREPARING' })
+  await writeFile(outer.markerPath, journal)
+  const migrations = createDesktopStartupMigrations([outer])
+  await assert.rejects(migrations.prepare(), /marker is invalid/u)
+  assert.equal(await migrations.rollback(), false)
+  assert.equal(await readFile(outer.markerPath, 'utf8'), journal)
+})

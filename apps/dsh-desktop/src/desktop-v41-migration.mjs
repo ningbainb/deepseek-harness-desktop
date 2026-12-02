@@ -123,25 +123,35 @@ export class DesktopV41Migration {
     return Object.freeze(committed)
   }
 
-  async rollback(reason = 'runtime-startup-failed') {
+  async prepareRollback(expected) {
     const marker = await this.readMarker()
-    if (marker?.state === 'ROLLED_BACK') return Object.freeze({ ...marker })
+    if (expected && (marker?.state !== 'PREPARED' || marker.sourceFingerprint !== expected.sourceFingerprint)) {
+      throw new Error('Desktop migration journal changed before rollback')
+    }
+    if (marker?.state === 'ROLLED_BACK') return async () => Object.freeze({ ...marker })
     if (marker?.state !== 'PREPARED' || typeof marker.backupId !== 'string') {
       throw new Error('Desktop 4.1 migration is not prepared')
     }
     const contents = await readVerifiedMigrationBackup(this.dshHome, DESKTOP_V41_MIGRATION_VERSION, BACKUP_FILES, marker)
-    for (const [relativePath, content] of contents) {
-      const target = join(this.dshHome, relativePath)
-      if (content === undefined) await rm(target, { force: true })
-      else await writeFileAtomic(target, content, { mode: 0o600 })
+    return async reason => {
+      for (const [relativePath, content] of contents) {
+        const target = join(this.dshHome, relativePath)
+        if (content === undefined) await rm(target, { force: true })
+        else await writeFileAtomic(target, content, { mode: 0o600 })
+      }
+      const rolledBack = {
+        ...marker,
+        state: 'ROLLED_BACK',
+        rollbackReason: String(reason).slice(0, 80),
+        rolledBackAt: new Date().toISOString(),
+      }
+      await writePrivateJson(this.markerPath, rolledBack)
+      return Object.freeze(rolledBack)
     }
-    const rolledBack = {
-      ...marker,
-      state: 'ROLLED_BACK',
-      rollbackReason: String(reason).slice(0, 80),
-      rolledBackAt: new Date().toISOString(),
-    }
-    await writePrivateJson(this.markerPath, rolledBack)
-    return Object.freeze(rolledBack)
+  }
+
+  async rollback(reason = 'runtime-startup-failed') {
+    const restore = await this.prepareRollback()
+    return restore(reason)
   }
 }
