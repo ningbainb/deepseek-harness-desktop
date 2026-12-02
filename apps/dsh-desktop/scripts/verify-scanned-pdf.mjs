@@ -9,6 +9,7 @@ import { strFromU8, unzipSync } from 'fflate'
 import { _electron as electron } from 'playwright'
 import { imageSize } from '../../../packages/dsh-doc-ingest/src/host/media-image.ts'
 import { pdfWithStreams, SCAN_IMAGE } from '../../../packages/dsh-doc-ingest/tests/pdf-fixture.ts'
+import { pdfDraftPrompt, pdfDraftReply, verifyPdfAttachmentDraft } from './pdf-attachment-fixture.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
@@ -18,6 +19,8 @@ import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permissio
 import { rpc } from './runtime-rpc-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 
+const attachmentOnly = process.argv.includes('--pdf-attachment-only')
+const attachmentTurns = []
 const appDir = fileURLToPath(new URL('..', import.meta.url))
 const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
 const temporaryRoot = await realpath(tmpdir())
@@ -72,6 +75,12 @@ const server = createServer(async (req, res) => {
     const chunks = []
     for await (const chunk of req) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+    if (attachmentOnly && req.url === '/model/v1/chat/completions' && body.tools?.length &&
+        body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(pdfDraftPrompt))) {
+      attachmentTurns.push(body.messages)
+      writeFixtureCompletion(res, { id: 'pdf-attachment-turn', model: body.model }, { role: 'assistant', content: pdfDraftReply }, 'stop')
+      return
+    }
     const visualPart = body.messages.flatMap(message => Array.isArray(message.content) ? message.content : [])
       .find(part => part.type === 'image_url')
     if (req.url === '/model/v1/chat/completions' && visualPart) {
@@ -175,9 +184,9 @@ async function verifyDocx(conversation) {
   assert.ok(documentXml.includes(transcript))
 }
 
-try {
+async function verify() {
   await Promise.all([mkdir(home), mkdir(userData), mkdir(workspace)])
-  await writeFile(join(workspace, filename), pdfWithStreams(['', SCAN_IMAGE]))
+  if (!attachmentOnly) await writeFile(join(workspace, filename), pdfWithStreams(['', SCAN_IMAGE]))
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
   await seedPrimaryRuntimePermissionForTest({ userData })
   await new Promise((ready, reject) => {
@@ -231,6 +240,14 @@ try {
   const conversation = page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
   const composer = conversation.locator('[data-composer-card]')
 
+  if (attachmentOnly) {
+    stage = 'pdf-attachment-draft'
+    await waitForFixture(verifyPdfAttachmentDraft({ page, composer, conversation, temporary, workspace, sessionId, turns: attachmentTurns, timeout }))
+    assert.deepEqual(failures, [])
+    console.log(JSON.stringify({ passed: true, mode: executable ? 'packaged-electron' : 'source-electron', pdfAttachmentDraft: true }))
+    return
+  }
+
   for (const attempt of attempts) {
     stage = attempt.id
     if (attempt.primary) {
@@ -259,6 +276,10 @@ try {
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ passed: true, mode: executable ? 'packaged-electron' : 'source-electron',
     approvalBeforeEgress: true, deniedRequests: 0, approvedVisionRequests: visionRequests, primaryVisionRequests: mainVisionRequests, scannedPdfDocx: true }))
+}
+
+try {
+  await verify()
 } catch (error) {
   console.error(JSON.stringify({ stage, failures, visionRequests, mainVisionRequests,
     page: await page?.evaluate(() => document.body?.innerText.slice(-1800)).catch(() => undefined) }))
