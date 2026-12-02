@@ -13,8 +13,8 @@ let root: Root | undefined
 let controller: BoardController | undefined
 afterEach(async () => { await act(async () => { root?.unmount() }); controller?.dispose(); root = undefined; controller = undefined; document.body.replaceChildren() })
 
-async function mount() {
-  const task = { ...createTask({ title: 'Scheduled task', description: '', prompt: '' }, 1, 'task-a'), schedule: { cron: '0 9 * * *', enabled: true, nextRunAt: Date.now() + 60_000, lastTriggeredAt: undefined } }
+async function mount(initialTask?: TaskRecord) {
+  const task = initialTask ?? { ...createTask({ title: 'Scheduled task', description: '', prompt: '' }, 1, 'task-a'), schedule: { cron: '0 9 * * *', enabled: true, nextRunAt: Date.now() + 60_000, lastTriggeredAt: undefined } }
   let saved: TaskRecord[] = [task]
   const store: TaskStore = { load: () => structuredClone(saved), save: vi.fn(async tasks => { saved = structuredClone(tasks) as TaskRecord[] }), clear: () => {} }
   controller = new BoardController({ store, exec: { reconcile: () => undefined } as unknown as ExecutionService, sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open: () => {} } })
@@ -26,6 +26,29 @@ async function mount() {
   await act(async () => { root!.render(<TaskBoard controller={controller!} />) })
   return { store, saved: () => saved, container }
 }
+
+it.each(['blur', 'preset'])('preserves a due personal routine when confirming its unchanged cron via %s', async action => {
+  const due = Date.parse('2026-01-02T09:00:00Z')
+  const schedule = { cron: '0 9 * * *', timezone: 'UTC', enabled: true, nextRunAt: due, lastTriggeredAt: due - 86_400_000 }
+  const { saved, container } = await mount({
+    ...createTask({ title: 'Daily briefing', description: '', prompt: 'Prepare a checklist.' }, 1, 'routine'),
+    personalRoutineOwner: 'local:test',
+    schedule,
+  })
+  await act(async () => {
+    if (action === 'blur') {
+      const input = container.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label]')!
+      input.focus()
+      input.blur()
+    } else {
+      const preset = container.querySelector('select')!
+      preset.value = schedule.cron
+      preset.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+    await controller!.waitForPersistence()
+  })
+  expect(saved()[0].schedule).toEqual(schedule)
+})
 
 it('warns that a failed schedule change is an unsaved draft and retries it from the detail', async () => {
   const { store, saved, container } = await mount()

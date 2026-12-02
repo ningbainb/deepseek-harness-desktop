@@ -98,7 +98,7 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
       return
     }
     setError(undefined)
-    controller.setSchedule(task.id, { cron: trimmed })
+    if (trimmed !== schedule?.cron) controller.setSchedule(task.id, { cron: trimmed })
   }
 
   /** Arm/disarm the schedule (arming first persists the edited cron). */
@@ -114,10 +114,7 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
   }
 
   const applyPreset = (preset: string): void => {
-    if (preset === '') return
-    setCron(preset)
-    setError(undefined)
-    controller.setSchedule(task.id, { cron: preset })
+    if (preset !== '') saveCron(preset)
   }
 
   const nextLabel = !enabled || nextRunAt === undefined
