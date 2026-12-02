@@ -8,7 +8,7 @@ import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as git from '../src/core/git.ts'
-import { nativeWorkspaceWatch } from '../src/core/native-workspace-watcher.ts'
+import type { nativeWorkspaceWatch } from '../src/core/native-workspace-watcher.ts'
 import { ShadowGit } from '../src/core/shadow-git.ts'
 import * as workspaceFiles from '../src/core/workspace.ts'
 import { collectWorkspace } from '../src/core/workspace.ts'
@@ -18,8 +18,11 @@ const gitPath = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which
 const roots: string[] = []
 const engines: ShadowGit[] = []
 
-function fixtureEngine(options: ConstructorParameters<typeof ShadowGit>[0]): ShadowGit {
-  const engine = new ShadowGit(options)
+function fixtureEngine(
+  options: ConstructorParameters<typeof ShadowGit>[0],
+  subscribe?: typeof nativeWorkspaceWatch.subscribe | null,
+): ShadowGit {
+  const engine = new ShadowGit(options, subscribe)
   engines.push(engine)
   return engine
 }
@@ -32,14 +35,14 @@ function cleanGit(workspace: string, args: string[]): string {
   }).trim()
 }
 
-async function fixture() {
+async function fixture(subscribe?: typeof nativeWorkspaceWatch.subscribe | null) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-shadow-git-test-')))
   roots.push(root)
   const workspace = join(root, 'workspace')
   const homePath = join(root, 'home')
   await mkdir(workspace)
   await mkdir(homePath)
-  return { root, workspace, homePath, engine: fixtureEngine({ homePath, gitPath, maxFileBytes: 1024 * 1024 }) }
+  return { root, workspace, homePath, engine: fixtureEngine({ homePath, gitPath, maxFileBytes: 1024 * 1024 }, subscribe) }
 }
 
 async function manifestFile(homePath: string): Promise<string> {
@@ -66,9 +69,8 @@ describe('isolated workspace checkpoints', () => {
   })
 
   it('updates a known changed file without walking the full tree and never uses that shortcut for restore', async () => {
-    const { workspace, engine } = await fixture()
     let changed!: (event: string, filename: string | null) => void
-    const watcher = vi.spyOn(nativeWorkspaceWatch, 'subscribe').mockImplementation((_root, onChange) => {
+    const { workspace, engine } = await fixture((_root, onChange) => {
       changed = onChange
       return () => {}
     })
@@ -87,7 +89,18 @@ describe('isolated workspace checkpoints', () => {
       const plan = await engine.previewRestore(workspace, checkpoint.checkpointId)
       expect(collect).toHaveBeenCalledTimes(2)
       expect(plan.files.map(file => file.path)).toEqual(['added.txt', 'draft.txt', 'other.txt'])
-    } finally { engine.dispose(); collect.mockRestore(); watcher.mockRestore() }
+    } finally { engine.dispose(); collect.mockRestore() }
+  })
+
+  it('captures a same-size rewrite when the native backend cannot observe it immediately', async () => {
+    const { workspace, engine } = await fixture(null)
+    const path = join(workspace, 'draft.txt')
+    await writeFile(path, 'before\n')
+    await engine.capture(workspace, { sessionId, source: 'pre-turn' })
+    await writeFile(path, 'edited\n')
+    const result = await engine.capture(workspace, { sessionId, source: 'post-tool' })
+    expect(result?.stats).toEqual({ filesChanged: 1, insertions: 1, deletions: 1 })
+    expect((await engine.diff(workspace, result!.checkpointId)).patch).toContain('+edited')
   })
 
   it('reuses committed fingerprints after a fresh engine without rewriting unchanged blobs', async () => {
@@ -208,9 +221,8 @@ describe('isolated workspace checkpoints', () => {
   })
 
   it('does not rescan for writes to an existing ignored file or churn inside an ignored directory', async () => {
-    const { workspace, engine } = await fixture()
     let changed!: (event: string, filename: string | null) => void
-    const watcher = vi.spyOn(nativeWorkspaceWatch, 'subscribe').mockImplementation((_root, callback) => { changed = callback; return () => {} })
+    const { workspace, engine } = await fixture((_root, callback) => { changed = callback; return () => {} })
     const scans = vi.spyOn(workspaceFiles, 'collectWorkspace')
     try {
       await writeFile(join(workspace, '.gitignore'), 'local.csv\ncache/\n')
@@ -226,13 +238,12 @@ describe('isolated workspace checkpoints', () => {
         expect(await engine.capture(workspace, { sessionId, source: 'pre-turn' })).toBeUndefined()
       }
       expect(scans).toHaveBeenCalledTimes(count)
-    } finally { scans.mockRestore(); watcher.mockRestore(); engine.dispose() }
+    } finally { scans.mockRestore(); engine.dispose() }
   })
 
   it('rechecks exclusions on a watcher event even when the captured file tree is unchanged', async () => {
-    const { workspace, engine } = await fixture()
     let changed!: (event: string, filename: string | null) => void
-    const watcher = vi.spyOn(nativeWorkspaceWatch, 'subscribe').mockImplementation((_root, callback) => { changed = callback; return () => {} })
+    const { workspace, engine } = await fixture((_root, callback) => { changed = callback; return () => {} })
     try {
       await writeFile(join(workspace, '.gitignore'), '.gitignore\n*.csv\n')
       await writeFile(join(workspace, 'note'), 'untouched')
@@ -244,7 +255,7 @@ describe('isolated workspace checkpoints', () => {
       expect(await engine.capture(workspace, { sessionId, source: 'pre-turn' })).toBeUndefined()
       await writeFile(join(workspace, '.gitignore'), '')
       expect((await engine.previewRestore(workspace, second.checkpointId)).files).toEqual([])
-    } finally { watcher.mockRestore(); engine.dispose() }
+    } finally { engine.dispose() }
   })
 
   it('keeps unproven deletions in older checkpoints without exclusion information', async () => {

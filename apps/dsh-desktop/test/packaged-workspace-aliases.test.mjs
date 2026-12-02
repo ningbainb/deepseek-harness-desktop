@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, writeFile, readFile, readdir, rename, rm, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, writeFile, readFile, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
@@ -51,7 +51,7 @@ test('electron-builder archives all workspace implementations and aliases even w
       else assert.match(await readFile(generated, 'utf8'), /^(export \* from|module\.exports = require\()/, old + target)
     }
   }
-  const resources = await mkdtemp(join(tmpdir(), 'dsh-workspace-archive-'))
+  const resources = await mkdtemp(join(await realpath(tmpdir()), 'dsh-workspace-archive-'))
   t.after(() => rm(resources, { recursive: true, force: true }))
   const destination = join(resources, 'app')
   const matchers = getMainFileMatchers(appDir, destination, expand, {}, packager, join(appDir, 'dist'), false)
@@ -86,7 +86,7 @@ test('electron-builder archives all workspace implementations and aliases even w
 })
 
 test('workspace aliases survive relocation, share Host state and keep raw resources and external profiles independent', async t => {
-  const temp = await mkdtemp(join(tmpdir(), 'dsh-moved-alias-'))
+  const temp = await mkdtemp(join(await realpath(tmpdir()), 'dsh-moved-alias-'))
   t.after(() => rm(temp, { recursive: true, force: true }))
   const image = join(temp, 'stage', 'app.asar.unpacked')
   const modules = join(image, 'node_modules')

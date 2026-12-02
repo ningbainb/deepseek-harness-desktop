@@ -150,7 +150,12 @@ export class ShadowGit {
   #maxBytes: number
   #idle: number
 
-  constructor(private readonly options: ShadowGitOptions) {
+  constructor(
+    private readonly options: ShadowGitOptions,
+    // FSEvents batches changes beyond a single event loop turn.
+    private readonly subscribeToChanges: typeof nativeWorkspaceWatch.subscribe | null =
+      process.platform === 'darwin' ? null : nativeWorkspaceWatch.subscribe.bind(nativeWorkspaceWatch),
+  ) {
     if (!isAbsolute(options.homePath) || !isAbsolute(options.gitPath)) throw new Error('Checkpoint Home and Git paths must be absolute')
     this.#maxFileBytes = options.maxFileBytes ?? 10 * MIB
     this.#maxItems = options.retention?.maxItems ?? DEFAULT_MAX_ITEMS
@@ -236,7 +241,7 @@ export class ShadowGit {
     }
     if (!state) {
       const observation: WatchState = { identity: repository.workspaceIdentity, fullScanAt: 0, rescan: true, changes: new Set() }
-      observation.stop = nativeWorkspaceWatch.subscribe(repository.workspace, (event, filename) => {
+      observation.stop = this.subscribeToChanges?.(repository.workspace, (event, filename) => {
         const path = process.platform === 'win32' ? filename?.replaceAll('\\', '/') : filename
         if (!path || /(?:^|\/)\.gitignore$/iu.test(path) || /\/\.git(?:_disabled)?$/iu.test(path)
           || observation.changes.size >= MAX_WATCH_CHANGES) {
@@ -298,7 +303,8 @@ export class ShadowGit {
   async #workingTree(repository: Repository, signal?: AbortSignal, forceFull = false): Promise<WorkspaceTree> {
     // Restore never authorizes writes from a watcher snapshot. The watcher
     // only accelerates background captures and always has a full-scan fallback.
-    const watched = forceFull ? this.#watching.get(repository.directory) : this.#observe(repository)
+    const watched = forceFull || !this.subscribeToChanges
+      ? this.#watching.get(repository.directory) : this.#observe(repository)
     const observation = watched?.identity === repository.workspaceIdentity ? watched : undefined
     if (observation && !forceFull) {
       await flushChanges()

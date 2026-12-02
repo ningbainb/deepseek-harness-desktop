@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import { copyFile, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -14,7 +14,7 @@ afterEach(async () => {
 })
 
 async function workspace() {
-  const root = await mkdtemp(join(tmpdir(), 'nbfast-table-analysis-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'nbfast-table-analysis-'))
   roots.push(root)
   return root
 }
