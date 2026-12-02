@@ -870,8 +870,7 @@ export class MemoryService {
     const generation = this.generations.get(principalId) ?? 0
     const request = this.store.load(principalId).then(snapshot => {
       if ((this.generations.get(principalId) ?? 0) !== generation) return this.cache.get(principalId)
-      this.cache.set(principalId, snapshot)
-      this.loadedAt.set(principalId, this.now())
+      this.cacheSnapshot(principalId, snapshot)
       return snapshot
     }).catch(error => {
       if ((this.generations.get(principalId) ?? 0) === generation) this.cache.delete(principalId)
@@ -889,10 +888,29 @@ export class MemoryService {
     this.clearRecall(principalId)
   }
 
-  private publish(principalId: PrincipalId, snapshot: MemorySnapshot): void {
-    this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1)
+  private cacheSnapshot(principalId: PrincipalId, snapshot: MemorySnapshot): void {
     this.cache.set(principalId, snapshot)
     this.loadedAt.set(principalId, this.now())
+    if (!this.activity.size && !this.ignored.size) return
+    const live = new Set(snapshot.items.map(item => item.id))
+    for (const entry of this.activity.values()) {
+      if (entry.context.scope.principalId !== principalId) continue
+      entry.matches = entry.matches.filter(match => live.has(match.id))
+    }
+    // Ignore lists can outlive their activity entries. Replace changed sets
+    // so pending recall reads also detect the new exclusions.
+    for (const [key, ids] of this.ignored) {
+      if (JSON.parse(key)[0] !== principalId) continue
+      const remaining = [...ids].filter(id => live.has(id))
+      if (remaining.length === ids.size) continue
+      if (remaining.length) this.ignored.set(key, new Set(remaining))
+      else this.ignored.delete(key)
+    }
+  }
+
+  private publish(principalId: PrincipalId, snapshot: MemorySnapshot): void {
+    this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1)
+    this.cacheSnapshot(principalId, snapshot)
     this.clearRecall(principalId)
     const scope = this.currentScope()
     if (scope?.principalId === principalId) this.primeIndex({ scope }, snapshot)

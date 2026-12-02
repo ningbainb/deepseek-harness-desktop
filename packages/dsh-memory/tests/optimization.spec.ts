@@ -27,6 +27,21 @@ async function fixture(search?: MemorySearchBridge) {
 }
 
 describe('memory reliability and visible controls', () => {
+  it('removes deleted memories from session ignore counts without restoring surviving items', async () => {
+    const { service, context, session } = await fixture()
+    const first = await service.save(context, { scope: 'global', content: 'typescript project' })
+    const second = await service.save(context, { scope: 'global', content: 'typescript preference' })
+    service.prepare(session, 'typescript', true)
+    service.ignoreForSession(session, first.id)
+    service.ignoreForSession(session, second.id)
+    await service.remove(context, first.id)
+    expect(service.recentActivity(session, true).ignoredCount).toBe(1)
+    expect(() => service.ignoreForSession(session, first.id)).toThrow()
+    expect(service.prepare(session, 'typescript', true)).toBe('')
+    await service.clearSelected(context, [{ id: second.id, updatedAt: second.updatedAt }])
+    expect(service.recentActivity(session, true).ignoredCount).toBe(0)
+  })
+
   it('blocks empty direct-user queries, including subagent extraction, at search and prompt boundaries', async () => {
     const { service, context, session } = await fixture()
     await service.save(context, { scope: 'global', content: 'typescript preference' })
