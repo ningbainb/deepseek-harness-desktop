@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { createImportProviderProbe } from '../scripts/conversation-import-provider-fixture.mjs'
+
+const text = 'Synthetic original conversation message'
+async function withProbe(run) {
+  const probe = createImportProviderProbe(() => 'confirm codex', [text])
+  await new Promise((ready, reject) => { probe.server.once('error', reject); probe.server.listen(0, '127.0.0.1', ready) })
+  try { await run(probe, 'http://127.0.0.1:' + probe.server.address().port) }
+  finally { await new Promise(resolve => probe.server.close(resolve)) }
+}
+
+test('only read-only catalog and known balance/usage metadata get a provider-compatible response', () => withProbe(async (probe, origin) => {
+  for (const path of ['/models', '/v1/models', '/user/balance', '/v1/usage', '/dashboard/billing/subscription',
+    '/dashboard/billing/usage', '/v1/dashboard/billing/subscription', '/v1/dashboard/billing/usage']) {
+    const response = await fetch(origin + path, { headers: { authorization: 'Bearer example-never-log' } })
+    assert.equal(response.status, 200)
+    const data = await response.json()
+    if (path.endsWith('/models')) assert.equal(data.data[0].id, 'offline')
+    else if (path === '/user/balance') assert.equal(data.balance_infos[0].currency, 'USD')
+    else if (path === '/v1/usage') assert.equal(data.mode, 'unrestricted')
+    else if (path.endsWith('/subscription')) assert.equal(data.object, 'billing_subscription')
+    else assert.equal(data.total_usage, 0)
+    assert.deepEqual(probe.records.at(-1), { phase: 'confirm codex', method: 'GET', path, containsSourceText: false })
+  }
+  probe.assertNoUnexpectedRequests()
+}))
+
+test('generation, embeddings, unknown requests, and source content fail without disclosing inputs', () => withProbe(async (probe, origin) => {
+  for (const [path, options, containsSourceText] of [
+    ['/v1/chat/completions', { method: 'POST', body: JSON.stringify({ text }) }, true],
+    ['/v1/embeddings', { method: 'POST' }, false], ['/models', { method: 'POST' }, false],
+    ['/private-test-path?token=never-log', { method: 'POST' }, false], ['/unknown-read', {}, false],
+    ['/models?text=' + encodeURIComponent(text), {}, true], ['/user/balance', { headers: { 'x-fixture': text } }, true],
+  ]) {
+    assert.equal((await fetch(origin + path, options)).status, 403)
+    assert.equal(probe.records.at(-1).containsSourceText, containsSourceText)
+    assert.throws(() => probe.assertNoUnexpectedRequests())
+  }
+  assert.doesNotMatch(JSON.stringify(probe.records), /never-log|Synthetic original|private-test-path/u)
+}))

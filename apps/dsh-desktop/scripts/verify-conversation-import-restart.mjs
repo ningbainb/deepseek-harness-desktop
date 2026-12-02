@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ConversationImportService } from '../src/conversation-import/service.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { createImportProviderProbe } from './conversation-import-provider-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
 import { reopenNativeSession } from './native-session-navigation-fixture.mjs'
@@ -74,7 +74,7 @@ function environment() {
     DSH_IMPORT_FIXTURE_KEY: 'unused-synthetic-key' }
 }
 
-let app, server, requests = 0, phase = 'seed', ok = false
+let app, server, probe, phase = 'seed', ok = false
 async function launch() {
   const [{ default: executablePath }, { _electron }] = await Promise.all([import('electron'), import('playwright')])
   app = await _electron.launch({ executablePath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, env: environment(), timeout: 180_000 })
@@ -112,7 +112,8 @@ try {
       for (const expected of [item.user, item.assistant]) assert.ok(JSON.stringify(parsed.messages).includes(expected))
     }
   } else {
-    server = createServer((_request, response) => { requests++; response.writeHead(503).end() })
+    probe = createImportProviderProbe(() => phase, cases.flatMap(item => [item.user, item.assistant]))
+    server = probe.server
     await new Promise((ready, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', ready) })
     await writeFile(join(home, 'settings.yaml'), JSON.stringify({
       'agent-default-model': { provider: 'import-fixture', model: 'offline' },
@@ -178,7 +179,8 @@ try {
     assert.deepEqual(await ids(), beforeReplay, 'replaying import must not add or replace a session')
     phase = 'exit second process'
     await close()
-    assert.equal(requests, 0, 'opening imported messages must not call any model')
+    await new Promise(done => server.close(done))
+    probe.assertNoUnexpectedRequests()
   }
   ok = true
   console.log(JSON.stringify({ passed: true, mode: fixtureOnly ? 'fixture-preflight' : 'source-electron-restart', sources: cases.map(item => item.kind) }))
@@ -188,6 +190,7 @@ try {
 } finally {
   try { if (app) await close() } finally {
     if (server?.listening) await new Promise(done => server.close(done))
+    if (probe) console.log(JSON.stringify({ providerRequests: probe.records }))
     if (ok && within(parent, root) && await realpath(root) === root) await rm(root, { recursive: true, force: true })
   }
 }
