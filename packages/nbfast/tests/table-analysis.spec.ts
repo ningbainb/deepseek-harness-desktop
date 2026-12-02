@@ -19,7 +19,9 @@ async function workspace() {
   return root
 }
 
-describe('workspace table analysis', () => {
+// This suite exercises real Worker and WASM startup. The production request
+// still enforces its own 25-second deadline while loading the local engine.
+describe('workspace table analysis', { timeout: 30_000 }, () => {
   it('uses quoted UTF-8 CSV values, computes column metrics and groups, and reports invalid input cells', async () => {
     const root = await workspace()
     await writeFile(join(root, 'sales.csv'), '\uFEFFcity,amount,description\r\n"宁波,东部",10,"two\r\nlines"\r\n"宁波,东部",20,x\r\n上海,,y\r\n上海,not-numeric,z\r\n')

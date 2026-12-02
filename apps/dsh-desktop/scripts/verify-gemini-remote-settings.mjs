@@ -202,7 +202,14 @@ try {
       })
       return [id, metrics]
     })))
-    const card = await nativeComposer.boundingBox()
+    const card = await nativeComposer.boundingBox().catch(async error => {
+      const state = await page.evaluate(() => ({
+        conversations: [...document.querySelectorAll('[data-conversation-session][data-conversation-region="chat"]')]
+          .map(root => ({ sessionId: root.getAttribute('data-conversation-session'), hasComposer: !!root.querySelector('[data-composer-card]') })),
+        selected: [...document.querySelectorAll('[data-row-key][aria-selected="true"]')].map(row => row.getAttribute('data-row-key')),
+      })).catch(() => ({ unavailable: true }))
+      throw new Error(`Composer session ${sessionId} disappeared during toolbar verification: ${JSON.stringify(state)}`, { cause: error })
+    })
     const viewportWidth = await page.evaluate(() => innerWidth)
     assert.ok(card.x >= -1 && card.x + card.width <= viewportWidth + 1, 'the composer card fits in the viewport')
     const bounds = Object.values(buttons).map(button => button.bounds)

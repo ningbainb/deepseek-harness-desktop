@@ -113,19 +113,18 @@ try {
   const continueButton = page.getByRole('button', { name: /^(?:继续|Continue)$/u })
   const introDialog = page.locator('[role="dialog"]:visible').filter({ has: continueButton })
   const openStarPrompt = page.locator('#dsh-desktop-star-prompt[data-open="true"]')
-  // Plugin styles can arrive before React mounts the introductory disclosure.
-  // Wait for the actual surface, not one instantaneous isVisible() snapshot.
-  const startupDeadline = Date.now() + 10_000
-  for (;;) {
-    await introDialog.or(openStarPrompt).first().waitFor({ state: 'visible', timeout: Math.max(1, startupDeadline - Date.now()) })
-    if (await openStarPrompt.isVisible()) break
-    assert.equal(await page.locator('#dsh-desktop-star-prompt[data-open="true"]').count(), 0)
+  // Start the prompt only after the fixture has reached the three-turn threshold.
+  assert.equal(await openStarPrompt.count(), 0)
+  if (await introDialog.isVisible()) {
     await introDialog.getByRole('button', { name: /^(?:继续|Continue)$/u }).click()
     await introDialog.waitFor({ state: 'hidden' })
   }
-  // The optional prompt waits for the introductory disclosure to close.
-  // Still await and dismiss it before exercising Settings in this fresh profile.
-  await page.locator('#dsh-desktop-star-prompt[data-open="true"]').waitFor({ state: 'visible', timeout: 10_000 })
+  assert.deepEqual(await page.evaluate(async () => {
+    const outcomes = []
+    for (const turn of [1, 2, 3]) outcomes.push(await window.dshDesktop.recordStarPromptSuccess('settings-fixture', turn))
+    return outcomes
+  }), [false, false, true])
+  await openStarPrompt.waitFor({ state: 'visible', timeout: 10_000 })
   await starPrompt.getByRole('button', { name: '先继续使用', exact: true }).click()
   await starPrompt.waitFor({ state: 'hidden' })
 

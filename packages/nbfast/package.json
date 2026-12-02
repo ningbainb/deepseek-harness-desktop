@@ -34,7 +34,7 @@
   "scripts": {
     "build": "tsc -b && tsdown --config-loader native",
     "typecheck": "tsc -b --force --pretty false",
-    "test": "vitest run",
+    "test": "vitest run --maxWorkers=2",
     "prepare": "tsdown --config-loader native"
   },
   "dependencies": {

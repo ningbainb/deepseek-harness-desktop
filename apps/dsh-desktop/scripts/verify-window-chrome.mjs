@@ -287,6 +287,14 @@ try {
     await introDialog.getByRole('button', { name: /^(?:继续|Continue)$/u }).click()
     await introDialog.waitFor({ state: 'hidden' })
   }
+  assert.equal(await page.locator('#dsh-desktop-star-prompt[data-open="true"]').count(), 0,
+    'opening an existing session does not count toward the Star prompt')
+  const starPromptProgress = await page.evaluate(async id => {
+    const outcomes = []
+    for (const turn of [2, 3, 4]) outcomes.push(await window.dshDesktop.recordStarPromptSuccess(id, turn))
+    return outcomes
+  }, sessionId)
+  assert.deepEqual(starPromptProgress, [false, false, true], 'only the third new success opens the Star prompt')
   await page.locator('#dsh-desktop-star-prompt[data-open="true"]').waitFor({ state: 'visible', timeout: 10_000 })
   const starDialog = starPrompt.getByRole('dialog')
   await assertDialogUsesSafeViewport(starDialog)
@@ -828,7 +836,7 @@ try {
     await page.locator('html').evaluate(node => { node.lang = 'en' })
     await whatsNewButton.click()
     await page.locator('#dsh-desktop-release-guide[lang="en"][data-open="true"]').waitFor({ state: 'visible' })
-    await releaseGuide.getByRole('button', { name: 'Choose a model', exact: true }).waitFor()
+    await releaseGuide.getByRole('button', { name: 'Configure models', exact: true }).waitFor()
     releaseGuideEvidence.push(await verifyReleaseGuideNavigation({
       page, guide: releaseGuide, screenshots: releaseGuideScreenshotDir, sample: 'en',
     }))
@@ -842,7 +850,7 @@ try {
   }
   await whatsNewButton.click()
   await releaseGuide.locator('.dsh-rg-grid').waitFor({ state: 'visible' })
-  await releaseGuide.getByRole('button', { name: /^(选择模型|Choose a model)$/iu }).click()
+  await releaseGuide.getByRole('button', { name: /^(配置模型与助手|Configure models)$/u }).click()
   await releaseGuide.waitFor({ state: 'hidden' })
   const modelPageDeadline = Date.now() + 60_000
   let modelSettings
