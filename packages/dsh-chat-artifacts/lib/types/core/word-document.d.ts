@@ -7,6 +7,10 @@ export interface WordDocumentDraft {
 }
 export declare function normalizeWordDocumentDraft(draft: WordDocumentDraft): WordDocumentDraft;
 export declare function isWordDocumentDraft(value: unknown): value is WordDocumentDraft;
+export declare function parseWordDocumentHeading(line: string): {
+    level: number;
+    label: string;
+} | undefined;
 export declare function splitWordDocumentSections(body: string): string[];
 export declare function selectWordDocumentSections(draft: WordDocumentDraft, accepted: readonly (boolean | undefined)[]): WordDocumentDraft;
 //# sourceMappingURL=word-document.d.ts.map

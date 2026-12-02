@@ -1957,13 +1957,20 @@ function normalizeWordDocumentDraft(draft) {
 		body
 	};
 }
-const reviewHeading = /^#{1,3} +\S/u;
+function parseWordDocumentHeading(line) {
+	const match = /^(#{1,3}) +(.*)$/u.exec(line);
+	const label = match?.[2].trim();
+	return match && label ? {
+		level: match[1].length,
+		label
+	} : void 0;
+}
 function splitWordDocumentSections(body) {
 	const lines = body.split("\n").filter((line) => line.trim());
-	if (!lines.some((line) => reviewHeading.test(line))) return lines;
+	if (!lines.some((line) => parseWordDocumentHeading(line))) return lines;
 	const sections = [];
 	for (const line of lines) {
-		if (!sections.length || reviewHeading.test(line)) sections.push([]);
+		if (!sections.length || parseWordDocumentHeading(line)) sections.push([]);
 		sections.at(-1).push(line);
 	}
 	return sections.map((section) => section.join("\n"));
