@@ -1,4 +1,5 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
+import { writeFileAtomic } from './atomic-write-adapter.mjs'
 import { pathExists } from './profile-files.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -81,32 +82,6 @@ async function readRaw(path) {
     return Object.freeze({ present: true, content: await readFile(path) })
   } catch (error) {
     if (error?.code === 'ENOENT') return Object.freeze({ present: false })
-    throw error
-  }
-}
-
-async function writeAtomic(path, content) {
-  await mkdir(dirname(path), { recursive: true })
-  const suffix = `${process.pid}-${randomUUID()}`
-  const temporary = `${path}.tmp-${suffix}`
-  const backup = `${path}.bak-${suffix}`
-  await writeFile(temporary, content, { flag: 'wx' })
-  let movedExisting = false
-  try {
-    try {
-      await rename(path, backup)
-      movedExisting = true
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-    await rename(temporary, path)
-    if (movedExisting) await rm(backup, { force: true })
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {})
-    if (movedExisting) {
-      await rm(path, { force: true }).catch(() => {})
-      await rename(backup, path).catch(() => {})
-    }
     throw error
   }
 }
@@ -289,13 +264,13 @@ export class DesktopProfileBaselineQuarantine {
 
   async #restoreEntries(entries) {
     for (const entry of entries) {
-      if (entry.present) await writeAtomic(entry.path, entry.content)
+      if (entry.present) await writeFileAtomic(entry.path, entry.content, { mode: 0o666 })
       else await rm(entry.path, { force: true })
     }
   }
 
   async #applyBaseline() {
-    for (const entry of this.#entries()) await writeAtomic(entry.path, entry.baseline)
+    for (const entry of this.#entries()) await writeFileAtomic(entry.path, entry.baseline, { mode: 0o666 })
   }
 
   /** Return only availability; archive identity, paths, and raw content remain private. */
@@ -361,10 +336,10 @@ export class DesktopProfileBaselineQuarantine {
       if (snapshotId === undefined) {
         snapshotId = `${Date.now()}-${randomUUID().slice(0, 12)}`
         await this.#writeSnapshot(snapshotId)
-        await writeAtomic(this.activePath, `${JSON.stringify({
+        await writeFileAtomic(this.activePath, `${JSON.stringify({
           schemaVersion: SCHEMA_VERSION,
           snapshotId,
-        })}\n`)
+        })}\n`, { mode: 0o666 })
         changed = true
       }
       try {

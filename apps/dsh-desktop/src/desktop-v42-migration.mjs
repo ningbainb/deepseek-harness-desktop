@@ -1,6 +1,7 @@
 import { captureMigrationBackup, readVerifiedMigrationBackup } from './desktop-migration-backup.mjs'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { writeFileAtomic, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { readFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
 
 export const DESKTOP_V42_MIGRATION_VERSION = 'desktop-v4.2.0'
 
@@ -19,26 +20,6 @@ export const DESKTOP_V42_BACKUP_FILES = Object.freeze([
   'profiles/desktop/.desktop-managed-packages.json',
   'profiles/desktop/.dsh-desktop-links.json',
 ])
-
-async function writeAtomic(path, content) {
-  await mkdir(dirname(path), { recursive: true })
-  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  const temporary = `${path}.staging-${suffix}`
-  const previous = `${path}.previous-${suffix}`
-  await writeFile(temporary, content, { mode: 0o600 })
-  let moved = false
-  try {
-    try { await rename(path, previous); moved = true } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-    await rename(temporary, path)
-    if (moved) await rm(previous, { force: true }).catch(() => {})
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {})
-    if (moved) await rename(previous, path).catch(() => {})
-    throw error
-  }
-}
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -97,7 +78,7 @@ export class DesktopV42Migration {
       ],
       preparedAt: new Date().toISOString(),
     }
-    await writeAtomic(this.markerPath, Buffer.from(`${JSON.stringify(marker, null, 2)}\n`, 'utf8'))
+    await writeJsonAtomic(this.markerPath, marker, { mode: 0o600 })
     return Object.freeze(marker)
   }
 
@@ -107,7 +88,7 @@ export class DesktopV42Migration {
     if (marker?.state !== 'PREPARED') throw new Error('Desktop 4.2 migration is not prepared')
     await readVerifiedMigrationBackup(this.dshHome, this.migrationVersion, this.backupFiles, marker)
     const committed = { ...marker, state: 'COMMITTED', committedAt: new Date().toISOString() }
-    await writeAtomic(this.markerPath, Buffer.from(`${JSON.stringify(committed, null, 2)}\n`, 'utf8'))
+    await writeJsonAtomic(this.markerPath, committed, { mode: 0o600 })
     return Object.freeze(committed)
   }
 
@@ -122,7 +103,7 @@ export class DesktopV42Migration {
     return async reason => {
       for (const [relativePath, content] of contents) {
         const target = join(this.dshHome, relativePath)
-        if (content !== undefined) await writeAtomic(target, content)
+        if (content !== undefined) await writeFileAtomic(target, content, { mode: 0o600 })
         else await rm(target, { force: true })
       }
       const rolledBack = {
@@ -131,7 +112,7 @@ export class DesktopV42Migration {
         rollbackReason: String(reason).slice(0, 80),
         rolledBackAt: new Date().toISOString(),
       }
-      await writeAtomic(this.markerPath, Buffer.from(`${JSON.stringify(rolledBack, null, 2)}\n`, 'utf8'))
+      await writeJsonAtomic(this.markerPath, rolledBack, { mode: 0o600 })
       return Object.freeze(rolledBack)
     }
   }

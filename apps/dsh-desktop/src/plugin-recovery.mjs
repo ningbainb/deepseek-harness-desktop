@@ -1,4 +1,5 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
+import { writeJsonAtomic } from './atomic-write-adapter.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -184,30 +185,6 @@ function defaultState() {
   }
 }
 
-async function writeAtomic(path, content) {
-  const temporary = `${path}.tmp-${process.pid}-${randomUUID()}`
-  const backup = `${path}.bak-${process.pid}-${randomUUID()}`
-  await writeFile(temporary, content, { flag: 'wx' })
-  let movedExisting = false
-  try {
-    try {
-      await rename(path, backup)
-      movedExisting = true
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-    await rename(temporary, path)
-    if (movedExisting) await rm(backup, { force: true })
-  } catch (error) {
-    await rm(temporary, { force: true })
-    if (movedExisting) {
-      await rm(path, { force: true })
-      await rename(backup, path)
-    }
-    throw error
-  }
-}
-
 function snapshotHash(manifest, lock) {
   return createHash('sha256').update(manifest).update('\0').update(lock ?? '').digest('hex')
 }
@@ -281,7 +258,7 @@ export class PluginRecoveryStore extends EventEmitter {
   }
 
   async #save() {
-    await writeAtomic(this.statePath, `${JSON.stringify(this.state, null, 2)}\n`)
+    await writeJsonAtomic(this.statePath, this.state)
     this.emit('change', this.publicState())
   }
 
