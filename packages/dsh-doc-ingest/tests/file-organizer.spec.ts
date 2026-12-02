@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { existsSync, unlinkSync, writeFileSync } from 'node:fs'
-import { link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -308,6 +308,42 @@ describe('workspace file organization', () => {
     await expect(reopened.undo(scope, plan.id!, () => {}, remaining)).resolves.toEqual({ id: plan.id, restored: 1 })
     await expect(readFile(returned, 'utf8')).resolves.toBe('user edits after moving this file back')
     await expect(readFile(join(workspace, 'a.pdf'), 'utf8')).resolves.toBe('a')
+  })
+
+  it('continues undo after the user returns a file and removes its empty category folder', async () => {
+    const organizer = new FileOrganizer(profile)
+    const documents = join(workspace, 'Documents')
+    await mkdir(documents)
+    await writeFile(join(workspace, 'a.pdf'), 'a')
+    await writeFile(join(workspace, 'b.png'), 'b')
+    const plan = await organizer.plan(scope, '.')
+    await organizer.apply(scope, plan.id!, () => {})
+    await rename(join(documents, 'a.pdf'), join(workspace, 'a.pdf'))
+    await rmdir(documents)
+    const reopened = new FileOrganizer(profile)
+    const remaining = [{ from: 'b.png', to: 'Images/b.png' }]
+    await expect(reopened.pendingUndoMoves(scope, plan.id!)).resolves.toEqual(remaining)
+    await expect(reopened.undo(scope, plan.id!, () => {}, remaining)).resolves.toEqual({ id: plan.id, restored: 1 })
+    await expect(readFile(join(workspace, 'b.png'), 'utf8')).resolves.toBe('b')
+    await expect(readFile(join(workspace, 'a.pdf'), 'utf8')).resolves.toBe('a')
+    expect(existsSync(documents)).toBe(false)
+  })
+
+  it('still rejects a replaced category while a file remains there to be restored', async () => {
+    const organizer = new FileOrganizer(profile)
+    const documents = join(workspace, 'Documents')
+    const previous = join(workspace, 'previous')
+    await mkdir(documents)
+    await writeFile(join(workspace, 'a.pdf'), 'a')
+    const plan = await organizer.plan(scope, '.')
+    await organizer.apply(scope, plan.id!, () => {})
+    await rename(documents, previous)
+    await mkdir(documents)
+    await rename(join(previous, 'a.pdf'), join(documents, 'a.pdf'))
+    await expect(organizer.pendingUndoMoves(scope, plan.id!)).rejects.toThrow(/destination directory changed/i)
+    await expect(organizer.undo(scope, plan.id!, () => {})).rejects.toThrow(/destination directory changed/i)
+    await expect(readFile(join(documents, 'a.pdf'), 'utf8')).resolves.toBe('a')
+    expect(existsSync(join(workspace, 'a.pdf'))).toBe(false)
   })
 
   it('keeps the revision check for every file the organizer would actually move', async () => {

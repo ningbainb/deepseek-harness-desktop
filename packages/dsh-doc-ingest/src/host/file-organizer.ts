@@ -141,7 +141,7 @@ async function placement(base: Directory, move: Move, purpose: 'change' | 'inspe
   const paths = movePaths(base.path, move)
   const folder = await inspect(paths.directory)
   const identity = folder && directoryIdentity(await directDirectory(paths.directory))
-  if (move.destinationIdentity && identity !== move.destinationIdentity) {
+  if (move.destinationIdentity && identity !== move.destinationIdentity && (folder || purpose === 'change')) {
     throw new Error(`A destination directory changed: ${move.name}`)
   }
   const [original, organized] = await Promise.all([inspect(paths.original), folder ? inspect(paths.organized) : undefined])
