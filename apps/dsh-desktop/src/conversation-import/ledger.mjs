@@ -137,9 +137,11 @@ export class ImportLedgerStore {
       if (existing?.status === LEDGER_STATUS.SUCCEEDED && existing.sessionId) {
         return existing
       }
-      if (existing?.status === LEDGER_STATUS.IN_PROGRESS) {
+      if (existing?.status === LEDGER_STATUS.IN_PROGRESS || existing?.status === LEDGER_STATUS.FAILED) {
         return {
           ...existing,
+          status: LEDGER_STATUS.IN_PROGRESS,
+          lastError: undefined,
           // Keep the first transaction's identity and target. A retry after a
           // response timeout must address the same Host session instead of
           // creating a second copy of the transcript.

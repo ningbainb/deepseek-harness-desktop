@@ -556,7 +556,7 @@ export class ConversationImportService {
       throw new Error('Import plan has expired. Please refresh preview.')
     }
 
-    const { sourceKind, sessionRef, fingerprint, effectiveCwd, conversation, matchResult, existingRec } = plan
+    const { sourceKind, sessionRef, fingerprint, effectiveCwd, conversation, matchResult } = plan
     const adapter = this.discovery.getAdapter(sourceKind)
 
     if (!effectiveCwd || !matchResult.canImport) {
@@ -573,26 +573,6 @@ export class ConversationImportService {
       if (latestFingerprint && latestFingerprint !== fingerprint) {
         this.activePlans.delete(planId)
         throw new Error('源会话在预览后发生变化，请重新扫描并预览后再导入')
-      }
-    }
-
-    // Reuse existing session if file hasn't changed
-    if (existingRec && existingRec.sessionId) {
-      this.activePlans.delete(planId)
-      return {
-        ok: true,
-        importId: existingRec.importId,
-        workspaceId: existingRec.workspaceId,
-        sessionId: existingRec.sessionId,
-        targetSessionId: existingRec.sessionId,
-        projectPath: effectiveCwd,
-        projectName: conversation.project?.displayName || effectiveCwd.split(/[\\/]/).pop() || 'Workspace',
-        sessionTitle: conversation.conversation?.title || 'Imported Session',
-        importedEventCount: existingRec.eventCount || conversation.events?.length || 0,
-        sourcePartial: Boolean(conversation.stats?.partial),
-        importTruncated: false,
-        reused: true,
-        message: '已复用之前导入的会话',
       }
     }
 
@@ -613,10 +593,9 @@ export class ConversationImportService {
     const effectiveImportId = beginRecord.importId || importId
     const effectiveSessionId = beginRecord.sessionId || makeImportSessionId(effectiveImportId)
 
-    // A second confirmation can race the first one. Reuse a committed record
-    // immediately; an in-flight record keeps its stable target ID so the Host
-    // route can safely return the already-created session on retry.
-    if (beginRecord.status === LEDGER_STATUS.SUCCEEDED && beginRecord.sessionId) {
+    // The Desktop runtime can verify or repair a recorded target without changing its ID.
+    // Legacy in-process and web adapters cannot verify persisted sessions on replay.
+    if (beginRecord.status === LEDGER_STATUS.SUCCEEDED && beginRecord.sessionId && !this.bridge.canVerifyPersistedImport) {
       this.activePlans.delete(planId)
       return {
         ok: true,
@@ -699,7 +678,8 @@ export class ConversationImportService {
       sourcePartial: Boolean(conversation.stats?.partial),
       importTruncated: Boolean(bridgeResult.importTruncated),
       transcriptHash: bridgeResult.transcriptHash,
-      message: '已成功创建工作区及会话并完成历史记录导入',
+      ...(bridgeResult.reused ? { reused: true, message: '已复用之前导入的会话' }
+        : { message: '已成功创建工作区及会话并完成历史记录导入' }),
     }
   }
 }

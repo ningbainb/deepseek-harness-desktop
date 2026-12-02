@@ -138,6 +138,10 @@ export class DSHSessionBridge {
       : DEFAULT_RUNTIME_TIMEOUT_MS
   }
 
+  get canVerifyPersistedImport() {
+    return this.runtimeEnabled && !this.hostContext
+  }
+
   /**
    * Validate that a project directory path exists and is a directory.
    * @param {string} projectCwd
@@ -414,6 +418,7 @@ export class DSHSessionBridge {
       }
       return {
         ok: true,
+        ...(payload.reused === true ? { reused: true } : {}),
         workspaceId: payload.workspaceId,
         sessionId: payload.sessionId,
         title: isNonEmptyString(payload.title) ? payload.title : title,

@@ -165,3 +165,46 @@ test('ConversationImportService rejects a preview plan without a valid target wo
     /Cannot import session: 请先选择工程目录/u,
   )
 })
+
+test('Desktop import retries and old success receipts are verified against the same runtime session', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-receipts-'))
+  try {
+    const claudeRootDir = join(home, 'claude'), project = join(claudeRootDir, 'projects', 'example')
+    await mkdir(project, { recursive: true })
+    const sessionRef = join(project, 'retry.jsonl')
+    await writeFile(sessionRef, [JSON.stringify({ cwd: project, title: 'Fixture' }),
+      JSON.stringify({ role: 'user', content: 'Original import message' })].join('\n'))
+    const targets = new Set(), requested = []
+    let dropFirst = true
+    const options = { dshHome: home, claudeRootDir, currentWorkspaceDir: project,
+      ledgerPath: join(home, 'ledger.json'), getRuntimeOrigin: () => 'http://127.0.0.1:4321', getCapabilityToken: () => 'fixture',
+      fetchImpl: async (_url, init) => {
+        const { sessionId, importId } = JSON.parse(init.body)
+        requested.push({ sessionId, importId })
+        const reused = targets.has(sessionId)
+        targets.add(sessionId)
+        if (dropFirst) { dropFirst = false; throw new Error('lost response after persistence') }
+        return Response.json({ ok: true, sessionId, workspaceId: 'work', reused, title: reused ? 'Owner renamed this session' : 'Fixture' })
+      },
+    }
+    const confirm = async () => {
+      const service = new ConversationImportService(options)
+      const plan = await service.createPreviewPlan({ sourceKind: 'claude-code', sessionRef })
+      return service.confirmAndImport(plan.planId)
+    }
+    await assert.rejects(confirm(), /lost response/u)
+    const afterTimeout = await confirm()
+    assert.deepEqual(requested[0], requested[1], 'response loss must not allocate another durable ID')
+    assert.equal(afterTimeout.reused, true)
+    const oldId = afterTimeout.sessionId
+    targets.delete(oldId) // A previous release wrote the ledger without persisting a session.
+    const restored = await confirm()
+    assert.ok(targets.has(oldId), 'confirm must recover the missing history with the recorded session ID')
+    assert.equal(restored.sessionId, oldId)
+    assert.ok(!restored.reused)
+    const existing = await confirm()
+    assert.equal(existing.reused, true)
+    assert.equal(existing.sessionTitle, 'Owner renamed this session')
+    assert.ok(requested.every(({ sessionId }) => sessionId === oldId))
+  } finally { await rm(home, { recursive: true, force: true }) }
+})

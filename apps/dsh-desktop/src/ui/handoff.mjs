@@ -435,7 +435,7 @@ async function loadPreview() {
     if (plan.canImport) {
       elements.importBtn.disabled = false
       elements.importBtn.textContent = plan.alreadyImported
-        ? '已导入此版本 (复用或重新打开)'
+        ? '核对并打开会话（缺失时重新导入）'
         : plan.sourcePartial
         ? '导入可读取历史到 DSH 工作区'
         : '导入完整会话到 DSH 工作区'
@@ -476,7 +476,7 @@ function batchPreviewText(preview) {
   const blockedLines = (preview.blockedProjects || []).map((project) => `- ${project.displayName}：${project.message || '需要手动选择目录'}`)
   return [
     `批量预览：${preview.totalProjects || 0} 个原工作区，${preview.totalSessions || 0} 个会话`,
-    `可导入 ${preview.importableSessionCount || 0} 个，已导入版本 ${preview.alreadyImportedCount || 0} 个`,
+    `可导入 ${preview.importableSessionCount || 0} 个，已有导入记录 ${preview.alreadyImportedCount || 0} 个`,
     workspaceLines.length ? `目标 DSH 工作区：\n${workspaceLines.join('\n')}` : '',
     blockedLines.length ? `待映射工作区：\n${blockedLines.join('\n')}` : '',
   ].filter(Boolean).join('\n\n')
