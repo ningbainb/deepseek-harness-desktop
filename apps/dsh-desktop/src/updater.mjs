@@ -237,7 +237,7 @@ export class DesktopUpdateController extends EventEmitter {
     }
     this.checking = false
     this.manualCheck = false
-    void this.#schedule('recordSuccess', this.updateChannel)
+    // An available update is successful only after its download completes.
     this.#appendDiagnostic(`[updater] version ${info?.version || 'unknown'} is available`)
     this.downloading = true
     this.updateStage = 'download'

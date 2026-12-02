@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { DesktopUpdateCheckStore } from '../src/update-check-state.mjs'
 import { validUpdateDiagnostic } from '../src/update-diagnostics.mjs'
 
 import {
@@ -480,6 +481,28 @@ test('terminal update errors persist only their bounded error category for backo
   await tick()
 
   assert.deepEqual(failures, [{ channel: 'stable', errorType: 'network' }])
+})
+
+test('repeated interrupted downloads retain their failure count after restarting the app', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-interrupted-update-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'schedule.json')
+  const now = 1_750_000_000_000
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    const scheduleStore = new DesktopUpdateCheckStore({ path, now: () => now, random: () => 0 })
+    const { updater, controller } = createHarness({ scheduleStore })
+    try {
+      updater.downloadUpdate = async () => { throw Object.assign(new Error('interrupted transfer'), { code: 'ECONNRESET' }) }
+      await controller.check({ manual: true })
+      updater.emit('update-available', { version: '1.1.0' })
+      await tick()
+      await scheduleStore.writeQueue
+      assert.equal(controller.getStatus().phase, 'error')
+      const state = await scheduleStore.load()
+      assert.equal(state.consecutiveFailures, attempt)
+      assert.equal(state.nextAutomaticCheckAt, now + (attempt === 1 ? 1 : 3) * 3_600_000)
+    } finally { controller.dispose() }
+  }
 })
 
 test('automatic DNS failure reaches a non-blocking terminal state after shell and runtime readiness', async () => {
