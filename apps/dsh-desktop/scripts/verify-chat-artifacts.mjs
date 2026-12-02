@@ -51,11 +51,16 @@ const prompt = 'Explain how the quarterly reporting project turns filter selecti
 const finish = 'Interactive filter updated.'
 const docxTitle = 'Quarterly reporting notes'
 const docxBody = '# 决定\n\nReview A&B <2026> before the next report.'
+const xlsxPrompt = 'Deliver an editable Excel workbook of reporting totals with exact inventory labels and dropdown choices.'
+const xlsxFinish = 'The Excel workbook is ready.'
 const xlsxTitle = 'Quarterly reporting totals'
 const xlsxDraft = {
   title: xlsxTitle,
-  rows: [[{ text: 'Quarter' }, { text: 'Revenue' }], [{ text: 'Q1' }, { number: 12.5 }], [{ text: 'Total' }, { formula: '=SUM(B2:B2)' }]],
-  validations: [{ range: 'A2:A4', choices: ['Q1', 'Q2 & rest'] }],
+  rows: [[{ text: 'Quarter' }, { text: 'Revenue' }], [{ text: 'Q1' }, { number: 12.5 }, { text: 'SKU_x0041_x0042_' }], [{ text: 'Total' }, { formula: '=SUM(B2:B2)' }]],
+  validations: [
+    { range: 'A2:A4', choices: ['Q1', 'Q2 & rest'] },
+    { range: 'C2:C4', choices: ['SKU_x0041_x0042_', ' A01 ', 'A01'] },
+  ],
 }
 const organizePrompt = 'Organize the two fixture files in this workspace and show the undo control.'
 const organizeFinish = 'The fixture files were organized.'
@@ -276,6 +281,18 @@ const server = createServer(async (req, res) => {
           write({ role: 'assistant', content: fastOpsFinish })
           write({}, 'stop')
         }
+      }
+    } else if (toolNames.size && body.messages.some(message => message.role === 'user' && JSON.stringify(message.content).includes(xlsxPrompt))) {
+      const result = recentTools.find(message => message.tool_call_id === 'call_artifact_xlsx')
+      if (result) {
+        assert.match(JSON.stringify(result.content), /Editable Excel workbook.*ready to download/u)
+        write({ role: 'assistant', content: xlsxFinish })
+        write({}, 'stop')
+      } else {
+        assert.equal(firstUserCalls++, 0, 'the workbook is created only once')
+        assert.ok(toolNames.has('create_xlsx'))
+        writeCall('create_xlsx', 'call_artifact_xlsx', JSON.stringify(xlsxDraft))
+        write({}, 'tool_calls')
       }
     } else if (followUp) {
       if (recentTools.some(message => message.tool_call_id === 'call_artifact_followup')) {
@@ -563,6 +580,10 @@ async function verifyExcelWorkbookDownload(conversation, savedAs) {
   assert.ok(sheet.includes('<c r="B2"><v>12.5</v></c>'), 'the amount is an editable numeric cell')
   assert.ok(sheet.includes('<c r="B3"><f>SUM(B2:B2)</f></c>'), 'the total is an editable native formula')
   assert.ok(sheet.includes('sqref="A2:A4"><formula1>"Q1,Q2 &amp; rest"</formula1>'), 'a native dropdown holds the expected choices')
+  assert.ok(sheet.includes('xml:space="preserve">SKU_x005F_x0041_x005F_x0042_</t>'), 'the identifier survives Excel string decoding')
+  assert.ok(sheet.includes('sqref="C2:C4"><formula1>Dropdown_1</formula1>'))
+  const choices = strFromU8(parts['xl/worksheets/sheet2.xml'])
+  assert.ok(choices.includes('xml:space="preserve"> A01 </t>') && choices.includes('xml:space="preserve">A01</t>'), 'dropdown values retain their distinct padding')
 }
 
 async function verifyFileOrganization() {
@@ -693,7 +714,39 @@ async function prepareFixture() {
   await launch()
 }
 
-async function verifyAllArtifacts() {
+async function reopenedConversation(sessionId) {
+  const restored = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
+  const targetRow = page.locator('[data-row-key="session:' + sessionId + '"]')
+  const reopenDeadline = Date.now() + timeout
+  while (!await restored.isVisible().catch(() => false)) {
+    if (Date.now() >= reopenDeadline) {
+      const activeSession = await page.locator('[data-conversation-content][data-conversation-session]')
+        .first().getAttribute('data-conversation-session').catch(() => null)
+      const rowKeys = await page.locator('[data-row-key]').evaluateAll(elements =>
+        elements.map(el => `${el.getAttribute('data-row-key')}:${el.getAttribute('aria-expanded') ?? ''}`)).catch(() => [])
+      throw new Error(`Timed out reopening session ${sessionId} after restart (active=${activeSession}, rows=${JSON.stringify(rowKeys)})`)
+    }
+    if (await targetRow.isVisible().catch(() => false)) {
+      await targetRow.click({ timeout: Math.max(5_000, reopenDeadline - Date.now()) })
+      await restored.waitFor({ state: 'visible', timeout: Math.max(5_000, reopenDeadline - Date.now()) })
+      break
+    }
+    const collapsedGroups = page.locator('[role="treeitem"][data-row-key^="workspace:"][aria-expanded="false"]')
+    const collapsedCount = await collapsedGroups.count().catch(() => 0)
+    if (collapsedCount > 0) {
+      await collapsedGroups.first().click({ force: true }).catch(() => {})
+    } else {
+      const sidebarToggle = page.locator('button[aria-label*="展开侧边栏"], button[aria-label*="Expand sidebar" i], button[aria-label*="打开侧边栏"], button[aria-label*="Open sidebar" i]').first()
+      if (await sidebarToggle.isVisible().catch(() => false)) {
+        await sidebarToggle.click({ force: true }).catch(() => {})
+      }
+    }
+    await page.waitForTimeout(250)
+  }
+  return restored
+}
+
+async function sendArtifactPrompt(text) {
   const artifactWorkspaceId = await createFixtureWorkspace(page, artifactWorkspace)
   const sessionId = await createSessionInWorkspace(page, artifactWorkspaceId)
   const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
@@ -702,9 +755,28 @@ async function verifyAllArtifacts() {
   const editor = composer.getByRole('textbox')
   await selectArtifactFixtureModel(composer)
   assert.equal(await page.evaluate(() => window.__dshArtifactSandboxGuarded), true, 'native guard is installed before rendering artifacts')
-  await editor.fill(prompt)
+  await editor.fill(text)
   await composer.locator('button[aria-busy]').click({ timeout })
+  return { sessionId, conversation, editor }
+}
 
+async function verifyExcelOnly() {
+  const { sessionId, conversation } = await sendArtifactPrompt(xlsxPrompt)
+  await conversation.getByText(xlsxFinish, { exact: true }).waitFor({ timeout })
+  await verifyExcelWorkbookDownload(conversation, 'reporting-totals.xlsx')
+  await closeIsolatedElectron(app)
+  app = undefined
+  await launch()
+  const restored = await reopenedConversation(sessionId)
+  await verifyExcelWorkbookDownload(restored, 'reporting-totals-replayed.xlsx')
+  assert.equal(firstUserCalls, 1)
+  assert.deepEqual(fixtureErrors, [])
+  console.log('PASS live and replayed editable XLSX downloads with native formulas, literal identifiers and exact dropdown choices')
+  console.log('Artifact E2E evidence: ' + temporary)
+}
+
+async function verifyAllArtifacts() {
+  const { sessionId, conversation, editor } = await sendArtifactPrompt(prompt)
   const growing = conversation.locator('[data-artifact-streaming]')
   await growing.waitFor({ timeout })
   const previewSelector = 'iframe[data-artifact-frame-mode="static"]'
@@ -895,34 +967,7 @@ async function verifyAllArtifacts() {
   await seedLegacyPresentationMeta(sessionId)
 
   await launch()
-  const restored = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
-  const targetRow = page.locator('[data-row-key="session:' + sessionId + '"]')
-  const reopenDeadline = Date.now() + timeout
-  while (!await restored.isVisible().catch(() => false)) {
-    if (Date.now() >= reopenDeadline) {
-      const activeSession = await page.locator('[data-conversation-content][data-conversation-session]')
-        .first().getAttribute('data-conversation-session').catch(() => null)
-      const rowKeys = await page.locator('[data-row-key]').evaluateAll(elements =>
-        elements.map(el => `${el.getAttribute('data-row-key')}:${el.getAttribute('aria-expanded') ?? ''}`)).catch(() => [])
-      throw new Error(`Timed out reopening session ${sessionId} after restart (active=${activeSession}, rows=${JSON.stringify(rowKeys)})`)
-    }
-    if (await targetRow.isVisible().catch(() => false)) {
-      await targetRow.click({ timeout: Math.max(5_000, reopenDeadline - Date.now()) })
-      await restored.waitFor({ state: 'visible', timeout: Math.max(5_000, reopenDeadline - Date.now()) })
-      break
-    }
-    const collapsedGroups = page.locator('[role="treeitem"][data-row-key^="workspace:"][aria-expanded="false"]')
-    const collapsedCount = await collapsedGroups.count().catch(() => 0)
-    if (collapsedCount > 0) {
-      await collapsedGroups.first().click({ force: true }).catch(() => {})
-    } else {
-      const sidebarToggle = page.locator('button[aria-label*="展开侧边栏"], button[aria-label*="Expand sidebar" i], button[aria-label*="打开侧边栏"], button[aria-label*="Open sidebar" i]').first()
-      if (await sidebarToggle.isVisible().catch(() => false)) {
-        await sidebarToggle.click({ force: true }).catch(() => {})
-      }
-    }
-    await page.waitForTimeout(250)
-  }
+  const restored = await reopenedConversation(sessionId)
   const reloaded = restored.locator('[data-artifact-turn-tail] [data-artifact-id]').filter({ hasText: title })
   await verifyWordDocumentDownload(restored, 'decision-notes-replayed.docx')
   await verifyExcelWorkbookDownload(restored, 'reporting-totals-replayed.xlsx')
@@ -962,7 +1007,9 @@ async function verifyAllArtifacts() {
 
 try {
   await prepareFixture()
-  if (process.argv.includes('--organizer-only')) {
+  if (process.argv.includes('--excel-only')) {
+    await verifyExcelOnly()
+  } else if (process.argv.includes('--organizer-only')) {
     await verifyFileOrganization()
     assert.deepEqual(fixtureErrors, [])
   } else {
