@@ -1,3 +1,4 @@
+import { writeFileAtomic } from '../atomic-write-adapter.mjs'
 import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, createReadStream } from 'node:fs'
@@ -109,29 +110,8 @@ async function matchesImportedSkill(root, files) {
   return seen === files.size
 }
 
-async function replaceFile(path, content) {
-  await mkdir(dirname(path), { recursive: true })
-  const temporary = `${path}.preset-${process.pid}-${Date.now()}.tmp`
-  const backup = `${path}.preset-${process.pid}-${Date.now()}.bak`
-  await writeFile(temporary, content, { flag: 'wx', mode: 0o600 })
-  let movedExisting = false
-  try {
-    try {
-      await rename(path, backup)
-      movedExisting = true
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-    await rename(temporary, path)
-    if (movedExisting) await rm(backup, { force: true })
-  } catch (error) {
-    await rm(temporary, { force: true })
-    if (movedExisting) {
-      await rm(path, { force: true })
-      await rename(backup, path)
-    }
-    throw error
-  }
+function replaceFile(path, content) {
+  return writeFileAtomic(path, content, { mode: 0o600 })
 }
 
 async function installExclusive(source, path) {
