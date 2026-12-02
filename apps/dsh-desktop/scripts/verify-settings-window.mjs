@@ -357,6 +357,12 @@ try {
   assert.ok(state.box.width >= Math.min(520, state.layer.width - 24) - 1)
   assert.ok(state.box.height >= Math.min(360, state.layer.height - 24) - 1)
 
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  const narrowSettings = await openNativeSettings(page)
+  const appearance = narrowSettings.locator(':scope > nav').getByRole('button', { name: /^(?:外观|Appearance)$/iu })
+  await appearance.click({ timeout: 10_000 })
+
   const displayScale = await electronApp.evaluate(({ screen }) => screen.getPrimaryDisplay().scaleFactor)
   assert.ok(Number.isFinite(displayScale) && displayScale > 0)
   const saved = JSON.parse(await readFile(resolve(temporary, 'user-data', 'settings-window-state.json'), 'utf8'))

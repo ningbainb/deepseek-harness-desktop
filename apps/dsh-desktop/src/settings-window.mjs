@@ -8,6 +8,12 @@ const SETTINGS_DIALOG_CLASS = 'dsh-desktop-settings-window'
 const SETTINGS_LAYER_CLASS = 'dsh-desktop-settings-layer'
 
 export const SETTINGS_WINDOW_CSS = `
+/* Keep the body-portaled settings overlay in the desktop modal stack when
+   the SDK switches its narrow layout to absolute positioning. */
+body > .${SETTINGS_LAYER_CLASS} {
+  position: fixed !important;
+}
+
 .${SETTINGS_LAYER_CLASS} {
   align-items: initial !important;
   justify-content: initial !important;
