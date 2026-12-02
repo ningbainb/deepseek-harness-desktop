@@ -16,6 +16,13 @@ import { collectWorkspace } from '../src/core/workspace.ts'
 const gitPath = execFileSync(process.platform === 'win32' ? 'where.exe' : 'which', ['git'], { encoding: 'utf8' })
   .split(/\r?\n/u).find(isAbsolute)!
 const roots: string[] = []
+const engines: ShadowGit[] = []
+
+function fixtureEngine(options: ConstructorParameters<typeof ShadowGit>[0]): ShadowGit {
+  const engine = new ShadowGit(options)
+  engines.push(engine)
+  return engine
+}
 const sessionId = 'session-for-undo'
 
 function cleanGit(workspace: string, args: string[]): string {
@@ -32,7 +39,7 @@ async function fixture() {
   const homePath = join(root, 'home')
   await mkdir(workspace)
   await mkdir(homePath)
-  return { root, workspace, homePath, engine: new ShadowGit({ homePath, gitPath, maxFileBytes: 1024 * 1024 }) }
+  return { root, workspace, homePath, engine: fixtureEngine({ homePath, gitPath, maxFileBytes: 1024 * 1024 }) }
 }
 
 async function manifestFile(homePath: string): Promise<string> {
@@ -42,6 +49,7 @@ async function manifestFile(homePath: string): Promise<string> {
 }
 
 afterEach(async () => {
+  for (const engine of engines.splice(0)) engine.dispose()
   vi.unstubAllEnvs()
   for (const root of roots.splice(0)) await rm(root, { force: true, recursive: true })
 })
@@ -88,7 +96,7 @@ describe('isolated workspace checkpoints', () => {
     await engine.capture(workspace, { sessionId, source: 'pre-turn' })
     const save = vi.spyOn(git, 'writeGitObject')
     try {
-      const reopened = new ShadowGit({ homePath, gitPath })
+      const reopened = fixtureEngine({ homePath, gitPath })
       expect(await reopened.capture(workspace, { sessionId, source: 'post-turn' })).toBeUndefined()
       expect(save).not.toHaveBeenCalled()
     } finally { save.mockRestore() }
@@ -221,7 +229,7 @@ describe('isolated workspace checkpoints', () => {
     expect(repoPath.length).toBeGreaterThanOrEqual(length)
     expect(join(repoPath, 'objects', 'aa', 'a'.repeat(62)).length).toBeGreaterThan(260)
     await mkdir(deepHome)
-    const engine = new ShadowGit({ homePath: deepHome, gitPath })
+    const engine = fixtureEngine({ homePath: deepHome, gitPath })
     const path = join(workspace, 'draft.txt')
     const paths = ['draft.txt']
     await writeFile(path, 'before\n')
@@ -491,7 +499,7 @@ describe('isolated workspace checkpoints', () => {
 
   it('collects aged private references after a quiet interval and keeps the oldest visible diff readable', async () => {
     const { workspace, homePath } = await fixture()
-    const engine = new ShadowGit({ homePath, gitPath, retention: { maxItems: 3 } })
+    const engine = fixtureEngine({ homePath, gitPath, retention: { maxItems: 3 } })
     for (let turn = 0; turn < 5; turn++) {
       await writeFile(join(workspace, 'prune.txt'), `turn ${turn}\n`)
       await engine.capture(workspace, { sessionId, turnId: String(turn), source: 'post-turn' })
@@ -509,7 +517,7 @@ describe('isolated workspace checkpoints', () => {
   it('enforces disk quota across small idle-separated writes while preserving the latest state and undo', async () => {
     const { workspace, homePath } = await fixture()
     const maxBytes = 96 * 1024
-    const engine = new ShadowGit({ homePath, gitPath, maxFileBytes: 8 * 1024, retention: { maxBytes, idleMs: 45 } })
+    const engine = fixtureEngine({ homePath, gitPath, maxFileBytes: 8 * 1024, retention: { maxBytes, idleMs: 45 } })
     const path = join(workspace, 'data.bin')
     const smallWrite = () => writeFile(path, randomBytes(7_800))
     await smallWrite()
