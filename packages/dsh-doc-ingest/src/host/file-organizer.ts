@@ -136,7 +136,7 @@ function movePaths(base: string, move: Move) {
   return { directory, original: join(base, move.name), organized: join(directory, move.name) }
 }
 
-async function placement(base: Directory, move: Move): Promise<Placement> {
+async function placement(base: Directory, move: Move, purpose: 'change' | 'inspectUndo' = 'change'): Promise<Placement> {
   await verifyDirectory(base)
   const paths = movePaths(base.path, move)
   const folder = await inspect(paths.directory)
@@ -145,6 +145,9 @@ async function placement(base: Directory, move: Move): Promise<Placement> {
     throw new Error(`A destination directory changed: ${move.name}`)
   }
   const [original, organized] = await Promise.all([inspect(paths.original), folder ? inspect(paths.organized) : undefined])
+  // A file already returned to its original location needs no write during undo.
+  if (purpose === 'inspectUndo' && !organized && original?.isFile() && original.nlink === 1n
+    && move.revision.startsWith(`${original.dev}:${original.ino}:`)) return 'original'
   for (const file of [original, organized]) {
     if (file && (!file.isFile() || snapshot(file) !== move.revision)) {
       throw new Error(`A file changed or its destination is occupied: ${move.name}`)
@@ -426,7 +429,7 @@ export class FileOrganizer {
       const pending: Move[] = []
       for (const move of journal.moves) {
         signal?.throwIfAborted()
-        if (await placement(base, move) !== 'original') pending.push(move)
+        if (await placement(base, move, 'inspectUndo') !== 'original') pending.push(move)
       }
       return publicMoveList({ ...journal, moves: pending })
     })
@@ -517,7 +520,7 @@ export class FileOrganizer {
       const base = await this.directory(scope.root, journal.folder, journal)
       const items: MovePlacement[] = []
       for (const move of journal.moves) {
-        const initial = await placement(base, move)
+        const initial = await placement(base, move, 'inspectUndo')
         if (initial !== 'original') items.push({ move, initial })
       }
       if (expectedMoves && items.length) {

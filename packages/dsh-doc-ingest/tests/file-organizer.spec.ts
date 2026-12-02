@@ -293,6 +293,39 @@ describe('workspace file organization', () => {
     await expect(readFile(join(workspace, 'Documents', 'a.pdf'), 'utf8')).resolves.toBe('a')
   })
 
+  it('leaves edits to a file already moved back while undoing the remaining file', async () => {
+    const organizer = new FileOrganizer(profile)
+    await writeFile(join(workspace, 'a.pdf'), 'a')
+    await writeFile(join(workspace, 'b.pdf'), 'b')
+    const plan = await organizer.plan(scope, '.')
+    await organizer.apply(scope, plan.id!, () => {})
+    const returned = join(workspace, 'b.pdf')
+    await rename(join(workspace, 'Documents', 'b.pdf'), returned)
+    await writeFile(returned, 'user edits after moving this file back')
+    const reopened = new FileOrganizer(profile)
+    const remaining = [{ from: 'a.pdf', to: 'Documents/a.pdf' }]
+    await expect(reopened.pendingUndoMoves(scope, plan.id!)).resolves.toEqual(remaining)
+    await expect(reopened.undo(scope, plan.id!, () => {}, remaining)).resolves.toEqual({ id: plan.id, restored: 1 })
+    await expect(readFile(returned, 'utf8')).resolves.toBe('user edits after moving this file back')
+    await expect(readFile(join(workspace, 'a.pdf'), 'utf8')).resolves.toBe('a')
+  })
+
+  it('keeps the revision check for every file the organizer would actually move', async () => {
+    const organizer = new FileOrganizer(profile)
+    const original = join(workspace, 'a.pdf')
+    await writeFile(original, 'initial')
+    const stale = await organizer.plan(scope, '.')
+    await writeFile(original, 'edit after preview')
+    await expect(organizer.apply(scope, stale.id!, () => {})).rejects.toThrow(/changed/i)
+    const fresh = await organizer.plan(scope, '.')
+    await organizer.apply(scope, fresh.id!, () => {})
+    const organized = join(workspace, 'Documents', 'a.pdf')
+    await writeFile(organized, 'edit after organization')
+    await expect(organizer.undo(scope, fresh.id!, () => {})).rejects.toThrow(/changed/i)
+    await expect(readFile(organized, 'utf8')).resolves.toBe('edit after organization')
+    expect(existsSync(original)).toBe(false)
+  })
+
   it('recognizes a completed undo after the user renames the selected folder', async () => {
     const organizer = new FileOrganizer(profile)
     const folder = join(workspace, 'drafts')
