@@ -112,7 +112,8 @@ try {
       for (const expected of [item.user, item.assistant]) assert.ok(JSON.stringify(parsed.messages).includes(expected))
     }
   } else {
-    probe = createImportProviderProbe(() => phase, cases.flatMap(item => [item.user, item.assistant]))
+    probe = createImportProviderProbe(() => phase, cases.flatMap(item => [item.user, item.assistant]),
+      { classify: process.argv.includes('--classify-provider') })
     server = probe.server
     await new Promise((ready, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', ready) })
     await writeFile(join(home, 'settings.yaml'), JSON.stringify({

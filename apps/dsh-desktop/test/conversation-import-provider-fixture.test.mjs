@@ -3,8 +3,8 @@ import test from 'node:test'
 import { createImportProviderProbe } from '../scripts/conversation-import-provider-fixture.mjs'
 
 const text = 'Synthetic original conversation message'
-async function withProbe(run) {
-  const probe = createImportProviderProbe(() => 'confirm codex', [text])
+async function withProbe(run, options) {
+  const probe = createImportProviderProbe(() => 'confirm codex', [text], options)
   await new Promise((ready, reject) => { probe.server.once('error', reject); probe.server.listen(0, '127.0.0.1', ready) })
   try { await run(probe, 'http://127.0.0.1:' + probe.server.address().port) }
   finally { await new Promise(resolve => probe.server.close(resolve)) }
@@ -39,3 +39,16 @@ test('generation, embeddings, unknown requests, and source content fail without 
   }
   assert.doesNotMatch(JSON.stringify(probe.records), /never-log|Synthetic original|private-test-path/u)
 }))
+
+test('optional classification emits only fixed labels and never allows a model request', () => withProbe(async (probe, origin) => {
+  const body = { purpose: 'request-specific-never-log', messages: [
+    { role: 'system', content: 'Generate a title for this conversation. Hidden instruction marker.' },
+    { role: 'user', content: [{ type: 'text', text }] },
+  ], tools: [{ name: 'private-tool-name' }], max_tokens: 1 }
+  const response = await fetch(origin + '/chat/completions', { method: 'POST', body: JSON.stringify(body) })
+  assert.equal(response.status, 403)
+  assert.deepEqual(probe.records[0].classification, { shape: 'json', purpose: 'other', instructionHints: ['title'],
+    roles: ['system', 'user'], sourceRoles: ['user'], verbatimSourceRoles: ['user'], tools: 'one', tokenCap: 'one', stream: false })
+  assert.doesNotMatch(JSON.stringify(probe.records), /never-log|private-tool|Hidden instruction|Synthetic original/u)
+  assert.throws(() => probe.assertNoUnexpectedRequests())
+}, { classify: true }))

@@ -15,8 +15,47 @@ const metadata = new Map([
 const safeNames = new Set([...metadata.keys(), ...['/chat/completions', '/completions', '/embeddings', '/responses', '/messages']
   .flatMap(path => [path, '/v1' + path])])
 
+// Diagnostics never return text from the request, including purpose names or tool identifiers.
+function classifyBody(chunks, texts) {
+  if (!chunks) return { shape: 'over-limit' }
+  let body
+  try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return { shape: 'not-json' } }
+  if (!body || typeof body !== 'object') return { shape: 'other' }
+  const messages = Array.isArray(body.messages) ? body.messages : Array.isArray(body.input) ? body.input : []
+  const acceptedRoles = new Set(['system', 'developer', 'user', 'assistant', 'tool'])
+  const sourceRoles = new Set(), verbatimRoles = new Set(), roles = new Set()
+  const instructions = [body.system, body.instructions].filter(value => typeof value === 'string')
+  for (const message of messages) {
+    const role = acceptedRoles.has(message?.role) ? message.role : 'other'
+    roles.add(role)
+    const content = Array.isArray(message?.content) ? message.content.map(block => block?.text).filter(value => typeof value === 'string')
+      : typeof message?.content === 'string' ? [message.content] : []
+    if (role === 'system' || role === 'developer') instructions.push(...content)
+    for (const part of content) {
+      if (texts.some(text => part.includes(text))) sourceRoles.add(role)
+      if (texts.includes(part.trim())) verbatimRoles.add(role)
+    }
+  }
+  const patterns = {
+    title: /(?:generate|write|create|produce|suggest|return|choose|derive|assign).{0,70}(?:title|session name)|(?:标题|命名)/iu,
+    memory: /(?:extract|identify|store|update).{0,70}(?:memor(?:y|ies)|facts about the user)|提取.{0,8}记忆/iu,
+    suggestion: /(?:suggest|propose).{0,55}(?:follow.up|next|prompt)|(?:后续|下一步)建议/iu,
+    summarization: /(?:summarize the conversation|conversation summary|context compaction)|(?:会话摘要|压缩上下文)/iu,
+    translation: /(?:translate|translation).{0,55}(?:text|language)|翻译/iu,
+    tagging: /(?:classify|assign|extract).{0,45}(?:tags|labels|categories)|(?:打标签|分类标签)/iu,
+  }
+  const hint = Object.keys(patterns).filter(name => instructions.some(text => patterns[name].test(text)))
+  const purpose = ['session-title', 'compaction', 'memory', 'suggestion', 'embedding', 'chat'].includes(body.purpose)
+    ? body.purpose : typeof body.purpose === 'string' ? 'other' : 'not-supplied'
+  const tokenCap = body.max_completion_tokens ?? body.max_output_tokens ?? body.max_tokens
+  const toolCount = Array.isArray(body.tools) ? body.tools.length : 0
+  return { shape: 'json', purpose, instructionHints: hint, roles: [...roles], sourceRoles: [...sourceRoles],
+    verbatimSourceRoles: [...verbatimRoles], tools: toolCount === 0 ? 'none' : toolCount === 1 ? 'one' : 'multiple',
+    tokenCap: tokenCap === 1 ? 'one' : Number.isSafeInteger(tokenCap) ? 'other' : 'not-supplied', stream: body.stream === true }
+}
+
 /** Records metadata only. Neither body bytes, header values, nor unrecognized URL text leave the handler. */
-export function createImportProviderProbe(getPhase, texts) {
+export function createImportProviderProbe(getPhase, texts, { classify = false } = {}) {
   const records = [], denied = []
   const needles = texts.flatMap(text => [text, encodeURIComponent(text), encodeURIComponent(text).replace(/%20/gu, '+')])
   const overlap = Math.max(...needles.map(text => text.length))
@@ -28,9 +67,12 @@ export function createImportProviderProbe(getPhase, texts) {
     let containsSourceText = matches(request.url) || [...target.searchParams].some(([key, value]) => matches(key) || matches(value))
       || request.rawHeaders.some(header => matches(header))
     let carry = '', bytes = 0, complete = false
+    let chunks = classify && request.method === 'POST' ? [] : undefined
     try {
       for await (const chunk of request) {
         bytes += chunk.length
+        if (bytes > 256 * 1024) chunks = undefined
+        if (chunks) chunks.push(chunk)
         const part = carry + chunk.toString('utf8')
         containsSourceText ||= matches(part)
         carry = part.slice(-overlap)
@@ -40,6 +82,7 @@ export function createImportProviderProbe(getPhase, texts) {
       // An interrupted upload is rejected even when it used an allowed path.
     } finally {
       const record = { phase, method: request.method, path: safeNames.has(path) ? path : '<unrecognized path>', containsSourceText }
+      if (classify && request.method === 'POST') record.classification = classifyBody(chunks, texts)
       records.push(record)
       const allowed = complete && request.method === 'GET' && metadata.has(path) && bytes === 0 && !containsSourceText
       if (!allowed) denied.push(record)
