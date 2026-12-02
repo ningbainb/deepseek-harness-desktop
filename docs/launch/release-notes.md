@@ -114,7 +114,7 @@
 
 ### 下载与校验
 
-正式安装包与校验文件以 [GitHub Releases](https://github.com/ningbainb/deepseek-harness-desktop/releases) 为准。Windows x64 发布 EXE，macOS arm64 Preview 提供 DMG 和 ZIP，Linux x64 Preview 提供 AppImage 和 DEB。待三端资产核验后，按[镜像发布流程](./desktop-release-workflow.md#stable-download-mirror)验证国内加速下载和 Windows 自动更新回退。
+正式安装包与校验文件以 [GitHub Releases](https://github.com/ningbainb/deepseek-harness-desktop/releases) 为准。Windows x64 发布 EXE，macOS arm64 Preview 提供 DMG 和 ZIP，Linux x64 Preview 提供 DEB。待三端资产核验后，按[镜像发布流程](./desktop-release-workflow.md#stable-download-mirror)验证国内加速下载和 Windows 自动更新回退。
 
 ### 说明
 
@@ -234,7 +234,7 @@ In the same nested Windows test directory, Git previously failed to read a 276-c
 
 ### Download and verification
 
-[GitHub Releases](https://github.com/ningbainb/deepseek-harness-desktop/releases) is the source for installers and checksums. Windows x64 ships an EXE, macOS arm64 Preview ships DMG and ZIP files, and Linux x64 Preview ships AppImage and DEB files. The [mirror release process](./desktop-release-workflow.md#stable-download-mirror) verifies regional downloads and Windows update fallback once all three platforms have verified assets.
+[GitHub Releases](https://github.com/ningbainb/deepseek-harness-desktop/releases) is the source for installers and checksums. Windows x64 ships an EXE, macOS arm64 Preview ships DMG and ZIP files, and Linux x64 Preview ships a DEB file. The [mirror release process](./desktop-release-workflow.md#stable-download-mirror) verifies regional downloads and Windows update fallback once all three platforms have verified assets.
 
 ### Notice
 
