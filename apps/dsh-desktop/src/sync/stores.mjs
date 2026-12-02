@@ -108,6 +108,7 @@ export function makeDesktopSyncStores({ home, profile, owner, sessionId, workspa
           await assertOwner()
           if (!verified.length) return { added: 0, skipped: 0 }
           await appFiles()
+          if (!alive()) throw new Error('The Desktop owner context changed.')
           return apps.restoreSync(owner, verified)
         }
       },

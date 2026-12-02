@@ -107,7 +107,13 @@ export async function transferSyncBackup(request, destination, credentials, meth
     if (method === 'GET' && response.status === 200) return await readResponse(response)
     await response.body?.cancel().catch(() => {})
     if ([400, 401, 403, 404, 409, 412].includes(response.status)) {
-      if (response.status === 409 || response.status === 412) {
+      if (response.status === 409) {
+        if (destination.kind === 'webdav') {
+          throw new SyncError('webdav-conflict', 'WebDAV reported a conflict. Check that the parent folder exists and verify the file URL before retrying.')
+        }
+        throw new SyncError('s3-conflict', 'S3 reported a conflict. Check for concurrent changes to the backup object before retrying.')
+      }
+      if (method === 'PUT' && response.status === 412) {
         throw new SyncError('remote-conflict', 'A backup already exists at this URL. Use a new file name.')
       }
       throw new SyncError('remote-rejected', 'The backup provider rejected the request (HTTP ' + response.status + ').')

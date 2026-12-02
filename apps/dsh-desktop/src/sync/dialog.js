@@ -49,6 +49,8 @@ const errors = {
   'secret-detected': '备份数据可能包含凭据，请移除相关数据后重试。',
   'oversized-backup': '备份超过大小上限。',
   'remote-conflict': '此地址已有备份。请使用新文件名。',
+  'webdav-conflict': 'WebDAV 报告冲突。请确认父目录存在，核对文件地址后重试。',
+  's3-conflict': 'S3 报告冲突。请检查备份对象是否被同时修改，核对后重试。',
   'remote-rejected': '存储服务拒绝了请求，请检查地址及凭据。',
   'remote-unreachable': '无法通过安全连接访问存储服务。',
   'remote-failed': '存储服务未完成请求。',
