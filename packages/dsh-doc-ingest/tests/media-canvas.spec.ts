@@ -40,3 +40,26 @@ it('exports a PDF page at the default photo quality without Sharp', async () => 
   raster.getContext('2d').drawImage(reference, 0, 0)
   expect(Buffer.from(await render('jpeg')).equals(raster.encodeSync('jpeg', 90))).toBe(true)
 })
+
+it('converts and crops a portrait photo in its displayed orientation without Sharp', async () => {
+  const { default: sharpFixture } = await vi.importActual<typeof import('sharp')>('sharp')
+  const canvas = createCanvas(90, 40)
+  const ctx = canvas.getContext('2d')
+  ctx.fillStyle = 'red'
+  ctx.fillRect(0, 0, 45, 40)
+  ctx.fillStyle = 'blue'
+  ctx.fillRect(45, 0, 45, 40)
+  const bytes = await sharpFixture(canvas.toBuffer('image/png')).withMetadata({ orientation: 6 }).jpeg().toBuffer()
+  const source = { name: 'portrait.jpg', format: 'jpeg' as const, bytes: Uint8Array.from(bytes) }
+  const full = await transformMedia({ kind: 'image', inputs: [source], options: { format: 'png' } })
+  expect(full.before[0]!.measure).toMatchObject({ width: 40, height: 90 })
+  expect(full.products[0]!.measure).toMatchObject({ width: 40, height: 90 })
+  const cropped = await transformMedia({ kind: 'image', inputs: [source], options: { format: 'png',
+    crop: { left: 0, top: 50, width: 40, height: 40 } } })
+  const image = await loadImage(cropped.products[0]!.data)
+  const result = createCanvas(image.width, image.height).getContext('2d')
+  result.drawImage(image, 0, 0)
+  const [red, , blue] = result.getImageData(20, 20, 1, 1).data
+  expect(blue).toBeGreaterThan(240)
+  expect(red).toBeLessThan(15)
+})

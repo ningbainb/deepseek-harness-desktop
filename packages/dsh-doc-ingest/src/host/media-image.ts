@@ -107,9 +107,8 @@ export function encodeCanvas(surface: import('@napi-rs/canvas').Canvas, format: 
   return format === 'png' ? surface.encodeSync('png') : surface.encodeSync(format, quality)
 }
 
-async function canvasTransform(input: MediaInput, crop: ImageCrop, resultSize: Size, format: ImageOutput, options: ImageTransform): Promise<Buffer> {
-  const engine = await import('@napi-rs/canvas')
-  const image = await engine.loadImage(input.bytes)
+async function canvasTransform(engine: CanvasModule, image: import('@napi-rs/canvas').Image,
+  crop: ImageCrop, resultSize: Size, format: ImageOutput, options: ImageTransform): Promise<Buffer> {
   const surface = engine.createCanvas(resultSize.width, resultSize.height)
   const drawing = surface.getContext('2d')
   if (format === 'jpeg') {
@@ -121,19 +120,32 @@ async function canvasTransform(input: MediaInput, crop: ImageCrop, resultSize: S
   return encodeCanvas(surface, format, options.quality ?? 88)
 }
 
-export async function transformImage(input: MediaInput, options: ImageTransform) {
+async function openImage(input: MediaInput) {
   const header = imageSize(input)
-  const format = options.format ?? outputFormat(input.format as ImageInput)
   const engine = await import('sharp').then(module => module.default, () => undefined)
-  const image = engine?.(input.bytes, { animated: false, failOn: 'error', limitInputPixels: MAX_IMAGE_PIXELS })
-  const metadata = await image?.metadata()
-  if (metadata?.pages !== undefined && metadata.pages > 1) throw new Error('Animated images are not supported.')
-  const source = (metadata?.orientation ?? 1) >= 5 ? { width: header.height, height: header.width } : header
+  if (engine) {
+    const image = engine(input.bytes, { animated: false, failOn: 'error', limitInputPixels: MAX_IMAGE_PIXELS })
+    const metadata = await image.metadata()
+    if (metadata.pages !== undefined && metadata.pages > 1) throw new Error('Animated images are not supported.')
+    const source = (metadata.orientation ?? 1) >= 5 ? { width: header.height, height: header.width } : header
+    return { backend: 'sharp' as const, image, source }
+  }
+  const canvas = await import('@napi-rs/canvas')
+  const image = await canvas.loadImage(input.bytes)
+  // Canvas has already applied EXIF orientation before exposing the pixel grid.
+  const source = verifySize(image.width, image.height)
+  return { backend: 'canvas' as const, canvas, image, source }
+}
+
+export async function transformImage(input: MediaInput, options: ImageTransform) {
+  const decoded = await openImage(input)
+  const { source } = decoded
+  const format = options.format ?? outputFormat(input.format as ImageInput)
   const crop = cropBox(source, options.crop)
   const rendered = outputSize(crop, options.width, options.height)
   let output: Buffer
-  if (image) {
-    let pipeline = image.autoOrient()
+  if (decoded.backend === 'sharp') {
+    let pipeline = decoded.image.autoOrient()
     if (options.crop) pipeline = pipeline.extract(crop)
     if (options.width || options.height) pipeline = pipeline.resize(rendered.width, rendered.height, { fit: 'fill' })
     // Sharp composites after the affine operations of the first pipeline.
@@ -145,7 +157,7 @@ export async function transformImage(input: MediaInput, options: ImageTransform)
     output = await (format === 'png' ? pipeline.png() : format === 'jpeg'
       ? pipeline.flatten({ background: '#ffffff' }).jpeg({ quality }) : pipeline.webp({ quality })).toBuffer()
   } else {
-    output = await canvasTransform(input, crop, rendered, format, options)
+    output = await canvasTransform(decoded.canvas, decoded.image, crop, rendered, format, options)
   }
   const before: MediaMeasure = { bytes: input.bytes.byteLength, ...source }
   const after: MediaMeasure = { bytes: output.byteLength, ...rendered }
