@@ -86,6 +86,34 @@ it('allows another detail read after a temporary transport failure', async () =>
   expect(load).toHaveBeenCalledTimes(2)
 })
 
+it('rechecks a completed decision after its response stalls without submitting again', async () => {
+  const deadline = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
+    ms === 30_000 ? deadline.signal : new AbortController().signal)
+  let closed = false
+  const load = vi.fn<Route>(() => closed ? missing : ok(detail('r1')))
+  const decide = vi.fn<Route>((_, signal) => {
+    closed = true
+    return new Promise((_, reject) => {
+      signal!.addEventListener('abort', () => reject(new Error('missing receipt')), { once: true })
+    })
+  })
+  try {
+    show({ review: load, decide })
+    await review()
+    const allow = await button('Allow once')
+    act(() => { fireEvent.click(allow); fireEvent.click(allow) })
+    expect(closed).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Allow once' })).toBeNull()
+    await act(async () => deadline.abort())
+    expect(await screen.findByText('Request closed or full arguments unavailable')).toBeTruthy()
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(decide).toHaveBeenCalledOnce()
+  } finally {
+    timeout.mockRestore()
+  }
+})
+
 it('requires fresh reviewed arguments and a new explicit decision after a missing receipt', async () => {
   const second = deferred<Result>()
   const load = vi.fn<Route>().mockResolvedValueOnce(ok(detail('r1'))).mockReturnValueOnce(second.promise)
