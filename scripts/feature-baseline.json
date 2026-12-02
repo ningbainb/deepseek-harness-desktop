@@ -288,6 +288,7 @@
         "shadow-git-checkpoints-with-private-index",
         "checkpoint-restore-preserves-files-omitted-at-capture",
         "checkpoint-restore-preserves-files-excluded-by-historical-ignore-rules",
+        "checkpoint-restore-preserves-exclusions-from-uncaptured-ignore-files",
         "checkpoint-restore-rolls-back-if-final-history-publication-fails",
         "checkpoint-turn-statistics-avoid-relisting-the-baseline-tree",
         "checkpoint-git-uses-the-desktop-child-environment",

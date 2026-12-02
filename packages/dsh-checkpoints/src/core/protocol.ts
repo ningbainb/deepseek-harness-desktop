@@ -21,6 +21,7 @@ export interface Checkpoint {
   baseCheckpointId?: string
   timestamp: number
   source: CheckpointSource
+  ignoredPaths?: string
   skippedLargeFiles: string[]
   stats: { filesChanged: number; insertions: number; deletions: number }
 }

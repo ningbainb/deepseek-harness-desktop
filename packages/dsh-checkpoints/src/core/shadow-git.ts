@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, realpath, unlink, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { setImmediate as flushChanges } from 'node:timers/promises'
+import { excludedAtCapture, validIgnoredPaths } from './ignored-paths.ts'
 import { nativeWorkspaceWatch } from './native-workspace-watcher.ts'
 import { readFingerprints, writeFingerprints } from './fingerprint-cache.ts'
 import { EMPTY_TREE, MAX_PATCH_BYTES, VALID_OBJECT, parseGitBatchBlobs, runGit, windowsCheckpointScratchRoot, withGitDirectory, writeGitTree } from './git.ts'
@@ -53,9 +54,11 @@ interface WorkspaceTree {
   hash: string
   entries: Map<string, WorkspaceEntry>
   skippedLargeFiles: string[]
+  ignoredPaths: string
+  unchangedExclusion(path: string, event: string): boolean
   visited: number
   hasDirectory(path: string): boolean
-  isIgnored(path: string): boolean
+  isIgnored(path: string, directory?: boolean): boolean
 }
 
 interface WatchState {
@@ -90,6 +93,7 @@ function validateCheckpoint(record: Checkpoint): Checkpoint {
   if (!record || !ID_PATTERN.test(record.checkpointId) || !VALID_OBJECT.test(record.commitHash)
     || !VALID_OBJECT.test(record.treeHash) || (record.parentHash !== undefined && !VALID_OBJECT.test(record.parentHash))
     || !Number.isSafeInteger(record.timestamp) || !Array.isArray(record.skippedLargeFiles)
+    || (record.ignoredPaths !== undefined && !validIgnoredPaths(record.ignoredPaths))
     || !record.stats || ![record.stats.filesChanged, record.stats.insertions, record.stats.deletions]
       .every(value => Number.isSafeInteger(value) && value >= 0)) throw new Error('Invalid checkpoint manifest record')
   assertCapture(record)
@@ -232,7 +236,7 @@ export class ShadowGit {
     }
     if (!state) {
       const observation: WatchState = { identity: repository.workspaceIdentity, fullScanAt: 0, rescan: true, changes: new Set() }
-      observation.stop = nativeWorkspaceWatch.subscribe(repository.workspace, (_event, filename) => {
+      observation.stop = nativeWorkspaceWatch.subscribe(repository.workspace, (event, filename) => {
         const path = process.platform === 'win32' ? filename?.replaceAll('\\', '/') : filename
         if (!path || /(?:^|\/)\.gitignore$/iu.test(path) || /\/\.git(?:_disabled)?$/iu.test(path)
           || observation.changes.size >= MAX_WATCH_CHANGES) {
@@ -240,7 +244,7 @@ export class ShadowGit {
           return
         }
         try { assertWorkspacePath(path) } catch { return }
-        observation.changes.add(path)
+        if (!observation.tree?.unchangedExclusion(path, event)) observation.changes.add(path)
       }, () => {
         observation.stop = undefined
         observation.rescan = true
@@ -265,7 +269,8 @@ export class ShadowGit {
     if (!state.stop || !prior || state.rescan || Date.now() - state.fullScanAt >= WATCH_REFRESH_MS) return
     const changes = [...state.changes]
     if (!changes.length) return prior
-    const affected = changes.filter(path => !prior.isIgnored(path))
+    if (changes.some(path => prior.isIgnored(path) || prior.isIgnored(path, true))) return
+    const affected = changes
     const skipped = new Set(prior.skippedLargeFiles)
     let visited = prior.visited
     for (const path of affected) {
@@ -313,7 +318,7 @@ export class ShadowGit {
       observation.changes.clear()
     }
     const privateRoots = process.platform === 'win32' ? [repository.home, windowsCheckpointScratchRoot()] : [repository.home]
-    const { candidates, isIgnored, visited, hasDirectory } = await collectWorkspace(repository.workspace, privateRoots, signal)
+    const { candidates, ignoredPaths, unchangedExclusion, isIgnored, visited, hasDirectory } = await collectWorkspace(repository.workspace, privateRoots, signal)
     const prior = repository.manifest.checkpoints[0]
     const cache = this.#cache.get(repository.directory)
     const known = prior && (cache?.tree === prior.treeHash ? cache.entries
@@ -322,7 +327,7 @@ export class ShadowGit {
       known || new Map<string, WorkspaceEntry>(), this.#maxFileBytes, this.#maxBytes, signal)
     const hash = prior && known && sameEntries(known, scan.entries)
       ? prior.treeHash : await writeGitTree(repository.directory, scan.entries)
-    const tree = { ...scan, hash, visited, hasDirectory, isIgnored }
+    const tree = { ...scan, hash, ignoredPaths, unchangedExclusion, visited, hasDirectory, isIgnored }
     if (observation) {
       observation.tree = tree
       observation.fullScanAt = Date.now()
@@ -380,7 +385,7 @@ export class ShadowGit {
       throw new Error('Invalid checkpoint commit hash')
     }
     const record: Checkpoint = { ...input, checkpointId, timestamp, parentHash, commitHash, treeHash: tree.hash,
-      stats: measured.value, skippedLargeFiles: tree.skippedLargeFiles }
+      stats: measured.value, ignoredPaths: tree.ignoredPaths, skippedLargeFiles: tree.skippedLargeFiles }
     repository.manifest.checkpoints.unshift(record)
     try { await this.#writeManifest(repository) }
     catch (error) {
@@ -474,7 +479,8 @@ export class ShadowGit {
       const tree = await this.#workingTree(repository, signal)
       const previous = repository.manifest.checkpoints[0]
       const prior = previous?.treeHash ?? EMPTY_TREE
-      if (previous && prior === tree.hash) {
+      if (previous && prior === tree.hash && previous.ignoredPaths === tree.ignoredPaths
+        && JSON.stringify(previous.skippedLargeFiles) === JSON.stringify(tree.skippedLargeFiles)) {
         if (input.source === 'post-turn' && input.turnId && previous.source === 'post-tool'
           && previous.sessionId === input.sessionId && previous.turnId === input.turnId) {
           const completed: Checkpoint = { ...previous, source: 'post-turn' }
@@ -566,7 +572,23 @@ export class ShadowGit {
           if (isIgnoreFile(path) && !target.has(path)) { rulesChanged = true; break }
         }
       }
-      if (rulesChanged && ignoreFiles.size) {
+      const legacy = record.ignoredPaths === undefined
+      if (!legacy) {
+        const excluded = excludedAtCapture(record.ignoredPaths!)
+        files = files.filter(file => file.status !== 'deleted' || !excluded(pathKey(file.path)))
+      } else {
+        // A missing layer in an old tree could have ignored its own .gitignore.
+        files = files.filter(file => {
+          if (file.status !== 'deleted') return true
+          let prefix = ''
+          for (const part of file.path.split('/')) {
+            if (!ignoreFiles.has(pathKey(prefix + '.gitignore'))) return false
+            prefix += part + '/'
+          }
+          return true
+        })
+      }
+      if ((rulesChanged || legacy) && ignoreFiles.size) {
         const needed = new Set<string>()
         for (const file of files) {
           if (file.status !== 'deleted') continue
@@ -585,7 +607,7 @@ export class ShadowGit {
           const blobs = await this.#readBlobs(repository, target, batch, signal)
           for (const path of batch) rules.add(path, blobs.get(target.get(path)!.id)!)
         }
-        files = files.filter(file => file.status !== 'deleted' || !rules.isIgnored(file.path))
+        files = files.filter(file => file.status !== 'deleted' || (!rules.isIgnored(file.path) && !(legacy && rules.isIgnored(file.path, true))))
       }
     }
     for (const { path } of files) {

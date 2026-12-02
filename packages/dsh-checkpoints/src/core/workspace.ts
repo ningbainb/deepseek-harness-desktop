@@ -3,6 +3,7 @@ import type { BigIntStats } from 'node:fs'
 import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import ignore, { type Ignore } from 'ignore'
+import { encodeIgnoredPaths } from './ignored-paths.ts'
 import { writeGitObject } from './git.ts'
 
 export const MAX_WORKSPACE_FILES = 50_000
@@ -43,14 +44,14 @@ function ruleIgnores(path: string, layers: readonly IgnoreLayer[]): boolean {
   return ignored
 }
 
-function ignoresPath(path: string, rulesAt: (prefix: string) => Ignore | undefined): boolean {
+function ignoresPath(path: string, rulesAt: (prefix: string) => Ignore | undefined, directory = false): boolean {
   const layers: IgnoreLayer[] = []
   const parts = path.split('/')
   let prefix = ''
   for (const [index, part] of parts.entries()) {
     const rules = rulesAt(prefix)
     if (rules) layers.push({ prefix, rules })
-    prefix += part + (index < parts.length - 1 ? '/' : '')
+    prefix += part + (index < parts.length - 1 || directory ? '/' : '')
     if (ruleIgnores(prefix, layers)) return true
   }
   return false
@@ -63,7 +64,7 @@ export function snapshotIgnoreRules() {
       const prefix = pathKey(path.slice(0, path.lastIndexOf('/') + 1))
       layers.set(prefix, ignore({ ignorecase: process.platform === 'win32' }).add(content.toString('utf8')))
     },
-    isIgnored(path: string) { return ignoresPath(path, prefix => layers.get(pathKey(prefix))) },
+    isIgnored(path: string, directory = false) { return ignoresPath(path, prefix => layers.get(pathKey(prefix)), directory) },
   }
 }
 
@@ -132,14 +133,18 @@ async function readWorkspaceFile(path: string, info: BigIntStats, signal?: Abort
 
 export async function collectWorkspace(workspace: string, privateRoots: string | readonly string[], signal?: AbortSignal): Promise<{
   candidates: string[]
+  ignoredPaths: string
+  unchangedExclusion(path: string, event: string): boolean
   visited: number
   hasDirectory(path: string): boolean
-  isIgnored(path: string): boolean
+  isIgnored(path: string, directory?: boolean): boolean
 }> {
   const roots = typeof privateRoots === 'string' ? [privateRoots] : privateRoots
   if (roots.some(root => isInside(root, workspace))) throw new Error('Checkpoint workspace is inside private Desktop storage')
   const excluded = roots.filter(root => isInside(workspace, root))
   const candidates: string[] = []
+  const ignored = new Set<string>()
+  const ignoredDirectories = new Set<string>()
   const directories: Array<{ path: string; prefix: string; layers: IgnoreLayer[] }> = [{ path: workspace, prefix: '', layers: [] }]
   const rulesAt = new Map<string, IgnoreLayer[]>()
   let visited = 0
@@ -166,20 +171,33 @@ export async function collectWorkspace(workspace: string, privateRoots: string |
       if (excluded.some(root => isInside(root, child))) continue
       const name = prefix + entry.name
       if (name.length > MAX_PATH_LENGTH) continue
-      if (entry.isDirectory() && !ruleIgnores(name + '/', scoped)) directories.push({ path: child, prefix: name + '/', layers: scoped })
-      else if (entry.isFile() && !ruleIgnores(name, scoped)) candidates.push(name)
+      if (!entry.isDirectory() && !entry.isFile()) continue
+      if (ruleIgnores(name + (entry.isDirectory() ? '/' : ''), scoped)) {
+        ignored.add(pathKey(name))
+        if (entry.isDirectory()) ignoredDirectories.add(pathKey(name))
+      } else if (entry.isDirectory()) directories.push({ path: child, prefix: name + '/', layers: scoped })
+      else candidates.push(name)
     }
   }
   return {
     candidates: candidates.toSorted(),
+    ignoredPaths: encodeIgnoredPaths([...ignored]),
+    unchangedExclusion(path, event) {
+      const key = pathKey(path)
+      if (event === 'change' && ignored.has(key) && !ignoredDirectories.has(key)) return true
+      for (let i = key.indexOf('/'); i !== -1; i = key.indexOf('/', i + 1)) {
+        if (ignoredDirectories.has(key.slice(0, i))) return true
+      }
+      return false
+    },
     visited,
     hasDirectory(path) { return rulesAt.has(path) },
-    isIgnored(path) {
+    isIgnored(path, directory = false) {
       if (excluded.some(root => isInside(root, join(workspace, path)))) return true
       return ignoresPath(path, prefix => {
         const last = rulesAt.get(prefix)?.at(-1)
         return last?.prefix === prefix ? last.rules : undefined
-      })
+      }, directory)
     },
   }
 }

@@ -176,6 +176,136 @@ describe('isolated workspace checkpoints', () => {
     } finally { engine.dispose() }
   })
 
+  it.each(['root', 'nested'])('protects actual exclusions from an uncaptured %s ignore file', async location => {
+    const { workspace, homePath, engine } = await fixture()
+    const dir = location === 'root' ? workspace : join(workspace, 'sub')
+    if (location === 'nested') {
+      await mkdir(dir)
+      await writeFile(join(workspace, '.gitignore'), 'sub/.gitignore\n')
+    }
+    try {
+      const ignoreFile = join(dir, '.gitignore')
+      await writeFile(ignoreFile, '.gitignore\nprivate-*.csv\nreports/\n')
+      await writeFile(join(dir, 'private-17.csv'), 'original private bytes')
+      await mkdir(join(dir, 'reports'))
+      await writeFile(join(workspace, 'note'), 'before')
+      const target = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      await writeFile(ignoreFile, '  \n')
+      await writeFile(join(dir, 'later.txt'), 'new file')
+      await rm(join(dir, 'reports'), { recursive: true })
+      await writeFile(join(dir, 'reports'), 'replacement file')
+      await writeFile(join(workspace, 'note'), 'after')
+      const preview = await engine.previewRestore(workspace, target.checkpointId)
+      const result = await engine.restore(workspace, { sessionId, checkpointId: target.checkpointId, token: preview.token })
+      expect(result.files).toEqual(preview.files)
+      expect(await readFile(join(dir, 'private-17.csv'), 'utf8')).toBe('original private bytes')
+      expect(await readFile(join(dir, 'reports'), 'utf8')).toBe('replacement file')
+      expect(await readFile(ignoreFile, 'utf8')).toBe('  \n')
+      await expect(readFile(join(dir, 'later.txt'))).rejects.toHaveProperty('code', 'ENOENT')
+      const manifest = JSON.parse(await readFile(await manifestFile(homePath), 'utf8'))
+      expect(JSON.stringify(manifest.checkpoints.find((item: { checkpointId: string }) => item.checkpointId === target.checkpointId))).not.toContain('private-17.csv')
+    } finally { engine.dispose() }
+  })
+
+  it('does not rescan for writes to an existing ignored file or churn inside an ignored directory', async () => {
+    const { workspace, engine } = await fixture()
+    let changed!: (event: string, filename: string | null) => void
+    const watcher = vi.spyOn(nativeWorkspaceWatch, 'subscribe').mockImplementation((_root, callback) => { changed = callback; return () => {} })
+    const scans = vi.spyOn(workspaceFiles, 'collectWorkspace')
+    try {
+      await writeFile(join(workspace, '.gitignore'), 'local.csv\ncache/\n')
+      await writeFile(join(workspace, 'local.csv'), 'before')
+      await mkdir(join(workspace, 'cache'))
+      await engine.capture(workspace, { sessionId, source: 'pre-turn' })
+      const count = scans.mock.calls.length
+      for (let n = 0; n < 3; n++) {
+        await writeFile(join(workspace, 'local.csv'), String(n))
+        changed('change', 'local.csv')
+        await writeFile(join(workspace, 'cache', 'file' + n), String(n))
+        changed('rename', 'cache/file' + n)
+        expect(await engine.capture(workspace, { sessionId, source: 'pre-turn' })).toBeUndefined()
+      }
+      expect(scans).toHaveBeenCalledTimes(count)
+    } finally { scans.mockRestore(); watcher.mockRestore(); engine.dispose() }
+  })
+
+  it('rechecks exclusions on a watcher event even when the captured file tree is unchanged', async () => {
+    const { workspace, engine } = await fixture()
+    let changed!: (event: string, filename: string | null) => void
+    const watcher = vi.spyOn(nativeWorkspaceWatch, 'subscribe').mockImplementation((_root, callback) => { changed = callback; return () => {} })
+    try {
+      await writeFile(join(workspace, '.gitignore'), '.gitignore\n*.csv\n')
+      await writeFile(join(workspace, 'note'), 'untouched')
+      const first = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      await writeFile(join(workspace, 'added.csv'), 'preserve')
+      changed('rename', 'added.csv')
+      const second = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      expect(second?.treeHash).toBe(first.treeHash)
+      expect(await engine.capture(workspace, { sessionId, source: 'pre-turn' })).toBeUndefined()
+      await writeFile(join(workspace, '.gitignore'), '')
+      expect((await engine.previewRestore(workspace, second.checkpointId)).files).toEqual([])
+    } finally { watcher.mockRestore(); engine.dispose() }
+  })
+
+  it('keeps unproven deletions in older checkpoints without exclusion information', async () => {
+    const { workspace, homePath, engine } = await fixture()
+    try {
+      await writeFile(join(workspace, '.gitignore'), '.gitignore\nprivate.csv\n')
+      await writeFile(join(workspace, 'private.csv'), 'before')
+      await writeFile(join(workspace, 'note'), 'original')
+      const target = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      const file = await manifestFile(homePath)
+      const manifest = JSON.parse(await readFile(file, 'utf8'))
+      delete manifest.checkpoints[0].ignoredPaths
+      await writeFile(file, JSON.stringify(manifest))
+      await writeFile(join(workspace, '.gitignore'), '')
+      await writeFile(join(workspace, 'note'), 'after')
+      const preview = await engine.previewRestore(workspace, target.checkpointId)
+      expect(preview.files.map(item => item.path)).toEqual(['note'])
+    } finally { engine.dispose() }
+  })
+
+  it('uses a saved empty rule layer to prove a later addition in a legacy checkpoint', async () => {
+    const { workspace, homePath, engine } = await fixture()
+    try {
+      await writeFile(join(workspace, '.gitignore'), '')
+      const target = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      const file = await manifestFile(homePath)
+      const manifest = JSON.parse(await readFile(file, 'utf8'))
+      delete manifest.checkpoints[0].ignoredPaths
+      await writeFile(file, JSON.stringify(manifest))
+      await writeFile(join(workspace, 'new.txt'), 'later')
+      const preview = await engine.previewRestore(workspace, target.checkpointId)
+      expect(preview.files.map(item => item.path)).toEqual(['new.txt'])
+      const result = await engine.restore(workspace, { sessionId, checkpointId: target.checkpointId, token: preview.token })
+      expect(result.files).toEqual(preview.files)
+      await expect(readFile(join(workspace, 'new.txt'))).rejects.toHaveProperty('code', 'ENOENT')
+    } finally { engine.dispose() }
+  })
+
+  it('stops before changing files when a historical rule blob becomes unreadable after preview', async () => {
+    const { workspace, engine } = await fixture()
+    try {
+      await writeFile(join(workspace, '.gitignore'), '*.csv\n')
+      const target = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      await writeFile(join(workspace, '.gitignore'), '')
+      await writeFile(join(workspace, 'later.txt'), 'keep on failure')
+      const preview = await engine.previewRestore(workspace, target.checkpointId)
+      const run = git.runGit
+      const failure = vi.spyOn(git, 'runGit').mockImplementation((...args) => {
+        if (args[3][0] === 'cat-file') throw new Error('Rule blob unavailable')
+        return run(...args)
+      })
+      try {
+        await expect(engine.restore(workspace, { sessionId, checkpointId: target.checkpointId, token: preview.token }))
+          .rejects.toThrow('Rule blob unavailable')
+      } finally { failure.mockRestore() }
+      expect(await readFile(join(workspace, 'later.txt'), 'utf8')).toBe('keep on failure')
+      expect(await readFile(join(workspace, '.gitignore'), 'utf8')).toBe('')
+      expect(await engine.list(workspace)).toHaveLength(1)
+    } finally { engine.dispose() }
+  })
+
   it('fetches several blobs through one isolated cat-file batch before restoring', async () => {
     const { workspace, engine } = await fixture()
     const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt']
