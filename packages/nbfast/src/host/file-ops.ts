@@ -997,6 +997,11 @@ export async function replaceAcrossFiles(
       const parts = text.split(params.oldText)
       if (!dryRun) {
         const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf), checkWrite)
+          .catch((error: unknown) => {
+            const code = (error as NodeJS.ErrnoException | null)?.code
+            if (typeof code !== 'string' || !/^E[A-Z0-9_]{1,30}$/u.test(code)) throw error
+            return { ok: false as const, error: 'write-failed', code }
+          })
         if (conflict) return conflict
       }
       totalReplacements += parts.length - 1

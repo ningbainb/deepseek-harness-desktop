@@ -10,6 +10,27 @@ let root: string
 beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'nbfast-file-contracts-')) })
 afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
+it('reports already published replacements if writing a later file runs out of space', async () => {
+  for (const name of ['a.txt', 'b.txt', 'c.txt']) await writeFile(join(root, name), 'item')
+  const handle = await open(join(root, 'b.txt'))
+  const prototype: FileHandle = Object.getPrototypeOf(handle)
+  await handle.close()
+  const write = prototype.writeFile
+  let attempts = 0
+  const hook = vi.spyOn(prototype, 'writeFile').mockImplementation(async function (this: FileHandle, ...args) {
+    if (++attempts === 2) throw Object.assign(new Error('disk full'), { code: 'ENOSPC' })
+    return Reflect.apply(write, this, args)
+  })
+  try {
+    expect(await replaceAcrossFiles(root, { oldText: 'item', newText: 'checked item', dryRun: false })).toMatchObject({
+      ok: false, error: 'write-failed', code: 'ENOSPC', complete: false, path: 'b.txt', filesChanged: 1, totalReplacements: 1,
+      files: [{ path: 'a.txt', replacements: 1 }],
+    })
+    expect(await Promise.all(['a.txt', 'b.txt', 'c.txt'].map(name => readFile(join(root, name), 'utf8'))))
+      .toEqual(['checked item', 'item', 'item'])
+  } finally { hook.mockRestore() }
+})
+
 it('returns per-range continuation lines and keeps an invalid UTF-8 neighbor out of text edits', async () => {
   const invalid = Buffer.from([0x6f, 0x6c, 0x64, 0xff])
   await writeFile(join(root, 'legacy.txt'), invalid)

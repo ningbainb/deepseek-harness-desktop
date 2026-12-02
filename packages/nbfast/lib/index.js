@@ -1966,7 +1966,15 @@ async function replaceAcrossFiles(rootDir, params, checkWrite) {
 			if (!text.includes(params.oldText)) return;
 			const parts = text.split(params.oldText);
 			if (!dryRun) {
-				const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf), checkWrite);
+				const conflict = await stageFileReplacement(resolved.absolutePath, parts.join(params.newText), sha256Hex(buf), checkWrite).catch((error) => {
+					const code = error?.code;
+					if (typeof code !== "string" || !/^E[A-Z0-9_]{1,30}$/u.test(code)) throw error;
+					return {
+						ok: false,
+						error: "write-failed",
+						code
+					};
+				});
 				if (conflict) return conflict;
 			}
 			totalReplacements += parts.length - 1;

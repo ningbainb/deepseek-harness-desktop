@@ -128,7 +128,7 @@ export declare function findWorkspace(rootDir: string, params: FindWorkspacePara
     filesMatched: number;
     totalMatches: number;
     nextOffset: number | null;
-    readonly error?: undefined;
+    error?: undefined;
 } | {
     refId: string;
     complete: boolean;
@@ -143,7 +143,7 @@ export declare function findWorkspace(rootDir: string, params: FindWorkspacePara
     filesMatched: number;
     totalMatches: number;
     nextOffset: number | null;
-    readonly error?: undefined;
+    error?: undefined;
 }>;
 export declare function searchWorkspace(rootDir: string, params: SearchWorkspaceParams, options?: SearchOptions): Promise<{
     ok: boolean;
@@ -153,7 +153,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     currentRevision?: undefined;
 } | {
     ok: boolean;
-    error: "not-found" | "read-failed" | "revision-requires-single-file" | "unsupported-file-type" | undefined;
+    error: "not-found" | "unsupported-file-type" | "read-failed" | "revision-requires-single-file" | undefined;
     items: never[];
     path?: undefined;
     currentRevision?: undefined;
@@ -171,7 +171,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     }[];
     nextOffset: number | null;
     spilled: boolean;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -191,7 +191,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     }[];
     nextOffset: number | null;
     spilled: boolean;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -259,7 +259,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     }[];
     nextOffset: number | null;
     spilled: boolean;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -283,7 +283,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     }[];
     nextOffset: number | null;
     spilled: boolean;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -372,7 +372,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -400,7 +400,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -428,7 +428,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -456,7 +456,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -484,7 +484,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -512,7 +512,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -543,7 +543,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -574,7 +574,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -605,7 +605,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -636,7 +636,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -667,7 +667,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -698,7 +698,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -724,7 +724,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -750,7 +750,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -776,7 +776,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -802,7 +802,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -828,7 +828,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -854,7 +854,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -883,7 +883,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -912,7 +912,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -941,7 +941,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -970,7 +970,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -999,7 +999,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 } | {
@@ -1028,7 +1028,7 @@ export declare function searchWorkspace(rootDir: string, params: SearchWorkspace
     mode: "grep";
     totalMatches: number;
     filesMatched: number;
-    readonly error?: undefined;
+    error?: undefined;
     path?: undefined;
     currentRevision?: undefined;
 }>;
@@ -1075,7 +1075,7 @@ export declare function editFilesBatch(rootDir: string, params: EditFileParams, 
     nextRevision: string;
     appliedEdits: number;
     diff: string;
-    readonly error?: undefined;
+    error?: undefined;
     currentRevision?: undefined;
     revision?: undefined;
 } | {
@@ -1096,7 +1096,7 @@ export declare function editFilesBatch(rootDir: string, params: EditFileParams, 
     previousRevision: string;
     revision: string;
     appliedEdits: number;
-    readonly error?: undefined;
+    error?: undefined;
     currentRevision?: undefined;
     nextRevision?: undefined;
     diff?: undefined;
@@ -1119,7 +1119,7 @@ export declare function statFile(rootDir: string, relPath: string): Promise<{
     kind: string;
     bytes: number;
     mtimeMs: number;
-    readonly error?: undefined;
+    error?: undefined;
     binary?: undefined;
     lines?: undefined;
     revision?: undefined;
@@ -1133,12 +1133,12 @@ export declare function statFile(rootDir: string, relPath: string): Promise<{
     binary: boolean;
     lines: number | undefined;
     revision: string;
-    readonly error?: undefined;
+    error?: undefined;
 } | {
     ok: boolean;
     exists: boolean;
     path: string;
-    readonly error?: undefined;
+    error?: undefined;
     kind?: undefined;
     bytes?: undefined;
     mtimeMs?: undefined;
@@ -1157,7 +1157,7 @@ export declare function diffPreview(rootDir: string, relPath: string, proposedCo
     path: string;
     currentRevision: string;
     diff: string;
-    readonly error?: undefined;
+    error?: undefined;
 }>;
 export declare function replaceAcrossFiles(rootDir: string, params: {
     oldText: string;
@@ -1170,7 +1170,7 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
     error: string;
 } | {
     ok: boolean;
-    error: "not-found" | "read-failed" | "revision-requires-single-file" | "unsupported-file-type" | undefined;
+    error: "not-found" | "unsupported-file-type" | "read-failed" | "revision-requires-single-file" | undefined;
 } | {
     complete: boolean;
     path: string;
@@ -1207,6 +1207,41 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
     error: string;
     currentRevision?: string;
 } | {
+    complete: boolean;
+    path: string;
+    dryRun: boolean;
+    filesChanged: number;
+    totalReplacements: number;
+    files: {
+        path: string;
+        replacements: number;
+    }[];
+    truncationReasons?: undefined;
+    skippedCount?: undefined;
+    skippedPaths?: undefined;
+    ok: false;
+    error: string;
+    code: string;
+} | {
+    complete: boolean;
+    path: string;
+    dryRun: boolean;
+    filesChanged: number;
+    totalReplacements: number;
+    files: {
+        path: string;
+        replacements: number;
+    }[];
+    truncationReasons: string[];
+    skippedCount: number;
+    skippedPaths: {
+        path: string;
+        reason: string;
+    }[];
+    ok: false;
+    error: string;
+    code: string;
+} | {
     filesChanged: number;
     totalReplacements: number;
     files: {
@@ -1219,7 +1254,7 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
     skippedPaths?: undefined;
     ok: boolean;
     dryRun: boolean;
-    readonly error?: undefined;
+    error?: undefined;
 } | {
     filesChanged: number;
     totalReplacements: number;
@@ -1236,7 +1271,7 @@ export declare function replaceAcrossFiles(rootDir: string, params: {
     }[];
     ok: boolean;
     dryRun: boolean;
-    readonly error?: undefined;
+    error?: undefined;
 }>;
 /** RFC-4180 CSV/TSV parser handling quoted commas and embedded newlines. */
 export declare function parseDelimitedTable(text: string, delimiter: string): string[][];
@@ -1269,7 +1304,7 @@ export declare function readTableFile(rootDir: string, params: {
     headers: never[];
     totalRows: number;
     rows: never[];
-    readonly error?: undefined;
+    error?: undefined;
     ref?: undefined;
     spilled?: undefined;
     nextOffset?: undefined;
@@ -1291,7 +1326,7 @@ export declare function readTableFile(rootDir: string, params: {
     rows: Record<string, string>[];
     ref: StorageReference;
     spilled: boolean;
-    readonly error?: undefined;
+    error?: undefined;
     nextOffset?: undefined;
 } | {
     ok: boolean;
@@ -1301,7 +1336,7 @@ export declare function readTableFile(rootDir: string, params: {
     rows: Record<string, string>[];
     nextOffset: number | null;
     spilled: boolean;
-    readonly error?: undefined;
+    error?: undefined;
     ref?: undefined;
 }>;
 export {};
