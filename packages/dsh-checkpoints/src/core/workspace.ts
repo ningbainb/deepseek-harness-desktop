@@ -107,7 +107,7 @@ function isInside(parent: string, path: string): boolean {
   return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
 }
 
-async function readWorkspaceFile(path: string, info: BigIntStats, signal?: AbortSignal): Promise<Buffer> {
+export async function readWorkspaceFile(path: string, info: BigIntStats, signal?: AbortSignal): Promise<Buffer> {
   signal?.throwIfAborted()
   if (relative(path, await realpath(path)) !== '') throw new Error('Workspace path changed while taking a checkpoint')
   const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0))

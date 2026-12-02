@@ -1,7 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -601,6 +601,46 @@ describe('isolated workspace checkpoints', () => {
       expect(await readFile(file, 'utf8')).toBe('old notes')
     } finally { engine.dispose() }
   })
+
+  it.each(['modified', 'added', 'deleted'])('preserves an editor save before the rollback fingerprint of a %s path', async status => {
+    const { workspace, homePath, engine } = await fixture()
+    const file = join(workspace, 'edited.txt'), sibling = join(workspace, 'other.txt')
+    const latest = 'new editor text' // Same length as the intended write.
+    if (status !== 'deleted') await writeFile(file, 'checkpoint text')
+    await writeFile(sibling, 'checkpoint sibling')
+    const target = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    if (status === 'added') await rm(file)
+    else await writeFile(file, 'before restore')
+    await writeFile(sibling, 'before sibling')
+    const preview = await engine.previewRestore(workspace, target.checkpointId)
+    const info = workspaceFiles.fileInfo
+    let editorSaved = false
+    const edit = vi.spyOn(workspaceFiles, 'fileInfo').mockImplementation(async path => {
+      if (!editorSaved && path === file && (status === 'deleted'
+        ? !existsSync(file)
+        : existsSync(file) && readFileSync(file, 'utf8') === 'checkpoint text')) {
+        editorSaved = true
+        await writeFile(file, latest)
+      }
+      return info(path)
+    })
+    const run = git.runGit
+    const fail = vi.spyOn(git, 'runGit').mockImplementation((...args) => {
+      if (args[3][0] === 'fast-import' && String(args[4]?.input).includes('"source":"restore"')) throw Error('publication failed')
+      return run(...args)
+    })
+    try {
+      const error = await engine.restore(workspace, { sessionId, checkpointId: target.checkpointId, token: preview.token })
+        .then(() => undefined, (error: unknown) => error)
+      expect(editorSaved).toBe(true)
+      expect(await readFile(file, 'utf8')).toBe(latest)
+      expect(await readFile(sibling, 'utf8')).toBe('before sibling')
+      expect(error).toBeInstanceOf(Error)
+      expect((error as Error).message).toContain('saved pre-restore checkpoint')
+    } finally { edit.mockRestore(); fail.mockRestore(); engine.dispose() }
+    const reopened = fixtureEngine({ homePath, gitPath })
+    expect((await reopened.list(workspace))[0]?.source).toBe('pre-restore')
+  }, 30_000)
 
   it('preserves the durable undo checkpoint if authorization is revoked mid-restore', async () => {
     const { workspace, engine } = await fixture()

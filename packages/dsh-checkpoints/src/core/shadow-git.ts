@@ -12,7 +12,7 @@ import type {
   RestorePreview, RestoreResult, ShadowGitOptions,
 } from './types.ts'
 import {
-  assertWorkspacePath, collectWorkspace, fileFingerprint, fileInfo, MAX_WORKSPACE_FILES, pathKey, PROTECTED_PATTERNS, restoreTarget, snapshotFiles, snapshotIgnoreRules,
+  assertWorkspacePath, collectWorkspace, fileFingerprint, fileInfo, MAX_WORKSPACE_FILES, pathKey, PROTECTED_PATTERNS, readWorkspaceFile, restoreTarget, snapshotFiles, snapshotIgnoreRules,
   type GitEntry, type WorkspaceEntry,
 } from './workspace.ts'
 
@@ -702,9 +702,26 @@ export class ShadowGit {
               // A corrupt object must not prevent compensation of the other
               // files in the batch.
               const data = entry && (backups ?? await this.#readBlobs(repository, plan.current.entries, [path])).get(entry.id)
+              input.beforeApply?.()
               const filename = await restoreTarget(repository.workspace, path)
               const current = await fileInfo(filename)
-              if (state !== (current ? fileFingerprint(current) : undefined)) { incomplete = true; continue }
+              // The post-write stat may already describe an editor's subsequent
+              // save. Verify that the bytes (or absence) still match our write.
+              const written = plan.target.get(path)
+              if (!!written !== !!current || state !== (current ? fileFingerprint(current) : undefined)) {
+                incomplete = true
+                continue
+              }
+              if (written && current) {
+                if (!current.isFile() || current.nlink !== 1n || current.size > BigInt(this.#maxFileBytes)) {
+                  incomplete = true
+                  continue
+                }
+                const bytes = await readWorkspaceFile(filename, current)
+                const id = createHash('sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
+                if (id !== written.id) { incomplete = true; continue }
+              }
+              await this.#checkedRestoreTarget(repository, path, written && { ...written, fingerprint: state! }, false)
               input.beforeApply?.()
               await this.#apply(filename, data, entry)
             } catch { incomplete = true }
