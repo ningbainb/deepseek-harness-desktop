@@ -484,7 +484,7 @@ export function createUpdateSurfaceScript() {
       if (!channelSection.hidden) renderChannel({ channel: channel.value });
       if (phase === 'checking' || phase === 'installing') status.prepend(spinner);
       else spinner.remove();
-      if (value.visible || phase === 'ready') show();
+      if (value.visible) show();
       if (hadFocus && document.activeElement === document.body) {
         // Replacing action nodes or disabling a select can drop focus during progress updates.
         (panel.contains(active) && available(active) ? active : close).focus({ preventScroll: true });

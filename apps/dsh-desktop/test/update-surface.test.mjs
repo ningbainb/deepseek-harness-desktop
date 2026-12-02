@@ -111,6 +111,29 @@ test('the update card contains keyboard focus through progress updates and retur
   assert.equal(await focused(help), true)
 })
 
+test('choosing Later keeps a ready update hidden after the controller confirms dismissal', async t => {
+  const browser = await chromium.launch()
+  t.after(() => browser.close())
+  const page = await browser.newPage()
+  await page.setContent('<button>Workspace</button>')
+  await page.evaluate(() => {
+    window.dshDesktop = {
+      getUpdateStatus: async () => ({ phase: 'idle', visible: false }),
+      onUpdateStatus: listener => { window.reportUpdate = listener },
+      dismissUpdate: async () => window.reportUpdate({ phase: 'ready', visible: false }),
+    }
+  })
+  await page.evaluate(createUpdateSurfaceScript())
+  await page.getByRole('button', { name: 'Workspace' }).focus()
+  await page.evaluate(() => window.reportUpdate({ phase: 'ready', visible: true }))
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '稍后更新' }).click()
+  assert.equal(await dialog.isVisible(), false)
+  assert.equal(await page.getByRole('button', { name: 'Workspace' }).evaluate(el => el === document.activeElement), true)
+  await page.evaluate(() => window.reportUpdate({ phase: 'ready', visible: true }))
+  assert.equal(await dialog.getByRole('button', { name: '重启并安装' }).isVisible(), true)
+})
+
 test('desktop owns the sidebar download trigger across plugin replacement', async () => {
   const script = createDesktopUpdateTriggerGuardScript()
   let clickListener
