@@ -339,11 +339,15 @@ export class ShadowGit {
     return parseEntries(await this.#git(repository, ['ls-tree', '-r', '-z', tree], { signal }))
   }
 
+  async #statistics(repository: Repository, fromHash: string, toHash: string, allow?: ReadonlySet<string>, signal?: AbortSignal) {
+    if (fromHash === toHash) return new Map<string, Pick<CheckpointFile, 'insertions' | 'deletions' | 'binary'>>()
+    return parseStatistics(await this.#git(repository,
+      ['--literal-pathspecs', 'diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', fromHash, toHash, '--', ...(allow ?? [])], { signal }))
+  }
+
   async #fileChanges(repository: Repository, fromHash: string, toHash: string, before: ReadonlyMap<string, GitEntry>,
     after: ReadonlyMap<string, GitEntry>, allow?: ReadonlySet<string>, signal?: AbortSignal): Promise<CheckpointFile[]> {
-    if (fromHash === toHash) return []
-    const stats = parseStatistics(await this.#git(repository,
-      ['--literal-pathspecs', 'diff', '--numstat', '-z', '--no-renames', '--no-ext-diff', '--no-textconv', fromHash, toHash, '--', ...(allow ?? [])], { signal }))
+    const stats = await this.#statistics(repository, fromHash, toHash, allow, signal)
     return Array.from(stats, ([path, numeric]) => {
       const status = before.has(path) ? after.has(path) ? 'modified' as const : 'deleted' as const : 'added' as const
       return { path, status, ...numeric }
@@ -482,10 +486,8 @@ export class ShadowGit {
       }
       const base = repository.manifest.checkpoints.find(item => item.checkpointId === input.baseCheckpointId)
       const baseTree = base?.treeHash ?? prior
-      const cached = this.#cache.get(repository.directory)
-      const before = cached?.tree === baseTree ? cached.entries : await this.#entries(repository, baseTree, signal)
       if (tree.hash === EMPTY_TREE && baseTree === EMPTY_TREE && input.source !== 'pre-turn' && input.source !== 'pre-tool') return undefined
-      const statistics = this.#fileChanges(repository, baseTree, tree.hash, before, tree.entries, undefined, signal).then(summarize)
+      const statistics = this.#statistics(repository, baseTree, tree.hash, undefined, signal).then(rows => summarize(rows.values()))
       return this.#record(repository, { ...input, baseCheckpointId: base?.checkpointId }, tree, statistics, signal)
     }, signal)
   }
@@ -695,8 +697,12 @@ export class ShadowGit {
   }
 }
 
-function summarize(files: CheckpointFile[]): Checkpoint['stats'] {
-  return files.reduce((stats, file) => ({ filesChanged: stats.filesChanged + 1,
-    insertions: stats.insertions + file.insertions, deletions: stats.deletions + file.deletions }),
-  { filesChanged: 0, insertions: 0, deletions: 0 })
+function summarize(files: Iterable<Pick<CheckpointFile, 'insertions' | 'deletions'>>): Checkpoint['stats'] {
+  const stats = { filesChanged: 0, insertions: 0, deletions: 0 }
+  for (const file of files) {
+    stats.filesChanged++
+    stats.insertions += file.insertions
+    stats.deletions += file.deletions
+  }
+  return stats
 }

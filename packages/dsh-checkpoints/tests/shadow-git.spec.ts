@@ -94,6 +94,25 @@ describe('isolated workspace checkpoints', () => {
     } finally { save.mockRestore() }
   })
 
+  it('computes multi-edit turn statistics without listing the entire older baseline tree', async () => {
+    const { workspace, engine } = await fixture()
+    try {
+      await writeFile(join(workspace, 'one.txt'), 'old one\n')
+      await writeFile(join(workspace, 'two.txt'), 'old two\n')
+      const base = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      const origin = { sessionId, source: 'post-tool' as const, baseCheckpointId: base.checkpointId }
+      await writeFile(join(workspace, 'one.txt'), 'new one\n')
+      await engine.capture(workspace, origin)
+      await writeFile(join(workspace, 'two.txt'), 'new two\n')
+      const gitCalls = vi.spyOn(git, 'runGit')
+      try {
+        const latest = await engine.capture(workspace, origin)
+        expect(latest?.stats).toEqual({ filesChanged: 2, insertions: 2, deletions: 2 })
+        expect(gitCalls.mock.calls.filter(call => call[3][0] === 'ls-tree' && call[3].includes(base.treeHash))).toHaveLength(0)
+      } finally { gitCalls.mockRestore() }
+    } finally { engine.dispose() }
+  })
+
   it('preserves a file omitted at capture when it later shrinks below the size limit', async () => {
     const { workspace, engine } = await fixture()
     const filename = join(workspace, 'report.csv')
