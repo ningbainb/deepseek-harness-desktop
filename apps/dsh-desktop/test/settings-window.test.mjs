@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { EventEmitter } from 'node:events'
 import { runInNewContext } from 'node:vm'
+import { normalizeSettingsWindowBounds } from '../src/settings-window-state.mjs'
 
 import {
   applySettingsWindow,
@@ -29,15 +30,18 @@ test('settings drag handle preserves legacy slots and scopes rc2 titles to nativ
 
 test('the injected controller adapts current SDK sibling titles and legacy nav titles without capturing actions', async () => {
   for (const layout of ['current', 'legacy-nav', 'legacy-slot']) {
+    const viewport = layout === 'current' ? { width: 480, height: 320 } : { width: 1200, height: 900 }
     const element = () => ({
-      children: [], dataset: {}, style: { setProperty() {} },
+      children: [], dataset: {}, style: { setProperty(name, value) { this[name] = value } },
       classList: { values: new Set(), contains(value) { return this.values.has(value) }, add(value) { this.values.add(value) } },
       addEventListener() {}, setAttribute() {}, remove() {},
       append(child) { this.children.push(child); child.parentElement = this },
-      getBoundingClientRect: () => ({ x: 0, y: 0, width: 1200, height: 900 }),
+      getBoundingClientRect: () => ({ x: 0, y: 0, ...viewport }),
     })
     const layer = element()
     const dialog = element()
+    const initialBounds = { x: -50, y: 800, width: 600, height: 450 }
+    dialog.getBoundingClientRect = () => initialBounds
     const title = Object.assign(element(), { id: 'sdk-settings-title' })
     const nav = element()
     const actions = element()
@@ -64,6 +68,9 @@ test('the injected controller adapts current SDK sibling titles and legacy nav t
     }
     assert.equal(runInNewContext(createSettingsWindowScript(), context), true)
     assert.equal(dialog.classList.contains('dsh-desktop-settings-window'), true, layout)
+    for (const [field, value] of Object.entries(normalizeSettingsWindowBounds(initialBounds, viewport))) {
+      assert.equal(dialog.style['--dsh-settings-window-' + field], value + 'px', layout)
+    }
     assert.equal(layer.classList.contains('dsh-desktop-settings-layer'), true, layout)
     assert.equal(title.dataset.dshSettingsDragHandle, 'true', layout)
     assert.equal(actions.dataset.dshSettingsDragHandle, undefined, layout)

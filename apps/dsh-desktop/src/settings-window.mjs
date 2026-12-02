@@ -1,4 +1,6 @@
 import {
+  normalizeSettingsWindowBounds,
+  SETTINGS_WINDOW_GEOMETRY,
   SETTINGS_WINDOW_MARGIN,
   SETTINGS_WINDOW_MIN_HEIGHT,
   SETTINGS_WINDOW_MIN_WIDTH,
@@ -191,9 +193,6 @@ export function createSettingsWindowScript() {
   const config = JSON.stringify({
     dialogClass: SETTINGS_DIALOG_CLASS,
     layerClass: SETTINGS_LAYER_CLASS,
-    margin: SETTINGS_WINDOW_MARGIN,
-    minWidth: SETTINGS_WINDOW_MIN_WIDTH,
-    minHeight: SETTINGS_WINDOW_MIN_HEIGHT,
   })
   return `(() => {
     const config = ${config};
@@ -207,22 +206,11 @@ export function createSettingsWindowScript() {
     let frame;
     let pendingBounds;
 
-    const normalize = (input = {}, layer) => {
+    const SETTINGS_WINDOW_GEOMETRY = ${JSON.stringify(SETTINGS_WINDOW_GEOMETRY)};
+    const normalizeBounds = (${normalizeSettingsWindowBounds.toString()});
+    const normalize = (input, layer) => {
       const layerRect = gesture?.layerRect || layer.getBoundingClientRect();
-      const viewportWidth = Math.max(1, Math.round(layerRect.width || innerWidth));
-      const viewportHeight = Math.max(1, Math.round(layerRect.height || innerHeight));
-      const maximumWidth = Math.max(1, viewportWidth - config.margin * 2);
-      const maximumHeight = Math.max(1, viewportHeight - config.margin * 2);
-      const minimumWidth = Math.min(config.minWidth, maximumWidth);
-      const minimumHeight = Math.min(config.minHeight, maximumHeight);
-      const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value));
-      const width = clamp(Number.isFinite(input.width) ? Math.round(input.width) : 800, minimumWidth, maximumWidth);
-      const height = clamp(Number.isFinite(input.height) ? Math.round(input.height) : 680, minimumHeight, maximumHeight);
-      const defaultX = Math.round((viewportWidth - width) / 2);
-      const defaultY = Math.round((viewportHeight - height) / 2);
-      const x = clamp(Number.isFinite(input.x) ? Math.round(input.x) : defaultX, config.margin, Math.max(config.margin, viewportWidth - config.margin - width));
-      const y = clamp(Number.isFinite(input.y) ? Math.round(input.y) : defaultY, config.margin, Math.max(config.margin, viewportHeight - config.margin - height));
-      return { x, y, width, height };
+      return normalizeBounds(input, { width: layerRect.width || innerWidth, height: layerRect.height || innerHeight });
     };
     const positionResizeHandles = (bounds) => {
       if (!active?.handles) return;

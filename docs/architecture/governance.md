@@ -19,6 +19,7 @@
 | 修改的概念 | 权威位置与调用方向 | 验证入口 |
 | --- | --- | --- |
 | 客户端界面与样式 | 插件 client 半区消费官方 slot、locale 与主题；共享设置卡片来自 shared/client/settings，发布用副本由脚本同步 | sync-shared:check、对应插件 Vitest、skin-center:check |
+| 桌面设置浮窗 | settings-window-state.mjs 持有 CSS 像素几何规则和保存值的校验。注入控制器复用同一个几何函数，从 DOM 取可用区域并负责拖动、缩放和渲染 | 设置浮窗状态单测、注入控制器测试、源码 Electron 设置窗口回归 |
 | 业务规则 | 插件 core 持有纯规则，host 适配官方服务，client 负责交互；任务、记忆、模型选择按插件归属 | 各包 tests、feature-baseline:check |
 | API 与通道 | Electron preload、IPC、私有管道和远程 LAN 网关分别有独立边界；请求、响应、调用面、取消策略与认证主体由 transport 清单登记 | docs:check、插件路由与隔离测试 |
 | 状态与持久化 | runtime 拥有会话和工作区；用户范围插件管理 principal；桌面壳持有窗口偏好；移动页面持有导航和实时订阅 | data-ownership 清单、迁移测试、移动视图测试 |

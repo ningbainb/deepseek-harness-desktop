@@ -5,32 +5,34 @@ export const SETTINGS_WINDOW_MIN_WIDTH = 520
 export const SETTINGS_WINDOW_MIN_HEIGHT = 360
 export const SETTINGS_WINDOW_MARGIN = 12
 
-const DEFAULT_WIDTH = 800
-const DEFAULT_HEIGHT = 680
 const MAX_STORED_COORDINATE = 16_384
 
-function clamp(value, minimum, maximum) {
-  return Math.min(maximum, Math.max(minimum, value))
-}
+export const SETTINGS_WINDOW_GEOMETRY = Object.freeze({
+  margin: SETTINGS_WINDOW_MARGIN,
+  minimumWidth: SETTINGS_WINDOW_MIN_WIDTH,
+  minimumHeight: SETTINGS_WINDOW_MIN_HEIGHT,
+  defaultWidth: 800,
+  defaultHeight: 680,
+})
 
 /** Clamp CSS-pixel panel geometry to the settings overlay's safe viewport. */
 export function normalizeSettingsWindowBounds(input = {}, viewport = {}) {
+  const clamp = (value, minimum, maximum) => Math.min(maximum, Math.max(minimum, value))
+  const { margin, minimumWidth, minimumHeight, defaultWidth, defaultHeight } = SETTINGS_WINDOW_GEOMETRY
   const viewportWidth = Math.max(1, Math.round(Number(viewport.width) || 0))
   const viewportHeight = Math.max(1, Math.round(Number(viewport.height) || 0))
-  const maximumWidth = Math.max(1, viewportWidth - SETTINGS_WINDOW_MARGIN * 2)
-  const maximumHeight = Math.max(1, viewportHeight - SETTINGS_WINDOW_MARGIN * 2)
-  const minimumWidth = Math.min(SETTINGS_WINDOW_MIN_WIDTH, maximumWidth)
-  const minimumHeight = Math.min(SETTINGS_WINDOW_MIN_HEIGHT, maximumHeight)
-  const requestedWidth = Number.isFinite(input?.width) ? Math.round(input.width) : DEFAULT_WIDTH
-  const requestedHeight = Number.isFinite(input?.height) ? Math.round(input.height) : DEFAULT_HEIGHT
-  const width = clamp(requestedWidth, minimumWidth, maximumWidth)
-  const height = clamp(requestedHeight, minimumHeight, maximumHeight)
+  const maximumWidth = Math.max(1, viewportWidth - margin * 2)
+  const maximumHeight = Math.max(1, viewportHeight - margin * 2)
+  const requestedWidth = Number.isFinite(input?.width) ? Math.round(input.width) : defaultWidth
+  const requestedHeight = Number.isFinite(input?.height) ? Math.round(input.height) : defaultHeight
+  const width = clamp(requestedWidth, Math.min(minimumWidth, maximumWidth), maximumWidth)
+  const height = clamp(requestedHeight, Math.min(minimumHeight, maximumHeight), maximumHeight)
   const defaultX = Math.round((viewportWidth - width) / 2)
   const defaultY = Math.round((viewportHeight - height) / 2)
   const requestedX = Number.isFinite(input?.x) ? Math.round(input.x) : defaultX
   const requestedY = Number.isFinite(input?.y) ? Math.round(input.y) : defaultY
-  const x = clamp(requestedX, SETTINGS_WINDOW_MARGIN, Math.max(SETTINGS_WINDOW_MARGIN, viewportWidth - SETTINGS_WINDOW_MARGIN - width))
-  const y = clamp(requestedY, SETTINGS_WINDOW_MARGIN, Math.max(SETTINGS_WINDOW_MARGIN, viewportHeight - SETTINGS_WINDOW_MARGIN - height))
+  const x = clamp(requestedX, margin, Math.max(margin, viewportWidth - margin - width))
+  const y = clamp(requestedY, margin, Math.max(margin, viewportHeight - margin - height))
   return { x, y, width, height }
 }
 
