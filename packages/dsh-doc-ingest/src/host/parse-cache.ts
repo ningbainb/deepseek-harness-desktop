@@ -20,7 +20,10 @@ export function cacheDocumentKey(
   inspect: boolean,
 ): string {
   const selector = JSON.stringify([workspace, format, inspect, selection.pages, selection.sheet, selection.section])
-  return createHash('sha256').update(selector).update('\0').update(bytes).digest('hex')
+  const hash = createHash('sha256')
+  // Earlier results could include hidden sheets, omit formulas, or silently skip unreadable PDF pages.
+  if (format === 'ods' || format === 'xlsx' || format === 'pdf') hash.update('parse-v2\0')
+  return hash.update(selector).update('\0').update(bytes).digest('hex')
 }
 
 async function cacheDirectory(create = false): Promise<string | undefined> {

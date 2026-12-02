@@ -216,7 +216,7 @@ function outlineFromNodes(nodes: OfficeContentNode[]): string[] {
 async function readOffice(request: DocumentRequest): Promise<DocumentResult> {
   const { format, bytes, selection } = request
   if (format === 'pdf') throw new Error('PDF must use the PDF parser.')
-  const formulas = !request.inspect && (format === 'xlsx' || format === 'ods')
+  const formulas = (format === 'xlsx' && !request.inspect) || format === 'ods'
     ? await createSpreadsheetFormulaReader(format)
     : undefined
   if (format === 'rtf') {
@@ -242,8 +242,15 @@ async function readOffice(request: DocumentRequest): Promise<DocumentResult> {
     ocr: false,
   }).catch(() => { throw new Error('Could not parse the Office document. It may be malformed or encrypted.') })
   if (ast.type !== format) throw new Error('Document format does not match the file extension.')
-  const headings = outlineFromNodes(ast.content)
-  const sheets = ast.content.filter(node => node.type === 'sheet').filter(node => !node.metadata?.hidden)
+  let sheets = ast.content.filter(node => node.type === 'sheet').filter(node => !node.metadata?.hidden)
+  if (format === 'ods' && formulas) {
+    const candidates = request.inspect ? [] : sheets.map(node => node.metadata?.sheetName)
+      .filter((name): name is string => name !== undefined && (selection.sheet === undefined || name === selection.sheet))
+    // Resolve table visibility before extracting formulas or returning any sheet metadata.
+    await validateArchive(bytes, format, formulas.select(candidates), true)
+    sheets = sheets.filter(node => !formulas.hiddenSheets.has(node.metadata?.sheetName ?? ''))
+  }
+  const headings = outlineFromNodes(format === 'ods' || format === 'xlsx' ? sheets : ast.content)
   const slides = ast.content.filter(node => node.type === 'slide')
   const metadata: DocumentResult['metadata'] = {
     format,
@@ -272,7 +279,7 @@ async function readOffice(request: DocumentRequest): Promise<DocumentResult> {
     .filter((name): name is string => name !== undefined)
   // Only visible, selected sheets count against the formula budget. The first
   // archive pass checked every member and indexed workbook relationships.
-  if (formulas && (format === 'xlsx' || format === 'ods') && sheetNames.length) {
+  if (formulas && format === 'xlsx' && sheetNames.length) {
     await validateArchive(bytes, format, formulas.select(sheetNames), true)
   }
   const { value } = await ast.to('md', { includeImages: false })

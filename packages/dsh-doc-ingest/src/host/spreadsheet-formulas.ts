@@ -1,5 +1,6 @@
 import { resolve } from 'node:path/posix'
 import type { DOMParser, Element } from 'linkedom'
+import { OdsTableStyles } from './ods-table-styles.ts'
 
 interface Formula {
   address: string
@@ -67,11 +68,14 @@ function repeatLength(node: Element, attribute: string): number {
 }
 
 export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Promise<{
-  index?: ArchiveParts
+  hiddenSheets: ReadonlySet<string>
+  index: ArchiveParts
   select(sheetNames: readonly string[]): ArchiveParts
   markdown(sheetNames: readonly string[]): string
 }> {
   const { DOMParser } = await import('linkedom')
+  const odsStyles = new OdsTableStyles()
+  const hiddenSheets = new Set<string>()
   const worksheetFormulas = new Map<string, Formula[]>()
   const idToPart = new Map<string, string>()
   const sheetToId = new Map<string, string>()
@@ -122,11 +126,20 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
   }
 
   function readOdsPart(xml: XmlDocument, selected: ReadonlySet<string>): void {
-    const spreadsheet = selectDescendants(xml, 'spreadsheet')[0]
+    const root = xml.querySelector('*')
+    if (!root) return
+    odsStyles.load(root, false)
+    const body = selectChildren(root, 'body')[0]
+    const spreadsheet = body && selectChildren(body, 'spreadsheet')[0]
     if (!spreadsheet) return
     for (const sheet of selectChildren(spreadsheet, 'table')) {
       const name = sheet.getAttribute('table:name')
-      if (!name || !selected.has(name)) continue
+      if (!name) continue
+      if (odsStyles.isHidden(sheet.getAttribute('table:style-name'))) {
+        hiddenSheets.add(name)
+        continue
+      }
+      if (!selected.has(name)) continue
       const formulas: Formula[] = []
       let row = 1
       for (const record of selectDescendants(sheet, 'table-row')) {
@@ -148,10 +161,17 @@ export async function createSpreadsheetFormulaReader(format: 'xlsx' | 'ods'): Pr
   }
 
   return {
+    hiddenSheets,
     index: format === 'xlsx' ? {
       shouldRead: name => name === 'xl/workbook.xml' || name === 'xl/_rels/workbook.xml.rels',
       readPart(name, data) { readXlsxPart(name, new DOMParser().parseFromString(utf8(data), 'text/xml')) },
-    } : undefined,
+    } : {
+      shouldRead: name => name === 'styles.xml',
+      readPart(_name, data) {
+        const root = new DOMParser().parseFromString(utf8(data), 'text/xml').querySelector('*')
+        if (root) odsStyles.load(root, true)
+      },
+    },
     select(sheetNames) {
       const selected = new Set(sheetNames)
       const parts = new Set(sheetNames.map(name => idToPart.get(sheetToId.get(name) ?? '')))
