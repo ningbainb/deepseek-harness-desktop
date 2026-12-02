@@ -8803,7 +8803,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-workspace-origins.mjs",
-      "line": 13,
+      "line": 12,
       "operation": "resolveRuntimePackages"
     },
     {
@@ -16621,7 +16621,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/workspace-origins.test.mjs",
-      "line": 43,
+      "line": 44,
       "operation": "resolveRuntimePackages"
     },
     {

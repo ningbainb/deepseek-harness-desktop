@@ -26,6 +26,7 @@ function fixture(t, { foreignRuntime = false, foreignAlias = false } = {}) {
     mkdirSync(dirname(dest), { recursive: true })
     symlinkSync(source, dest, 'junction')
   }
+  manifest(workspace, { name: 'workspace-fixture', private: true })
   manifest(appDir, { name: 'desktop', dependencies: {
     [name]: 'workspace:*', [alias]: 'workspace:' + name + '@*', [aggregate]: '1.0.0', [published]: '1.0.0',
   } })
@@ -60,4 +61,18 @@ test('this checkout passes with canonical and alias links and registry-pinned pa
   assert.equal(verifyWorkspaceOrigins(options), 1)
   assert.equal(verifyWorkspaceOrigins({ ...options, packages: [alias] }), 1)
   assert.throws(() => verifyWorkspaceOrigins({ ...options, packages: ['not-a-workspace-package'] }), /Not a declared Desktop workspace dependency/u)
+})
+
+test('source verification honors workspace exclusions and relative aliases', t => {
+  const options = fixture(t)
+  const workspace = join(options.appDir, '../..')
+  const excluded = join(workspace, 'packages/example-copy')
+  mkdirSync(excluded)
+  writeFileSync(join(excluded, 'package.json'), JSON.stringify({ name: name, version: '1.0.0' }))
+  writeFileSync(join(workspace, 'pnpm-workspace.yaml'), 'packages: ["apps/*", "packages/*", "!packages/example-copy"]\n')
+  writeFileSync(join(options.appDir, 'package.json'), JSON.stringify({
+    name: 'desktop', version: '1.0.0',
+    dependencies: { [name]: 'workspace:*', [alias]: 'workspace:../../packages/example', [aggregate]: '1.0.0', [published]: '1.0.0' },
+  }))
+  assert.equal(verifyWorkspaceOrigins({ ...options, packages: [alias] }), 1)
 })

@@ -1,9 +1,8 @@
 import { spawn } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readPnpmWorkspaceProjects } from './pnpm-workspace-projects.mjs'
+import { listPnpmWorkspaceProjects, pnpmInvocation } from './pnpm-workspace-projects.mjs'
 
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 const REPOSITORY_ROOT = resolve(SCRIPT_DIR, '..')
@@ -210,8 +209,7 @@ export async function createCandidateInstallPlan({
 }
 
 export async function readWorkspaceManifests(root = REPOSITORY_ROOT) {
-  const json = await runPnpm(['-r', 'list', '--depth', '-1', '--json'], { cwd: root, capture: true })
-  return readPnpmWorkspaceProjects(root, JSON.parse(json)).map(({ manifest }) => manifest)
+  return listPnpmWorkspaceProjects(root).map(({ manifest }) => manifest)
 }
 
 function run(command, args, { cwd = REPOSITORY_ROOT, capture = false } = {}) {
@@ -238,20 +236,8 @@ function run(command, args, { cwd = REPOSITORY_ROOT, capture = false } = {}) {
 }
 
 function runPnpm(args, options) {
-  const npmExecPath = process.env.npm_execpath
-  if (typeof npmExecPath === 'string' && /(?:^|[\\/])pnpm(?:\.cjs|\.mjs|\.js)$/iu.test(npmExecPath)) {
-    return run(process.execPath, [npmExecPath, ...args], options)
-  }
-  if (process.platform === 'win32') {
-    const packageManager = JSON.parse(readFileSync(join(REPOSITORY_ROOT, 'package.json'), 'utf8')).packageManager
-    const version = /^pnpm@(\d+\.\d+\.\d+)$/u.exec(String(packageManager ?? ''))?.[1]
-    const bundled = version === undefined
-      ? undefined
-      : join(REPOSITORY_ROOT, 'node_modules', '.pnpm', `pnpm@${version}`, 'node_modules', 'pnpm', 'bin', 'pnpm.cjs')
-    if (bundled !== undefined && existsSync(bundled)) return run(process.execPath, [bundled, ...args], options)
-    throw new Error('pnpm CLI is unavailable; run candidate preparation through the repository pnpm version')
-  }
-  return run('pnpm', args, options)
+  const [command, commandArgs] = pnpmInvocation(args)
+  return run(command, commandArgs, options)
 }
 
 async function viewJson(spec, field) {

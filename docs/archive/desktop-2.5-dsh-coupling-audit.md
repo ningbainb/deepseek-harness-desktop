@@ -1081,7 +1081,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-workshop-lifecycle.mjs | 79 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workspace-checkpoints.mjs | 133 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workspace-origins.mjs | 8 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/scripts/verify-workspace-origins.mjs | 13 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/scripts/verify-workspace-origins.mjs | 12 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 38 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 57 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 124 | profileDir |
@@ -2384,7 +2384,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/user-plugin-archive.test.mjs | 330 | profileDir |
 | profile-home | apps/dsh-desktop/test/user-plugin-archive.test.mjs | 330 | profileDir |
 | profile-home | apps/dsh-desktop/test/workspace-origins.test.mjs | 6 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/test/workspace-origins.test.mjs | 43 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/test/workspace-origins.test.mjs | 44 | resolveRuntimePackages |
 | profile-home | packages/dsh-agent-inbox/src/workbench/local-host.ts | 8 | DSH_HOME |
 | profile-home | packages/dsh-agent-inbox/src/workbench/local-host.ts | 8 | DSH_PROFILE |
 | profile-home | packages/dsh-chat-artifacts/src/host/private-app-store.ts | 28 | DSH_HOME |

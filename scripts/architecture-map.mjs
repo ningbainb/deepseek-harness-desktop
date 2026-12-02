@@ -5,7 +5,7 @@ import { relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { visitSourceImports } from './source-imports.mjs'
 import { copyEntries } from './sync-shared.mjs'
-import { readPnpmWorkspaceProjects } from './pnpm-workspace-projects.mjs'
+import { readPnpmWorkspaceProjects, workspaceDependencyTarget } from './pnpm-workspace-projects.mjs'
 
 // pnpm reports the active workspace, including projects with no dependencies.
 const projects = await json(process.stdin)
@@ -30,9 +30,7 @@ const packages = workspaces.map(({ root, directory, manifest }) => {
   const dependencies = []
   for (const kind of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
     for (const [name, specifier] of Object.entries(manifest[kind] ?? {})) {
-      const reference = specifier.startsWith('workspace:') ? specifier.slice('workspace:'.length) : ''
-      const alias = /^((?:@[^/@]+\/)?[^/@]+)@.+$/u.exec(reference)?.[1]
-      const target = reference.startsWith('.') ? workspaceNamesByRoot.get(resolve(root, reference)) : alias ?? name
+      const target = workspaceDependencyTarget(name, specifier, root, workspaceNamesByRoot)
       if (workspaceRoots.has(target)) {
         dependencies.push({ name, kind, specifier, ...(name === target ? {} : { target }) })
       }

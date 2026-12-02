@@ -1,39 +1,38 @@
 // Run from the source checkout before Electron tests or Windows packaging.
 // For one plugin: node apps/dsh-desktop/scripts/verify-workspace-origins.mjs --package @ningbainb/dsh-client-ui-aionui-panel
-import { globSync, readFileSync, realpathSync } from 'node:fs'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { realpathSync } from 'node:fs'
+import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { parse } from 'yaml'
+import { listPnpmWorkspaceProjects, workspaceDependencyTarget } from '../../../scripts/pnpm-workspace-projects.mjs'
 import { resolvePackageRoot, resolveRuntimePackages } from '../src/profile.mjs'
 
 const desktop = fileURLToPath(new URL('..', import.meta.url))
-const json = file => JSON.parse(readFileSync(file, 'utf8'))
 
 export function verifyWorkspaceOrigins({ appDir = desktop, packages = [], runtimeRoots = anchor => resolveRuntimePackages(undefined, anchor) } = {}) {
   const appManifest = join(appDir, 'package.json')
-  const { dependencies, optionalDependencies } = json(appManifest)
+  const appRoot = realpathSync(appDir)
+  const workspace = realpathSync(resolve(appRoot, '../..'))
+  const projects = listPnpmWorkspaceProjects(workspace)
+  const desktopProject = projects.find(project => relative(project.root, appRoot) === '')
+  if (!desktopProject) throw new Error('Desktop is not in the pnpm workspace: ' + appRoot)
+  const { dependencies, optionalDependencies } = desktopProject.manifest
+  const namesByRoot = new Map(projects.map(({ root, manifest }) => [root, manifest.name]))
   const declarations = Object.entries({ ...dependencies, ...optionalDependencies })
     .filter(([, spec]) => spec.startsWith('workspace:'))
     .map(([name, spec]) => {
-      const target = spec.slice('workspace:'.length)
-      const separator = target.lastIndexOf('@')
-      return { name, target: separator > 0 ? target.slice(0, separator) : name }
+      const target = workspaceDependencyTarget(name, spec, appRoot, namesByRoot)
+      if (!target) throw new Error(`Workspace dependency ${name} references a directory outside the pnpm project list: ${spec}`)
+      return { name, target }
     })
   const targets = new Set(packages.length ? packages.map(request => {
     const decl = declarations.find(({ name, target }) => name === request || target === request)
     if (!decl) throw new Error('Not a declared Desktop workspace dependency: ' + request)
     return decl.target
   }) : declarations.map(decl => decl.target))
-  const workspace = realpathSync(resolve(appDir, '../..'))
-  const patterns = parse(readFileSync(join(workspace, 'pnpm-workspace.yaml'), 'utf8')).packages
   const expected = new Map()
-  for (const file of globSync(patterns.map(pattern => pattern + '/package.json'), { cwd: workspace })) {
-    const name = json(join(workspace, file)).name
+  for (const { root, manifest: { name } } of projects) {
     if (!targets.has(name)) continue
-    const root = realpathSync(dirname(join(workspace, file)))
-    const inside = relative(workspace, root)
-    if (isAbsolute(inside) || inside === '..' || inside.startsWith('..' + sep)) throw new Error('Workspace source outside checkout: ' + root)
     if (expected.has(name)) throw new Error('Duplicate workspace package: ' + name)
     expected.set(name, root)
   }
