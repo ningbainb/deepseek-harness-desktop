@@ -47,7 +47,7 @@ export function isWordDocumentDraft(value: unknown): value is WordDocumentDraft 
 }
 
 export function parseWordDocumentHeading(line: string): { level: number; label: string } | undefined {
-  const match = /^(#{1,3}) +(.*)$/u.exec(line)
+  const match = /^(#{1,3})[\t\p{Zs}]+(.*)$/u.exec(line)
   const label = match?.[2].trim()
   return match && label ? { level: match[1].length, label } : undefined
 }

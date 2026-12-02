@@ -28,6 +28,10 @@ describe('editable Excel download', () => {
     expect(worksheet).toContain('<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="A2:A4"><formula1>"Q1,Q2 &amp; rest"</formula1>')
     expect(Object.keys(archive)).toHaveLength(5)
     expect(officeFilename('NUL.txt', 'xlsx')).toBe('_NUL.txt.xlsx')
+    for (const extension of ['docx', 'xlsx'] as const) {
+      const title = '\u{20000}'.repeat(80)
+      expect(officeFilename(title, extension)).toBe('\u{20000}'.repeat(62) + '.' + extension)
+    }
   })
 
   it('keeps distinct literal dropdown labels when a worksheet value includes padding', () => {

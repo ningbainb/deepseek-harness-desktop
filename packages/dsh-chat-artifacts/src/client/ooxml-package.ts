@@ -12,7 +12,11 @@ export function officeFilename(title: string, extension: 'docx' | 'xlsx'): strin
   const suffix = '.' + extension
   const cleaned = title.replace(/[<>:"/\\|?*\u0000-\u001f\u202a-\u202e\u2066-\u2069]/gu, '-')
   const stem = cleaned.toLowerCase().endsWith(suffix) ? cleaned.slice(0, -suffix.length) : cleaned
-  const base = Array.from(stem).slice(0, 80).join('').trim().replace(/[. ]+$/u, '') || 'document'
+  // Reserve space for the extension and optional device-name prefix on UTF-8 filesystems.
+  const limit = 255 - suffix.length - 1
+  const short = Array.from(stem).slice(0, 80).join('')
+  const { read } = new TextEncoder().encodeInto(short, new Uint8Array(limit))
+  const base = short.slice(0, read).trim().replace(/[. ]+$/u, '') || 'document'
   const reserved = /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/iu.test(base)
   return (reserved ? '_' : '') + base + suffix
 }

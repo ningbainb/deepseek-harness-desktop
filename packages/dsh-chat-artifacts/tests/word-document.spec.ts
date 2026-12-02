@@ -89,6 +89,14 @@ describe('reviewed Word draft', () => {
     expect(exported).not.toContain('费用估算')
   })
 
+  it.each(['\t', '\u3000'])('reviews headings separated by %j independently', separator => {
+    const reviewed = { title: 'Plan', body: '# Public\nKeep\n##' + separator + 'Private\nOmit', review: true }
+    const selected = selectWordDocumentSections(reviewed, [true, false])
+    expect(selected.body).toBe('# Public\nKeep')
+    const xml = strFromU8(unzipSync(exportWordDocument(reviewed))['word/document.xml'])
+    expect(xml).toContain('<w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t xml:space="preserve">Private')
+  })
+
   it('supports individual paragraph review when the draft has no headings', () => {
     expect(splitWordDocumentSections('First paragraph\n\nSecond paragraph\n')).toEqual(['First paragraph', 'Second paragraph'])
   })
