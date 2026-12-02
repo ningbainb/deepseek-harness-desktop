@@ -140,6 +140,27 @@ describe('workspace file organization', () => {
     await expect(readFile(join(workspace, 'later.pdf'), 'utf8')).resolves.toBe('later')
   })
 
+  it('does not undo a later successful move through an earlier rolled-back journal', async () => {
+    const organizer = new FileOrganizer(profile)
+    const original = join(workspace, 'a.pdf')
+    const organized = join(workspace, 'Documents', 'a.pdf')
+    await writeFile(original, 'a')
+    const first = await organizer.plan(scope, '.')
+    await expect(organizer.apply(scope, first.id!, () => {
+      if (existsSync(organized)) throw new Error('Cancelled')
+    })).rejects.toThrow('Cancelled')
+    await expect(readFile(original, 'utf8')).resolves.toBe('a')
+    expect(existsSync(organized)).toBe(false)
+    const second = await organizer.plan(scope, '.')
+    await organizer.apply(scope, second.id!, () => {})
+    const reopened = new FileOrganizer(profile)
+    await expect(reopened.pendingUndoMoves(scope, first.id!)).resolves.toEqual([])
+    await expect(reopened.undo(scope, first.id!, () => {})).resolves.toEqual({ id: first.id, restored: 0 })
+    await expect(readFile(organized, 'utf8')).resolves.toBe('a')
+    await expect(reopened.undo(scope, second.id!, () => {})).resolves.toEqual({ id: second.id, restored: 1 })
+    await expect(readFile(original, 'utf8')).resolves.toBe('a')
+  })
+
   it('returns a durable recovery journal when a partially applied batch cannot roll back', async () => {
     const organizer = new FileOrganizer(profile)
     const original = join(workspace, 'a.pdf')

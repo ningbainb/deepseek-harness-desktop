@@ -58,6 +58,7 @@ type PublicMove = { from: string; to: string }
 interface Plan {
   journal: CurrentJournal
   expires: number
+  rolledBack?: boolean
 }
 
 type Side = 'original' | 'organized'
@@ -304,20 +305,20 @@ export class FileOrganizer {
     return { id, ...result }
   }
 
-  private preview(scope: OrganizeScope, id: string): CurrentJournal {
+  private preview(scope: OrganizeScope, id: string): Plan {
     const plan = this.plans.get(id)
     if (!plan || plan.expires <= Date.now() || plan.journal.sessionId !== scope.sessionId || !matches(plan.journal, scope)) {
       throw new Error('This file organization preview is unavailable. Create a new preview.')
     }
-    return plan.journal
+    return plan
   }
 
   previewMoves(scope: OrganizeScope, id: string) {
-    return publicMoveList(this.preview(scope, id))
+    return publicMoveList(this.preview(scope, id).journal)
   }
 
   previewTrees(scope: OrganizeScope, id: string) {
-    return previewTrees(this.preview(scope, id))
+    return previewTrees(this.preview(scope, id).journal)
   }
 
   private async journalPath(id: string, create: boolean): Promise<string> {
@@ -363,14 +364,19 @@ export class FileOrganizer {
     } finally { await handle.close() }
   }
 
-  private async persistJournal(scope: OrganizeScope, journal: CurrentJournal): Promise<void> {
+  private async persistJournal(scope: OrganizeScope, plan: Plan): Promise<string> {
+    const { journal } = plan
     const path = await this.journalPath(journal.id, true)
     const content = JSON.stringify(journal)
     if (Buffer.byteLength(content) > JOURNAL_LIMIT) throw new Error('This file move journal is too large.')
     if (await inspect(path)) {
       const previous = await this.readJournal(path, scope, journal.id)
-      if (JSON.stringify(previous) !== content || await this.isRestored(path)) {
-        throw new Error('This file move journal is unavailable.')
+      if (JSON.stringify(previous) !== content) throw new Error('This file move journal is unavailable.')
+      if (await this.isRestored(path)) {
+        // Only the same unfinished preview can retry its own completed rollback.
+        if (!plan.rolledBack) throw new Error('This file move journal is unavailable.')
+        await unlink(`${path}.restored`)
+        plan.rolledBack = false
       }
     } else {
       // A single exclusive staging path reserves this journal ID until the complete record is published.
@@ -389,6 +395,7 @@ export class FileOrganizer {
       }
     }
     await syncDirectory(dirname(path))
+    return path
   }
 
   private async isRestored(path: string): Promise<boolean> {
@@ -456,13 +463,14 @@ export class FileOrganizer {
 
   async apply(scope: OrganizeScope, id: string, check: () => void) {
     return this.transaction(scope.root, async () => {
-      const journal = this.preview(scope, id)
+      const plan = this.preview(scope, id)
+      const { journal } = plan
       const base = await this.directory(scope.root, journal.folder, journal)
       for (const move of journal.moves) {
         if (await placement(base, move) !== 'original') throw new Error(`A file changed after preview: ${move.name}`)
       }
       check()
-      await this.persistJournal(scope, journal)
+      const path = await this.persistJournal(scope, plan)
       const folders = new Set(journal.moves.map(move => movePaths(base.path, move).directory))
       const created = new Map<string, string>()
       try {
@@ -490,6 +498,8 @@ export class FileOrganizer {
           this.plans.delete(id)
           return { id, moved: error.pending, recoveryRequired: true as const }
         }
+        await this.markRestored(path)
+        plan.rolledBack = true
         throw error
       }
     })
@@ -500,7 +510,10 @@ export class FileOrganizer {
       const path = await this.journalPath(id, false)
       const journal = await this.readJournal(path, scope, id)
       check()
-      if (await this.isRestored(path)) return { id, restored: 0 }
+      if (await this.isRestored(path)) {
+        this.plans.delete(id)
+        return { id, restored: 0 }
+      }
       const base = await this.directory(scope.root, journal.folder, journal)
       const items: MovePlacement[] = []
       for (const move of journal.moves) {
