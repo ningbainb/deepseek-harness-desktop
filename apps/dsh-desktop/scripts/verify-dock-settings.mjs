@@ -92,6 +92,30 @@ async function selectDockTheme(main, theme) {
   await dock.bringToFront()
 }
 
+function resolvePaletteColor({ selector, token }) {
+  const surface = document.querySelector(selector)
+  if (!surface) throw new Error(`Missing theme surface ${selector}`)
+  const value = getComputedStyle(surface).getPropertyValue(token).trim()
+  if (!value) throw new Error(`Missing theme color ${token}`)
+  const probe = document.createElement('span')
+  probe.hidden = true
+  probe.style.backgroundColor = value
+  surface.append(probe)
+  try { return getComputedStyle(probe).backgroundColor }
+  finally { probe.remove() }
+}
+
+function rgbChannels(color, theme) {
+  const match = /^rgb\((\d+), (\d+), (\d+)\)$/u.exec(color)
+  assert.ok(match, `Dock uses an opaque RGB background: ${color}`)
+  const channels = match.slice(1).map(Number)
+  assert.ok(theme === 'dark' ? Math.max(...channels) < 128 : Math.min(...channels) > 192,
+    `Dock palette follows the selected ${theme} theme: ${color}`)
+  return channels
+}
+
+const settingsPalette = { selector: '[data-dsh-dock-settings]', token: '--dsw-alias-bg-layer-1' }
+
 async function captureDockSnapshot(name, expectedTheme) {
   const hostImage = await dock.screenshot()
   const contentImage = await settings.screenshot()
@@ -111,7 +135,7 @@ async function captureDockSnapshot(name, expectedTheme) {
       window.focus()
       return { id: window.getMediaSourceId(), bounds: window.getBounds() }
     })
-    const expectedColor = expectedTheme === 'dark' ? [10, 20, 27] : [255, 255, 255]
+    const expectedColor = rgbChannels(await settings.evaluate(resolvePaletteColor, settingsPalette), expectedTheme)
     assert.equal(await settings.locator('[data-dsh-dock-settings]').getAttribute('data-theme'), expectedTheme)
     const deadline = Date.now() + 5_000
     let sampledColor
@@ -414,7 +438,8 @@ try {
   await memory.getByRole('listitem').filter({ hasText: 'Dock memory verification.' }).waitFor()
   const memoryEnabled = memory.getByRole('checkbox', { name: '使用已保存的记忆', exact: true })
   assert.equal(await memoryEnabled.isChecked(), true, 'memory defaults to enabled on a fresh Desktop profile')
-  await memoryEnabled.uncheck()
+  await memoryEnabled.click()
+  await memoryEnabled.and(settings.locator('input:not(:checked)')).waitFor()
   await memory.locator('[data-memory-activity] > summary').click()
   await memory.getByText('记忆已关闭，可在个人偏好中开启。', { exact: true }).waitFor()
   await settings.screenshot({ path: resolve(output, 'memory-management.png') })
@@ -474,14 +499,15 @@ try {
       }
     }, theme)
     assert.deepEqual(appliedTheme, { applied: theme, documentTheme: theme }, 'Dock theme bridge and document update atomically')
-    await dock.waitForFunction(expectedColor => getComputedStyle(document.body).backgroundColor === expectedColor,
-      theme === 'dark' ? 'rgb(10, 20, 27)' : 'rgb(255, 255, 255)')
+    const shellToken = await dock.evaluate(resolvePaletteColor, { selector: 'body', token: '--harness-bg' })
+    rgbChannels(shellToken, theme)
+    await dock.waitForFunction(expectedColor => getComputedStyle(document.body).backgroundColor === expectedColor, shellToken)
     const shellColor = await dock.evaluate(() => getComputedStyle(document.body).backgroundColor)
-    assert.equal(shellColor, theme === 'dark' ? 'rgb(10, 20, 27)' : 'rgb(255, 255, 255)', 'Dock shell background follows its window theme')
+    assert.equal(shellColor, shellToken, 'Dock shell background follows its window palette')
     await applyDockSettingsTheme(settings, theme)
     assert.equal(await settings.evaluate(() => document.body.hasAttribute('data-ds-dark-theme')), theme === 'dark', 'native settings overlays follow the Dock theme')
     const color = await settings.evaluate(() => getComputedStyle(document.querySelector('[data-dsh-dock-settings]')).backgroundColor)
-    assert.equal(color, theme === 'dark' ? 'rgb(10, 20, 27)' : 'rgb(255, 255, 255)', 'content follows the Dock theme in real Electron')
+    assert.equal(color, await settings.evaluate(resolvePaletteColor, settingsPalette), 'content follows the official palette in real Electron')
     await captureDockSnapshot(`dock-${theme}.png`, theme)
   }
   await applyDockSettingsTheme(settings, 'light')
@@ -602,7 +628,8 @@ try {
   await dock.evaluate(() => { document.documentElement.dataset.dshDesktopTheme = 'dark' })
   await settings.evaluate(() => { document.querySelector('[data-dsh-dock-settings]').scrollTop = 0 })
   await captureDockSnapshot('dock-final.png', 'dark')
-  assert.equal(await settings.evaluate(() => getComputedStyle(document.querySelector('[data-dsh-dock-settings]')).backgroundColor), 'rgb(10, 20, 27)')
+  assert.equal(await settings.evaluate(() => getComputedStyle(document.querySelector('[data-dsh-dock-settings]')).backgroundColor),
+    await settings.evaluate(resolvePaletteColor, settingsPalette))
   assert.ok(await dock.evaluate(() => document.querySelector('.settings-sidebar').scrollHeight <= document.querySelector('.settings-sidebar').clientHeight + 2), 'default sidebar fits without scrolling')
   const primaryAction = settings.getByRole('button', { name: '更换副模型子代理执行模型', exact: true })
   const actionBounds = await primaryAction.boundingBox()

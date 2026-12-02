@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
@@ -13,7 +13,7 @@ afterEach(() => {
 })
 
 function fixture(manifest: object, useCustomHome = false) {
-  const root = mkdtempSync(join(tmpdir(), 'task board cli '))
+  const root = mkdtempSync(join(realpathSync(tmpdir()), 'task board cli '))
   workspaces.push(root)
   const store = join(root, useCustomHome ? 'custom home' : '.dsh')
   const profile = join(store, 'profiles', 'web')
