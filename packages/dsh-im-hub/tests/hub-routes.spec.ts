@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -96,7 +96,7 @@ describe('dsh-im-hub HTTP routes and end-to-end dispatch', () => {
   })
 
   it('enforces desktop loopback owner auth on admin routes and allows signed external webhooks', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'im-hub-routes-'))
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'im-hub-routes-'))
     const outboundCalls: Array<{ url: string; body: string }> = []
     let registeredRoute: WebRouteSpec | undefined
     let scopeSource = 'desktop'

@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -14,7 +14,7 @@ import {
 
 describe('IM workspace admission', () => {
   it('rechecks registered workspace scope before each turn and preserves the binding on a denied switch', async () => {
-    const home = await mkdtemp(join(tmpdir(), 'im-workspace-'))
+    const home = await mkdtemp(join(await realpath(tmpdir()), 'im-workspace-'))
     const approved = join(home, 'approved')
     const other = join(home, 'other')
     const registered = [{ id: 'approved', path: approved }, { id: 'other', path: other }]

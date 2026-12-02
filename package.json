@@ -5,7 +5,7 @@
   "description": "DeepSeek Harness Web GUI 皮肤集合 + 主题库预览页（仿 Codex-Dream-Skin / DreamSkin.cc）。每个皮肤是符合官方标准（turtle-ui 式 setup）的独立可安装插件包。",
   "scripts": {
     "build": "pnpm -r build",
-    "test": "pnpm -r --workspace-concurrency=2 test",
+    "test": "pnpm -r --workspace-concurrency=2 --no-bail test",
     "typecheck": "pnpm -r typecheck",
     "desktop:dev": "pnpm --filter @ningbainb/dsh-desktop dev",
     "desktop:test": "pnpm --filter @ningbainb/dsh-desktop test",
