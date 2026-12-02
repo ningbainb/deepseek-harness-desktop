@@ -98,20 +98,9 @@ async function watermarkFont(document: PDFDocument, text: string): Promise<PDFFo
 
 async function applyPageMark(document: PDFDocument, selected: readonly number[], text?: string): Promise<void> {
   const { degrees, rgb, StandardFonts } = await import('@cantoo/pdf-lib')
-  if (text === undefined) {
-    const font = await document.embedFont(StandardFonts.Helvetica)
-    for (const number of selected) {
-      const page = document.getPage(number - 1)
-      const label = String(number)
-      const { width, height } = page.getSize()
-      const size = Math.min(11, width / 6, height / 4)
-      page.drawText(label, { font, size, x: (width - font.widthOfTextAtSize(label, size)) / 2, y: Math.min(18, height / 4) })
-    }
-    return
-  }
-  const font = await watermarkFont(document, text)
+  const font = text === undefined ? await document.embedFont(StandardFonts.Helvetica) : await watermarkFont(document, text)
   let tile
-  if (!font) {
+  if (text !== undefined && !font) {
     // System font fallback keeps the watermark readable on hosts that only
     // provide bundled font collections unsupported by the subsetter.
     const { createCanvas } = await import('@napi-rs/canvas')
@@ -127,7 +116,31 @@ async function applyPageMark(document: PDFDocument, selected: readonly number[],
   }
   for (const number of selected) {
     const page = document.getPage(number - 1)
-    const { width, height } = page.getSize()
+    const media = page.getMediaBox()
+    const crop = page.getCropBox()
+    const left = Math.max(media.x, crop.x), bottom = Math.max(media.y, crop.y)
+    const right = Math.min(media.x + media.width, crop.x + crop.width)
+    const top = Math.min(media.y + media.height, crop.y + crop.height)
+    if (right <= left || top <= bottom) throw new Error('PDF page has no visible area.')
+    const angle = (page.getRotation().angle % 360 + 360) % 360
+    const sideways = angle === 90 || angle === 270
+    const width = sideways ? top - bottom : right - left
+    const height = sideways ? right - left : top - bottom
+    // Place marks in upright, bottom-left display coordinates, then map back
+    // to PDF user space. /Rotate acts clockwise when the viewer paints it.
+    const position = (x: number, y: number) => {
+      if (angle === 90) return { x: right - y, y: bottom + x }
+      if (angle === 180) return { x: right - x, y: top - y }
+      if (angle === 270) return { x: left + y, y: top - x }
+      return { x: left + x, y: bottom + y }
+    }
+    if (text === undefined) {
+      const label = String(number)
+      const size = Math.min(11, width / 6, height / 4)
+      page.drawText(label, { font, size, rotate: degrees(angle),
+        ...position((width - font!.widthOfTextAtSize(label, size)) / 2, Math.min(18, height / 4)) })
+      continue
+    }
     const size = Math.min(26, width / 26, height / 20)
     const labelWidth = font?.widthOfTextAtSize(text, size) ?? (tile!.width / tile!.height) * size * 1.65
     const actualSize = size * Math.min(1, width * 0.62 / labelWidth)
@@ -135,8 +148,9 @@ async function applyPageMark(document: PDFDocument, selected: readonly number[],
     for (let row = 0; row < 5; row++) {
       const y = height / 13 + row * height / 6
       for (let x = width / 20 - (row % 2) * step / 4; x < width - step / 3; x += step) {
-        if (font) page.drawText(text, { x, y, font, size: actualSize, rotate: degrees(27), opacity: 0.18, color: rgb(0.23, 0.23, 0.23) })
-        else page.drawImage(tile!, { x, y, width: labelWidth * actualSize / size, height: actualSize * 1.65, rotate: degrees(27), opacity: 0.18 })
+        const placement = { ...position(x, y), rotate: degrees(angle + 27), opacity: 0.18 }
+        if (font) page.drawText(text, { ...placement, font, size: actualSize, color: rgb(0.23, 0.23, 0.23) })
+        else page.drawImage(tile!, { ...placement, width: labelWidth * actualSize / size, height: actualSize * 1.65 })
       }
     }
   }
