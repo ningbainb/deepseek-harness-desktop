@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { ConversationImportService } from '../src/conversation-import/service.mjs'
+import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
+import { closeIsolatedElectron, ownedProcessIds, ownedProcessesStopped } from './electron-cleanup-fixture.mjs'
+import { reopenNativeSession } from './native-session-navigation-fixture.mjs'
+import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import { rpc } from './runtime-rpc-fixture.mjs'
+
+const appDir = fileURLToPath(new URL('../', import.meta.url))
+const fixtureOnly = process.argv.includes('--check-fixtures')
+const parent = await realpath(tmpdir())
+const root = await realpath(await mkdtemp(join(parent, 'dsh-session-import-restart-')))
+const home = join(root, 'runtime-home'), userData = join(root, 'desktop-data'), workspace = join(root, 'project')
+const profile = join(root, 'account'), claude = join(profile, '.claude'), codex = join(profile, '.codex')
+const scratch = join(root, 'temp'), stamp = new Date().toISOString()
+const date = stamp.slice(0, 10), id = randomUUID()
+const cases = [
+  { kind: 'claude-code', path: join(claude, 'projects', 'fixture-project', id + '.jsonl'),
+    user: 'Claude import user ' + id, assistant: 'Claude import assistant ' + id },
+  { kind: 'codex', path: join(codex, 'sessions', ...date.split('-'), 'rollout-' + date + '-' + id + '.jsonl'),
+    user: 'Codex import user ' + id, assistant: 'Codex import assistant ' + id },
+]
+
+function within(directory, path) {
+  const difference = relative(directory, path)
+  return difference !== '' && difference !== '..' && !difference.startsWith('..' + sep) && !isAbsolute(difference)
+}
+async function seed() {
+  await Promise.all([home, userData, workspace, scratch, ...cases.map(item => dirname(item.path)),
+    ...['AppData/Local', 'AppData/Roaming', '.config', '.cache', '.local/share'].map(item => join(profile, item))]
+    .map(path => mkdir(path, { recursive: true })))
+  for (const item of cases) {
+    const rows = item.kind === 'claude-code'
+      ? [['user', item.user], ['assistant', item.assistant]].map(([role, text]) => ({
+          type: role, uuid: randomUUID(), cwd: workspace, sessionId: id, timestamp: stamp,
+          message: { role, content: [{ type: 'text', text }] },
+        }))
+      : [{ type: 'session_meta', timestamp: stamp, payload: { id, cwd: workspace, timestamp: stamp } },
+          ...[['user', item.user], ['assistant', item.assistant]].map(([role, text]) => ({
+            type: 'response_item', timestamp: stamp, payload: { id: randomUUID(), type: 'message', role,
+              content: [{ type: role === 'user' ? 'input_text' : 'output_text', text }] },
+          }))]
+    await writeFile(item.path, rows.map(row => JSON.stringify(row)).join('\n') + '\n', { flag: 'wx' })
+  }
+  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
+  await seedPrimaryRuntimePermissionForTest({ userData })
+}
+
+function discoveredSource(scan, item) {
+  const rows = scan.projects.filter(project => project.sourceKind === item.kind).flatMap(project => project.sessions)
+  assert.equal(rows.length, 1, 'isolated scan must discover exactly one ' + item.kind + ' session')
+  assert.equal(resolve(rows[0].sessionRef), resolve(item.path))
+  return { sourceKind: item.kind, sessionRef: rows[0].sessionRef, manualProjectCwd: workspace }
+}
+
+function environment() {
+  // Only system/tool lookup variables carry across. Redirect all profile, cache and source lookups.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|COMSPEC|SYSTEMDRIVE|PROCESSOR_ARCHITECTURE|NUMBER_OF_PROCESSORS|LANG|LC_ALL)$/iu.test(key)))
+  return { ...env, HOME: profile, USERPROFILE: profile, HOMEDRIVE: parse(profile).root.replace(/[\\/]$/u, ''),
+    HOMEPATH: profile.slice(parse(profile).root.length - 1), APPDATA: join(profile, 'AppData/Roaming'),
+    LOCALAPPDATA: join(profile, 'AppData/Local'), XDG_CONFIG_HOME: join(profile, '.config'),
+    XDG_CACHE_HOME: join(profile, '.cache'), XDG_DATA_HOME: join(profile, '.local/share'),
+    TMP: scratch, TEMP: scratch, TMPDIR: scratch, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex,
+    DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(profile, '.agents'),
+    DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
+    DSH_IMPORT_FIXTURE_KEY: 'unused-synthetic-key' }
+}
+
+let app, server, requests = 0, phase = 'seed', ok = false
+async function launch() {
+  const [{ default: executablePath }, { _electron }] = await Promise.all([import('electron'), import('playwright')])
+  app = await _electron.launch({ executablePath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, env: environment(), timeout: 180_000 })
+  const page = await app.firstWindow()
+  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 150_000 })
+  await dismissFirstRunModelChooserWhenShown(page)
+  // The renderer can only reach the real import IPC after main-process startup.
+  await page.waitForFunction(() => typeof window.dshDesktop?.confirmConversationImport === 'function')
+  return page
+}
+async function close() {
+  const owned = await ownedProcessIds(app.process().pid)
+  await closeIsolatedElectron(app)
+  app = undefined
+  const deadline = Date.now() + 60_000
+  while (!await ownedProcessesStopped(owned)) {
+    if (Date.now() >= deadline) throw new Error('The previous Electron/Runtime process tree did not exit.')
+    await new Promise(done => setTimeout(done, 200))
+  }
+}
+
+try {
+  await seed()
+  if (fixtureOnly) {
+    const service = new ConversationImportService({ dshHome: home, currentWorkspaceDir: workspace, allowedRoots: [profile],
+      claudeRootDir: claude, codexRootDir: codex })
+    const scan = await service.discoverAll()
+    for (const item of cases) {
+      const options = discoveredSource(scan, item)
+      const preview = await service.createPreviewPlan(options)
+      assert.equal(preview.canImport, true)
+      assert.equal(preview.messageCount, 2)
+      const parsed = await service.discovery.getAdapter(item.kind).readConversation(item.path)
+      assert.deepEqual(parsed.messages.map(message => message.role), ['user', 'assistant'])
+      for (const expected of [item.user, item.assistant]) assert.ok(JSON.stringify(parsed.messages).includes(expected))
+    }
+  } else {
+    server = createServer((_request, response) => { requests++; response.writeHead(503).end() })
+    await new Promise((ready, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', ready) })
+    await writeFile(join(home, 'settings.yaml'), JSON.stringify({
+      'agent-default-model': { provider: 'import-fixture', model: 'offline' },
+      'llm-deepseek': { baseURL: 'http://127.0.0.1:' + server.address().port, apiKeyEnv: 'DSH_IMPORT_FIXTURE_KEY' },
+      'llm-pi-ai': { providers: { 'import-fixture': { baseURL: 'http://127.0.0.1:' + server.address().port,
+        apiKeyEnv: 'DSH_IMPORT_FIXTURE_KEY', api: 'openai-completions', models: [{ id: 'offline', name: 'Offline Fixture', input: ['text'] }] } } },
+    }))
+    phase = 'first launch'
+    let page = await launch()
+    phase = 'scan sources'
+    const scan = await page.evaluate(() => window.dshDesktop.scanConversationSources())
+    for (const item of cases) {
+      phase = 'preview ' + item.kind
+      const options = discoveredSource(scan, item)
+      const plan = await page.evaluate(input => window.dshDesktop.previewConversationImport(input), options)
+      assert.equal(plan.canImport, true)
+      assert.equal(plan.alreadyImported, false)
+      assert.equal(plan.messageCount, 2)
+      phase = 'confirm ' + item.kind
+      const result = await page.evaluate(planId => window.dshDesktop.confirmConversationImport(planId), plan.planId)
+      assert.equal(result.ok, true)
+      assert.ok(result.sessionId && result.workspaceId)
+      assert.equal(resolve(result.projectPath), resolve(workspace))
+      item.sessionId = result.sessionId
+      item.workspaceId = result.workspaceId
+      item.importId = result.importId
+      assert.ok(item.importId)
+      assert.notEqual(result.reused, true)
+    }
+    assert.notEqual(cases[0].sessionId, cases[1].sessionId)
+    phase = 'exit first process'
+    await close()
+    phase = 'relaunch same profile'
+    page = await launch()
+    for (const item of cases) {
+      phase = 'restore ' + item.kind
+      await reopenNativeSession({ page, sessionId: item.sessionId, workspaceId: item.workspaceId,
+        listSessions: () => rpc(page, 'session.list', {}), timeoutMs: 60_000 })
+      const chat = page.locator('[data-conversation-content][data-conversation-session=' + JSON.stringify(item.sessionId) + ']')
+      for (const expected of [item.user, item.assistant]) {
+        await chat.getByText(expected, { exact: true }).first().waitFor({ state: 'visible', timeout: 60_000 })
+      }
+      const other = cases.find(candidate => candidate !== item)
+      assert.equal(await chat.getByText(other.user, { exact: true }).count(), 0)
+    }
+    phase = 'replay unchanged sources after restart'
+    const ids = async () => (await rpc(page, 'session.list', {})).items.map(row => row.id ?? row.sessionId).sort()
+    const beforeReplay = await ids()
+    const secondScan = await page.evaluate(() => window.dshDesktop.scanConversationSources())
+    for (const item of cases) {
+      const options = discoveredSource(secondScan, item)
+      const preview = await page.evaluate(input => window.dshDesktop.previewConversationImport(input), options)
+      assert.equal(preview.canImport, true)
+      assert.equal(preview.alreadyImported, true)
+      assert.equal(preview.reusableSessionId, item.sessionId)
+      const reused = await page.evaluate(planId => window.dshDesktop.confirmConversationImport(planId), preview.planId)
+      assert.equal(reused.ok, true)
+      assert.equal(reused.reused, true)
+      assert.equal(reused.importId, item.importId)
+      assert.equal(reused.sessionId, item.sessionId)
+      assert.equal(reused.workspaceId, item.workspaceId)
+    }
+    assert.deepEqual(await ids(), beforeReplay, 'replaying import must not add or replace a session')
+    phase = 'exit second process'
+    await close()
+    assert.equal(requests, 0, 'opening imported messages must not call any model')
+  }
+  ok = true
+  console.log(JSON.stringify({ passed: true, mode: fixtureOnly ? 'fixture-preflight' : 'source-electron-restart', sources: cases.map(item => item.kind) }))
+} catch (error) {
+  console.error('Import restart check failed during ' + phase + '. Synthetic profile retained at ' + root)
+  throw error
+} finally {
+  try { if (app) await close() } finally {
+    if (server?.listening) await new Promise(done => server.close(done))
+    if (ok && within(parent, root) && await realpath(root) === root) await rm(root, { recursive: true, force: true })
+  }
+}
