@@ -340,6 +340,7 @@
         "offline-mermaid-and-svg-png-export",
         "editable-docx-download-and-conversation-replay",
         "editable-xlsx-download-and-replay-with-native-formulas-and-dropdown-validation",
+        "xlsx-literal-identifiers-and-dropdown-values-retain-their-text",
         "reviewable-docx-export-respects-per-section-accept-and-decline",
         "replayed-file-organization-results-offer-native-undo"
       ],
@@ -1736,7 +1737,8 @@
         "editable-docx-download-and-conversation-replay",
         "file-organization-undo-card-restores-with-native-confirmation-without-a-model-turn",
         "file-organization-undo-cancel-preserves-moved-files-and-confirm-restores-original-contents",
-        "editable-xlsx-download-and-conversation-replay-with-native-formulas-and-dropdown-validation"
+        "editable-xlsx-download-and-conversation-replay-with-native-formulas-and-dropdown-validation",
+        "xlsx-literal-identifiers-and-dropdown-values-retain-their-text"
       ]
     },
     {

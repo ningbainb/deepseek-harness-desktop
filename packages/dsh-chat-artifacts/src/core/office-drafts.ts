@@ -30,8 +30,8 @@ function text(value: unknown, max: number, label: string, multiline = false): st
 }
 
 function nonemptyLine(value: unknown, max: number, label: string): string {
-  const line = text(value, max, label).trim()
-  if (!line) throw new Error(label + ' cannot be empty.')
+  const line = text(value, max, label)
+  if (!line.trim()) throw new Error(label + ' cannot be empty.')
   return line
 }
 
@@ -72,7 +72,7 @@ export function normalizeWorkbookDraft(value: unknown): WorkbookDraft {
   if (!isObject(value) || !Array.isArray(value.rows) || value.rows.length < 1 || value.rows.length > WORKBOOK_ROW_LIMIT) {
     throw new Error('An Excel workbook requires 1 to 2000 rows.')
   }
-  const title = nonemptyLine(value.title, 160, 'Workbook title')
+  const title = nonemptyLine(value.title, 160, 'Workbook title').trim()
   let cells = 0
   let bytes = 0
   const encoder = new TextEncoder()
