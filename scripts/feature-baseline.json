@@ -286,6 +286,7 @@
       "patchId": "checkpoints",
       "features": [
         "shadow-git-checkpoints-with-private-index",
+        "checkpoint-restore-preserves-files-omitted-at-capture",
         "checkpoint-git-uses-the-desktop-child-environment",
         "windows-long-private-checkpoint-paths-without-user-git-config-changes",
         "changed-turn-diff-with-split-and-unified-review",

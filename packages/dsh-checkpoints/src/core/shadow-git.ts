@@ -529,7 +529,25 @@ export class ShadowGit {
       assertWorkspacePath(path)
       if (!target.has(path) && !current.entries.has(path)) throw new Error('Selected path is not part of the checkpoint')
     }
-    const files = await this.#fileChanges(repository, current.hash, record.treeHash, current.entries, target, chosen, signal)
+    let files = await this.#fileChanges(repository, current.hash, record.treeHash, current.entries, target, chosen, signal)
+    if (record.skippedLargeFiles.length) {
+      // An uncaptured file is not evidence of absence. Protect its location
+      // even when a file and directory have traded places since capture.
+      const omitted = new Set(record.skippedLargeFiles.map(pathKey))
+      const omittedParents = new Set<string>()
+      for (const path of omitted) {
+        for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) omittedParents.add(path.slice(0, i))
+      }
+      files = files.filter(file => {
+        if (file.status !== 'deleted') return true
+        const path = pathKey(file.path)
+        if (omitted.has(path) || omittedParents.has(path)) return false
+        for (let i = path.indexOf('/'); i !== -1; i = path.indexOf('/', i + 1)) {
+          if (omitted.has(path.slice(0, i))) return false
+        }
+        return true
+      })
+    }
     for (const { path } of files) {
       if (current.isIgnored(path)) throw new Error('An excluded path blocks checkpoint restore')
       await this.#checkedRestoreTarget(repository, path, current.entries.get(path), false)

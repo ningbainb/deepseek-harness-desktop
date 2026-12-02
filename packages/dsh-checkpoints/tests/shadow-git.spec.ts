@@ -94,6 +94,41 @@ describe('isolated workspace checkpoints', () => {
     } finally { save.mockRestore() }
   })
 
+  it('preserves a file omitted at capture when it later shrinks below the size limit', async () => {
+    const { workspace, engine } = await fixture()
+    const filename = join(workspace, 'report.csv')
+    try {
+      await writeFile(filename, Buffer.alloc(1024 * 1024 + 1, 97))
+      await writeFile(join(workspace, 'notes.txt'), 'original notes')
+      const baseline = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      expect(baseline.skippedLargeFiles).toEqual(['report.csv'])
+      await writeFile(filename, 'new compact report')
+      await writeFile(join(workspace, 'notes.txt'), 'changed notes')
+      await writeFile(join(workspace, 'later.txt'), 'genuinely added')
+      const preview = await engine.previewRestore(workspace, baseline.checkpointId)
+      const result = await engine.restore(workspace, { sessionId, checkpointId: baseline.checkpointId, token: preview.token })
+      expect(await readFile(filename, 'utf8')).toBe('new compact report')
+      expect(await readFile(join(workspace, 'notes.txt'), 'utf8')).toBe('original notes')
+      await expect(readFile(join(workspace, 'later.txt'))).rejects.toHaveProperty('code', 'ENOENT')
+      expect(preview.files.map(file => file.path)).toEqual(['later.txt', 'notes.txt'])
+      expect(result.files).toEqual(preview.files)
+    } finally { engine.dispose() }
+  })
+
+  it('leaves newer directory contents alone where an omitted file used to be', async () => {
+    const { workspace, engine } = await fixture()
+    const path = join(workspace, 'report')
+    try {
+      await writeFile(path, Buffer.alloc(1024 * 1024 + 1))
+      const baseline = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+      await rm(path)
+      await mkdir(path)
+      await writeFile(join(path, 'daily.txt'), 'user data')
+      const preview = await engine.previewRestore(workspace, baseline.checkpointId, ['report/daily.txt'])
+      expect(preview.files).toEqual([])
+    } finally { engine.dispose() }
+  })
+
   it('fetches several blobs through one isolated cat-file batch before restoring', async () => {
     const { workspace, engine } = await fixture()
     const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt']
