@@ -881,6 +881,7 @@
         "dsh-1.1.5-layout-anchor-bridge",
         "restored-window-geometry-does-not-accumulate-native-dpi-rounding",
         "restored-window-geometry-survives-native-launch-clamp-settling",
+        "restored-window-uses-display-with-largest-saved-overlap",
         "window-state-atomic-sdk-persistence-without-partial-json",
         "terminal-window-snapshot-seals-events-and-drains-atomic-writes",
         "desktop-4.4.0-branding-assets-pinned-across-build-formats",

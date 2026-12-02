@@ -32,7 +32,15 @@ export function normalizeWindowState(input = {}, displays = []) {
     width: Math.max(1, requested.width),
     height: Math.max(1, requested.height),
   }
-  const display = displays.find((candidate) => intersectionArea(requestedRect, candidate.bounds) >= 10_000)
+  let display
+  let largestArea = 0
+  for (const candidate of displays) {
+    const area = intersectionArea(requestedRect, candidate.bounds)
+    if (area >= 10_000 && area > largestArea) {
+      display = candidate
+      largestArea = area
+    }
+  }
   const workArea = (display ?? displays[0]).workArea
   const width = clamp(requested.width, Math.min(MIN_WIDTH, workArea.width), workArea.width)
   const height = clamp(requested.height, Math.min(MIN_HEIGHT, workArea.height), workArea.height)

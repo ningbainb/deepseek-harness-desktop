@@ -19,6 +19,19 @@ test('window state preserves visible geometry and clamps size', () => {
   )
 })
 
+test('restores a saved window on the display holding most of its area regardless of enumeration order', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-window-two-displays-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'window-state.json')
+  const saved = { x: 1880, y: 30, width: 900, height: 600, maximized: false }
+  await writeFile(path, JSON.stringify(saved))
+  for (const screens of [displays, [...displays].reverse()]) {
+    const { state, restoredBounds } = await loadWindowStateForRestore(path, screens)
+    assert.deepEqual(state, { ...saved, x: 1920 })
+    assert.deepEqual(restoredBounds, saved)
+  }
+})
+
 test('window state recenters geometry that is outside every display', () => {
   assert.deepEqual(
     normalizeWindowState({ x: -9000, y: 9000, width: 1200, height: 800 }, displays),
