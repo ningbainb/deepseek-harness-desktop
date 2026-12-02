@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { promisify } from 'node:util'
 import { stringify } from 'yaml'
 
-import { prepareSkillMarketMcpSentinel } from '../scripts/skill-market-safety-fixture.mjs'
+import { prepareSkillMarketMcpSentinel, skillMarketFixtureDescription } from '../scripts/skill-market-safety-fixture.mjs'
 
 const run = promisify(execFile)
 const git = args => run('git', args, { windowsHide: true, timeout: 30_000 })
@@ -34,7 +34,7 @@ async function prepare(t, existingState) {
     workspace: join(temporary, 'workspace'), sourceUrl: pathToFileURL(source).href,
     checkout: join(home, 'agent-plugins', '.sources', 'desktop-fixture'),
     skillName: 'desktop-market-check', localName: 'desktop-retained-local-check', STAR_PROMPT_VERSION: '5.2.0',
-    prepareSkillMarketMcpSentinel,
+    prepareSkillMarketMcpSentinel, skillMarketFixtureDescription,
     // Profile linking belongs to native startup. Execute the real Git/state setup without loading Electron.
     async prepareSkillMarketProbe({ home }) {
       const profile = join(home, 'profiles', 'desktop')

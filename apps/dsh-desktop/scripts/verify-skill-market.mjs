@@ -17,7 +17,7 @@ import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { prepareSkillMarketProbe } from './skill-market-probe-fixture.mjs'
-import { prepareSkillMarketMcpSentinel } from './skill-market-safety-fixture.mjs'
+import { prepareSkillMarketMcpSentinel, skillMarketFixtureDescription } from './skill-market-safety-fixture.mjs'
 
 const appDir = resolve(import.meta.dirname, '..')
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-skill-market-'))
@@ -31,7 +31,6 @@ const checkout = join(home, 'agent-plugins', '.sources', 'desktop-fixture')
 const run = promisify(execFile)
 const skillName = 'desktop-market-check'
 const localName = 'desktop-retained-local-check'
-const suiteDescription = 'Desktop isolated skill market fixture'
 const statePath = join(home, 'agent-plugins', 'state.json')
 const screenshotDirectory = process.env.DSH_DESKTOP_SKILL_MARKET_EVIDENCE
 const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
@@ -180,7 +179,7 @@ async function verifyTranslationHostWiring() {
     const providers = probe.translationRequests?.filter(request => JSON.stringify(request.body).includes(description))
       .map(request => request.provider)
     return providers?.includes('google') && providers.includes('microsoft') ? probe : undefined
-  }, suiteDescription)
+  }, skillMarketFixtureDescription)
   assert.equal(enabled.settings.translationEnabled, true)
   assert.ok(enabled.translationRequests.every(request => request.method === 'POST'))
   await marketSafetyRead(translationPath, documentTarget)
@@ -216,7 +215,7 @@ try {
   assert.equal(JSON.parse(await readFile(controlSentinel, 'utf8')).event, 'started')
   await assert.rejects(readFile(sharedMcp.sentinelPath), { code: 'ENOENT' })
   await writeFile(join(source, '.claude-plugin', 'plugin.json'), JSON.stringify({
-    name: 'desktop-market-suite', version: '1.0.0', description: suiteDescription,
+    name: 'desktop-market-suite', version: '1.0.0', description: skillMarketFixtureDescription,
   }))
   const skill = name => `---\nname: ${name}\ndescription: Isolated Desktop skill acceptance fixture\n---\n\nRead user notes and return a concise summary.\n`
   await writeFile(join(source, 'skills', skillName, 'SKILL.md'), skill(skillName))

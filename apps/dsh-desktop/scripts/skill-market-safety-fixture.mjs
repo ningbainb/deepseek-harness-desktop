@@ -1,6 +1,8 @@
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
+export const skillMarketFixtureDescription = 'Desktop isolated skill market fixture'
+
 export async function prepareSkillMarketMcpSentinel({ agentsHome }) {
   const directory = join(agentsHome, '.desktop-market-safety')
   const serverPath = join(directory, 'stdio.mjs')
