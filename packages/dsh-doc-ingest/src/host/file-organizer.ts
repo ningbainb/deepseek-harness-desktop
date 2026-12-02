@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, opendir, realpath, rename, rmdir, unlink } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { BigIntStats } from 'node:fs'
+import type { DatabaseSync } from 'node:sqlite'
+import { withMoveOwnership } from './organizer-ownership.ts'
 
 const MAX_MOVES = 24
 const MAX_SCAN = 1500
@@ -49,6 +51,7 @@ interface CurrentJournal extends Omit<LegacyJournal, 'version'>, DirectoryIdenti
   version: 2
   id: string
   sessionId: string
+  tracksOwnership?: true
 }
 
 type Journal = LegacyJournal | CurrentJournal
@@ -102,6 +105,30 @@ function snapshot(stat: BigIntStats): string {
 
 function directoryIdentity(stat: BigIntStats): string {
   return `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`
+}
+
+function moveSlot(base: Directory, move: Move): string {
+  const [dev, ino] = move.revision.split(':')
+  return `${base.folderIdentity}/${dev}:${ino}`
+}
+
+function moveOwner(db: DatabaseSync, slot: string): string | undefined {
+  const row = db.prepare('SELECT journal FROM owners WHERE slot = ?').get(slot)
+  if (!row) return
+  if (typeof row.journal !== 'string' || !MOVE_ID.test(row.journal)) throw new Error('Invalid file move ownership.')
+  return row.journal
+}
+
+async function pendingPlacement(db: DatabaseSync, id: string, journal: Journal, base: Directory, move: Move) {
+  const owner = moveOwner(db, moveSlot(base, move))
+  if (owner && owner !== id) return 'original'
+  const initial = await placement(base, move, 'inspectUndo')
+  // Older journals predate this index. Their order cannot be reconstructed
+  // when both operations took place before the upgrade.
+  if (!owner && journal.version === 2 && journal.tracksOwnership && initial !== 'original') {
+    throw new Error('File move ownership is unavailable.')
+  }
+  return initial
 }
 
 function contains(parent: string, child: string): boolean {
@@ -222,7 +249,8 @@ function isDirectoryIdentity(value: unknown): value is string {
 function validJournal(value: unknown): value is Journal {
   if (!value || typeof value !== 'object') return false
   const journal = value as Journal
-  return (journal.version === 1 || journal.version === 2 && typeof journal.id === 'string' && MOVE_ID.test(journal.id)
+  return (journal.version === 1 || journal.version === 2 && (journal.tracksOwnership === undefined || journal.tracksOwnership === true)
+    && typeof journal.id === 'string' && MOVE_ID.test(journal.id)
     && typeof journal.sessionId === 'string' && isDirectoryIdentity(journal.rootIdentity)
     && isDirectoryIdentity(journal.folderIdentity))
     && typeof journal.root === 'string' && typeof journal.principalId === 'string'
@@ -265,7 +293,7 @@ export class FileOrganizer {
     const base = await this.directory(scope.root, folder)
     const id = randomUUID()
     const journal: CurrentJournal = {
-      version: 2, id, root: scope.root, principalId: scope.principalId, workspaceId: scope.workspaceId,
+      version: 2, id, tracksOwnership: true, root: scope.root, principalId: scope.principalId, workspaceId: scope.workspaceId,
       sessionId: scope.sessionId, rootIdentity: base.rootIdentity, folderIdentity: base.folderIdentity,
       folder: parts.join('/') || '.', moves: [],
     }
@@ -421,17 +449,24 @@ export class FileOrganizer {
   }
 
   async pendingUndoMoves(scope: OrganizeScope, id: string, signal?: AbortSignal) {
-    return this.transaction(scope.root, async () => {
-      const path = await this.journalPath(id, false)
-      const journal = await this.readJournal(path, scope, id)
+    return this.withJournal(scope, id, async (path, journal, db) => {
       if (await this.isRestored(path)) return []
       const base = await this.directory(scope.root, journal.folder, journal)
       const pending: Move[] = []
       for (const move of journal.moves) {
         signal?.throwIfAborted()
-        if (await placement(base, move, 'inspectUndo') !== 'original') pending.push(move)
+        if (await pendingPlacement(db, id, journal, base, move) !== 'original') pending.push(move)
       }
       return publicMoveList({ ...journal, moves: pending })
+    })
+  }
+
+  private async withJournal<T>(scope: OrganizeScope, id: string,
+    run: (path: string, journal: Journal, db: DatabaseSync) => Promise<T>) {
+    return this.transaction(scope.root, async () => {
+      const path = await this.journalPath(id, false)
+      const journal = await this.readJournal(path, scope, id)
+      return withMoveOwnership(path, db => run(path, journal, db))
     })
   }
 
@@ -468,50 +503,63 @@ export class FileOrganizer {
     return this.transaction(scope.root, async () => {
       const plan = this.preview(scope, id)
       const { journal } = plan
-      const base = await this.directory(scope.root, journal.folder, journal)
-      for (const move of journal.moves) {
-        if (await placement(base, move) !== 'original') throw new Error(`A file changed after preview: ${move.name}`)
-      }
-      check()
-      const path = await this.persistJournal(scope, plan)
-      const folders = new Set(journal.moves.map(move => movePaths(base.path, move).directory))
-      const created = new Map<string, string>()
-      try {
-        for (const folder of folders) {
-          if (!await inspect(folder)) {
-            check()
-            await verifyDirectory(base)
-            await mkdir(folder)
-            created.set(folder, directoryIdentity(await directDirectory(folder)))
-            await syncDirectory(base.path)
-          }
-          await directDirectory(folder)
+      return withMoveOwnership(await this.journalPath(id, true), async db => {
+        const base = await this.directory(scope.root, journal.folder, journal)
+        for (const move of journal.moves) {
+          if (await placement(base, move) !== 'original') throw new Error(`A file changed after preview: ${move.name}`)
         }
-        const moved = await this.change(base, journal.moves.map(move => ({ move, initial: 'original' })), 'organized', id, check)
-        this.plans.delete(id)
-        return { id, moved }
-      } catch (error) {
-        for (const [folder, identity] of created) {
+        check()
+        const path = await this.persistJournal(scope, plan)
+        const folders = new Set(journal.moves.map(move => movePaths(base.path, move).directory))
+        const created = new Map<string, string>()
+        try {
+          db.exec('BEGIN IMMEDIATE')
           try {
-            await verifyDirectory(base)
-            if (directoryIdentity(await directDirectory(folder)) === identity) await rmdir(folder)
-          } catch { /* Keep any nonempty or unavailable folder. */ }
-        }
-        if (error instanceof IncompleteMoveError) {
+            const claim = db.prepare('INSERT INTO owners (slot, journal) VALUES (?, ?) ON CONFLICT(slot) DO UPDATE SET journal = excluded.journal')
+            for (const move of journal.moves) {
+              const slot = moveSlot(base, move)
+              moveOwner(db, slot)
+              claim.run(slot, id)
+            }
+            db.exec('COMMIT')
+          } catch (error) {
+            db.exec('ROLLBACK')
+            throw error
+          }
+          for (const folder of folders) {
+            if (!await inspect(folder)) {
+              check()
+              await verifyDirectory(base)
+              await mkdir(folder)
+              created.set(folder, directoryIdentity(await directDirectory(folder)))
+              await syncDirectory(base.path)
+            }
+            await directDirectory(folder)
+          }
+          const moved = await this.change(base, journal.moves.map(move => ({ move, initial: 'original' })), 'organized', id, check)
           this.plans.delete(id)
-          return { id, moved: error.pending, recoveryRequired: true as const }
+          return { id, moved }
+        } catch (error) {
+          for (const [folder, identity] of created) {
+            try {
+              await verifyDirectory(base)
+              if (directoryIdentity(await directDirectory(folder)) === identity) await rmdir(folder)
+            } catch { /* Keep any nonempty or unavailable folder. */ }
+          }
+          if (error instanceof IncompleteMoveError) {
+            this.plans.delete(id)
+            return { id, moved: error.pending, recoveryRequired: true as const }
+          }
+          await this.markRestored(path)
+          plan.rolledBack = true
+          throw error
         }
-        await this.markRestored(path)
-        plan.rolledBack = true
-        throw error
-      }
+      })
     })
   }
 
   async undo(scope: OrganizeScope, id: string, check: () => void, expectedMoves?: readonly PublicMove[]) {
-    return this.transaction(scope.root, async () => {
-      const path = await this.journalPath(id, false)
-      const journal = await this.readJournal(path, scope, id)
+    return this.withJournal(scope, id, async (path, journal, db) => {
       check()
       if (await this.isRestored(path)) {
         this.plans.delete(id)
@@ -520,7 +568,7 @@ export class FileOrganizer {
       const base = await this.directory(scope.root, journal.folder, journal)
       const items: MovePlacement[] = []
       for (const move of journal.moves) {
-        const initial = await placement(base, move, 'inspectUndo')
+        const initial = await pendingPlacement(db, id, journal, base, move)
         if (initial !== 'original') items.push({ move, initial })
       }
       if (expectedMoves && items.length) {

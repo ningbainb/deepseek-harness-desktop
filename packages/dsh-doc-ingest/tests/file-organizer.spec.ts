@@ -392,4 +392,73 @@ describe('workspace file organization', () => {
     await expect(reopened.undo(scope, first.id!, () => {})).resolves.toEqual({ id: first.id, restored: 0 })
     await expect(readFile(join(workspace, 'Documents', 'a.pdf'), 'utf8')).resolves.toBe('a')
   })
+
+  it('only undoes the files a later organization has not moved again after a manual return', async () => {
+    const organizer = new FileOrganizer(profile)
+    for (const name of ['a.pdf', 'b.pdf']) await writeFile(join(workspace, name), name)
+    const first = await organizer.plan(scope, '.')
+    await organizer.apply(scope, first.id!, () => {})
+    await rename(join(workspace, 'Documents', 'a.pdf'), join(workspace, 'a.pdf'))
+    const second = await organizer.plan(scope, '.')
+    await organizer.apply(scope, second.id!, () => {})
+    const reopened = new FileOrganizer(profile)
+    const earlier = [{ from: 'b.pdf', to: 'Documents/b.pdf' }]
+    await expect(reopened.pendingUndoMoves(scope, first.id!)).resolves.toEqual(earlier)
+    await expect(reopened.undo(scope, first.id!, () => {}, earlier)).resolves.toEqual({ id: first.id, restored: 1 })
+    await expect(readFile(join(workspace, 'Documents', 'a.pdf'), 'utf8')).resolves.toBe('a.pdf')
+    await expect(readFile(join(workspace, 'b.pdf'), 'utf8')).resolves.toBe('b.pdf')
+    await expect(reopened.undo(scope, second.id!, () => {})).resolves.toEqual({ id: second.id, restored: 1 })
+  })
+
+  it('allows only one of two simultaneous organizers to claim the same original file', async () => {
+    const first = new FileOrganizer(profile)
+    const second = new FileOrganizer(profile)
+    const original = join(workspace, 'a.pdf')
+    await writeFile(original, 'a')
+    const previews = await Promise.all([first.plan(scope, '.'), second.plan(scope, '.')])
+    const attempts = await Promise.allSettled([first.apply(scope, previews[0]!.id!, () => {}),
+      second.apply(scope, previews[1]!.id!, () => {})])
+    const winners = attempts.filter(attempt => attempt.status === 'fulfilled')
+    expect(winners).toHaveLength(1)
+    const winner = winners[0]!.value.id
+    await expect(new FileOrganizer(profile).undo(scope, winner, () => {})).resolves.toEqual({ id: winner, restored: 1 })
+    await expect(readFile(original, 'utf8')).resolves.toBe('a')
+  })
+
+  it('refuses a damaged ownership index without moving files or replacing its contents', async () => {
+    const organizer = new FileOrganizer(profile)
+    const original = join(workspace, 'a.pdf')
+    await writeFile(original, 'a')
+    const plan = await organizer.plan(scope, '.')
+    const journals = join(profile, 'move_journal')
+    await mkdir(journals)
+    const invalid = join(journals, 'organizer-ownership.sqlite')
+    await writeFile(invalid, 'unrecognized existing contents')
+    await expect(organizer.apply(scope, plan.id!, () => {})).rejects.toThrow()
+    await expect(readFile(original, 'utf8')).resolves.toBe('a')
+    await expect(readFile(invalid, 'utf8')).resolves.toBe('unrecognized existing contents')
+  })
+
+  it('retains the newer recovery journal when applying the overlapping move only partially succeeds', async () => {
+    const organizer = new FileOrganizer(profile)
+    for (const name of ['a.pdf', 'b.pdf']) await writeFile(join(workspace, name), name)
+    const first = await organizer.plan(scope, '.')
+    await organizer.apply(scope, first.id!, () => {})
+    const a = join(workspace, 'a.pdf')
+    const organized = join(workspace, 'Documents', 'a.pdf')
+    await rename(organized, a)
+    const second = await organizer.plan(scope, '.')
+    await expect(organizer.apply(scope, second.id!, () => {
+      if (existsSync(organized) && !existsSync(a)) {
+        writeFileSync(a, 'later', { flag: 'wx' })
+        throw new Error('Cancelled')
+      }
+    })).resolves.toEqual({ id: second.id, moved: 1, recoveryRequired: true })
+    const reopened = new FileOrganizer(profile)
+    await expect(reopened.undo(scope, first.id!, () => {})).resolves.toEqual({ id: first.id, restored: 1 })
+    await expect(readFile(a, 'utf8')).resolves.toBe('later')
+    await expect(readFile(organized, 'utf8')).resolves.toBe('a.pdf')
+    await rm(a)
+    await expect(reopened.undo(scope, second.id!, () => {})).resolves.toEqual({ id: second.id, restored: 1 })
+  })
 })
