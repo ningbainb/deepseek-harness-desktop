@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -62,12 +62,15 @@ const xlsxDraft = {
     { range: 'C2:C4', choices: ['SKU_x0041_x0042_', ' A01 ', 'A01'] },
   ],
 }
-const organizePrompt = 'Organize the two fixture files in this workspace and show the undo control.'
+const organizePrompt = 'Organize the three fixture files in this workspace and show the undo control.'
 const organizeFinish = 'The fixture files were organized.'
-const filesToOrganize = [
+const filesForCardUndo = [
   { name: 'decision-notes.txt', folder: 'Documents', contents: 'Synthetic notes to organize.\n' },
   { name: 'reporting-totals.csv', folder: 'Spreadsheets', contents: 'quarter,revenue\nQ1,12.5\n' },
 ]
+const manuallyReturnedFile = { name: 'team-notes.txt', folder: 'Documents', contents: 'Notes returned outside the app.\r\n' }
+const filesToOrganize = [...filesForCardUndo, manuallyReturnedFile]
+const newFileBytes = Buffer.from([0xef, 0xbb, 0xbf, 0x4e, 0x65, 0x77, 0x0a])
 const followUpPrompt = 'What changes when that filter has no matching rows?'
 const followUpFinish = 'The existing diagram now includes the empty-result path.'
 const fastOpsPrompt = 'Run the syntax and terminal output verification in this project.'
@@ -593,15 +596,15 @@ async function verifyFileOrganization() {
   const composer = conversation.locator('[data-composer-card]')
   await selectArtifactFixtureModel(composer)
   await composer.getByRole('textbox').fill(organizePrompt)
-  await composer.locator('button[aria-busy]').click({ timeout })
+  await composer.getByRole('button', { name: /^(?:发送消息|Send message)$/iu }).click({ timeout })
 
   const approvals = conversation.locator('[data-approval-key]')
   const enable = approvals.filter({ hasText: /启用可撤回的文件整理|Enable organize files with undo/u })
   await enable.getByRole('button', { name: /^(允许一次|Allow once)$/u }).click({ timeout })
-  const apply = approvals.filter({ hasText: /整理并移动|Move 2 workspace files/u })
+  const apply = approvals.filter({ hasText: /整理并移动 3 个工作区文件|Move 3 workspace files/u })
   await apply.waitFor({ timeout })
   for (const { name, folder, contents } of filesToOrganize) {
-    assert.equal(await readFile(join(organizerWorkspace, name), 'utf8'), contents)
+    assert.deepEqual(await readFile(join(organizerWorkspace, name)), Buffer.from(contents))
     await assert.rejects(readFile(join(organizerWorkspace, folder, name)), { code: 'ENOENT' })
     assert.ok((await apply.innerText()).includes(name), 'the approval lists the exact fixture file')
   }
@@ -611,13 +614,19 @@ async function verifyFileOrganization() {
   const undo = card.getByRole('button', { name: /一键撤回|Undo organization/u })
   await undo.waitFor({ timeout })
   assert.equal(await card.count(), 1)
-  async function assertOrganizedFiles() {
-    for (const { name, folder, contents } of filesToOrganize) {
+  const manualOriginal = join(organizerWorkspace, manuallyReturnedFile.name)
+  const manualCategoryPath = join(organizerWorkspace, manuallyReturnedFile.folder, manuallyReturnedFile.name)
+  async function assertPendingFiles(pending) {
+    for (const { name, folder, contents } of pending) {
       await assert.rejects(readFile(join(organizerWorkspace, name)), { code: 'ENOENT' })
-      assert.equal(await readFile(join(organizerWorkspace, folder, name), 'utf8'), contents)
+      assert.deepEqual(await readFile(join(organizerWorkspace, folder, name)), Buffer.from(contents))
     }
   }
-  await assertOrganizedFiles()
+  async function assertManuallyReturnedFiles() {
+    assert.deepEqual(await readFile(manualOriginal), Buffer.from(manuallyReturnedFile.contents))
+    assert.deepEqual(await readFile(manualCategoryPath), newFileBytes)
+  }
+  await assertPendingFiles(filesToOrganize)
   const callsBeforeUndo = organizerModelCalls
 
   await app.evaluate(({ dialog }) => {
@@ -632,7 +641,7 @@ async function verifyFileOrganization() {
     }
   })
 
-  async function decideNativeUndo(response, expectedCount) {
+  async function decideNativeUndo(response, expectedCount, pending) {
     const window = await app.browserWindow(page)
     const focused = await window.evaluate(async browserWindow => {
       browserWindow.focus()
@@ -652,8 +661,8 @@ async function verifyFileOrganization() {
     const prompt = prompts.at(-1)
     assert.equal(prompt.defaultId, 0)
     assert.equal(prompt.cancelId, 0)
-    for (const { name, folder } of filesToOrganize) assert.ok(prompt.detail.includes(`${folder}/${name} → ${name}`))
-    await assertOrganizedFiles()
+    assert.deepEqual(prompt.detail.split('\n'), pending.map(({ name, folder }) => `${folder}/${name} → ${name}`))
+    await assertPendingFiles(pending)
     await app.evaluate((_, response) => {
       const fixture = globalThis.__artifactUndoFixture
       const finish = fixture.finish
@@ -663,17 +672,21 @@ async function verifyFileOrganization() {
   }
 
   try {
-    await decideNativeUndo(0, 1)
+    await decideNativeUndo(0, 1, filesToOrganize)
     await card.getByRole('status').filter({ hasText: /已取消撤回|Undo cancelled/u }).waitFor({ timeout })
-    await assertOrganizedFiles()
-    await decideNativeUndo(1, 2)
+    await assertPendingFiles(filesToOrganize)
+    await rename(manualCategoryPath, manualOriginal)
+    await writeFile(manualCategoryPath, newFileBytes, { flag: 'wx' })
+    await assertManuallyReturnedFiles()
+    await decideNativeUndo(1, 2, filesForCardUndo)
     await card.getByRole('status').filter({ hasText: /已恢复到原位置|Restored to original locations/u }).waitFor({ timeout })
     assert.equal(await undo.count(), 0)
     assert.equal(organizerModelCalls, callsBeforeUndo, 'undo runs locally without another model turn')
-    for (const { name, folder, contents } of filesToOrganize) {
-      assert.equal(await readFile(join(organizerWorkspace, name), 'utf8'), contents)
+    for (const { name, folder, contents } of filesForCardUndo) {
+      assert.deepEqual(await readFile(join(organizerWorkspace, name)), Buffer.from(contents))
       await assert.rejects(readFile(join(organizerWorkspace, folder, name)), { code: 'ENOENT' })
     }
+    await assertManuallyReturnedFiles()
   } finally {
     await app.evaluate(({ dialog }) => {
       const fixture = globalThis.__artifactUndoFixture
@@ -682,7 +695,7 @@ async function verifyFileOrganization() {
       delete globalThis.__artifactUndoFixture
     })
   }
-  console.log('PASS file organization preview and one-time approval, conversation undo card, cancel and confirmed restore of 2 files')
+  console.log('PASS three-file approval, cancelled undo, and card restore of two files with both manual changes preserved')
 }
 
 async function prepareFixture() {
