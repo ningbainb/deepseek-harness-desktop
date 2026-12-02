@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -85,6 +85,54 @@ for (const when of ['before staging', 'before apply']) {
     assert.equal((await service.previewBuffer(archive())).skills[0].status, 'conflict')
   })
 }
+
+for (const when of ['before staging', 'before apply']) {
+  test(`replacing a reviewed skill preserves local changes made ${when}`, async t => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-preset-conflict-edit-'))
+    t.after(() => rm(dshHome, { recursive: true, force: true }))
+    const service = new PresetService({ dshHome, desktopVersion: '6.0.0', runtimeVersion: '0.2.3',
+      pluginManager: pluginManager(), runtimeProvider: runtimeProvider() })
+    const local = join(dshHome, 'skills', 'review')
+    await mkdir(local, { recursive: true })
+    await writeFile(join(local, 'SKILL.md'), 'first')
+    const plan = await service.previewBuffer(archive())
+    assert.deepEqual(plan.skills, [{ name: 'review', status: 'conflict' }])
+    const edit = when === 'before staging'
+      ? () => writeFile(join(local, 'SKILL.md'), 'later')
+      : () => mkdir(join(local, 'my-new-directory'))
+    if (when === 'before staging') await edit()
+    let transaction
+    await assert.rejects(async () => {
+      transaction = await service.stageConfig(service.resolvePlan(plan.id), { skills: { review: 'preset' } })
+      if (when === 'before apply') await edit()
+      await transaction.apply()
+    }, /preview/i)
+    await transaction?.rollback()
+    assert.equal(await readFile(join(local, 'SKILL.md'), 'utf8'), when === 'before staging' ? 'later' : 'first')
+    if (when === 'before apply') assert.deepEqual(await readdir(join(local, 'my-new-directory')), [])
+    assert.deepEqual(await readdir(dshHome), ['skills'])
+  })
+}
+
+test('a skill containing a local directory link can be skipped without traversing or replacing it', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-preset-linked-conflict-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const service = new PresetService({ dshHome, desktopVersion: '6.0.0', runtimeVersion: '0.2.3',
+    pluginManager: pluginManager(), runtimeProvider: runtimeProvider() })
+  const local = join(dshHome, 'skills', 'review')
+  const other = join(dshHome, 'other')
+  await mkdir(local, { recursive: true })
+  await mkdir(other)
+  await writeFile(join(other, 'note'), 'keep')
+  await symlink(other, join(local, 'linked'), 'junction')
+  const record = service.resolvePlan((await service.previewBuffer(archive())).id)
+  await assert.rejects(service.stageConfig(record, { skills: { review: 'preset' } }), /skip/i)
+  const transaction = await service.stageConfig(record, { skills: { review: 'skip' } })
+  await transaction.apply()
+  await transaction.commit()
+  assert.equal(await readFile(join(local, 'linked', 'note'), 'utf8'), 'keep')
+  assert.equal(YAML.parse(await readFile(join(dshHome, 'settings.yaml'), 'utf8')).language, 'en-US')
+})
 
 for (const editedFile of ['SKILL.md', 'new-note.txt']) {
   test(`failed preset import keeps later edits to ${editedFile} and the replaced skill`, async t => {

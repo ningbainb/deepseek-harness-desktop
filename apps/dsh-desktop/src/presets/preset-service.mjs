@@ -1,12 +1,12 @@
 import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, createReadStream } from 'node:fs'
 import { copyFile, link, lstat, mkdir, mkdtemp, opendir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, sep } from 'node:path'
 
 import YAML from 'yaml'
 
-import { createPresetBuffer, readPresetBuffer, readPresetFileBytes, selectPortableSettings } from './preset-archive.mjs'
+import { PRESET_LIMITS, createPresetBuffer, readPresetBuffer, readPresetFileBytes, selectPortableSettings } from './preset-archive.mjs'
 
 const PLAN_TTL_MS = 15 * 60 * 1_000
 const MAX_OPEN_PLANS = 8
@@ -48,6 +48,43 @@ async function exists(path) {
 function sameDirectory(before, current) {
   if (!before || !current) return before === current
   return current.isDirectory() && before.dev === current.dev && before.ino === current.ino && before.birthtimeMs === current.birthtimeMs
+}
+
+// Capture only conflicting skills named by the archive. An unreadable or
+// oversized local skill can still be skipped without blocking the other items.
+async function skillFingerprint(root, budget = { entries: 0, bytes: 0 }) {
+  const entries = []
+  const pending = ['']
+  try {
+    while (pending.length) {
+      const prefix = pending.pop()
+      for await (const entry of await opendir(join(root, prefix))) {
+        if (++budget.entries > PRESET_LIMITS.entries) return undefined
+        const name = prefix ? `${prefix}/${entry.name}` : entry.name
+        const path = join(root, name)
+        const info = await lstat(path)
+        if (info.isDirectory()) {
+          entries.push(JSON.stringify([name, 'directory']))
+          pending.push(name)
+          continue
+        }
+        if (!info.isFile() || (budget.bytes += info.size) > PRESET_LIMITS.totalBytes) return undefined
+        const digest = createHash('sha256')
+        let bytes = 0
+        for await (const chunk of createReadStream(path, {
+          flags: constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0), end: info.size,
+        })) {
+          bytes += chunk.length
+          digest.update(chunk)
+        }
+        if (bytes !== info.size) return undefined
+        entries.push(JSON.stringify([name, digest.digest('hex')]))
+      }
+    }
+    return hash(entries.sort().join('\n'))
+  } catch {
+    return undefined
+  }
 }
 
 async function matchesImportedSkill(root, files) {
@@ -296,8 +333,13 @@ export class PresetService {
       })
     })
     const skills = []
+    const skillBaselines = new Map()
+    const budget = { entries: 0, bytes: 0 }
     for (const name of parsed.skills.keys()) {
-      skills.push(Object.freeze({ name, status: await exists(join(this.skillsRoot, name)) ? 'conflict' : 'install' }))
+      const target = join(this.skillsRoot, name)
+      const before = await exists(target)
+      if (before?.isDirectory()) skillBaselines.set(name, { before, fingerprint: await skillFingerprint(target, budget) })
+      skills.push(Object.freeze({ name, status: before ? 'conflict' : 'install' }))
     }
     const capabilities = capabilityPlan(parsed.manifest.requiredCapabilities, this.runtimeProvider.probe())
     const id = randomUUID()
@@ -307,6 +349,7 @@ export class PresetService {
       parsed,
       packages: Object.freeze(packages),
       skills: Object.freeze(skills),
+      skillBaselines,
       capabilities: Object.freeze(capabilities),
       createdAt: this.now(),
     })
@@ -430,13 +473,17 @@ export class PresetService {
         }
         if (targetMetadata?.isSymbolicLink()) throw new Error(`skill conflict target is a symbolic link: ${item.name}`)
         if (targetMetadata && !targetMetadata.isDirectory()) throw new Error(`skill conflict target is not a directory: ${item.name}`)
+        const baseline = record.skillBaselines.get(item.name)
+        if (targetMetadata && (!baseline?.fingerprint || !sameDirectory(baseline.before, targetMetadata))) {
+          throw new Error(`Cannot verify the local skill. Skip it or preview again: ${item.name}`)
+        }
         const staged = join(stagedSkillsRoot, item.name)
         for (const [relativePath, content] of parsed.skills.get(item.name)) {
           const path = join(staged, ...relativePath.split('/'))
           await mkdir(dirname(path), { recursive: true })
           await writeFile(path, content, { flag: 'wx' })
         }
-        selectedSkills.push({ name: item.name, before: targetMetadata })
+        selectedSkills.push({ name: item.name, before: targetMetadata, fingerprint: baseline?.fingerprint })
       }
     } catch (error) {
       await rm(stageRoot, { recursive: true, force: true })
@@ -489,7 +536,7 @@ export class PresetService {
           await swapConfig(config.path, config.before, config.staged, stageRoot, recoveryErrors)
           changedConfigs.push(config)
         }
-        for (const { name, before } of selectedSkills) {
+        for (const { name, before, fingerprint } of selectedSkills) {
           const target = join(this.skillsRoot, name)
           const current = await exists(target)
           if (!sameDirectory(before, current)) {
@@ -500,6 +547,9 @@ export class PresetService {
           const change = { name, target, backup: before ? join(backupSkillsRoot, name) : undefined, installed: undefined }
           if (change.backup) await rename(target, change.backup)
           changedSkills.push(change)
+          if (change.backup && await skillFingerprint(change.backup) !== fingerprint) {
+            throw new Error(`Skill changed after preview. Preview the preset again: ${name}`)
+          }
           await rename(staged, target)
           change.installed = stagedDirectory
         }
