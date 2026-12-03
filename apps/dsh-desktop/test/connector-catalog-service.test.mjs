@@ -137,6 +137,29 @@ test('ConnectorCatalogService verifies Ed25519 signatures, caches ETag/304, and 
   assert.equal(offline.lastError?.code, 'REFRESH_FAILED')
 })
 
+test('connector version floors follow prerelease precedence and ignore build metadata', async () => {
+  assert.equal(isCompatibleWithDesktop('6.0.0-rc.2', '6.0.0-rc.10'), true)
+  assert.equal(isCompatibleWithDesktop('6.0.0-rc.10', '6.0.0-rc.2'), false)
+  assert.equal(isCompatibleWithDesktop('6.0.0', '6.0.0-rc.2+build.1'), false)
+  assert.equal(isCompatibleWithDesktop('6.0.0+build.2', '6.0.0+build.1'), true)
+  assert.equal(isCompatibleWithDesktop('6.0.0', undefined), true)
+
+  const catalog = JSON.parse(await readFile(new URL('../src/connectors/builtin-catalog.v1.json', import.meta.url), 'utf8'))
+  const schema = JSON.parse(await readFile(new URL('../../../docs/schemas/connector-catalog-v1.schema.json', import.meta.url), 'utf8'))
+  const { pattern, maxLength } = schema.$defs.SemVer
+  const schemaPattern = new RegExp(pattern, 'u')
+  for (const version of ['6.0.0', '6.0.0-rc.2+build.1', '6.0.0-beta.10+001']) {
+    catalog.connectors[0].minDesktopVersion = version
+    assert.ok(schemaPattern.test(version) && version.length <= maxLength)
+    assert.equal(validateConnectorCatalog(catalog), catalog)
+  }
+  for (const version of ['6.0.0-rc..2', '01.0.0', '6.0.0-rc.02', '6.0.0+', 'v6.0.0', '6.0.0\n', `6.0.0+${'a'.repeat(maxLength)}`]) {
+    catalog.connectors[0].minDesktopVersion = version
+    assert.ok(!schemaPattern.test(version) || version.length > maxLength)
+    assert.throws(() => validateConnectorCatalog(catalog), /minDesktopVersion must be SemVer/u)
+  }
+})
+
 test('diffConnectorSecurityChanges flags auth host and package source changes', () => {
   const prev = {
     auth: { quickAuthUrl: 'https://docs.qq.com/open/auth/mcp.html' },

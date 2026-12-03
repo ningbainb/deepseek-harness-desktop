@@ -2,11 +2,11 @@ import { writeJsonAtomic } from '../atomic-write-adapter.mjs'
 import { verify as cryptoVerify } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import semver from 'semver'
 
 const DEFAULT_FETCH_TIMEOUT_MS = 15_000
 const DEFAULT_MAX_BYTES = 4 * 1024 * 1024
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,47}$/u
-const SEMVER_PATTERN = /^([0-9]+)\.([0-9]+)\.([0-9]+)(?:-([0-9A-Za-z.-]+))?$/u
 const CATEGORIES = new Set(['office-suite', 'meeting-docs', 'knowledge-notes', 'storage-mail', 'dev-collab', 'other'])
 const DRIVER_KINDS = new Set(['cli', 'mcp-remote', 'mcp-stdio', 'skill'])
 const AUTH_MODES = new Set(['cli-native', 'oauth2', 'personal-token', 'api-key', 'custom-fields'])
@@ -30,6 +30,13 @@ function assertLocalizedText(value, label) {
     || value.zh.trim().length === 0 || value.en.trim().length === 0) {
     throw new ConnectorCatalogError('INVALID_CATALOG', `${label} must provide non-empty zh and en text`)
   }
+}
+
+function isCatalogVersion(value) {
+  const parsed = typeof value === 'string' ? semver.parse(value) : null
+  if (parsed === null) return false
+  const build = parsed.build.length === 0 ? '' : '+' + parsed.build.join('.')
+  return value === parsed.version + build
 }
 
 function assertHttpsUrl(value, label) {
@@ -117,7 +124,7 @@ export function validateConnectorCatalog(catalog) {
     if (!CATEGORIES.has(entry.category)) {
       throw new ConnectorCatalogError('INVALID_CATALOG', `${entry.id}.category is invalid`)
     }
-    if (typeof entry.minDesktopVersion !== 'string' || !SEMVER_PATTERN.test(entry.minDesktopVersion)) {
+    if (!isCatalogVersion(entry.minDesktopVersion)) {
       throw new ConnectorCatalogError('INVALID_CATALOG', `${entry.id}.minDesktopVersion must be SemVer`)
     }
     if (!isPlainObject(entry.officialUrls)) {
@@ -162,22 +169,12 @@ export function verifyCatalogSignature(rawBytes, signatureBase64, publicKeyPem) 
 }
 
 export function compareSemver(left, right) {
-  const a = SEMVER_PATTERN.exec(String(left ?? '').trim())
-  const b = SEMVER_PATTERN.exec(String(right ?? '').trim())
-  if (!a || !b) return 0
-  for (const idx of [1, 2, 3]) {
-    const diff = Number(a[idx]) - Number(b[idx])
-    if (diff !== 0) return diff > 0 ? 1 : -1
-  }
-  if (a[4] === b[4]) return 0
-  if (a[4] === undefined) return 1
-  if (b[4] === undefined) return -1
-  return a[4].localeCompare(b[4])
+  const a = semver.parse(String(left ?? '').trim())
+  const b = semver.parse(String(right ?? '').trim())
+  return a === null || b === null ? 0 : semver.compare(a, b)
 }
 
 export function isCompatibleWithDesktop(minDesktopVersion, desktopVersion) {
-  if (!desktopVersion || !SEMVER_PATTERN.test(desktopVersion)) return true
-  if (!minDesktopVersion || !SEMVER_PATTERN.test(minDesktopVersion)) return true
   return compareSemver(desktopVersion, minDesktopVersion) >= 0
 }
 
