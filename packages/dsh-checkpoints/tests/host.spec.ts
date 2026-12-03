@@ -1,4 +1,6 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
+import { once } from 'node:events'
+import { createServer } from 'node:http'
 import { resolve } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type { AccessScope, UserScopeService } from '@ningbainb/dsh-user-scope'
@@ -48,6 +50,40 @@ async function setup() {
 }
 
 describe('checkpoint workspace authority', () => {
+  it('previews a large undo without widening explicit selections or including later changes', async () => {
+    const { host, previewRestore } = await setup()
+    const { checkpointRoute } = await import('../src/host/routes.ts')
+    const { prepareCheckpoint, prepareUndo } = await import('../src/client/api.ts')
+    const paths = Array.from({ length: 129 }, (_, i) => i + '.txt')
+    const changes = paths.map(path => ({ ...files[0]!, path }))
+    previewRestore.mockResolvedValue({ token: 'test-token', checkpointId: first.checkpointId, files: changes })
+    const route = checkpointRoute(host)
+    const context = { principal: { kind: 'owner' } } as Parameters<typeof route.handler>[2]
+    const server = createServer((req, res) => void route.handler(req, res, context))
+    const fetch = globalThis.fetch
+    server.listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    try {
+      const port = (server.address() as { port: number }).port
+      vi.stubGlobal('fetch', (url: string, init: RequestInit) => fetch('http://127.0.0.1:' + port + url, init))
+      await expect(prepareCheckpoint('first', first.checkpointId, paths)).rejects.toMatchObject({ code: 'invalid-input' })
+      const undo = () => prepareUndo('first', first.checkpointId, paths)
+      const preview = await undo()
+      expect(preview.files).toEqual(changes)
+      expect(preview.challengeId).toBeTruthy()
+      changes.push({ ...files[0]!, path: 'later.txt' })
+      await expect(undo()).rejects.toMatchObject({ code: 'undo-conflict' })
+      const longPaths = paths.slice(0, 128).map(path => ('目录/'.repeat(120)) + path)
+      const longChanges = longPaths.map(path => ({ ...files[0]!, path }))
+      previewRestore.mockResolvedValue({ token: 'test-token', checkpointId: first.checkpointId, files: longChanges })
+      expect((await prepareUndo('first', first.checkpointId, longPaths)).files).toEqual(longChanges)
+    } finally {
+      vi.unstubAllGlobals()
+      server.close()
+      await once(server, 'close')
+    }
+  })
+
   it('scopes checkpoint reads to the owning session, including two sessions on one workspace', async () => {
     const { host, denied } = await setup()
     expect(await host.list('first')).toEqual([first])

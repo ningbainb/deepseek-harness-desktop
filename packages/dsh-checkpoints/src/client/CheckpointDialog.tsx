@@ -1,7 +1,7 @@
 import type { TranslateNS } from '@deepseek-ai/dsh-client-ui-slots'
 import { useEffect, useId, useRef, useState, type MouseEvent } from 'react'
 import type { Checkpoint, CheckpointFile, CheckpointRestorePreview } from '../core/protocol.ts'
-import { CheckpointRequestError, checkpointDiff, nativeActions, prepareCheckpoint, restoreCheckpoint, type Comparison } from './api.ts'
+import { CheckpointRequestError, checkpointDiff, nativeActions, prepareCheckpoint, prepareUndo, restoreCheckpoint, type Comparison } from './api.ts'
 import { DiffContent, type DiffMode } from './DiffContent.tsx'
 import type { CheckpointKey } from './locales.ts'
 import css from './checkpoints.module.css'
@@ -82,18 +82,21 @@ export function CheckpointDialog({ initial, initialComparison, sessionId, cwd, t
 
   function fail(error: unknown) {
     if (error instanceof CheckpointRequestError) {
+      if (error.code === 'undo-conflict') { setFeedback('undoConflict'); return }
       if (error.code === 'stale-preview') { setFeedback('stale'); return }
       if (error.code === 'busy') { setFeedback('workspaceBusy'); return }
     }
     setFeedback('failure')
   }
 
-  async function previewRestore(checkpointId: string, paths?: string[]) {
+  async function previewRestore(target: string | Undo, paths?: string[]) {
     if (busy) return
     setBusy(true)
     setFeedback(undefined)
     try {
-      const result = await prepareCheckpoint(sessionId, checkpointId, paths)
+      const result = typeof target === 'string'
+        ? await prepareCheckpoint(sessionId, target, paths)
+        : await prepareUndo(sessionId, target.checkpoint.checkpointId, target.paths)
       if (result.challengeId && result.files.length > 0) setPreview(result)
       else setFeedback('empty')
     } catch (error) { fail(error) }
@@ -206,7 +209,7 @@ export function CheckpointDialog({ initial, initialComparison, sessionId, cwd, t
     <footer className={css.footer}>
       <span role="status" data-checkpoint-feedback={feedback}>{feedback ? t(feedback) : ''}</span>
       {!preview && native?.confirmCheckpointRestore && <div className={css.actions}>
-        {undo && <button type="button" disabled={busy} className={css.button} data-checkpoint-undo="" onClick={() => void previewRestore(undo.checkpoint.checkpointId, undo.paths)}>{t('undo')}</button>}
+        {undo && <button type="button" disabled={busy} className={css.button} data-checkpoint-undo="" onClick={() => void previewRestore(undo)}>{t('undo')}</button>}
         <button type="button" disabled={busy || !selected.size} className={css.button} data-checkpoint-prepare="selected"
           onClick={() => void previewRestore(checkpoint.checkpointId, [...selected])}>{t('restoreSelected')}</button>
         <button type="button" disabled={busy} className={css.button} data-checkpoint-prepare="all" onClick={() => void previewRestore(checkpoint.checkpointId)}>{t('restoreAll')}</button>

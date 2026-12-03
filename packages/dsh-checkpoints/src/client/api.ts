@@ -1,4 +1,4 @@
-import { CHECKPOINT_API, CHECKPOINT_HEADER, type Checkpoint, type CheckpointDiff, type CheckpointRestorePreview, type CheckpointRestoreResult } from '../core/protocol.ts'
+import { CHECKPOINT_API, CHECKPOINT_HEADER, MAX_CHECKPOINT_REQUEST_BYTES, MAX_CHECKPOINT_SELECTION, type Checkpoint, type CheckpointDiff, type CheckpointRestorePreview, type CheckpointRestoreResult } from '../core/protocol.ts'
 
 export interface NativeCheckpointActions {
   confirmCheckpointRestore?: (challengeId: string) => Promise<string | undefined>
@@ -37,6 +37,19 @@ export function checkpointDiff(sessionId: string, checkpointId: string, against:
 
 export function prepareCheckpoint(sessionId: string, checkpointId: string, paths?: string[]): Promise<CheckpointRestorePreview> {
   return request('/prepare', { sessionId, checkpointId, paths })
+}
+
+export async function prepareUndo(sessionId: string, checkpointId: string, paths: string[]): Promise<CheckpointRestorePreview> {
+  if (paths.length <= MAX_CHECKPOINT_SELECTION
+    && new TextEncoder().encode(JSON.stringify({ sessionId, checkpointId, paths })).length <= MAX_CHECKPOINT_REQUEST_BYTES) {
+    return prepareCheckpoint(sessionId, checkpointId, paths)
+  }
+  // The host rechecks the whole workspace tree before applying this preview.
+  // Never offer approval if it also contains changes outside the last restore.
+  const preview = await prepareCheckpoint(sessionId, checkpointId)
+  const allowed = new Set(paths)
+  if (preview.files.some(file => !allowed.has(file.path))) throw new CheckpointRequestError('undo-conflict')
+  return preview
 }
 
 export function restoreCheckpoint(sessionId: string, challengeId: string, approvalProof: string): Promise<CheckpointRestoreResult> {

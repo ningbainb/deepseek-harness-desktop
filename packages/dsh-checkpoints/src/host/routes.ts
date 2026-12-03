@@ -1,11 +1,10 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { CHECKPOINT_API, CHECKPOINT_HEADER } from '../core/protocol.ts'
+import { CHECKPOINT_API, CHECKPOINT_HEADER, MAX_CHECKPOINT_REQUEST_BYTES, MAX_CHECKPOINT_SELECTION } from '../core/protocol.ts'
 import { CheckpointAccessError, type CheckpointHost } from './service.ts'
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
-const MAX_REQUEST = 96 * 1024
 const MAX_RENDERER = 16 * 1024 * 1024
 
 const accessStatus = {
@@ -37,7 +36,7 @@ async function readBody(request: IncomingMessage): Promise<Record<string, unknow
   for await (const chunk of request) {
     const part = Buffer.from(chunk as Uint8Array)
     bytes += part.length
-    if (bytes > MAX_REQUEST) throw new TypeError('Request too large')
+    if (bytes > MAX_CHECKPOINT_REQUEST_BYTES) throw new TypeError('Request too large')
     parts.push(part)
   }
   const value: unknown = JSON.parse(Buffer.concat(parts, bytes).toString('utf8'))
@@ -52,7 +51,7 @@ function text(value: unknown, limit: number): string {
 
 function paths(value: unknown): string[] | undefined {
   if (value === undefined) return undefined
-  if (!Array.isArray(value) || value.length === 0 || value.length > 128) throw new TypeError('Invalid file selection')
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHECKPOINT_SELECTION) throw new TypeError('Invalid file selection')
   return value.map(path => text(path, 2048))
 }
 

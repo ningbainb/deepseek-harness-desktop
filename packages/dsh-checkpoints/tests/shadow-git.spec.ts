@@ -317,6 +317,27 @@ describe('isolated workspace checkpoints', () => {
     } finally { engine.dispose() }
   })
 
+  it('invalidates a whole undo preview if an unrelated file appears before confirmation', async () => {
+    const { workspace, engine } = await fixture()
+    const paths = Array.from({ length: 129 }, (_, i) => join(workspace, i + '.txt'))
+    for (const path of paths) await writeFile(path, 'before')
+    const saved = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    for (const path of paths) await writeFile(path, 'after')
+    const restore = await engine.previewRestore(workspace, saved.checkpointId)
+    const { undoCheckpoint } = await engine.restore(workspace, { sessionId, ...restore })
+    const undo = await engine.previewRestore(workspace, undoCheckpoint.checkpointId)
+    expect(undo.files).toHaveLength(paths.length)
+    const later = join(workspace, 'later.txt')
+    await writeFile(later, 'keep')
+    await expect(engine.restore(workspace, { sessionId, ...undo })).rejects.toThrow(/stale/)
+    for (const path of paths) expect(await readFile(path, 'utf8')).toBe('before')
+    expect(await readFile(later, 'utf8')).toBe('keep')
+    await rm(later)
+    const fresh = await engine.previewRestore(workspace, undoCheckpoint.checkpointId)
+    await engine.restore(workspace, { sessionId, ...fresh })
+    for (const path of paths) expect(await readFile(path, 'utf8')).toBe('after')
+  }, 30_000)
+
   it('restores an exact selection whose paths exceed the Windows command line limit together', async () => {
     const { workspace, engine } = await fixture()
     const dir = ['a', 'b', 'c'].map(letter => letter.repeat(90)).join('/')

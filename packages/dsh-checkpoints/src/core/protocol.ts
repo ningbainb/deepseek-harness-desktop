@@ -1,5 +1,7 @@
 export const CHECKPOINT_API = '/api/dsh-checkpoints'
 export const CHECKPOINT_HEADER = 'x-dsh-checkpoints'
+export const MAX_CHECKPOINT_SELECTION = 128
+export const MAX_CHECKPOINT_REQUEST_BYTES = 96 * 1024
 
 export type CheckpointSource = 'pre-turn' | 'post-turn' | 'pre-tool' | 'post-tool' | 'pre-restore' | 'restore'
 
