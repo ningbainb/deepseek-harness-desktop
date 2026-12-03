@@ -5,6 +5,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { setImmediate } from 'node:timers/promises'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import zlib, { zstdCompressSync } from 'node:zlib'
@@ -110,6 +112,55 @@ test('Codex cancellation stops a decoder after the compressed file has closed', 
     decoderFactory.mock.restore()
     syncBuiltinESMExports()
     await assert.rejects(reading, error => error === controller.signal.reason || error?.cause === controller.signal.reason)
+  }
+})
+
+test('Codex search waits for the compressed file handle to close after a match', { timeout: 3000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-import-archive-close-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const archives = join(root, 'archived_sessions')
+  await mkdir(archives)
+  const file = join(archives, 'archive.jsonl.zst')
+  const archive = zstdCompressSync(Buffer.from('fixture match\n'))
+  await writeFile(file, archive)
+
+  const allowFileClose = Promise.withResolvers()
+  const decoderClosed = Promise.withResolvers()
+  const open = fs.createReadStream
+  const fileStream = t.mock.method(fs, 'createReadStream', (path, options) => {
+    if (path !== file) return open(path, options)
+    return new Readable({
+      read() {
+        this.push(archive)
+        this.push(null)
+      },
+      destroy(error, done) {
+        void allowFileClose.promise.then(() => done(error))
+      },
+    })
+  })
+  const decode = zlib.createZstdDecompress
+  const decoderFactory = t.mock.method(zlib, 'createZstdDecompress', () => {
+    const decoder = decode()
+    decoder.once('close', decoderClosed.resolve)
+    return decoder
+  })
+  syncBuiltinESMExports()
+  let settled = false
+  const query = new CodexAdapter({ rootDir: root }).searchContent('fixture match').then(result => {
+    settled = true
+    return result
+  })
+  try {
+    await Promise.race([decoderClosed.promise, query.then(() => assert.fail('search finished before opening an archive'))])
+    await setImmediate()
+    assert.equal(settled, false)
+  } finally {
+    allowFileClose.resolve()
+    fileStream.mock.restore()
+    decoderFactory.mock.restore()
+    syncBuiltinESMExports()
+    assert.deepEqual(await query, [file])
   }
 })
 

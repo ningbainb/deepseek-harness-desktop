@@ -81,6 +81,12 @@ function createCodexReadStream(filePath, options = {}, sourceStream) {
   return decoder
 }
 
+function openCodexSearchReaders(filePath, options) {
+  const raw = createReadStream(filePath, options)
+  const reader = createCodexReadStream(filePath, options, raw)
+  return reader === raw ? { reader } : { reader, raw }
+}
+
 async function* readDiscoveryPrefix(filePath) {
   let remaining = IMPORT_LIMITS.MAX_SEARCH_FILE_BYTES
   for await (const chunk of createCodexReadStream(filePath, { highWaterMark: 64 * 1024 })) {
@@ -406,7 +412,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
     return searchTranscriptContent(query, () => {
       const root = rootDir ? resolve(rootDir) : this.resolveRootDir()
       return collectCodexSessionFiles(this, root)
-    }, { signal, openStream: createCodexReadStream, isCompressed: isCodexArchive })
+    }, { signal, openReaders: openCodexSearchReaders, isCompressed: isCodexArchive })
   }
 
   async _scanAndIndex(root, options = {}) {
