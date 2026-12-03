@@ -1264,6 +1264,8 @@
         "startup-diagnostic-exports-atomically-replace-selected-files-and-preserve-long-names",
         "runtime-log-reuses-one-append-handle-and-drains-it-before-rotation-or-exit",
         "runtime-log-keeps-one-write-stream-open-per-rotation",
+        "runtime-log-snapshot-stays-coherent-across-rotation-and-cancelable-without-blocking-writes",
+        "startup-diagnostic-export-completes-while-best-effort-log-append-is-pending",
         "reentrant-window-close-cannot-bypass-terminal-quit-barrier",
         "renderer-finalization-is-synchronous-after-owned-io-drains",
         "failed-quit-retains-windows-and-live-transports",

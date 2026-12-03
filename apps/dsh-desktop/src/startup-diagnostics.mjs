@@ -56,11 +56,11 @@ function asErrorMessage(error) {
   return error instanceof Error ? error.message : String(error ?? 'unknown error')
 }
 
-async function appendExportDiagnostic(logStore, line) {
+function appendExportDiagnostic(logStore, line) {
   try {
-    await logStore?.append?.(line)
+    void Promise.resolve(logStore?.append?.(line)).catch(() => {})
   } catch {
-    // Diagnostics recording must never convert a completed export into an error.
+    // Local logging must not own the completion of an export.
   }
 }
 
@@ -388,10 +388,10 @@ function boundedTimeout(operation, source, {
   schedule,
   cancelSchedule,
   issues,
-  redactionOptions,
 }) {
   if (typeof operation !== 'function') return Promise.resolve(undefined)
-  const work = Promise.resolve().then(operation)
+  const controller = new AbortController()
+  const work = Promise.resolve().then(() => operation(controller.signal))
   // A collector may remain queued behind recovery work. It must not make the
   // only recovery path (exporting a support file) hang with it.
   work.catch(() => {})
@@ -405,6 +405,7 @@ function boundedTimeout(operation, source, {
   ]).then((result) => {
     cancelSchedule(timer)
     if (result.timedOut) {
+      controller.abort()
       issues.push({ source, summary: `collection timed out after ${timeoutMs}ms` })
       return undefined
     }
@@ -452,22 +453,22 @@ export async function collectStartupDiagnostics({
         ? () => pluginRecovery.getDiagnostics()
         : undefined,
       'plugin-recovery',
-      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues, redactionOptions },
+      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues },
     ),
     boundedTimeout(
       typeof pluginManager?.inventory === 'function' ? () => pluginManager.inventory() : undefined,
       'plugin-inventory',
-      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues, redactionOptions },
+      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues },
     ),
     boundedTimeout(
-      typeof logStore?.tail === 'function' ? () => logStore.tail(600) : undefined,
+      typeof logStore?.tail === 'function' ? signal => logStore.tail(600, { signal }) : undefined,
       'runtime-log',
-      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues, redactionOptions },
+      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues },
     ),
     boundedTimeout(
       typeof repairIncidentStore?.latest === 'function' ? () => repairIncidentStore.latest() : undefined,
       'repair-incident',
-      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues, redactionOptions },
+      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues },
     ),
   ])
   const startupAttemptSummary = projectStartupAttempt(startupAttempt)
@@ -652,7 +653,7 @@ export async function exportStartupDiagnostics({
     })
   } catch (error) {
     const message = redactDiagnosticText(asErrorMessage(error), { redactionRoots: collectOptions.redactionRoots })
-    await appendExportDiagnostic(logStore, `[diagnostics] startup diagnostic save dialog failed: ${message}`)
+    appendExportDiagnostic(logStore, `[diagnostics] startup diagnostic save dialog failed: ${message}`)
     throw new Error('无法打开诊断日志保存窗口。请稍后重试。')
   }
   if (result?.canceled || typeof result?.filePath !== 'string' || result.filePath.length === 0) {
@@ -665,11 +666,11 @@ export async function exportStartupDiagnostics({
       return Object.freeze({ canceled: true })
     }
     await writeDiagnosticBundle(result.filePath, bundle, { writeDiagnostics })
-    await appendExportDiagnostic(logStore, '[diagnostics] startup diagnostic package exported')
+    appendExportDiagnostic(logStore, '[diagnostics] startup diagnostic package exported')
     return Object.freeze({ canceled: false, exported: true })
   } catch (error) {
     const message = redactDiagnosticText(asErrorMessage(error), { redactionRoots: collectOptions.redactionRoots })
-    await appendExportDiagnostic(logStore, `[diagnostics] startup diagnostic export failed: ${message}`)
+    appendExportDiagnostic(logStore, `[diagnostics] startup diagnostic export failed: ${message}`)
     throw new Error('无法导出诊断日志。请重新选择一个可写入的位置。')
   }
 }

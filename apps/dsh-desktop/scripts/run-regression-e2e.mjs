@@ -381,6 +381,7 @@ const CORE_SUITES = [
       'test/repair-state.test.mjs',
       'test/startup-surface.test.mjs',
       'test/startup-diagnostics.test.mjs',
+      'test/log-store.test.mjs',
       'test/notifications.test.mjs',
       'test/repair-agent-integration.test.mjs',
       'test/session-preservation.test.mjs',

@@ -7,6 +7,7 @@ import { sanitizeLogHistory, sanitizeLogLine } from './log-redaction.mjs'
 export { sanitizeLogLine }
 
 const DEFAULT_FILE_SYSTEM = { mkdir, open, readFile, rename, rm, stat, writeFile }
+const MAX_TAIL_ATTEMPTS = 3
 
 async function fileSize(path, fileSystem) {
   try {
@@ -17,16 +18,39 @@ async function fileSize(path, fileSystem) {
   }
 }
 
-async function readIfPresent(path, fileSystem) {
+async function readIfPresent(path, fileSystem, signal) {
   try {
-    return await fileSystem.readFile(path, 'utf8')
+    return await fileSystem.readFile(path, signal ? { encoding: 'utf8', signal } : 'utf8')
   } catch (error) {
     if (error?.code === 'ENOENT') return ''
     throw error
   }
 }
 
+function encodeLogEntry(value, maxBytes) {
+  const entry = Buffer.from(`${sanitizeLogLine(value).replace(/[\r\n]+$/u, '')}\n`, 'utf8')
+  let offset = Math.max(0, entry.byteLength - maxBytes)
+  // A UTF-8 continuation byte cannot start the retained suffix.
+  while ((entry[offset] & 0xc0) === 0x80) offset++
+  return entry.subarray(offset)
+}
+
+async function waitForLogWrites(operation, signal) {
+  if (!signal) return operation
+  signal.throwIfAborted()
+  const { promise, reject } = Promise.withResolvers()
+  const cancel = () => reject(signal.reason)
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    return await Promise.race([operation, promise])
+  } finally {
+    signal.removeEventListener('abort', cancel)
+  }
+}
+
 export class BoundedLogStore {
+  #rotation = Promise.resolve()
+
   constructor({
     directory,
     baseName = 'runtime.log',
@@ -90,8 +114,7 @@ export class BoundedLogStore {
   async #append(value) {
     this.directoryReady ??= this.fileSystem.mkdir(this.directory, { recursive: true })
     await this.directoryReady
-    let entry = Buffer.from(`${sanitizeLogLine(value).replace(/[\r\n]+$/u, '')}\n`, 'utf8')
-    if (entry.byteLength > this.maxBytes) entry = entry.subarray(entry.byteLength - this.maxBytes)
+    const entry = encodeLogEntry(value, this.maxBytes)
     this.currentSize ??= await fileSize(this.path, this.fileSystem)
     if (this.currentSize + entry.byteLength > this.maxBytes) {
       await this.#rotate()
@@ -126,35 +149,64 @@ export class BoundedLogStore {
     await drained
   }
 
+  #pathAt(index) {
+    return index === 0 ? this.path : `${this.path}.${index}`
+  }
+
   async #rotate() {
-    await this.#closeFile()
-    if (this.maxFiles === 1) {
-      await this.fileSystem.writeFile(this.path, '')
-      return
-    }
-    for (let index = this.maxFiles - 1; index >= 1; index -= 1) {
-      const source = index === 1 ? this.path : `${this.path}.${index - 1}`
-      const destination = `${this.path}.${index}`
-      await this.fileSystem.rm(destination, { force: true })
-      try {
-        await this.fileSystem.rename(source, destination)
-      } catch (error) {
-        if (error?.code !== 'ENOENT') throw error
+    const { promise, resolve } = Promise.withResolvers()
+    this.#rotation = promise
+    try {
+      await this.#closeFile()
+      if (this.maxFiles === 1) {
+        await this.fileSystem.writeFile(this.path, '')
+        return
       }
+      for (let index = this.maxFiles - 1; index >= 1; index--) {
+        const destination = this.#pathAt(index)
+        await this.fileSystem.rm(destination, { force: true })
+        try {
+          await this.fileSystem.rename(this.#pathAt(index - 1), destination)
+        } catch (error) {
+          if (error?.code !== 'ENOENT') throw error
+        }
+      }
+    } finally {
+      resolve()
     }
   }
 
-  async tail(maxLines = 200) {
-    await this.queue
+  async #readHistory(rotation, signal) {
     const chunks = []
-    for (let index = this.maxFiles - 1; index >= 1; index -= 1) {
-      chunks.push(await readIfPresent(`${this.path}.${index}`, this.fileSystem))
+    try {
+      for (let index = this.maxFiles - 1; index >= 0; index--) {
+        signal?.throwIfAborted()
+        chunks.push(await readIfPresent(this.#pathAt(index), this.fileSystem, signal))
+        signal?.throwIfAborted()
+        if (rotation !== this.#rotation) return undefined
+      }
+    } catch (error) {
+      signal?.throwIfAborted()
+      if (rotation !== this.#rotation) return undefined
+      throw error
     }
-    chunks.push(await readIfPresent(this.path, this.fileSystem))
-    return sanitizeLogHistory(chunks.join(''))
-      .split(/\r?\n/u)
-      .filter(Boolean)
-      .slice(-maxLines)
-      .join('\n')
+    return chunks.join('')
+  }
+
+  async tail(maxLines = 200, { signal } = {}) {
+    // Include already accepted writes without enrolling reads in their queue.
+    await waitForLogWrites(this.queue, signal)
+    for (let attempt = 0; attempt < MAX_TAIL_ATTEMPTS; attempt++) {
+      const rotation = this.#rotation
+      await waitForLogWrites(rotation, signal)
+      if (rotation !== this.#rotation) continue
+      const history = await this.#readHistory(rotation, signal)
+      signal?.throwIfAborted()
+      if (history !== undefined && rotation === this.#rotation) {
+        return sanitizeLogHistory(history).split(/\r?\n/u).filter(Boolean).slice(-maxLines).join('\n')
+      }
+    }
+    signal?.throwIfAborted()
+    throw new Error('runtime log kept rotating during snapshot collection')
   }
 }

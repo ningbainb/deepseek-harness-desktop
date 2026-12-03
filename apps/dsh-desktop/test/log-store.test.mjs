@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, open, readFile, readdir, rename, rm, stat, writeFile } 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { BoundedLogStore, sanitizeLogLine } from '../src/log-store.mjs'
 
@@ -133,6 +134,129 @@ test('bounded log store rotates files and returns a recent tail', async () => {
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('tail retries a snapshot crossed by rotation without blocking append or close', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-log-snapshot-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const readStarted = Promise.withResolvers()
+  const releaseRead = Promise.withResolvers()
+  let paused = false
+  const store = new BoundedLogStore({ directory, maxBytes: 32, maxFiles: 3, fileSystem: {
+    mkdir, open, rename, rm, stat, writeFile,
+    async readFile(path, options) {
+      const contents = await readFile(path, options)
+      if (!paused && path.endsWith('.2')) {
+        paused = true
+        readStarted.resolve()
+        await releaseRead.promise
+      }
+      return contents
+    },
+  } })
+  const row = index => `line ${index}: ${'x'.repeat(18)}`
+  for (const index of [1, 2, 3]) assert.equal(await store.append(row(index)), true)
+  const snapshot = store.tail()
+  const timer = new AbortController()
+  try {
+    await readStarted.promise
+    const writes = (async () => [await store.append(row(4)), await store.close()])()
+    assert.deepEqual(await Promise.race([writes, delay(1_000, 'blocked', { signal: timer.signal })]), [true, true])
+    releaseRead.resolve()
+    assert.equal(await snapshot, [2, 3, 4].map(row).join('\n'))
+  } finally {
+    timer.abort()
+    releaseRead.resolve()
+    await snapshot.catch(() => {})
+    await store.close()
+  }
+})
+
+test('a canceled log tail does not start any more reads', async () => {
+  const firstRead = Promise.withResolvers()
+  const gate = Promise.withResolvers()
+  let readCount = 0
+  const store = new BoundedLogStore({ directory: 'unused-log-test', maxFiles: 2, fileSystem: {
+    async readFile() {
+      readCount++
+      firstRead.resolve()
+      await gate.promise
+      return '[startup] shell ready\n'
+    },
+  } })
+  const abort = new AbortController()
+  const snapshot = store.tail(20, { signal: abort.signal })
+  await firstRead.promise
+  abort.abort(new Error('diagnostic read canceled'))
+  gate.resolve()
+  await assert.rejects(snapshot, /diagnostic read canceled/u)
+  assert.equal(readCount, 1)
+})
+
+test('tail waits for an accepted write but can stop waiting when canceled', async () => {
+  const writeStarted = Promise.withResolvers()
+  const releaseWrite = Promise.withResolvers()
+  let reads = 0
+  const store = new BoundedLogStore({ directory: 'unused-log-test', maxFiles: 1, fileSystem: {
+    mkdir: async () => {},
+    stat: async () => ({ size: 0 }),
+    open: async () => ({
+      appendFile: async () => { writeStarted.resolve(); await releaseWrite.promise },
+      close: async () => {},
+    }),
+    readFile: async () => { reads++; return 'accepted record\n' },
+  } })
+  const writing = store.append('accepted record')
+  await writeStarted.promise
+  const abort = new AbortController()
+  const timer = new AbortController()
+  const snapshot = store.tail(20, { signal: abort.signal })
+  try {
+    abort.abort(new Error('stop awaiting log writes'))
+    await assert.rejects(Promise.race([snapshot, delay(1_000, 'blocked', { signal: timer.signal })]), /stop awaiting log writes/u)
+    assert.equal(reads, 0)
+  } finally {
+    timer.abort()
+    releaseWrite.resolve()
+    await writing
+    await store.close()
+  }
+  assert.equal(await store.tail(), 'accepted record')
+})
+
+test('persistent single-file rotation stops after a bounded number of snapshot reads', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-log-snapshot-churn-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  let reads = 0
+  const entry = index => `sample ${index}: ${'x'.repeat(18)}`
+  const store = new BoundedLogStore({ directory, maxBytes: 32, maxFiles: 1, fileSystem: {
+    mkdir, open, rename, rm, stat, writeFile,
+    async readFile(path, options) {
+      const contents = await readFile(path, options)
+      assert.equal(await store.append(entry(++reads)), true)
+      return contents
+    },
+  } })
+  assert.equal(await store.append(entry(0)), true)
+  try {
+    await assert.rejects(store.tail(), /kept rotating/u)
+    assert.equal(reads, 3)
+  } finally {
+    await store.close()
+  }
+  assert.equal(await readFile(store.path, 'utf8'), entry(3) + '\n')
+})
+
+test('the byte limit keeps truncated log records valid UTF-8', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-log-utf8-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const store = new BoundedLogStore({ directory, maxBytes: 32 })
+  assert.equal(await store.append('文'.repeat(20)), true)
+  await store.close()
+
+  const bytes = await readFile(store.path)
+  assert.ok(bytes.byteLength <= 32)
+  assert.equal(new TextDecoder('utf-8', { fatal: true }).decode(bytes), `${'文'.repeat(10)}\n`)
 })
 
 test('bounded log store isolates a write failure and retries after the path recovers', async () => {

@@ -332,6 +332,20 @@ test('a stalled recovery or inventory collector is recorded instead of blocking 
   assert.ok(diagnostics.collectionIssues.some((item) => item.source === 'plugin-recovery' && /timed out/u.test(item.summary)))
 })
 
+test('the diagnostic collector cancels a timed-out runtime log read', async () => {
+  let readSignal
+  const diagnostics = await collectStartupDiagnostics({
+    collectionTimeoutMs: 5,
+    logStore: { tail: (_lineCount, options) => {
+      readSignal = options?.signal
+      return new Promise(() => {})
+    } },
+  })
+  assert.equal(readSignal?.aborted, true)
+  assert.ok(diagnostics.collectionIssues.some(issue => issue.source === 'runtime-log' && /timed out/u.test(issue.summary)))
+  assert.equal(diagnostics.startup.recentRuntimeLog, undefined)
+})
+
 test('export asks for a user destination and writes an atomic shareable package without exposing its path to the renderer', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-startup-diagnostics-'))
   const target = join(directory, 'report.json')
@@ -369,6 +383,26 @@ test('export asks for a user destination and writes an atomic shareable package 
     assert.match(written, /errorFingerprint/u)
   } finally {
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('a stalled audit log append cannot hold an already written diagnostic export', async () => {
+  const appendStarted = Promise.withResolvers()
+  const releaseAppend = Promise.withResolvers()
+  const timer = new AbortController()
+  const exportResult = exportStartupDiagnostics({
+    dialog: { showSaveDialog: async () => ({ canceled: false, filePath: 'report.json' }) },
+    writeDiagnostics: async () => {},
+    logStore: { append: async line => { appendStarted.resolve(line); await releaseAppend.promise } },
+  })
+  try {
+    assert.match(await appendStarted.promise, /startup diagnostic package exported/u)
+    assert.deepEqual(await Promise.race([exportResult, delay(500, 'blocked', { signal: timer.signal })]),
+      { canceled: false, exported: true })
+  } finally {
+    timer.abort()
+    releaseAppend.resolve()
+    await exportResult
   }
 })
 
