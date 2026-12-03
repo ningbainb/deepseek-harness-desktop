@@ -2,7 +2,7 @@ import { stableDesktopVersionFromTag } from './desktop-release-version.mjs'
 import { DESKTOP_GITHUB_ASSET_BASE, parseGitHubReleaseAsset, releasePathOnMirror } from './release-downloads.mjs'
 
 const installerPattern = /^DeepSeek-Harness-Desktop-Setup-[\w.-]+-x64\.exe$/
-const verifiedMirrorTags = new Set(['desktop-v5.5.0', 'desktop-v5.6.0', 'desktop-v6.0.0'])
+const verifiedMirrorTags = new Set(['desktop-v5.5.0', 'desktop-v5.6.0', 'desktop-v6.0.0', 'desktop-v6.1.0'])
 
 export function resolveMirroredDownload(download) {
   if (typeof download !== 'string' || !download.startsWith(DESKTOP_GITHUB_ASSET_BASE)) return download

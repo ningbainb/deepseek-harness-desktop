@@ -1,13 +1,22 @@
 # Changelog
 
-## 6.0.0 - Release candidate
+## 6.1.0 - 2026-12-04
+
+- 修复内置更新的版本发现、更新代理与下载完成后的状态。
+- 修复旧备份恢复、插件市场安装、模型目录、图片发送和会话导入。
+- 隐私守护降低误拦截，在可安全脱敏时让任务继续。
+- Stabilize search, checkpoints, encrypted sync, automation replay, scheduled work, and Office outputs.
+
+[发行说明 / Release notes](docs/launch/release-notes.md) · [三端安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
+
+## 6.0.0 - 2026-12-03
 
 - Process PDFs and images locally, generate editable Word and Excel files, and preview or undo file organization from chat.
 - Use an anonymous model council, pin private apps, and bring in supported Claude and Codex sessions.
 - Schedule personal routines, watch folders and public pages, and export encrypted backups.
 - Preserve local edits during data migration, preset import and plugin recovery.
 
-See the [68-item bilingual feature catalog](docs/launch/release-notes.md) and the [three-platform release workflow](docs/launch/desktop-release-workflow.md).
+See the [68-item bilingual feature catalog](docs/launch/release-notes-6.0.0.md) and the [three-platform release workflow](docs/launch/desktop-release-workflow.md).
 
 ## 5.6.0 - 2026-11-29
 

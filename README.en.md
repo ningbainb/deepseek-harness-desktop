@@ -6,13 +6,19 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 6.0.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-Setup-6.0.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 6.1.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-Setup-6.1.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+
+## 6.1.0 Stable Release
+
+This release improves in-app updates, Community Home recovery, plugin installation, model catalog restoration, image uploads, conversation import, search, and scheduled work. Privacy Shield keeps safe requests moving and masks sensitive content when it can continue safely.
+
+[Release notes](docs/launch/release-notes.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
 
 ## 6.0.0 Stable Release
 
 Process local PDFs and images, create editable Word and Excel files, or preview and undo file organization from chat. The workbench includes an anonymous model council, private apps that can be pinned to the sidebar, personal schedules, and encrypted backups.
 
-[68 features in Chinese and English](docs/launch/release-notes.md) · [Windows candidate screenshot provenance](website/assets/desktop-6.0.0-preview-provenance.json)
+[68 features in Chinese and English](docs/launch/release-notes-6.0.0.md) · [Windows candidate screenshot provenance](website/assets/desktop-6.0.0-preview-provenance.json)
 
 ![Model selection in the Windows 6.0.0 candidate](website/assets/desktop-6.0.0-model-chooser.webp)
 

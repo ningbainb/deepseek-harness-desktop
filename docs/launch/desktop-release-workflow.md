@@ -1,5 +1,11 @@
 # DeepSeek Harness Desktop three-platform release workflow
 
+## 6.1.0 release record
+
+The exact Desktop 6.1.0 commit 678838d375a01941b9df3b66a4083210dfa100fa passed native Windows x64, macOS arm64 and Linux x64 verification. The stable GitHub release reused the preflight artifacts and published them on 2026-12-03 21:20:16 UTC. The Windows matrix verified in-app download from the published 6.0.0 with the complete candidate installer, and the production Setup then verified overlay installation, restart, and data retention. Published sizes and SHA-256 values were checked for all 13 assets. The Windows updater metadata also matched the actual installer size and SHA-512. [Native preflight](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622) · [Promotion](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47205097875) · [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0)
+
+The website screenshots came from an isolated Windows source build. [Screenshot provenance](../../website/assets/desktop-6.1.0-preview-provenance.json) All mirror assets passed full-byte verification, HEAD and Range. [Mirror checksums](https://download.1521003.xyz/releases/desktop-v6.1.0/SHA256SUMS.txt) Mainland probes returned matching ranges for the Windows installer. [Probe results](https://api.globalping.io/v1/measurements/2BWrMsiw9EKljrJw600021cTE)
+
 ## 6.0.0 release record
 
 The native preflight passed for Windows x64, macOS arm64 and Linux x64 at `75fd7bc2927db581d8da81aac2b1b860caf4ae4b`. The promotion job matched the archived files to the preflight receipt and published those same bytes. The public stable release went live at 2026-12-02 19:53:22 UTC. The Windows EXE, macOS Preview DMG and ZIP, Linux Preview DEB and all nine supporting files were independently downloaded and matched to their GitHub SHA-256 digests. [Native preflight](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46942726496) · [Promotion](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46956583680) · [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0)

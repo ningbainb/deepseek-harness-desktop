@@ -6,13 +6,19 @@
 
 DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、插件和任务自动化。
 
-[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 国内加速 6.0.0（[Windows x64](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-Setup-6.0.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 国内加速 6.1.0（[Windows x64](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-Setup-6.1.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+
+## 6.1.0 正式版
+
+本次集中修复自动更新、Community Home 迁移恢复、插件市场安装、模型目录与图片发送，并优化会话导入、全局搜索、检查点与定时任务。隐私守护自动处理可安全脱敏的请求，让正常任务继续运行。
+
+[发行说明](docs/launch/release-notes.md) · [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
 
 ## 6.0.0 正式版
 
 在对话中处理本地 PDF 和图片，生成可编辑的 Word 与 Excel，或先预览文件整理方案再一键撤回。支持多模型匿名议会、可固定到侧栏的私人小应用，以及个人定时任务和加密备份。
 
-[68 项双语功能清单](docs/launch/release-notes.md) · [Windows 候选版截图来源](website/assets/desktop-6.0.0-preview-provenance.json)
+[68 项双语功能清单](docs/launch/release-notes-6.0.0.md) · [Windows 候选版截图来源](website/assets/desktop-6.0.0-preview-provenance.json)
 
 ![6.0.0 Windows 候选版模型接入界面](website/assets/desktop-6.0.0-model-chooser.webp)
 

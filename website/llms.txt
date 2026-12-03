@@ -1,12 +1,12 @@
 # DeepSeek Harness Desktop
 
-> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 6.0.0 includes the official DSH 0.2.3-alpha.2 runtime and Cordis 4.2.0-alpha.1.
+> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 6.1.0 includes the official DSH 0.2.3-alpha.2 runtime and Cordis 4.2.0-alpha.1.
 
-## Desktop 6.0.0
+## Desktop 6.1.0
 
-- Release tag: desktop-v6.0.0
-- Published: 2026-12-02
-- Source commit: 75fd7bc2927db581d8da81aac2b1b860caf4ae4b
+- Release tag: desktop-v6.1.0
+- Published: 2026-12-04
+- Source commit: 678838d375a01941b9df3b66a4083210dfa100fa
 - Platforms: Windows 10/11 x64, macOS 13+ on Apple Silicon (Preview), Linux x64 (Preview)
 - License: BSD-3-Clause
 
@@ -26,11 +26,11 @@
 - Repository: https://github.com/ningbainb/deepseek-harness-desktop
 - Chinese README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.md
 - English README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.en.md
-- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0
-- Windows x64: https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-Setup-6.0.0-x64.exe
-- macOS arm64 DMG: https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-arm64.dmg
-- Linux x64 DEB: https://download.1521003.xyz/releases/desktop-v6.0.0/DeepSeek-Harness-Desktop-6.0.0-amd64.deb
-- SHA-256 checksums: https://download.1521003.xyz/releases/desktop-v6.0.0/SHA256SUMS.txt
-- Manifest and signing status: https://download.1521003.xyz/releases/desktop-v6.0.0/release-manifest.json
-- Windows screenshot provenance: https://1521003.xyz/assets/desktop-6.0.0-preview-provenance.json
+- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0
+- Windows x64: https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-Setup-6.1.0-x64.exe
+- macOS arm64 DMG: https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-arm64.dmg
+- Linux x64 DEB: https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-amd64.deb
+- SHA-256 checksums: https://download.1521003.xyz/releases/desktop-v6.1.0/SHA256SUMS.txt
+- Manifest and signing status: https://download.1521003.xyz/releases/desktop-v6.1.0/release-manifest.json
+- Windows screenshot provenance: https://1521003.xyz/assets/desktop-6.1.0-preview-provenance.json
 - Privacy: https://1521003.xyz/privacy.html

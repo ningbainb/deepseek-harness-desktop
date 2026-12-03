@@ -3,7 +3,15 @@
         xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">
   <url>
     <loc>https://1521003.xyz/</loc>
-    <lastmod>2026-11-29</lastmod>
+    <lastmod>2026-12-04</lastmod>
+    <image:image>
+      <image:loc>https://1521003.xyz/assets/desktop-6.1.0-model-chooser.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 6.1.0 Windows 模型接入</image:title>
+    </image:image>
+    <image:image>
+      <image:loc>https://1521003.xyz/assets/desktop-6.1.0-automation.webp</image:loc>
+      <image:title>DeepSeek Harness Desktop 6.1.0 Windows 自动化设置</image:title>
+    </image:image>
     <image:image>
       <image:loc>https://1521003.xyz/assets/desktop-5.6.0-main.webp</image:loc>
       <image:title>DeepSeek Harness Desktop 5.6.0 Windows 会话工作台</image:title>
