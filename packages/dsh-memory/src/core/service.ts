@@ -885,6 +885,12 @@ export class MemoryService {
     const generation = this.generations.get(principalId) ?? 0
     const request = this.store.load(principalId).then(snapshot => {
       if ((this.generations.get(principalId) ?? 0) !== generation) return this.cache.get(principalId)
+      // A newer disk snapshot supersedes both matching and empty recall results.
+      // Recall can run before the first full snapshot has been loaded.
+      const changed = cached
+        ? this.indexGeneration(cached).revision !== this.indexGeneration(snapshot).revision
+        : [...this.recalls.values()].some(entry => entry.owner === principalId)
+      if (changed) this.invalidate(principalId)
       this.cacheSnapshot(principalId, snapshot)
       return snapshot
     }).catch(error => {

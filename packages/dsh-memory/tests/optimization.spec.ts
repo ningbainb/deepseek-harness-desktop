@@ -23,7 +23,7 @@ async function fixture(search?: MemorySearchBridge) {
   const service = new MemoryService({ userScope: authority, store, now: () => now, search: () => search })
   const context = service.localContext()!
   const session = service.contextFor(context.scope, { sessionId })!
-  return { service, context, session, store, tick: () => { now += 11_000 } }
+  return { service, context, session, store, tick: (ms = 11_000) => { now += ms } }
 }
 
 describe('memory reliability and visible controls', () => {
@@ -94,6 +94,26 @@ describe('memory reliability and visible controls', () => {
     expect(service.prepare(session, 'typescript', true)).toBe('')
     await service.preload(context)
     expect(service.prepare(session, 'typescript', true)).toContain('typescript')
+  })
+
+  it.each([true, false])('recalls an external edit after a regular list read (previous list loaded: %s)', async previouslyLoaded => {
+    const { service, session, store, tick } = await fixture()
+    const other = new MemoryStore({ rootDir: store.rootDir })
+    const saved = createMemoryItem({ id: 'release', principalId: owner, scope: 'global', content: 'release manual', source: 'explicit', createdAt: 1, updatedAt: 1 })
+    await other.save(owner, { version: 1, items: [saved] })
+    if (previouslyLoaded) expect(await service.list(session)).toMatchObject({ ok: true, value: [{ content: 'release manual' }] })
+    tick(6_000)
+    await service.preloadRecall(session, 'release')
+    await service.preloadRecall(session, 'automatic')
+    expect(service.prepareRecall(session, 'release', true)).toContain('release manual')
+    expect(await service.searchRecall(session, 'automatic')).toEqual({ ok: true, value: [] })
+
+    await other.update(owner, () => ({ version: 1, items: [{ ...saved, content: 'release automatic', updatedAt: saved.updatedAt + 1 }] }))
+    tick(5_000)
+    expect(await service.list(session)).toMatchObject({ ok: true, value: [{ content: 'release automatic' }] })
+    expect(await service.searchRecall(session, 'release')).toMatchObject({ ok: true, value: [{ summary: 'release automatic' }] })
+    expect(await service.searchRecall(session, 'automatic')).toMatchObject({ ok: true, value: [{ id: saved.id }] })
+    expect(service.prepareRecall(session, 'release', true)).toContain('release automatic')
   })
 
   it('prepares authoritative lexical results while semantic workers remain pending', async () => {
