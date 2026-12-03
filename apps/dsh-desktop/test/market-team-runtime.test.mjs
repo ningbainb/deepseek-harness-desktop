@@ -44,8 +44,7 @@ test('enabled actual market keeps its package/client identity and creates an own
   } catch (error) {
     throw new Error(`${error.message}\nRecent runtime log:\n${await logs.tail(90)}`, { cause: error })
   } finally {
-    await controller?.stop()
-    await logs.queue
+    try { await controller?.stop() } finally { await logs.close() }
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

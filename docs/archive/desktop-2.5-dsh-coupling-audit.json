@@ -10984,13 +10984,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/background-scheduler-runtime.test.mjs",
-      "line": 71,
+      "line": 70,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/background-scheduler-runtime.test.mjs",
-      "line": 73,
+      "line": 72,
       "operation": "resolveDshCliPath"
     },
     {
@@ -15994,19 +15994,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-integration.test.mjs",
-      "line": 611,
+      "line": 610,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-integration.test.mjs",
-      "line": 613,
+      "line": 612,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-integration.test.mjs",
-      "line": 714,
+      "line": 713,
       "operation": "resolveDshCliPath"
     },
     {
@@ -18352,7 +18352,7 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/background-scheduler-runtime.test.mjs",
-      "line": 79,
+      "line": 78,
       "operation": "start"
     },
     {
@@ -18694,19 +18694,19 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-integration.test.mjs",
-      "line": 619,
+      "line": 618,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-integration.test.mjs",
-      "line": 712,
+      "line": 711,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/runtime-integration.test.mjs",
-      "line": 721,
+      "line": 720,
       "operation": "start"
     },
     {

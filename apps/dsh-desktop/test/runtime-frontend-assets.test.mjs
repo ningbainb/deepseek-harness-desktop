@@ -153,8 +153,7 @@ test('actual pipe runtime serves its authenticated index, plugin bundle and brow
   } catch (error) {
     throw new Error(`${error.message}\nRecent runtime log:\n${await logs.tail(35)}`, { cause: error })
   } finally {
-    await controller?.stop()
-    await logs.queue
+    try { await controller?.stop() } finally { await logs.close() }
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

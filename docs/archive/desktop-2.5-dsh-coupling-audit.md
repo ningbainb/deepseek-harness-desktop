@@ -1443,8 +1443,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 9 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 19 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 21 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 71 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 73 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 70 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 72 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/test/browser-component-preflight-carrier.test.mjs | 26 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/browser-component-preflight-carrier.test.mjs | 74 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/browser-preflight-installer.test.mjs | 25 | DSH_HOME |
@@ -2278,9 +2278,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 553 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 558 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 564 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 611 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 613 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 714 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 610 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 612 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 713 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/test/runtime-integrity-audit.test.mjs | 11 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integrity-audit.test.mjs | 19 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 542 | profileDir |
@@ -2671,7 +2671,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/src/runtime-provider.mjs | 210 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/agent-team-runtime.test.mjs | 38 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 28 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 79 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 78 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 145 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/install-recovery.test.mjs | 27 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/market-team-runtime.test.mjs | 18 | start |
@@ -2728,9 +2728,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-controller.test.mjs | 1460 | stop |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 86 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 570 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 619 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 712 | stop |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 721 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 618 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 711 | stop |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 720 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-shutdown-control.test.mjs | 120 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-shutdown-control.test.mjs | 132 | stop |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 56 | start |

@@ -16,8 +16,11 @@ test('log sanitization removes common credential shapes', () => {
 
 test('runtime log files and older log tails mask the same credential formats', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-log-masking-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
   const store = new BoundedLogStore({ directory })
+  t.after(async () => {
+    await store.close()
+    await rm(directory, { recursive: true, force: true })
+  })
   const jsonRecord = JSON.stringify({ refresh_token: 'sample"continuation', status: 'ready' })
   const lines = [
     'Authorization: Basic sampleAuth',
@@ -43,7 +46,6 @@ test('runtime log files and older log tails mask the same credential formats', a
   assert.equal(tail, [disk.trimEnd(), disk.trimEnd()].join('\n'))
   assert.deepEqual(JSON.parse(sanitizeLogLine(jsonRecord)), { refresh_token: '[redacted]', status: 'ready' })
   assert.equal(sanitizeLogLine(tail), tail)
-  await store.close()
 })
 
 test('sensitive JSON values of any shape preserve adjacent fields and log framing', () => {
@@ -120,8 +122,16 @@ test('tail redacts a multiline structured secret before returning the requested 
 
 test('bounded log store rotates files and returns a recent tail', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-desktop-log-'))
+  const handles = []
+  const store = new BoundedLogStore({ directory, maxBytes: 48, maxFiles: 3, fileSystem: {
+    mkdir, readFile, rename, rm, stat, writeFile,
+    open: async (...args) => {
+      const handle = await open(...args)
+      handles.push(handle)
+      return handle
+    },
+  } })
   try {
-    const store = new BoundedLogStore({ directory, maxBytes: 48, maxFiles: 3 })
     for (let index = 0; index < 12; index += 1) {
       await store.append(`line-${String(index).padStart(2, '0')}-abcdefgh`)
     }
@@ -130,8 +140,13 @@ test('bounded log store rotates files and returns a recent tail', async () => {
     for (const file of files) assert.ok((await stat(join(directory, file))).size <= 48)
     assert.match(await store.tail(3), /line-11/)
     assert.doesNotMatch(await readFile(join(directory, 'runtime.log'), 'utf8'), /secret-token/)
-    await store.close()
+    assert.ok(handles.length > 1)
+    assert.ok(handles.slice(0, -1).every(handle => handle.fd === -1), 'rotation releases each previous descriptor')
+    assert.notEqual(handles.at(-1).fd, -1)
+    assert.equal(await store.close(), true)
+    assert.ok(handles.every(handle => handle.fd === -1), 'close releases the active descriptor before returning')
   } finally {
+    await store.close()
     await rm(directory, { recursive: true, force: true })
   }
 })
@@ -249,8 +264,11 @@ test('persistent single-file rotation stops after a bounded number of snapshot r
 
 test('the byte limit keeps truncated log records valid UTF-8', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-log-utf8-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
   const store = new BoundedLogStore({ directory, maxBytes: 32 })
+  t.after(async () => {
+    await store.close()
+    await rm(directory, { recursive: true, force: true })
+  })
   assert.equal(await store.append('文'.repeat(20)), true)
   await store.close()
 
@@ -262,17 +280,17 @@ test('the byte limit keeps truncated log records valid UTF-8', async t => {
 test('bounded log store isolates a write failure and retries after the path recovers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-log-recovery-'))
   const directory = join(root, 'logs')
+  const store = new BoundedLogStore({ directory })
   try {
     await writeFile(directory, 'temporarily occupied by a file')
-    const store = new BoundedLogStore({ directory })
 
     assert.equal(await store.append('unavailable'), false)
 
     await rm(directory, { force: true })
     assert.equal(await store.append('recovered'), true)
     assert.equal(await store.tail(), 'recovered')
-    await store.close()
   } finally {
+    await store.close()
     await rm(root, { recursive: true, force: true })
   }
 })
@@ -303,9 +321,8 @@ test('bounded log store reuses directory and size metadata between appends', asy
     },
     writeFile,
   }
+  const store = new BoundedLogStore({ directory, fileSystem })
   try {
-    const store = new BoundedLogStore({ directory, fileSystem })
-
     assert.equal(await store.append('first'), true)
     assert.equal(await store.append('second'), true)
     assert.deepEqual(calls, { mkdir: 1, stat: 1, open: 1, close: 0 })
@@ -318,6 +335,7 @@ test('bounded log store reuses directory and size metadata between appends', asy
     assert.equal(calls.close, 2)
     assert.equal(await store.tail(), 'first\nsecond\nthird')
   } finally {
+    await store.close()
     await rm(directory, { recursive: true, force: true })
   }
 })
@@ -358,15 +376,19 @@ test('terminal log close rejects late producers and waits for every accepted wri
     assert.equal(await store.append('quit was cancelled'), true)
     assert.equal(writes, 2)
     await store.close()
-  } finally { release(); await store.queue; await rm(root, { recursive: true, force: true }) }
+  } finally {
+    release()
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 test('terminal log close reports a settled write failure separately from pending I/O and can resume', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-log-terminal-error-'))
   const directory = join(root, 'occupied')
+  const store = new BoundedLogStore({ directory })
   try {
     await writeFile(directory, 'not a directory')
-    const store = new BoundedLogStore({ directory })
     assert.equal(await store.append('failed'), false)
     const failure = store.lastWriteError
     assert.ok(failure)
@@ -378,5 +400,8 @@ test('terminal log close reports a settled write failure separately from pending
     assert.equal(await store.append('recovered'), true)
     assert.equal(await store.close(), true)
     assert.equal(await readFile(store.path, 'utf8'), 'recovered\n')
-  } finally { await rm(root, { recursive: true, force: true }) }
+  } finally {
+    await store.close()
+    await rm(root, { recursive: true, force: true })
+  }
 })

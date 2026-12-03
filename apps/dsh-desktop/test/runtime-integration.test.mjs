@@ -588,8 +588,7 @@ test('legacy v1 skin selections migrate before the official runtime resolves its
         { cause: error },
       )
     } finally {
-      await controller?.stop()
-      await logs.queue
+      try { await controller?.stop() } finally { await logs.close() }
       await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
     }
   }
@@ -879,11 +878,11 @@ test('official DSH host serves the complete desktop profile', { timeout: 360_000
     })).catch(() => undefined)
     throw new Error(`${message}\nRenderer diagnostics: ${JSON.stringify({ renderer, browserErrors: browserErrors.slice(-12), browserConsole, resourceEvents })}\nRecent runtime log:\n${await logs.tail(80)}`, { cause: error })
   } finally {
-    await browser?.close()
-    await controller?.stop()
-    // Runtime shutdown enqueues its final log entry; drain it before removing
-    // the fixture so Windows cannot recreate a file during recursive cleanup.
-    await logs.queue
+    try {
+      await browser?.close()
+    } finally {
+      try { await controller?.stop() } finally { await logs.close() }
+    }
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

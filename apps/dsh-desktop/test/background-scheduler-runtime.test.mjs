@@ -57,8 +57,7 @@ test('explicit Desktop background opt-in exposes the durable Task Board Host sch
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(`${message}\nRecent runtime log:\n${await logs.tail(80)}`, { cause: error })
   } finally {
-    await controller?.stop()
-    await logs.queue
+    try { await controller?.stop() } finally { await logs.close() }
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })
@@ -94,8 +93,7 @@ test('Desktop defaults to the browser scheduler when background automation was n
     const message = error instanceof Error ? error.message : String(error)
     throw new Error(`${message}\nRecent runtime log:\n${await logs.tail(80)}`, { cause: error })
   } finally {
-    await controller?.stop()
-    await logs.queue
+    try { await controller?.stop() } finally { await logs.close() }
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

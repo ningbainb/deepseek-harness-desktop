@@ -50,6 +50,14 @@ async function waitForLogWrites(operation, signal) {
 
 export class BoundedLogStore {
   #rotation = Promise.resolve()
+  #queue = Promise.resolve()
+  #directoryReady
+  #currentSize
+  #handle
+  #stream
+  #lastWriteError
+  #accepting = true
+  #closePromise
 
   constructor({
     directory,
@@ -66,80 +74,74 @@ export class BoundedLogStore {
     this.maxBytes = maxBytes
     this.maxFiles = maxFiles
     this.fileSystem = fileSystem
-    this.queue = Promise.resolve()
-    this.directoryReady = undefined
-    this.currentSize = undefined
-    this.handle = undefined
-    this.stream = undefined
-    this.lastWriteError = undefined
-    this.accepting = true
-    this.closePromise = undefined
   }
 
+  get lastWriteError() { return this.#lastWriteError }
+
   append(value) {
-    if (!this.accepting) return Promise.resolve(false)
-    const operation = this.queue.then(() => this.#append(value)).then(
+    if (!this.#accepting) return Promise.resolve(false)
+    const operation = this.#queue.then(() => this.#append(value)).then(
       () => {
-        this.lastWriteError = undefined
+        this.#lastWriteError = undefined
         return true
       },
       async (error) => {
         await this.#closeFile().catch(() => {})
-        this.directoryReady = undefined
-        this.currentSize = undefined
-        this.lastWriteError = error
+        this.#directoryReady = undefined
+        this.#currentSize = undefined
+        this.#lastWriteError = error
         return false
       },
     )
-    this.queue = operation
+    this.#queue = operation
     return operation
   }
 
   close() {
-    if (this.closePromise) return this.closePromise
-    this.accepting = false
-    this.closePromise = this.queue.then(async () => {
-      try { await this.#closeFile() } catch (error) { this.lastWriteError ??= error }
-      return this.lastWriteError === undefined
+    if (this.#closePromise) return this.#closePromise
+    this.#accepting = false
+    this.#closePromise = this.#queue.then(async () => {
+      try { await this.#closeFile() } catch (error) { this.#lastWriteError ??= error }
+      return this.#lastWriteError === undefined
     })
-    this.queue = this.closePromise
-    return this.closePromise
+    this.#queue = this.#closePromise
+    return this.#closePromise
   }
 
   resume() {
-    this.accepting = true
-    this.closePromise = undefined
+    this.#accepting = true
+    this.#closePromise = undefined
   }
 
   async #append(value) {
-    this.directoryReady ??= this.fileSystem.mkdir(this.directory, { recursive: true })
-    await this.directoryReady
+    this.#directoryReady ??= this.fileSystem.mkdir(this.directory, { recursive: true })
+    await this.#directoryReady
     const entry = encodeLogEntry(value, this.maxBytes)
-    this.currentSize ??= await fileSize(this.path, this.fileSystem)
-    if (this.currentSize + entry.byteLength > this.maxBytes) {
+    this.#currentSize ??= await fileSize(this.path, this.fileSystem)
+    if (this.#currentSize + entry.byteLength > this.maxBytes) {
       await this.#rotate()
-      this.currentSize = 0
+      this.#currentSize = 0
     }
-    if (!this.handle) {
-      this.handle = await this.fileSystem.open(this.path, 'a')
-      this.stream = this.handle.createWriteStream?.()
-      this.stream?.on('error', () => {})
+    if (!this.#handle) {
+      this.#handle = await this.fileSystem.open(this.path, 'a')
+      this.#stream = this.#handle.createWriteStream?.()
+      this.#stream?.on('error', () => {})
     }
-    if (this.stream) {
+    if (this.#stream) {
       await new Promise((resolve, reject) => {
-        this.stream.write(entry, error => error ? reject(error) : resolve())
+        this.#stream.write(entry, error => error ? reject(error) : resolve())
       })
     } else {
-      await this.handle.appendFile(entry)
+      await this.#handle.appendFile(entry)
     }
-    this.currentSize += entry.byteLength
+    this.#currentSize += entry.byteLength
   }
 
   async #closeFile() {
-    const handle = this.handle
-    const stream = this.stream
-    this.handle = undefined
-    this.stream = undefined
+    const handle = this.#handle
+    const stream = this.#stream
+    this.#handle = undefined
+    this.#stream = undefined
     if (!stream) {
       await handle?.close()
       return
@@ -195,7 +197,7 @@ export class BoundedLogStore {
 
   async tail(maxLines = 200, { signal } = {}) {
     // Include already accepted writes without enrolling reads in their queue.
-    await waitForLogWrites(this.queue, signal)
+    await waitForLogWrites(this.#queue, signal)
     for (let attempt = 0; attempt < MAX_TAIL_ATTEMPTS; attempt++) {
       const rotation = this.#rotation
       await waitForLogWrites(rotation, signal)

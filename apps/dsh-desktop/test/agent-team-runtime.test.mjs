@@ -72,8 +72,7 @@ test('Agent Team switch composes and creates an Agent session in the official ru
   } catch (error) {
     throw new Error(`${error.message}\nRecent runtime log:\n${await logs.tail(60)}`, { cause: error })
   } finally {
-    await controller?.stop()
-    await logs.queue
+    try { await controller?.stop() } finally { await logs.close() }
     await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
   }
 })

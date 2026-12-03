@@ -10,6 +10,7 @@
 
 | 所有者与候选 | 结论和验证边界 |
 | --- | --- |
+| 运行时测试对日志写入队列的直接等待 | 调用方改用日志存储的关闭方法。存储在排空已接受写入后关闭活动句柄，测试收尾不再依赖队列、流或诊断读取。 |
 | 任务看板与 Desktop 的调度归属和隔离模式 | `shared/host/task-scheduler-contract.ts` 持有两端共用的准入、隔离与执行结果定义。独立插件携带受门禁检查的副本。看板继续拥有台账、租约和回执，Desktop 继续拥有工作区、模型和出站检查。 |
 | Minecraft 两代皮肤的 `mulberry32`、`cloud`、`hill`、`tree`、`house`、`lake`、`mushroom`、`pumpkin`、`ground` | 九个函数服务于同一套种子和像素图形。V1 插件缓存画面，V2 的独立 hooks 在每次启用时绘制，停用时清理。桌面源码准备与打包都校验离线资产散列。继续保留两个可独立装载的入口。 |
 | Trading 两代皮肤的 `trendOf`、`timeoutSignal`、`toNumber`、`parseTencentRow`、`classifyDirectSymbol`、`tzMinutes`、`continuousPhase`、`splitPhase`、`marketSessions`、`placeholderQuote`、`pctText`、`priceText` | 行情解析、开收市与显示的十二个算法对应。V2 只有 hooks 上下文，缺少 V1 的 Longbridge RPC 与工作区服务，走公开数据降级。若决定让两代皮肤共用构建输入，需要界定 npm 版本与桌面散列的发布次序，并测试各自的离线与卸载行为。 |
