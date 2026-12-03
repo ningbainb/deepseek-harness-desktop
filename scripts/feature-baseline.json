@@ -1492,6 +1492,7 @@
         "plugin-repair-retry-within-active-operation",
         "plugin-recovery-snapshot-and-state-commit-preserve-recoverable-history",
         "plugin-restore-settlement-preserves-newer-recovery-state-and-profile-bytes",
+        "dock-web-profile-migration-preserves-earlier-config-and-checks-latest-bytes",
         "plugin-diagnostics-use-loaded-inventory",
         "collaboration-deep-link-single-window",
         "collaboration-unified-page",

@@ -1,7 +1,9 @@
 import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
+import { runOrderedFileTransaction, writeFileAtomic } from './atomic-write-adapter.mjs'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { readFile, realpath, rm } from 'node:fs/promises'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import semver from 'semver'
 import YAML from 'yaml'
@@ -119,28 +121,105 @@ function planConfiguration(rows, idsByPackage, packageNames) {
   return Object.freeze({ items: Object.freeze(items), skipped })
 }
 
-function replaceManagedSection(raw, rows) {
-  const text = raw?.toString('utf8') ?? ''
-  const start = text.indexOf(MIGRATION_PATCH_START)
-  const end = text.indexOf(MIGRATION_PATCH_END)
-  let retained = text
-  if (start >= 0 && end >= start) retained = `${text.slice(0, start)}${text.slice(end + MIGRATION_PATCH_END.length)}`
-  retained = retained.trimEnd()
-  if (rows.length === 0) return Buffer.from(retained ? `${retained}\n` : '[]\n')
-  const block = `${MIGRATION_PATCH_START}\n${YAML.stringify(rows).trimEnd()}\n${MIGRATION_PATCH_END}`
-  return Buffer.from(retained && retained !== '[]' ? `${retained}\n\n${block}\n` : `${block}\n`)
+function configTarget(row) {
+  if (!isRecord(row)) return undefined
+  if (Array.isArray(row.insert)) {
+    if (row.insert.length !== 1) return undefined
+    const child = configTarget(row.insert[0])
+    return child && { ...row, insert: [child] }
+  }
+  if (typeof row.id !== 'string' && typeof row.name !== 'string') return undefined
+  const { config, ...operation } = row
+  return operation
 }
 
-async function replaceFile(path, content) {
-  await mkdir(dirname(path), { recursive: true })
-  const temporary = `${path}.migration-${process.pid}-${Date.now()}.tmp`
-  await writeFile(temporary, content, { flag: 'wx', mode: 0o600 })
-  try {
-    await rename(temporary, path)
-  } catch (error) {
-    await rm(temporary, { force: true })
-    throw error
+function mergeManagedSection(raw, fragments, selected) {
+  if (!fragments.length) return raw
+  const text = raw?.toString('utf8') ?? ''
+  const markers = [...text.matchAll(/^#[^\r\n]*(?:\r?\n|$)/gmu)]
+    .filter(([line]) => [MIGRATION_PATCH_START, MIGRATION_PATCH_END].includes(line.trimEnd()))
+  if (!markers.length) {
+    let prefix = text
+    const document = YAML.parseDocument(text, { intAsBigInt: true })
+    if (YAML.isSeq(document.contents) && document.contents.flow) {
+      if (document.contents.items.length) {
+        document.contents.flow = false
+        prefix = String(document)
+      } else {
+        const [start, end] = document.contents.range
+        prefix = text.slice(0, start) + text.slice(end)
+      }
+    }
+    const separator = !prefix || prefix.endsWith('\n') ? '' : '\n'
+    const result = prefix + separator + MIGRATION_PATCH_START + '\n'
+      + YAML.stringify(fragments.map(item => item.value)) + MIGRATION_PATCH_END + '\n'
+    parsePatch(result, 'desktop profile cordis.patch.yml')
+    return Buffer.from(result)
   }
+  if (markers.length !== 2 || markers[0][0].trimEnd() !== MIGRATION_PATCH_START || markers[1][0].trimEnd() !== MIGRATION_PATCH_END) {
+    throw new Error('web profile migration section boundaries are ambiguous')
+  }
+  const start = markers[0].index + markers[0][0].length
+  const end = markers[1].index
+  const body = text.slice(start, end)
+  const document = YAML.parseDocument(body, { keepSourceTokens: true, intAsBigInt: true })
+  if (document.errors.length || (document.contents !== null && !YAML.isSeq(document.contents))) {
+    throw new Error('web profile migration section must contain a valid patch array')
+  }
+  const previous = parsePatch(body, 'web profile migration section')
+  const targets = fragments.filter(item => item.packages.every(name => selected.has(name)))
+    .map(item => configTarget(item.value)).filter(Boolean)
+  const pending = fragments.map(item => item.value)
+  const slots = []
+  for (const [index, row] of previous.entries()) {
+    // Legacy sections have no ownership metadata. Reuse slots only for
+    // reviewed operations owned by this selection. Preserve all other rows.
+    const rowTarget = configTarget(row)
+    if (rowTarget && targets.some(target => isDeepStrictEqual(target, rowTarget))) slots.push(index)
+    else {
+      const same = pending.findIndex(value => isDeepStrictEqual(value, row))
+      if (same !== -1) pending.splice(same, 1)
+    }
+  }
+  let merged = body
+  const sequence = document.contents
+  if (sequence?.flow || sequence?.srcToken.indent > 0) {
+    // Edited legacy sections can use an inline or indented sequence. Keep comments and
+    // scalar nodes on rows outside the selection when returning to block YAML.
+    sequence.flow = false
+    for (let position = slots.length - 1; position >= 0; position--) {
+      const index = slots[position]
+      sequence.items.splice(index, 1, ...(position < pending.length ? [document.createNode(pending[position])] : []))
+    }
+    sequence.items.push(...pending.slice(slots.length).map(value => document.createNode(value)))
+    merged = String(document)
+  } else {
+    // Splice only claimed sequence items. Unselected YAML (including comments,
+    // tags and scalar spelling) stays byte-for-byte in its original position.
+    for (let position = slots.length - 1; position >= 0; position--) {
+      const index = slots[position]
+      if (position < pending.length && isDeepStrictEqual(previous[index], pending[position])) continue
+      const token = sequence.srcToken.items[index].start.find(item => item.type === 'seq-item-ind')
+      const replacement = position < pending.length ? YAML.stringify([pending[position]]) : ''
+      merged = merged.slice(0, token.offset) + replacement + merged.slice(sequence.items[index].range[2])
+    }
+    if (pending.length > slots.length) merged += YAML.stringify(pending.slice(slots.length))
+  }
+  if (merged === body) return raw
+  const result = text.slice(0, start) + merged + text.slice(end)
+  parsePatch(result, 'desktop profile cordis.patch.yml')
+  return Buffer.from(result)
+}
+
+function replaceExpectedPatch(path, expected, content) {
+  return runOrderedFileTransaction(path, async () => {
+    if (!isDeepStrictEqual(await readFileIfPresent(path), expected)) {
+      throw new Error('desktop profile cordis.patch.yml changed during web profile migration')
+    }
+    if (content === expected) return
+    if (content === undefined) await rm(path, { force: true })
+    else await writeFileAtomic(path, content, { mode: 0o600 })
+  })
 }
 
 export class WebProfileMigrationService {
@@ -269,28 +348,24 @@ export class WebProfileMigrationService {
   async stageConfig(record, selectedNames) {
     if (!record || !Array.isArray(selectedNames)) throw new TypeError('web profile configuration selection is invalid')
     const selected = new Set(selectedNames)
-    const rows = record.configuration.items
+    const fragments = record.configuration.items
       .filter((item) => item.packages.some((name) => selected.has(name)))
-      .map((item) => structuredClone(item.value))
     const target = join(this.desktopProfileDir, 'cordis.patch.yml')
     const before = await readFileIfPresent(target)
-    const next = replaceManagedSection(before, rows)
+    const next = mergeManagedSection(before, fragments, selected)
     let active = true
     let applied = false
     return Object.freeze({
-      fragments: rows.length,
+      fragments: fragments.length,
       apply: async () => {
         if (!active || applied) throw new Error('web profile configuration transaction is not applicable')
-        await replaceFile(target, next)
+        if (fragments.length > 0) await replaceExpectedPatch(target, before, next)
         applied = true
         return true
       },
       rollback: async () => {
         if (!active) return false
-        if (applied) {
-          if (before === undefined) await rm(target, { force: true })
-          else await replaceFile(target, before)
-        }
+        if (applied && next !== before) await replaceExpectedPatch(target, next, before)
         active = false
         return true
       },

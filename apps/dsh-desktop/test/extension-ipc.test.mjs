@@ -12,6 +12,7 @@ import { registerExtensionIpc } from '../src/extension-ipc.mjs'
 import { DESKTOP_ERROR_CODES } from '../src/desktop-contract.mjs'
 import { DesktopSurfaceRegistry } from '../src/desktop-surfaces.mjs'
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
+import { WebProfileMigrationService } from '../src/profile-migration.mjs'
 
 test('Dock-only Agent WSL permission requires explicit confirmation before always-allow', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'dsh-agent-shell-ipc-'))
@@ -1537,6 +1538,64 @@ test('web profile migration applies selected packages and attributable config in
     'preparing', 'prefetched', 'stopping', 'applying', 'starting', 'committed',
   ])
   unregister()
+})
+
+test('a failed restart during a later Web migration leaves the previously imported configuration intact', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-web-migration-ipc-'))
+  const web = join(dshHome, 'profiles', 'web')
+  const desktop = join(dshHome, 'profiles', 'desktop')
+  const patch = join(desktop, 'cordis.patch.yml')
+  const names = ['@community/alpha', '@community/beta']
+  const installed = new Set()
+  const rows = names.map(name => ({ name, config: { enabled: true } }))
+  const ipcMain = new FakeIpcMain()
+  const snapshots = []
+  let failNextStart = false
+  let unregister
+  t.after(async () => {
+    await unregister?.()
+    await rm(dshHome, { recursive: true, force: true })
+  })
+  await mkdir(web, { recursive: true })
+  await writeFile(join(web, 'package.json'), JSON.stringify({ dependencies: Object.fromEntries(names.map(name => [name, '1.0.0'])) }))
+  await writeFile(join(web, 'cordis.patch.yml'), stringify(rows))
+  const pluginManager = {
+    inventory: async () => [...installed].map(name => ({ name, version: '1.0.0' })),
+    inspect: async spec => ({ spec, version: '1.0.0', bundle: true, compatibility: { status: 'compatible' } }),
+    prepareMany: async specs => ({ items: specs.map(spec => ({ name: spec.slice(0, spec.lastIndexOf('@')) })) }),
+    applyPreparedBatch: async ({ items }) => ({
+      result: { plugins: items },
+      commit: () => { for (const { name } of items) installed.add(name) },
+      rollback: async () => {},
+    }),
+  }
+  unregister = registerExtensionIpc({
+    ipcMain, dialog: {}, shell: {}, getWindow: () => undefined, projectRoot: dshHome, dshHome,
+    qqBotBinding: Object.assign(new EventEmitter(), { status: () => ({ bound: false }) }),
+    ensureProfile: async () => {}, pluginManager,
+    migrationService: new WebProfileMigrationService({ dshHome, pluginManager }),
+    controller: {
+      stop: async () => {},
+      start: async () => {
+        snapshots.push(parse(await readFile(patch, 'utf8')))
+        if (!failNextStart) return
+        failNextStart = false
+        throw new Error('fixture restart failed')
+      },
+    },
+  })
+  async function migrate(name) {
+    const preview = await ipcMain.handlers.get('extensions:migration-preview')()
+    return ipcMain.handlers.get('extensions:migration-apply')(undefined, { id: preview.id, names: [name], allowUnknown: false })
+  }
+  assert.equal((await migrate(names[0])).configurationFragments, 1)
+  const firstPatch = await readFile(patch)
+  failNextStart = true
+  await assert.rejects(migrate(names[1]), /fixture restart failed/u)
+  assert.deepEqual(await readFile(patch), firstPatch)
+  assert.deepEqual(snapshots, [[rows[0]], rows, [rows[0]]])
+  assert.equal((await migrate(names[1])).configurationFragments, 1)
+  assert.deepEqual(parse(await readFile(patch, 'utf8')), rows)
 })
 
 test('extension IPC exposes one-click safe-mode recovery through the serialized mutation queue', async () => {
