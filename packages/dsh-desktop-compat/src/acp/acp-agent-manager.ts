@@ -1,10 +1,11 @@
-import { randomUUID, type UUID } from 'node:crypto'
+import { createHash, randomUUID, type UUID } from 'node:crypto'
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { AcpClient, AcpClientError } from './acp-client.ts'
+import { AcpStateStore, SAFE_AGENT_ID } from './acp-state-store.ts'
 import { AcpTranscriptStore, scopedAcpSessionKey } from './acp-transcript.ts'
 import { ANTIGRAVITY_ACP_AGENT, BUILTIN_ACP_PRESETS, getAcpAuthHint, getAcpPreset, isWindowsNetworkPath, resolveAcpLaunch } from './builtin-presets.ts'
 import type {
@@ -19,7 +20,6 @@ import type {
   AcpStreamEvent,
 } from './types.ts'
 
-const SAFE_AGENT_ID = /^[a-z0-9][a-z0-9_-]{0,47}$/u
 // Reserve the rest of the three-second probe window for child teardown on Windows.
 const ACP_PROBE_BUDGET_MS = 2200
 const ACP_QUICK_PROBE_BUDGET_MS = 150
@@ -92,18 +92,6 @@ function resolveAcpHome(explicitHome?: string): string {
   return join(homedir(), '.dsh')
 }
 
-async function atomicWriteJson(filePath: string, payload: unknown): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true })
-  const temp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  await writeFile(temp, `${JSON.stringify(payload, null, 2)}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-  try {
-    await rename(temp, filePath)
-  } catch (error) {
-    await rm(temp, { force: true })
-    throw error
-  }
-}
-
 interface ApprovalServiceLike {
   request?(request: {
     toolName?: string
@@ -128,13 +116,6 @@ interface AcpUserScope {
   localPrincipal(): { id: string }
 }
 
-interface StoredSession {
-  acpSessionId: string
-  agentId: string
-  cwd: string
-  updatedAt: string
-}
-
 export interface AcpAgentManagerDeps {
   dshHome?: string
   launch?: typeof spawn
@@ -143,72 +124,20 @@ export interface AcpAgentManagerDeps {
 
 export class AcpAgentManager {
   private readonly acpDir: string
-  private readonly agentsPath: string
-  private readonly sessionsPath: string
+  private readonly state: AcpStateStore
   private readonly launch?: typeof spawn
   private readonly launchResolver: typeof resolveAcpLaunch
   private readonly transcripts: AcpTranscriptStore
   private readonly probes = new Map<string, { fingerprint: string; expiresAt: number; result: Promise<AcpProbeResult> }>()
-  private customAgents = new Map<string, AcpAgentDefinition>()
-  private persistedSessions = new Map<string, StoredSession>()
-  private sessionWrites: Promise<unknown> = Promise.resolve()
   private activeSessions = new Map<string, ActiveSessionRecord>()
   private readonly startingSessions = new Set<string>()
-  private loading?: Promise<void>
 
   constructor(private readonly ctx: Context, deps: AcpAgentManagerDeps = {}) {
     this.acpDir = join(resolveAcpHome(deps.dshHome), 'acp')
-    this.agentsPath = join(this.acpDir, 'agents.json')
-    this.sessionsPath = join(this.acpDir, 'sessions.json')
+    this.state = new AcpStateStore(this.acpDir)
     this.transcripts = new AcpTranscriptStore(join(this.acpDir, 'transcripts'))
     this.launch = deps.launch
     this.launchResolver = deps.resolveLaunch ?? resolveAcpLaunch
-  }
-
-  private ensureLoaded(): Promise<void> {
-    return this.loading ??= this.load()
-  }
-
-  private async load(): Promise<void> {
-    const legacyAgents = new Map<string, string>()
-    const rawAgents = await readFile(this.agentsPath, 'utf8').catch(() => undefined)
-    if (rawAgents) {
-      try {
-        const parsed = JSON.parse(rawAgents) as { version?: number; agents?: AcpAgentDefinition[] }
-        if (parsed.version === 1 && Array.isArray(parsed.agents)) {
-          const existingIds = new Set(parsed.agents.map(agent => agent?.id))
-          for (const agent of parsed.agents) {
-            if (agent && SAFE_AGENT_ID.test(agent.id) && agent.id !== ANTIGRAVITY_ACP_AGENT.id
-              && typeof agent.command === 'string' && Array.isArray(agent.args)) {
-              let id = agent.id
-              if (getAcpPreset(id)) {
-                id = 'custom-' + id
-                for (let suffix = 2; existingIds.has(id); suffix++) id = 'custom-' + agent.id + '-' + suffix
-                existingIds.add(id)
-                legacyAgents.set(agent.id, id)
-              }
-              this.customAgents.set(id, { ...agent, id, custom: true })
-            }
-          }
-        }
-      } catch {}
-    }
-    const rawSessions = await readFile(this.sessionsPath, 'utf8').catch(() => undefined)
-    if (rawSessions) {
-      try {
-        const parsed = JSON.parse(rawSessions) as {
-          version?: number
-          sessions?: Record<string, StoredSession>
-        }
-        if (parsed.version === 1 && parsed.sessions) {
-          for (const [key, val] of Object.entries(parsed.sessions)) {
-            if (!val || typeof val.agentId !== 'string' || typeof val.cwd !== 'string' || typeof val.acpSessionId !== 'string') continue
-            const migratedAgentId = legacyAgents.get(val.agentId)
-            this.persistedSessions.set(key, migratedAgentId ? { ...val, agentId: migratedAgentId } : val)
-          }
-        }
-      } catch {}
-    }
   }
 
   private childPrivacyPolicy() {
@@ -232,36 +161,19 @@ export class AcpAgentManager {
     return scopedAcpSessionKey(this.principalId(), sessionId)
   }
 
-  private async saveCustomAgents(): Promise<void> {
-    await atomicWriteJson(this.agentsPath, {
-      version: 1,
-      agents: [...this.customAgents.values()],
-    })
-  }
-
-  private async saveSessions(): Promise<void> {
-    await atomicWriteJson(this.sessionsPath, {
-      version: 1,
-      sessions: Object.fromEntries(this.persistedSessions.entries()),
-    })
-  }
-
   async listAgents(): Promise<AcpAgentDefinition[]> {
-    await this.ensureLoaded()
-    return [...BUILTIN_ACP_PRESETS, ...this.customAgents.values()]
+    return [...BUILTIN_ACP_PRESETS, ...await this.state.listAgents()]
   }
 
   async getAgent(agentId: string): Promise<AcpAgentDefinition> {
-    await this.ensureLoaded()
     const preset = getAcpPreset(agentId)
     if (preset) return preset
-    const custom = this.customAgents.get(agentId)
+    const custom = (await this.state.listAgents()).find(agent => agent.id === agentId)
     if (!custom) throw new AcpClientError('UNKNOWN_AGENT', `unknown ACP agent: ${agentId}`)
     return custom
   }
 
   async upsertCustomAgent(agent: Omit<AcpAgentDefinition, 'custom'>): Promise<AcpAgentDefinition> {
-    await this.ensureLoaded()
     if (!SAFE_AGENT_ID.test(agent.id) || getAcpPreset(agent.id)) {
       throw new AcpClientError('INVALID_AGENT_ID', 'invalid or reserved ACP agent id')
     }
@@ -277,17 +189,14 @@ export class AcpAgentManager {
       custom: true,
       ...(agent.timeoutMs ? { timeoutMs: agent.timeoutMs } : {}),
     }
-    this.customAgents.set(normalized.id, normalized)
+    await this.state.setAgent(normalized)
     this.probes.delete(normalized.id)
-    await this.saveCustomAgents()
     return normalized
   }
 
   async removeCustomAgent(agentId: string): Promise<boolean> {
-    await this.ensureLoaded()
-    if (!this.customAgents.delete(agentId)) return false
+    if (!await this.state.removeAgent(agentId)) return false
     this.probes.delete(agentId)
-    await this.saveCustomAgents()
     return true
   }
 
@@ -360,13 +269,14 @@ export class AcpAgentManager {
       return { agentId, state: launch ? 'installed' : 'not-installed' }
     }
     if (!launch && !this.launch) return { agentId, state: 'not-installed' }
-    const fingerprint = JSON.stringify([launch?.fingerprint ?? base.command, opts.cwd])
+    const args = launch?.args ?? base.args
+    const fingerprint = createHash('sha256').update(JSON.stringify([launch?.fingerprint ?? resolved, args, base.env, opts.cwd])).digest('hex')
     const previous = this.probes.get(agentId)
     if (!opts.force && previous?.fingerprint === fingerprint && previous.expiresAt > Date.now()) return previous.result
     const result = this.runProbe({
       ...base,
       command: resolved,
-      args: launch?.args ?? base.args,
+      args,
     }, opts.cwd, deadline)
     this.probes.set(agentId, { fingerprint, expiresAt: Date.now() + ACP_PROBE_CACHE_MS, result })
     if ((await result).state !== 'ready' && this.probes.get(agentId)?.result === result) this.probes.delete(agentId)
@@ -456,7 +366,6 @@ export class AcpAgentManager {
     onFsWriteApprove?: (path: string, content: string) => Promise<boolean>
     allowSensitiveOptions?: () => boolean
   }): Promise<AcpSessionInfo> {
-    await this.ensureLoaded()
     const principalId = this.principalId()
     const base = await this.getAgent(agentId)
     const requestedAgent: AcpAgentDefinition = {
@@ -497,7 +406,7 @@ export class AcpAgentManager {
     try {
       if (this.activeSessions.has(key)) await this.closeSession(sessionId)
       const caps = await client.initialize()
-      const saved = resume ? this.persistedSessions.get(key) ?? this.persistedSessions.get(sessionId) : undefined
+      const saved = resume ? await this.state.resumeRecord(key, sessionId) : undefined
       const matchingSession = saved?.agentId === agent.id && saved.cwd === cwd
       const payload = matchingSession && caps.loadSession
         ? await client.loadSession({ sessionId: saved.acpSessionId, cwd, mcpServers }).catch((error: unknown) => {
@@ -516,24 +425,12 @@ export class AcpAgentManager {
         configOptions: payload.configOptions,
         ...(transcript?.length ? { transcript } : {}),
       }
-      const save = this.sessionWrites.then(async () => {
-        const previous = this.persistedSessions.get(key)
-        this.persistedSessions.set(key, {
-          acpSessionId: payload.acpSessionId,
-          agentId: agent.id,
-          cwd,
-          updatedAt: new Date().toISOString(),
-        })
-        try {
-          await this.saveSessions()
-        } catch (error) {
-          if (previous) this.persistedSessions.set(key, previous)
-          else this.persistedSessions.delete(key)
-          throw error
-        }
+      await this.state.saveResumeRecord(key, {
+        acpSessionId: payload.acpSessionId,
+        agentId: agent.id,
+        cwd,
+        updatedAt: new Date().toISOString(),
       })
-      this.sessionWrites = save.catch(() => {})
-      await save
       this.activeSessions.set(key, { client, agent, info, principalId, prompting: false, allowSensitiveOptions })
       return info
     } catch (error) {

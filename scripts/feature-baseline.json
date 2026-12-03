@@ -240,6 +240,7 @@
         "dsh-owned-tool-execution",
         "cli-diagnostics-settings-and-dock-shortcuts",
         "four-built-in-acp-engines-and-custom-presets",
+        "acp-profile-resume-and-transcript-commits-preserve-concurrent-updates",
         "bounded-acp-diagnostics-and-shell-free-windows-launch",
         "antigravity-human-interactive-only",
         "session-acp-engine-picker-in-native-commands-and-independent-side-panes"

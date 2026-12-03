@@ -1693,6 +1693,15 @@
       "controlled": false
     },
     {
+      "path": "packages/dsh-desktop-compat/src/acp/acp-files.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-atomic-write",
+      "line": 3,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/acp/acp-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
@@ -1706,6 +1715,24 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
       "line": 8,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/acp/acp-state-store.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-atomic-write",
+      "line": 3,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/acp/acp-transcript.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-atomic-write",
+      "line": 5,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true

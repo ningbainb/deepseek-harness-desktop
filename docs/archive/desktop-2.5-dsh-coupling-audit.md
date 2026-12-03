@@ -14,7 +14,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | --- | ---: |
 | public-stable | 494 |
 | public-experimental | 229 |
-| compatibility-patch | 88 |
+| compatibility-patch | 91 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -204,8 +204,11 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-client-hmr/src/index.ts | 5 | static-import | @deepseek-ai/dsh-client-connection | yes | public-stable | no |
 | packages/dsh-desktop-client-hmr/src/index.ts | 6 | static-import | @deepseek-ai/dsh-client-modules | yes | public-stable | no |
 | packages/dsh-desktop-client-hmr/src/index.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-desktop-compat/src/acp/acp-files.ts | 3 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/acp/acp-routes.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/acp/acp-routes.ts | 8 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/acp/acp-state-store.ts | 3 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/acp/acp-transcript.ts | 5 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/agent-wsl-tool.ts | 5 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/agent-wsl-tool.ts | 6 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 13 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | yes |

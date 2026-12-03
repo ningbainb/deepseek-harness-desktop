@@ -15,26 +15,17 @@ export interface AcpAgentManagerDeps {
 export declare class AcpAgentManager {
     private readonly ctx;
     private readonly acpDir;
-    private readonly agentsPath;
-    private readonly sessionsPath;
+    private readonly state;
     private readonly launch?;
     private readonly launchResolver;
     private readonly transcripts;
     private readonly probes;
-    private customAgents;
-    private persistedSessions;
-    private sessionWrites;
     private activeSessions;
     private readonly startingSessions;
-    private loading?;
     constructor(ctx: Context, deps?: AcpAgentManagerDeps);
-    private ensureLoaded;
-    private load;
     private childPrivacyPolicy;
     private principalId;
     sessionKey(sessionId: string): string;
-    private saveCustomAgents;
-    private saveSessions;
     listAgents(): Promise<AcpAgentDefinition[]>;
     getAgent(agentId: string): Promise<AcpAgentDefinition>;
     upsertCustomAgent(agent: Omit<AcpAgentDefinition, 'custom'>): Promise<AcpAgentDefinition>;

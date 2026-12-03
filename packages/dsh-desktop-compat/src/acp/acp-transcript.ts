@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { constants } from 'node:fs'
+import { open } from 'node:fs/promises'
+import { join } from 'node:path'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { updateAcpFile } from './acp-files.ts'
 
 const MAX_TRANSCRIPT_BYTES = 2 * 1024 * 1024
 const MAX_MESSAGES = 120
@@ -35,11 +38,16 @@ export class AcpTranscriptStore {
   }
 
   async read(principalId: string, sessionId: string): Promise<AcpTranscriptMessage[]> {
-    const filename = this.filename(principalId, sessionId)
+    return this.readRows(this.filename(principalId, sessionId))
+  }
+
+  private async readRows(filename: string): Promise<AcpTranscriptMessage[]> {
+    let file
     try {
-      const info = await stat(filename)
+      file = await open(filename, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
+      const info = await file.stat()
       if (!info.isFile() || info.size > MAX_TRANSCRIPT_BYTES) throw new Error('ACP transcript size limit exceeded')
-      return (await readFile(filename, 'utf8')).split('\n').filter(Boolean).slice(-MAX_MESSAGES).map(line => {
+      return (await file.readFile('utf8')).split('\n').filter(Boolean).slice(-MAX_MESSAGES).map(line => {
         const entry = JSON.parse(line) as Partial<AcpTranscriptMessage>
         if (typeof entry.id !== 'string' || typeof entry.text !== 'string' || (entry.role !== 'user' && entry.role !== 'assistant')) {
           throw new Error('ACP transcript contains an invalid record')
@@ -49,23 +57,20 @@ export class AcpTranscriptStore {
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return []
       throw error
+    } finally {
+      await file?.close()
     }
   }
 
   async append(principalId: string, sessionId: string, user: string, assistant: string): Promise<void> {
     const filename = this.filename(principalId, sessionId)
-    const rows = await this.read(principalId, sessionId)
-    rows.push({ id: randomUUID(), role: 'user', text: summary(user) })
-    if (assistant.trim()) rows.push({ id: randomUUID(), role: 'assistant', text: summary(assistant) })
-    await mkdir(dirname(filename), { recursive: true, mode: 0o700 })
-    const temp = filename + '.tmp-' + randomUUID()
-    try {
-      await writeFile(temp, rows.slice(-MAX_MESSAGES).map(row => JSON.stringify(row)).join('\n') + '\n', {
-        encoding: 'utf8', mode: 0o600, flag: 'wx',
+    await updateAcpFile(filename, async target => {
+      const rows = await this.readRows(target)
+      rows.push({ id: randomUUID(), role: 'user', text: summary(user) })
+      if (assistant.trim()) rows.push({ id: randomUUID(), role: 'assistant', text: summary(assistant) })
+      await writeFileAtomic(target, rows.slice(-MAX_MESSAGES).map(row => JSON.stringify(row)).join('\n') + '\n', {
+        mode: 0o600, dirMode: 0o700,
       })
-      await rename(temp, filename)
-    } finally {
-      await rm(temp, { force: true })
-    }
+    }, { dirMode: 0o700 })
   }
 }

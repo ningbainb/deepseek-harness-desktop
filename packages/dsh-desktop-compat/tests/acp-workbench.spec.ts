@@ -1,4 +1,4 @@
-import { mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -6,9 +6,122 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import { AcpAgentManager } from '../src/acp/acp-agent-manager.ts'
+import { AcpStateStore } from '../src/acp/acp-state-store.ts'
+import { AcpTranscriptStore, scopedAcpSessionKey } from '../src/acp/acp-transcript.ts'
 import { BUILTIN_ACP_PRESETS, resolveAcpLaunch } from '../src/acp/builtin-presets.ts'
 
 const mockServer = fileURLToPath(new URL('./fixtures/mock-acp-server.mjs', import.meta.url))
+
+it('preserves concurrent transcript entries from two stores sharing a profile', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-transcript-overlap-'))
+  try {
+    const stores = [new AcpTranscriptStore(home), new AcpTranscriptStore(home)]
+    const turns = Array.from({ length: 8 }, (_, index) => ['Question ' + index, 'Answer ' + index])
+    await Promise.all(turns.map(([user, answer], index) => stores[index % 2].append('owner', 'chat', user, answer)))
+    const rows = await stores[0].read('owner', 'chat')
+    expect(rows.map(row => row.text)).toEqual(turns.flat())
+    expect(await stores[1].read('other-owner', 'chat')).toEqual([])
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('merges custom profile edits and sees removals across two live ACP managers', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-custom-overlap-'))
+  const first = new AcpAgentManager(new Context(), { dshHome: home })
+  const second = new AcpAgentManager(new Context(), { dshHome: home })
+  const definition = (id: string) => ({ id, name: id, command: process.execPath, args: [mockServer], authMode: 'custom' as const })
+  try {
+    await Promise.all([first.listAgents(), second.listAgents()])
+    await Promise.all([first.upsertCustomAgent(definition('first')), second.upsertCustomAgent(definition('second'))])
+    expect((await first.listAgents()).filter(row => row.custom).map(row => row.id)).toEqual(['first', 'second'])
+    expect(await second.removeCustomAgent('first')).toBe(true)
+    await expect(first.getAgent('first')).rejects.toMatchObject({ code: 'UNKNOWN_AGENT' })
+    expect((await first.getAgent('second')).command).toBe(process.execPath)
+  } finally {
+    await Promise.all([first.dispose(), second.dispose()])
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('preserves both resume records when preloaded managers start different chats', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-resume-overlap-'))
+  const first = new AcpAgentManager(new Context(), { dshHome: home })
+  const second = new AcpAgentManager(new Context(), { dshHome: home })
+  try {
+    const workspaces = [join(home, 'first-workspace'), join(home, 'second-workspace')]
+    await Promise.all(workspaces.map(path => mkdir(path)))
+    await first.upsertCustomAgent({ id: 'fixture', name: 'Fixture', command: process.execPath, args: [mockServer], authMode: 'custom' })
+    await second.listAgents()
+    const args = { agentId: 'fixture', invocationSource: 'human-interactive' } as const
+    await first.startSession({ ...args, dshSessionId: 'first', cwd: workspaces[0] })
+    const last = await second.startSession({ ...args, dshSessionId: 'second', cwd: workspaces[1] })
+    const state = JSON.parse(await readFile(join(home, 'acp', 'sessions.json'), 'utf8'))
+    expect(Object.keys(state.sessions)).toEqual([
+      scopedAcpSessionKey('desktop-profile', 'first'), scopedAcpSessionKey('desktop-profile', 'second'),
+    ])
+    const resumed = await first.startSession({ ...args, dshSessionId: 'second', cwd: workspaces[1], resume: true })
+    expect(resumed.acpSessionId).toBe(last.acpSessionId)
+  } finally {
+    await Promise.all([first.dispose(), second.dispose()])
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('keeps legacy resume aliases after a profile rewrite without redirecting new built-in sessions', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-legacy-profiles-'))
+  const directory = join(home, 'acp')
+  const manager = new AcpAgentManager(new Context(), { dshHome: home })
+  try {
+    await mkdir(directory)
+    const agent = { command: process.execPath, args: [mockServer], authMode: 'custom' }
+    await writeFile(join(directory, 'agents.json'), JSON.stringify({ version: 1, agents: [
+      { ...agent, id: 'codex', name: 'Old custom Codex' }, { ...agent, id: 'custom-codex', name: 'Existing custom profile' },
+    ] }))
+    const legacy = { agentId: 'codex', acpSessionId: 'legacy-remote-id', cwd: home }
+    await writeFile(join(directory, 'sessions.json'), JSON.stringify({ version: 1, sessions: { legacy } }))
+    const state = new AcpStateStore(directory)
+    const legacyKey = scopedAcpSessionKey('desktop-profile', 'legacy')
+    const builtInKey = scopedAcpSessionKey('desktop-profile', 'built-in')
+    expect((await manager.getAgent('custom-codex-2')).name).toBe('Old custom Codex')
+    expect(await state.resumeRecord(legacyKey, 'legacy')).toMatchObject({ ...legacy, agentId: 'custom-codex-2' })
+    await state.saveResumeRecord(builtInKey, { ...legacy, acpSessionId: 'new-remote-id', updatedAt: new Date().toISOString() })
+    await manager.upsertCustomAgent({ id: 'unrelated', name: 'Unrelated', command: process.execPath, args: [], authMode: 'custom' })
+    const reopened = new AcpStateStore(directory)
+    expect(await reopened.resumeRecord(legacyKey, 'legacy')).toMatchObject({ ...legacy, agentId: 'custom-codex-2' })
+    expect(await reopened.resumeRecord(builtInKey, 'built-in')).toMatchObject({ agentId: 'codex', acpSessionId: 'new-remote-id' })
+  } finally {
+    await manager.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('leaves an unused ACP directory absent when removing a nonexistent profile', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-unused-'))
+  try {
+    const directory = join(home, 'acp')
+    expect(await new AcpStateStore(directory).removeAgent('unknown')).toBe(false)
+    await expect(realpath(directory)).rejects.toMatchObject({ code: 'ENOENT' })
+  } finally {
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('invalidates a ready probe when another manager changes the launch arguments', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-probe-refresh-'))
+  const first = new AcpAgentManager(new Context(), { dshHome: home })
+  const second = new AcpAgentManager(new Context(), { dshHome: home })
+  try {
+    const base = { id: 'fixture', name: 'Fixture', command: process.execPath, authMode: 'custom' as const }
+    await first.upsertCustomAgent({ ...base, args: [mockServer, '--probe-ready'] })
+    expect(await first.probeAgent(base.id, { cwd: home })).toMatchObject({ state: 'ready' })
+    await second.upsertCustomAgent({ ...base, args: [mockServer, '--probe-signed-out'] })
+    expect(await first.probeAgent(base.id, { cwd: home })).toMatchObject({ state: 'not-authenticated' })
+  } finally {
+    await Promise.all([first.dispose(), second.dispose()])
+    await rm(home, { recursive: true, force: true })
+  }
+})
 
 it('registers four built-ins alongside custom agents and verifies installed agent capabilities', async () => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-acp-workbench-'))

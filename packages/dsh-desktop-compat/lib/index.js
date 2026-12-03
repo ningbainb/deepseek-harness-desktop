@@ -10455,74 +10455,22 @@ var AcpClient = class {
 	}
 };
 //#endregion
-//#region src/acp/acp-transcript.ts
-const MAX_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
-const MAX_MESSAGE_CHARS = 2400;
-function scopedAcpSessionKey(principalId, sessionId) {
-	return createHash("sha256").update(JSON.stringify([principalId, sessionId])).digest("hex");
-}
-function summary(text) {
-	const redacted = text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/giu, "[redacted private key]").replace(/\bBearer[ \t]+[A-Za-z0-9_.~+\/=-]+/giu, "Bearer [redacted]").replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret)["']?[ \t]*[:=][ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/giu, "$1[redacted]").replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/gu, "[redacted]").trim();
-	return redacted.length > MAX_MESSAGE_CHARS ? redacted.slice(0, MAX_MESSAGE_CHARS) + "…" : redacted;
-}
-var AcpTranscriptStore = class {
-	directory;
-	constructor(directory) {
-		this.directory = directory;
-	}
-	filename(principalId, sessionId) {
-		const owner = createHash("sha256").update(principalId).digest("hex");
-		return join(this.directory, owner, scopedAcpSessionKey(principalId, sessionId) + ".jsonl");
-	}
-	async read(principalId, sessionId) {
-		const filename = this.filename(principalId, sessionId);
-		try {
-			const info = await stat(filename);
-			if (!info.isFile() || info.size > MAX_TRANSCRIPT_BYTES) throw new Error("ACP transcript size limit exceeded");
-			return (await readFile(filename, "utf8")).split("\n").filter(Boolean).slice(-120).map((line) => {
-				const entry = JSON.parse(line);
-				if (typeof entry.id !== "string" || typeof entry.text !== "string" || entry.role !== "user" && entry.role !== "assistant") throw new Error("ACP transcript contains an invalid record");
-				return {
-					id: entry.id,
-					text: entry.text,
-					role: entry.role
-				};
-			});
+//#region src/acp/acp-files.ts
+function updateAcpFile(path, update, options = {}) {
+	return runOrderedFileOperation(path, async (target) => {
+		if (options.existingOnly) try {
+			await lstat(target);
 		} catch (error) {
-			if (error?.code === "ENOENT") return [];
+			if (error.code === "ENOENT") return void 0;
 			throw error;
 		}
-	}
-	async append(principalId, sessionId, user, assistant) {
-		const filename = this.filename(principalId, sessionId);
-		const rows = await this.read(principalId, sessionId);
-		rows.push({
-			id: randomUUID(),
-			role: "user",
-			text: summary(user)
-		});
-		if (assistant.trim()) rows.push({
-			id: randomUUID(),
-			role: "assistant",
-			text: summary(assistant)
-		});
-		await mkdir(dirname(filename), {
+		else await mkdir(dirname(target), {
 			recursive: true,
-			mode: 448
+			mode: options.dirMode
 		});
-		const temp = filename + ".tmp-" + randomUUID();
-		try {
-			await writeFile(temp, rows.slice(-120).map((row) => JSON.stringify(row)).join("\n") + "\n", {
-				encoding: "utf8",
-				mode: 384,
-				flag: "wx"
-			});
-			await rename(temp, filename);
-		} finally {
-			await rm(temp, { force: true });
-		}
-	}
-};
+		return withFileLock(target, () => update(target));
+	});
+}
 //#endregion
 //#region src/acp/builtin-presets.ts
 const ANTIGRAVITY_ACP_AGENT = {
@@ -10686,8 +10634,189 @@ async function getAcpAuthHint(agentId, env = process.env) {
 	}
 }
 //#endregion
-//#region src/acp/acp-agent-manager.ts
+//#region src/acp/acp-state-store.ts
 const SAFE_AGENT_ID = /^[a-z0-9][a-z0-9_-]{0,47}$/u;
+async function readDocument(path) {
+	let raw;
+	try {
+		raw = await readFile(path, "utf8");
+	} catch (error) {
+		if (error?.code === "ENOENT") return void 0;
+		throw new Error("ACP state file could not be read");
+	}
+	try {
+		const data = JSON.parse(raw);
+		if (isPlainRecord(data) && data.version === 1) return data;
+	} catch {}
+	throw new Error("ACP state file is invalid");
+}
+function writeDocument(path, value) {
+	return writeFileAtomic(path, `${JSON.stringify({
+		version: 1,
+		...value
+	}, null, 2)}\n`, { mode: 384 });
+}
+function isCustomAgent(value) {
+	return isPlainRecord(value) && typeof value.id === "string" && SAFE_AGENT_ID.test(value.id) && value.id !== ANTIGRAVITY_ACP_AGENT.id && typeof value.command === "string" && Array.isArray(value.args);
+}
+function isSavedSession(value) {
+	return isPlainRecord(value) && typeof value.agentId === "string" && typeof value.cwd === "string" && typeof value.acpSessionId === "string";
+}
+var AcpStateStore = class {
+	agentsPath;
+	sessionsPath;
+	constructor(directory) {
+		this.agentsPath = resolve(directory, "agents.json");
+		this.sessionsPath = resolve(directory, "sessions.json");
+	}
+	async agentSnapshot() {
+		const document = await readDocument(this.agentsPath);
+		if (document && !Array.isArray(document.agents)) throw new Error("ACP agent profiles are invalid");
+		const rawAgents = Array.isArray(document?.agents) ? document.agents : [];
+		const agents = /* @__PURE__ */ new Map();
+		const aliases = /* @__PURE__ */ new Map();
+		if (isPlainRecord(document?.legacyAgentIds)) {
+			for (const [from, to] of Object.entries(document.legacyAgentIds)) if (getAcpPreset(from) && from !== ANTIGRAVITY_ACP_AGENT.id && typeof to === "string" && SAFE_AGENT_ID.test(to) && !getAcpPreset(to)) aliases.set(from, to);
+		}
+		const occupied = new Set(rawAgents.flatMap((agent) => isPlainRecord(agent) ? [agent.id] : []));
+		for (const agent of rawAgents.filter(isCustomAgent)) {
+			let id = agent.id;
+			if (getAcpPreset(id)) {
+				id = "custom-" + id;
+				for (let suffix = 2; occupied.has(id); suffix++) id = "custom-" + agent.id + "-" + suffix;
+				occupied.add(id);
+				aliases.set(agent.id, id);
+			}
+			agents.set(id, {
+				...agent,
+				id,
+				custom: true
+			});
+		}
+		return {
+			agents,
+			aliases
+		};
+	}
+	async listAgents() {
+		const snapshot = await this.agentSnapshot().catch(() => void 0);
+		return snapshot ? [...snapshot.agents.values()] : [];
+	}
+	async updateAgents(change, existingOnly = false) {
+		return await updateAcpFile(this.agentsPath, async (path) => {
+			const { agents, aliases } = await this.agentSnapshot();
+			if (!change(agents)) return false;
+			await writeDocument(path, {
+				agents: [...agents.values()],
+				...aliases.size ? { legacyAgentIds: Object.fromEntries(aliases) } : {}
+			});
+			return true;
+		}, { existingOnly }) ?? false;
+	}
+	async setAgent(agent) {
+		await this.updateAgents((agents) => {
+			agents.set(agent.id, agent);
+			return true;
+		});
+	}
+	removeAgent(id) {
+		return this.updateAgents((agents) => agents.delete(id), true);
+	}
+	async readSessions() {
+		const document = await readDocument(this.sessionsPath);
+		if (!document) return {};
+		if (!isPlainRecord(document.sessions)) throw new Error("ACP resume records are invalid");
+		return document.sessions;
+	}
+	async resumeRecord(scopedKey, legacyKey) {
+		const sessions = await this.readSessions().catch(() => ({}));
+		const record = [scopedKey, legacyKey].filter((key) => Object.hasOwn(sessions, key)).map((key) => sessions[key]).find(isSavedSession);
+		if (!record || record.canonicalAgentId === true) return record;
+		const mappedId = (await this.agentSnapshot().catch(() => void 0))?.aliases.get(record.agentId);
+		return mappedId ? {
+			...record,
+			agentId: mappedId
+		} : record;
+	}
+	saveResumeRecord(key, record) {
+		return updateAcpFile(this.sessionsPath, async (path) => {
+			await writeDocument(path, { sessions: {
+				...await this.readSessions(),
+				[key]: {
+					...record,
+					canonicalAgentId: true
+				}
+			} });
+		});
+	}
+};
+//#endregion
+//#region src/acp/acp-transcript.ts
+const MAX_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
+const MAX_MESSAGE_CHARS = 2400;
+function scopedAcpSessionKey(principalId, sessionId) {
+	return createHash("sha256").update(JSON.stringify([principalId, sessionId])).digest("hex");
+}
+function summary(text) {
+	const redacted = text.replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/giu, "[redacted private key]").replace(/\bBearer[ \t]+[A-Za-z0-9_.~+\/=-]+/giu, "Bearer [redacted]").replace(/((?:api[_-]?key|access[_-]?token|refresh[_-]?token|password|client[_-]?secret)["']?[ \t]*[:=][ \t]*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;]+)/giu, "$1[redacted]").replace(/\b(?:sk-[A-Za-z0-9_-]{12,}|gh[pousr]_[A-Za-z0-9_]{20,}|eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)\b/gu, "[redacted]").trim();
+	return redacted.length > MAX_MESSAGE_CHARS ? redacted.slice(0, MAX_MESSAGE_CHARS) + "…" : redacted;
+}
+var AcpTranscriptStore = class {
+	directory;
+	constructor(directory) {
+		this.directory = directory;
+	}
+	filename(principalId, sessionId) {
+		const owner = createHash("sha256").update(principalId).digest("hex");
+		return join(this.directory, owner, scopedAcpSessionKey(principalId, sessionId) + ".jsonl");
+	}
+	async read(principalId, sessionId) {
+		return this.readRows(this.filename(principalId, sessionId));
+	}
+	async readRows(filename) {
+		let file;
+		try {
+			file = await open(filename, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+			const info = await file.stat();
+			if (!info.isFile() || info.size > MAX_TRANSCRIPT_BYTES) throw new Error("ACP transcript size limit exceeded");
+			return (await file.readFile("utf8")).split("\n").filter(Boolean).slice(-120).map((line) => {
+				const entry = JSON.parse(line);
+				if (typeof entry.id !== "string" || typeof entry.text !== "string" || entry.role !== "user" && entry.role !== "assistant") throw new Error("ACP transcript contains an invalid record");
+				return {
+					id: entry.id,
+					text: entry.text,
+					role: entry.role
+				};
+			});
+		} catch (error) {
+			if (error?.code === "ENOENT") return [];
+			throw error;
+		} finally {
+			await file?.close();
+		}
+	}
+	async append(principalId, sessionId, user, assistant) {
+		await updateAcpFile(this.filename(principalId, sessionId), async (target) => {
+			const rows = await this.readRows(target);
+			rows.push({
+				id: randomUUID(),
+				role: "user",
+				text: summary(user)
+			});
+			if (assistant.trim()) rows.push({
+				id: randomUUID(),
+				role: "assistant",
+				text: summary(assistant)
+			});
+			await writeFileAtomic(target, rows.slice(-120).map((row) => JSON.stringify(row)).join("\n") + "\n", {
+				mode: 384,
+				dirMode: 448
+			});
+		}, { dirMode: 448 });
+	}
+};
+//#endregion
+//#region src/acp/acp-agent-manager.ts
 const ACP_PROBE_BUDGET_MS = 2200;
 const ACP_QUICK_PROBE_BUDGET_MS = 150;
 const ACP_PROBE_CACHE_MS = 5 * 6e4;
@@ -10736,83 +10865,23 @@ function resolveAcpHome(explicitHome) {
 	if (envHome && envHome.trim().length > 0) return envHome.trim();
 	return join(homedir(), ".dsh");
 }
-async function atomicWriteJson(filePath, payload) {
-	await mkdir(dirname(filePath), { recursive: true });
-	const temp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-	await writeFile(temp, `${JSON.stringify(payload, null, 2)}\n`, {
-		encoding: "utf8",
-		mode: 384,
-		flag: "wx"
-	});
-	try {
-		await rename(temp, filePath);
-	} catch (error) {
-		await rm(temp, { force: true });
-		throw error;
-	}
-}
 var AcpAgentManager = class {
 	ctx;
 	acpDir;
-	agentsPath;
-	sessionsPath;
+	state;
 	launch;
 	launchResolver;
 	transcripts;
 	probes = /* @__PURE__ */ new Map();
-	customAgents = /* @__PURE__ */ new Map();
-	persistedSessions = /* @__PURE__ */ new Map();
-	sessionWrites = Promise.resolve();
 	activeSessions = /* @__PURE__ */ new Map();
 	startingSessions = /* @__PURE__ */ new Set();
-	loading;
 	constructor(ctx, deps = {}) {
 		this.ctx = ctx;
 		this.acpDir = join(resolveAcpHome(deps.dshHome), "acp");
-		this.agentsPath = join(this.acpDir, "agents.json");
-		this.sessionsPath = join(this.acpDir, "sessions.json");
+		this.state = new AcpStateStore(this.acpDir);
 		this.transcripts = new AcpTranscriptStore(join(this.acpDir, "transcripts"));
 		this.launch = deps.launch;
 		this.launchResolver = deps.resolveLaunch ?? resolveAcpLaunch;
-	}
-	ensureLoaded() {
-		return this.loading ??= this.load();
-	}
-	async load() {
-		const legacyAgents = /* @__PURE__ */ new Map();
-		const rawAgents = await readFile(this.agentsPath, "utf8").catch(() => void 0);
-		if (rawAgents) try {
-			const parsed = JSON.parse(rawAgents);
-			if (parsed.version === 1 && Array.isArray(parsed.agents)) {
-				const existingIds = new Set(parsed.agents.map((agent) => agent?.id));
-				for (const agent of parsed.agents) if (agent && SAFE_AGENT_ID.test(agent.id) && agent.id !== ANTIGRAVITY_ACP_AGENT.id && typeof agent.command === "string" && Array.isArray(agent.args)) {
-					let id = agent.id;
-					if (getAcpPreset(id)) {
-						id = "custom-" + id;
-						for (let suffix = 2; existingIds.has(id); suffix++) id = "custom-" + agent.id + "-" + suffix;
-						existingIds.add(id);
-						legacyAgents.set(agent.id, id);
-					}
-					this.customAgents.set(id, {
-						...agent,
-						id,
-						custom: true
-					});
-				}
-			}
-		} catch {}
-		const rawSessions = await readFile(this.sessionsPath, "utf8").catch(() => void 0);
-		if (rawSessions) try {
-			const parsed = JSON.parse(rawSessions);
-			if (parsed.version === 1 && parsed.sessions) for (const [key, val] of Object.entries(parsed.sessions)) {
-				if (!val || typeof val.agentId !== "string" || typeof val.cwd !== "string" || typeof val.acpSessionId !== "string") continue;
-				const migratedAgentId = legacyAgents.get(val.agentId);
-				this.persistedSessions.set(key, migratedAgentId ? {
-					...val,
-					agentId: migratedAgentId
-				} : val);
-			}
-		} catch {}
 	}
 	childPrivacyPolicy() {
 		return this.ctx.get?.("desktopPrivacyShield");
@@ -10829,32 +10898,17 @@ var AcpAgentManager = class {
 	sessionKey(sessionId) {
 		return scopedAcpSessionKey(this.principalId(), sessionId);
 	}
-	async saveCustomAgents() {
-		await atomicWriteJson(this.agentsPath, {
-			version: 1,
-			agents: [...this.customAgents.values()]
-		});
-	}
-	async saveSessions() {
-		await atomicWriteJson(this.sessionsPath, {
-			version: 1,
-			sessions: Object.fromEntries(this.persistedSessions.entries())
-		});
-	}
 	async listAgents() {
-		await this.ensureLoaded();
-		return [...BUILTIN_ACP_PRESETS, ...this.customAgents.values()];
+		return [...BUILTIN_ACP_PRESETS, ...await this.state.listAgents()];
 	}
 	async getAgent(agentId) {
-		await this.ensureLoaded();
 		const preset = getAcpPreset(agentId);
 		if (preset) return preset;
-		const custom = this.customAgents.get(agentId);
+		const custom = (await this.state.listAgents()).find((agent) => agent.id === agentId);
 		if (!custom) throw new AcpClientError("UNKNOWN_AGENT", `unknown ACP agent: ${agentId}`);
 		return custom;
 	}
 	async upsertCustomAgent(agent) {
-		await this.ensureLoaded();
 		if (!SAFE_AGENT_ID.test(agent.id) || getAcpPreset(agent.id)) throw new AcpClientError("INVALID_AGENT_ID", "invalid or reserved ACP agent id");
 		if (!agent.command?.trim()) throw new AcpClientError("INVALID_AGENT_COMMAND", "ACP agent command is required");
 		const normalized = {
@@ -10866,16 +10920,13 @@ var AcpAgentManager = class {
 			custom: true,
 			...agent.timeoutMs ? { timeoutMs: agent.timeoutMs } : {}
 		};
-		this.customAgents.set(normalized.id, normalized);
+		await this.state.setAgent(normalized);
 		this.probes.delete(normalized.id);
-		await this.saveCustomAgents();
 		return normalized;
 	}
 	async removeCustomAgent(agentId) {
-		await this.ensureLoaded();
-		if (!this.customAgents.delete(agentId)) return false;
+		if (!await this.state.removeAgent(agentId)) return false;
 		this.probes.delete(agentId);
-		await this.saveCustomAgents();
 		return true;
 	}
 	listActiveSessions() {
@@ -10959,13 +11010,19 @@ var AcpAgentManager = class {
 			agentId,
 			state: "not-installed"
 		};
-		const fingerprint = JSON.stringify([launch?.fingerprint ?? base.command, opts.cwd]);
+		const args = launch?.args ?? base.args;
+		const fingerprint = createHash("sha256").update(JSON.stringify([
+			launch?.fingerprint ?? resolved,
+			args,
+			base.env,
+			opts.cwd
+		])).digest("hex");
 		const previous = this.probes.get(agentId);
 		if (!opts.force && previous?.fingerprint === fingerprint && previous.expiresAt > Date.now()) return previous.result;
 		const result = this.runProbe({
 			...base,
 			command: resolved,
-			args: launch?.args ?? base.args
+			args
 		}, opts.cwd, deadline);
 		this.probes.set(agentId, {
 			fingerprint,
@@ -11042,7 +11099,6 @@ var AcpAgentManager = class {
 		}
 	}
 	async startSession({ agentId, cwd, dshSessionId, resume = false, invocationSource, mcpServers = [], commandOverride, authModeOverride, onPermissionRequest, onFsWriteApprove, allowSensitiveOptions = () => false }) {
-		await this.ensureLoaded();
 		const principalId = this.principalId();
 		const base = await this.getAgent(agentId);
 		const requestedAgent = {
@@ -11080,7 +11136,7 @@ var AcpAgentManager = class {
 		try {
 			if (this.activeSessions.has(key)) await this.closeSession(sessionId);
 			const caps = await client.initialize();
-			const saved = resume ? this.persistedSessions.get(key) ?? this.persistedSessions.get(sessionId) : void 0;
+			const saved = resume ? await this.state.resumeRecord(key, sessionId) : void 0;
 			const matchingSession = saved?.agentId === agent.id && saved.cwd === cwd;
 			const payload = matchingSession && caps.loadSession ? await client.loadSession({
 				sessionId: saved.acpSessionId,
@@ -11107,24 +11163,12 @@ var AcpAgentManager = class {
 				configOptions: payload.configOptions,
 				...transcript?.length ? { transcript } : {}
 			};
-			const save = this.sessionWrites.then(async () => {
-				const previous = this.persistedSessions.get(key);
-				this.persistedSessions.set(key, {
-					acpSessionId: payload.acpSessionId,
-					agentId: agent.id,
-					cwd,
-					updatedAt: (/* @__PURE__ */ new Date()).toISOString()
-				});
-				try {
-					await this.saveSessions();
-				} catch (error) {
-					if (previous) this.persistedSessions.set(key, previous);
-					else this.persistedSessions.delete(key);
-					throw error;
-				}
+			await this.state.saveResumeRecord(key, {
+				acpSessionId: payload.acpSessionId,
+				agentId: agent.id,
+				cwd,
+				updatedAt: (/* @__PURE__ */ new Date()).toISOString()
 			});
-			this.sessionWrites = save.catch(() => {});
-			await save;
 			this.activeSessions.set(key, {
 				client,
 				agent,

@@ -9,5 +9,6 @@ export declare class AcpTranscriptStore {
     constructor(directory: string);
     private filename;
     read(principalId: string, sessionId: string): Promise<AcpTranscriptMessage[]>;
+    private readRows;
     append(principalId: string, sessionId: string, user: string, assistant: string): Promise<void>;
 }
