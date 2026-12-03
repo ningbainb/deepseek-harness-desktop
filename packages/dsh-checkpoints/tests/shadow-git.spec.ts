@@ -338,6 +338,34 @@ describe('isolated workspace checkpoints', () => {
     for (const path of paths) expect(await readFile(path, 'utf8')).toBe('after')
   }, 30_000)
 
+  it('restores a selection from turn changes when a deleted file is already absent', async () => {
+    const { workspace, engine } = await fixture(null)
+    const draft = join(workspace, 'draft.txt')
+    const obsolete = join(workspace, 'obsolete.txt')
+    await writeFile(draft, 'original draft')
+    await writeFile(obsolete, 'old notes')
+    const before = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    await rm(obsolete)
+    await engine.capture(workspace, { sessionId, source: 'post-tool', baseCheckpointId: before.checkpointId })
+    await writeFile(draft, 'completed draft')
+    const checkpoint = (await engine.capture(workspace, {
+      sessionId, source: 'post-turn', baseCheckpointId: before.checkpointId,
+    }))!
+    const { files } = await engine.diff(workspace, checkpoint.checkpointId, { against: 'parent' })
+    const paths = files.map(file => file.path)
+    expect(paths).toEqual(['draft.txt', 'obsolete.txt'])
+
+    const unchanged = await engine.previewRestore(workspace, checkpoint.checkpointId, ['obsolete.txt'])
+    expect(unchanged.files).toEqual([])
+    await writeFile(draft, 'later draft')
+    const plan = await engine.previewRestore(workspace, checkpoint.checkpointId, paths)
+    expect(plan.files.map(file => file.path)).toEqual(['draft.txt'])
+    await engine.restore(workspace, { sessionId, checkpointId: checkpoint.checkpointId, paths, token: plan.token })
+    expect(await readFile(draft, 'utf8')).toBe('completed draft')
+    expect(existsSync(obsolete)).toBe(false)
+    await expect(engine.previewRestore(workspace, checkpoint.checkpointId, ['unrelated.txt'])).rejects.toThrow('not part')
+  })
+
   it('restores an exact selection whose paths exceed the Windows command line limit together', async () => {
     const { workspace, engine } = await fixture()
     const dir = ['a', 'b', 'c'].map(letter => letter.repeat(90)).join('/')

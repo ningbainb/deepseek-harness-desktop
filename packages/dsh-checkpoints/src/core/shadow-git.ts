@@ -107,6 +107,13 @@ function findCheckpoint(repository: Repository, id: string): Checkpoint {
   return record
 }
 
+function comparisonBaseTree(manifest: Manifest, checkpoint: Checkpoint, baseId = checkpoint.baseCheckpointId): string {
+  const known = [...manifest.checkpoints, manifest.anchor]
+  const base = known.find(item => baseId && item?.checkpointId === baseId)
+    ?? known.find(item => item?.commitHash === checkpoint.parentHash)
+  return base?.treeHash ?? EMPTY_TREE
+}
+
 function sameEntries(left: ReadonlyMap<string, GitEntry>, right: ReadonlyMap<string, GitEntry>): boolean {
   if (left.size !== right.size) return false
   for (const [path, entry] of left) {
@@ -519,12 +526,8 @@ export class ShadowGit {
     if (options.path) assertWorkspacePath(options.path)
     const result = await this.#open(workspacePath, false, async repository => {
       const target = findCheckpoint(repository, checkpointId)
-      const known = [...repository.manifest.checkpoints, repository.manifest.anchor]
-      const baseId = options.baseCheckpointId ?? target.baseCheckpointId
-      const base = known.find(item => baseId && item?.checkpointId === baseId)
-        ?? known.find(item => item?.commitHash === target.parentHash)
       const working = options.against === 'working' ? await this.#workingTree(repository, signal, true) : undefined
-      const fromHash = working ? target.treeHash : base?.treeHash ?? EMPTY_TREE
+      const fromHash = working ? target.treeHash : comparisonBaseTree(repository.manifest, target, options.baseCheckpointId)
       const toHash = working?.hash ?? target.treeHash
       const before = await this.#entries(repository, fromHash, signal)
       const after = working?.entries ?? await this.#entries(repository, toHash, signal)
@@ -544,9 +547,13 @@ export class ShadowGit {
     const target = await this.#entries(repository, record.treeHash, signal)
     const current = await this.#workingTree(repository, signal, true)
     const chosen = paths ? new Set(paths.toSorted()) : undefined
+    let baseEntries: Map<string, GitEntry> | undefined
     for (const path of chosen ?? []) {
       assertWorkspacePath(path)
-      if (!target.has(path) && !current.entries.has(path)) throw new Error('Selected path is not part of the checkpoint')
+      if (target.has(path) || current.entries.has(path)) continue
+      // A deleted file in the turn diff is already restored when it is still absent.
+      baseEntries ??= await this.#entries(repository, comparisonBaseTree(repository.manifest, record), signal)
+      if (!baseEntries.has(path)) throw new Error('Selected path is not part of the checkpoint')
     }
     let files = await this.#fileChanges(repository, current.hash, record.treeHash, current.entries, target, chosen, signal)
     if (record.skippedLargeFiles.length) {
