@@ -32,6 +32,7 @@ export const CONTROLLED_PREFIXES = Object.freeze([
   'apps/dsh-desktop/src/runtime-subagent-list-compat.mjs',
   'packages/dsh-desktop-pipe-webserver/lib/',
   'packages/dsh-desktop-compat/src/',
+  'packages/dsh-desktop-compat/tests/session-sdk-fixture.ts',
   'packages/dsh-desktop-repair/src/',
   'packages/dsh-privacy-shield/src/host/sdk-adapter.ts',
   'packages/dsh-checkpoints/src/core/sdk-adapter.ts',

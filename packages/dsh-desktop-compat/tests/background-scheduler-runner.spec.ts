@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { AgentModel, type AgentOptions } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { createScheduledSessionFixture, replayScheduledSessionFixture, type SessionEvent } from './session-sdk-fixture.ts'
 
 import { createDesktopTaskBoardHostScheduleRunner } from '../src/background-scheduler-runner.ts'
 import { createQueueRecoveryScheduler } from '../src/recovery.ts'
@@ -244,7 +244,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   it('recovers the original scheduled turn after a prompt edit and a later manual turn', async () => {
     const first = fixture()
     await first.runner.run(input)
-    const session = Session.create(SessionId('task-board-session-1'))
+    const session = createScheduledSessionFixture()
     session.append('turn/start', { turn: 1 })
     session.append('user/message', first.calls.followup[0] as UserMessage, { surfaceOp: 'append' })
     session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
@@ -252,7 +252,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Manual follow-up' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
     session.append('turn/end', { turn: 2, reason: { kind: 'blocked' } })
     const recorded: SessionEvent[] = JSON.parse(JSON.stringify(session.snapshotEvents()))
-    const replayed = Session.create(session.id, recorded, session.header)
+    const replayed = replayScheduledSessionFixture(session, recorded)
     const edited = { ...input, task: { prompt: 'Edited prompt for the next occurrence.' } }
     const resumed = fixture({ persisted: true, replayedEvents: replayed.snapshotEvents() })
 
@@ -296,7 +296,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     const initial = fixture()
     await initial.runner.run(input)
     const message = initial.calls.followup[0] as UserMessage
-    const session = Session.create(SessionId('task-board-session-1'))
+    const session = createScheduledSessionFixture()
     session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
     if (phase === 'cancelled') session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' })
     const resumed = fixture({ persisted: true, replayedEvents: session.snapshotEvents(), queuedMessages: phase === 'pending' ? [message] : [], recoverOnResume: true })
@@ -314,7 +314,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     const initial = fixture()
     await initial.runner.run(input)
     const message = initial.calls.followup[0] as UserMessage
-    const session = Session.create(SessionId('task-board-session-1'))
+    const session = createScheduledSessionFixture()
     if (queued) session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
     const resumed = fixture({
       persisted: true, persistedCwd: 'C:\\old-workspace', replayedEvents: session.snapshotEvents(),
@@ -331,7 +331,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     const initial = fixture({ personalWorkspace })
     await initial.runner.run(routine)
     const message = initial.calls.followup[0] as UserMessage
-    const session = Session.create(SessionId('task-board-session-1'))
+    const session = createScheduledSessionFixture()
     session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
     const resumed = fixture({
       persisted: true, persistedCwd: 'C:\\routines', replayedEvents: session.snapshotEvents(),
@@ -356,7 +356,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   it('awaits an active owner of the same scheduled session before settling its history', async () => {
     const initial = fixture()
     await initial.runner.run(input)
-    const session = Session.create(SessionId('task-board-session-1'))
+    const session = createScheduledSessionFixture()
     session.append('turn/start', { turn: 1 })
     session.append('user/message', initial.calls.followup[0] as UserMessage, { surfaceOp: 'append' })
     const { calls, runner } = fixture({ persisted: true, replayedEvents: session.snapshotEvents(), finishExistingTurn: true })
@@ -367,7 +367,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
 
   it('does not submit or dispose an apparently blank session with unrelated next-step input', async () => {
     const unrelated = createUserMessage({ content: [{ type: 'text', text: 'Manual draft' }], source: { kind: 'user' } })
-    const session = Session.create(SessionId('task-board-session-1'))
+    const session = createScheduledSessionFixture()
     session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [unrelated] })
     const { calls, runner } = fixture({ persisted: true, replayedEvents: session.snapshotEvents(), queuedSteps: [unrelated] })
     expect(await runner.run(input)).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/pending input/u) })
@@ -376,7 +376,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
   })
 
   it('does not attribute a later legacy message to a first turn that ended without one', async () => {
-    const session = Session.create(SessionId('task-board-session-1'))
+    const session = createScheduledSessionFixture()
     session.append('turn/start', { turn: 1 })
     session.append('turn/end', { turn: 1, reason: { kind: 'blocked' } })
     session.append('turn/start', { turn: 2 })

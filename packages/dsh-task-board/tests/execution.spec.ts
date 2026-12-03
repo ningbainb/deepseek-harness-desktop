@@ -5,8 +5,6 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { SessionLiveEventEntry } from '@deepseek-ai/dsh-api-session-controller/client'
-import { SessionSeq, type TurnEndReason } from '@deepseek-ai/dsh-session/types'
 import { BoardController } from '../src/core/controller.ts'
 import { notifyDesktopExecutionSettled } from '../src/client/desktop-notifications.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
@@ -341,12 +339,12 @@ describe('ExecutionService.run', () => {
   it.each(['replaced', 'prepended'])('settles only on a new turn sequence when history is %s', async change => {
     const { env } = makeEnv()
     const events = new FakeEventSource()
-    const ending = (seq: number, turn: number, reason: TurnEndReason): SessionLiveEventEntry => ({
-      type: 'event', event: { type: 'turn/end', seq: SessionSeq(seq), time: NOW, data: { turn, reason } },
+    const ending = (seq: number, turn: number, reason: { kind: 'completed' | 'blocked' }): { event: ExecutionHistoryEvent } => ({
+      event: { type: 'turn/end', seq, time: NOW, data: { turn, reason } },
     })
     const oldEnd = ending(20, 1, { kind: 'completed' })
-    const tail: SessionLiveEventEntry = {
-      type: 'event', event: { type: 'turn/start', seq: SessionSeq(21), time: NOW, data: { turn: 2 } },
+    const tail = {
+      event: { type: 'turn/start', seq: 21, time: NOW, data: { turn: 2 } },
     }
     events.replace(change === 'replaced' ? [oldEnd, tail] : [tail])
     const bind = env.sessions.binding

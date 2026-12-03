@@ -1,6 +1,6 @@
 # Desktop 2.5 DSH coupling audit
 
-Authoritative Desktop version: 6.0.0.
+Authoritative Desktop version: 6.1.0.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
@@ -12,8 +12,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 
 | Classification | Count |
 | --- | ---: |
-| public-stable | 495 |
-| public-experimental | 230 |
+| public-stable | 494 |
+| public-experimental | 229 |
 | compatibility-patch | 85 |
 | private-high-risk | 1 |
 
@@ -67,8 +67,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | apps/dsh-desktop/test/runtime-community-index.test.mjs | 6 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/test/runtime-config-editor.test.mjs | 8 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 11 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 644 | dynamic-import | @deepseek-ai/dsh-llm-deepseek | no | public-stable | no |
-| apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 662 | dynamic-import | @deepseek-ai/dsh-llm-deepseek | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 691 | dynamic-import | @deepseek-ai/dsh-llm-deepseek | no | public-stable | no |
+| apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 709 | dynamic-import | @deepseek-ai/dsh-llm-deepseek | no | public-stable | no |
 | apps/dsh-desktop/test/runtime-permission-presets.test.mjs | 9 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/test/runtime-profile-composition.test.mjs | 10 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/test/runtime-profile-recovery-order.test.mjs | 6 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
@@ -272,7 +272,6 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/src/workspace-file-open-route.ts | 7 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts | 2 | static-import | @deepseek-ai/dsh-agent | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts | 3 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
-| packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts | 4 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/capability-request.spec.ts | 2 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 4 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 5 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | no |
@@ -284,6 +283,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/tests/mcp-sync.spec.ts | 5 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 3 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/session-checkpoint-recovery.spec.ts | 4 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/session-sdk-fixture.ts | 1 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/tests/session-title-checkpoint.spec.ts | 3 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts | 3 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/tool-call-normalization.spec.ts | 4 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | no |
@@ -654,8 +654,6 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-task-board/src/index.ts | 18 | static-import | @deepseek-ai/dsh-settings | yes | public-stable | no |
 | packages/dsh-task-board/src/index.ts | 20 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-task-board/src/index.ts | 21 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
-| packages/dsh-task-board/tests/execution.spec.ts | 8 | static-import | @deepseek-ai/dsh-api-session-controller/client | yes | public-experimental | no |
-| packages/dsh-task-board/tests/execution.spec.ts | 9 | static-import | @deepseek-ai/dsh-session/types | no | public-stable | no |
 | packages/dsh-tool-describe-image/src/attach-routes.ts | 18 | static-import | @deepseek-ai/dsh-attachment | yes | public-stable | no |
 | packages/dsh-tool-describe-image/src/client/DescribeImageSettingsCard.tsx | 11 | static-import | @deepseek-ai/dsh-client-ui-slots | yes | public-stable | no |
 | packages/dsh-tool-describe-image/src/client/DescribeImageSettingsCard.tsx | 12 | static-import | @deepseek-ai/dsh-client-store | yes | public-stable | no |
@@ -921,6 +919,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/direct-start-matrix-runner.mjs | 185 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/direct-start-matrix-runner.mjs | 226 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/history-host-probe.mjs | 70 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/installed-update-download-fixture.mjs | 68 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/installed-upgrade-state-fixture.mjs | 222 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/measure-packaged-memory.mjs | 95 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/measure-profile.mjs | 6 | ensureDesktopProfile |
@@ -962,8 +961,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-conversation-skills.mjs | 48 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-council.mjs | 109 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 13 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 48 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 146 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 51 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 165 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-directory-picker.mjs | 61 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-discovery-surfaces.mjs | 82 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dock-clarity.mjs | 74 | DSH_HOME |
@@ -1033,8 +1032,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-profile-migration.mjs | 245 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/verify-proxy-routing.mjs | 91 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-region-screenshot.mjs | 66 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 296 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 340 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 297 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 341 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 12 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 161 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 409 | DSH_HOME |
@@ -1100,9 +1099,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 194 | profileDir |
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 194 | profileDir |
 | profile-home | apps/dsh-desktop/src/conversation-import/ledger.mjs | 82 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 80 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 80 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 83 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 67 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 67 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 70 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 181 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 201 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 236 | DSH_HOME |
@@ -1111,56 +1110,56 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 128 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 233 | runtimeHome |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 234 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 758 | runtimeHome |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 786 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1417 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1446 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1469 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1471 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1474 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1517 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1574 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1662 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1697 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1698 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1704 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1752 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1757 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1975 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1983 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1986 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2765 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2819 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2851 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2915 | profileDir |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2921 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 87 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 761 | runtimeHome |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 795 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1421 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1450 | resolveRuntimePackages |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1473 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1475 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1478 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1521 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1578 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1666 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1701 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1702 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1708 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1756 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1761 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1979 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1987 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 1990 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2769 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2823 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2855 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2919 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 2925 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 88 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 89 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 90 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 92 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 108 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 91 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 93 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 109 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 110 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 123 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 111 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 124 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 125 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1038 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1039 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1040 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1044 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1045 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 126 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1041 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1042 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1043 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1047 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1048 | profileDir |
 | profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1050 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1119 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1133 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1134 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1139 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1144 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1151 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1158 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1163 | profileDir |
-| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1174 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1053 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1122 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1136 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1137 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1142 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1147 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1154 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1161 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1166 | profileDir |
+| profile-home | apps/dsh-desktop/src/extension-ipc.mjs | 1177 | profileDir |
 | profile-home | apps/dsh-desktop/src/extensions/plugin-compatibility.mjs | 129 | profileDir |
 | profile-home | apps/dsh-desktop/src/extensions/plugin-compatibility.mjs | 131 | profileDir |
 | profile-home | apps/dsh-desktop/src/extensions/plugin-compatibility.mjs | 131 | profileDir |
@@ -1306,8 +1305,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/profile-baseline-quarantine.mjs | 289 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile-baseline-quarantine.mjs | 291 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile-baseline-quarantine.mjs | 318 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile-migration.mjs | 59 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile-migration.mjs | 71 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile-migration.mjs | 61 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile-migration.mjs | 73 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 581 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 599 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 623 | profileDir |
@@ -1386,8 +1385,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/runtime-graph-validator.mjs | 242 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-graph-validator.mjs | 246 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-graph-validator.mjs | 271 | profileDir |
-| profile-home | apps/dsh-desktop/src/runtime-integrity-audit.mjs | 22 | profileDir |
-| profile-home | apps/dsh-desktop/src/runtime-integrity-audit.mjs | 29 | profileDir |
+| profile-home | apps/dsh-desktop/src/runtime-integrity-audit.mjs | 56 | profileDir |
+| profile-home | apps/dsh-desktop/src/runtime-integrity-audit.mjs | 63 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 222 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 223 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 243 | profileDir |
@@ -1452,6 +1451,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/browser-component-preflight-carrier.test.mjs | 26 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/browser-component-preflight-carrier.test.mjs | 74 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/browser-preflight-installer.test.mjs | 25 | DSH_HOME |
+| profile-home | apps/dsh-desktop/test/browser-upgrade-preflight.test.mjs | 35 | DSH_HOME |
+| profile-home | apps/dsh-desktop/test/community-home-migration.test.mjs | 176 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 15 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 15 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 15 | resolveRuntimePackages |
@@ -1469,53 +1470,53 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 7 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 105 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 106 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 81 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 82 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 83 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 95 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1427 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1428 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1429 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1434 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1435 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2068 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2069 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2070 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2071 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2094 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2095 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2096 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2116 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2117 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2118 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2145 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2157 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2160 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2197 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2198 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2199 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2211 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2212 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2223 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2238 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2239 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2240 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2256 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 84 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 85 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 86 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 98 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1481 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1482 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1483 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1488 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 1489 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2180 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2181 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2182 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2183 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2206 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2207 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2208 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2228 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2229 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2230 | profileDir |
 | profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2257 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2269 | profileDir |
 | profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2272 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2273 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2287 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2288 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2315 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2333 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2344 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2354 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2387 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2388 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2394 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2403 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2406 | profileDir |
-| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2407 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2309 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2310 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2311 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2323 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2324 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2335 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2350 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2351 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2352 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2368 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2369 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2384 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2385 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2399 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2400 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2427 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2445 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2456 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2466 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2499 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2500 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2506 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2515 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2518 | profileDir |
+| profile-home | apps/dsh-desktop/test/extension-ipc.test.mjs | 2519 | profileDir |
 | profile-home | apps/dsh-desktop/test/fixtures/context-suite-host.mjs | 28 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/fixtures/context-suite-host.mjs | 34 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/fixtures/context-suite-host.mjs | 41 | DSH_HOME |
@@ -2324,23 +2325,23 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 137 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 142 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 149 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 539 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 540 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 541 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 544 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 546 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 553 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 558 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 564 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 610 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 612 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 713 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/test/runtime-integrity-audit.test.mjs | 11 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-integrity-audit.test.mjs | 19 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 542 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 543 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 544 | profileDir |
-| profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 557 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 542 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 545 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 547 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 554 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 559 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 565 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 611 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 613 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 714 | resolveDshCliPath |
+| profile-home | apps/dsh-desktop/test/runtime-integrity-audit.test.mjs | 12 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-integrity-audit.test.mjs | 20 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 589 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 590 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 591 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-legacy-settings.test.mjs | 604 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-permission-presets.test.mjs | 138 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-permission-presets.test.mjs | 139 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-permission-presets.test.mjs | 140 | profileDir |
@@ -2680,20 +2681,20 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/scripts/verify-runtime-settings-reload.mjs | 292 | restart |
 | runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 741 | stop |
 | runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 746 | start |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 1393 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 1977 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2428 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2749 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2751 | start |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2766 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3247 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3253 | start |
-| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 427 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 446 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1138 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1152 | start |
-| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1351 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1353 | start |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 1397 | recover |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 1981 | recover |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2432 | recover |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2753 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2755 | start |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2770 | recover |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3251 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3257 | start |
+| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 428 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 447 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1141 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1155 | start |
+| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1354 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1356 | start |
 | runtime-lifecycle | apps/dsh-desktop/src/menu.mjs | 82 | restart |
 | runtime-lifecycle | apps/dsh-desktop/src/plugin-recovery.mjs | 923 | stop |
 | runtime-lifecycle | apps/dsh-desktop/src/plugin-recovery.mjs | 931 | start |
@@ -2780,10 +2781,10 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-controller.test.mjs | 1457 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-controller.test.mjs | 1460 | stop |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 86 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 570 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 618 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 711 | stop |
-| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 720 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 571 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 619 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 712 | stop |
+| runtime-lifecycle | apps/dsh-desktop/test/runtime-integration.test.mjs | 721 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-shutdown-control.test.mjs | 120 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-shutdown-control.test.mjs | 132 | stop |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 56 | start |
@@ -2829,8 +2830,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 57 | start |
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 77 | start |
 | session | apps/dsh-desktop/scripts/release-plugins-host-fixture.mjs | 108 | create |
-| session | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 65 | create |
-| session | apps/dsh-desktop/scripts/verify-release-installer.mjs | 77 | get |
+| session | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 69 | create |
+| session | apps/dsh-desktop/scripts/verify-release-installer.mjs | 78 | get |
 | session | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 231 | create |
 | session | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 233 | get |
 | session | apps/dsh-desktop/test/conversation-import/batch-service.test.mjs | 52 | get |
@@ -2959,7 +2960,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | slot | packages/dsh-remote-web-ui/src/client/index.ts | 168 | sidebar.footer.action |
 | slot | packages/dsh-remote-web-ui/src/client/index.ts | 194 | web-ui.plugin.item |
 | slot | packages/dsh-task-board/src/client/index.ts | 118 | web-ui.plugin.item |
-| slot | packages/dsh-tool-describe-image/src/client/index.ts | 99 | web-ui.plugin.item |
+| slot | packages/dsh-tool-describe-image/src/client/index.ts | 96 | web-ui.plugin.item |
 | slot | packages/dsh-value-mode/src/client/index.ts | 238 | web-ui.plugin.item |
 | slot | packages/dsh-value-mode/src/client/index.ts | 261 | conversation.session.header.actions |
 | slot | packages/dsh-web-ui-settings/src/client/ComposerDeliveryMenu.tsx | 105 | conversation.input.right |
