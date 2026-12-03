@@ -19,6 +19,7 @@
 | 桌面与遥测 Worker 的 `exactFields` | 生产者构造事件，value-mode 适配器验证输入。独立部署的 Worker 为历史 schema 2–6 保有自己的字段白名单。可复用测试载荷验证兼容性，接收方仍单独拒绝附带字段。 |
 | 桌面 E2E 的 `rpc`、`createWorkspace`、三组 `dismissStartup` | RPC 的权威测试实现是 `runtime-rpc-fixture.mjs`，覆盖 session.list 的特殊参数、返回 envelope、HTTP 状态及业务失败。创建工作区还要校验 workspaceId 和历史回包形状。七个验收入口通过 dismiss-onboarding-fixture.mjs 处理启动提示。只有可见的目标弹窗及其中的确认按钮可以被点击，首次引导和恢复提示保留各自的正文匹配与等待条件。 |
 | 直启矩阵和旧 localStorage 的 `requiredText`，打包脚本的 `run`、`fileHash`，受管 Git 的 `successfulGitSpawn` | 非空字符串判断留在各入口。macOS/Linux 可共用等待进程退出的执行器，各自负责参数、签名和原生验收。三个 Windows 验收脚本和一项预检测试共用 file-sha256-fixture.mjs 的流式 SHA-256。托管 Git 安装和运行时测试共用成功的子进程替身，仍各自提供预期版本，并单独模拟超时及可执行文件缺失。 |
+| 预检 Node 内联脚本、标签发布 Shell 检查与转发布校验 | 删除三处各自解释的正式资产清单。三个入口共用 finalize-three-platform-receipts.mjs 的流式文件校验与公开清单生成。转发布保留已归档凭据及运行来源的校验。 |
 
 ## 插件路由与状态
 

@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import YAML from 'yaml'
 
-const workflowPath = join(import.meta.dirname, '..', '..', '..', '.github', 'workflows', 'desktop-three-platform-release.yml')
+const repoRoot = join(import.meta.dirname, '..', '..', '..')
+const workflowPath = join(repoRoot, '.github', 'workflows', 'desktop-three-platform-release.yml')
 
 test('macOS and Linux run all three document scenarios against the packaged executable', async () => {
   const { jobs } = YAML.parse(await readFile(workflowPath, 'utf8'))
@@ -91,20 +92,18 @@ test('packaged Windows regression stops when any native validation command fails
   assert.match(regression, /test:regression:e2e:full/u)
 })
 
-test('publication verifies each native checksum receipt before generating the combined receipt', async () => {
-  const workflow = await readFile(workflowPath, 'utf8')
-  const publication = workflow.slice(workflow.lastIndexOf('  publish:'))
-  const combined = publication.indexOf(' > SHA256SUMS.txt')
-
-  assert.ok(combined > 0)
+test('publication verifies each native checksum receipt before generating the combined receipt', async context => {
   for (const receipt of ['SHA256SUMS.txt', 'SHA256SUMS-macos.txt', 'SHA256SUMS-linux.txt']) {
-    const verification = publication.indexOf(`sha256sum -c ${receipt}`)
-    assert.ok(verification >= 0 && verification < combined, `${receipt} must be verified before rewriting checksums`)
+    const state = await releaseFixture(context, 'publish')
+    const manifest = await readFile(join(state.directory, 'release-manifest.json'))
+    const altered = state.receipts[receipt].replace(/^[a-f0-9]{64}/u, '0'.repeat(64))
+    await writeFile(join(state.directory, receipt), altered)
+    const result = state.run()
+    assert.notEqual(result.status, 0, result.stdout)
+    assert.match(result.stderr, /checksum/u)
+    assert.deepEqual(await readFile(join(state.directory, 'release-manifest.json')), manifest)
+    await assert.rejects(readFile(join(state.directory, 'SHA256SUMS-windows.txt')), { code: 'ENOENT' })
   }
-  assert.match(publication, /needs: \[metadata, windows, macos, linux, verify-artifacts\]/u)
-  assert.match(publication, /overwrite_files: false/u)
-  assert.match(publication, /cp SHA256SUMS\.txt SHA256SUMS-windows\.txt/u)
-  assert.ok(publication.indexOf('finalize-three-platform-receipts.mjs') > combined)
 })
 
 test('Windows release runs physical Setup acceptance and a checksum-pinned previous stable upgrade', async () => {
@@ -191,6 +190,10 @@ test('native artifact verification runs on dispatch and publication depends on i
   assert.match(publication.if, /needs\.metadata\.outputs\.publish == 'true'/u)
   assert.match(publication.if, /needs\.verify-artifacts\.result == 'success'/u)
   assert.equal(publication.permissions.contents, 'write')
+  const publishing = publication.steps.find(step => step.uses === 'softprops/action-gh-release@v2')
+  assert.equal(publishing.with.overwrite_files, false)
+  const verifyNative = publication.steps.findIndex(step => step.run?.includes('finalize-three-platform-receipts.mjs'))
+  assert.ok(verifyNative >= 0 && verifyNative < publication.steps.indexOf(publishing))
 })
 
 test('verified promotion downloads the exact preflight assets and publishes the tagged notes after verification', async () => {
@@ -220,20 +223,20 @@ const artifactNames = [
 ]
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
-async function preflightFixture(context) {
-  const workflow = YAML.parse(await readFile(workflowPath, 'utf8'))
-  const verification = workflow.jobs['verify-artifacts']
-  assert.ok(verification, 'dispatch must execute real native artifact verification')
-  const step = verification.steps.find(step => step.name === 'Verify native artifacts and write QA receipt')
-  assert.ok(step, 'native artifact verification must emit its own QA receipt')
-  const source = /^node --input-type=module <<'NODE'\n([\s\S]+)\nNODE\s*$/u.exec(step.run)
-  assert.ok(source, 'the artifact verifier must be executable as a pure Node program')
+async function releaseFixture(context, jobName = 'verify-artifacts') {
+  const { jobs } = YAML.parse(await readFile(workflowPath, 'utf8'))
+  const job = jobs[jobName]
+  const step = job.steps.find(step => step.run?.startsWith('node scripts/finalize-three-platform-receipts.mjs '))
+  assert.ok(step, `${jobName} must run the native artifact verifier`)
+  const [, script, mode, target, versionArg] = step.run.trim().split(/\s+/u)
+  assert.equal(versionArg, '"$DSH_DESKTOP_VERSION"')
+  const download = job.steps.find(step => step.uses === 'actions/download-artifact@v4')
+  assert.equal(target, download.with.path)
+  assert.ok(job.steps.indexOf(download) < job.steps.indexOf(step))
   const root = await mkdtemp(join(tmpdir(), 'workflow-native-artifacts-'))
   context.after(() => rm(root, { recursive: true, force: true }))
-  const directory = join(root, 'preflight-assets')
+  const directory = join(root, target)
   await mkdir(directory)
-  await mkdir(join(root, 'scripts'))
-  await copyFile(join(import.meta.dirname, '..', '..', '..', 'scripts', 'finalize-three-platform-receipts.mjs'), join(root, 'scripts', 'finalize-three-platform-receipts.mjs'))
   const files = artifactNames.map((file, index) => ({ file, bytes: Buffer.from(`synthetic installation asset ${index}\n`) }))
   for (const { file, bytes } of files) await writeFile(join(directory, file), bytes)
   const sums = rows => rows.map(({ file, bytes }) => `${digest(bytes)}  ${file}\n`).join('')
@@ -255,13 +258,21 @@ async function preflightFixture(context) {
     GITHUB_SHA: '1234567890123456789012345678901234567890', GITHUB_EVENT_NAME: 'workflow_dispatch',
     GITHUB_REF: 'refs/tags/desktop-v5.2.0', GITHUB_RUN_ID: '12345', GITHUB_RUN_ATTEMPT: '2',
   }
+  await Promise.all([
+    writeFile(join(directory, 'latest.yml'), 'version: 5.2.0\n'),
+    writeFile(join(directory, `${files[0].file}.blockmap`), 'blockmap'),
+    ...[['distribution-artifacts-macos-arm64.json', files.slice(1, 3)], ['distribution-artifacts-linux-x64.json', files.slice(3)]]
+      .map(([file, assets]) => writeFile(join(directory, file), JSON.stringify({ sourceCommit: env.GITHUB_SHA,
+        version: env.DSH_DESKTOP_VERSION, files: assets.map(({ file, bytes }) => ({ file, size: bytes.length, sha256: digest(bytes) })) }))),
+  ])
   return { directory, files, receipts, manifest, env,
-    run: () => spawnSync(process.execPath, ['--input-type=module', '--eval', source[1]], { cwd: directory, env, encoding: 'utf8', windowsHide: true }),
+    run: () => spawnSync(process.execPath, [join(repoRoot, script), mode, target, env.DSH_DESKTOP_VERSION],
+      { cwd: root, env, encoding: 'utf8', windowsHide: true }),
   }
 }
 
 test('dispatch verifies three user installers and the internal macOS updater ZIP at the exact run without publishing', async context => {
-  const state = await preflightFixture(context)
+  const state = await releaseFixture(context)
   const result = state.run()
   assert.equal(result.status, 0, result.stderr)
   const receipt = JSON.parse(await readFile(join(state.directory, 'preflight-receipt.json'), 'utf8'))
@@ -294,7 +305,7 @@ test('dispatch verifies three user installers and the internal macOS updater ZIP
 for (const file of artifactNames) {
   for (const mutation of ['missing', 'tampered']) {
     test(`preflight refuses a ${mutation} native installation asset: ${file}`, async context => {
-      const state = await preflightFixture(context)
+      const state = await releaseFixture(context)
       if (mutation === 'missing') await rm(join(state.directory, file))
       else await writeFile(join(state.directory, file), 'tampered native asset')
       const result = state.run()
@@ -307,7 +318,7 @@ for (const file of artifactNames) {
 
 for (const receiptFile of ['SHA256SUMS.txt', 'SHA256SUMS-macos.txt', 'SHA256SUMS-linux.txt']) {
   test(`preflight refuses an altered original native receipt: ${receiptFile}`, async context => {
-    const state = await preflightFixture(context)
+    const state = await releaseFixture(context)
     await writeFile(join(state.directory, receiptFile), state.receipts[receiptFile].replace(/^[a-f0-9]{64}/u, '0'.repeat(64)))
     const result = state.run()
     assert.notEqual(result.status, 0, result.stdout)
@@ -316,11 +327,12 @@ for (const receiptFile of ['SHA256SUMS.txt', 'SHA256SUMS-macos.txt', 'SHA256SUMS
   })
 }
 
-for (const mutation of ['duplicate-checksum', 'unexpected-checksum', 'wrong-manifest-version', 'tampered-manifest', 'failed-native-job']) {
+for (const mutation of ['duplicate-checksum', 'unexpected-checksum', 'malformed-checksum', 'wrong-manifest-version', 'tampered-manifest', 'failed-native-job']) {
   test(`preflight refuses ${mutation} instead of writing a successful QA receipt`, async context => {
-    const state = await preflightFixture(context)
+    const state = await releaseFixture(context)
     if (mutation === 'duplicate-checksum') await writeFile(join(state.directory, 'SHA256SUMS.txt'), state.receipts['SHA256SUMS.txt'].repeat(2))
     if (mutation === 'unexpected-checksum') await writeFile(join(state.directory, 'SHA256SUMS.txt'), `${digest(state.files[0].bytes)}  unexpected.exe\n`)
+    if (mutation === 'malformed-checksum') await writeFile(join(state.directory, 'SHA256SUMS.txt'), state.receipts['SHA256SUMS.txt'].replace('  ', ' '))
     if (mutation === 'wrong-manifest-version') {
       state.manifest.version = '5.1.0'
       await writeFile(join(state.directory, 'release-manifest.json'), JSON.stringify(state.manifest))

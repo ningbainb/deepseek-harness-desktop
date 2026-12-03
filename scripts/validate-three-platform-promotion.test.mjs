@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 import { validatePromotionSource, prepareVerifiedReleaseAssets } from './validate-three-platform-promotion.mjs'
 
 const repository = 'ningbainb/deepseek-harness-desktop'
@@ -11,6 +14,8 @@ const commit = 'c0711f974b159ad930cc7d1a6da0826fca3c6d2f'
 const runId = '44649325773'
 const version = '5.3.5'
 const platformJobs = ['windows', 'macos', 'linux']
+const runNode = promisify(execFile)
+const finalizeScript = fileURLToPath(new URL('./finalize-three-platform-receipts.mjs', import.meta.url))
 
 function sourceFixture() {
   return {
@@ -85,6 +90,50 @@ test('promotion verifies exact preflight bytes and preserves original checksums'
   await prepareVerifiedReleaseAssets(fixture)
   assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS-windows.txt'), 'utf8'), fixture.rows[0])
   assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows.join(''))
+})
+
+test('preflight, tag publication and verified promotion produce the same public manifest', async context => {
+  const fixture = await assetFixture(context)
+  const preflightDirectory = join(fixture.qaDirectory, '..', 'preflight')
+  const tagDirectory = join(fixture.qaDirectory, '..', 'tag')
+  await Promise.all([cp(fixture.nativeDirectory, preflightDirectory, { recursive: true }),
+    cp(fixture.nativeDirectory, tagDirectory, { recursive: true })])
+  const env = { ...process.env, GITHUB_SHA: commit, GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: '1',
+    GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', DSH_DESKTOP_PUBLISH: 'false',
+    DSH_DESKTOP_NATIVE_RESULTS: JSON.stringify(Object.fromEntries(platformJobs.map(platform => [platform, { result: 'success' }]))) }
+  await runNode(process.execPath, [finalizeScript, 'preflight', preflightDirectory, version], { env })
+  await runNode(process.execPath, [finalizeScript, 'native', tagDirectory, version], {
+    env: { ...env, GITHUB_EVENT_NAME: 'push', GITHUB_REF: `refs/tags/desktop-v${version}`, DSH_DESKTOP_PUBLISH: 'true' },
+  })
+  const receipt = JSON.parse(await readFile(join(preflightDirectory, 'preflight-receipt.json'), 'utf8'))
+  assert.deepEqual(receipt.userInstallers, [fixture.installerNames[0], fixture.installerNames[1], fixture.installerNames[3]])
+  assert.deepEqual(receipt.internalUpdaterFiles, [fixture.installerNames[2]])
+  await prepareVerifiedReleaseAssets({ ...fixture, qaDirectory: preflightDirectory })
+  for (const file of ['release-manifest.json', 'SHA256SUMS.txt', 'SHA256SUMS-windows.txt']) {
+    const expected = await readFile(join(fixture.nativeDirectory, file))
+    assert.deepEqual(await readFile(join(preflightDirectory, file)), expected)
+    assert.deepEqual(await readFile(join(tagDirectory, file)), expected)
+  }
+})
+
+test('native finalization rejects a partial platform checksum before editing public files', async context => {
+  const fixture = await assetFixture(context)
+  const manifest = await readFile(join(fixture.nativeDirectory, 'release-manifest.json'))
+  await writeFile(join(fixture.nativeDirectory, 'SHA256SUMS-macos.txt'), fixture.rows[1])
+  await assert.rejects(runNode(process.execPath, [finalizeScript, 'native', fixture.nativeDirectory, version], {
+    env: { ...process.env, GITHUB_SHA: commit },
+  }), /native checksum entry count mismatch/u)
+  assert.deepEqual(await readFile(join(fixture.nativeDirectory, 'release-manifest.json')), manifest)
+  assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows[0])
+})
+
+test('promotion with corrupt archived checksums leaves the downloaded manifest and Windows checksums intact', async context => {
+  const fixture = await assetFixture(context)
+  const manifest = await readFile(join(fixture.nativeDirectory, 'release-manifest.json'))
+  await writeFile(join(fixture.qaDirectory, 'SHA256SUMS.txt'), fixture.rows[0])
+  await assert.rejects(prepareVerifiedReleaseAssets(fixture), /Archived combined checksum bytes mismatch/u)
+  assert.deepEqual(await readFile(join(fixture.nativeDirectory, 'release-manifest.json')), manifest)
+  assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows[0])
 })
 
 for (const mutation of ['wrong commit', 'other attempt', 'tampered installer', 'tampered native checksum', 'unexpected asset']) {
