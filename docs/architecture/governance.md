@@ -33,7 +33,7 @@
 | 名称与目录 | npm name 是包标识，目录和安装位置由 pnpm 提供；新插件和宿主/客户端半区遵循 packages/AGENTS.md | 导出的 packages 图、包级类型检查、dsh-imports:check |
 | 公共基础设施 | shared/tsdown.client.ts 管构建预设，family-package-manifests.mjs 管插件家族清单发现 | 发布、文档、链接、质量和运行时图测试 |
 | 三端正式版资产 | desktop-distribution-layout.mjs 定义安装包、更新资源和原生分发凭据名称。finalize-three-platform-receipts.mjs 负责正式资产集合及公开清单 | 三端工作流、分发凭据、转发布及官网契约测试 |
-| 正式版标签与版本下限 | website/desktop-release-version.mjs 提供浏览器和 CI 可直接读取的版本规则。版本下限脚本负责 Git 标签证据，运行时更新器负责 SemVer 优先级 | 正式版元数据、版本下限、安装验收及官网测试 |
+| 桌面标签与版本下限 | shared/desktop/desktop-release-version.mjs 管理标签语法和版本数字段。网站与桌面使用同步副本，Git 版本下限脚本负责版本证据 | 发布元数据、版本下限、安装验收、更新发现及官网测试 |
 | 桌面更新通道 | release-channel.mjs 管理 Stable、Beta 和更新元数据的映射。update-mirrors.mjs 管理下载线路。偏好存储保留缺失、损坏及显式选择的状态 | 通道偏好、更新器、三端打包参数及发布清单测试 |
 | 发布下载地址 | shared/desktop/release-downloads.mjs 管理发布仓库、GitHub 资产路径和内置 CDN。官网保存已验收标签，桌面按下载线路探测与回退 | 官网检查、受管副本门禁、更新器镜像路由测试 |
 | 测试与交付 | 插件构建与单测、结构门禁、源码 Electron E2E、原生平台打包分层执行。发布验收以原生作业为准 | 根 verify、desktop:regression:e2e、三端 release 工作流 |
@@ -72,6 +72,7 @@
 26. 三端打包参数、发布清单和更新器使用同一通道映射及平台元数据文件名。缺失或损坏的旧偏好回退到 Stable，显式提交的无效值报错。全新预发行安装和预发行打包各有独立的默认值判定。下载线路解析供偏好存储和镜像路由复用。
 27. 下载地址代码以受管副本进入安装包和独立 Pages 站点。官网用已验收标签决定是否公开镜像链接，桌面客户端探测读到下载样本后才将线路标为健康。内置镜像归属 Desktop 发布仓库，用户指定的代理规则保留各自的路径模式。探测记录用于排序，失败后依序尝试备用线路。
 28. 桌面正式版和独立 Beta 作业共用发布元数据入口。Beta 发布要求精确匹配的预发行标签推送。无依赖的 release-channel-contract.mjs 供发布作业、打包清理和运行时共用，release-channel.mjs 负责完整 SemVer 比较和用户既有状态。
+29. 桌面的公开 GitHub 提供方沿用 electron-updater 的下载和正式版发现。Beta 发现通过受管标签规则读取同一项目的预发行与正式资产，校对元数据版本并保留原标签。平台缺少 Beta 更新文件时读取可用候选，正式版补充查询使用有限等待时间。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

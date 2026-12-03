@@ -30,7 +30,11 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 111)
+  assert.equal(entries.length, 113)
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/desktop/desktop-release-version.mjs').map(entry => entry.target), [
+    join(REPO_ROOT, 'apps/dsh-desktop/src/desktop-release-version.mjs'),
+    join(REPO_ROOT, 'website/desktop-release-version.mjs'),
+  ])
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/desktop/release-downloads.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/release-downloads.mjs'),
     join(REPO_ROOT, 'website/release-downloads.mjs'),

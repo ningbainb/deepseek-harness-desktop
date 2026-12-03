@@ -2,12 +2,12 @@ import { appendFile, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { updaterChannelFor } from '../apps/dsh-desktop/src/release-channel-contract.mjs'
-import { STABLE_DESKTOP_TAG_PREFIX, parseDesktopVersionCore, stableDesktopVersionFromTag } from '../website/desktop-release-version.mjs'
+import { BETA_DESKTOP_TAG_PREFIX, STABLE_DESKTOP_TAG_PREFIX, parseDesktopVersionCore, stableDesktopVersionFromTag } from '../website/desktop-release-version.mjs'
 
 const PREVIEW_LABEL = /^(?:rc|beta|alpha|test)\.(?:0|[1-9]\d*)$/u
 const TAG_REF_PREFIX = 'refs/tags/'
 const STABLE_TAG_REF_PREFIX = `${TAG_REF_PREFIX}${STABLE_DESKTOP_TAG_PREFIX}`
-const BETA_TAG_REF_PREFIX = `${TAG_REF_PREFIX}desktop-beta-v`
+const BETA_TAG_REF_PREFIX = `${TAG_REF_PREFIX}${BETA_DESKTOP_TAG_PREFIX}`
 
 export function classifyDesktopReleaseMetadata({ eventName, ref, version } = {}) {
   const parsed = parseDesktopVersionCore(version)

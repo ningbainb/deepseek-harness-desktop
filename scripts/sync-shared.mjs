@@ -23,6 +23,11 @@ export const REPO_ROOT = resolve(SCRIPT_DIR, '..')
  */
 const MANIFEST = [
   {
+    file: 'desktop-release-version.mjs',
+    source: 'shared/desktop/desktop-release-version.mjs',
+    targets: ['apps/dsh-desktop/src/desktop-release-version.mjs', 'website/desktop-release-version.mjs'],
+  },
+  {
     file: 'release-downloads.mjs',
     source: 'shared/desktop/release-downloads.mjs',
     targets: ['apps/dsh-desktop/src/release-downloads.mjs', 'website/release-downloads.mjs'],

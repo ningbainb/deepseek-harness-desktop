@@ -1866,6 +1866,7 @@
         "windows-installer-timing-separates-preflight-extraction-promotion-and-cache",
         "packaged-integrity-canonicalizes-payload-paths-and-rejects-symlink-escapes",
         "builder-generated-windows-update-provider-channel-cache-and-signature-metadata-gated-before-compression",
+        "beta-discovery-uses-project-tags-original-download-paths-and-available-platform-metadata",
         "no-http-ready-address",
         "carrier-neutral-web-route-adapter-with-explicit-exit-condition",
         "pipe-websocket-duplex-frame-and-close-lifecycle",
@@ -1874,7 +1875,8 @@
         "bounded-fragmented-stream-values",
         "large-history-snapshot-reassembly"
       ],
-      "e2eScript": "scripts/verify-runtime-pipe.mjs"
+      "e2eScript": "scripts/verify-runtime-pipe.mjs",
+      "unitTests": ["test/desktop-github-updates.test.mjs"]
     },
     {
       "id": "desktop-next-navigation",

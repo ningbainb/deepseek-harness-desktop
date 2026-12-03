@@ -202,7 +202,7 @@ import { attachWindowStatePersistence, loadWindowStateForRestore } from './windo
 import { ConversationImportService } from './conversation-import/service.mjs'
 import { createUpdateShutdownCoordinator } from './update-shutdown-coordinator.mjs'
 import { DESKTOP_DISTRIBUTION_IDENTITY, desktopDeepLink } from './distribution-identity.mjs'
-import { assertPackagedUpdateIdentity } from './update-identity.mjs'
+import { loadVerifiedPackagedUpdateConfiguration } from './update-identity.mjs'
 import {
   createDesktopWindowFactory,
   createMainWindow,
@@ -3408,10 +3408,10 @@ export async function startElectronApp(metadata) {
   let autoUpdater
   if (updateAvailability.enabled) {
     try {
-      if (app.isPackaged) {
-        await assertPackagedUpdateIdentity(join(process.resourcesPath, 'app-update.yml'))
-      }
-      autoUpdater = await loadElectronAutoUpdater(app)
+      const configuration = app.isPackaged
+        ? await loadVerifiedPackagedUpdateConfiguration(join(process.resourcesPath, 'app-update.yml'))
+        : undefined
+      autoUpdater = await loadElectronAutoUpdater(app, { configuration })
       rendererPrivacy.attach(autoUpdater.netSession)
     } catch (error) {
       autoUpdater = undefined

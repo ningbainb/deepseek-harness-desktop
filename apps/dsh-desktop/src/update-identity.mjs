@@ -16,7 +16,16 @@ export function assertUpdateIdentity(value, expected = DESKTOP_DISTRIBUTION_IDEN
   return Object.freeze({ provider: value.provider, owner: value.owner, repo: value.repo })
 }
 
+async function readPackagedUpdateConfiguration(path) {
+  return YAML.parse(await readFile(path, 'utf8'))
+}
+
+export async function loadVerifiedPackagedUpdateConfiguration(path) {
+  const configuration = await readPackagedUpdateConfiguration(path)
+  assertUpdateIdentity(configuration)
+  return configuration
+}
+
 export async function assertPackagedUpdateIdentity(path) {
-  const source = await readFile(path, 'utf8')
-  return assertUpdateIdentity(YAML.parse(source))
+  return assertUpdateIdentity(await readPackagedUpdateConfiguration(path))
 }

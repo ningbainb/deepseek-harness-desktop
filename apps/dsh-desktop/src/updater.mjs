@@ -531,15 +531,16 @@ export async function targetVolumeUpdaterCache(installDirectory) {
   return undefined
 }
 
-export async function loadElectronAutoUpdater(app) {
+export async function loadElectronAutoUpdater(app, { configuration } = {}) {
   const electronUpdater = await import('electron-updater')
+  let updater
   if (process.platform === 'win32' && app?.isPackaged) {
     const baseCachePath = await targetVolumeUpdaterCache(dirname(app.getPath('exe')))
     if (baseCachePath) {
       const NsisUpdater = electronUpdater.NsisUpdater ?? electronUpdater.default?.NsisUpdater
       const require = createRequire(import.meta.url)
       const { ElectronHttpExecutor } = require('electron-updater/out/electronHttpExecutor')
-      const updater = new NsisUpdater(undefined, {
+      updater = new NsisUpdater(undefined, {
         baseCachePath,
         isPackaged: true,
         appUpdateConfigPath: join(process.resourcesPath || dirname(app.getPath('exe')), 'app-update.yml'),
@@ -557,8 +558,12 @@ export async function loadElectronAutoUpdater(app) {
       if (typeof updater.httpExecutor?.request !== 'function') {
         throw new Error('Windows updater httpExecutor did not initialize properly')
       }
-      return updater
     }
   }
-  return electronUpdater.autoUpdater || electronUpdater.default?.autoUpdater
+  updater ??= electronUpdater.autoUpdater || electronUpdater.default?.autoUpdater
+  if (configuration) {
+    const { configureDesktopReleaseProvider } = await import('./desktop-github-updates.mjs')
+    configureDesktopReleaseProvider(updater, configuration)
+  }
+  return updater
 }

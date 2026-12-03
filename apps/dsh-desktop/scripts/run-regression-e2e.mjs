@@ -359,6 +359,18 @@ const CORE_SUITES = [
     args: [],
   }] : []),
   {
+    name: 'Desktop Update Channel & Release Feed',
+    script: '--test',
+    args: [
+      'test/desktop-github-updates.test.mjs',
+      'test/packaged-update-config.test.mjs',
+      'test/release-channel.test.mjs',
+      'test/update-identity.test.mjs',
+      'test/update-mirrors.test.mjs',
+      'test/updater.test.mjs',
+    ],
+  },
+  {
     name: 'Direct-Start Matrix & Repair Unit Integration',
     script: '--test',
     args: [
@@ -371,7 +383,6 @@ const CORE_SUITES = [
       'test/profile-settings-preservation.test.mjs',
       'test/plugin-staging.test.mjs',
       'test/user-plugin-archive.test.mjs',
-      'test/packaged-update-config.test.mjs',
       'test/package-win-stages.test.mjs',
       'test/runtime-pipe.test.mjs',
       'test/runtime-pipe-framing.test.mjs',
