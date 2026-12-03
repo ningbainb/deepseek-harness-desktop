@@ -273,6 +273,7 @@
         "scoped-reciprocal-rank-fusion",
         "recoverable-derived-index",
         "conversation-turn-search-and-workspace-knowledge",
+        "quick-history-search-clears-stale-results-and-cancels-empty-queries",
         "worker-sqlite-and-scoped-vec0-knn-preselect-authorized-rowids",
         "knowledge-v2-sqlite-catalog-migrates-independent-of-the-derived-index"
       ],

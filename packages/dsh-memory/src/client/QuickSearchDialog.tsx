@@ -73,15 +73,12 @@ export function QuickSearchDialog({ t, onOpenSession }: {
   useEffect(() => {
     if (!open) return
     const trimmed = query.trim()
-    if (!trimmed) {
-      setHits(undefined)
-      setError(false)
-      return
-    }
+    setHits(undefined)
+    setError(false)
+    setBusy(Boolean(trimmed))
+    if (!trimmed) return
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      setBusy(true)
-      setError(false)
       void postLocalSearch<{ hits: SessionMatch[] }>('sessions', {
         query: trimmed,
         workspaceId: workspaceId || undefined,

@@ -179,6 +179,33 @@ try {
   }
   assert.equal((await post('sessions', { query, limit: 5 }, false)).status, 403, 'a browser request without the explicit local-search header is rejected')
 
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
+  const quickSearch = page.getByRole('dialog', { name: '搜索历史对话' })
+  const searchBox = quickSearch.getByRole('searchbox')
+  const results = quickSearch.getByRole('list')
+  await searchBox.fill(query)
+  await results.getByText(workspaces[0].name + '路标', { exact: false }).first().waitFor({ timeout })
+  // Hold only the replacement query so clearing the input always cancels an in-flight request.
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.fetch = (input, init) => {
+      if (String(input).endsWith('/api/dsh-local-search/sessions') && JSON.parse(init.body).query === 'pending search fixture') {
+        window.fetch = original
+        window.quickSearchFixtureSignal = init.signal
+        return new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }))
+      }
+      return original.call(window, input, init)
+    }
+  })
+  await searchBox.fill('pending search fixture')
+  await page.waitForFunction(() => Boolean(window.quickSearchFixtureSignal), undefined, { timeout })
+  await quickSearch.getByRole('status').waitFor({ timeout })
+  await results.waitFor({ state: 'hidden', timeout })
+  await searchBox.fill('')
+  await page.waitForFunction(() => window.quickSearchFixtureSignal.aborted, undefined, { timeout })
+  await quickSearch.getByRole('status').waitFor({ state: 'hidden', timeout })
+  await quickSearch.getByRole('button', { name: '关闭' }).click({ timeout })
+
   const primary = workspaces[0]
   const added = await post('sources', { operation: 'add', workspaceId: primary.workspaceId, path: knowledgeFile })
   assert.equal(added.status, 200, JSON.stringify(added.data))
