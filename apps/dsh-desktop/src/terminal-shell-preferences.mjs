@@ -1,13 +1,14 @@
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
+import { writeFileAtomic } from './atomic-write-adapter.mjs'
 import { normalizeTerminalShellId } from './terminal-session.mjs'
 
 export class TerminalShellPreferencesStore {
+  #writeQueue = Promise.resolve()
+
   constructor(path) {
     if (typeof path !== 'string' || path.length === 0) throw new TypeError('terminal shell preferences path is required')
     this.path = path
-    this.writeQueue = Promise.resolve()
   }
 
   async load() {
@@ -21,18 +22,10 @@ export class TerminalShellPreferencesStore {
 
   save(value) {
     const shellId = normalizeTerminalShellId(value)
-    const operation = this.writeQueue.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true })
-      const temporary = `${this.path}.${process.pid}.${Date.now()}.tmp`
-      try {
-        await writeFile(temporary, `${JSON.stringify({ shellId })}\n`, { flag: 'wx' })
-        await rename(temporary, this.path)
-      } finally {
-        await rm(temporary, { force: true }).catch(() => {})
-      }
-      return shellId
+    const operation = this.#writeQueue.then(() => {
+      return writeFileAtomic(this.path, `${JSON.stringify({ shellId })}\n`, { mode: 0o666 })
     })
-    this.writeQueue = operation.catch(() => {})
-    return operation
+    this.#writeQueue = operation.catch(() => {})
+    return operation.then(() => shellId)
   }
 }

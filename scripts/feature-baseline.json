@@ -1340,6 +1340,7 @@
         "sidebar-terminal-entry-prefers-desktop",
         "terminal-open-is-idempotent",
         "terminal-shell-choice-persisted-and-allowlisted",
+        "terminal-shell-preference-writes-use-unique-atomic-staging-files",
         "agent-pwsh-and-wsl-per-call-choice",
         "agent-wsl-one-shot-approval-and-distro-validation",
         "agent-wsl-user-controlled-off-ask-allow-policy",
