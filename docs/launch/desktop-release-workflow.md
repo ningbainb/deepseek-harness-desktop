@@ -41,7 +41,7 @@ The committed telemetry resource is inert. The official release, Beta, and Previ
 
 ## Signing and publication
 
-When certificate material is configured, missing credentials, an invalid Authenticode signature, or a missing timestamp fails before publication. Without certificate material, an unsigned community release is allowed, and the manifest records `unsigned`. The installer hash remains the baseline integrity check.
+The Windows Beta workflow uses the [shared signing policy](../../apps/dsh-desktop/src/release-signing.mjs) before dependency installation. It passes a boolean requirement to the installer build and verification jobs. With signing required, missing credentials, an invalid Authenticode signature, or a missing timestamp fails before publication. Without certificate material, an unsigned community release is allowed, and the manifest records `unsigned`. The installer hash remains the baseline integrity check.
 
 An authorized maintainer must compare the intended channel with updater metadata and inspect the installer, `SHA256SUMS.txt`, `release-manifest.json`, and actual signature state from the same Release. Never overwrite a public tag or asset to hide a failed gate.
 

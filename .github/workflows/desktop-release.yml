@@ -26,19 +26,11 @@ jobs:
         run: node scripts/desktop-release-metadata.mjs --beta
       - name: Select Windows signing policy
         id: signing
-        shell: pwsh
         env:
           CSC_LINK: ${{ secrets.CSC_LINK }}
           WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
           CSC_NAME: ${{ vars.CSC_NAME }}
-        run: |
-          $certificateMaterial = @(
-            $env:CSC_LINK
-            $env:WIN_CSC_LINK
-            $env:CSC_NAME
-          ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
-          $required = if (@($certificateMaterial).Count -gt 0) { 'true' } else { 'false' }
-          "required=$required" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        run: node apps/dsh-desktop/src/release-signing.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
       - run: pnpm verify

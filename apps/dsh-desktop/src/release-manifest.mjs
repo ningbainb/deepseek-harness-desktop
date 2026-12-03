@@ -9,6 +9,7 @@ import { parseDocument } from 'yaml'
 
 import { DESKTOP_API_VERSION } from './desktop-contract.mjs'
 import { UPDATE_CHANNELS, defaultReleaseChannel, parseUpdateChannel, updaterMetadataFileFor } from './release-channel.mjs'
+import { assertSigningConfiguration } from './release-signing.mjs'
 
 const executeFile = promisify(execFile)
 const APP_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -55,34 +56,8 @@ function updaterSha512(content) {
   return createHash('sha512').update(content).digest('base64')
 }
 
-function requiredSigningValue(value) {
-  const normalized = normalizedEnvironmentValue(value)
-  if (normalized === '') return false
-  if (normalized === 'true' || normalized === '1') return true
-  if (normalized === 'false' || normalized === '0') return false
-  throw new TypeError('REQUIRE_SIGNING must be true or false')
-}
-
 function normalizedEnvironmentValue(value) {
   return typeof value === 'string' ? value.trim().toLowerCase() : ''
-}
-
-/** Report configuration without returning certificate material. */
-export function releaseSigningConfiguration(environment = process.env) {
-  const required = requiredSigningValue(environment?.REQUIRE_SIGNING)
-  const source = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_NAME'].find((name) => (
-    typeof environment?.[name] === 'string' && environment[name].trim().length > 0
-  ))
-  return Object.freeze({ required, configured: source !== undefined, source })
-}
-
-/** Enforce certificate presence only when a caller deliberately enables release signing. */
-export function assertSigningConfiguration(environment = process.env) {
-  const configuration = releaseSigningConfiguration(environment)
-  if (configuration.required && !configuration.configured) {
-    throw new Error('REQUIRE_SIGNING=true requires CSC_LINK, WIN_CSC_LINK, or CSC_NAME')
-  }
-  return configuration
 }
 
 function normalizeOptionalSignatureText(value) {

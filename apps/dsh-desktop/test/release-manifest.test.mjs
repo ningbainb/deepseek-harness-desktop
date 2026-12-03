@@ -1,24 +1,25 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { parse } from 'yaml'
 
 import {
-  assertSigningConfiguration,
   collectReleaseArtifactNames,
   collectWindowsExecutablePaths,
   createReleaseManifest,
   defaultReleaseChannel,
   defaultReleaseMetadata,
-  releaseSigningConfiguration,
   verifyReleaseManifest,
   writeReleaseChecksums,
   verifyWindowsExecutableSignatures,
   verifyWindowsSignature,
 } from '../src/release-manifest.mjs'
+import { assertSigningConfiguration, releaseSigningConfiguration } from '../src/release-signing.mjs'
 
 const appDirectory = join(dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -229,21 +230,81 @@ test('signing configuration permits unsigned development but requires a certific
   )
 })
 
+test('Beta signing selection runs before dependencies are installed and writes only a boolean', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-signing-policy-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const cli = join(directory, 'release-signing.mjs')
+  await copyFile(new URL('../src/release-signing.mjs', import.meta.url), cli)
+  const githubOutput = join(directory, 'github-output')
+  const systemEnv = process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}
+  const secret = 'synthetic-certificate-value'
+  const fixtures = [
+    [{ REQUIRE_SIGNING: 'true' }, false],
+    [{ CSC_LINK: ' \t ', WIN_CSC_LINK: '', CSC_NAME: ' ', CSC_KEY_PASSWORD: secret }, false],
+    [{ CSC_LINK: secret }, true],
+    [{ WIN_CSC_LINK: secret, REQUIRE_SIGNING: 'false' }, true],
+    [{ CSC_NAME: secret }, true],
+  ]
+  const expected = []
+  for (const [env, required] of fixtures) {
+    const result = spawnSync(process.execPath, [cli], {
+      cwd: directory, encoding: 'utf8',
+      env: { ...systemEnv, GITHUB_OUTPUT: githubOutput, ...env },
+    })
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(result.stdout + result.stderr, '')
+    expected.push('required=' + required + '\n')
+  }
+  assert.equal(await readFile(githubOutput, 'utf8'), expected.join(''))
+  const missingOutput = spawnSync(process.execPath, [cli], {
+    cwd: directory, encoding: 'utf8', env: { ...systemEnv, CSC_LINK: secret },
+  })
+  assert.equal(missingOutput.status, 1)
+  assert.match(missingOutput.stderr, /GITHUB_OUTPUT is required/u)
+  assert.doesNotMatch(missingOutput.stdout + missingOutput.stderr, /synthetic-certificate-value/u)
+})
+
+test('Windows packaging honors the explicit signing policy passed by CI', () => {
+  const cli = fileURLToPath(new URL('../src/release-manifest.mjs', import.meta.url))
+  const systemEnv = process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}
+  const fixture = 'synthetic-certificate-value'
+  const check = (env) => spawnSync(process.execPath, [cli, '--assert-signing'], {
+    cwd: appDirectory, encoding: 'utf8', env: { ...systemEnv, ...env },
+  })
+
+  const optional = check({ REQUIRE_SIGNING: '0', CSC_NAME: fixture })
+  assert.equal(optional.status, 0, optional.stderr)
+  assert.equal(optional.stdout.trim(), 'signing configuration: optional (CSC_NAME)')
+  const required = check({ REQUIRE_SIGNING: '1', WIN_CSC_LINK: fixture })
+  assert.equal(required.status, 0, required.stderr)
+  assert.equal(required.stdout.trim(), 'signing configuration: required (WIN_CSC_LINK)')
+  const missing = check({ REQUIRE_SIGNING: 'true', WIN_CSC_LINK: '  ' })
+  assert.equal(missing.status, 1)
+  assert.match(missing.stderr, /REQUIRE_SIGNING=true requires/u)
+})
+
 test('official Desktop tag releases require signing only when certificate material is configured', async () => {
   const desktopPackage = JSON.parse(await readFile(join(import.meta.dirname, '..', 'package.json'), 'utf8'))
   const workflow = await readFile(
     join(import.meta.dirname, '..', '..', '..', '.github', 'workflows', 'desktop-release.yml'),
     'utf8',
   )
-  assert.match(workflow, /- name: Select Windows signing policy\s+id: signing/u)
-  assert.match(workflow, /CSC_LINK: \$\{\{ secrets\.CSC_LINK \}\}/u)
-  assert.match(workflow, /WIN_CSC_LINK: \$\{\{ secrets\.WIN_CSC_LINK \}\}/u)
-  assert.match(workflow, /CSC_NAME: \$\{\{ vars\.CSC_NAME \}\}/u)
-  assert.match(workflow, /\$env:CSC_LINK/u)
-  assert.match(workflow, /\$env:WIN_CSC_LINK/u)
-  assert.match(workflow, /\$env:CSC_NAME/u)
-  assert.match(workflow, /"required=\$required"/u)
-  assert.equal((workflow.match(/REQUIRE_SIGNING: \$\{\{ steps\.signing\.outputs\.required \}\}/gu) ?? []).length, 3)
+  const { steps } = parse(workflow).jobs.build
+  const policy = steps.find(step => step.id === 'signing')
+  assert.equal(policy.run, 'node apps/dsh-desktop/src/release-signing.mjs')
+  assert.deepEqual(policy.env, {
+    CSC_LINK: '${{ secrets.CSC_LINK }}',
+    WIN_CSC_LINK: '${{ secrets.WIN_CSC_LINK }}',
+    CSC_NAME: '${{ vars.CSC_NAME }}',
+  })
+  const policyIndex = steps.indexOf(policy)
+  const nodeSetup = steps.findIndex(step => step.uses?.startsWith('actions/setup-node@'))
+  assert.ok(nodeSetup >= 0 && nodeSetup < policyIndex)
+  assert.ok(policyIndex < steps.findIndex(step => step.run?.startsWith('pnpm install')))
+  assert.deepEqual(steps
+    .filter(step => step.env?.REQUIRE_SIGNING === '${{ steps.signing.outputs.required }}')
+    .map(step => step.run.split(' ').at(-1)), ['pack:win', 'release:signatures:verify', 'release:manifest:verify'])
+  assert.equal(steps.find(step => step.name === 'Package unsigned direct-start candidate').env.REQUIRE_SIGNING, 'false')
   assert.doesNotMatch(workflow, /REQUIRE_SIGNING: 'true'/u)
   assert.match(workflow, /pack:win/u)
   assert.doesNotMatch(workflow, /- name: Write checksums/u)
