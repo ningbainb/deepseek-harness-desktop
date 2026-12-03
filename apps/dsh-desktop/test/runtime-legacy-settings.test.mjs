@@ -10,6 +10,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createVolatile } from '@deepseek-ai/cosmokit'
 import { boot, composeEntries, createRuntimeResolution, loadProfileDirectory, PluginPackages } from '@deepseek-ai/dsh-app-boot'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
+import { createDesktopConfigEditor } from '../src/runtime-config-identity.mjs'
 import DesktopLegacySettings, {
   adaptRuntimeLegacySettingsPatches,
   diagnoseRuntimeLegacySettingsHealth,
@@ -108,6 +109,52 @@ test('legacy model beats bundle defaults while explicit config and provider secr
   assert.deepEqual(result.deferredSections, ['unknown-plugin'])
   assert.equal(entries.get('ui-settings-general').config.welcomeNoticeVersion, 7)
   assert.deepEqual(legacy, parse(source.toString('utf8')))
+})
+
+test('profile catalog overrides and explicit model lists take precedence as separate catalog modes on restore', () => {
+  const tuning = { 'current-model': { maxTokens: 8192 } }
+  const manual = [{ id: 'manual-model', input: ['text', 'image'] }]
+  const legacy = { 'llm-pi-ai': { providers: {
+    anthropic: { apiKeyEnv: 'SAVED_REF', models: [{ id: 'early-model' }] },
+    openai: { apiKeyEnv: 'OLD_REF', modelOverrides: { 'early-model': { maxTokens: 64 } } },
+    custom: { baseURL: 'https://example.invalid', models: manual },
+  } } }
+  const profile = { id: 'llm-pi-ai', config: { providers: {
+    anthropic: { modelOverrides: tuning },
+    openai: { apiKeyEnv: 'CURRENT_REF', models: manual },
+  } } }
+  const result = planRuntimeLegacySettings(legacy, [...bundle, profile])
+  const entries = composeEntries([...bundle, profile, ...result.overrides])
+  assert.deepEqual(entries.find(entry => entry.id === 'llm-pi-ai').config.providers, {
+    anthropic: { apiKeyEnv: 'SAVED_REF', modelOverrides: tuning },
+    openai: { apiKeyEnv: 'CURRENT_REF', models: manual },
+    custom: { baseURL: 'https://example.invalid', models: manual },
+  })
+})
+
+test('saving Restore defaults in the provider editor keeps the inherited catalog on the next legacy import', async () => {
+  const id = 'llm-pi-ai'
+  const custom = { models: [{ id: 'handwritten', maxTokens: 10000 }] }
+  const before = { providers: { anthropic: { apiKeyEnv: 'MY_KEY', models: [{ id: 'old' }] }, custom } }
+  const entry = { options: { id, name: '@deepseek-ai/dsh-llm-pi-ai', config: before } }
+  class Editor {
+    entries() { return [entry] }
+    async edit(target, change) { target.options.config = change(structuredClone(target.options.config), {}) }
+  }
+  const DesktopEditor = createDesktopConfigEditor(Editor)
+  const editor = new DesktopEditor({ get: () => undefined })
+  await editor.edit(entry, current => {
+    delete current.providers.anthropic.models
+    return current
+  })
+  const saved = entry.options.config
+  assert.equal(Object.hasOwn(saved.providers.anthropic, 'models'), false)
+  const profile = { id, config: saved }
+  const result = planRuntimeLegacySettings({ [id]: before }, [...bundle, profile])
+  const next = composeEntries([...bundle, profile, ...result.overrides]).find(row => row.id === id).config
+  assert.equal(Object.hasOwn(next.providers.anthropic, 'models'), false)
+  assert.equal(next.providers.anthropic.apiKeyEnv, 'MY_KEY')
+  assert.deepEqual(next.providers.custom, custom)
 })
 
 test('transaction preserves imported and every existing verified receipt byte for byte', async testContext => {

@@ -244,6 +244,21 @@ export async function verifyRuntimeLegacySettingsHealth(ctx, options) {
   return (await diagnoseRuntimeLegacySettingsHealth(ctx, options)).healthy
 }
 
+function preserveProviderCatalogMode(config, current) {
+  if (!record(current?.providers) || !record(config?.providers)) return
+  for (const [id, profile] of Object.entries(current.providers)) {
+    const merged = config.providers[id]
+    if (!record(profile) || !record(merged)) continue
+    // A non-empty models list replaces the pi-ai catalog. modelOverrides customizes
+    // the inherited catalog. An older choice cannot coexist with the current one.
+    if (Array.isArray(profile.models) && profile.models.length && !Object.hasOwn(profile, 'modelOverrides')) {
+      delete merged.modelOverrides
+    } else if (record(profile.modelOverrides) && !Object.hasOwn(profile, 'models')) {
+      delete merged.models
+    }
+  }
+}
+
 export function planRuntimeLegacySettings(sections, patches) {
   if (!record(sections)) throw new Error('Legacy settings must contain a section object')
   const entries = indexEntries(composeEntries(patches))
@@ -264,6 +279,7 @@ export function planRuntimeLegacySettings(sections, patches) {
     const inherited = overrides.get(id)?.config ?? entry.config ?? {}
     const current = explicit.get(id)
     const config = current === undefined ? merge(inherited, values) : merge(merge(inherited, values), current)
+    if (id === 'llm-pi-ai') preserveProviderCatalogMode(config, current)
     if (!isDeepStrictEqual(config, inherited)) overrides.set(id, { id, config })
   }
   return { overrides: [...overrides.values()], deferredSections }

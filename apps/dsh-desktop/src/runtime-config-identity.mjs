@@ -79,6 +79,27 @@ function configurationFacade(actual, nameFor) {
   })
 }
 
+function retainCatalogReset(change) {
+  return (current, inherited) => {
+    // An editor may modify its current draft in place.
+    const listed = Object.entries(current.providers ?? {})
+      .filter(([, profile]) => Array.isArray(profile?.models) && profile.models.length > 0)
+    const next = change(current, inherited)
+    let providers
+    for (const [id] of listed) {
+      const profile = next.providers?.[id]
+      if (!profile || typeof profile !== 'object' || Array.isArray(profile)
+        || Object.hasOwn(profile, 'models') || Object.hasOwn(profile, 'modelOverrides')
+        || inherited.providers?.[id]?.models || inherited.providers?.[id]?.modelOverrides) continue
+      // An empty override map explicitly inherits the installed pi-ai catalog.
+      // Retain that choice across imports of the old settings.yaml models list.
+      providers ??= { ...next.providers }
+      providers[id] = { ...profile, modelOverrides: {} }
+    }
+    return providers ? { ...next, providers } : next
+  }
+}
+
 export function createDesktopConfigEditor(ConfigEditor) {
   return class DesktopConfigEditor extends ConfigEditor {
     constructor(ctx) {
@@ -99,7 +120,9 @@ export function createDesktopConfigEditor(ConfigEditor) {
       this.entries = () => super.entries().map(project)
       this.edit = async (entry, change) => {
         const actual = facadeToActual.get(entry) ?? entry
-        return super.edit(super.entries().includes(actual) ? project(actual) : entry, change)
+        const target = super.entries().includes(actual) ? project(actual) : entry
+        const providerEdit = actual.options.id === 'llm-pi-ai' && actual.options.name === '@deepseek-ai/dsh-llm-pi-ai'
+        return super.edit(target, providerEdit ? retainCatalogReset(change) : change)
       }
     }
   }

@@ -1161,6 +1161,7 @@
         "registered-migratable-settings-reject-non-object-before-mutation",
         "settings-imported-and-live-source-byte-preservation",
         "legacy-model-provider-config-health-commit-and-rollback",
+        "current-provider-catalog-choice-persists-after-legacy-restore",
         "live-profile-reload-preserves-settings-adapter",
         "official-permission-service-preserves-full-user-ask-and-explicit-user-presets",
         "desktop-permission-default-selection-survives-restart-without-changing-process-knobs",
