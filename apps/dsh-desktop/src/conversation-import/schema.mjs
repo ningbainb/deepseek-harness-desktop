@@ -100,6 +100,9 @@ export const IMPORT_LIMITS = Object.freeze({
   // Prefer the most recently modified sessions and keep one query bounded
   // even when the source directory contains years of history.
   MAX_SEARCH_TOTAL_BYTES: 512 * 1024 * 1024,
+  // Compressed transcripts are searched up to these decoded-prefix limits.
+  MAX_SEARCH_DECODED_FILE_BYTES: 32 * 1024 * 1024,
+  MAX_SEARCH_DECODED_TOTAL_BYTES: 512 * 1024 * 1024,
   MAX_FIELD_LENGTH_CHARS: 500 * 1024, // 500k chars per field
   MAX_PROJECTS: 200,
   MAX_SESSIONS_PER_PROJECT: 1000,

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import test from 'node:test'
+import { createZstdDecompress, zstdCompressSync } from 'node:zlib'
 
 import { IMPORT_LIMITS } from '../../src/conversation-import/schema.mjs'
 import { searchTranscriptContent } from '../../src/conversation-import/transcript-search.mjs'
@@ -108,4 +109,56 @@ test('transcript search does not read bytes appended after reserving a file rang
     },
   })
   assert.deepEqual(results, [])
+})
+
+test('decoded search counts UTF-8 bytes and clips the final chunk to the per-archive allowance', async t => {
+  const archives = ['after-limit.zst', 'within-limit.zst']
+  const results = await withFileStats(t, async () => ({ size: 12, mtimeMs: 0 }),
+    () => searchTranscriptContent('hit', () => archives, {
+      isCompressed: () => true,
+      maxDecodedFileBytes: 6,
+      maxDecodedTotalBytes: 100,
+      openReaders(file) {
+        const chunks = file === archives[0] ? ['研\n', 'hit\n'] : ['hit\n']
+        return { reader: Readable.from(chunks.map(chunk => Buffer.from(chunk))) }
+      },
+    }))
+  assert.deepEqual(results, ['within-limit.zst'])
+})
+
+test('decoded archive readers share one allowance without using ordinary transcript ranges', async t => {
+  const files = ['archive-1.zst', 'archive-2.zst', 'archive-3.zst', 'plain.jsonl']
+  const results = await withFileStats(t, async () => ({ size: 12, mtimeMs: 0 }),
+    () => searchTranscriptContent('hit', () => files, {
+      isCompressed: file => file.endsWith('.zst'),
+      maxDecodedFileBytes: 4,
+      maxDecodedTotalBytes: 8,
+      openReaders: () => ({ reader: Readable.from([Buffer.from('hit\n')]) }),
+    }))
+  assert.ok(results.includes('plain.jsonl'))
+  assert.equal(results.filter(file => file.endsWith('.zst')).length, 2)
+})
+
+test('a real archive closes its decoder and input after reaching the decoded cutoff without a hit', async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'dsh-import-decoded-cutoff-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const file = join(root, 'archive.jsonl.zst')
+  const prefix = '普通会话开头\n'
+  await fs.writeFile(file, zstdCompressSync(Buffer.from(prefix + 'late match\n')))
+  let reader
+  let raw
+  const results = await searchTranscriptContent('late match', () => [file], {
+    isCompressed: () => true,
+    maxDecodedFileBytes: Buffer.byteLength(prefix),
+    openReaders(path, options) {
+      raw = createReadStream(path, options)
+      reader = createZstdDecompress()
+      raw.once('error', error => reader.destroy(error))
+      raw.pipe(reader)
+      return { reader, raw }
+    },
+  })
+  assert.deepEqual(results, [])
+  assert.equal(reader?.closed, true)
+  assert.equal(raw?.closed, true)
 })
