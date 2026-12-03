@@ -73,16 +73,23 @@ async function listSiblingBackups(targetPath) {
 async function resolveExtraBackups(extraPaths) {
   const resolved = []
   for (const cand of extraPaths) {
+    const { path, verify } = typeof cand === 'string' ? { path: cand } : cand
     try {
-      const info = await lstat(cand)
+      const info = await lstat(path)
       if (!info.isFile() || info.isSymbolicLink()) continue
-      resolved.push({ path: cand, name: basename(cand), info, consume: false })
+      resolved.push({ path, name: basename(path), info, consume: false, verify })
     } catch {
       // Ignore missing paths.
     }
   }
   resolved.sort((left, right) => right.info.mtimeMs - left.info.mtimeMs)
   return resolved
+}
+
+async function* recoveryCandidates(targetPath, extraBackupPaths) {
+  yield* await listSiblingBackups(targetPath)
+  const paths = typeof extraBackupPaths === 'function' ? await extraBackupPaths() : extraBackupPaths
+  yield* await resolveExtraBackups(paths)
 }
 
 function sameFileVersion(before, after) {
@@ -138,11 +145,7 @@ export async function recoverAtomicWriteBackup(targetPath, {
     }
   }
 
-  const backups = [
-    ...(await listSiblingBackups(targetPath)),
-    ...(await resolveExtraBackups(extraBackupPaths)),
-  ]
-  for (const candidate of backups) {
+  for await (const candidate of recoveryCandidates(targetPath, extraBackupPaths)) {
     let bytes
     try {
       bytes = await readFile(candidate.path)
@@ -151,6 +154,11 @@ export async function recoverAtomicWriteBackup(targetPath, {
       continue
     }
     if (!validate(bytes)) continue
+    try {
+      if (candidate.verify && !await candidate.verify(bytes)) continue
+    } catch {
+      continue
+    }
     if (!sameFileVersion(currentFile, await lstatIfPresent(targetPath))) return { action: 'unchanged' }
     const previousMode = currentFile ? currentFile.mode & 0o777 : undefined
     if (currentFile) {
@@ -251,14 +259,13 @@ export async function recoverPowerLossStartupState({
       onlyRecoverPowerLossBytes: true,
       quarantineIfCorrupt: false,
     })
-    const settingsExtra = await listMigrationSettingsBackups(dshHome)
     targets.push({
       label: 'settings.yaml',
       path: join(dshHome, 'settings.yaml'),
       validate: isValidYamlBytes,
       onlyRecoverPowerLossBytes: true,
       quarantineIfCorrupt: false,
-      extraBackupPaths: settingsExtra,
+      extraBackupPaths: () => listMigrationSettingsBackups(dshHome),
     })
     for (const rel of ['cordis.patch.yml', join('profiles', 'desktop', 'cordis.patch.yml')]) {
       targets.push({

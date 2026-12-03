@@ -4,10 +4,11 @@ import { dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { withFileLock, writeFileAtomic, writeJsonAtomic } from './atomic-write-adapter.mjs'
 import { captureMigrationBackup, readVerifiedMigrationBackup } from './desktop-migration-backup.mjs'
+import { migrationJournalStates } from './desktop-migration-versions.mjs'
 import { isPlainRecord } from './plain-record.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
 
-export const DESKTOP_MIGRATION_STATES = Object.freeze(['PREPARED', 'COMMITTED', 'ROLLED_BACK'])
+export { DESKTOP_MIGRATION_STATES } from './desktop-migration-versions.mjs'
 
 function assertExpectedMarker(current, expected, operation, allowFingerprintOnly = false) {
   if (!expected) return
@@ -27,7 +28,7 @@ export class DesktopMigrationJournal {
   #name
   #writeOptions
 
-  constructor({ dshHome, desktopVersion, migrationVersion, backupFiles, states = DESKTOP_MIGRATION_STATES, name, dirMode }) {
+  constructor({ dshHome, desktopVersion, migrationVersion, backupFiles, states = migrationJournalStates(migrationVersion), name, dirMode }) {
     if (typeof dshHome !== 'string' || dshHome.length === 0) throw new TypeError('dshHome is required')
     this.dshHome = dshHome
     this.desktopVersion = desktopVersion

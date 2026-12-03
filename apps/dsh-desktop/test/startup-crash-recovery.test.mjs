@@ -4,8 +4,11 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { captureMigrationBackup } from '../src/desktop-migration-backup.mjs'
+import { DESKTOP_V42_BACKUP_FILES, DESKTOP_V42_MIGRATION_VERSION, DesktopV42Migration } from '../src/desktop-v42-migration.mjs'
 import {
   isPowerLossCorruptBytes,
+  isValidYamlBytes,
   recoverAtomicWriteBackup,
   recoverPowerLossStartupState,
 } from '../src/startup-crash-recovery.mjs'
@@ -146,6 +149,95 @@ test('startup recovers settings from a Community backup and keeps the source byt
   assert.equal(await readFile(target, 'utf8'), siblingBytes)
   assert.equal(await readFile(backup, 'utf8'), payload)
   await assert.rejects(readFile(sibling), { code: 'ENOENT' })
+})
+
+for (const journal of [true, false]) {
+  test(`startup skips changed, parseable migration settings with${journal ? '' : 'out'} a matching journal`, async t => {
+    const { dshHome } = await fixture(t)
+    const settings = join(dshHome, 'settings.yaml')
+    const versionRoot = join(dshHome, 'community', 'backups', DESKTOP_V42_MIGRATION_VERSION)
+    const capture = () => captureMigrationBackup(dshHome, DESKTOP_V42_MIGRATION_VERSION, DESKTOP_V42_BACKUP_FILES)
+    await writeFile(settings, 'model: verified-old\n')
+    const { metadata: old } = await capture()
+    const oldBackup = join(versionRoot, old.backupId, 'settings.yaml')
+    await utimes(oldBackup, 1700000000, 1700000000)
+    await writeFile(settings, 'model: verified-new\n')
+    const latest = journal
+      ? await new DesktopV42Migration({ dshHome }).prepare()
+      : (await capture()).metadata
+    const latestBackup = join(versionRoot, latest.backupId, 'settings.yaml')
+    await writeFile(latestBackup, 'model: changed-data\n')
+    await utimes(latestBackup, 1700000020, 1700000020)
+    await writeFile(settings, Buffer.alloc(16))
+
+    assert.deepEqual((await recoverPowerLossStartupState({ dshHome })).restored, ['settings.yaml'])
+    assert.equal(await readFile(settings, 'utf8'), 'model: verified-old\n')
+    assert.equal(await readFile(latestBackup, 'utf8'), 'model: changed-data\n')
+  })
+}
+
+test('a matching migration journal can verify settings even when another archived file is damaged', async t => {
+  const { dshHome } = await fixture(t)
+  const settings = join(dshHome, 'settings.yaml')
+  await writeFile(settings, 'model: verified\n')
+  const other = 'profiles/desktop/package.json'
+  await writeFile(join(dshHome, other), '{"name":"profile"}\n')
+  const marker = await new DesktopV42Migration({ dshHome }).prepare()
+  await writeFile(join(dshHome, 'community', 'backups', marker.migration, marker.backupId, other), 'damaged')
+  await writeFile(settings, Buffer.alloc(16))
+
+  assert.deepEqual((await recoverPowerLossStartupState({ dshHome })).restored, ['settings.yaml'])
+  assert.equal(await readFile(settings, 'utf8'), 'model: verified\n')
+})
+
+test('an incomplete settings checksum falls back to the published content ID', async t => {
+  const { dshHome } = await fixture(t)
+  const settings = join(dshHome, 'settings.yaml')
+  await writeFile(settings, 'model: verified\n')
+  const migration = new DesktopV42Migration({ dshHome })
+  const marker = await migration.prepare()
+  await writeFile(migration.markerPath, JSON.stringify({
+    ...marker, backupHashes: { ...marker.backupHashes, 'settings.yaml': 'incomplete' },
+  }))
+  await writeFile(settings, Buffer.alloc(16))
+
+  assert.deepEqual((await recoverPowerLossStartupState({ dshHome })).restored, ['settings.yaml'])
+  assert.equal(await readFile(settings, 'utf8'), 'model: verified\n')
+})
+
+test('settings added to a backup with recorded absence are not eligible for recovery', async t => {
+  const { dshHome } = await fixture(t)
+  const settings = join(dshHome, 'settings.yaml')
+  await writeFile(join(dshHome, 'profiles', 'desktop', 'package.json'), '{"name":"profile"}\n')
+  const marker = await new DesktopV42Migration({ dshHome }).prepare()
+  const backup = join(dshHome, 'community', 'backups', marker.migration, marker.backupId, 'settings.yaml')
+  await writeFile(backup, 'model: not-in-the-snapshot\n')
+
+  assert.deepEqual((await recoverPowerLossStartupState({ dshHome })).restored, [])
+  await assert.rejects(readFile(settings), { code: 'ENOENT' })
+  assert.equal(await readFile(backup, 'utf8'), 'model: not-in-the-snapshot\n')
+})
+
+test('startup can still verify a historical 4.1 backup without a journal', async t => {
+  const { dshHome } = await fixture(t)
+  const legacyDirectory = join(dshHome, 'community', 'backups', 'desktop-v4.1.0', '83dc5619d0ce76e30775')
+  await mkdir(legacyDirectory, { recursive: true })
+  await writeFile(join(legacyDirectory, 'settings.yaml'), 'model: original\n')
+
+  assert.deepEqual((await recoverPowerLossStartupState({ dshHome })).restored, ['settings.yaml'])
+  assert.equal(await readFile(join(dshHome, 'settings.yaml'), 'utf8'), 'model: original\n')
+})
+
+test('external backups are not inspected for intact settings or after sibling recovery', async t => {
+  const { dshHome } = await fixture(t)
+  const settings = join(dshHome, 'settings.yaml')
+  const payload = 'model: current\n'
+  const options = { extraBackupPaths: () => assert.fail('external discovery must stay lazy'), validate: isValidYamlBytes }
+  await writeFile(settings, payload)
+  assert.equal((await recoverAtomicWriteBackup(settings, options)).action, 'intact')
+  await writeFile(settings, Buffer.alloc(16))
+  await writeFile(`${settings}.bak-1`, payload)
+  assert.equal((await recoverAtomicWriteBackup(settings, options)).action, 'restored-backup')
 })
 
 test('restores a read-only target and preserves the backup mode', async t => {

@@ -1,20 +1,11 @@
 import { join } from 'node:path'
 import { writeFileAtomic } from './atomic-write-adapter.mjs'
-import { DESKTOP_MIGRATION_STATES, DesktopMigrationJournal } from './desktop-migration-journal.mjs'
+import { DesktopMigrationJournal } from './desktop-migration-journal.mjs'
+import { DESKTOP_V41_BACKUP_FILES, DESKTOP_V41_MIGRATION_VERSION } from './desktop-migration-versions.mjs'
 import { readFileIfPresent } from './read-file-if-present.mjs'
 import { parse, stringify } from 'yaml'
 
-export const DESKTOP_V41_MIGRATION_VERSION = 'desktop-v4.1.0'
-export const DESKTOP_V41_MIGRATION_STATES = Object.freeze(['PREPARING', ...DESKTOP_MIGRATION_STATES])
-
-const BACKUP_FILES = Object.freeze([
-  'settings.yaml',
-  'desktop-control-center.json',
-  'profiles/desktop/package.json',
-  'profiles/desktop/cordis.patch.yml',
-  'profiles/desktop/pnpm-lock.yaml',
-  'profiles/desktop/.desktop-managed-packages.json',
-])
+export { DESKTOP_V41_MIGRATION_STATES, DESKTOP_V41_MIGRATION_VERSION } from './desktop-migration-versions.mjs'
 
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -50,7 +41,7 @@ export class DesktopV41Migration extends DesktopMigrationJournal {
   constructor({ dshHome, desktopVersion = '4.1.0' } = {}) {
     super({
       dshHome, desktopVersion, migrationVersion: DESKTOP_V41_MIGRATION_VERSION,
-      backupFiles: BACKUP_FILES, states: DESKTOP_V41_MIGRATION_STATES, name: 'Desktop 4.1', dirMode: 0o700,
+      backupFiles: DESKTOP_V41_BACKUP_FILES, name: 'Desktop 4.1', dirMode: 0o700,
     })
   }
 
