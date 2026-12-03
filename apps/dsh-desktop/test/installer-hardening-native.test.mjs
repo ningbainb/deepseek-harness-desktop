@@ -137,8 +137,15 @@ test('stock CopyFiles failure followed by its real Cancel button immediately res
     throw error
   })
   observe('observer-completed')
-  console.log('native fixture observation', JSON.stringify({ ...await observation(), stdout }))
+  const evidence = await observation()
+  console.log('native fixture observation', JSON.stringify({ ...evidence, stdout }))
   assert.match(stdout, /native-copy-dialog-cancelled/u)
+  const checkpoints = evidence.installerLogs.flatMap(log => Array.from(log.text.matchAll(/^timing=([a-z-]+)/gmu), match => match[1]))
+  assert.deepEqual(checkpoints.slice(0, 9), [
+    'upgrade-preflight-start', 'upgrade-helpers-staged', 'cleanup-start', 'cleanup-census-start',
+    'cleanup-census-ready', 'upgrade-transaction-start', 'upgrade-journal-ready', 'upgrade-backup-complete',
+    'upgrade-preflight-end',
+  ])
   const [code] = await exited
   assert.notEqual(code, 0, 'native cancellation must report installation failure')
   assert.equal(await readFile(join(install, 'DeepSeek Harness Desktop.exe'), 'utf8'), 'old-exe')

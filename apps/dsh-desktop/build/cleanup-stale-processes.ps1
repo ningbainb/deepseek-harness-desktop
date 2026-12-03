@@ -9,10 +9,25 @@ param(
   [Alias('PrepareLegacyUpgrade')]
   [switch] $PrepareExistingUpgrade,
 
-  [string] $UpgradeTransactionScript = ''
+  [string] $UpgradeTransactionScript = '',
+
+  [string] $PreflightTimingLog = ''
 )
 
 $ErrorActionPreference = 'Stop'
+$preflightClock = [Diagnostics.Stopwatch]::StartNew()
+
+function Write-PreflightTiming([string] $phase) {
+  if ([string]::IsNullOrEmpty($PreflightTimingLog)) { return }
+  # Append fixed phase names in the encoding used by the native installer log.
+  try {
+    [IO.File]::AppendAllText($PreflightTimingLog, "timing=$phase elapsed_ms=$($preflightClock.ElapsedMilliseconds)" + [Environment]::NewLine, [Text.Encoding]::Unicode)
+  } catch {
+    # A diagnostics file must never decide if an upgrade can proceed.
+  }
+}
+Write-PreflightTiming 'cleanup-start'
+
 $mainExecutableName = 'DeepSeek Harness Desktop.exe'
 $shutdownProtocolMarker = 'resources\update-shutdown-v1'
 $shutdownReceiptMarker = 'resources\update-shutdown-v2'
@@ -521,7 +536,8 @@ try {
       -Mode Begin `
       -InstallDirectory $InstallDirectory `
       -InstallRegistryKey $InstallRegistryKey `
-      -UninstallRegistryKey $UninstallRegistryKey
+      -UninstallRegistryKey $UninstallRegistryKey `
+      -TraceBeginPhase ${function:Write-PreflightTiming}
   }
 
   function Complete-Preflight {
@@ -583,11 +599,13 @@ try {
 
   # Use the same WMI rows for ancestry and the first ownership check. Each
   # subsequent poll reads current PIDs once and reuses repeated image paths.
+  Write-PreflightTiming 'cleanup-census-start'
   $initialSnapshot = @(Get-ProcessSnapshot)
   foreach ($ancestorId in (Get-AncestorProcessIds $selfPid $initialSnapshot)) {
     [void] $excludedProcessIds.Add($ancestorId)
   }
   $targets = @(Get-InstallProcesses $initialSnapshot)
+  Write-PreflightTiming 'cleanup-census-ready'
   if ($targets.Count -eq 0) {
     Complete-Preflight
   }
