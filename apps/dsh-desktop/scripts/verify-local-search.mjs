@@ -185,7 +185,19 @@ try {
   const quickSearch = page.getByRole('dialog', { name: '搜索历史对话' })
   const searchBox = quickSearch.getByRole('searchbox')
   const results = quickSearch.getByRole('list')
+  // The first search can finish before the background history index is ready.
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.fetch = (input, init) => {
+      if (String(input).endsWith('/api/dsh-local-search/sessions') && JSON.parse(init.body).query === 'cafe') {
+        window.fetch = original
+        return Promise.resolve(Response.json({ ok: true, hits: [], indexing: true }))
+      }
+      return original.call(window, input, init)
+    }
+  })
   await searchBox.fill('cafe')
+  await quickSearch.getByText('正在更新索引', { exact: true }).waitFor({ timeout })
   await results.getByText(accentedPassage, { exact: false }).first().waitFor({ timeout })
   await searchBox.fill(query)
   await results.getByText(workspaces[0].name + '路标', { exact: false }).first().waitFor({ timeout })

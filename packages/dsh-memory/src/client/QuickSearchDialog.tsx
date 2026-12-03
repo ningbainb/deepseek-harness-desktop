@@ -47,7 +47,7 @@ export function QuickSearchDialog({ t, onOpenSession }: {
   const [workspaceId, setWorkspaceId] = useState('')
   const [status, setStatus] = useState<IndexStatus>()
   const [hits, setHits] = useState<SessionMatch[]>()
-  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<'idle' | 'loading' | 'indexing'>('idle')
   const [error, setError] = useState(false)
 
   useEffect(() => {
@@ -75,25 +75,37 @@ export function QuickSearchDialog({ t, onOpenSession }: {
     const trimmed = query.trim()
     setHits(undefined)
     setError(false)
-    setBusy(Boolean(trimmed))
+    setProgress(trimmed ? 'loading' : 'idle')
     if (!trimmed) return
     const controller = new AbortController()
-    const timer = setTimeout(() => {
-      void postLocalSearch<{ hits: SessionMatch[] }>('sessions', {
-        query: trimmed,
-        workspaceId: workspaceId || undefined,
-        limit: 20,
-      }, controller.signal)
-        .then(result => {
-          if (!controller.signal.aborted) setHits(result.hits)
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setError(true)
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setBusy(false)
-        })
-    }, 160)
+    const filter = { workspaceId: workspaceId || undefined }
+    const { signal } = controller
+    let timer: ReturnType<typeof setTimeout>
+    const search = async (waitForIndex = false) => {
+      try {
+        if (waitForIndex) {
+          const snapshot = await postLocalSearch<IndexStatus>('status', filter, signal)
+          if (signal.aborted) return
+          setStatus(snapshot)
+          if (snapshot.indexing) {
+            timer = setTimeout(() => { void search(true) }, 2500)
+            return
+          }
+        }
+        const result = await postLocalSearch<{ hits: SessionMatch[]; indexing: boolean }>('sessions', {
+          ...filter, query: trimmed, limit: 20,
+        }, signal)
+        if (signal.aborted) return
+        setHits(result.hits)
+        setProgress(result.indexing ? 'indexing' : 'idle')
+        if (result.indexing) timer = setTimeout(() => { void search(true) }, 2500)
+      } catch {
+        if (signal.aborted) return
+        setError(true)
+        setProgress('idle')
+      }
+    }
+    timer = setTimeout(() => { void search() }, 160)
     return () => {
       clearTimeout(timer)
       controller.abort()
@@ -150,8 +162,8 @@ export function QuickSearchDialog({ t, onOpenSession }: {
       <div className={styles.quickResults}>
         {error && <p className={styles.error} role="alert">{t('search.unavailable')}</p>}
         {!query.trim() && <p className={styles.muted}>{t('search.quickHint')}</p>}
-        {busy && <p className={styles.muted} role="status">{t('settings.loading')}</p>}
-        {!busy && query.trim() && hits && hits.length === 0 && (
+        {progress !== 'idle' && <p className={styles.muted} role="status">{t(progress === 'indexing' ? 'search.indexing' : 'settings.loading')}</p>}
+        {progress === 'idle' && !error && query.trim() && hits && hits.length === 0 && (
           <p className={styles.muted} role="status">{t('search.noMatches')}</p>
         )}
         {hits && hits.length > 0 && (
