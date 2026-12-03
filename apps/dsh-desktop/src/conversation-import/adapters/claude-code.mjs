@@ -213,6 +213,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
 
     try {
       const entries = await readdir(projectRef, { withFileTypes: true })
+      const candidates = []
       for (const entry of entries) {
         if (!entry.isFile() || (!entry.name.endsWith('.jsonl') && !entry.name.endsWith('.json'))) continue
         const filePath = join(projectRef, entry.name)
@@ -220,16 +221,21 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
 
         const fileStats = await stat(filePath).catch(() => null)
         if (!fileStats) continue
+        candidates.push({ filePath, name: entry.name, fileStats, updatedAt: Math.round(fileStats.mtimeMs) })
+      }
 
+      candidates.sort((a, b) => b.updatedAt - a.updatedAt)
+      const selected = options.includeAll === true ? candidates : candidates.slice(0, IMPORT_LIMITS.MAX_SESSIONS_PER_PROJECT)
+      for (const { filePath, name, fileStats, updatedAt } of selected) {
         const captureFingerprint = !options.deferFingerprints || options.shouldFingerprintSession?.(filePath) === true
         const peek = await this._peekSession(filePath, captureFingerprint && fileStats.size <= IMPORT_LIMITS.MAX_FILE_SIZE_BYTES)
 
         results.push({
           sessionRef: filePath,
-          title: peek.title || entry.name.replace(/\.jsonl?$/iu, ''),
+          title: peek.title || name.replace(/\.jsonl?$/iu, ''),
           snippet: peek.snippet || peek.title || '',
           createdAt: peek.createdAt || Math.round(fileStats.birthtimeMs || fileStats.mtimeMs),
-          updatedAt: Math.round(fileStats.mtimeMs),
+          updatedAt,
           messageCount: peek.messageCount || 0,
           status: peek.status || ADAPTER_STATUS.RECOGNIZED,
           fingerprint: peek.fingerprint,
@@ -240,8 +246,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
       // ignore
     }
 
-    const sorted = results.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
-    return options.includeAll === true ? sorted : sorted.slice(0, IMPORT_LIMITS.MAX_SESSIONS_PER_PROJECT)
+    return results
   }
 
   async readConversation(sessionRef, options = {}) {

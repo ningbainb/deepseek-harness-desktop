@@ -63,7 +63,40 @@ export class ConversationImportService {
   }
 
   async discoverAll(options = {}) {
-    return this.#annotateSessions(await this.discovery.discoverAll({ ...options, deferFingerprints: true }))
+    const discover = (ledger, sourceRoots) => this.discovery.discoverAll({
+      ...options,
+      sourceRoots,
+      deferFingerprints: true,
+      shouldFingerprintSession: (kind, ref) => ledger.hasSource(kind, sessionIdFromRef(ref)),
+    })
+    const beforeScan = await this.ledger.readSnapshot()
+    let discoveryResult = await discover(beforeScan, options?.sourceRoots)
+    const ledgerSnapshot = await this.ledger.readSnapshot()
+    // A newly recorded row needs fresh metadata. A retry uses the current source roots.
+    const addedReceipt = discoveryResult.projects.some(({ sourceKind, sessions }) => sessions.some(session => {
+      const id = sessionIdFromDiscovery(session)
+      return ledgerSnapshot.hasSource(sourceKind, id) && !beforeScan.hasSource(sourceKind, id)
+    }))
+    if (addedReceipt) discoveryResult = await discover(ledgerSnapshot)
+
+    for (const project of discoveryResult.projects) {
+      const adapter = this.discovery.getAdapter(project.sourceKind)
+      for (const session of project.sessions) {
+        const sourceSessionId = sessionIdFromDiscovery(session)
+        if (ledgerSnapshot.hasSource(project.sourceKind, sourceSessionId)) {
+          session.fingerprint = await fingerprintDiscoveredSession(adapter, session)
+          const status = ledgerSnapshot.checkSessionStatus(project.sourceKind, sourceSessionId, session.fingerprint)
+          session.importStatus = session.fingerprint ? status.status : LEDGER_STATUS.SOURCE_UPDATED
+          session.importedAt = status.importedAt
+          session.targetSessionId = status.targetSessionId
+        } else {
+          session.importStatus = 'not-imported'
+        }
+        delete session.fingerprintFromPeek
+        delete session.transcriptPrefix
+      }
+    }
+    return discoveryResult
   }
 
   /**
@@ -73,27 +106,7 @@ export class ConversationImportService {
    * accumulated over many years.
    */
   async discoverSelected(options = {}) {
-    return this.#annotateSessions(await this.discovery.discoverSelected({ ...options, deferFingerprints: true }))
-  }
-
-  async #annotateSessions(discoveryResult) {
-    // Listing new sessions should not read every transcript in full.
-    const ledgerSnapshot = await this.ledger.readSnapshot()
-    for (const proj of discoveryResult.projects) {
-      for (const sess of proj.sessions) {
-        const sourceSessionId = sess.sessionId || sessionIdFromRef(sess.sessionRef)
-        if (!ledgerSnapshot.hasSource(proj.sourceKind, sourceSessionId)) {
-          sess.importStatus = 'not-imported'
-          continue
-        }
-        sess.fingerprint = await this.discovery.getAdapter(proj.sourceKind).fingerprint(sess.sessionRef).catch(() => '')
-        const statusInfo = ledgerSnapshot.checkSessionStatus(proj.sourceKind, sourceSessionId, sess.fingerprint)
-        sess.importStatus = sess.fingerprint ? statusInfo.status : LEDGER_STATUS.SOURCE_UPDATED
-        sess.importedAt = statusInfo.importedAt
-        sess.targetSessionId = statusInfo.targetSessionId
-      }
-    }
-    return discoveryResult
+    return this.discoverAll({ ...options, includeAll: options?.includeAll !== false })
   }
 
   /**
@@ -107,7 +120,7 @@ export class ConversationImportService {
       includeAll: includeAll !== false,
       sourceRoots,
       deferFingerprints: true,
-      fingerprintSelection: true,
+      shouldFingerprintSession: () => true,
       selection,
     })
     const ledgerSnapshot = await this.ledger.readSnapshot()
@@ -133,12 +146,10 @@ export class ConversationImportService {
       let alreadyImportedInProject = 0
       for (const session of sessions) {
         selection.markSeen(projectKey, session.sessionRef)
-        const sourceSessionId = session.sessionId || sessionIdFromRef(session.sessionRef)
-        // An empty fingerprint from the peek represents an incomplete snapshot.
-        // Reading the path again here could bind a stale title to new bytes.
-        const fingerprint = session.fingerprintFromPeek || (session.fingerprint && !ledgerSnapshot.hasSource(project.sourceKind, sourceSessionId))
+        const sourceSessionId = sessionIdFromDiscovery(session)
+        const fingerprint = session.fingerprint && !ledgerSnapshot.hasSource(project.sourceKind, sourceSessionId)
           ? session.fingerprint
-          : await adapter.fingerprint(session.sessionRef, { transcriptPrefix: session.transcriptPrefix }).catch(() => '')
+          : await fingerprintDiscoveredSession(adapter, session)
         if (ledgerSnapshot.findReusableImport(project.sourceKind, sourceSessionId, fingerprint)) {
           alreadyImportedInProject++
         }
@@ -710,11 +721,21 @@ export class ConversationImportService {
   }
 }
 
+async function fingerprintDiscoveredSession(adapter, session) {
+  // A complete metadata read can also mark a snapshot unusable with an empty hash.
+  if (session.fingerprintFromPeek) return session.fingerprint
+  return adapter.fingerprint(session.sessionRef, { transcriptPrefix: session.transcriptPrefix }).catch(() => '')
+}
+
 function sessionIdFromRef(value) {
   return String(value || '')
     .split(/[\\/]/u)
     .pop()
     .replace(/(?:\.jsonl(?:\.zst)?|\.json)$/iu, '')
+}
+
+function sessionIdFromDiscovery(session) {
+  return session.sessionId || sessionIdFromRef(session.sessionRef)
 }
 
 function normalizePathKey(value) {

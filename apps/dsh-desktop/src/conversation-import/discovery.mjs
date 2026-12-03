@@ -271,18 +271,22 @@ export class ExternalSourceDiscoveryService {
         continue
       }
 
+      const matchesSourceSession = selection?.sourcePathFilter(id, probeRes.rootDir)
+      const fingerprintFilter = matches => options.shouldFingerprintSession && (
+        path => (!matches || matches(path)) && options.shouldFingerprintSession(id, path)
+      )
       const scanOptions = {
         rootDir: probeRes.rootDir,
         includeAll,
         deferFingerprints: options.deferFingerprints,
-        captureTranscriptPrefix: options.fingerprintSelection === true,
+        shouldFingerprintSession: fingerprintFilter(matchesSourceSession),
       }
       let projects = []
       let sessionsByProject
       try {
         if (adapter.discoverInventory) {
           ({ projects, sessionsByProject } = await adapter.discoverInventory(selectBeforeReading && selection.canFilterInventory
-            ? { ...scanOptions, shouldReadSession: selection.sourcePathFilter(id, scanOptions.rootDir) }
+            ? { ...scanOptions, shouldReadSession: matchesSourceSession }
             : scanOptions))
         } else {
           projects = await adapter.discoverProjects(scanOptions)
@@ -312,7 +316,7 @@ export class ExternalSourceDiscoveryService {
             : await adapter.discoverSessions(proj.projectRef, {
               ...scanOptions,
               shouldReadSession: selectBeforeReading ? matchesSession : null,
-              shouldFingerprintSession: options.fingerprintSelection ? matchesSession || (() => true) : null,
+              shouldFingerprintSession: fingerprintFilter(matchesSession),
             })
         } catch {
           // ignore

@@ -10,6 +10,7 @@ import { constants as zlibConstants, zstdCompressSync } from 'node:zlib'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 import { ConversationImportService } from '../../src/conversation-import/service.mjs'
+import { IMPORT_LIMITS } from '../../src/conversation-import/schema.mjs'
 
 test('content search can isolate an exact source session while preserving legacy paths', async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-import-search-scope-'))
@@ -228,6 +229,127 @@ for (const [compressed, partial] of [[false, false], [true, false], [false, true
     assert.equal((await preview()).alreadyImportedCount, 1)
   })
 }
+
+for (const [sourceKind, usePrefix] of [['claude-code', false], ['codex', false], ['codex', true]]) {
+  test(`${sourceKind} keeps listing status tied to its ${usePrefix ? 'prefix' : 'complete'} metadata read`, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-import-list-snapshot-'))
+    t.after(() => rm(home, { recursive: true, force: true }))
+    const project = join(home, sourceKind, sourceKind === 'codex' ? 'sessions' : 'projects/example')
+    await mkdir(project, { recursive: true })
+    const importedPath = join(project, 'imported.jsonl')
+    const newPath = join(project, 'new.jsonl')
+    const service = new ConversationImportService({
+      dshHome: home, claudeRootDir: join(home, 'claude-code'), codexRootDir: join(home, 'codex'), currentWorkspaceDir: project,
+    })
+    const write = async (path, text) => {
+      const records = sourceKind === 'codex'
+        ? [{ type: 'session_meta', payload: { cwd: project } }, { type: 'event_msg', payload: { type: 'user_message', message: text } }]
+        : [{ cwd: project, role: 'user', content: text }]
+      const body = records.map(record => JSON.stringify(record)).join('\n') + '\n'
+      const tail = usePrefix ? '{"type":"event_msg","payload":{"type":"agent_message","message":"reply"}}\n'.repeat(12_000) : ''
+      await writeFile(path, body + tail)
+      await utimes(path, 1700000000, 1700000000)
+      return stat(path)
+    }
+    const adapter = service.discovery.getAdapter(sourceKind)
+    const initial = await write(importedPath, 'saved')
+    await service.ledger.recordImport({
+      sourceKind, sourceSessionId: 'imported', sourceFingerprint: await adapter.fingerprint(importedPath),
+      targetSessionId: 'saved-session', projectPath: project,
+    })
+    await write(importedPath, 'other')
+    await write(newPath, 'fresh')
+    const peekKey = sourceKind === 'codex' ? '_peekSessionFast' : '_peekSession'
+    const peek = adapter[peekKey].bind(adapter)
+    const hash = t.mock.method(adapter, 'fingerprint')
+    let edited
+    let newMetadata
+    const replaceAfterPeek = t.mock.method(adapter, peekKey, async (path, ...args) => {
+      const metadata = await peek(path, ...args)
+      if (path === importedPath) edited = await write(importedPath, 'saved')
+      if (path === newPath) newMetadata = metadata
+      return metadata
+    })
+    const find = (listing, path) => listing.projects.flatMap(p => p.sessions).find(s => s.sessionRef === path)
+    const listing = await service.discoverAll()
+    assert.equal(edited.size, initial.size)
+    assert.equal(edited.mtimeMs, initial.mtimeMs)
+    assert.equal(find(listing, importedPath).title, 'other')
+    assert.equal(find(listing, importedPath).importStatus, 'source-updated')
+    assert.equal(find(listing, importedPath).targetSessionId, 'saved-session')
+    assert.equal(find(listing, newPath).importStatus, 'not-imported')
+    assert.equal(newMetadata.fingerprint, '')
+    assert.equal(newMetadata.transcriptPrefix, undefined)
+    assert.deepEqual(hash.mock.calls.map(call => call.arguments[0]), usePrefix ? [importedPath] : [])
+    replaceAfterPeek.mock.restore()
+
+    const rescanned = find(await service.discoverSelected(), importedPath)
+    assert.equal(rescanned.title, 'saved')
+    assert.equal(rescanned.importStatus, 'imported')
+  })
+}
+
+test('the picker shows an import receipt committed while its transcript scan is in progress', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-late-receipt-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const project = join(home, 'projects', 'example')
+  await mkdir(project, { recursive: true })
+  const sessionRef = join(project, 'live.jsonl')
+  await writeFile(sessionRef, JSON.stringify({ cwd: project, role: 'user', content: 'Current message' }))
+  const service = new ConversationImportService({ dshHome: home, claudeRootDir: home, codexRootDir: home })
+  const adapter = service.discovery.getAdapter('claude-code')
+  const sourceFingerprint = await adapter.fingerprint(sessionRef)
+  const peek = adapter._peekSession.bind(adapter)
+  let receiptCommitted = false
+  const peekTranscript = t.mock.method(adapter, '_peekSession', async (...args) => {
+    const metadata = await peek(...args)
+    if (!receiptCommitted) {
+      await service.ledger.recordImport({
+        sourceKind: 'claude-code', sourceSessionId: 'live', sourceFingerprint,
+        targetSessionId: 'saved-session', projectPath: project,
+      })
+      receiptCommitted = true
+    }
+    return metadata
+  })
+
+  const listing = await service.discoverAll()
+  assert.equal(receiptCommitted, true)
+  assert.equal(listing.projects[0].sessions[0].title, 'Current message')
+  assert.equal(listing.projects[0].sessions[0].importStatus, 'imported')
+  assert.equal(listing.projects[0].sessions[0].targetSessionId, 'saved-session')
+  assert.equal(peekTranscript.mock.callCount(), 2)
+  await service.discoverAll()
+  assert.equal(peekTranscript.mock.callCount(), 3)
+})
+
+test('the Claude picker caps the sorted rows before opening transcript bodies', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-picker-cap-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const project = join(home, 'projects', 'example')
+  await mkdir(project, { recursive: true })
+  const service = new ConversationImportService({ dshHome: home, claudeRootDir: home, codexRootDir: home })
+  const older = join(project, 'first-listed.jsonl')
+  const body = JSON.stringify({ cwd: project, role: 'user', content: 'Fixture' })
+  await writeFile(older, body)
+  await utimes(older, 1700000000, 1700000000)
+  const limit = IMPORT_LIMITS.MAX_SESSIONS_PER_PROJECT
+  for (let base = 0; base < limit; base += 32) {
+    await Promise.all(Array.from({ length: Math.min(32, limit - base) }, (_, index) =>
+      writeFile(join(project, `new-${base + index}.jsonl`), body)))
+  }
+  const peek = t.mock.method(service.discovery.getAdapter('claude-code'), '_peekSession')
+  const listing = await service.discoverAll()
+  const listed = listing.projects[0].sessions
+  assert.equal(listed.length, limit)
+  assert.equal(listed.some(session => session.sessionRef === older), false)
+  assert.equal(peek.mock.callCount(), limit)
+  assert.equal(peek.mock.calls.some(call => call.arguments[0] === older), false)
+
+  const full = await service.discoverSelected()
+  assert.equal(full.projects[0].sessions.length, limit + 1)
+  assert.equal(full.projects[0].sessions.at(-1).sessionRef, older)
+})
 
 test('Codex import refreshes a rewritten session index with the same size and timestamp', async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-import-index-rewrite-'))

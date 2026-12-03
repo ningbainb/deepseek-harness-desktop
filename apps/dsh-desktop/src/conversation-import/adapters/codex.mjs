@@ -433,7 +433,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
           const fileStats = await stat(filePath).catch(() => null)
           if (!fileStats) return null
           const peek = await this._peekSessionFast(filePath, indexMap, globalState,
-            options.captureTranscriptPrefix || !options.deferFingerprints)
+            !options.deferFingerprints || options.shouldFingerprintSession?.(filePath) === true)
           const fp = peek.fingerprintFromPeek || options.deferFingerprints
             ? peek.fingerprint
             : await this.fingerprint(filePath, { transcriptPrefix: peek.transcriptPrefix }).catch(() => '')
@@ -480,7 +480,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
           status: peek.status || ADAPTER_STATUS.RECOGNIZED,
           fingerprint,
           fingerprintFromPeek: peek.fingerprintFromPeek,
-          transcriptPrefix: options.captureTranscriptPrefix ? peek.transcriptPrefix : undefined,
+          transcriptPrefix: options.deferFingerprints ? peek.transcriptPrefix : undefined,
         }
 
         const sessList = sessionMap.get(originalCwd) || []
