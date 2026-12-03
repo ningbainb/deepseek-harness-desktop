@@ -128,8 +128,9 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
       if (interrupted) throw new Error('Desktop startup migration is incomplete')
       interrupted = true
       for (const migration of [...migrations].reverse()) {
-        if (results.get(migration)?.state !== 'PREPARED') continue
-        const result = await migration.commitHealthy()
+        const prepared = results.get(migration)
+        if (prepared?.state !== 'PREPARED') continue
+        const result = await migration.commitHealthy(prepared)
         results.set(migration, result)
         await log(`[migration] ${result.migration} committed after full Runtime health verification`)
       }

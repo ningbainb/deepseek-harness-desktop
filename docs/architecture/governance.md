@@ -86,6 +86,7 @@
 40. desktop-data-location.mjs 持有已选 Home 的格式与校验，供常规启动、搬迁验证与断电备份筛选复用。desktop-data-migration.mjs 持有搬迁阶段与恢复顺序。选择文件、日志和回滚字节沿用各自的格式，由桌面适配器原子替换。
 41. startup-crash-recovery.mjs 编排备份优先级、损坏归档和消费规则。两类来源都提交同一份已校验字节。旧文件在发布前按原字节归档，替换使用桌面原子写入。Community 备份保留给版本迁移使用。
 42. desktop-migration-backup.mjs 持有 4.1、4.2 和 5.3 的版本备份目录、内容身份与发布规则。同一 ID 使用文件锁串行验证和发布，直接复用完整备份，保留残缺副本。启动恢复通过同一模块发现已发布目录。各版本继续持有自己的 marker 和配置迁移规则。
+43. desktop-migration-journal.mjs 持有各版本的迁移日志状态和每份日志的写锁。健康提交与回滚执行核对原准备记录。各版本定义备份范围和自己的配置变更，4.1 保留 PREPARING 的恢复规则。协调器保有反向执行顺序和回滚的全量预检。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

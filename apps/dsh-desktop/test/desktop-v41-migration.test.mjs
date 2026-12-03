@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -106,14 +106,13 @@ test('4.1 migration leaves live settings alone if it cannot record its backup', 
   const read = migration.readMarker.bind(migration)
   const failure = t.mock.method(migration, 'readMarker', async () => {
     const current = await read()
-    await mkdir(join(root, 'community'), { recursive: true })
-    await writeFile(join(root, 'community', 'migrations'), 'fixture blocks journal writes')
+    await mkdir(migration.markerPath, { recursive: true })
     return current
   })
   await assert.rejects(migration.prepare())
   assert.equal(await readFile(join(root, 'settings.yaml'), 'utf8'), settings)
   failure.mock.restore()
-  await rm(join(root, 'community', 'migrations'))
+  await rmdir(migration.markerPath)
   await migration.prepare()
   await migration.rollback()
   assert.equal(await readFile(join(root, 'settings.yaml'), 'utf8'), settings)
@@ -203,4 +202,57 @@ test('an invalid historical journal cannot be replaced by a fresh outer snapshot
   await assert.rejects(migrations.prepare(), /marker is invalid/u)
   assert.equal(await migrations.rollback(), false)
   assert.equal(await readFile(outer.markerPath, 'utf8'), journal)
+})
+
+for (const Migration of [DesktopV41Migration, DesktopV42Migration, DesktopV53Migration]) {
+  test(`${Migration.name} does not apply a stale rollback after health was committed`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-stale-migration-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const settings = join(root, 'settings.yaml')
+    await writeFile(settings, 'model: original\n')
+    const migration = new Migration({ dshHome: root })
+    const prepared = await migration.prepare()
+    const restore = await migration.prepareRollback(prepared)
+    const committed = await new Migration({ dshHome: root }).commitHealthy()
+    await writeFile(settings, 'model: newer\n')
+
+    await assert.rejects(restore('runtime-startup-failed'), /journal changed/u)
+    assert.equal(await readFile(settings, 'utf8'), 'model: newer\n')
+    assert.deepEqual(await migration.readMarker(), committed)
+  })
+}
+
+test('old health verification and rollback cannot apply to a new attempt for the same backup', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-health-migration-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const migration = new DesktopV53Migration({ dshHome: root })
+  const startup = createDesktopStartupMigrations([migration])
+  t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+  await startup.prepare()
+  const prior = await migration.readMarker()
+  const restore = await migration.prepareRollback({ sourceFingerprint: prior.sourceFingerprint })
+  await migration.rollback()
+  const replacement = await migration.prepare()
+  assert.equal(replacement.sourceFingerprint, prior.sourceFingerprint)
+  assert.equal(replacement.preparedAt, prior.preparedAt)
+  assert.notEqual(replacement.attemptId, prior.attemptId)
+
+  await assert.rejects(startup.commitHealthy(), /journal changed/u)
+  await assert.rejects(restore('runtime-startup-failed'), /journal changed/u)
+  assert.deepEqual(await migration.readMarker(), replacement)
+  const committed = await migration.commitHealthy(replacement)
+  await assert.rejects(migration.commitHealthy(prior), /journal changed/u)
+  assert.deepEqual(await migration.readMarker(), committed)
+})
+
+test('two startup checks can commit the same prepared attempt idempotently', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-shared-migration-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const first = new DesktopV53Migration({ dshHome: root })
+  const second = new DesktopV53Migration({ dshHome: root })
+  const prepared = await first.prepare()
+  assert.deepEqual(await second.prepare(), prepared)
+  const [left, right] = await Promise.all([first.commitHealthy(prepared), second.commitHealthy(prepared)])
+  assert.equal(left.state, 'COMMITTED')
+  assert.deepEqual(right, left)
 })

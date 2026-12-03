@@ -1064,6 +1064,7 @@
         "offline-startup-runtime-integrity-audit",
         "startup-backup-recovery-publishes-validated-bytes-with-original-preserved",
         "startup-migration-snapshots-publish-complete-directories-and-reuse-verified-backups",
+        "startup-migration-commit-and-rollback-reject-stale-journal-attempts",
         "profile-parent-directory-preparation-shared-only-within-one-reconciliation",
         "silent-legacy-managed-link-drift-repair",
         "post-migration-protected-graph-proof",
