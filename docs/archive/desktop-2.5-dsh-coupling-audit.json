@@ -8519,7 +8519,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-release-installer.mjs",
-      "line": 341,
+      "line": 348,
       "operation": "DSH_HOME"
     },
     {

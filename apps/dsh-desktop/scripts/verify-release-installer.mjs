@@ -324,13 +324,20 @@ async function main() {
       await writeFile(sentinel, original, { flag: 'wx' })
       let modelFixture
       try {
-        let oldRuntimeState
+        let oldRuntimeState, inAppDownload
         const stateEvidence = process.env.DSH_DESKTOP_SETUP_RECEIPT
           ? join(dirname(resolve(process.env.DSH_DESKTOP_SETUP_RECEIPT)), `setup-from-${previousVersion}-runtime-state`)
           : join(root, scenario, 'runtime-state')
         if (scenario === 'previous-release-upgrade') {
           await install(previousInstaller, previousVersion)
           await runPackagedDesktop({ appPath: executable, userData, dshHome, requireStartupTimings: false })
+          if (previousVersion === '6.0.0') {
+            // The old app may refresh its Profile when it runs. Download before
+            // capturing the old Runtime and the Setup-only preservation snapshot.
+            inAppDownload = await verifyInstalledUpdateDownload({ appPath: executable, userData, dshHome, setupEnvironment,
+              previousVersion, targetVersion: version, installer: currentInstaller, metadataPath: join(appDirectory, 'dist', 'latest.yml') })
+            evidence.inAppDownload = inAppDownload
+          }
           modelFixture = await createInstalledUpgradeFixture()
           oldRuntimeState = await modelFixture.exercise({ appPath: executable, userData, dshHome,
             expectedVersion: previousVersion, phase: 'old-create', evidenceDirectory: stateEvidence })
@@ -342,12 +349,7 @@ async function main() {
             evidence.setupHomeJunction = true
           }
         }
-        let inAppDownload
         const installCurrent = async () => {
-          if (scenario === 'previous-release-upgrade' && previousVersion === '6.0.0') {
-            inAppDownload = await verifyInstalledUpdateDownload({ appPath: executable, userData, dshHome, setupEnvironment,
-              previousVersion, targetVersion: version, installer: currentInstaller, metadataPath: join(appDirectory, 'dist', 'latest.yml') })
-          }
           await install(currentInstaller, version)
           assert.deepEqual(await readFile(sentinel), original, 'Setup preserves data outside the application directory')
         }

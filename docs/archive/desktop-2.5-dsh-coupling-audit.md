@@ -1033,7 +1033,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-proxy-routing.mjs | 91 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-region-screenshot.mjs | 66 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 297 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 341 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 348 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 12 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 161 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 409 | DSH_HOME |
