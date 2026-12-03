@@ -74,19 +74,18 @@ export class ConversationImportService {
     return this._annotateSessions(await this.discovery.discoverSelected({ ...options, deferFingerprints: true }))
   }
 
-  async _annotateSessions(discoveryResult) {
+  async _annotateSessions(discoveryResult, ledgerSnapshot) {
     // Listing new sessions should not read every transcript in full.
-    const { records } = await this.ledger.load()
-    const known = new Set(Object.values(records).map(rec => rec.sourceKind + ':' + rec.sourceSessionId))
+    ledgerSnapshot ??= await this.ledger.readSnapshot()
     for (const proj of discoveryResult.projects) {
       for (const sess of proj.sessions) {
         const sourceSessionId = sess.sessionId || sessionIdFromRef(sess.sessionRef)
-        if (!known.has(proj.sourceKind + ':' + sourceSessionId)) {
+        if (!ledgerSnapshot.hasSource(proj.sourceKind, sourceSessionId)) {
           sess.importStatus = 'not-imported'
           continue
         }
         sess.fingerprint = await this.discovery.getAdapter(proj.sourceKind).fingerprint(sess.sessionRef).catch(() => '')
-        const statusInfo = await this.ledger.checkSessionStatus(proj.sourceKind, sourceSessionId, sess.fingerprint)
+        const statusInfo = ledgerSnapshot.checkSessionStatus(proj.sourceKind, sourceSessionId, sess.fingerprint)
         sess.importStatus = sess.fingerprint ? statusInfo.status : LEDGER_STATUS.SOURCE_UPDATED
         sess.importedAt = statusInfo.importedAt
         sess.targetSessionId = statusInfo.targetSessionId
@@ -101,10 +100,13 @@ export class ConversationImportService {
    * import so a large source folder does not duplicate all history in memory.
    */
   async createBatchPreviewPlan({ sourceKind, projectRefs, sessionRefs, manualMappings = {}, includeAll = true, sourceRoots } = {}) {
-    const discoveryResult = await this.discoverSelected({
+    const discoveryResult = await this.discovery.discoverSelected({
       includeAll: includeAll !== false,
       sourceRoots,
+      deferFingerprints: true,
     })
+    const ledgerSnapshot = await this.ledger.readSnapshot()
+    await this._annotateSessions(discoveryResult, ledgerSnapshot)
     const wanted = Array.isArray(projectRefs) && projectRefs.length > 0
       ? new Set(projectRefs.flatMap((entry) => {
         if (entry && typeof entry === 'object') {
@@ -150,7 +152,7 @@ export class ConversationImportService {
         if (!session.fingerprint) {
           session.fingerprint = await this.discovery.getAdapter(project.sourceKind).fingerprint(session.sessionRef).catch(() => '')
         }
-        const existingRec = await this.ledger.findReusableImport(
+        const existingRec = ledgerSnapshot.findReusableImport(
           project.sourceKind,
           sourceSessionId,
           session.fingerprint || '',

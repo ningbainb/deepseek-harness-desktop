@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, rename, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -106,4 +106,57 @@ test('ImportLedgerStore V2 supports compound keys, status tracking, and resumpti
   } finally {
     await rm(tempDir, { recursive: true, force: true })
   }
+})
+
+test('a second import store merges durable records even after both stores have read an empty ledger', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ledger-distinct-writers-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const first = new ImportLedgerStore({ dshHome: home })
+  const second = new ImportLedgerStore({ dshHome: home })
+  await Promise.all([first.load(), second.load()])
+  const source = { sourceKind: 'codex', sourceFingerprint: 'fingerprint' }
+  await first.recordImport({ ...source, sourceSessionId: 'one', targetSessionId: 'target-one' })
+  await second.recordImport({ ...source, sourceSessionId: 'two', targetSessionId: 'target-two' })
+
+  assert.equal((await first.findReusableImport('codex', 'two', 'fingerprint'))?.sessionId, 'target-two')
+  assert.equal((await second.findReusableImport('codex', 'one', 'fingerprint'))?.sessionId, 'target-one')
+  const reloaded = await new ImportLedgerStore({ dshHome: home }).load()
+  assert.deepEqual(Object.values(reloaded.records).map(record => record.sessionId).sort(), ['target-one', 'target-two'])
+})
+
+test('independent stores assign the same target when they begin the same import concurrently', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ledger-shared-target-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const stores = [new ImportLedgerStore({ dshHome: home }), new ImportLedgerStore({ dshHome: home })]
+  const source = { sourceKind: 'codex', sourceSessionId: 'same-source', sourceFingerprint: 'fingerprint' }
+  await Promise.all(stores.map(store => store.load()))
+  const [first, second] = await Promise.all(stores.map((store, index) =>
+    store.beginImport({ ...source, sessionId: 'target-' + index, importId: 'attempt-' + index })))
+  assert.equal(first.sessionId, second.sessionId)
+  assert.equal(first.importId, second.importId)
+
+  await stores[0].commitImport({ ...source, sessionId: first.sessionId, importId: first.importId })
+  await stores[1].failImport({ ...source, error: 'fixture request lost its reply' })
+  assert.equal((await stores[1].findReusableImport('codex', 'same-source', 'fingerprint'))?.sessionId, first.sessionId)
+})
+
+test('a previously loaded store preserves current malformed bytes and can retry after repair', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ledger-warm-malformed-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const ledgerPath = join(home, 'ledger.json')
+  const ledger = new ImportLedgerStore({ dshHome: home, ledgerPath })
+  const first = { sourceKind: 'codex', sourceSessionId: 'first', targetSessionId: 'first-target' }
+  const second = { sourceKind: 'codex', sourceSessionId: 'second', targetSessionId: 'second-target' }
+  await ledger.recordImport(first)
+  const previous = await readFile(ledgerPath)
+  const invalid = '{"version":2,"records":'
+  await writeFile(ledgerPath, invalid)
+
+  await assert.rejects(ledger.recordImport(second), SyntaxError)
+  assert.equal(await readFile(ledgerPath, 'utf8'), invalid)
+  assert.deepEqual(await readdir(home), ['ledger.json'])
+
+  await writeFile(ledgerPath, previous)
+  await ledger.recordImport(second)
+  assert.equal(Object.keys((await ledger.load()).records).length, 2)
 })

@@ -36,6 +36,25 @@ test('an unreadable current ledger cannot be replaced with a stale legacy ledger
   }
 })
 
+test('legacy ledger reads preserve record identity and known dates before the first write', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'import-ledger-legacy-dates-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const state = join(home, 'state')
+  await mkdir(state)
+  await writeFile(join(state, 'external-conversation-imports-v1.json'), JSON.stringify({
+    records: {
+      'codex:old': { targetSessionId: 'old-target' },
+      'codex:dated': { targetSessionId: 'dated-target', importedAt: 1000 },
+    },
+  }))
+  t.mock.timers.enable({ apis: ['Date'], now: 5000 })
+  const ledger = new ImportLedgerStore({ dshHome: home })
+  const first = await ledger.load()
+  t.mock.timers.tick(10)
+  assert.deepEqual(await ledger.load(), first)
+  assert.equal((await ledger.checkSessionStatus('codex', 'dated', '')).importedAt, 1000)
+})
+
 test('after restart an updated source points to its latest successful import, never a failed target', async t => {
   const home = await mkdtemp(join(tmpdir(), 'ledger-history-'))
   t.after(() => rm(home, { recursive: true, force: true }))

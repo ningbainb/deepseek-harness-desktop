@@ -4,119 +4,58 @@
  * resumption tracking, transcript hashes, and backward compatibility.
  */
 
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 
+import { withFileLock, writeFileAtomic } from '../atomic-write-adapter.mjs'
+import { readJsonIfPresent } from '../read-file-if-present.mjs'
 import { IMPORT_SCHEMA_VERSION_V2, LEDGER_STATUS } from './schema.mjs'
 
 async function readLedger(path) {
-  let content
-  try {
-    content = await readFile(path, 'utf8')
-  } catch (error) {
-    if (error.code === 'ENOENT') return undefined
-    throw error
-  }
-  const parsed = JSON.parse(content)
+  const parsed = await readJsonIfPresent(path)
+  if (parsed === undefined) return undefined
   if (!parsed?.records || typeof parsed.records !== 'object' || Array.isArray(parsed.records)) {
     throw new Error('Invalid conversation import ledger records.')
   }
   return parsed
 }
 
-export class ImportLedgerStore {
-  constructor(options = {}) {
-    const dshHome = options.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
-    this.ledgerPath = options.ledgerPath || join(dshHome, 'state', 'external-conversation-imports-v2.json')
-    this.v1LedgerPath = join(dshHome, 'state', 'external-conversation-imports-v1.json')
-    this._cache = null
-    this._writes = Promise.resolve()
-  }
-
-  static makeKey(sourceKind, sourceSessionId, sourceFingerprint = '', mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
-    return `${sourceKind}:${sourceSessionId}:${sourceFingerprint || 'any'}:${mappingVersion}`
-  }
-
-  async load() {
-    if (this._cache) return this._cache
-    this._loading ??= this._read().finally(() => { this._loading = undefined })
-    return this._loading
-  }
-
-  async _read() {
-    const current = await readLedger(this.ledgerPath)
-    if (current) {
-      this._cache = current
-      return current
-    }
-    const v1Parsed = await readLedger(this.v1LedgerPath)
-    if (v1Parsed) {
-      const migratedRecords = {}
-      for (const [key, v1Rec] of Object.entries(v1Parsed.records)) {
-        const kind = v1Rec.source || key.split(':')[0] || 'unknown'
-        const sId = v1Rec.sourceSessionId || key.split(':')[1] || ''
-        const fp = v1Rec.sourceFingerprint || ''
-        const newKey = ImportLedgerStore.makeKey(kind, sId, fp, 'v1-migrated')
-        migratedRecords[newKey] = {
-          importId: `imp-migrated-${Date.now()}`,
-          sourceKind: kind,
-          sourceSessionId: sId,
-          sourceFingerprint: fp,
-          mappingVersion: 'v1-migrated',
-          workspaceId: '',
-          sessionId: v1Rec.targetSessionId || '',
-          targetSessionId: v1Rec.targetSessionId || '',
-          eventCount: 0,
-          transcriptHash: '',
-          status: LEDGER_STATUS.SUCCEEDED,
-          lastImportedSequence: 0,
-          lastError: undefined,
-          createdAt: v1Rec.importedAt || Date.now(),
-          completedAt: v1Rec.importedAt || Date.now(),
-        }
+function createLedgerReader(records) {
+  let bySource
+  function sources() {
+    if (bySource) return bySource
+    bySource = new Map()
+    for (const rec of Object.values(records)) {
+      const key = JSON.stringify([rec.sourceKind, rec.sourceSessionId])
+      if (!bySource.has(key)) bySource.set(key, null)
+      // Only a published version can provide a continuation target for a changed source.
+      if (rec.status !== LEDGER_STATUS.SUCCEEDED || !(rec.sessionId || rec.targetSessionId)) continue
+      const latest = bySource.get(key)
+      if (!latest || (rec.completedAt ?? rec.createdAt ?? 0) >= (latest.completedAt ?? latest.createdAt ?? 0)) {
+        bySource.set(key, rec)
       }
-      this._cache = {
-        version: 2,
-        records: migratedRecords,
-      }
-      return this._cache
     }
-
-    this._cache = {
-      version: 2,
-      records: {},
-    }
-    return this._cache
+    return bySource
   }
 
-  async getRecord(sourceKind, sourceSessionId, sourceFingerprint = '', mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
-    const data = await this.load()
+  function getRecord(sourceKind, sourceSessionId, sourceFingerprint = '', mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
     const exactKey = ImportLedgerStore.makeKey(sourceKind, sourceSessionId, sourceFingerprint, mappingVersion)
-    if (data.records[exactKey]) return data.records[exactKey]
-
-    // Only a published version can provide a continuation target for a changed source.
-    let latest = null
-    for (const rec of Object.values(data.records)) {
-      if (rec.sourceKind !== sourceKind || rec.sourceSessionId !== sourceSessionId
-        || rec.status !== LEDGER_STATUS.SUCCEEDED || !(rec.sessionId || rec.targetSessionId)) continue
-      if (!latest || (rec.completedAt ?? rec.createdAt ?? 0) >= (latest.completedAt ?? latest.createdAt ?? 0)) latest = rec
-    }
-    return latest
+    return records[exactKey] || sources().get(JSON.stringify([sourceKind, sourceSessionId])) || null
   }
 
-  async findReusableImport(sourceKind, sourceSessionId, currentFingerprint, mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
-    const data = await this.load()
+  function findReusableImport(sourceKind, sourceSessionId, currentFingerprint, mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
     const exactKey = ImportLedgerStore.makeKey(sourceKind, sourceSessionId, currentFingerprint, mappingVersion)
-    const exactRec = data.records[exactKey]
+    const exactRec = records[exactKey]
     if (exactRec && exactRec.status === LEDGER_STATUS.SUCCEEDED && exactRec.sessionId) {
       return exactRec
     }
     return null
   }
 
-  async checkSessionStatus(sourceKind, sourceSessionId, currentFingerprint) {
-    const rec = await this.getRecord(sourceKind, sourceSessionId, currentFingerprint)
+  function checkSessionStatus(sourceKind, sourceSessionId, currentFingerprint) {
+    const rec = getRecord(sourceKind, sourceSessionId, currentFingerprint)
     if (!rec) return { status: 'not-imported' }
     if (rec.sourceFingerprint && currentFingerprint && rec.sourceFingerprint !== currentFingerprint) {
       return {
@@ -130,6 +69,75 @@ export class ImportLedgerStore {
       targetSessionId: rec.sessionId || rec.targetSessionId,
       importedAt: rec.completedAt || rec.createdAt,
     }
+  }
+
+  return {
+    hasSource: (kind, id) => sources().has(JSON.stringify([kind, id])),
+    getRecord, findReusableImport, checkSessionStatus,
+  }
+}
+
+export class ImportLedgerStore {
+  constructor(options = {}) {
+    const dshHome = options.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
+    this.ledgerPath = options.ledgerPath || join(dshHome, 'state', 'external-conversation-imports-v2.json')
+    this.v1LedgerPath = join(dshHome, 'state', 'external-conversation-imports-v1.json')
+    this._writes = Promise.resolve()
+  }
+
+  static makeKey(sourceKind, sourceSessionId, sourceFingerprint = '', mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
+    return `${sourceKind}:${sourceSessionId}:${sourceFingerprint || 'any'}:${mappingVersion}`
+  }
+
+  async load() {
+    const current = await readLedger(this.ledgerPath)
+    if (current) return current
+    const v1Parsed = await readLedger(this.v1LedgerPath)
+    if (v1Parsed) {
+      const migratedRecords = {}
+      for (const [key, v1Rec] of Object.entries(v1Parsed.records)) {
+        const kind = v1Rec.source || key.split(':')[0] || 'unknown'
+        const sId = v1Rec.sourceSessionId || key.split(':')[1] || ''
+        const fp = v1Rec.sourceFingerprint || ''
+        const newKey = ImportLedgerStore.makeKey(kind, sId, fp, 'v1-migrated')
+        const importedAt = v1Rec.importedAt || 0
+        migratedRecords[newKey] = {
+          importId: 'imp-migrated-' + createHash('sha256').update(newKey).digest('hex'),
+          sourceKind: kind,
+          sourceSessionId: sId,
+          sourceFingerprint: fp,
+          mappingVersion: 'v1-migrated',
+          workspaceId: '',
+          sessionId: v1Rec.targetSessionId || '',
+          targetSessionId: v1Rec.targetSessionId || '',
+          eventCount: 0,
+          transcriptHash: '',
+          status: LEDGER_STATUS.SUCCEEDED,
+          lastImportedSequence: 0,
+          lastError: undefined,
+          createdAt: importedAt,
+          completedAt: importedAt,
+        }
+      }
+      return { version: 2, records: migratedRecords }
+    }
+    return { version: 2, records: {} }
+  }
+
+  async readSnapshot() {
+    return createLedgerReader((await this.load()).records)
+  }
+
+  async getRecord(sourceKind, sourceSessionId, sourceFingerprint = '', mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
+    return (await this.readSnapshot()).getRecord(sourceKind, sourceSessionId, sourceFingerprint, mappingVersion)
+  }
+
+  async findReusableImport(sourceKind, sourceSessionId, currentFingerprint, mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
+    return (await this.readSnapshot()).findReusableImport(sourceKind, sourceSessionId, currentFingerprint, mappingVersion)
+  }
+
+  async checkSessionStatus(sourceKind, sourceSessionId, currentFingerprint) {
+    return (await this.readSnapshot()).checkSessionStatus(sourceKind, sourceSessionId, currentFingerprint)
   }
 
   async beginImport({ importId, sourceKind, sourceSessionId, sourceFingerprint, mappingVersion = IMPORT_SCHEMA_VERSION_V2, workspaceId, sessionId, eventCount }) {
@@ -222,28 +230,19 @@ export class ImportLedgerStore {
 
   _updateRecord(key, update) {
     const write = this._writes.then(async () => {
-      const data = await this.load()
-      const record = update(data.records[key])
-      if (record !== data.records[key]) {
-        await this._saveAtomic({ ...data, records: { ...data.records, [key]: record } })
-      }
-      return record
+      await mkdir(dirname(this.ledgerPath), { recursive: true })
+      return withFileLock(this.ledgerPath, async () => {
+        const data = await this.load()
+        const previous = data.records[key]
+        const record = update(previous)
+        if (record !== previous) {
+          const next = { ...data, records: { ...data.records, [key]: record } }
+          await writeFileAtomic(this.ledgerPath, JSON.stringify(next, null, 2), { mode: 0o666 })
+        }
+        return record
+      })
     })
     this._writes = write.catch(() => {})
     return write
-  }
-
-  async _saveAtomic(data) {
-    const dir = dirname(this.ledgerPath)
-    await mkdir(dir, { recursive: true })
-    const tempPath = `${this.ledgerPath}.${Date.now()}.${Math.random().toString(36).slice(2, 8)}.tmp`
-    const content = JSON.stringify(data, null, 2)
-    try {
-      await writeFile(tempPath, content, 'utf8')
-      await rename(tempPath, this.ledgerPath)
-      this._cache = data
-    } finally {
-      await rm(tempPath, { force: true }).catch(() => {})
-    }
   }
 }

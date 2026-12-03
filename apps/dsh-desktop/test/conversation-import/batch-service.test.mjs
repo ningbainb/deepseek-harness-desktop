@@ -6,7 +6,7 @@ import test from 'node:test'
 
 import { ConversationImportService } from '../../src/conversation-import/service.mjs'
 
-test('batch import maps one external project to one DSH workspace and keeps every session separate', async () => {
+test('batch import maps one external project to one DSH workspace and keeps every session separate', async (t) => {
   const tempDir = await mkdtemp(join(tmpdir(), 'batch-service-'))
   try {
     const sourceRoot = join(tempDir, 'selected-claude')
@@ -71,6 +71,7 @@ test('batch import maps one external project to one DSH workspace and keeps ever
     assert.equal(discovered.projects.length, 1)
     assert.equal(discovered.projects[0].sessions.length, 2)
 
+    const readLedger = t.mock.method(service.ledger, 'load')
     const preview = await service.createBatchPreviewPlan({
       sourceKind: 'claude-code',
       projectRefs: [{
@@ -80,6 +81,7 @@ test('batch import maps one external project to one DSH workspace and keeps ever
       }],
     })
     assert.equal(preview.totalProjects, 1)
+    assert.equal(readLedger.mock.callCount(), 1)
     assert.equal(preview.totalSessions, 2)
     assert.equal(preview.canImport, true)
     assert.equal(preview.workspaces.length, 1)

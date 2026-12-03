@@ -1000,6 +1000,7 @@
         "conversation-skill-menu-supports-dsh4-composer",
         "anonymous-conversation-skill-funnel-metrics",
         "conversation-import-surface-metric",
+        "conversation-import-ledger-preserves-concurrent-receipts-and-retry-targets",
         "legacy-session-context-summary-opt-in-with-original-data-preserved",
         "desktop-skill-center-single-management-destination",
         "recent-skills-remain-in-complete-skill-list"
