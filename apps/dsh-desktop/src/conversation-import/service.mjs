@@ -14,6 +14,8 @@ import { Redactor } from './redaction.mjs'
 import { IMPORT_LIMITS, IMPORT_STATE, LEDGER_STATUS } from './schema.mjs'
 import { DSHSessionBridge } from './session-bridge.mjs'
 
+class ChangedImportSourceError extends Error {}
+
 export class ConversationImportService {
   constructor(options = {}) {
     this.discovery = new ExternalSourceDiscoveryService(options)
@@ -318,29 +320,19 @@ export class ConversationImportService {
           if (!item.fingerprint || conversation.source.sourceFingerprint !== item.fingerprint) {
             throw new Error('源会话在预览后发生变化或无法读取，请重新扫描并预览后再导入')
           }
-          const temporaryPlanId = `${planId}:${item.itemId}`
-          this.activePlans.set(temporaryPlanId, {
-            planId: temporaryPlanId,
-            createdAt: plan.createdAt,
-            expiresAt: plan.expiresAt,
+          const imported = await this.#importPreparedConversation({
             sourceKind: item.sourceKind,
             sessionRef: safeSessionRef,
             fingerprint: item.fingerprint,
             conversation,
             matchResult: item.matchResult,
             effectiveCwd: item.effectiveCwd,
-            existingRec: item.existingRec,
           })
-          try {
-            result = await this.confirmAndImport(temporaryPlanId)
-            result = {
-              ...result,
-              itemId: item.itemId,
-              projectKey: item.projectKey,
-              sessionRef: item.sessionRef,
-            }
-          } finally {
-            this.activePlans.delete(temporaryPlanId)
+          result = {
+            ...imported,
+            itemId: item.itemId,
+            projectKey: item.projectKey,
+            sessionRef: item.sessionRef,
           }
           if (result.reused) reusedCount++
           else importedCount++
@@ -575,6 +567,17 @@ export class ConversationImportService {
       throw new Error('Import plan has expired. Please refresh preview.')
     }
 
+    try {
+      const result = await this.#importPreparedConversation(plan)
+      this.activePlans.delete(planId)
+      return result
+    } catch (error) {
+      if (error instanceof ChangedImportSourceError) this.activePlans.delete(planId)
+      throw error
+    }
+  }
+
+  async #importPreparedConversation(plan) {
     const { sourceKind, sessionRef, fingerprint, effectiveCwd, conversation, matchResult } = plan
     const adapter = this.discovery.getAdapter(sourceKind)
 
@@ -589,8 +592,7 @@ export class ConversationImportService {
     if (fingerprint && typeof adapter?.fingerprint === 'function') {
       const latestFingerprint = await adapter.fingerprint(sessionRef).catch(() => '')
       if (latestFingerprint !== fingerprint) {
-        this.activePlans.delete(planId)
-        throw new Error('源会话在预览后发生变化，请重新扫描并预览后再导入')
+        throw new ChangedImportSourceError('源会话在预览后发生变化，请重新扫描并预览后再导入')
       }
     }
 
@@ -614,7 +616,6 @@ export class ConversationImportService {
     // The Desktop runtime can verify or repair a recorded target without changing its ID.
     // Legacy in-process and web adapters cannot verify persisted sessions on replay.
     if (beginRecord.status === LEDGER_STATUS.SUCCEEDED && beginRecord.sessionId && !this.bridge.canVerifyPersistedImport) {
-      this.activePlans.delete(planId)
       return {
         ok: true,
         importId: beginRecord.importId,
@@ -638,15 +639,12 @@ export class ConversationImportService {
     if (pending) {
       if (pending.cwd !== effectiveCwd) throw new Error('This import is already targeting a different project directory.')
       const result = await pending.result
-      this.activePlans.delete(planId)
       return { ...result, reused: true, message: '已复用之前导入的会话' }
     }
     const result = this._publishSession(plan, effectiveImportId, effectiveSessionId, sourceSessionId)
     this.importsInFlight.set(effectiveSessionId, { cwd: effectiveCwd, result })
     try {
-      const completed = await result
-      this.activePlans.delete(planId)
-      return completed
+      return await result
     } finally {
       this.importsInFlight.delete(effectiveSessionId)
     }

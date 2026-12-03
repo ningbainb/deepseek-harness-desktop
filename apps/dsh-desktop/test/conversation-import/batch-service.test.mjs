@@ -126,14 +126,24 @@ test('batch import maps one external project to one DSH workspace and keeps ever
     assert.equal(cancelled.reusedCount, 1)
     assert.equal(service.cancelBatchImport(cancelledPreview.planId), false)
 
+    t.mock.timers.enable({ apis: ['Date'], now: Date.now() })
     const secondPreview = await service.createBatchPreviewPlan({ sourceKind: 'claude-code' })
+    const unusedPreview = await service.createBatchPreviewPlan({ sourceKind: 'claude-code' })
     assert.equal(secondPreview.alreadyImportedCount, 2)
+    const jumpPastDeadline = service.subscribeBatchProgress((event) => {
+      if (event.planId === secondPreview.planId && event.phase === 'item-complete' && event.completed === 1) {
+        t.mock.timers.setTime(Math.max(secondPreview.expiresAt, unusedPreview.expiresAt) + 1)
+      }
+    })
     const secondResult = await service.confirmAndImportBatch(secondPreview.planId)
-    assert.equal(secondResult.ok, true)
+    jumpPastDeadline()
+    assert.ok(Date.now() > secondPreview.expiresAt)
+    assert.equal(secondResult.ok, true, secondResult.results.filter(item => !item.ok).map(item => item.error).join('\n'))
     assert.equal(secondResult.reusedCount, 2)
     assert.equal(secondResult.importedCount, 0)
     assert.equal(createdWorkspaceCount, 1)
     assert.equal(sessions.size, 2)
+    await assert.rejects(service.confirmAndImportBatch(unusedPreview.planId), /expired/u)
   } finally {
     await rm(tempDir, { recursive: true, force: true })
   }
