@@ -1837,6 +1837,16 @@
       ]
     },
     {
+      "id": "conversation-encrypted-sync",
+      "name": "对话内打开加密备份与恢复",
+      "uiSelector": "[data-dsh-encrypted-sync-card]",
+      "e2eScript": "scripts/verify-encrypted-sync.mjs",
+      "features": [
+        "encrypted-sync-owner-scoped-restore-preflights-local-targets-and-rechecks-after-consent",
+        "encrypted-sync-replaying-existing-memory-keeps-the-stored-revision"
+      ]
+    },
+    {
       "id": "scanned-pdf-to-docx",
       "name": "扫描 PDF 选页确认、视觉转写和可编辑 Word 下载",
       "e2eScript": "scripts/verify-scanned-pdf.mjs",

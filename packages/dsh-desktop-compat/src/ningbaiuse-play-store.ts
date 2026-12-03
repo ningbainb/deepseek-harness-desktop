@@ -170,18 +170,24 @@ export class NingbaiusePlayStore {
     return readPlayFile(file, scope, id, forSync)
   }
 
-  async exportSync(scope: string): Promise<PlaySyncRecord[]> {
+  /** Validate existing sync directories while allowing an empty destination. */
+  async hasSyncStorage(scope: string): Promise<boolean> {
     if (!hasDigest(scope)) throw new Error('Invalid replay scope.')
     const folder = this.folder(scope)
-    await this.writes.get(scope)
-    const items: PlaySyncRecord[] = []
     try {
       if (!(await lstat(this.root!)).isDirectory() || !(await lstat(folder)).isDirectory()) throw new Error('Replay storage is unavailable.')
+      return true
     } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return []
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return false
       throw error
     }
-    for await (const entry of await opendir(folder)) {
+  }
+
+  async exportSync(scope: string): Promise<PlaySyncRecord[]> {
+    await this.writes.get(scope)
+    if (!await this.hasSyncStorage(scope)) return []
+    const items: PlaySyncRecord[] = []
+    for await (const entry of await opendir(this.folder(scope))) {
       if (!/^[a-f0-9]{32}\.dshplay$/u.test(entry.name)) continue
       if (items.length === MAX_SYNC_PLAYS || !entry.isFile()) throw new Error('Replay backup is unavailable.')
       const id = entry.name.slice(0, 32)
