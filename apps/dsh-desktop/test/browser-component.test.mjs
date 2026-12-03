@@ -40,6 +40,21 @@ test('concurrent preparation downloads once and activated complete component sur
   const offline = f.createBrowserComponentManager({ componentRoot: join(f.root, 'components'), cacheRoot: join(f.root, 'cache'), manifest: { schemaVersion: 1, artifacts: [f.artifact] }, platform: 'win32', arch: 'x64', fetch: () => { throw Error('offline') } })
   assert.equal((await offline.prepare()).executablePath, a.executablePath)
 })
+test('preparation requested from a progress callback joins the operation already reporting progress', async t => {
+  const f = await fixture(t)
+  let joined
+  let starts = 0
+  const joinedPhases = []
+  const ready = await f.manager.prepare({ onProgress: status => {
+    if (status.phase === 'checking' && ++starts === 1) {
+      joined = f.manager.prepare({ onProgress: current => joinedPhases.push(current.phase) })
+    }
+  } })
+  assert.deepEqual(await joined, ready)
+  assert.equal(starts, 1)
+  assert.equal(joinedPhases.filter(phase => phase === 'checking').length, 1)
+  assert.equal(f.downloads(), 1)
+})
 test('checksum mismatch never activates and explicit retry succeeds', async t => {
   let corrupt = true
   const f = await fixture(t, { fetch: bytes => new Response(corrupt ? Buffer.alloc(bytes.length) : bytes) })
@@ -141,6 +156,30 @@ test('verified archive still must contain the complete payload and exact version
 test('cancelling after archive verification cannot activate a partial extracted component', async t => {
   const f = await fixture(t)
   await assert.rejects(f.manager.prepare({ onProgress: status => { if (status.phase === 'extracting') f.manager.cancel() } }), /cancel/i)
+  assert.equal(f.manager.status().phase, 'cancelled')
+  assert.deepEqual(await readdir(join(f.root, 'components')), [])
+  assert.deepEqual(await readdir(join(f.root, 'cache')), [])
+  await f.manager.prepare()
+  assert.equal(f.manager.status().phase, 'ready')
+})
+
+test('the initial progress callback can cancel before any download', async t => {
+  const f = await fixture(t)
+  await assert.rejects(f.manager.prepare({ onProgress: status => {
+    if (status.phase === 'checking') f.manager.cancel()
+  } }), /cancel/i)
+  assert.equal(f.downloads(), 0)
+  assert.equal(f.manager.status().phase, 'cancelled')
+  const retryPhases = []
+  await f.manager.prepare({ onProgress: status => retryPhases.push(status.phase) })
+  assert.equal(retryPhases[0], 'checking')
+})
+
+test('cancellation at activation progress leaves no published component and permits retry', async t => {
+  const f = await fixture(t)
+  await assert.rejects(f.manager.prepare({ onProgress: status => {
+    if (status.phase === 'activating') f.manager.cancel()
+  } }), /cancel/i)
   assert.equal(f.manager.status().phase, 'cancelled')
   assert.deepEqual(await readdir(join(f.root, 'components')), [])
   assert.deepEqual(await readdir(join(f.root, 'cache')), [])

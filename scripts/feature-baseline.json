@@ -1993,7 +1993,7 @@
         "electron-original-fs-preserves-component-asar-as-ordinary-files"
       ],
       "e2eScript": "scripts/verify-packaged-browser-component.mjs",
-      "unitTests": ["test/runtime-nsis-archive.test.mjs", "test/installer-target-payload.test.mjs", "test/browser-component.test.mjs", "test/browser-preflight-installer.test.mjs", "test/browser-component-preflight-carrier.test.mjs"]
+      "unitTests": ["test/runtime-nsis-archive.test.mjs", "test/installer-target-payload.test.mjs", "test/browser-component.test.mjs", "test/browser-upgrade-preflight.test.mjs", "test/runtime-browser-component.test.mjs", "test/browser-preflight-installer.test.mjs", "test/browser-component-preflight-carrier.test.mjs"]
     }
   ],
   "skinCatalog": [

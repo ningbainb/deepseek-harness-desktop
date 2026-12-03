@@ -1,7 +1,7 @@
 import { lstat, readFile, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { parseDocument } from 'yaml'
-import { createBrowserComponentManager } from './browser-component.mjs'
+import { browserComponentPaths, createBrowserComponentManager } from './browser-component.mjs'
 import { usesMinimalDesktopDefaults } from './profile-defaults.mjs'
 
 export async function assertBrowserPreflightPath(path) {
@@ -79,17 +79,11 @@ async function explicitlyDisabled(home) {
   return browserDisabledByPatches(patches)
 }
 
-export function browserUpgradeComponentPaths(home, env = process.env) {
-  return {
-    componentRoot: env.DSH_DESKTOP_BROWSER_COMPONENT_ROOT || join(home, 'desktop-components/browser-electron'),
-    cacheRoot: env.DSH_DESKTOP_BROWSER_COMPONENT_CACHE || join(home, 'cache/browser-component'),
-  }
-}
 /** Read existing profile only; complete resources before any caller stops or replaces the old app. */
 export async function prepareInstalledBrowserUpgrade({ home, archivePath, onProgress, signal, env = process.env, createManager = createBrowserComponentManager } = {}) {
   signal?.throwIfAborted()
   const manifest = await validateInstalledBrowserHome(home)
-  const paths = browserUpgradeComponentPaths(home, env)
+  const paths = browserComponentPaths(home, env)
   for (const path of Object.values(paths)) {
     if (!isAbsolute(path)) throw Error('Browser component overrides must be absolute paths')
     await assertBrowserPreflightPath(path)

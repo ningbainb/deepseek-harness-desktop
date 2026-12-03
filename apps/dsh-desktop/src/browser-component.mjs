@@ -124,6 +124,13 @@ export async function extractBrowserComponentArchive(archivePath, destination, {
 
 class BrowserDownloadError extends Error {}
 
+export function browserComponentPaths(home, env = process.env) {
+  return {
+    componentRoot: env.DSH_DESKTOP_BROWSER_COMPONENT_ROOT || join(home, 'desktop-components', 'browser-electron'),
+    cacheRoot: env.DSH_DESKTOP_BROWSER_COMPONENT_CACHE || join(home, 'cache', 'browser-component'),
+  }
+}
+
 /** Persistent activation and disposable downloads must have disjoint roots. */
 export function createBrowserComponentManager({ componentRoot, cacheRoot, manifest = browserComponentManifest, platform = process.platform, arch = process.arch, fetch: fetchArchive = globalThis.fetch } = {}) {
   if (!componentRoot || !cacheRoot) throw Error('browser component requires persistent and cache roots')
@@ -144,10 +151,12 @@ export function createBrowserComponentManager({ componentRoot, cacheRoot, manife
   for (const name of artifact.required ?? []) childPath(componentPath, name)
   const result = { executablePath, componentPath, version: artifact.version, platform, arch }
   let state = { phase: 'idle', receivedBytes: 0, totalBytes: artifact.size, version: artifact.version, platform, arch }
-  let pending
-  let controller
-  const listeners = new Set()
-  const publish = patch => { state = { ...state, ...patch }; for (const listener of listeners) { try { listener({ ...state }) } catch {} } }
+  let active
+  const notify = listener => { try { listener({ ...state }) } catch {} }
+  const publish = patch => {
+    state = { ...state, ...patch }
+    for (const listener of [...active.listeners]) notify(listener)
+  }
   async function validActivation() {
     try {
       const receipt = JSON.parse(await readFile(join(componentPath, receiptName), 'utf8'))
@@ -255,7 +264,7 @@ export function createBrowserComponentManager({ componentRoot, cacheRoot, manife
     let old
     let activated = false
     try {
-      publish({ phase: 'checking', error: null, receivedBytes: 0 })
+      signal.throwIfAborted()
       await mkdir(componentRoot, { recursive: true })
       unlock = await lock(signal)
       if (await validActivation()) { signal.throwIfAborted(); publish({ phase: 'ready', receivedBytes: artifact.size }); return result }
@@ -285,8 +294,26 @@ export function createBrowserComponentManager({ componentRoot, cacheRoot, manife
       await writeFile(join(stage, receiptName), JSON.stringify({ ...result, executablePath: undefined, componentPath: undefined, sha256: artifact.sha256, files }))
       signal.throwIfAborted()
       publish({ phase: 'activating' })
-      try { await lstat(componentPath); old = childPath(componentRoot, `${key}-${randomUUID()}.replaced`); await rename(componentPath, old) } catch (error) { if (error.code !== 'ENOENT') throw error }
-      try { await rename(stage, componentPath); stage = undefined } catch (error) { if (old) { await rename(old, componentPath); old = undefined } throw error }
+      try {
+        await lstat(componentPath)
+        signal.throwIfAborted()
+        const displaced = childPath(componentRoot, `${key}-${randomUUID()}.replaced`)
+        await rename(componentPath, displaced)
+        old = displaced
+      } catch (error) {
+        if (error.code !== 'ENOENT') throw error
+      }
+      try {
+        signal.throwIfAborted()
+        await rename(stage, componentPath)
+        stage = undefined
+      } catch (error) {
+        if (old) {
+          await rename(old, componentPath)
+          old = undefined
+        }
+        throw error
+      }
       activated = true
       publish({ phase: 'ready' })
       return result
@@ -303,18 +330,34 @@ export function createBrowserComponentManager({ componentRoot, cacheRoot, manife
   }
   return {
     status: () => ({ ...state }),
-    cancel: () => controller?.abort(new Error('Browser component preparation cancelled')),
+    cancel: () => active?.controller.abort(new Error('Browser component preparation cancelled')),
     // Cancellation is operation-wide: all callers observe the same preparation.
     prepare({ signal, onProgress, archivePath } = {}) {
       if (signal?.aborted) return Promise.reject(signal.reason)
-      if (onProgress) { listeners.add(onProgress); try { onProgress({ ...state }) } catch {} }
-      if (!pending) {
-        controller = new AbortController()
-        pending = run(controller.signal, archivePath).finally(() => { pending = undefined; controller = undefined })
+      let completion
+      if (!active) {
+        completion = Promise.withResolvers()
+        active = { promise: completion.promise, controller: new AbortController(), listeners: new Set() }
       }
-      const abort = () => controller?.abort(signal.reason)
+      const operation = active
+      const abort = () => operation.controller.abort(signal.reason)
       signal?.addEventListener('abort', abort, { once: true })
-      return pending.finally(() => { signal?.removeEventListener('abort', abort); if (onProgress) listeners.delete(onProgress) })
+      const newListener = onProgress && !operation.listeners.has(onProgress)
+      if (newListener) operation.listeners.add(onProgress)
+      // Register the operation before notifying callers. Progress listeners can
+      // join or cancel synchronously, even before the first filesystem access.
+      if (completion) {
+        publish({ phase: 'checking', error: null, receivedBytes: 0 })
+        void run(operation.controller.signal, archivePath)
+          .finally(() => { active = undefined })
+          .then(completion.resolve, completion.reject)
+      } else if (newListener) {
+        notify(onProgress)
+      }
+      return operation.promise.finally(() => {
+        signal?.removeEventListener('abort', abort)
+        if (onProgress) operation.listeners.delete(onProgress)
+      })
     },
   }
 }

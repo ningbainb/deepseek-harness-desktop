@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { createBrowserComponentManager } from './browser-component.mjs'
+import { browserComponentPaths, createBrowserComponentManager } from './browser-component.mjs'
 import { browserRuntimeEnvironment, BROWSER_HOST_MARKER, BROWSER_HOST_ENTRY } from './browser-host-bootstrap.mjs'
 export { Config } from 'dsh-builtin-browser/browser-electron'
 
@@ -24,11 +24,7 @@ export function registerBrowserComponentRoutes(ctx, manager) {
 }
 
 export function resolveBrowserComponentPaths(env = process.env) {
-  const home = env.DSH_HOME || join(homedir(), '.dsh')
-  return {
-    componentRoot: env.DSH_DESKTOP_BROWSER_COMPONENT_ROOT || join(home, 'desktop-components', 'browser-electron'),
-    cacheRoot: env.DSH_DESKTOP_BROWSER_COMPONENT_CACHE || join(home, 'cache', 'browser-component'),
-  }
+  return browserComponentPaths(env.DSH_HOME || join(homedir(), '.dsh'), env)
 }
 
 /** Use the vendor's actual public host spawn seam; no upstream files are changed. */

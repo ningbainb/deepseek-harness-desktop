@@ -64,7 +64,7 @@ const DATA_DOMAINS = Object.freeze([
   'workspace-checkpoints', 'privacy-policy', 'workbench-host-bookmarks', 'im-channel-settings',
   'nbfast-settings', 'windows-control-settings', 'desktop-control-center', 'conversation-import-ledger',
   'desktop-data-relocation', 'desktop-migration-snapshots', 'desktop-update-check-cadence', 'desktop-dock-nudge',
-  'desktop-legacy-full-user-trust', 'desktop-repair-incidents', 'desktop-plugin-recovery', 'desktop-encrypted-sync',
+  'desktop-legacy-full-user-trust', 'desktop-repair-incidents', 'desktop-plugin-recovery', 'desktop-encrypted-sync', 'desktop-browser-component',
 ])
 
 function parse(root, path) {

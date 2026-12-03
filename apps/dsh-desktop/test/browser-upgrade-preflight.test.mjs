@@ -27,6 +27,20 @@ for (const patch of ['', '- id: browser-electron\n  disabled: false\n', ': inval
   assert.equal(await readFile(join(f.home, 'profiles/desktop/package.json'), 'utf8'), f.original)
  })
 }
+test('Runtime and preflight resolve the same persistent and disposable paths for the selected Home', async t => {
+ const { resolveBrowserComponentPaths } = await import('../src/runtime-browser-component.mjs')
+ const f = await fixture(t)
+ for (const overrides of [{}, { DSH_DESKTOP_BROWSER_COMPONENT_ROOT: join(f.home, 'alternate-component'),
+   DSH_DESKTOP_BROWSER_COMPONENT_CACHE: join(f.home, 'alternate-cache') }]) {
+  const env = { DSH_HOME: f.home, ...overrides }
+  let preflightPaths
+  await prepareInstalledBrowserUpgrade({ ...f, env, createManager: paths => {
+   preflightPaths = paths
+   return f.createManager()
+  } })
+  assert.deepEqual(preflightPaths, resolveBrowserComponentPaths(env))
+ }
+})
 test('an explicitly disabled browser provider avoids download', async t => {
  const f = await fixture(t, { patch: '- id: browser-electron\n  disabled: true\n' })
  assert.equal((await prepareInstalledBrowserUpgrade(f)).reason, 'disabled'); assert.equal(f.count(), 0)
