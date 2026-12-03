@@ -28,7 +28,7 @@ export interface RankedMemory {
 function tokens(value: string): Set<string> {
   const result = new Set<string>()
   const normalized = value.normalize('NFKC').slice(0, MAX_MEMORY_QUERY_LENGTH)
-  const matches = normalized.match(/[\p{Script=Han}]+|[\p{L}\p{N}_]+/gu) ?? []
+  const matches = normalized.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu) ?? []
   for (const token of matches) {
     if (/^\p{Script=Han}+$/u.test(token)) {
       const characters = [...token]

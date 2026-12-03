@@ -27,6 +27,18 @@ async function fixture(search?: MemorySearchBridge) {
 }
 
 describe('memory reliability and visible controls', () => {
+  it.each([
+    ['typescript编码规范', 'TypeScript'],
+    ['typescript编码规范', '编码规范'],
+    ['编码规范', 'typescript编码规范'],
+  ])('recalls %s for %s without a derived search index', async (content, query) => {
+    const { service, context, session } = await fixture()
+    const saved = await service.save(context, { scope: 'global', content })
+    const result = await service.searchRecall(session, query)
+    expect(result.value?.map(item => item.id)).toEqual([saved.id])
+    expect(service.prepareRecall(session, query, true)).toContain(content)
+  })
+
   it('removes deleted memories from session ignore counts without restoring surviving items', async () => {
     const { service, context, session } = await fixture()
     const first = await service.save(context, { scope: 'global', content: 'typescript project' })

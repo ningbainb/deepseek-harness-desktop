@@ -315,6 +315,7 @@
         "recent-turn-query-preserves-direct-user-text-and-scope",
         "live-memory-query-folds-only-turn-boundaries-and-direct-user-input",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
+        "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",
         "memory-sqlite-migration-preserves-legacy-owner-snapshots-with-utf8-bom",
         "memory-suggestion-confirms-only-once-across-overlapping-windows",
