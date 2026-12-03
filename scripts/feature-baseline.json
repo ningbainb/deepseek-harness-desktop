@@ -1270,6 +1270,7 @@
         "noncommitted-upgrade-rollback",
         "plaintext-zstd-session-recovery",
         "plaintext-session-recovery-preserves-concurrent-appends",
+        "committed-community-home-marker-recovers-before-startup-ownership-classification",
         "concurrent-session-listings-share-one-header-repair",
         "installed-runtime-lists-and-reopens-recovered-plaintext-history",
         "released-v0-permission-preset-origin-recovery",

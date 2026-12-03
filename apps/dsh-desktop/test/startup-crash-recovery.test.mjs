@@ -31,6 +31,21 @@ test('detects zero-byte and all-NUL power-loss buffers', () => {
   assert.equal(isPowerLossCorruptBytes(Buffer.from('{"ok":true}')), false)
 })
 
+test('a changed recovery authority leaves both the original bytes and the backup intact', async t => {
+  const { userData } = await fixture(t)
+  const target = join(userData, 'owned.json')
+  const original = Buffer.alloc(16)
+  const backup = Buffer.from('{"verified": true}')
+  await writeFile(target, original)
+  await writeFile(target + '.bak-previous', backup)
+  let checked = 0
+  const result = await recoverAtomicWriteBackup(target, { canPublish: async () => ++checked === 1 })
+  assert.equal(checked, 2)
+  assert.equal(result.action, 'unchanged')
+  assert.deepEqual(await readFile(target), original)
+  assert.deepEqual(await readFile(target + '.bak-previous'), backup)
+})
+
 test('restores missing or NUL-filled target from valid sibling atomic-write backup', async t => {
   const f = await fixture(t)
   const target = join(f.userData, 'desktop-data-location.json')

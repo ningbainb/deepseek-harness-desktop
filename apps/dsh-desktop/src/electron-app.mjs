@@ -3,7 +3,7 @@ import { installElectronPrivacyGuard, watchDesktopNetworkPolicy } from './electr
 import { spawnSync } from 'node:child_process'
 import { homedir, release as osRelease } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
@@ -752,10 +752,19 @@ export async function startElectronApp(metadata) {
     log: line => void logStore.append(line).catch(() => {}),
   })
   const verifyingDataMigration = await dataMigration.prepareBoot()
+  const migrationForHome = targetHome => new CommunityHomeMigration({
+    sourceHome: legacyHome, targetHome, journalPath: join(userData, 'community-home-migration-v4.json'), desktopVersion,
+  })
   let dataLocation
   try {
     dataLocation = await resolveDesktopDataLocation({
       userData, defaultHome: runtimeHome(), legacyHome,
+      recoverExistingHome: async home => {
+        if (resolve(home) === resolve(legacyHome)) return
+        try { await migrationForHome(home).recoverVerifiedMarker() } catch (error) {
+          await logStore.append(`[startup-recovery] community-home marker recovery failed: ${error instanceof Error ? error.name : 'unknown'}`).catch(() => {})
+        }
+      },
       isPackaged: app.isPackaged,
       programDirectory: app.isPackaged ? dirname(app.getPath('exe')) : undefined,
       chooseDirectory: async ({ defaultPath }) => {
@@ -785,12 +794,7 @@ export async function startElectronApp(metadata) {
   const explicitlySelectedHome = dataLocation.relocated || (['selected', 'persisted'].includes(dataLocation.source) && !legacyHomeExists)
   const communityHomeMigration = process.env.DSH_HOME || explicitlySelectedHome
     ? undefined
-    : new CommunityHomeMigration({
-      sourceHome: join(homedir(), '.dsh'),
-      targetHome: dshHome,
-      journalPath: join(userData, 'community-home-migration-v4.json'),
-      desktopVersion,
-    })
+    : migrationForHome(dshHome)
   let communityHomeMigrationResult
   if (communityHomeMigration !== undefined) {
     try {

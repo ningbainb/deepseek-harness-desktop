@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
-import { writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { withFileLock, writeFileAtomic, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { lstatIfPresent, readRegularProfileFile } from './profile-files.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
+import { isValidJsonObjectBytes, recoverAtomicWriteBackup } from './startup-crash-recovery.mjs'
 
 export const COMMUNITY_HOME_MARKER = 'community-home.json'
 export const COMMUNITY_HOME_MIGRATION_STATES = Object.freeze([
@@ -38,6 +40,36 @@ async function readJson(path) {
     throw error
   }
 }
+
+async function directoryIdentity(path) {
+  const info = await lstat(path, { bigint: true })
+  if (!info.isDirectory() || info.ino === 0n) return undefined
+  return `${info.dev}:${info.ino}:${info.birthtimeNs}`
+}
+
+function isHealthyHomeTransaction(transaction, source, target) {
+  return transaction?.schemaVersion === 1 && typeof transaction.id === 'string' && transaction.id.length > 0
+    && transaction.sourceHome === source && transaction.targetHome === target
+    && Array.isArray(transaction.history)
+    && transaction.history.some(entry => entry?.state === 'TARGET_HEALTHY' && entry.runtimeHealthVerified === true)
+}
+
+function isCommittedHome(transaction, source, target) {
+  return isHealthyHomeTransaction(transaction, source, target) && ['CLEANUP_PENDING', 'COMMITTED'].includes(transaction.state)
+    && transaction.history.some(entry => entry?.state === 'COMMITTED')
+}
+
+function matchesVerifiedMarker(marker, transaction) {
+  return marker?.schemaVersion === 1 && marker.owner === 'deepseek-harness-community' && marker.health === 'verified'
+    && marker.transactionId === transaction.id && marker.desktopVersion === transaction.desktopVersion
+    && marker.sourceClassification === (transaction.classification === 'absent' ? 'fresh' : transaction.classification)
+    && marker.sourceRetained === transaction.sourceRetained && marker.manualRecoveryRequired === transaction.manualRecoveryRequired
+    && marker.sourceInventory?.digest === transaction.sourceInventory?.digest
+    && marker.sourceInventory?.count === transaction.sourceInventory?.count
+    && marker.sourceInventory?.bytes === transaction.sourceInventory?.bytes
+}
+
+const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 
 export async function classifyLegacyHome(sourceHome) {
   if (!await exists(sourceHome)) return 'absent'
@@ -180,6 +212,63 @@ export class CommunityHomeMigration {
     await writeJsonAtomic(this.journalPath, transaction)
   }
 
+  async #protectVerifiedMarker(transaction, markerPath) {
+    if (transaction.verifiedMarker || !isCommittedHome(transaction, this.sourceHome, this.targetHome)) return
+    const identity = await directoryIdentity(this.targetHome)
+    if (!identity || await lstatIfPresent(join(this.targetHome, '.official-install'))) return
+    const bytes = await readRegularProfileFile(markerPath, 'invalid community Home marker')
+    if (!matchesVerifiedMarker(JSON.parse(bytes), transaction)) return
+    await writeFileAtomic(this.journalPath + '.verified-marker', bytes, { mode: 0o600 })
+    transaction.verifiedMarker = { directoryIdentity: identity, sha256: digest(bytes) }
+  }
+
+  async #readJournal() {
+    const entry = await lstatIfPresent(this.journalPath)
+    return entry?.isFile() ? readJson(this.journalPath) : undefined
+  }
+
+  // Both pre-classification startup and a direct migration retry use this entry.
+  async recoverVerifiedMarker() {
+    const markerPath = join(this.targetHome, COMMUNITY_HOME_MARKER)
+    if (await readJson(markerPath) || !(await lstatIfPresent(this.journalPath))?.isFile()) return
+    await withFileLock(this.journalPath, async () => {
+      const transaction = await this.#readJournal()
+      if (!isCommittedHome(transaction, this.sourceHome, this.targetHome)) return
+      const receipt = transaction.verifiedMarker
+      const stillOwned = async () => Boolean(receipt?.directoryIdentity)
+        && (await lstatIfPresent(this.targetHome))?.isDirectory()
+        && receipt.directoryIdentity === await directoryIdentity(this.targetHome)
+        && !(await lstatIfPresent(join(this.targetHome, '.official-install')))
+      if (!await stillOwned()) return
+      await recoverAtomicWriteBackup(markerPath, {
+        onlyRecoverPowerLossBytes: true,
+        quarantinePowerLoss: false,
+        extraBackupPaths: [this.journalPath + '.verified-marker'],
+        canPublish: stillOwned,
+        validate: bytes => digest(bytes) === receipt.sha256 && isValidJsonObjectBytes(bytes)
+          && matchesVerifiedMarker(JSON.parse(bytes), transaction),
+      })
+    })
+  }
+
+  async #completeVerifiedHome(markerPath) {
+    const transaction = await this.#readJournal()
+    if (!isHealthyHomeTransaction(transaction, this.sourceHome, this.targetHome)) return
+    const bytes = await readRegularProfileFile(markerPath, 'invalid community Home marker')
+    if (!matchesVerifiedMarker(JSON.parse(bytes), transaction) || !await directoryIdentity(this.targetHome)
+      || await lstatIfPresent(join(this.targetHome, '.official-install'))) return
+    if (transaction.state === 'TARGET_HEALTHY' && transaction.history.at(-1)?.state === 'TARGET_HEALTHY'
+      && transaction.history.at(-1).runtimeHealthVerified === true) await this.#record(transaction, 'COMMITTED')
+    if (!isCommittedHome(transaction, this.sourceHome, this.targetHome)) return
+    const previousReceipt = transaction.verifiedMarker
+    await this.#protectVerifiedMarker(transaction, markerPath)
+    if (transaction.state === 'COMMITTED') {
+      await this.#record(transaction, 'CLEANUP_PENDING', { sourceRetained: transaction.sourceRetained === true })
+    } else if (!previousReceipt && transaction.verifiedMarker) {
+      await writeJsonAtomic(this.journalPath, transaction)
+    }
+  }
+
   async #resumePending(marker, transaction) {
     if (
       marker?.owner !== 'deepseek-harness-community'
@@ -230,8 +319,25 @@ export class CommunityHomeMigration {
 
   async prepare() {
     const markerPath = join(this.targetHome, COMMUNITY_HOME_MARKER)
-    const marker = await readJson(markerPath)
+    let marker = await readJson(markerPath)
+    const verified = marker?.owner === 'deepseek-harness-community' && marker.health === 'verified'
+    // A verified Home can still start when its historical journal is unavailable.
+    const transactionAtBoot = verified ? await this.#readJournal().catch(() => undefined) : await this.#readJournal()
+    const healthyTransaction = isHealthyHomeTransaction(transactionAtBoot, this.sourceHome, this.targetHome)
+    if (!marker && healthyTransaction && await exists(this.targetHome)) {
+      if (isCommittedHome(transactionAtBoot, this.sourceHome, this.targetHome)) await this.recoverVerifiedMarker()
+      marker = await readJson(markerPath)
+      // Keep the committed journal so a later retry can use a recovered backup.
+      if (!marker) return Object.freeze({
+        state: 'MANUAL_RECOVERY_REQUIRED', migrated: false, classification: transactionAtBoot.classification,
+        usable: false, manualRecoveryRequired: true,
+      })
+    }
     if (marker?.owner === 'deepseek-harness-community' && marker.health === 'verified') {
+      // Older releases have no receipt. Enroll only while both original records agree.
+      if (healthyTransaction && (!transactionAtBoot.verifiedMarker || transactionAtBoot.state === 'COMMITTED')) {
+        await withFileLock(this.journalPath, () => this.#completeVerifiedHome(markerPath), { waitMs: 0 }).catch(() => {})
+      }
       return Object.freeze({
         state: 'COMMITTED',
         migrated: false,
@@ -241,7 +347,7 @@ export class CommunityHomeMigration {
         usable: true,
       })
     }
-    const pending = await this.#resumePending(marker, await readJson(this.journalPath))
+    const pending = await this.#resumePending(marker, transactionAtBoot)
     if (pending !== undefined) return pending
 
     const classification = await classifyLegacyHome(this.sourceHome)
@@ -354,6 +460,10 @@ export class CommunityHomeMigration {
   }
 
   async commitHealthy(transactionId) {
+    return withFileLock(this.journalPath, () => this.#commitHealthy(transactionId))
+  }
+
+  async #commitHealthy(transactionId) {
     const transaction = await readJson(this.journalPath)
     const markerPath = join(this.targetHome, COMMUNITY_HOME_MARKER)
     const marker = await readJson(markerPath)
@@ -375,6 +485,7 @@ export class CommunityHomeMigration {
       sourceRetained: transaction.sourceRetained === true,
     })
     await this.#record(transaction, 'COMMITTED')
+    await this.#protectVerifiedMarker(transaction, markerPath).catch(() => {})
     await this.#record(transaction, 'CLEANUP_PENDING', { sourceRetained: transaction.sourceRetained === true })
     return Object.freeze({ state: 'COMMITTED', transactionId, migrated: transaction.migrated === true })
   }

@@ -2,18 +2,14 @@ import { lstat, stat, mkdir, readFile, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
 import { writePrivateJson } from './atomic-write-adapter.mjs'
 import { classifyLegacyHome } from './community-home-migration.mjs'
+import { DESKTOP_DATA_LOCATION_FILE, DESKTOP_DATA_LOCATION_OWNER, isHomePathString, parseDesktopDataLocation } from './desktop-data-location-schema.mjs'
 import { lstatIfPresent, pathExists } from './profile-files.mjs'
 
-export const DESKTOP_DATA_LOCATION_FILE = 'desktop-data-location.json'
-const owner = 'deepseek-harness-community-desktop'
+export { DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation }
 
 function contains(directory, path) {
   const rel = relative(directory, path)
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
-}
-
-function isHomePathString(path) {
-  return typeof path === 'string' && path !== '' && !path.includes('\0')
 }
 
 async function existingLaunchPath(path) {
@@ -52,15 +48,6 @@ export async function checkDesktopDataOwnership(home, { selected = false } = {})
   if (selected && classification === 'unknown' && (await readdir(home)).length !== 0) throw Error('Desktop data Home ownership is unknown; choose an empty directory or an existing Community Home')
 }
 
-export function parseDesktopDataLocation(contents) {
-  let saved
-  try { saved = JSON.parse(contents) } catch { /* Report invalid metadata consistently. */ }
-  if (saved?.schemaVersion !== 1 || saved.owner !== owner || !isHomePathString(saved.home)) {
-    throw Error('Invalid persisted Desktop data location metadata')
-  }
-  return saved
-}
-
 export async function readDesktopDataLocation(userData) {
   const selectionPath = join(userData, DESKTOP_DATA_LOCATION_FILE)
   const entry = await lstatIfPresent(selectionPath)
@@ -70,11 +57,11 @@ export async function readDesktopDataLocation(userData) {
 }
 
 export function writeDesktopDataLocation(userData, home, migration) {
-  return writePrivateJson(join(userData, DESKTOP_DATA_LOCATION_FILE), { schemaVersion: 1, owner, home, migration })
+  return writePrivateJson(join(userData, DESKTOP_DATA_LOCATION_FILE), { schemaVersion: 1, owner: DESKTOP_DATA_LOCATION_OWNER, home, migration })
 }
 
-/** Resolve only; existing data is never moved, deleted, created or adopted here. */
-export async function resolveDesktopDataLocation({ env = process.env, userData, defaultHome, legacyHome, chooseDirectory, isPackaged = false, programDirectory, resourcesPath = isPackaged ? process.resourcesPath : undefined } = {}) {
+/** The startup recovery hook applies only to an existing launch location, before its ownership check. */
+export async function resolveDesktopDataLocation({ env = process.env, userData, defaultHome, legacyHome, chooseDirectory, recoverExistingHome, isPackaged = false, programDirectory, resourcesPath = isPackaged ? process.resourcesPath : undefined } = {}) {
   const forbidden = [programDirectory, resourcesPath]
   const result = (home, source, relocated = false) => Object.freeze({ home, source, cachePath: join(home, 'cache'), ...(relocated ? { relocated } : {}) })
   if (typeof env.DSH_HOME === 'string' && env.DSH_HOME !== '') {
@@ -86,11 +73,13 @@ export async function resolveDesktopDataLocation({ env = process.env, userData, 
   const saved = await readDesktopDataLocation(userData)
   if (saved) {
     const home = await existingLaunchPath(saved.home)
+    await recoverExistingHome?.(home)
     await checkDesktopDataOwnership(home)
     return result(home, 'persisted', typeof saved.migration?.id === 'string')
   }
   const existingDefault = await existingLaunchPath(defaultHome)
   if (await pathExists(existingDefault)) {
+    await recoverExistingHome?.(existingDefault)
     await checkDesktopDataOwnership(existingDefault)
     return result(existingDefault, 'existing-default')
   }

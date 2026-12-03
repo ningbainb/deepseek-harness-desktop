@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 
 import {
@@ -9,6 +9,7 @@ import {
   CommunityHomeMigration,
   COMMUNITY_HOME_MARKER,
 } from '../src/community-home-migration.mjs'
+import { resolveDesktopDataLocation, writeDesktopDataLocation } from '../src/desktop-data-location.mjs'
 
 test('legacy classification ignores malformed ownership JSON and still considers the official marker', async t => {
   const { source } = await fixture(t)
@@ -107,6 +108,164 @@ test('migration commits only after package rebuild and Runtime health, while ret
     'DATA_VALIDATED', 'TARGET_HEALTHY', 'COMMITTED', 'CLEANUP_PENDING',
   ])
   assert.equal((await migration.prepare()).migrated, false)
+})
+
+async function committedHome(t) {
+  const { source, target, journal } = await fixture(t)
+  await writeCommunitySource(source)
+  const migration = new CommunityHomeMigration({ sourceHome: source, targetHome: target, journalPath: journal, desktopVersion: '6.0.0' })
+  const { transactionId } = await migration.prepare()
+  await migration.markPackagesValidated(transactionId)
+  await migration.commitHealthy(transactionId)
+  const marker = join(target, COMMUNITY_HOME_MARKER)
+  return { source, target, journal, migration, marker, healthy: await readFile(marker) }
+}
+
+test('a restart restores the committed marker after a power loss in the same Home', async t => {
+  const { migration, marker, healthy } = await committedHome(t)
+  await writeFile(marker, Buffer.alloc(32))
+  assert.equal((await migration.prepare()).usable, true)
+  assert.deepEqual(await readFile(marker), healthy)
+})
+
+test('startup restores ownership before classifying existing default and persisted Homes with a Web profile', async t => {
+  for (const selection of ['existing-default', 'persisted']) {
+    const { migration, marker, target, journal, healthy } = await committedHome(t)
+    const userData = dirname(journal)
+    await mkdir(join(target, 'profiles', 'web'), { recursive: true })
+    await writeFile(join(target, 'profiles', 'desktop', 'package.json'), Buffer.alloc(16))
+    await writeFile(marker, Buffer.alloc(32))
+    if (selection === 'persisted') await writeDesktopDataLocation(userData, target)
+    const location = await resolveDesktopDataLocation({
+      env: {}, defaultHome: target, userData,
+      recoverExistingHome: home => { assert.equal(home, target); return migration.recoverVerifiedMarker() },
+    })
+    assert.equal(location.source, selection)
+    assert.deepEqual(await readFile(marker), healthy)
+  }
+})
+
+test('restart finishes a verified marker whose healthy transaction stopped before recording commitment', async t => {
+  const { migration, marker, journal, healthy } = await committedHome(t)
+  const transaction = JSON.parse(await readFile(journal))
+  transaction.state = 'TARGET_HEALTHY'
+  transaction.history = transaction.history.slice(0, transaction.history.findIndex(entry => entry.state === 'COMMITTED'))
+  delete transaction.verifiedMarker
+  await writeFile(journal, JSON.stringify(transaction))
+  await rm(journal + '.verified-marker')
+  const results = await Promise.all([migration.prepare(), migration.prepare()])
+  assert.ok(results.every(result => result.usable))
+  const completed = JSON.parse(await readFile(journal))
+  assert.deepEqual(completed.history.slice(-2).map(entry => entry.state), ['COMMITTED', 'CLEANUP_PENDING'])
+  assert.equal(completed.history.filter(entry => entry.state === 'COMMITTED').length, 1)
+  assert.equal((await migration.prepare()).usable, true)
+  assert.deepEqual(JSON.parse(await readFile(journal)), completed)
+  await writeFile(marker, Buffer.alloc(32))
+  assert.equal((await migration.prepare()).usable, true)
+  assert.deepEqual(await readFile(marker), healthy)
+})
+
+test('a first-time directory choice and an explicit Home do not run committed-Home recovery', async t => {
+  const { root, source, target } = await fixture(t)
+  const supplied = join(root, 'choice')
+  await mkdir(supplied)
+  const options = {
+    userData: join(root, 'user-data'), defaultHome: target, legacyHome: source, isPackaged: true,
+    recoverExistingHome: () => assert.fail('a new selection must retain the normal ownership check'),
+  }
+  assert.equal((await resolveDesktopDataLocation({ ...options, env: { DSH_HOME: supplied } })).source, 'environment')
+  assert.equal((await resolveDesktopDataLocation({ ...options, env: {}, chooseDirectory: () => supplied })).source, 'selected')
+})
+
+test('an interrupted health check without matching original evidence cannot register a recovery receipt', async t => {
+  for (const mismatch of ['inventory', 'health-event', 'damaged-marker']) {
+    const { migration, marker, journal, healthy } = await committedHome(t)
+    const transaction = JSON.parse(await readFile(journal))
+    transaction.state = 'TARGET_HEALTHY'
+    transaction.history = transaction.history.slice(0, transaction.history.findIndex(entry => entry.state === 'COMMITTED'))
+    delete transaction.verifiedMarker
+    if (mismatch === 'health-event') transaction.history.at(-1).runtimeHealthVerified = false
+    if (mismatch === 'inventory') transaction.sourceInventory.digest = 'different'
+    const original = JSON.stringify(transaction)
+    await writeFile(journal, original)
+    await rm(journal + '.verified-marker')
+    if (mismatch === 'damaged-marker') {
+      await writeFile(marker, Buffer.alloc(16))
+      await writeFile(marker + '.bak-old', healthy)
+    }
+    await migration.prepare()
+    assert.equal(await readFile(journal, 'utf8'), original, mismatch)
+    await assert.rejects(stat(journal + '.verified-marker'), { code: 'ENOENT' })
+  }
+})
+
+test('an older healthy Home enrolls for recovery using its committed migration journal', async t => {
+  const { migration, marker, journal, healthy } = await committedHome(t)
+  const transaction = JSON.parse(await readFile(journal))
+  delete transaction.verifiedMarker
+  await writeFile(journal, JSON.stringify(transaction))
+  await rm(journal + '.verified-marker')
+  assert.equal((await migration.prepare()).usable, true)
+  await rm(marker)
+  assert.equal((await migration.prepare()).usable, true)
+  assert.deepEqual(await readFile(marker), healthy)
+})
+
+test('a damaged historical Home without registered directory identity keeps the original journal and bytes', async t => {
+  const { migration, marker, journal, healthy } = await committedHome(t)
+  const transaction = JSON.parse(await readFile(journal))
+  delete transaction.verifiedMarker
+  const before = JSON.stringify(transaction)
+  await writeFile(journal, before)
+  await writeFile(marker + '.bak-previous', healthy)
+  await writeFile(marker, Buffer.alloc(16))
+  assert.equal((await migration.prepare()).usable, false)
+  assert.deepEqual(await readFile(marker), Buffer.alloc(16))
+  assert.equal(await readFile(journal, 'utf8'), before)
+})
+
+test('a verified backup and journal for a replaced directory cannot claim the new occupant', async t => {
+  const { migration, marker, target, healthy } = await committedHome(t)
+  await rename(target, target + '-original')
+  await mkdir(target)
+  const damaged = Buffer.alloc(32)
+  await writeFile(marker, damaged)
+  await writeFile(marker + '.bak-copied', healthy)
+  assert.equal((await migration.prepare()).usable, false)
+  assert.deepEqual(await readFile(marker), damaged)
+})
+
+test('a damaged backup leaves the original marker and committed evidence available to retry', async t => {
+  const { migration, marker, journal, healthy } = await committedHome(t)
+  const archive = journal + '.verified-marker'
+  const transaction = await readFile(journal)
+  const damaged = Buffer.alloc(24)
+  await writeFile(marker, damaged)
+  await writeFile(archive, JSON.stringify({ ...JSON.parse(healthy), sourceClassification: 'changed' }))
+  assert.equal((await migration.prepare()).usable, false)
+  assert.deepEqual(await readFile(marker), damaged)
+  assert.deepEqual(await readFile(journal), transaction)
+  await writeFile(archive, healthy)
+  assert.equal((await migration.prepare()).usable, true)
+})
+
+test('another transaction or a changed ownership marker cannot authorize recovery', async t => {
+  for (const damage of ['different-transaction', 'different-target', 'rolled-back', 'missing-journal', 'official-marker', 'official-directory']) {
+    const { migration, marker, journal, target } = await committedHome(t)
+    const transaction = JSON.parse(await readFile(journal))
+    if (damage === 'different-transaction') transaction.id = 'different-transaction'
+    if (damage === 'different-target') transaction.targetHome += '-other'
+    if (damage === 'rolled-back') transaction.state = 'PAUSED'
+    if (damage === 'missing-journal') await rm(journal)
+    else await writeFile(journal, JSON.stringify(transaction))
+    const current = damage === 'official-marker'
+      ? Buffer.from(JSON.stringify({ owner: 'deepseek-harness-official' }))
+      : Buffer.alloc(32)
+    await writeFile(marker, current)
+    if (damage === 'official-directory') await writeFile(join(target, '.official-install'), '')
+    assert.equal((await migration.prepare()).usable, false, damage)
+    assert.deepEqual(await readFile(marker), current, damage)
+  }
 })
 
 test('migration isolates unknown sources and refuses a pre-existing unowned target', async (t) => {

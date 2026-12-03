@@ -3,7 +3,7 @@ import { chmod, lstat, readdir, readFile, rename, unlink, writeFile } from 'node
 import { basename, dirname, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { writeFileAtomic } from './atomic-write-adapter.mjs'
-import { DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation } from './desktop-data-location.mjs'
+import { DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation } from './desktop-data-location-schema.mjs'
 import { listMigrationSettingsBackups } from './desktop-migration-backup.mjs'
 import { lstatIfPresent } from './profile-files.mjs'
 
@@ -120,7 +120,9 @@ async function publishBackup(targetPath, bytes, mode, previousMode) {
 export async function recoverAtomicWriteBackup(targetPath, {
   validate = isValidJsonObjectBytes,
   quarantineIfCorrupt = false,
+  quarantinePowerLoss = true,
   onlyRecoverPowerLossBytes = false,
+  canPublish,
   extraBackupPaths = [],
   now = Date.now,
 } = {}) {
@@ -159,10 +161,13 @@ export async function recoverAtomicWriteBackup(targetPath, {
     } catch {
       continue
     }
-    if (!sameFileVersion(currentFile, await lstatIfPresent(targetPath))) return { action: 'unchanged' }
+    if (!sameFileVersion(currentFile, await lstatIfPresent(targetPath)) || (canPublish && !await canPublish())) return { action: 'unchanged' }
     const previousMode = currentFile ? currentFile.mode & 0o777 : undefined
     if (currentFile) {
       await writeFile(`${targetPath}.corrupt-${now()}`, currentBytes, { flag: 'wx', mode: previousMode })
+      if (canPublish && (!await canPublish() || !sameFileVersion(currentFile, await lstatIfPresent(targetPath)))) {
+        return { action: 'unchanged' }
+      }
     }
     await publishBackup(targetPath, bytes, candidate.info.mode & 0o777, previousMode)
     if (candidate.consume) {
@@ -173,7 +178,7 @@ export async function recoverAtomicWriteBackup(targetPath, {
     return { action: 'restored-backup', backup: candidate.name }
   }
 
-  if (currentFile && (isPowerLossCorruptBytes(currentBytes) || quarantineIfCorrupt)
+  if (currentFile && ((quarantinePowerLoss && isPowerLossCorruptBytes(currentBytes)) || quarantineIfCorrupt)
     && sameFileVersion(currentFile, await lstatIfPresent(targetPath))) {
     const archive = `${targetPath}.corrupt-${now()}`
     const destination = await lstatIfPresent(archive) ? `${archive}-${randomUUID()}` : archive
