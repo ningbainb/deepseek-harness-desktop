@@ -15,6 +15,7 @@ import { desktopDistributionLayout } from '../src/desktop-distribution-layout.mj
 import { runPackagedDesktop } from './packaged-smoke-runner.mjs'
 import { readSessionLogText } from './session-log-fixture.mjs'
 import { createInstalledUpgradeFixture } from './installed-upgrade-state-fixture.mjs'
+import { verifyInstalledUpdateDownload } from './installed-update-download-fixture.mjs'
 
 const require = createRequire(import.meta.url)
 const builderRequire = createRequire(require.resolve('electron-builder/package.json'))
@@ -341,7 +342,12 @@ async function main() {
             evidence.setupHomeJunction = true
           }
         }
+        let inAppDownload
         const installCurrent = async () => {
+          if (scenario === 'previous-release-upgrade' && previousVersion === '6.0.0') {
+            inAppDownload = await verifyInstalledUpdateDownload({ appPath: executable, userData, dshHome, setupEnvironment,
+              previousVersion, targetVersion: version, installer: currentInstaller, metadataPath: join(appDirectory, 'dist', 'latest.yml') })
+          }
           await install(currentInstaller, version)
           assert.deepEqual(await readFile(sentinel), original, 'Setup preserves data outside the application directory')
         }
@@ -373,7 +379,7 @@ async function main() {
         if (upgrade) await assertUpgradeRuntimePreserved(upgrade.snapshot)
         evidence.results.push({ scenario, firstStartMs: first.elapsedMs, secondStartMs: second.elapsedMs, profilePreserved: true,
           ...(upgrade ? { upgradePreservation: upgrade.preservation, oldRuntimeState, newRuntimeState, restartRuntimeState,
-            modelRequests: modelFixture.requestEvidence(), paidRequests: 0 } : {}) })
+            modelRequests: modelFixture.requestEvidence(), paidRequests: 0, ...(inAppDownload ? { inAppDownload } : {}) } : {}) })
         await execute(uninstall, ['/S'], { env: setupEnvironment, windowsHide: true, timeout: 180_000 })
         const uninstallDeadline = Date.now() + 90_000
         let removed = false

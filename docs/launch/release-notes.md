@@ -1,16 +1,30 @@
-# DeepSeek Harness Desktop 6.0.0
+# DeepSeek Harness Desktop 6.1.0
 
 ## 中文
 
 ### 本次亮点
 
-- 在对话里给 ningbaiuse 一个完整的网页任务。指定目标分组、字段和期望结果后，Agent 可翻页、填写、选择并保存。每次操作后重新观察页面，最后根据实际显示的结果确认。
-- 在 Windows 窗口里可按分组区分同名按钮。目标缺失、控件有歧义或模型猜测旧编号时，Host 会在点击前拦下操作。需要观察布局时，可向支持图像输入的模型请求当前网页或窗口的视觉预览。
-- nbfast 先列出匹配项，再按需展开上下文。超过 64 KiB 的单个字段可用 `fast_result` 的字段游标继续读到结尾，同一份结果也可以按行分页。参见 [nbfast 使用说明](../../packages/nbfast/README.zh.md)。
+- **内置更新** 正式版发现不再依赖单个 GitHub 列表请求。更新检查、下载使用配置的更新代理。切换渠道后会重新检查当前渠道，安装包下载成功后保留「立即安装」。
+- **数据迁移与启动** 源目录或目标目录变更、迁移过程中断电时，启动会先恢复已经提交的数据目录身份。重新导入 Web Profile 保留先前迁移，避免过期配置覆盖之后的修改。
+- **插件和模型** 插件市场安装失败会显示可识别的原因，并提供「诊断与恢复」及重试。恢复旧备份时保留当前 Provider 选择，「恢复默认模型」在重启后继续生效。
+- **中转、图片与跨设备** 修复已完成登录仍停在等待、模型选择串到其他会话、部分视觉模型无法发图的问题。上传失败时保留输入内容。手机端的审批刷新和模型同步更稳定。
+- **会话导入、搜索和记忆** 内容发生变化时通过摘要检出，即便大小和修改时间相同。提升大批量导入、搜索中文单字、记忆召回和后台索引刷新的正确性。
+- **恢复与后台任务** 大批量检查点和文件整理的撤销更稳。定时任务按规则时区显示，重启后按原执行记录恢复，保存失败时优先重试已有结果。
+- **自动化和办公交付** 自动化逐行回放只接受当前截图，修复框选遮罩异常导致主窗口隐藏、PDF 表单渲染漏值、Word 标题识别与长文件名、大表缓存分页、多模型议会匿名化和闪卡复习中断。
 
-### 6.0.0 功能清单
+### 验证
 
-本目录共 68 项，覆盖本版功能、修复及 5.6.0 已发布的能力。
+三端流水线分别在 Windows x64、macOS arm64 和 Linux x64 原生 Runner 上执行测试、打包、启动和产物校验。Windows 用公开 6.0.0 验证内置更新检查和候选安装包的下载校验，再用生产安装器验证覆盖安装、重启和数据保留。实际运行记录可在 [GitHub Actions](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml) 核对。
+
+### 下载与校验
+
+Windows x64 提供 EXE，macOS arm64 Preview 提供 DMG 和 ZIP，Linux x64 Preview 提供 DEB。从 [GitHub 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) 下载后，可使用同页的 `SHA256SUMS.txt` 核对文件。Windows 可在软件内检查更新，也可下载安装包覆盖到原安装目录。
+
+### 说明
+
+macOS 和 Linux 为预览版。请查看发布清单中的签名状态及对应平台的安装说明。下方是产品功能索引，供升级后查找已有入口。
+
+### 产品功能索引
 
 #### 对话与多助手工作台
 
@@ -104,37 +118,31 @@
 - **轻量本地交付工具** 可以创建 EPUB、日历 ICS、二维码、ZIP 归档和 SKILL.md 草稿。
 - **恢复时保护用户的新修改** 迁移数据目录或恢复插件配置失败时会保留可恢复资料。同名技能、文件和配置发生并行修改时保留原始记录或提示冲突。
 
-### 验证
-
-在相同的八道题和真实 Chromium、Windows 窗口上，Qwen2.5-0.5B 的原始回答从 6/8 提高到 8/8，达到预期界面结果的题目从 7/8 提高到 8/8。另测的缺失或歧义题上，小模型仍有猜编号的情况，Host 拦下了这些点击。OpenCode Go 的 DeepSeek V4.1 Flash 在一条完整指令下翻页、修改指定分组并核对了保存回执。[测评方法](../../scripts/bench-ningbaiuse/README.md)
-
-在本次 Windows 测试中，OpenCode Go 的 `deepseek-v4.1-flash` 完成了 5 道 Chromium 与 3 道原生控件题。另一次连续表单任务只保存指定分组。模型从真实网页截图读对随机四位数，也从指定 Excel 工作表读回标记。在两份近似源码的搜索中，首次最终回答引用了未提供的工具，明确要求根据已返回的片段作答后，复测给出了正确值。nbfast 的超长字段测试由模型选择首段，随后程序沿返回的游标读完 120,028 字节，8 段拼接后的 SHA-256 与原文一致。模型和本地验收均使用合成资料。
-
-在同一个 Windows 深层测试目录上，修复前 Git 无法读取长度 276 字符的检查点对象路径。修复后，用真实模型修改过的合成文件重新建立检查点，差异预览、恢复与撤销均按字节核对通过。检查点沿用私有对象库，Git 长路径设置只作用于插件启动的进程。
-
-### 下载与校验
-
-Windows x64 提供 EXE，macOS arm64 Preview 提供 DMG 和 ZIP，Linux x64 Preview 提供 DEB。Windows 安装包未签名，macOS 预览包未签名及公证。下载后可核对 [6.0.0 发布页](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0)中的 [SHA-256 校验文件](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.0.0/SHA256SUMS.txt)。
-
-三端原生测试、启动冒烟和安装包核验通过。Windows 覆盖安装验证了 5.3.5、5.5.0 和 5.6.0。发布使用同一批经验证的产物。[原生验收记录](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46942726496)
-
-官网提供国内 CDN 下载。镜像的 13 个公开文件均与 GitHub 对应文件的 SHA-256 一致。五个中国大陆节点完成了 Windows 安装包的分段请求检查。[官方下载](https://1521003.xyz/#download) · [大陆节点记录](https://api.globalping.io/v1/measurements/2S8AGU0rcyZAyNFQW00021c4c)
-
-### 说明
-
-桌面版使用官方 DSH 0.2.3-alpha.2 SDK。视觉预览按需提供，有界缩略图需要已启用的原生截图工具与支持图像的模型。macOS 和 Linux 的验收由各自原生 Runner 执行。[5.7.0 隐私与工作台说明](./release-notes-5.7.0.md)
-
 ## English
 
 ### Highlights
 
-- Give ningbaiuse a complete browser task in chat. Specify the group, fields, and expected result. The agent can navigate between pages, fill a form, select an option, and save. It reads the page after each action and checks the visible result.
-- Identify Windows controls by group when several buttons share a label. The host blocks clicks on missing, ambiguous, or stale targets. Ask an image-capable model for a visual preview of the current browser viewport or window when its layout matters.
-- Search with nbfast, then follow a specific result for context. A field larger than 64 KiB can be read to the end with a `fast_result` field cursor. The same snapshot also supports row-based pagination. [nbfast guide](../../packages/nbfast/README.md)
+- **In-app updates** Update discovery can continue when one GitHub listing endpoint is unavailable. Release checks and downloads follow the configured update proxy. A completed download remains available for installation after a late network error.
+- **Startup and migration** Desktop recovers the committed Community Home location after an interruption. Repeated Web Profile imports preserve earlier migrated settings and reject stale writes.
+- **Plugins and providers** The plugin market reports actionable environment failures and offers a way to repair and retry. The provider editor remembers the selected model catalog after restoring old data and restarting.
+- **Relay, images, and mobile** Relay sign-in reconciles completed authorization. Desktop and mobile selections stay with their own conversations. Native vision models keep their image capability, and failed uploads preserve the draft.
+- **Conversation import, search, and memory** Content digests detect changed transcripts even when their size and timestamp match. Batch imports, single-character Chinese search, memory recall, and indexing now handle stale results more consistently.
+- **Recovery and scheduled work** Large checkpoint restores and file-organization undo handle more edge cases. Scheduled tasks display their rule time zone and can recover a saved outcome without repeat model work.
+- **Automation and documents** Replay uses fresh desktop captures for each row. Screenshot recovery, filled PDF previews, Word headings and filenames, cached table pagination, council anonymity, and flashcard reviews received targeted fixes.
 
-### Features in 6.0.0
+### Verification
 
-The 68 entries cover features and fixes in this release, including capabilities already available in 5.6.0.
+The release workflow runs tests, packaging, startup checks, and asset verification on native Windows x64, macOS arm64, and Linux x64 runners. The Windows gate checks in-app discovery and download verification from the public 6.0.0 build. The production installer then verifies an in-place upgrade, restart, and user data preservation. See the [GitHub Actions run history](https://github.com/ningbainb/deepseek-harness-desktop/actions/workflows/desktop-three-platform-release.yml) for evidence.
+
+### Download and verification
+
+Windows x64 ships an EXE, macOS arm64 Preview ships DMG and ZIP files, and Linux x64 Preview ships a DEB. Download from the [GitHub release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) and verify files with the accompanying `SHA256SUMS.txt`. On Windows, check for an update inside Desktop or run the new installer over the existing installation.
+
+### Notice
+
+macOS and Linux remain Preview. Consult the release manifest for signature status and the platform guides for installation. The following feature index helps locate existing capabilities after upgrading.
+
+### Product feature index
 
 #### Chat & Multi-Agent Workbench
 
@@ -227,23 +235,3 @@ The 68 entries cover features and fixes in this release, including capabilities 
 - **Create portable preset packs** Export supported settings, plugin manifests, and skills. Exports replace the destination atomically, and imports recheck conflicting skills for edits.
 - **Local delivery utilities** Create EPUBs, ICS calendars, QR codes, ZIP archives, and SKILL.md drafts.
 - **Preserve user changes during recovery** Data relocation and plugin recovery keep recoverable data on failure. Concurrent changes to skills, files, or settings are preserved or reported as conflicts.
-
-### Verification
-
-On the same eight questions in real Chromium and Windows controls, Qwen2.5-0.5B produced six correct answers before the change and eight after it. Seven tasks reached the expected UI outcome before the change and eight afterward. The small model still guessed on additional missing or ambiguous controls. The host blocked those clicks. In a separate run, OpenCode Go's DeepSeek V4.1 Flash followed one instruction to navigate, edit the intended group, and verify the save receipt. [Benchmark method](../../scripts/bench-ningbaiuse/README.md)
-
-In this Windows run, OpenCode Go's `deepseek-v4.1-flash` completed five Chromium cases and three native control cases. A separate form workflow saved only the intended group. The model read a random four-digit code from a real browser screenshot and retrieved a marker from a named Excel sheet. In a two-file code search the first final answer referred to an unavailable tool. A rerun explicitly asking for the value in the returned snippet gave the correct value. For a large nbfast field, the model chose the first chunk and a local reader followed the returned cursors. The eight chunks totalled 120,028 bytes and reproduced the source SHA-256. All fixtures used synthetic content.
-
-In the same nested Windows test directory, Git previously failed to read a 276-character checkpoint object path. After the fix, checkpoints captured the synthetic file edited by the live model. Diff preview preserved its bytes, restore recovered the original and undo recovered the model edit. The plugin sets long-path handling for its own Git processes and keeps checkpoints in the existing private object store.
-
-### Download and verification
-
-Windows x64 ships an EXE, macOS arm64 Preview ships DMG and ZIP files, and Linux x64 Preview ships a DEB. The Windows installer is unsigned. The macOS Preview is unsigned and unnotarized. Verify downloads using the [SHA-256 checksums](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.0.0/SHA256SUMS.txt) from the [6.0.0 release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.0.0).
-
-Native tests, startup smoke checks and installer verification passed on all three platforms. Windows installer upgrades passed from 5.3.5, 5.5.0 and 5.6.0. The release uses those verified artifacts. [Native verification run](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/46942726496)
-
-The website provides a regional download mirror. All 13 public mirror files match the SHA-256 of their GitHub counterparts. Five mainland China probes completed Windows installer range requests. [Official downloads](https://1521003.xyz/#download) · [Mainland probe results](https://api.globalping.io/v1/measurements/2S8AGU0rcyZAyNFQW00021c4c)
-
-### Notice
-
-Desktop uses the official DSH 0.2.3-alpha.2 SDK. On-demand visual previews require a native capture tool and an image-capable model and are limited in size. Native runners provide macOS and Linux acceptance results. [5.7.0 privacy and workbench notes](./release-notes-5.7.0.md)
