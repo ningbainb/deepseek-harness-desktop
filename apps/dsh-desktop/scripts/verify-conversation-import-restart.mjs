@@ -96,6 +96,70 @@ async function close() {
   }
 }
 
+async function verifyHandoffRetry(page) {
+  const sourceProject = join(root, 'moved-retry-project')
+  const targetProject = join(root, 'selected-retry-workspace')
+  await mkdir(targetProject)
+  const target = await realpath(targetProject)
+  const writeCase = (name, message) => writeFile(join(codex, 'sessions', name + '.jsonl'), [
+    { type: 'session_meta', payload: { cwd: sourceProject } },
+    { type: 'event_msg', payload: { type: 'user_message', message } },
+  ].map(row => JSON.stringify(row)).join('\n'))
+  await writeCase('retry-unchanged', 'Unchanged fixture message')
+  await writeCase('retry-updated', 'Fixture message before confirmation')
+  await app.evaluate(({ dialog }, folder) => {
+    globalThis.importFixtureDirectoryPicker = { original: dialog.showOpenDialog, calls: 0 }
+    dialog.showOpenDialog = async () => {
+      globalThis.importFixtureDirectoryPicker.calls++
+      return { canceled: false, filePaths: [folder] }
+    }
+  }, target)
+  try {
+    const [handoff] = await Promise.all([
+      app.waitForEvent('window', { timeout: 20_000 }),
+      page.evaluate(() => window.dshDesktop.openConversationImport()),
+    ])
+    await handoff.waitForURL(/handoff\.html(?:\?|$)/u, { timeout: 20_000 })
+    const group = handoff.locator('.project-group').filter({ hasText: 'moved-retry-project' })
+    const confirmFirst = handoff.waitForEvent('dialog', { timeout: 20_000 })
+    const start = group.getByRole('button', { name: '导入此工作区' }).click({ timeout: 20_000 })
+    const firstDialog = await confirmFirst
+    assert.match(firstDialog.message(), /将导入 2 个会话/u)
+    assert.ok(firstDialog.message().includes(target))
+    await writeCase('retry-updated', 'Fixture message changed before confirmation')
+    await writeCase('retry-unselected', 'Fixture message added after preview')
+    await firstDialog.accept()
+    await start
+    const retry = handoff.getByRole('button', { name: '重试失败会话' })
+    await retry.waitFor({ timeout: 30_000 })
+    await handoff.getByText('批量导入完成：成功 1，失败 1', { exact: true }).waitFor({ timeout: 15_000 })
+    await handoff.locator('#rescan-btn').click()
+    await group.getByText('3 会话', { exact: true }).waitFor({ timeout: 15_000 })
+
+    let retryDialogs = 0
+    handoff.on('dialog', dialog => {
+      if (++retryDialogs > 1) void dialog.dismiss()
+    })
+    const confirmRetry = handoff.waitForEvent('dialog', { timeout: 20_000 })
+    await retry.evaluate(button => { button.click(); button.click() })
+    const retryDialog = await confirmRetry
+    assert.match(retryDialog.message(), /将导入 1 个会话/u)
+    assert.ok(retryDialog.message().includes(target), 'retry must keep the selected target')
+    const closed = handoff.waitForEvent('close', { timeout: 30_000 })
+    await retryDialog.accept()
+    await closed
+    assert.equal(retryDialogs, 1, 'duplicate clicks must share a single retry preview')
+  } finally {
+    const calls = await app.evaluate(({ dialog }) => {
+      const fixture = globalThis.importFixtureDirectoryPicker
+      dialog.showOpenDialog = fixture.original
+      delete globalThis.importFixtureDirectoryPicker
+      return fixture.calls
+    })
+    assert.equal(calls, 1, 'the selected directory should only be requested once')
+  }
+}
+
 try {
   await seed()
   if (fixtureOnly) {
@@ -194,6 +258,11 @@ try {
     assert.equal(batchResult.failedCount, 0, batchResult.results.filter(item => !item.ok).map(item => item.error).join('\n'))
     assert.equal(batchResult.reusedCount, cases.length)
     assert.deepEqual(await ids(), beforeReplay, 'confirming the same batch twice must preserve the original sessions')
+    phase = 'retry the failed conversation from the handoff window'
+    await verifyHandoffRetry(page)
+    const afterHandoff = await ids()
+    assert.equal(afterHandoff.length, beforeReplay.length + 2)
+    assert.ok(beforeReplay.every(sessionId => afterHandoff.includes(sessionId)))
     phase = 'exit second process'
     await close()
     await new Promise(done => server.close(done))

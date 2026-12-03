@@ -122,8 +122,14 @@ export class ConversationImportService {
       if (!wanted) return true
       return wanted.has(makeProjectKey(project)) || wanted.has(project.projectRef)
     })
+    const pendingScopedSessions = new Map()
     const wantedSessions = Array.isArray(sessionRefs) && sessionRefs.length > 0
       ? new Set(sessionRefs.flatMap((entry) => {
+        if (typeof entry?.projectKey === 'string' && typeof entry.sessionRef === 'string') {
+          const key = JSON.stringify([entry.projectKey, entry.sessionRef])
+          pendingScopedSessions.set(key, { projectKey: entry.projectKey, sessionRef: entry.sessionRef })
+          return [key]
+        }
         if (entry && typeof entry === 'object') return [`${entry.sourceKind || ''}\u001f${entry.sessionRef || ''}`, entry.sessionRef]
         return [String(entry)]
       }))
@@ -134,6 +140,12 @@ export class ConversationImportService {
     const workspaceGroups = new Map()
     for (const project of selectedProjects) {
       const projectKey = makeProjectKey(project)
+      const sessions = project.sessions || []
+      const selectedSessions = wantedSessions
+        ? sessions.filter(({ sessionRef }) => wantedSessions.has(JSON.stringify([projectKey, sessionRef]))
+          || wantedSessions.has(`${project.sourceKind}\u001f${sessionRef}`) || wantedSessions.has(sessionRef))
+        : sessions
+      if (wantedSessions && selectedSessions.length === 0) continue
       const manualProjectCwd = resolveManualMapping(manualMappings, projectKey, project.projectRef)
       const matchResult = await ProjectMatcher.matchProject(
         {
@@ -146,10 +158,8 @@ export class ConversationImportService {
         ? matchResult.matchedPath || project.originalCwd
         : undefined
       const sessionItems = []
-      for (const session of (project.sessions || []).filter((candidate) => {
-        if (!wantedSessions) return true
-        return wantedSessions.has(`${project.sourceKind}\u001f${candidate.sessionRef}`) || wantedSessions.has(candidate.sessionRef)
-      })) {
+      for (const session of selectedSessions) {
+        pendingScopedSessions.delete(JSON.stringify([projectKey, session.sessionRef]))
         const sourceSessionId = session.sessionId || sessionIdFromRef(session.sessionRef)
         if (!session.fingerprint) {
           session.fingerprint = await this.discovery.getAdapter(project.sourceKind).fingerprint(session.sessionRef).catch(() => '')
@@ -221,6 +231,11 @@ export class ConversationImportService {
       })
     }
 
+    const unavailableSessions = [...pendingScopedSessions.values()]
+    const unavailableMappings = Object.fromEntries(unavailableSessions.flatMap(({ projectKey }) => {
+      const target = resolveManualMapping(manualMappings, projectKey)
+      return target ? [[projectKey, target]] : []
+    }))
     const planId = `batch-plan-${randomUUID()}`
     const plan = {
       planId,
@@ -230,6 +245,8 @@ export class ConversationImportService {
       sourceRoots: this.discovery.getSelectedSourceRoots(),
       projectPlans,
       items,
+      unavailableSessions,
+      unavailableMappings,
       workspaceGroups: Array.from(workspaceGroups.values()),
     }
     this.activeBatchPlans.set(planId, plan)
@@ -254,6 +271,7 @@ export class ConversationImportService {
       sourceRoots: plan.sourceRoots,
       totalProjects: projectPlans.length,
       totalSessions: items.length,
+      unavailableSessionCount: unavailableSessions.length,
       importableSessionCount: importableItems.length,
       alreadyImportedCount,
       requiresManualSelection: blockedProjects.length > 0,
@@ -376,6 +394,22 @@ export class ConversationImportService {
 
     const firstSuccess = results.find((result) => result?.ok)
     const cancelled = signal.aborted
+    const succeeded = new Set(results.filter(result => result.ok).map(result => result.itemId))
+    const retryItems = plan.items.filter(item => !succeeded.has(item.itemId))
+    const unavailableSessionCount = plan.unavailableSessions.length
+    const retrySessions = [
+      ...retryItems.map(({ projectKey, sessionRef }) => ({ projectKey, sessionRef })),
+      ...plan.unavailableSessions,
+    ]
+    const retryPreview = retrySessions.length > 0 ? {
+      projectRefs: [...new Set(retrySessions.map(item => item.projectKey))],
+      sessionRefs: retrySessions,
+      manualMappings: {
+        ...plan.unavailableMappings,
+        ...Object.fromEntries(retryItems.filter(item => item.effectiveCwd)
+          .map(item => [item.projectKey, item.effectiveCwd])),
+      },
+    } : undefined
     const workspaces = []
     const workspaceSeen = new Set()
     for (const result of results) {
@@ -384,23 +418,26 @@ export class ConversationImportService {
       workspaces.push({ workspaceId: result.workspaceId, projectPath: result.projectPath })
     }
     return {
-      ok: failedCount === 0 && !cancelled,
+      ok: failedCount === 0 && !cancelled && unavailableSessionCount === 0,
       planId,
       total,
       completed,
       importedCount,
       reusedCount,
       failedCount,
+      unavailableSessionCount,
       cancelled,
       workspaceCount: workspaces.length,
       workspaces,
       firstSessionId: firstSuccess?.sessionId,
       firstWorkspaceId: firstSuccess?.workspaceId,
       results,
+      retryPreview,
       message: cancelled
         ? '批量导入已取消，已保留此前完成的会话'
-        : failedCount > 0
+        : failedCount > 0 || unavailableSessionCount > 0
         ? `批量导入完成：成功 ${importedCount + reusedCount} 个，失败 ${failedCount} 个`
+          + (unavailableSessionCount ? `，暂时找不到 ${unavailableSessionCount} 个源会话` : '')
         : `批量导入完成：已处理 ${completed} 个会话`
     }
   }

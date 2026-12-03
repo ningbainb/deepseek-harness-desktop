@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rename, rm, rmdir, stat, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -300,6 +300,86 @@ for (const stage of ['transcript', 'fingerprint', 'ledger', 'host']) {
     assert.equal(retry.importedCount, 2 - expectedImports)
   })
 }
+
+test('batch retry selects failed and unattempted sessions and keeps the selected target', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'batch-import-retry-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const project = join(home, 'projects', 'original')
+  const target = join(home, 'selected-workspace')
+  await mkdir(project, { recursive: true })
+  await mkdir(target)
+  const addTranscript = async (id, mtime) => {
+    const file = join(project, `${id}.jsonl`)
+    await writeFile(file, JSON.stringify({ cwd: project, role: 'user', content: `Import ${id} transcript` }))
+    await utimes(file, mtime, mtime)
+  }
+  for (const [index, id] of ['done', 'failed', 'interrupted', 'unattempted'].entries()) {
+    await addTranscript(id, 1700000004 - index)
+  }
+
+  const sourceKind = 'claude-code'
+  const service = new ConversationImportService({
+    dshHome: home, claudeRootDir: home, codexRootDir: home, currentWorkspaceDir: project,
+  })
+  const preview = await service.createBatchPreviewPlan({ sourceKind, manualMappings: { [project]: target } })
+  assert.equal(preview.totalSessions, 4)
+  assert.equal(preview.canImport, true)
+  await assertSameDirectory(preview.workspaces[0].targetPath, target)
+
+  let failSecond = true
+  const attempted = []
+  t.mock.method(service.bridge, 'importConversationSession', async ({ conversation, sessionId, projectCwd }) => {
+    const id = conversation.source.sessionId
+    attempted.push({ id, sessionId, projectCwd })
+    if (id === 'failed' && failSecond) return { ok: false, error: 'Synthetic interrupted write' }
+    return { ok: true, sessionId, workspaceId: 'workspace' }
+  })
+  const unsubscribe = service.subscribeBatchProgress(event => {
+    if (event.planId === preview.planId && event.phase === 'item-complete' && event.completed === 2) {
+      service.cancelBatchImport(preview.planId)
+    }
+  })
+  const result = await service.confirmAndImportBatch(preview.planId)
+  unsubscribe()
+  assert.equal(result.cancelled, true)
+  assert.equal(result.importedCount, 1)
+  assert.deepEqual(attempted.map(item => item.id), ['done', 'failed'])
+  assert.ok(result.retryPreview, 'a cancelled batch must describe all work left to retry')
+
+  await addTranscript('added-after-preview', 1700000005)
+  const unavailable = join(project, 'unattempted.jsonl')
+  const parked = join(project, 'unattempted.parked')
+  await rename(unavailable, parked)
+  failSecond = false
+  const retryPreview = await service.createBatchPreviewPlan(result.retryPreview)
+  assert.equal(retryPreview.totalSessions, 2)
+  assert.equal(retryPreview.unavailableSessionCount, 1)
+  assert.equal(retryPreview.alreadyImportedCount, 0)
+  await assertSameDirectory(retryPreview.workspaces[0].targetPath, target)
+  const retry = await service.confirmAndImportBatch(retryPreview.planId)
+  assert.equal(retry.importedCount, 2)
+  assert.equal(retry.ok, false)
+  assert.equal(retry.unavailableSessionCount, 1)
+  assert.deepEqual(retry.retryPreview.sessionRefs.map(item => item.sessionRef), [unavailable])
+  const stillMissing = await service.createBatchPreviewPlan(retry.retryPreview)
+  assert.equal(stillMissing.canImport, false)
+  assert.equal(stillMissing.unavailableSessionCount, 1)
+  await rename(parked, unavailable)
+  const restoredPreview = await service.createBatchPreviewPlan(retry.retryPreview)
+  assert.equal(restoredPreview.totalSessions, 1)
+  await assertSameDirectory(restoredPreview.workspaces[0].targetPath, target)
+  const restored = await service.confirmAndImportBatch(restoredPreview.planId)
+  assert.equal(restored.ok, true)
+  assert.equal(restored.retryPreview, undefined)
+  assert.deepEqual(attempted.map(item => item.id), ['done', 'failed', 'failed', 'interrupted', 'unattempted'])
+  assert.equal(attempted[1].sessionId, attempted[2].sessionId)
+  for (const item of attempted) await assertSameDirectory(item.projectCwd, target)
+
+  await rmdir(target)
+  const missingTarget = await service.createBatchPreviewPlan(result.retryPreview)
+  assert.equal(missingTarget.canImport, false)
+  assert.equal(missingTarget.blockedProjects.length, 1)
+})
 
 async function assertSameDirectory(actual, expected) {
   assert.equal(typeof actual, 'string')

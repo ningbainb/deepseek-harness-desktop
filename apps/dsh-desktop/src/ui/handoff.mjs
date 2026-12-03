@@ -13,10 +13,10 @@ let allProjects = []
 let activePlan = null
 let currentSelectedSession = null
 let manualProjectCwd = null
-let manualProjectMappings = Object.create(null)
+const manualProjectMappings = Object.create(null)
 let activeBatchPlan = null
-let activeBatchImport = false
-let lastBatchFailures = []
+let batchPhase = null
+let lastBatchRetry = null
 const selectedProjectKeys = new Set()
 
 const elements = {
@@ -82,7 +82,6 @@ async function loadSourcesAndScan() {
   previewGeneration += 1
   activePlan = null
   activeBatchPlan = null
-  lastBatchFailures = []
   currentSelectedSession = null
   manualProjectCwd = null
   elements.emptyPreview.hidden = false
@@ -454,14 +453,15 @@ async function loadPreview() {
 }
 
 function updateBatchButtons() {
+  const activeBatchImport = batchPhase !== null
   const hasProjects = allProjects.length > 0
   if (elements.importAllBtn) elements.importAllBtn.disabled = activeBatchImport || !hasProjects
   if (elements.importSelectedBtn) elements.importSelectedBtn.disabled = activeBatchImport || selectedProjectKeys.size === 0
   if (elements.rescanBtn) elements.rescanBtn.disabled = activeBatchImport
   if (elements.pickClaudeRootBtn) elements.pickClaudeRootBtn.disabled = activeBatchImport
   if (elements.pickCodexRootBtn) elements.pickCodexRootBtn.disabled = activeBatchImport
-  if (elements.cancelBatchBtn) elements.cancelBatchBtn.hidden = !activeBatchImport
-  if (elements.retryFailedBtn) elements.retryFailedBtn.hidden = activeBatchImport || lastBatchFailures.length === 0
+  if (elements.cancelBatchBtn) elements.cancelBatchBtn.hidden = batchPhase !== 'importing'
+  if (elements.retryFailedBtn) elements.retryFailedBtn.hidden = activeBatchImport || !lastBatchRetry
 }
 
 function selectedProjects() {
@@ -477,13 +477,14 @@ function batchPreviewText(preview) {
   return [
     `批量预览：${preview.totalProjects || 0} 个原工作区，${preview.totalSessions || 0} 个会话`,
     `可导入 ${preview.importableSessionCount || 0} 个，已有导入记录 ${preview.alreadyImportedCount || 0} 个`,
+    preview.unavailableSessionCount ? `暂时找不到 ${preview.unavailableSessionCount} 个源会话，将保留到下次重试。` : '',
     workspaceLines.length ? `目标 DSH 工作区：\n${workspaceLines.join('\n')}` : '',
     blockedLines.length ? `待映射工作区：\n${blockedLines.join('\n')}` : '',
   ].filter(Boolean).join('\n\n')
 }
 
 function updateBatchProgress(payload) {
-  if (!payload || !elements.batchProgress) return
+  if (!elements.batchProgress || batchPhase !== 'importing' || payload?.planId !== activeBatchPlan?.planId) return
   if (payload.phase === 'started') {
     elements.batchProgress.textContent = `准备导入 ${payload.total || 0} 个会话...`
     return
@@ -500,40 +501,38 @@ function updateBatchProgress(payload) {
 }
 
 async function runBatchImport(projects = null, {
-  sessionRefs = null,
-  projectRefsOverride = null,
-  skipConfirm = false,
   all = false,
+  retryPreview,
 } = {}) {
-  if (activeBatchImport) return
-  const selected = all
+  if (batchPhase) return
+  const selected = all || retryPreview
     ? null
     : Array.isArray(projects) && projects.length > 0
     ? projects
     : selectedProjects()
-  if (!all && selected.length === 0 && !Array.isArray(projectRefsOverride)) {
+  if (selected?.length === 0) {
     if (elements.batchProgress) elements.batchProgress.textContent = '请先勾选至少一个工作区，或使用“导入全部工作区和会话”。'
     return
   }
 
-  const projectRefs = Array.isArray(projectRefsOverride)
-    ? projectRefsOverride
-    : selected
-    ? selected.map((project) => ({
+  const request = retryPreview ?? {
+    projectRefs: selected?.map(project => ({
       sourceKind: project.sourceKind,
       rootDir: project.rootDir,
       projectRef: project.projectRef,
-    }))
-    : undefined
+    })),
+  }
+  const mappings = retryPreview ? { ...retryPreview.manualMappings } : manualProjectMappings
   let preview
+  batchPhase = 'preparing'
+  updateBatchButtons()
   try {
     // Missing/moved original folders are mapped one project at a time. The
     // native folder picker keeps the target outside renderer-controlled paths.
-    for (let attempts = 0; attempts <= (selected ? selected.length : 5_000); attempts += 1) {
+    for (let attempts = 0; attempts <= (request.projectRefs?.length ?? 5_000); attempts += 1) {
       preview = await bridge.previewConversationImportBatch({
-        projectRefs,
-        sessionRefs,
-        manualMappings: manualProjectMappings,
+        ...request,
+        manualMappings: mappings,
       })
       activeBatchPlan = preview
       elements.emptyPreview.hidden = true
@@ -541,10 +540,12 @@ async function runBatchImport(projects = null, {
       elements.previewSource.textContent = '批量导入预览'
       elements.previewTitle.textContent = `${preview.totalProjects || 0} 个工作区 · ${preview.totalSessions || 0} 个会话`
       elements.previewMeta.textContent = batchPreviewText(preview)
-      elements.sourceWarning.hidden = !preview.requiresManualSelection
+      elements.sourceWarning.hidden = !preview.requiresManualSelection && !preview.unavailableSessionCount
       elements.sourceWarning.textContent = preview.requiresManualSelection
         ? '部分原工作区路径已移动或不存在，请逐个选择当前 DSH 项目文件夹。'
-        : '确认后会按目标路径复用或创建工作区，并为每条原会话创建独立 DSH 会话。'
+        : preview.unavailableSessionCount
+          ? `暂时找不到 ${preview.unavailableSessionCount} 个源会话，将保留到下次重试。`
+          : '确认后会按目标路径复用或创建工作区，并为每条原会话创建独立 DSH 会话。'
       elements.previewSnippet.textContent = batchPreviewText(preview)
       elements.metricTokens.textContent = `${preview.totalSessions || 0}`
       elements.metricFiles.textContent = `${preview.totalProjects || 0}`
@@ -557,44 +558,58 @@ async function runBatchImport(projects = null, {
         if (elements.batchProgress) elements.batchProgress.textContent = `已暂停：${blocked.displayName} 尚未绑定目标文件夹。`
         return
       }
-      manualProjectMappings[blocked.projectKey] = selectedDir
+      mappings[blocked.projectKey] = selectedDir
     }
 
     if (!preview || !preview.canImport) {
-      if (elements.batchProgress) elements.batchProgress.textContent = '批量导入暂不可用：请先完成所有工作区路径绑定。'
+      if (elements.batchProgress) elements.batchProgress.textContent = retryPreview && preview?.totalSessions === 0
+        ? '原批次的剩余会话当前不可用。恢复源文件后，可再次继续剩余会话。'
+        : '批量导入暂不可用：请先完成所有工作区路径绑定。'
       return
     }
     const summary = `将导入 ${preview.totalSessions} 个会话，复用/创建 ${preview.workspaces?.length || 0} 个 DSH 工作区。\n\n${batchPreviewText(preview)}\n\n是否开始？`
-    if (!skipConfirm && typeof window.confirm === 'function' && !window.confirm(summary)) return
+    if (typeof window.confirm === 'function' && !window.confirm(summary)) return
 
-    activeBatchImport = true
+    batchPhase = 'importing'
     updateBatchButtons()
     if (elements.importAllBtn) elements.importAllBtn.textContent = '批量导入中...'
     if (elements.importSelectedBtn) elements.importSelectedBtn.textContent = '批量导入中...'
     if (elements.batchProgress) elements.batchProgress.textContent = `正在导入 ${preview.totalSessions || 0} 个会话...`
     const result = await bridge.confirmConversationImportBatch(preview.planId)
     const successCount = (result?.importedCount || 0) + (result?.reusedCount || 0)
-    const failures = (result?.results || []).filter((item) => !item.ok)
-    lastBatchFailures = failures
+    const failures = (result?.results || []).filter(item => !item.ok && !item.cancelled)
+    const unavailableCount = result?.unavailableSessionCount || 0
+    const unavailableNotice = unavailableCount ? `暂时找不到 ${unavailableCount} 个源会话，将保留到下次重试。` : ''
+    lastBatchRetry = result?.retryPreview ?? null
+    if (elements.retryFailedBtn) {
+      elements.retryFailedBtn.textContent = result?.cancelled || unavailableCount ? '继续剩余会话' : '重试失败会话'
+    }
     if (elements.batchProgress) {
       elements.batchProgress.textContent = result?.cancelled
         ? `已取消：完成 ${result.completed || 0}/${result.total || 0}`
         : `批量导入完成：成功 ${successCount}，失败 ${failures.length}`
+          + (unavailableCount ? `，待重试 ${unavailableCount}` : '')
     }
-    if (failures.length > 0) {
+    if (failures.length > 0 || unavailableNotice) {
       elements.sourceWarning.hidden = false
-      elements.sourceWarning.textContent = failures.slice(0, 8).map((item) => `${item.title || item.sessionRef}: ${item.error || '导入失败'}`).join('\n')
-      elements.previewSnippet.textContent = failures.map((item) => `${item.title || item.sessionRef}\n${item.error || '导入失败'}`).join('\n\n')
+      elements.sourceWarning.textContent = [
+        unavailableNotice,
+        ...failures.slice(0, 8).map(item => `${item.title || item.sessionRef}: ${item.error || '导入失败'}`),
+      ].filter(Boolean).join('\n')
+      elements.previewSnippet.textContent = [
+        unavailableNotice,
+        ...failures.map(item => `${item.title || item.sessionRef}\n${item.error || '导入失败'}`),
+      ].filter(Boolean).join('\n\n')
     } else {
       elements.sourceWarning.hidden = true
       elements.previewSnippet.textContent = result?.message || `已导入 ${successCount} 个会话。`
-      if (result?.firstSessionId) setTimeout(() => window.close(), 1_200)
+      if (result?.firstSessionId && !result.cancelled && !lastBatchRetry) setTimeout(() => window.close(), 1_200)
     }
   } catch (error) {
     if (elements.batchProgress) elements.batchProgress.textContent = `批量导入失败：${error.message}`
     elements.previewSnippet.textContent = `批量导入失败：${error.message}`
   } finally {
-    activeBatchImport = false
+    batchPhase = null
     if (elements.importAllBtn) elements.importAllBtn.textContent = '导入全部工作区和会话'
     if (elements.importSelectedBtn) elements.importSelectedBtn.textContent = '导入选中的工作区'
     updateBatchButtons()
@@ -602,7 +617,7 @@ async function runBatchImport(projects = null, {
 }
 
 async function pickSourceRoot(sourceKind, button, pathElement) {
-  if (activeBatchImport) return
+  if (batchPhase) return
   if (button) button.disabled = true
   try {
     const selected = await bridge.pickConversationSourceDirectory(sourceKind)
@@ -642,23 +657,16 @@ elements.pickCodexRootBtn?.addEventListener('click', () => pickSourceRoot(
 elements.importAllBtn?.addEventListener('click', () => runBatchImport(null, { all: true }))
 elements.importSelectedBtn?.addEventListener('click', () => runBatchImport())
 elements.retryFailedBtn?.addEventListener('click', () => {
-  if (lastBatchFailures.length === 0) return
-  const failedProjectKeys = new Set(lastBatchFailures.map((item) => item.projectKey))
-  const projects = allProjects.filter((project) => failedProjectKeys.has(projectKey(project)))
-  void runBatchImport(projects, {
-    projectRefsOverride: lastBatchFailures.map((item) => ({
-      sourceKind: item.sourceKind,
-      rootDir: item.sourceRootDir,
-      projectRef: item.projectRef,
-    })),
-    sessionRefs: lastBatchFailures.map((item) => ({ sourceKind: item.sourceKind, sessionRef: item.sessionRef })),
-  })
+  if (lastBatchRetry) void runBatchImport(null, { retryPreview: lastBatchRetry })
 })
 elements.cancelBatchBtn?.addEventListener('click', async () => {
-  if (!activeBatchPlan?.planId || typeof bridge.cancelConversationImportBatch !== 'function') return
+  const planId = activeBatchPlan?.planId
+  if (batchPhase !== 'importing' || !planId || typeof bridge.cancelConversationImportBatch !== 'function') return
   try {
-    await bridge.cancelConversationImportBatch(activeBatchPlan.planId)
-    if (elements.batchProgress) elements.batchProgress.textContent = '正在停止批量导入...'
+    const cancelled = await bridge.cancelConversationImportBatch(planId)
+    if (cancelled && batchPhase === 'importing' && activeBatchPlan?.planId === planId && elements.batchProgress) {
+      elements.batchProgress.textContent = '正在停止批量导入...'
+    }
   } catch (error) {
     if (elements.batchProgress) elements.batchProgress.textContent = `取消失败：${error.message}`
   }

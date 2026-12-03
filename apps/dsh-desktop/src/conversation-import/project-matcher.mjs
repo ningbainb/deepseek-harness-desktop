@@ -131,6 +131,11 @@ export class ProjectMatcher {
           return result
         }
       }
+      result.status = MATCH_STATUS.PATH_NOT_FOUND
+      result.matchReason = '手动指定的项目目录无法访问'
+      result.requiresManualSelection = true
+      result.message = '已选择的目标目录不存在或无法访问，请重新选择工程目录'
+      return result
     }
 
     if (!originalCwd) {

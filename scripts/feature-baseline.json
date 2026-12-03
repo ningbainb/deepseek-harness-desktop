@@ -1015,6 +1015,7 @@
         "conversation-batch-import-shares-execution-cancellation-and-desktop-notification",
         "conversation-batch-import-checks-preview-expiry-before-start-and-revalidates-each-source",
         "conversation-batch-import-cancels-reads-before-ledger-admission-and-finishes-admitted-writes",
+        "conversation-batch-import-retry-keeps-pending-sessions-and-approved-destinations",
         "conversation-import-ledger-preserves-concurrent-receipts-and-retry-targets",
         "legacy-session-context-summary-opt-in-with-original-data-preserved",
         "desktop-skill-center-single-management-destination",
