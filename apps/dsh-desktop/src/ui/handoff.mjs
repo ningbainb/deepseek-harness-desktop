@@ -160,7 +160,7 @@ function triggerSearch(filterText) {
     try {
       if (generation !== searchGeneration) return
       if (typeof bridge.searchConversationContent === 'function') {
-        const matches = await bridge.searchConversationContent(trimmed)
+        const matches = await bridge.searchConversationContent(trimmed, { scoped: true })
         if (generation === searchGeneration && matches && Array.isArray(matches)) {
           deepMatchedSet = new Set(matches)
           renderProjectList(elements.searchInput.value, deepMatchedSet)
@@ -193,7 +193,7 @@ function renderProjectList(filterText = '', deepMatches = null) {
 
     const filteredSessions = project.sessions.filter((s) => {
       if (!needle) return true
-      const inDeep = deepMatches && deepMatches.has(s.sessionRef)
+      const inDeep = deepMatches?.has(s.sessionKey)
       return (
         inDeep ||
         (s.title && s.title.toLowerCase().includes(needle)) ||
@@ -284,7 +284,7 @@ function renderProjectList(filterText = '', deepMatches = null) {
     for (const sess of filteredSessions) {
       const itemDiv = document.createElement('div')
       itemDiv.className = 'session-item'
-      if (currentSelectedSession?.sessionRef === sess.sessionRef) {
+      if (currentSelectedSession?.sessionKey === sess.sessionKey) {
         itemDiv.classList.add('selected')
       }
 

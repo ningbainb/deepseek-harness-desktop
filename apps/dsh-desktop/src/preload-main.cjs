@@ -198,7 +198,7 @@ const api = Object.freeze({
   previewConversationImportBatch: (options) => ipcRenderer.invoke('desktop:conversation-import-batch-preview', options),
   confirmConversationImportBatch: (planId) => ipcRenderer.invoke('desktop:conversation-import-batch-confirm', planId),
   cancelConversationImportBatch: (planId) => ipcRenderer.invoke('desktop:conversation-import-batch-cancel', planId),
-  searchConversationContent: (query) => ipcRenderer.invoke('desktop:conversation-import-search-content', query),
+  searchConversationContent: (query, options) => ipcRenderer.invoke('desktop:conversation-import-search-content', query, options),
   onUpdateStatus: createSubscription('desktop:update-status', 'update status'),
 })
 

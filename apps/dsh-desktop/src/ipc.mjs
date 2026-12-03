@@ -863,9 +863,9 @@ export function registerDesktopIpc({
     if (!conversationImportService) return false
     return conversationImportService.cancelBatchImport(planId)
   })
-  handle('desktop:conversation-import-search-content', [main, extensions], async (_event, _surface, query) => {
+  handle('desktop:conversation-import-search-content', [main, extensions], async (_event, _surface, query, options) => {
     if (!conversationImportService) throw new Error('conversation import service is unavailable')
-    return await conversationImportService.searchContent(query)
+    return await conversationImportService.searchContent(query, { scoped: options?.scoped === true })
   })
   handle('desktop:drag-file', [main, extensions], async (event, _surface, rawPath) => {
     if (typeof rawPath !== 'string' || rawPath.length === 0) return false

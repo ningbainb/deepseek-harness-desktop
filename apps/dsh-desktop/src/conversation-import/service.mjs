@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { ContextReconstructor } from './context-reconstructor.mjs'
-import { ExternalSourceDiscoveryService, sourceProjectKey } from './discovery.mjs'
+import { ExternalSourceDiscoveryService, sourcePathKey } from './discovery.mjs'
 import { ImportLedgerStore } from './ledger.mjs'
 import { ProjectMatcher } from './project-matcher.mjs'
 import { Redactor } from './redaction.mjs'
@@ -112,7 +112,7 @@ export class ConversationImportService {
       ? new Set(projectRefs.map(entry => {
         if (entry && typeof entry === 'object') {
           return entry.sourceKind
-            ? sourceProjectKey(entry.sourceKind, entry.rootDir || entry.sourceRootDir, entry.projectRef)
+            ? sourcePathKey(entry.sourceKind, entry.rootDir || entry.sourceRootDir, entry.projectRef)
             : entry.projectRef
         }
         return String(entry)
@@ -122,7 +122,7 @@ export class ConversationImportService {
       if (sourceKind && project.sourceKind !== sourceKind) return false
       if (!wantedProjects) return true
       return wantedProjects.has(project.projectKey) || wantedProjects.has(project.projectRef)
-        || wantedProjects.has(sourceProjectKey(project.sourceKind, undefined, project.projectRef))
+        || wantedProjects.has(sourcePathKey(project.sourceKind, undefined, project.projectRef))
     })
     const pendingScopedSessions = new Map()
     const wantedSessions = Array.isArray(sessionRefs) && sessionRefs.length > 0
@@ -443,21 +443,31 @@ export class ConversationImportService {
   /**
    * Search session content across all adapters.
    */
-  async searchContent(query) {
+  async searchContent(query, { scoped = false } = {}) {
     if (!query || typeof query !== 'string') return []
     this.activeSearchController?.abort()
     const controller = new AbortController()
     this.activeSearchController = controller
     const results = new Set()
     try {
-      for (const [, adapter] of this.discovery.adapters.entries()) {
-        if (controller.signal.aborted) break
+      for (const [sourceKind, adapter] of this.discovery.adapters) {
+        if (controller.signal.aborted) return []
         if (typeof adapter.searchContent === 'function') {
+          let rootDir = this.discovery.getSourceRoot(sourceKind)
+          if (scoped) {
+            const source = await this.discovery.probeSource(sourceKind, rootDir).catch(() => null)
+            if (controller.signal.aborted) return []
+            if (!source?.available) continue
+            rootDir = source.rootDir
+          }
           const matches = await adapter.searchContent(query, {
             signal: controller.signal,
-            rootDir: this.discovery.getSourceRoot(adapter.id),
+            rootDir,
           }).catch(() => [])
-          for (const m of matches) results.add(m)
+          if (controller.signal.aborted) return []
+          for (const sessionRef of matches) {
+            results.add(scoped ? sourcePathKey(sourceKind, rootDir, sessionRef) : sessionRef)
+          }
         }
       }
       return Array.from(results)

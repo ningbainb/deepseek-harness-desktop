@@ -9,6 +9,75 @@ import { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 import { ConversationImportService } from '../../src/conversation-import/service.mjs'
 
+test('content search can isolate an exact source session while preserving legacy paths', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-search-scope-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const projectRef = join(home, 'project')
+  const sessionRef = join(projectRef, 'shared.jsonl')
+  const claudeRootDir = join(home, 'claude')
+  const codexRootDir = join(home, 'codex')
+  const service = new ConversationImportService({ dshHome: home, claudeRootDir, codexRootDir })
+  for (const [id, root] of [['claude-code', claudeRootDir], ['codex', codexRootDir]]) {
+    service.discovery.registerAdapter({
+      id,
+      resolveRootDir: () => root,
+      probe: async ({ rootDir }) => ({ available: true, rootDir }),
+      discoverProjects: async () => [{ projectRef, originalCwd: projectRef }],
+      discoverSessions: async () => [{ sessionRef }],
+      searchContent: async () => id === 'codex' ? [sessionRef, sessionRef] : [],
+    })
+  }
+  const scan = await service.discoverAll()
+  const codexKey = scan.projects.find(project => project.sourceKind === 'codex').sessions[0].sessionKey
+  const claudeKey = scan.projects.find(project => project.sourceKind === 'claude-code').sessions[0].sessionKey
+  assert.deepEqual(await service.searchContent('fixture'), [sessionRef])
+  const matches = await service.searchContent('fixture', { scoped: true })
+  assert.deepEqual(matches, [codexKey])
+  assert.notEqual(codexKey, claudeKey)
+
+  service.setSourceRoot('codex', join(home, 'other-codex'))
+  const rescanned = await service.discoverAll()
+  const updatedKey = rescanned.projects.find(project => project.sourceKind === 'codex').sessions[0].sessionKey
+  assert.notEqual(updatedKey, codexKey)
+  assert.deepEqual(await service.searchContent('fixture', { scoped: true }), [updatedKey])
+
+  const adapter = service.discovery.getAdapter('codex')
+  let effectiveRoot = join(home, 'resolved-codex')
+  t.mock.method(adapter, 'probe', async () => ({ available: true, rootDir: effectiveRoot }))
+  t.mock.method(adapter, 'searchContent', async (_query, { rootDir }) => rootDir === effectiveRoot ? [sessionRef] : [])
+  const fromProbe = async () => (await service.discoverAll()).projects
+    .find(project => project.sourceKind === 'codex').sessions[0].sessionKey
+  const effectiveKey = await fromProbe()
+  assert.deepEqual(await service.searchContent('fixture', { scoped: true }), [effectiveKey])
+  effectiveRoot = join(home, 'another-resolved-codex')
+  const changedEffectiveKey = await fromProbe()
+  assert.notEqual(changedEffectiveKey, effectiveKey)
+  assert.deepEqual(await service.searchContent('fixture', { scoped: true }), [changedEffectiveKey])
+})
+
+test('a superseded import search drops late matches from an adapter', async () => {
+  const service = new ConversationImportService()
+  const entered = Promise.withResolvers()
+  const ready = Promise.withResolvers()
+  service.discovery.adapters.clear()
+  service.discovery.registerAdapter({
+    id: 'codex',
+    searchContent(query) {
+      if (query === 'new query') return Promise.resolve(['new.jsonl'])
+      entered.resolve()
+      return ready.promise
+    },
+  })
+  const old = service.searchContent('old query')
+  await entered.promise
+  try {
+    assert.deepEqual(await service.searchContent('new query'), ['new.jsonl'])
+  } finally {
+    ready.resolve(['old.jsonl'])
+  }
+  assert.deepEqual(await old, [])
+})
+
 for (const sourceKind of ['claude-code', 'codex']) {
   test(`${sourceKind} rejects same-size transcript rewrites with preserved timestamps`, async t => {
     const home = await mkdtemp(join(tmpdir(), 'dsh-import-rewrite-'))

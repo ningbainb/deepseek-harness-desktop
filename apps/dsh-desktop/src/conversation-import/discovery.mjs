@@ -11,9 +11,9 @@ import { ClaudeCodeAdapter } from './adapters/claude-code.mjs'
 import { CodexAdapter } from './adapters/codex.mjs'
 import { ADAPTER_STATUS, IMPORT_LIMITS, SOURCE_KINDS } from './schema.mjs'
 
-export function sourceProjectKey(sourceKind, rootDir, projectRef) {
+export function sourcePathKey(sourceKind, rootDir, path) {
   const sourceRoot = typeof rootDir === 'string' && rootDir ? resolve(rootDir) : rootDir
-  return [sourceKind || '', sourceRoot || '', projectRef || ''].join('\u001f')
+  return [sourceKind || '', sourceRoot || '', path || ''].join('\u001f')
 }
 
 export class ExternalSourceDiscoveryService {
@@ -96,6 +96,11 @@ export class ExternalSourceDiscoveryService {
     return Object.fromEntries(this.selectedRoots.entries())
   }
 
+  async probeSource(sourceKind, rootDir) {
+    const result = await this.getAdapter(sourceKind).probe({ rootDir })
+    return { ...result, rootDir: result.rootDir || rootDir }
+  }
+
   /**
    * Safe path verification against path traversal and symlink escape.
    */
@@ -136,14 +141,14 @@ export class ExternalSourceDiscoveryService {
         const rootDir = requestedRoot
           ? this.setSourceRoot(id, requestedRoot)
           : this.getSourceRoot(id)
-        const res = await adapter.probe({ rootDir })
+        const res = await this.probeSource(id, rootDir)
         results.push({
           sourceKind: id,
           displayName: adapter.displayName,
           available: res.available,
           status: res.status,
           reason: res.reason,
-          rootDir: res.rootDir || rootDir,
+          rootDir: res.rootDir,
         })
       } catch (error) {
         results.push({
@@ -176,7 +181,7 @@ export class ExternalSourceDiscoveryService {
       } catch {
         rootDir = undefined
       }
-      const probeRes = await adapter.probe({ rootDir }).catch(() => ({ available: false, rootDir }))
+      const probeRes = await this.probeSource(id, rootDir).catch(() => ({ available: false, rootDir }))
       if (!probeRes.available) {
         sourcesSummary.push({
           sourceKind: id,
@@ -184,13 +189,13 @@ export class ExternalSourceDiscoveryService {
           available: false,
           projectCount: 0,
           sessionCount: 0,
-          rootDir: probeRes.rootDir || rootDir,
+          rootDir: probeRes.rootDir,
         })
         continue
       }
 
       const scanOptions = {
-        rootDir: probeRes.rootDir || rootDir,
+        rootDir: probeRes.rootDir,
         includeAll,
         deferFingerprints: options.deferFingerprints,
       }
@@ -224,7 +229,7 @@ export class ExternalSourceDiscoveryService {
           sourceDisplayName: adapter.displayName,
           rootDir: scanOptions.rootDir,
           projectRef: proj.projectRef,
-          projectKey: sourceProjectKey(id, scanOptions.rootDir, proj.projectRef),
+          projectKey: sourcePathKey(id, scanOptions.rootDir, proj.projectRef),
           displayName: proj.displayName,
           originalCwd: proj.originalCwd,
           sessionCount: sessions.length,
@@ -232,6 +237,7 @@ export class ExternalSourceDiscoveryService {
           sessions: sessions.map((s) => ({
             sessionId: s.sessionId,
             sessionRef: s.sessionRef,
+            sessionKey: sourcePathKey(id, scanOptions.rootDir, s.sessionRef),
             title: s.title,
             // Keep the adapter-provided first-message preview so the list is
             // useful before the user opens the full preview pane.

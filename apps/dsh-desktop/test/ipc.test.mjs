@@ -692,7 +692,7 @@ test('conversation import IPC exposes selected-root batch workflow and clone-saf
     createBatchPreviewPlan: async (options) => ({ planId: 'batch-1', options }),
     confirmAndImportBatch: async () => batchResult,
     cancelBatchImport: (planId) => planId === 'batch-1',
-    searchContent: async () => [],
+    searchContent: async (_query, { scoped } = {}) => [scoped ? 'codex-source-key' : 'session.jsonl'],
   }
   const sent = []
   const importWindow = { isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) } }
@@ -733,6 +733,9 @@ test('conversation import IPC exposes selected-root batch workflow and clone-saf
       { planId: 'batch-1', options: { sourceKind: 'claude-code' } },
     )
     assert.deepEqual(await handlers.get('desktop:conversation-import-batch-cancel')({ sender }, 'batch-1'), true)
+    const searchContent = handlers.get('desktop:conversation-import-search-content')
+    assert.deepEqual(await searchContent({ sender }, 'fixture'), ['session.jsonl'])
+    assert.deepEqual(await searchContent({ sender }, 'fixture', { scoped: true }), ['codex-source-key'])
     const confirm = handlers.get('desktop:conversation-import-batch-confirm')
     assert.deepEqual(await Promise.all([confirm({ sender }, 'batch-1'), confirm({ sender }, 'batch-1')]), [
       batchResult, batchResult,

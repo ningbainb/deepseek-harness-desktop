@@ -185,6 +185,46 @@ async function verifyHandoffRetry(page) {
   }
 }
 
+async function verifyHandoffSearchScope(page) {
+  const sharedRoot = join(claude, 'projects', 'sessions')
+  const transcript = join(sharedRoot, 'shared-session.jsonl')
+  const needle = 'scoped-deep-fixture-match'
+  await mkdir(sharedRoot)
+  const rows = [
+    { type: 'session_meta', payload: { cwd: sharedRoot } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Codex shared transcript preview' } },
+    { cwd: sharedRoot, role: 'user', content: 'Claude shared transcript preview' },
+    { role: 'assistant', content: needle },
+  ]
+  await writeFile(transcript, rows.map(row => JSON.stringify(row)).join('\n'))
+  const setCodexRoot = rootDir => page.evaluate(root => window.dshDesktop.previewConversationImportBatch({
+    sourceKind: 'codex', sourceRoots: { codex: root },
+  }), rootDir)
+  await setCodexRoot(sharedRoot)
+  const [handoff] = await Promise.all([
+    app.waitForEvent('window', { timeout: 20_000 }),
+    page.evaluate(() => window.dshDesktop.openConversationImport()),
+  ])
+  await handoff.waitForURL(/handoff\.html(?:\?|$)/u, { timeout: 20_000 })
+  try {
+    const claudeRow = handoff.locator('.session-item').filter({ hasText: 'Claude shared transcript preview' })
+    const codexRow = handoff.locator('.session-item').filter({ hasText: 'Codex shared transcript preview' })
+    await codexRow.waitFor({ timeout: 20_000 })
+    await claudeRow.click()
+    assert.equal(await handoff.locator('.session-item.selected').count(), 1, 'selection must keep its source')
+
+    // The open handoff window still shows the original scan after the root changes in the main window.
+    await setCodexRoot(codex)
+    assert.deepEqual(await page.evaluate(query => window.dshDesktop.searchConversationContent(query), needle), [transcript])
+    await handoff.locator('#search-input').fill(needle)
+    await claudeRow.waitFor({ timeout: 20_000 })
+    assert.equal(await handoff.locator('.session-item').count(), 1)
+    assert.equal(await codexRow.count(), 0)
+  } finally {
+    await handoff.close()
+  }
+}
+
 try {
   await seed()
   if (fixtureOnly) {
@@ -288,6 +328,8 @@ try {
     const afterHandoff = await ids()
     assert.equal(afterHandoff.length, beforeReplay.length + 2)
     assert.ok(beforeReplay.every(sessionId => afterHandoff.includes(sessionId)))
+    phase = 'search two sources that scanned the same transcript'
+    await verifyHandoffSearchScope(page)
     phase = 'exit second process'
     await close()
     await new Promise(done => server.close(done))
