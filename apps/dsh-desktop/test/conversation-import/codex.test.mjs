@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { zstdCompressSync } from 'node:zlib'
@@ -7,6 +9,33 @@ import test from 'node:test'
 
 import { CodexAdapter } from '../../src/conversation-import/adapters/codex.mjs'
 import { ADAPTER_STATUS } from '../../src/conversation-import/schema.mjs'
+
+test('Codex search stops walking child directories when the query is cancelled', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-search-walk-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const sessions = join(home, 'sessions')
+  const nested = join(sessions, 'nested', 'more')
+  await mkdir(nested, { recursive: true })
+  await writeFile(join(nested, 'fixture.jsonl'), JSON.stringify({ message: 'ordinary search fixture' }))
+  const controller = new AbortController()
+  const visited = []
+  const readdir = fs.readdir
+  const replacement = t.mock.method(fs, 'readdir', async (dir, options) => {
+    visited.push(dir)
+    const entries = await readdir(dir, options)
+    if (dir === sessions) controller.abort()
+    return entries
+  })
+  syncBuiltinESMExports()
+  try {
+    const adapter = new CodexAdapter({ rootDir: sessions })
+    assert.deepEqual(await adapter.searchContent('ordinary', { signal: controller.signal }), [])
+    assert.deepEqual(visited, [sessions])
+  } finally {
+    replacement.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
 
 test('CodexAdapter discovers sessions, extracts tool calls, and handles truncated lines', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'codex-adapter-test-'))

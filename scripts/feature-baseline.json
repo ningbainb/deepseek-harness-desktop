@@ -1021,6 +1021,7 @@
         "conversation-import-search-and-selection-keep-the-source-session-identity",
         "conversation-import-search-shares-transcript-reading-and-releases-streams-on-early-match",
         "conversation-import-search-enforces-per-source-byte-concurrency-and-match-budgets",
+        "conversation-import-search-stops-descending-transcript-directories-after-cancellation",
         "conversation-import-ledger-preserves-concurrent-receipts-and-retry-targets",
         "legacy-session-context-summary-opt-in-with-original-data-preserved",
         "desktop-skill-center-single-management-destination",

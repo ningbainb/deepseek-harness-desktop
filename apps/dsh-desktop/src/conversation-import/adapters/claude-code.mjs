@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline'
 
 import { createBoundedLineStream } from '../bounded-lines.mjs'
 import { Redactor } from '../redaction.mjs'
+import { collectTranscriptFiles } from '../transcript-files.mjs'
 import { searchTranscriptContent } from '../transcript-search.mjs'
 import {
   ADAPTER_STATUS,
@@ -674,24 +675,9 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
   async searchContent(query, { signal, rootDir } = {}) {
     return searchTranscriptContent(query, async () => {
       const root = rootDir ? resolve(rootDir) : this.resolveRootDir()
-      const files = []
-      const searchDir = async dir => {
-        if (signal?.aborted) return
-        try {
-          const entries = await readdir(dir, { withFileTypes: true })
-          for (const entry of entries) {
-            if (signal?.aborted) return
-            const path = join(dir, entry.name)
-            if (entry.isDirectory()) await searchDir(path)
-            else if (entry.isFile() && /\.jsonl?$/u.test(entry.name)) files.push(path)
-          }
-        } catch {
-          // A source may have only one of these directories.
-        }
-      }
-      await searchDir(join(root, 'projects'))
-      await searchDir(join(root, 'sessions'))
-      return files
+      const projects = await collectTranscriptFiles(join(root, 'projects'), { signal })
+      const sessions = await collectTranscriptFiles(join(root, 'sessions'), { signal })
+      return projects.concat(sessions)
     }, { signal })
   }
 }

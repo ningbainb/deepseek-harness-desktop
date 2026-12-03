@@ -5,7 +5,7 @@
 
 import { fingerprintTranscript, trackTranscript } from './transcript-fingerprint.mjs'
 import { createReadStream } from 'node:fs'
-import { readdir, stat } from 'node:fs/promises'
+import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -14,6 +14,7 @@ import * as zlib from 'node:zlib'
 
 import { createBoundedLineStream } from '../bounded-lines.mjs'
 import { Redactor } from '../redaction.mjs'
+import { collectTranscriptFiles } from '../transcript-files.mjs'
 import { searchTranscriptContent } from '../transcript-search.mjs'
 import {
   ADAPTER_STATUS,
@@ -238,24 +239,6 @@ export class CodexAdapter extends ExternalConversationAdapter {
     this._sessionIndexCache = { root, stats: current, map }
     return map
   }
-  async _collectSessionFiles(dir, maxDepth = 5, currentDepth = 0) {
-    if (currentDepth > maxDepth) return []
-    const results = []
-    try {
-      const entries = await readdir(dir, { withFileTypes: true })
-      for (const entry of entries) {
-        const fullPath = join(dir, entry.name)
-        if (entry.isDirectory()) {
-          const nested = await this._collectSessionFiles(fullPath, maxDepth, currentDepth + 1)
-          results.push(...nested)
-        } else if (entry.isFile() && (entry.name.endsWith('.jsonl') || entry.name.endsWith('.json') || entry.name.endsWith('.jsonl.zst'))) {
-          results.push(fullPath)
-        }
-      }
-    } catch {}
-    return results
-  }
-
   async _peekSessionFast(filePath, indexMap, globalState) {
     let title = ''
     let titleIsGeneric = false
@@ -411,7 +394,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
   async searchContent(query, { signal, rootDir } = {}) {
     return searchTranscriptContent(query, () => {
       const root = rootDir ? resolve(rootDir) : this.resolveRootDir()
-      return collectCodexSessionFiles(this, root)
+      return collectCodexSessionFiles(root, signal)
     }, { signal, openReaders: openCodexSearchReaders, isCompressed: isCodexArchive })
   }
 
@@ -425,7 +408,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
     // Codex moves older conversations to archived_sessions without changing
     // their transcript format, so excluding that directory would violate the
     // folder-level "import all" contract.
-    const allFiles = await collectCodexSessionFiles(this, root)
+    const allFiles = await collectCodexSessionFiles(root)
 
     // Process files in batches with bounded concurrency to prevent EMFILE
     const batchSize = 32
@@ -1104,11 +1087,13 @@ export class CodexAdapter extends ExternalConversationAdapter {
   }
 }
 
-async function collectCodexSessionFiles(adapter, root) {
+async function collectCodexSessionFiles(root, signal) {
   const rootName = basename(root).toLowerCase()
   const directories = CODEX_SESSION_DIRECTORY_NAMES.includes(rootName)
     ? [root]
     : CODEX_SESSION_DIRECTORY_NAMES.map((name) => join(root, name))
-  const nestedFiles = await Promise.all(directories.map((directory) => adapter._collectSessionFiles(directory)))
+  const nestedFiles = await Promise.all(directories.map(directory => collectTranscriptFiles(directory, {
+    signal, maxDepth: 5, accepts: name => /\.(?:json|jsonl(?:\.zst)?)$/u.test(name),
+  })))
   return [...new Set(nestedFiles.flat())]
 }
