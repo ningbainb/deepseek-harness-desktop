@@ -1,7 +1,10 @@
-import { copyFile, lstat, readdir, readFile, rename, stat } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
+import { chmod, lstat, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { writeFileAtomic } from './atomic-write-adapter.mjs'
 import { DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation } from './desktop-data-location.mjs'
+import { lstatIfPresent } from './profile-files.mjs'
 
 const BACKUP_INFIXES = Object.freeze(['.bak-', '.backup-', '.previous-'])
 
@@ -57,12 +60,12 @@ async function listSiblingBackups(targetPath) {
     try {
       const info = await lstat(fullPath)
       if (!info.isFile() || info.isSymbolicLink()) continue
-      candidates.push({ path: fullPath, name: entry.name, mtimeMs: info.mtimeMs, move: true })
+      candidates.push({ path: fullPath, name: entry.name, info, consume: true })
     } catch {
       // Ignore vanished entries.
     }
   }
-  candidates.sort((left, right) => right.mtimeMs - left.mtimeMs)
+  candidates.sort((left, right) => right.info.mtimeMs - left.info.mtimeMs)
   return candidates
 }
 
@@ -72,13 +75,32 @@ async function resolveExtraBackups(extraPaths) {
     try {
       const info = await lstat(cand)
       if (!info.isFile() || info.isSymbolicLink()) continue
-      resolved.push({ path: cand, name: basename(cand), mtimeMs: info.mtimeMs, move: false })
+      resolved.push({ path: cand, name: basename(cand), info, consume: false })
     } catch {
       // Ignore missing paths.
     }
   }
-  resolved.sort((left, right) => right.mtimeMs - left.mtimeMs)
+  resolved.sort((left, right) => right.info.mtimeMs - left.info.mtimeMs)
   return resolved
+}
+
+function sameFileVersion(before, after) {
+  if (!before || !after) return before === after
+  return after.isFile() && before.dev === after.dev && before.ino === after.ino
+    && before.size === after.size && before.mode === after.mode
+    && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs
+}
+
+async function publishBackup(targetPath, bytes, mode, previousMode) {
+  // Windows cannot replace a read-only target in place. Restore that flag if the replacement fails.
+  const readOnly = process.platform === 'win32' && previousMode !== undefined && !(previousMode & 0o200)
+  if (readOnly) await chmod(targetPath, previousMode | 0o200)
+  try {
+    await writeFileAtomic(targetPath, bytes, { mode })
+  } catch (error) {
+    if (readOnly) await chmod(targetPath, previousMode)
+    throw error
+  }
 }
 
 /**
@@ -94,19 +116,19 @@ export async function recoverAtomicWriteBackup(targetPath, {
   extraBackupPaths = [],
   now = Date.now,
 } = {}) {
-  let targetExists = false
+  let currentFile
   let currentBytes
   try {
     const info = await lstat(targetPath)
     if (info.isSymbolicLink()) return { action: 'skipped-symlink' }
     if (!info.isFile()) return { action: 'skipped-non-file' }
-    targetExists = true
     currentBytes = await readFile(targetPath)
+    currentFile = info
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error
   }
 
-  if (targetExists) {
+  if (currentFile) {
     const powerLossBytes = isPowerLossCorruptBytes(currentBytes)
     if (onlyRecoverPowerLossBytes) {
       if (!powerLossBytes) return { action: 'intact' }
@@ -123,23 +145,30 @@ export async function recoverAtomicWriteBackup(targetPath, {
     let bytes
     try {
       bytes = await readFile(candidate.path)
+      if (!sameFileVersion(candidate.info, await lstatIfPresent(candidate.path))) continue
     } catch {
       continue
     }
     if (!validate(bytes)) continue
-    if (targetExists) {
-      await rename(targetPath, `${targetPath}.corrupt-${now()}`).catch(() => {})
+    if (!sameFileVersion(currentFile, await lstatIfPresent(targetPath))) return { action: 'unchanged' }
+    const previousMode = currentFile ? currentFile.mode & 0o777 : undefined
+    if (currentFile) {
+      await writeFile(`${targetPath}.corrupt-${now()}`, currentBytes, { flag: 'wx', mode: previousMode })
     }
-    if (candidate.move) {
-      await rename(candidate.path, targetPath)
-    } else {
-      await copyFile(candidate.path, targetPath)
+    await publishBackup(targetPath, bytes, candidate.info.mode & 0o777, previousMode)
+    if (candidate.consume) {
+      // Recovery has committed. A refreshed or temporarily busy backup remains available.
+      const remaining = await lstatIfPresent(candidate.path).catch(() => undefined)
+      if (sameFileVersion(candidate.info, remaining)) await unlink(candidate.path).catch(() => {})
     }
     return { action: 'restored-backup', backup: candidate.name }
   }
 
-  if (targetExists && (isPowerLossCorruptBytes(currentBytes) || quarantineIfCorrupt)) {
-    await rename(targetPath, `${targetPath}.corrupt-${now()}`)
+  if (currentFile && (isPowerLossCorruptBytes(currentBytes) || quarantineIfCorrupt)
+    && sameFileVersion(currentFile, await lstatIfPresent(targetPath))) {
+    const archive = `${targetPath}.corrupt-${now()}`
+    const destination = await lstatIfPresent(archive) ? `${archive}-${randomUUID()}` : archive
+    await rename(targetPath, destination)
     return { action: 'quarantined' }
   }
 

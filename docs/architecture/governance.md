@@ -84,6 +84,7 @@
 38. ControlCenterStore 持有桌面智能操控的浏览器与电脑设置及故障计数，锁内完成读改写。Profile 只投影已保存配置。原子替换由桌面 SDK 适配器负责，配置文件继续使用私有权限。
 39. ImportLedgerStore 持有外部会话导入回执和重试目标，使用桌面文件锁与原子替换。发现列表与批量预览各从一份台账快照查询。当前台账缺失才读取旧版记录，保留其目标和已知日期。实际会话仍归 Host 存储。
 40. desktop-data-location.mjs 持有已选 Home 的格式与校验，供常规启动、搬迁验证与断电备份筛选复用。desktop-data-migration.mjs 持有搬迁阶段与恢复顺序。选择文件、日志和回滚字节沿用各自的格式，由桌面适配器原子替换。
+41. startup-crash-recovery.mjs 编排备份优先级、损坏归档和消费规则。两类来源都提交同一份已校验字节。旧文件在发布前按原字节归档，替换使用桌面原子写入。Community 备份保留给版本迁移使用。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

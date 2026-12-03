@@ -1062,6 +1062,7 @@
         "current-sdk-settings-title-and-content-preserve-native-drag-and-eight-resize-handles",
         "immutable-application-runtime-baseline",
         "offline-startup-runtime-integrity-audit",
+        "startup-backup-recovery-publishes-validated-bytes-with-original-preserved",
         "profile-parent-directory-preparation-shared-only-within-one-reconciliation",
         "silent-legacy-managed-link-drift-repair",
         "post-migration-protected-graph-proof",
