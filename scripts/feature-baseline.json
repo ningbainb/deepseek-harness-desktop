@@ -1008,6 +1008,7 @@
         "anonymous-conversation-skill-funnel-metrics",
         "conversation-import-surface-metric",
         "conversation-import-detects-transcript-and-index-rewrites-with-preserved-file-mtime-and-size",
+        "codex-conversation-import-keeps-projects-and-sessions-together-across-overlapping-scans",
         "conversation-import-ledger-preserves-concurrent-receipts-and-retry-targets",
         "legacy-session-context-summary-opt-in-with-original-data-preserved",
         "desktop-skill-center-single-management-destination",

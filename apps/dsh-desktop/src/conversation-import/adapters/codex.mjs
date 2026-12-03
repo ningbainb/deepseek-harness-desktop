@@ -127,10 +127,6 @@ export class CodexAdapter extends ExternalConversationAdapter {
   constructor(options = {}) {
     super(SOURCE_KINDS.CODEX, 'Codex')
     this.customRootDir = options.rootDir
-    this._projectCache = new Map()
-    this._sessionCache = new Map()
-    this._indexedRoot = ''
-    this._indexedIncludeAll = false
     this._sessionIndexCache = undefined
   }
 
@@ -560,40 +556,30 @@ export class CodexAdapter extends ExternalConversationAdapter {
       )
     }
 
-    this._projectCache = projectsMap
-    this._sessionCache = sessionMap
-    this._indexedRoot = root
-    this._indexedIncludeAll = options.includeAll === true
-    this._indexedDeferred = options.deferFingerprints === true
-
     const sortedProjects = Array.from(projectsMap.values())
       .sort((a, b) => (b.lastActiveAt || 0) - (a.lastActiveAt || 0))
-    return options.includeAll === true ? sortedProjects : sortedProjects.slice(0, IMPORT_LIMITS.MAX_PROJECTS)
+    return {
+      projects: options.includeAll === true ? sortedProjects : sortedProjects.slice(0, IMPORT_LIMITS.MAX_PROJECTS),
+      sessionsByProject: sessionMap,
+    }
   }
 
-  async discoverProjects(options = {}) {
+  // Keep the project list and its sessions together for each discovery request.
+  async discoverInventory(options = {}) {
     const root = options.rootDir ? resolve(options.rootDir) : this.resolveRootDir()
     const probeRes = await this.probe({ rootDir: root })
-    if (!probeRes.available) return []
+    if (!probeRes.available) return { projects: [], sessionsByProject: new Map() }
 
     return this._scanAndIndex(root, options)
   }
 
+  async discoverProjects(options = {}) {
+    return (await this.discoverInventory(options)).projects
+  }
+
   async discoverSessions(projectRef, options = {}) {
     if (!projectRef || typeof projectRef !== 'string') return []
-    const requestedRoot = options.rootDir ? resolve(options.rootDir) : this.resolveRootDir()
-    if (
-      this._sessionCache.has(projectRef)
-      && this._indexedRoot === requestedRoot
-      && this._indexedDeferred === (options.deferFingerprints === true)
-      && (options.includeAll !== true || this._indexedIncludeAll === true)
-    ) {
-      return this._sessionCache.get(projectRef)
-    }
-    const root = requestedRoot
-    await this._scanAndIndex(root, options)
-    const sessions = this._sessionCache.get(projectRef) || []
-    return options.includeAll === true ? sessions : sessions.slice(0, IMPORT_LIMITS.MAX_SESSIONS_PER_PROJECT)
+    return (await this.discoverInventory(options)).sessionsByProject.get(projectRef) || []
   }
 
   async readConversation(sessionRef, options = {}) {

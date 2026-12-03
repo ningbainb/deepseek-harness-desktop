@@ -98,6 +98,57 @@ test('Codex import refreshes a rewritten session index with the same size and ti
   assert.equal(session.title, 'Other title')
 })
 
+test('overlapping Codex scans keep each result tied to its own transcript snapshot', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-overlapping-scans-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const project = join(home, 'sessions')
+  await mkdir(project)
+  const sessionRef = join(project, 'thread.jsonl')
+  const rewrite = async message => {
+    await writeFile(sessionRef, [
+      { type: 'session_meta', payload: { cwd: project } },
+      { type: 'event_msg', payload: { type: 'user_message', message } },
+    ].map(event => JSON.stringify(event)).join('\n'))
+    await utimes(sessionRef, 1700000000, 1700000000)
+    return stat(sessionRef)
+  }
+  const original = await rewrite('First message')
+  const service = new ConversationImportService({
+    dshHome: home, claudeRootDir: home, codexRootDir: home, currentWorkspaceDir: project,
+  })
+  const adapter = service.discovery.getAdapter('codex')
+  const scan = adapter._scanAndIndex.bind(adapter)
+  const firstScanReady = Promise.withResolvers()
+  const releaseFirstScan = Promise.withResolvers()
+  let scans = 0
+  t.mock.method(adapter, '_scanAndIndex', async (...args) => {
+    const first = ++scans === 1
+    const result = await scan(...args)
+    if (first) {
+      firstScanReady.resolve()
+      await releaseFirstScan.promise
+    }
+    return result
+  })
+  const firstListing = service.discoverAll()
+  const listedTitle = listing => listing.projects.find(row => row.sourceKind === 'codex').sessions[0].title
+  try {
+    await firstScanReady.promise
+    const updated = await rewrite('Other message')
+    assert.equal(updated.size, original.size)
+    assert.equal(updated.mtimeMs, original.mtimeMs)
+    assert.equal(listedTitle(await service.discoverSelected()), 'Other message')
+  } finally {
+    releaseFirstScan.resolve()
+    await firstListing
+  }
+  assert.equal(listedTitle(await firstListing), 'First message')
+  const latest = await rewrite('Third message')
+  assert.equal(latest.size, original.size)
+  assert.equal(latest.mtimeMs, original.mtimeMs)
+  assert.equal((await adapter.discoverSessions(project))[0].title, 'Third message')
+})
+
 test('a live transcript cannot be previewed under a newer fingerprint or imported after removal', async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-import-live-'))
   t.after(() => rm(home, { recursive: true, force: true }))

@@ -184,9 +184,19 @@ export class ExternalSourceDiscoveryService {
         continue
       }
 
+      const scanOptions = {
+        rootDir: probeRes.rootDir || rootDir,
+        includeAll,
+        deferFingerprints: options.deferFingerprints,
+      }
       let projects = []
+      let sessionsByProject
       try {
-        projects = await adapter.discoverProjects({ rootDir: probeRes.rootDir || rootDir, includeAll, deferFingerprints: options.deferFingerprints })
+        if (adapter.discoverInventory) {
+          ({ projects, sessionsByProject } = await adapter.discoverInventory(scanOptions))
+        } else {
+          projects = await adapter.discoverProjects(scanOptions)
+        }
       } catch {
         // ignore
       }
@@ -196,11 +206,9 @@ export class ExternalSourceDiscoveryService {
       for (const proj of projects) {
         let sessions = []
         try {
-          sessions = await adapter.discoverSessions(proj.projectRef, {
-            deferFingerprints: options.deferFingerprints,
-            rootDir: probeRes.rootDir || rootDir,
-            includeAll,
-          })
+          sessions = sessionsByProject
+            ? sessionsByProject.get(proj.projectRef) || []
+            : await adapter.discoverSessions(proj.projectRef, scanOptions)
         } catch {
           // ignore
         }
