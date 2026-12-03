@@ -8191,7 +8191,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-local-search.mjs",
-      "line": 136,
+      "line": 138,
       "operation": "DSH_HOME"
     },
     {

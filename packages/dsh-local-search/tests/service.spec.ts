@@ -199,6 +199,35 @@ test('missing and unreadable optional titles keep the empty display fallback', (
   expect(indexSessionTitle([{ type: 'session/title', data: { title: 'Damaged metadata' } }] as never)).toBe('')
 })
 
+test('returns the original accented passage for a history keyword match', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-accent-excerpt-'))
+  const scope = { principalId: 'alpha', source: 'desktop' } as AccessScope
+  const passage = 'cafe\u0301 invoices'
+  const events = [{ type: 'user/message', seq: 7, time: 1,
+    data: { source: { kind: 'user' }, content: [{ type: 'text',
+      text: 'resume details ' + 're\u0301sume\u0301 '.repeat(200) + passage + ' and résumé details',
+    }] } }]
+  const service = new LocalSearchService(root, {
+    desktopScope: () => scope, canAccess: () => ({ allowed: true }),
+    snapshot: () => ({ sessions: [{ sessionId: 'one', createdByPrincipalId: 'alpha' }] }),
+  } as never, {
+    listSessions: async () => [{ header: { id: 'one' } }],
+    readSession: async () => ({ session: { id: 'one' }, events }),
+  } as never, { list: () => [] } as never)
+  try {
+    await service.updateSession(scope, 'one' as never)
+    for (const query of ['cafe', 'cafè elsewhere']) {
+      const { hits } = await service.searchSessions(scope, { query })
+      expect(hits[0]).toMatchObject({ seq: 7, excerpt: expect.stringContaining(passage) })
+    }
+    const exact = await service.searchSessions(scope, { query: 'résumé details' })
+    expect(exact.hits[0]?.excerpt).toContain('résumé details')
+  } finally {
+    await service.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('imports legacy knowledge into independent SQLite authority and keeps the original source bytes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-legacy-'))
   const directory = dirname(databasePath(root, 'alpha'))

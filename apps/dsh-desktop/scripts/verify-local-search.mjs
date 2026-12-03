@@ -19,9 +19,11 @@ const appDir = fileURLToPath(new URL('..', import.meta.url))
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-local-search-e2e-'))
 const home = join(temporary, 'dsh-home')
 const userData = join(temporary, 'user-data')
-const workspaces = ['柠檬', '珊瑚'].map(name => ({
+const accentedPassage = 'cafe\u0301 invoices'
+const workspaces = ['柠檬', '珊瑚'].map((name, index) => ({
   name, path: join(temporary, `workspace-${name}`),
-  prompt: `请保留玄武竹笛验证 AcpAgentManager 与${name}路标的讨论。`,
+  prompt: `请保留玄武竹笛验证 AcpAgentManager 与${name}路标的讨论。`
+    + (index === 0 ? ' ' + '会议记录。'.repeat(100) + accentedPassage : ''),
   answer: `${name}工作区的会话已经记录。`,
 }))
 const query = '竹笛验证 acp agent manager'
@@ -183,6 +185,8 @@ try {
   const quickSearch = page.getByRole('dialog', { name: '搜索历史对话' })
   const searchBox = quickSearch.getByRole('searchbox')
   const results = quickSearch.getByRole('list')
+  await searchBox.fill('cafe')
+  await results.getByText(accentedPassage, { exact: false }).first().waitFor({ timeout })
   await searchBox.fill(query)
   await results.getByText(workspaces[0].name + '路标', { exact: false }).first().waitFor({ timeout })
   // Hold only the replacement query so clearing the input always cancels an in-flight request.

@@ -46,6 +46,11 @@ export function normalized(value: string): string {
   return value.normalize('NFKC').trim().toLowerCase()
 }
 
+/** Match Latin accents the way the SQLite unicode61 keyword index does. */
+export function foldLatinAccents(value: string): string {
+  return value.normalize('NFD').replace(/(\p{Script=Latin})\p{M}+/gu, '$1').normalize('NFC')
+}
+
 export function tokenize(value: string): string[] {
   const parts = value.normalize('NFKC').match(
     /\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}])+(?:[_-](?:(?!\p{Script=Han})[\p{L}\p{N}])+){0,24}/gu,
@@ -127,13 +132,14 @@ export function fuse(lists: Channels, filter: SearchFilter): SearchHit[] {
 }
 
 export function lexicalFallback(query: string, documents: readonly SearchDocument[]): SearchDocument[] {
-  const terms = new Set(tokenize(query.slice(0, 1200)))
+  const keywords = (text: string) => tokenize(foldLatinAccents(text))
+  const terms = new Set(keywords(query.slice(0, 1200)))
   if (!terms.size) return []
   const counts = new Map<string, number>()
   const rows = documents.map(row => {
-    const tokens = tokenize(row.text)
+    const tokens = keywords(row.text)
     const frequency = new Map<string, number>()
-    for (const [text, weight] of [[tokens, 1], [tokenize(keywordTitle(row)), 3], [tokenize(row.tags?.join(' ') ?? ''), 2]] as const) {
+    for (const [text, weight] of [[tokens, 1], [keywords(keywordTitle(row)), 3], [keywords(row.tags?.join(' ') ?? ''), 2]] as const) {
       for (const term of text) if (terms.has(term)) frequency.set(term, (frequency.get(term) ?? 0) + weight)
     }
     for (const term of frequency.keys()) counts.set(term, (counts.get(term) ?? 0) + 1)

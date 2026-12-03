@@ -5,7 +5,7 @@ import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { AccessScope, SessionId, UserScopeService, WorkspaceId } from '@ningbainb/dsh-user-scope'
 import { setImmediate as yieldToRuntime } from 'node:timers/promises'
 import type { SearchDocument, SearchHit } from '../core/search.ts'
-import { tokenize } from '../core/search.ts'
+import { foldLatinAccents, tokenize } from '../core/search.ts'
 import { Embeddings, type EmbeddingConfig } from './embeddings.ts'
 import { digest } from './index-store.ts'
 import { buildKnowledgeSource, currentKnowledgeRevision, resolveSource } from './knowledge.ts'
@@ -441,21 +441,29 @@ function foldExcerpt(text: string): string {
   return text.normalize('NFKC').toLowerCase()
 }
 
-function originalOffset(text: string, offset: number): number {
-  if (!offset || foldExcerpt(text.slice(0, offset)).length === offset) return offset
+function originalOffset(text: string, offset: number, fold: (value: string) => string): number {
+  if (!offset || fold(text.slice(0, offset)).length === offset) return offset
   // A single original grapheme can expand (ligatures) or contract (combining marks).
   for (const { index, segment } of new Intl.Segmenter().segment(text)) {
-    offset -= foldExcerpt(segment).length
+    offset -= fold(segment).length
     if (offset < 0) return index
   }
   return text.length
 }
 
-function excerpt(value: string, query: string): string {
+function excerptPosition(value: string, query: string): number {
   const normalized = foldExcerpt(value)
-  const phrase = normalized.indexOf(foldExcerpt(query.trim()))
-  const matches = phrase >= 0 ? [phrase] : tokenize(query).map(term => normalized.indexOf(term)).filter(index => index >= 0)
-  const position = matches.length ? originalOffset(value, Math.min(...matches)) : 0
+  const phrase = foldExcerpt(query.trim())
+  const exact = normalized.indexOf(phrase)
+  if (exact >= 0) return originalOffset(value, exact, foldExcerpt)
+  const folded = foldLatinAccents(normalized)
+  const phraseAt = folded.indexOf(foldLatinAccents(phrase))
+  const matches = phraseAt >= 0 ? [phraseAt] : tokenize(query).map(term => folded.indexOf(foldLatinAccents(term))).filter(index => index >= 0)
+  return matches.length ? originalOffset(value, Math.min(...matches), text => foldLatinAccents(foldExcerpt(text))) : 0
+}
+
+function excerpt(value: string, query: string): string {
+  const position = excerptPosition(value, query)
   const from = Math.max(0, position - 60)
   const to = Math.min(value.length, from + 420)
   return (from ? '…' : '') + value.slice(from, to).replace(/\s+/gu, ' ').trim() + (to < value.length ? '…' : '')

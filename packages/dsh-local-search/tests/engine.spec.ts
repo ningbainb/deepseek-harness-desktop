@@ -81,6 +81,23 @@ const payrollChunk = {
   headings: ['Payroll', 'Setup'], text: 'Choose monthly or weekly.', updatedAt: 1,
 }
 
+test.each([false, true])('matches Latin accents in history keywords (fallback=%s)', async forceFallback => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-accents-'))
+  const index = new PrincipalIndex(root, 'alpha', { forceFallback })
+  try {
+    index.replace('sessions', 'one', '1', [
+      { id: 'note', scope: 'session', sessionId: 'one', title: '', text: 'Meet at the café near the station.', updatedAt: 1 },
+      { id: 'other', scope: 'session', sessionId: 'one', title: '', text: 'Book a table.', updatedAt: 2 },
+    ])
+    for (const query of ['cafe', 'CAFÉ', 'statión']) {
+      expect(index.search(query, { namespace: 'sessions' }).map(row => row.id)).toEqual(['note'])
+    }
+  } finally {
+    index.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test.each([false, true])('finds a single Han character inside indexed words (fallback=%s)', async forceFallback => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-han-'))
   const index = new PrincipalIndex(root, 'alpha', { forceFallback })

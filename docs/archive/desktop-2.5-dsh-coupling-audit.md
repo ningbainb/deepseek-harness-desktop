@@ -979,7 +979,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-large-legacy-history.mjs | 15 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/scripts/verify-large-legacy-history.mjs | 42 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/scripts/verify-large-legacy-history.mjs | 210 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-local-search.mjs | 136 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-local-search.mjs | 138 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-mcp-apps.mjs | 317 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-mouse-history.mjs | 20 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-native-plugin-pages.mjs | 29 | DSH_HOME |
