@@ -2,20 +2,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, constants } from 'node:fs'
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, rmdir, readlink, stat, statfs, symlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
-import { checkDesktopDataOwnership, DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation, validateDesktopDataPath, writeDesktopDataLocation } from './desktop-data-location.mjs'
+import { writeFileAtomic } from './atomic-write-adapter.mjs'
+import { checkDesktopDataOwnership, DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation, readDesktopDataLocation, validateDesktopDataPath, writeDesktopDataLocation } from './desktop-data-location.mjs'
 
 const journalName = 'desktop-data-migration.json'
 
 async function optional(operation) {
   try { return await operation() } catch (error) { if (error.code !== 'ENOENT') throw error }
-}
-
-async function atomicWrite(path, contents) {
-  const temporary = path + '.' + randomUUID() + '.tmp'
-  try {
-    await writeFile(temporary, contents, { flag: 'wx', mode: 0o600 })
-    await rename(temporary, path)
-  } finally { await rm(temporary, { force: true }) }
 }
 
 function contains(parent, child) {
@@ -118,7 +111,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
   let busy = false
   let phase = 'idle'
   let cleanupIncomplete = false
-  const persist = record => atomicWrite(journalPath, JSON.stringify(record) + '\n')
+  const persist = record => writeFileAtomic(journalPath, JSON.stringify(record) + '\n', { mode: 0o600, dirMode: 0o700 })
   const read = async ({ recoverCorrupt = false } = {}) => {
     const raw = await optional(() => readFile(journalPath, 'utf8'))
     if (raw === undefined) return undefined
@@ -171,7 +164,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
   async function rollback(record) {
     const previous = record.previous
     if (previous === null) await rm(metadata, { force: true })
-    else await atomicWrite(metadata, Buffer.from(previous, 'base64'))
+    else await writeFileAtomic(metadata, Buffer.from(previous, 'base64'), { mode: 0o600, dirMode: 0o700 })
     const target = await checked(record.target).catch(() => undefined)
     const stage = await checked(staging(record)).catch(() => undefined)
     cleanupIncomplete = !target || !stage
@@ -213,7 +206,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
       if (phase === 'copying' || phase === 'booting') await rollback(record)
       if (phase !== 'ready-to-boot') return false
       const target = await checked(record.target).catch(() => undefined)
-      const selected = await readFile(metadata, 'utf8').then(JSON.parse).catch(() => undefined)
+      const selected = await readDesktopDataLocation(userData).catch(() => undefined)
       if (!target || selected?.home !== target || selected.migration?.id !== record.id
         || await readFile(marker(record), 'utf8').catch(() => undefined) !== record.id) {
         await rollback(record)

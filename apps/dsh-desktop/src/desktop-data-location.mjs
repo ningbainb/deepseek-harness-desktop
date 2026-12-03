@@ -1,8 +1,8 @@
-import { randomUUID } from 'node:crypto'
-import { lstat, stat, mkdir, readFile, readdir, writeFile, rename, rm } from 'node:fs/promises'
+import { lstat, stat, mkdir, readFile, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import { writePrivateJson } from './atomic-write-adapter.mjs'
 import { classifyLegacyHome } from './community-home-migration.mjs'
-import { pathExists } from './profile-files.mjs'
+import { lstatIfPresent, pathExists } from './profile-files.mjs'
 
 export const DESKTOP_DATA_LOCATION_FILE = 'desktop-data-location.json'
 const owner = 'deepseek-harness-community-desktop'
@@ -12,8 +12,12 @@ function contains(directory, path) {
   return rel === '' || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel))
 }
 
+function isHomePathString(path) {
+  return typeof path === 'string' && path !== '' && !path.includes('\0')
+}
+
 async function existingLaunchPath(path) {
-  if (typeof path !== 'string' || path === '' || path.includes('\0')) throw Error('Desktop data Home directory is required')
+  if (!isHomePathString(path)) throw Error('Desktop data Home directory is required')
   try {
     if (!(await stat(path)).isDirectory()) throw Error('Desktop data Home requires an accessible directory')
   } catch (error) { if (error.code !== 'ENOENT') throw error }
@@ -51,19 +55,22 @@ export async function checkDesktopDataOwnership(home, { selected = false } = {})
 export function parseDesktopDataLocation(contents) {
   let saved
   try { saved = JSON.parse(contents) } catch { /* Report invalid metadata consistently. */ }
-  if (saved?.schemaVersion !== 1 || saved.owner !== owner || typeof saved.home !== 'string') {
+  if (saved?.schemaVersion !== 1 || saved.owner !== owner || !isHomePathString(saved.home)) {
     throw Error('Invalid persisted Desktop data location metadata')
   }
   return saved
 }
 
-export async function writeDesktopDataLocation(userData, home, migration) {
+export async function readDesktopDataLocation(userData) {
   const selectionPath = join(userData, DESKTOP_DATA_LOCATION_FILE)
-  const temporary = join(userData, `${DESKTOP_DATA_LOCATION_FILE}.${randomUUID()}.tmp`)
-  try {
-    await writeFile(temporary, `${JSON.stringify({ schemaVersion: 1, owner, home, migration }, null, 2)}\n`, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
-    await rename(temporary, selectionPath)
-  } finally { await rm(temporary, { force: true }).catch(() => {}) }
+  const entry = await lstatIfPresent(selectionPath)
+  if (!entry) return undefined
+  if (!entry.isFile() || entry.isSymbolicLink()) throw Error('Invalid persisted Desktop data location metadata')
+  return parseDesktopDataLocation(await readFile(selectionPath, 'utf8'))
+}
+
+export function writeDesktopDataLocation(userData, home, migration) {
+  return writePrivateJson(join(userData, DESKTOP_DATA_LOCATION_FILE), { schemaVersion: 1, owner, home, migration })
 }
 
 /** Resolve only; existing data is never moved, deleted, created or adopted here. */
@@ -76,11 +83,8 @@ export async function resolveDesktopDataLocation({ env = process.env, userData, 
     return result(await existingLaunchPath(env.DSH_HOME), 'environment')
   }
   userData = await existingLaunchPath(userData)
-  const selectionPath = join(userData, DESKTOP_DATA_LOCATION_FILE)
-  if (await pathExists(selectionPath)) {
-    const info = await lstat(selectionPath)
-    if (!info.isFile() || info.isSymbolicLink()) throw Error('Invalid persisted Desktop data location metadata')
-    const saved = parseDesktopDataLocation(await readFile(selectionPath, 'utf8'))
+  const saved = await readDesktopDataLocation(userData)
+  if (saved) {
     const home = await existingLaunchPath(saved.home)
     await checkDesktopDataOwnership(home)
     return result(home, 'persisted', typeof saved.migration?.id === 'string')

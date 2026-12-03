@@ -1,6 +1,7 @@
 import { copyFile, lstat, readdir, readFile, rename, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
+import { DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation } from './desktop-data-location.mjs'
 
 const BACKUP_INFIXES = Object.freeze(['.bak-', '.backup-', '.previous-'])
 
@@ -194,9 +195,16 @@ export async function recoverPowerLossStartupState({
 
   if (typeof userData === 'string' && userData.length > 0) {
     targets.push({
-      label: 'desktop-data-location.json',
-      path: join(userData, 'desktop-data-location.json'),
-      validate: isValidJsonObjectBytes,
+      label: DESKTOP_DATA_LOCATION_FILE,
+      path: join(userData, DESKTOP_DATA_LOCATION_FILE),
+      validate: bytes => {
+        try {
+          parseDesktopDataLocation(bytes.toString('utf8'))
+          return true
+        } catch {
+          return false
+        }
+      },
       onlyRecoverPowerLossBytes: true,
       quarantineIfCorrupt: false,
     })

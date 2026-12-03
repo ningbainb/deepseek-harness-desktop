@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -31,9 +31,18 @@ test('restores missing or NUL-filled target from valid sibling atomic-write back
   const f = await fixture(t)
   const target = join(f.userData, 'desktop-data-location.json')
   const backup = `${target}.bak-123-456`
+  const incompatibleBackup = `${target}.bak-124-456`
   const payload = JSON.stringify({ schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: 'D:\\data' })
   await writeFile(target, Buffer.alloc(64, 0))
   await writeFile(backup, payload)
+  await utimes(backup, 1700000000, 1700000000)
+  await writeFile(incompatibleBackup, JSON.stringify({ ...JSON.parse(payload), schemaVersion: 2 }))
+  await utimes(incompatibleBackup, 1700000010, 1700000010)
+  for (const [index, home] of ['', 'bad\0path'].entries()) {
+    const invalidBackup = `${target}.bak-invalid-${index}`
+    await writeFile(invalidBackup, JSON.stringify({ ...JSON.parse(payload), home }))
+    await utimes(invalidBackup, 1700000020 + index, 1700000020 + index)
+  }
 
   const summary = await recoverPowerLossStartupState({ userData: f.userData, dshHome: f.dshHome, now: () => 999 })
   assert.deepEqual(summary.restored, ['desktop-data-location.json'])

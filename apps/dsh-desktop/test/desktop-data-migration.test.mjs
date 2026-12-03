@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import test from 'node:test'
 import { createDesktopDataMigration } from '../src/desktop-data-migration.mjs'
-import { resolveDesktopDataLocation } from '../src/desktop-data-location.mjs'
+import { DESKTOP_DATA_LOCATION_FILE, resolveDesktopDataLocation } from '../src/desktop-data-location.mjs'
 
 async function fixture(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'dsh-migration-')))
@@ -56,6 +56,25 @@ test('a full Runtime that only reaches fallback readiness restores the previous 
   assert.equal((await startup.status(f.location)).phase, 'rolled-back')
   await assert.rejects(readFile(join(f.target, 'cache', 'session')), { code: 'ENOENT' })
   assert.deepEqual(f.calls, ['stop', 'relaunch', 'stop', 'relaunch'])
+})
+
+test('restart rolls back when a published selection has an unsupported schema', async t => {
+  const f = await fixture(t)
+  const selected = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
+  const previous = Buffer.from(JSON.stringify({
+    schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: f.home,
+  }) + '\r\n')
+  await writeFile(selected, previous)
+  await f.execute(createDesktopDataMigration(f.options))
+  const pending = JSON.parse(await readFile(selected, 'utf8'))
+  await writeFile(selected, JSON.stringify({ ...pending, schemaVersion: 2 }))
+
+  const recovery = createDesktopDataMigration(f.options)
+  assert.equal(await recovery.prepareBoot({}), false)
+  assert.deepEqual(await readFile(selected), previous)
+  assert.equal((await f.resolve()).home, f.home)
+  assert.equal((await recovery.status(f.location)).phase, 'rolled-back')
+  assert.deepEqual(await readFile(join(f.home, 'cache', 'session')), f.payload)
 })
 
 test('an interrupted verification is rolled back at the next launch', async t => {

@@ -1096,12 +1096,12 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 194 | profileDir |
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 194 | profileDir |
 | profile-home | apps/dsh-desktop/src/conversation-import/ledger.mjs | 82 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 73 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 73 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 76 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 188 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 208 | DSH_HOME |
-| profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 243 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 80 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 80 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 83 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 181 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 201 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 236 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 124 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 126 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 128 | resolveRuntimePackages |
@@ -1458,7 +1458,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 136 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 149 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/desktop-data-location.test.mjs | 163 | DSH_HOME |
-| profile-home | apps/dsh-desktop/test/desktop-data-migration.test.mjs | 119 | DSH_HOME |
+| profile-home | apps/dsh-desktop/test/desktop-data-migration.test.mjs | 138 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 7 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 105 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/desktop-v42-migration.test.mjs | 106 | profileDir |

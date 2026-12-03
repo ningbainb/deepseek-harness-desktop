@@ -178,6 +178,7 @@
       "features": [
         "verified-copy",
         "startup-rollback",
+        "startup-and-backup-recovery-share-data-location-validation",
         "migration-preflight-settings-and-dock-shortcuts"
       ],
       "patchId": "data-location",

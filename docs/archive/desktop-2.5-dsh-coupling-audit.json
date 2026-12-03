@@ -8893,37 +8893,37 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
-      "line": 73,
+      "line": 80,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
-      "line": 73,
+      "line": 80,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
-      "line": 76,
+      "line": 83,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-migration.mjs",
-      "line": 188,
+      "line": 181,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-migration.mjs",
-      "line": 208,
+      "line": 201,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-migration.mjs",
-      "line": 243,
+      "line": 236,
       "operation": "DSH_HOME"
     },
     {
@@ -11065,7 +11065,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/desktop-data-migration.test.mjs",
-      "line": 119,
+      "line": 138,
       "operation": "DSH_HOME"
     },
     {
