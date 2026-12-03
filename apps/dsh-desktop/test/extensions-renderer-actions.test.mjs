@@ -198,6 +198,43 @@ test('Creative Workshop renders an installable local pin during load and after n
   }
 })
 
+test('a market repair error opens the recovery page without starting a reset or losing the failed card', async () => {
+  const dom = new JSDOM(html)
+  const document = dom.window.document
+  const marketList = document.querySelector('#market-list')
+  const card = document.createElement('button')
+  card.dataset.installMarketPlugin = 'fixture'
+  marketList.append(card)
+  const notices = []
+  let navigations = 0
+  let resets = 0
+  document.getElementById('recovery-tab').onclick = () => { navigations++ }
+  document.getElementById('reset-profile-env').onclick = () => { resets++ }
+  const marketInstallPhases = new Map()
+  const context = vm.createContext({
+    document, marketList, marketInstallPhases, marketCatalog: { plugins: [{ id: 'fixture' }] },
+    marketResultState: document.getElementById('market-result-state'),
+    window: { dshDesktop: { installMarketPlugin: async () => {
+      throw new Error("Error invoking remote method 'extensions:market-install': Error: [PLUGIN_ENVIRONMENT_REPAIR_REQUIRED] 插件环境文件正在使用中（EBUSY）。")
+    } } },
+    extensionOperations: createExtensionOperationQueue(), renderMarket() {}, refreshMarket: async () => {},
+    isIncompatibleCompatibilityError: () => false, notify: (...args) => notices.push(args),
+  })
+  try {
+    vm.runInContext(section('function normalizedErrorMessage(', 'function showPluginDialog('), context)
+    vm.runInContext(section("marketList.addEventListener('click'", "legacyPluginRestoreList.addEventListener('click'"), context)
+    card.click()
+    await tick()
+    assert.equal(marketInstallPhases.get('fixture'), 'error')
+    assert.match(context.marketResultState.textContent, /EBUSY/)
+    assert.doesNotMatch(context.marketResultState.textContent, /remote method|PLUGIN_ENVIRONMENT/)
+    assert.equal(notices.at(-1)[2].label, '诊断与恢复')
+    context.marketResultState.querySelector('button').click()
+    assert.equal(navigations, 1)
+    assert.equal(resets, 0)
+  } finally { dom.window.close() }
+})
+
 test('bundled release plugins expose their original configuration through the native capability catalog', () => {
   const dom = new JSDOM(html, { url: 'https://desktop.invalid' })
   const selected = []

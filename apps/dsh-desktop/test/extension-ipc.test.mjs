@@ -8,6 +8,8 @@ import { join } from 'node:path'
 import { parse, stringify } from 'yaml'
 
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
+import { createCommunityMarketService } from '../src/extensions/community-market.mjs'
+import { migrateLegacyRuntimeIntegrity } from '../src/runtime-integrity-audit.mjs'
 import { registerExtensionIpc } from '../src/extension-ipc.mjs'
 import { DESKTOP_ERROR_CODES } from '../src/desktop-contract.mjs'
 import { DesktopSurfaceRegistry } from '../src/desktop-surfaces.mjs'
@@ -913,6 +915,57 @@ test('Registry market entries use compatibility staging without full-access conf
     allowIncompatible: true,
   }])
   await unregister()
+})
+
+test('market install reports a private-path-free repair reason and retries the same pinned entry after reset', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-market-repair-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profile = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profile, { recursive: true })
+  const ipcMain = new FakeIpcMain()
+  const market = createCommunityMarketService({ fetchImpl: () => assert.fail('curated retry must stay offline') })
+  const entry = market.listAvailable().plugins[0]
+  const specs = []
+  let activations = 0
+  let active = false
+  let repaired = false
+  const unregister = registerExtensionIpc({
+    ipcMain, dialog: {}, shell: {}, getWindow: () => undefined, projectRoot: dshHome, dshHome,
+    communityMarket: market, qqBotBinding: Object.assign(new EventEmitter(), { status: () => ({ bound: false }) }),
+    getProfileResetAvailableBytes: async () => Number.MAX_SAFE_INTEGER,
+    controller: { stop: async () => {}, start: async () => {} },
+    pluginManager: {
+      prepare: async spec => { specs.push(spec); return { spec } },
+      applyPrepared: async () => {
+        activations++
+        active = true
+        return { result: { name: entry.name }, rollback: async () => { active = false } }
+      },
+    },
+    ensureProfile: async () => {
+      if (active && !repaired) {
+        await migrateLegacyRuntimeIntegrity({
+          audit: async () => ({ status: 'healthy' }),
+          repair: async () => { throw Object.assign(new Error('private source in ' + profile), { code: 'EBUSY' }) },
+        })
+      }
+      if (await mkdir(profile, { recursive: true })) repaired = true
+    },
+  })
+  t.after(unregister)
+  const install = () => ipcMain.handlers.get('extensions:market-install')(undefined, entry.id)
+  await assert.rejects(install(), error => {
+    assert.match(error.message, /PLUGIN_ENVIRONMENT_REPAIR_REQUIRED/)
+    assert.match(error.message, /EBUSY/)
+    assert.ok(!error.message.includes(profile) && !error.message.includes('private source'))
+    return true
+  })
+  assert.equal(active, false)
+  const preview = await ipcMain.handlers.get('extensions:profile-reset-preview')()
+  await ipcMain.handlers.get('extensions:profile-reset')(undefined, { timestamp: preview.timestamp })
+  assert.equal((await install()).name, entry.name)
+  assert.equal(activations, 2)
+  assert.deepEqual(specs, Array(2).fill('@michengai/dsh-im-connect@1.0.53'))
 })
 
 test('a failed full-access source revalidation leaves Runtime and the profile untouched', async () => {

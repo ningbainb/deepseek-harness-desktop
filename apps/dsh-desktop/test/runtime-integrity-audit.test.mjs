@@ -4,6 +4,7 @@ import test from 'node:test'
 import {
   auditRuntimeIntegrity,
   migrateLegacyRuntimeIntegrity,
+  pluginEnvironmentFailureMessage,
 } from '../src/runtime-integrity-audit.mjs'
 
 test('Runtime integrity audit exposes bounded states without paths or raw errors', async () => {
@@ -85,4 +86,21 @@ test('a fresh profile is initialized without being reported as damaged', async (
   })
   assert.equal(result.initialized, true)
   assert.equal(result.repaired, false)
+})
+
+test('market diagnostics distinguish an unresolved rollback and never expose arbitrary audit codes', async () => {
+  const failureFor = async reasonCode => migrateLegacyRuntimeIntegrity({
+    audit: async () => ({ status: 'blocked', reasonCode }),
+    repair: async () => {},
+  }).catch(error => error)
+  const conflict = await failureFor('PROTECTED_TRANSITIVE_VERSION_CONFLICT')
+  assert.match(pluginEnvironmentFailureMessage(conflict), /插件依赖.*版本.*冲突.*PROTECTED_TRANSITIVE_VERSION_CONFLICT/)
+  const unknown = await failureFor('private path or token')
+  const recoveryFailure = new Error('private rollback details', {
+    cause: new AggregateError([unknown, new Error('private recovery path')]),
+  })
+  const diagnostic = pluginEnvironmentFailureMessage(recoveryFailure)
+  assert.match(diagnostic, /未能完整恢复/)
+  assert.doesNotMatch(diagnostic, /private|token/)
+  assert.equal(pluginEnvironmentFailureMessage(new Error('ordinary install error')), undefined)
 })

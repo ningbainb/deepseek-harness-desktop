@@ -2031,13 +2031,23 @@ marketList.addEventListener('click', async (event) => {
       showActivation(`${result.name} 已安装并通过启动检查，无需再次重启。`, { mode: 'refresh' })
       await refresh()
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
+      const message = normalizedErrorMessage(error)
       if (message.includes('was not approved')) marketInstallPhases.delete(pluginId)
       else marketInstallPhases.set(pluginId, 'error')
       renderMarket()
       await refreshMarket().catch(() => {})
       if (message.includes('was not approved')) notify('已取消安装')
-      else notify(message, true)
+      else if (message.startsWith('[PLUGIN_ENVIRONMENT_REPAIR_REQUIRED] ')) {
+        const detail = message.slice('[PLUGIN_ENVIRONMENT_REPAIR_REQUIRED] '.length)
+        const openRecovery = () => document.getElementById('recovery-tab').click()
+        const recoveryButton = document.createElement('button')
+        recoveryButton.type = 'button'
+        recoveryButton.className = 'market-reload'
+        recoveryButton.textContent = '诊断与恢复'
+        recoveryButton.addEventListener('click', openRecovery)
+        marketResultState.replaceChildren(detail, ' ', recoveryButton)
+        notify(detail, true, { label: '诊断与恢复', run: openRecovery })
+      } else notify(message, true)
     }
   })
 })

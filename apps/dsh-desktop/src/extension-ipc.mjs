@@ -16,6 +16,7 @@ import { createPromptCustomizerFeature } from './prompt-customizer-feature.mjs'
 import { assertDockPlugin, assertDockSetting, assertNativeDockDestination } from './dock-pages.mjs'
 import { canonicalDesktopPackage } from './desktop-package-identity.mjs'
 import { classifyPluginInstallFailure } from './legacy-plugin-recovery.mjs'
+import { pluginEnvironmentFailureMessage } from './runtime-integrity-audit.mjs'
 import { normalizeFeatureEvent } from './feature-telemetry.mjs'
 import { AgentShellPermissionStore, AGENT_SHELL_PERMISSION_MODES } from './agent-shell-permission.mjs'
 
@@ -998,6 +999,8 @@ export function registerExtensionIpc({
       if (entry.sourceKind === 'github') communityMarket.recordVerification?.(request.id, { verification: 'passed' })
       return result
     } catch (error) {
+      const environmentFailure = pluginEnvironmentFailureMessage(error)
+      if (environmentFailure) throw new Error(environmentFailure, { cause: error })
       if (entry.sourceKind === 'github') {
         if (error?.code === 'EXTERNAL_PLUGIN_PERMISSION_DENIED') {
           communityMarket.recordVerification?.(request.id, { verification: 'required' })

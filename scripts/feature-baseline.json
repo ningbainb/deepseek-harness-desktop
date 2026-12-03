@@ -1145,6 +1145,7 @@
         "legacy-git-commit-and-package-identity-binding",
         "git-market-preflight-before-profile-activation",
         "git-market-structured-failure-category",
+        "market-install-runtime-repair-diagnostics-and-retry",
         "structured-pnpm-v9-lock-graph-validation",
         "protected-runtime-link-source-validation",
         "protected-transitive-version-conflict-rejection",
