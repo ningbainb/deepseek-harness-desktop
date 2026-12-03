@@ -2,8 +2,7 @@
  * Execution service: runs a task through dsh's real session machinery.
  *
  * The board's "run" button must make dsh actually work, not fake a status:
- * the service connects a real session (workspace blank-session reuse or
- * `session.create` on the host via the workspaces service), renames it to
+ * the service creates a Host Session in the chosen workspace, renames it to
  * the task title, sends the task prompt with `session.prompt`, and then
  * watches the session's conversation snapshot until its turn settles. The
  * task board controller consumes {@link ExecutionEvent}s to move the card
@@ -13,7 +12,7 @@
  * (a narrow slice of the real `ctx.sessions` / `ctx.workspaces` contracts)
  * so tests drive it with plain fakes.
  */
-import type { ExecutionRecord, TaskRecord } from './tasks.ts'
+import type { ExecutionRecord, TaskRecord, TurnBoundary } from './tasks.ts'
 
 /** The narrow sessions face the service needs. */
 export interface SessionsExecutionFace {
@@ -30,6 +29,8 @@ export interface SessionsExecutionFace {
     /** DSH 1.1.5 keeps transcript events beside, rather than inside, the Session snapshot. */
     eventSource?: SessionEventSourceFace
   } | undefined
+  /** Create a Session without requesting reuse of a named workspace blank. */
+  create?(workspaceId: string): Promise<string>
   /** Own a background Session generation through prompt settlement on 0.1.6+. */
   acquire?(id: string): {
     binding: NonNullable<ReturnType<SessionsExecutionFace['binding']>>
@@ -46,6 +47,7 @@ export interface WorkspacesExecutionFace {
       recentWorkspaceId: string | undefined
     }
   }
+  /** Legacy connection for hosts without the dedicated Session creation method. */
   connectWorkspace(workspaceId: string): Promise<string>
 }
 
@@ -53,6 +55,7 @@ export interface WorkspacesExecutionFace {
 export interface ExecutionHistoryEvent {
   type: string
   seq?: number
+  time?: number
   data?: unknown
 }
 
@@ -95,7 +98,7 @@ export interface ExecutionEnvironment {
 
 /** Outcome events the service emits to the controller. */
 export type ExecutionEvent =
-  | { kind: 'started'; taskId: string; executionId: string; sessionId: string; workspaceId?: string }
+  | { kind: 'started'; taskId: string; executionId: string; sessionId: string; workspaceId?: string; turnBoundary?: TurnBoundary }
   | { kind: 'settled'; taskId: string; executionId: string; outcome: 'succeeded' | 'failed' | 'cancelled'; error?: string }
 
 /** Human copy for a run failure. */
@@ -107,14 +110,19 @@ function messageOf(error: unknown): string {
 type TurnOutcome = Pick<Extract<ExecutionEvent, { kind: 'settled' }>, 'outcome' | 'error'>
 type SessionBinding = NonNullable<ReturnType<SessionsExecutionFace['binding']>>
 type DriverSnapshot = ReturnType<SessionDriver['getSnapshot']>
-type TurnBoundary = { seq: number } | { count: number }
-type EventEntries = ReturnType<SessionEventSourceFace['getSnapshot']>['entries']
+type EventEntries = readonly (ExecutionHistoryEvent | { event: ExecutionHistoryEvent })[]
+type TurnMatch = { boundary?: TurnBoundary; startedAt?: number; allowLegacySummary?: boolean }
+export type ExecutionAdmission = boolean | 'superseded'
+type ExecutionObserver = (event: ExecutionEvent) => unknown
+
+function eventOf(entry: EventEntries[number]): ExecutionHistoryEvent {
+  return 'event' in entry ? entry.event : entry
+}
 
 /** Both the live window and the durable history expose SDK turn/end reasons in chronological order. */
-function latestTurnEnd(entries: readonly (ExecutionHistoryEvent | { event: ExecutionHistoryEvent })[]): ExecutionHistoryEvent | undefined {
+function latestTurnEnd(entries: EventEntries): ExecutionHistoryEvent | undefined {
   for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index]
-    const event = 'event' in entry ? entry.event : entry
+    const event = eventOf(entries[index])
     if (event.type === 'turn/end') return event
   }
   return undefined
@@ -131,7 +139,7 @@ function turnOutcome(event: ExecutionHistoryEvent | undefined, lastError?: strin
 }
 
 function legacyTurnCount(entries: EventEntries | undefined, snapshot: DriverSnapshot): number {
-  return entries?.reduce((count, entry) => count + (entry.event.type === 'turn/end' ? 1 : 0), 0)
+  return entries?.reduce((count, entry) => count + (eventOf(entry).type === 'turn/end' ? 1 : 0), 0)
     ?? snapshot.turnEnds?.size ?? 0
 }
 
@@ -148,15 +156,17 @@ function captureTurnBoundary(binding: SessionBinding): TurnBoundary {
   return { count: legacyTurnCount(entries, binding.session.getSnapshot()) }
 }
 
-function completedTurn(binding: SessionBinding, snapshot: DriverSnapshot, baseline?: TurnBoundary): TurnOutcome | undefined {
+function completedTurn(entries: EventEntries | undefined, snapshot: DriverSnapshot, match: TurnMatch): TurnOutcome | undefined {
   if (snapshot.running) return undefined
-  const entries = binding.eventSource?.getSnapshot().entries
   const turnEnd = entries && latestTurnEnd(entries)
-  if (baseline && 'seq' in baseline) {
-    if (turnEnd?.seq === undefined || !Number.isSafeInteger(turnEnd.seq) || turnEnd.seq <= baseline.seq) return undefined
-  } else if (baseline) {
-    if (legacyTurnCount(entries, snapshot) <= baseline.count) return undefined
-  } else if (!turnEnd && (entries || !snapshot.turnEnds?.size)) {
+  const { boundary, startedAt, allowLegacySummary } = match
+  if (boundary && 'seq' in boundary) {
+    if (turnEnd?.seq === undefined || !Number.isSafeInteger(turnEnd.seq) || turnEnd.seq <= boundary.seq) return undefined
+  } else if (boundary) {
+    if (legacyTurnCount(entries, snapshot) <= boundary.count) return undefined
+  } else if (typeof turnEnd?.time === 'number' && startedAt !== undefined && turnEnd.time < startedAt) {
+    return undefined
+  } else if (!turnEnd && !allowLegacySummary && (entries || !snapshot.turnEnds?.size)) {
     return undefined
   }
   return turnOutcome(turnEnd, snapshot.lastAgentError) ?? (snapshot.lastAgentError === null
@@ -168,7 +178,8 @@ function completedTurn(binding: SessionBinding, snapshot: DriverSnapshot, baseli
  *
  * @param task - the task being executed.
  * @param execution - the freshly opened execution record (id + start time).
- * @param onEvent - callback for started/settled events.
+ * @param onEvent - callback for started/settled events. A started callback can
+ * await persistence. A failed write or superseded start prevents submission.
  * @returns resolves when the run settles (or fails to start); never rejects —
  *   every failure path is reported as a settled event.
  */
@@ -183,13 +194,12 @@ export class ExecutionService {
   async run(
     task: TaskRecord,
     execution: ExecutionRecord,
-    onEvent: (event: ExecutionEvent) => void,
+    onEvent: ExecutionObserver,
   ): Promise<void> {
     let release: (() => void) | undefined
     let watching = false
     try {
       const { sessionId, workspaceId } = await this.connectSession()
-      onEvent({ kind: 'started', taskId: task.id, executionId: execution.id, sessionId, workspaceId })
       const owned = this.env.sessions.acquire?.(sessionId)
       release = owned?.release
       if (owned !== undefined) await owned.ready
@@ -205,6 +215,12 @@ export class ExecutionService {
       // completes while prompt is in flight must still advance past this
       // baseline, or the watch below would never observe it settle.
       const baseline = captureTurnBoundary(binding)
+      const admitted = await onEvent({ kind: 'started', taskId: task.id, executionId: execution.id, sessionId, workspaceId, turnBoundary: baseline })
+      if (admitted === 'superseded') {
+        onEvent({ kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'cancelled' })
+        return
+      }
+      if (admitted === false) throw new Error('task execution session was not saved')
       const accepted = await this.sendPrompt(driver, task)
       if (!accepted.ok) {
         onEvent({
@@ -251,11 +267,13 @@ export class ExecutionService {
       return { kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'cancelled', error: 'execution session no longer exists' }
     }
     if (summary.running) return undefined
+    const match = { boundary: execution.turnBoundary, startedAt: execution.startedAt }
     const binding = this.env.sessions.binding(execution.sessionId)
+    const warmEntries = binding?.eventSource?.getSnapshot().entries
     if (binding !== undefined) {
       const snapshot = binding.session.getSnapshot()
       if (snapshot.running) return undefined
-      const outcome = completedTurn(binding, snapshot)
+      const outcome = completedTurn(warmEntries, snapshot, match)
       if (outcome) {
         return { kind: 'settled', taskId: task.id, executionId: execution.id, ...outcome }
       }
@@ -269,7 +287,8 @@ export class ExecutionService {
       try {
         reference = this.env.sessions.acquire(execution.sessionId)
         await reference.ready
-        const outcome = completedTurn(reference.binding, reference.binding.session.getSnapshot())
+        const { eventSource, session } = reference.binding
+        const outcome = completedTurn(eventSource?.getSnapshot().entries, session.getSnapshot(), match)
         if (outcome) return { kind: 'settled', taskId: task.id, executionId: execution.id, ...outcome }
         return undefined
       } catch {
@@ -280,14 +299,15 @@ export class ExecutionService {
         reference?.release()
       }
     }
-    let outcome: TurnOutcome | undefined
+    let entries: EventEntries | undefined = warmEntries
     try {
       const tail = await this.env.history?.loadTail(execution.sessionId)
-      if (tail) outcome = turnOutcome(latestTurnEnd(tail.events))
+      if (tail?.events.length) entries = tail.events
     } catch (error) {
       console.error('[dsh-task-board] history outcome probe failed', error)
     }
-    return { kind: 'settled', taskId: task.id, executionId: execution.id, ...(outcome ?? { outcome: 'succeeded' }) }
+    const outcome = completedTurn(entries, { running: false, lastAgentError: null }, { ...match, allowLegacySummary: true })
+    return outcome && { kind: 'settled', taskId: task.id, executionId: execution.id, ...outcome }
   }
 
   private async connectSession(): Promise<{ sessionId: string; workspaceId: string }> {
@@ -296,7 +316,10 @@ export class ExecutionService {
     if (workspaceId === undefined) {
       throw new Error('no workspace available to run the task in')
     }
-    return { sessionId: await this.env.workspaces.connectWorkspace(workspaceId), workspaceId }
+    const sessionId = this.env.sessions.create !== undefined
+      ? await this.env.sessions.create(workspaceId)
+      : await this.env.workspaces.connectWorkspace(workspaceId)
+    return { sessionId, workspaceId }
   }
 
   private async sendPrompt(
@@ -320,7 +343,7 @@ export class ExecutionService {
     binding: SessionBinding,
     taskId: string,
     executionId: string,
-    onEvent: (event: ExecutionEvent) => void,
+    onEvent: ExecutionObserver,
     baseline: TurnBoundary,
     release?: () => void,
   ): void {
@@ -330,7 +353,9 @@ export class ExecutionService {
     let unsubscribeEvents: () => void = () => {}
     const check = (): void => {
       if (settled) return
-      const outcome = completedTurn(binding, driver.getSnapshot(), baseline)
+      const snapshot = driver.getSnapshot()
+      if (snapshot.running) return
+      const outcome = completedTurn(binding.eventSource?.getSnapshot().entries, snapshot, { boundary: baseline })
       if (!outcome) return
       settled = true
       unsubscribeSession()

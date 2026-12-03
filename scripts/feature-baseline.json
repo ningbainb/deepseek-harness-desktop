@@ -497,6 +497,7 @@
         "browser-scheduler-honors-skip-and-run-once-after-sleep",
         "task-settlement-and-notifications-follow-the-latest-durable-turn-outcome",
         "live-task-settlement-uses-durable-session-sequence-across-history-window-changes",
+        "workspace-task-execution-persists-its-session-and-turn-boundary-before-prompting",
         "legacy-local-schedule-cursors-advance-through-repeated-hours",
         "calendar-schedules-preserve-leap-day-cursors-across-restart",
         "browser-scheduler-preserves-rules-edited-during-admission-and-execution",

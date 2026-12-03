@@ -18835,7 +18835,7 @@
     {
       "category": "runtime-lifecycle",
       "path": "packages/dsh-task-board/src/client/index.ts",
-      "line": 223,
+      "line": 226,
       "operation": "start"
     },
     {
@@ -19335,6 +19335,18 @@
       "path": "packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts",
       "line": 21,
       "operation": "list"
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-task-board/src/client/index.ts",
+      "line": 163,
+      "operation": "create"
+    },
+    {
+      "category": "session",
+      "path": "packages/dsh-task-board/src/core/execution.ts",
+      "line": 320,
+      "operation": "create"
     },
     {
       "category": "session",

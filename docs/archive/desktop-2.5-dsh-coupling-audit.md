@@ -2752,7 +2752,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 97 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 127 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 162 | start |
-| runtime-lifecycle | packages/dsh-task-board/src/client/index.ts | 223 | start |
+| runtime-lifecycle | packages/dsh-task-board/src/client/index.ts | 226 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/board-persistence.spec.tsx | 21 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-persistence.spec.ts | 31 | start |
 | runtime-lifecycle | packages/dsh-task-board/tests/controller-persistence.spec.ts | 237 | start |
@@ -2836,6 +2836,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | session | packages/dsh-remote-web-ui/src/mobile-api-secure.ts | 520 | prompt |
 | session | packages/dsh-remote-web-ui/src/mobile/views/SessionListView.tsx | 10 | create |
 | session | packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts | 21 | list |
+| session | packages/dsh-task-board/src/client/index.ts | 163 | create |
+| session | packages/dsh-task-board/src/core/execution.ts | 320 | create |
 | session | packages/dsh-task-board/src/core/worktree-execution.ts | 286 | subscribe |
 | session | packages/dsh-task-board/src/core/worktree-execution.ts | 288 | prompt |
 | session | packages/dsh-task-board/src/core/worktree-execution.ts | 388 | subscribe |

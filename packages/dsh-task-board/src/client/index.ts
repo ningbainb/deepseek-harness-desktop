@@ -159,6 +159,9 @@ export function apply(ctx: ClientContext): void {
         sessions: {
           list: sessions.list,
           binding: id => sessions.binding(id as SessionId),
+          ...(typeof sessions.create === 'function'
+            ? { create: (workspaceId: string) => sessions.create({ workspaceId: workspaceId as WorkspaceId }) }
+            : {}),
           acquire: id => {
             const reference = sessions.retain(id as SessionId, { source: 'taskBoard' })
             ownedSessions.add(reference)

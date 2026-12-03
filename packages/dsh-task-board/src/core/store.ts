@@ -10,7 +10,7 @@
  */
 import { isValidCron, isValidTimeZone } from './schedule.ts'
 import { isIsolationMode, normalizeRuntimeProviderEvidence, normalizeTaskRun } from './runs.ts'
-import type { ExecutionRecord, ScheduleLease, ScheduleRule, TaskRecord, TaskStatus } from './tasks.ts'
+import type { ExecutionRecord, ScheduleLease, ScheduleRule, TaskRecord, TaskStatus, TurnBoundary } from './tasks.ts'
 import { isTaskStatus } from './tasks.ts'
 
 /** Persistence seam for the task ledger. */
@@ -106,6 +106,14 @@ function normalizeStatus(status: unknown): TaskStatus {
   return isTaskStatus(status) ? status : 'todo'
 }
 
+function normalizeTurnBoundary(value: unknown): TurnBoundary | undefined {
+  if (!value || typeof value !== 'object') return undefined
+  const { seq, count } = value as { seq?: unknown; count?: unknown }
+  if (typeof seq === 'number' && Number.isSafeInteger(seq) && seq >= 0) return { seq }
+  if (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0) return { count }
+  return undefined
+}
+
 function normalizeExecutionRecord(value: unknown): ExecutionRecord | undefined {
   if (typeof value !== 'object' || value === null) return undefined
   const entry = value as Record<string, unknown>
@@ -118,11 +126,13 @@ function normalizeExecutionRecord(value: unknown): ExecutionRecord | undefined {
     || (entry.finishedAt !== undefined && typeof entry.finishedAt !== 'number')
     || (entry.result !== undefined && entry.result !== 'succeeded' && entry.result !== 'failed' && entry.result !== 'cancelled')
     || (entry.error !== undefined && typeof entry.error !== 'string')) return undefined
+  const turnBoundary = normalizeTurnBoundary(entry.turnBoundary)
   return {
     id: entry.id,
     ...(entry.runId === undefined ? {} : { runId: entry.runId }),
     ...(entry.workspaceId === undefined ? {} : { workspaceId: entry.workspaceId }),
     sessionId: entry.sessionId as string | undefined,
+    ...(turnBoundary === undefined ? {} : { turnBoundary }),
     startedAt: entry.startedAt,
     endedAt: entry.endedAt as number | undefined,
     ...(entry.finishedAt === undefined ? {} : { finishedAt: entry.finishedAt as number }),

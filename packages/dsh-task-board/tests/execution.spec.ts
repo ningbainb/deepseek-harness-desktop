@@ -12,7 +12,7 @@ import { notifyDesktopExecutionSettled } from '../src/client/desktop-notificatio
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
 import { describe, expect, it, vi } from 'vitest'
 import { ExecutionService, type ExecutionEnvironment, type ExecutionHistoryEvent, type SessionDriver } from '../src/core/execution.ts'
-import { createTask, startExecution } from '../src/core/tasks.ts'
+import { createTask, settleExecution, startExecution } from '../src/core/tasks.ts'
 
 const NOW = 1_700_000_000_000
 
@@ -125,6 +125,103 @@ function sampleTask() {
 }
 
 describe('ExecutionService.run', () => {
+  it('gives concurrent tasks independent sessions instead of sharing a workspace blank', async () => {
+    const { env, drivers, connectCalls } = makeEnv()
+    let nextId = 0
+    env.sessions.create = vi.fn(async () => {
+      const id = `execution-${++nextId}`
+      drivers.set(id, new FakeDriver())
+      return id
+    })
+    const first = startExecution(sampleTask(), NOW, 'first')
+    const second = startExecution({ ...sampleTask(), id: 'task-2' }, NOW, 'second')
+    const service = new ExecutionService(env)
+    const onFirst = vi.fn()
+    const onSecond = vi.fn()
+    await Promise.all([service.run(first.task, first.execution, onFirst), service.run(second.task, second.execution, onSecond)])
+    expect(connectCalls).toEqual([])
+    expect(onFirst).toHaveBeenCalledWith(expect.objectContaining({ kind: 'started', sessionId: 'execution-1' }))
+    expect(onSecond).toHaveBeenCalledWith(expect.objectContaining({ kind: 'started', sessionId: 'execution-2' }))
+    drivers.get('execution-1')!.setSnapshot({ running: false, turns: 1, reason: 'blocked' })
+    expect(onFirst).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'failed' }))
+    expect(onSecond).toHaveBeenCalledOnce()
+    drivers.get('execution-2')!.setSnapshot({ running: false, turns: 1, reason: 'completed' })
+    expect(onSecond).toHaveBeenLastCalledWith(expect.objectContaining({ outcome: 'succeeded' }))
+  })
+
+  it('waits for the session and turn boundary to be saved before sending the prompt', async () => {
+    const { env, drivers } = makeEnv()
+    const { task, execution } = startExecution(sampleTask(), NOW, 'exec-1')
+    let finishAdmission!: (saved: boolean) => void
+    const admission = new Promise<boolean>(resolve => { finishAdmission = resolve })
+    let reportStarted!: () => void
+    const started = new Promise<void>(resolve => { reportStarted = resolve })
+    const emitted: unknown[] = []
+    const running = new ExecutionService(env).run(task, execution, event => {
+      emitted.push(event)
+      if (event.kind === 'started') {
+        reportStarted()
+        return admission
+      }
+    })
+    await started
+    expect(drivers.get('s-1')!.promptCalls).toEqual([])
+    finishAdmission(false)
+    await running
+    expect(drivers.get('s-1')!.promptCalls).toEqual([])
+    expect(emitted).toMatchObject([{ kind: 'started', turnBoundary: { count: 0 } }, { kind: 'settled', outcome: 'failed' }])
+  })
+
+  it.each(['deleted', 'settled elsewhere', 'moved'])('does not send a prompt after its task is %s while the session opens', async change => {
+    const { env, drivers } = makeEnv()
+    const release = vi.fn()
+    let openSession!: () => void
+    const ready = new Promise<void>(resolve => { openSession = resolve })
+    let markAcquired!: () => void
+    const acquired = new Promise<void>(resolve => { markAcquired = resolve })
+    env.sessions.acquire = id => {
+      markAcquired()
+      return { binding: env.sessions.binding(id)!, ready, release }
+    }
+    const task = sampleTask()
+    let savedTasks = [task]
+    let onStoreChange = () => {}
+    const notify = vi.fn()
+    const board = new BoardController({
+      store: { clear: () => { savedTasks = [] }, load: () => savedTasks, save: tasks => { savedTasks = [...tasks] },
+        subscribeExternal: listener => { onStoreChange = listener; return () => {} } },
+      sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open() {} },
+      exec: new ExecutionService(env),
+      onExecutionSettled: notify,
+    })
+    try {
+      await board.start()
+      const running = board.runTask(task.id)
+      await acquired
+      if (change === 'deleted') {
+        board.deleteTask(task.id)
+      } else if (change === 'moved') {
+        board.moveTask(task.id, 'backlog')
+      } else {
+        const other = savedTasks[0]
+        const settled = settleExecution(other, other.executions[0].id, 'succeeded', NOW, undefined)
+        savedTasks = [{ ...settled, runs: settled.runs?.map(run => ({ ...run, resultStatus: 'awaiting-review' })) }]
+        onStoreChange()
+        expect(board.getSnapshot().tasks[0].status).toBe('done')
+      }
+      openSession()
+      await running
+      expect(drivers.get('s-1')!.promptCalls).toEqual([])
+      if (change === 'deleted') expect(savedTasks).toEqual([])
+      if (change === 'settled elsewhere') expect(savedTasks[0]).toMatchObject({ status: 'done', executions: [{ result: 'succeeded' }], runs: [{ resultStatus: 'awaiting-review' }] })
+      expect(release).toHaveBeenCalledOnce()
+      if (change === 'moved') {
+        expect(savedTasks[0]).toMatchObject({ status: 'backlog', executions: [{ result: 'cancelled' }], runs: [{ resultStatus: 'cancelled' }] })
+        expect(notify).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ outcome: 'cancelled' }))
+      } else expect(notify).not.toHaveBeenCalled()
+    } finally { board.dispose() }
+  })
+
   it('retains a background Session until the turn settles, then releases it', async () => {
     const { env, drivers } = makeEnv()
     const release = vi.fn()
@@ -321,6 +418,57 @@ describe('ExecutionService.run', () => {
 })
 
 describe('scheduled execution turn outcomes', () => {
+  it('saves the boundary before prompting and honors it after reopening the SQLite ledger', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-task-turn-boundary-'))
+    const options = { path: join(root, 'tasks-v3.json'), storage: 'sqlite' as const }
+    let ledger = new HostTaskStoreV3(options)
+    let board: BoardController | undefined
+    try {
+      const task = sampleTask()
+      await ledger.save([task])
+      const { env, drivers } = makeEnv()
+      const oldEnd = { type: 'turn/end', seq: 20, time: NOW, data: { reason: { kind: 'completed' } } }
+      const newEnd = { type: 'turn/end', seq: 21, time: NOW + 1, data: { reason: { kind: 'blocked' } } }
+      let boundaryAtPrompt: unknown
+      env.sessions.create = async id => {
+        const sessionId = await env.workspaces.connectWorkspace(id)
+        const driver = drivers.get(sessionId)!
+        driver.eventSource.replace([{ event: oldEnd }])
+        driver.prompt = async () => {
+          boundaryAtPrompt = (await ledger.load()).tasks[0]?.executions.at(-1)?.turnBoundary
+          return { ok: true }
+        }
+        return sessionId
+      }
+      board = new BoardController({
+        store: { clear: async () => { await ledger.save([]) }, load: async () => (await ledger.load()).tasks,
+          save: async tasks => { await ledger.save(tasks) } },
+        sessions: { list: { getSnapshot: () => ({ current: undefined }), subscribe: () => () => {} }, open() {} },
+        exec: new ExecutionService(env),
+      })
+      await board.start()
+      expect(await board.runTask(task.id)).toBe(true)
+      expect(boundaryAtPrompt).toEqual({ seq: 20 })
+      board.dispose()
+      await ledger.close()
+
+      ledger = new HostTaskStoreV3(options)
+      const stored = (await ledger.load()).tasks[0]!
+      expect(stored.executions.at(-1)).toMatchObject({ sessionId: 's-1', turnBoundary: { seq: 20 } })
+      const next = makeEnv()
+      next.summaries.set('s-1', { running: false })
+      const events = [oldEnd]
+      const service = new ExecutionService({ ...next.env, history: { loadTail: async () => ({ events }) } })
+      expect(await service.reconcile(stored)).toBeUndefined()
+      events.push(newEnd)
+      expect(await service.reconcile(stored)).toMatchObject({ kind: 'settled', outcome: 'failed' })
+    } finally {
+      board?.dispose()
+      await ledger.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it.each([['aborted', 'cancelled'], ['blocked', 'failed'], ['max-tokens', 'failed']])(
     'uses the explicit %s turn end while watching and after reloading a warm session', async (reason, outcome) => {
       const { env, drivers, summaries } = makeEnv()
@@ -413,6 +561,22 @@ describe('scheduled execution turn outcomes', () => {
 })
 
 describe('ExecutionService.reconcile', () => {
+  it.each(['persisted', 'legacy'])('takes over a %s execution without using the previous turn', async version => {
+    const { env, drivers, summaries } = makeEnv()
+    const { execution, task } = startExecution(sampleTask(), NOW, 'exec-1')
+    const boundary = version === 'persisted' ? { turnBoundary: { seq: 10 } } : {}
+    const input = { ...task, executions: [{ ...execution, sessionId: 's-1', ...boundary }] }
+    const driver = new FakeDriver()
+    drivers.set('s-1', driver)
+    summaries.set('s-1', { running: false })
+    const oldEnd = { event: { type: 'turn/end', seq: 10, time: NOW - 1, data: { reason: { kind: 'completed' } } } }
+    const newEnd = { event: { type: 'turn/end', seq: 12, time: NOW + 1, data: { reason: { kind: 'blocked' } } } }
+    driver.eventSource.replace([oldEnd])
+    expect(await new ExecutionService(env).reconcile(input)).toBeUndefined()
+    driver.eventSource.replace([oldEnd, newEnd])
+    expect(await new ExecutionService(env).reconcile(input)).toMatchObject({ kind: 'settled', outcome: 'failed' })
+  })
+
   it('settles a task whose execution session no longer exists', async () => {
     const { env } = makeEnv()
     const service = new ExecutionService(env)

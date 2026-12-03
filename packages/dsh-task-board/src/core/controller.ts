@@ -13,7 +13,7 @@
  * owns only the orchestration seam (state, persistence, notify, execution,
  * navigation, reconciliation).
  */
-import { ExecutionService, type ExecutionEvent } from './execution.ts'
+import { ExecutionService, type ExecutionAdmission, type ExecutionEvent } from './execution.ts'
 import { collectEvidence, type EvidenceStore } from './evidence.ts'
 import type { EvidenceReviewService } from './review.ts'
 import { createTaskRunReference, type Evidence, type Project, type ReviewResult, type TaskRunReference } from './runs.ts'
@@ -476,7 +476,7 @@ export class BoardController {
       const result = await worktree.runTask(next, execution, worktree.resolveProject?.(task), event => { this.handleExecutionEvent(event) })
       if (result.mode === 'shared-workspace-fallback') {
         this.annotateRunFallback(execution.id, result.fallbackReason ?? 'Worktree execution unavailable; shared workspace used', result.capabilityEvidence)
-        await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, event => { this.handleExecutionEvent(event) })
+        await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, event => this.handleExecutionEvent(event))
       } else if (result.mode === 'blocked') {
         if (result.run !== undefined) this.attachRunResult(execution.id, result.run)
         else this.annotateRunFallback(execution.id, result.fallbackReason ?? 'Worktree execution blocked', result.capabilityEvidence)
@@ -486,7 +486,7 @@ export class BoardController {
       }
     } else {
       if (task.isolationMode === 'git-worktree') this.annotateRunFallback(execution.id, 'Worktree capability is not wired in this Runtime Provider; shared workspace used')
-      await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, event => { this.handleExecutionEvent(event) })
+      await this.deps.exec.run(this.tasks.find(candidate => candidate.id === id) ?? next, execution, event => this.handleExecutionEvent(event))
     }
     return true
   }
@@ -505,24 +505,33 @@ export class BoardController {
     await this.runTask(id)
   }
 
-  private handleExecutionEvent(event: ExecutionEvent): void {
+  private handleExecutionEvent(event: ExecutionEvent): Promise<ExecutionAdmission> | undefined {
     if (event.kind === 'started') {
+      const current = (tasks: TaskRecord[]) => {
+        const execution = tasks.find(task => task.id === event.taskId && task.status === 'running')?.executions.at(-1)
+        return isRunningExecution(execution) && execution.id === event.executionId ? execution : undefined
+      }
+      if (this.disposed || current(this.tasks) === undefined) return Promise.resolve('superseded')
+      const now = this.now()
       this.tasks = this.tasks.map(task => task.id === event.taskId
-        ? attachSessionId(attachRunSession(task, event.executionId, event.sessionId, event.workspaceId, this.now()), event.executionId, event.sessionId, event.workspaceId, this.now())
+        ? attachExecutionSession(attachRunSession(task, event.executionId, event.sessionId, event.workspaceId, now), event, now)
         : task)
-      this.persistAndNotify()
-      return
+      return this.enqueueWrite(this.tasks).then(saved => {
+        if (this.disposed || current(this.tasks)?.sessionId !== event.sessionId) return 'superseded'
+        return saved && current(this.savedTasks)?.sessionId === event.sessionId
+      })
     }
     this.activeExecutionIds.delete(event.executionId)
     const task = this.tasks.find(candidate => candidate.id === event.taskId)
-    this.tasks = this.tasks.map(task => task.id === event.taskId
-      ? settleRunReference(settleExecution(task, event.executionId, event.outcome, this.now(), event.error), event.executionId, event.outcome, this.now(), event.error)
-      : task)
+    if (task === undefined) return
+    const settled = settleTaskRun(task, event, this.now())
+    if (settled === task) return
+    this.tasks = this.tasks.map(candidate => candidate.id === event.taskId ? settled : candidate)
     this.persistAndNotify()
-    if (task !== undefined && this.shouldPersistSharedEvidence(task, event.executionId)) {
-      void this.persistSharedEvidence(task, event)
+    if (this.shouldPersistSharedEvidence(settled, event.executionId)) {
+      void this.persistSharedEvidence(settled, event)
     }
-    if (task !== undefined) this.notifyExecutionSettled(task, event)
+    this.notifyExecutionSettled(settled, event)
   }
 
   // --- internals ---------------------------------------------------------------
@@ -614,11 +623,9 @@ export class BoardController {
         // overwrite fields the sibling wrote.
         const task = this.tasks.find(candidate => candidate.id === taskId)
         if (task === undefined) continue
-        if (task.status !== 'running' || task.executions.at(-1)?.id !== event.executionId) continue
-        const now = this.now()
-        const settled = settleExecution(task, event.executionId, event.outcome, now, event.error)
-        if (settled === task) continue
-        const next = settleRunReference(settled, event.executionId, event.outcome, now, event.error)
+        if (task.status !== 'running') continue
+        const next = settleTaskRun(task, event, this.now())
+        if (next === task) continue
         this.tasks = this.tasks.map(candidate => candidate.id === taskId ? next : candidate)
         if (this.shouldPersistSharedEvidence(next, event.executionId)) void this.persistSharedEvidence(next, event)
         this.notifyExecutionSettled(task, event)
@@ -956,18 +963,16 @@ export class BoardController {
 }
 
 /** Record which session ran an execution (once the execution service reports it). */
-function attachSessionId(
+function attachExecutionSession(
   task: TaskRecord,
-  executionId: string,
-  sessionId: string,
-  workspaceId: string | undefined,
+  { executionId, sessionId, workspaceId, turnBoundary }: Extract<ExecutionEvent, { kind: 'started' }>,
   now: number,
 ): TaskRecord {
   return {
     ...task,
     updatedAt: now,
     executions: task.executions.map(execution =>
-      execution.id === executionId ? { ...execution, sessionId, workspaceId } : execution),
+      execution.id === executionId ? { ...execution, sessionId, workspaceId, ...(turnBoundary === undefined ? {} : { turnBoundary }) } : execution),
   }
 }
 
@@ -992,17 +997,15 @@ function attachRunSession(
   }
 }
 
-function settleRunReference(
-  task: TaskRecord,
-  executionId: string,
-  outcome: 'succeeded' | 'failed' | 'cancelled',
-  now: number,
-  error: string | undefined,
-): TaskRecord {
+function settleTaskRun(task: TaskRecord, event: SettledExecutionEvent, now: number): TaskRecord {
+  const execution = task.executions.at(-1)
+  if (!isRunningExecution(execution) || execution.id !== event.executionId) return task
+  const { executionId, outcome, error } = event
+  const settled = settleExecution(task, executionId, outcome, now, error)
   const resultStatus: TaskRunReference['resultStatus'] = outcome === 'succeeded' ? 'awaiting-review' : outcome
   return {
-    ...task,
-    runs: (task.runs ?? []).map(run => run.runId === executionId
+    ...settled,
+    runs: (settled.runs ?? []).map(run => run.runId === executionId
       ? {
         ...run,
         finishedAt: now,
