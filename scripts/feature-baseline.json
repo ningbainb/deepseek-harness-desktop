@@ -1286,6 +1286,7 @@
         "legacy-recovery-bounded-byte-batching-preserves-validation",
         "official-full-session-migration-validation",
         "original-session-backup-preserved",
+        "desktop-repair-budget-and-diagnostics-survive-process-restart",
         "update-failure-stage-and-code-diagnostics",
         "update-failure-prefers-structured-status-and-machine-code-over-message",
         "update-attempt-receipt-correlation",

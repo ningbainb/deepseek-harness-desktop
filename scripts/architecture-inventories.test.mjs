@@ -10,7 +10,7 @@ import { validateArchitectureInventories } from './verify-architecture-inventori
 test('4.0 architecture inventories are complete and point to executable evidence', () => {
   const result = validateArchitectureInventories()
   assert.equal(result.transports >= 13, true)
-  assert.equal(result.dataDomains, 30)
+  assert.equal(result.dataDomains, 31)
   assert.equal(result.nativeDependencies >= 7, true)
 })
 
@@ -35,7 +35,7 @@ test('a transport owner must point to existing local source', t => {
 
 for (const domain of [
   'workspace-checkpoints', 'nbfast-settings', 'windows-control-settings',
-  'desktop-update-check-cadence', 'desktop-dock-nudge', 'desktop-legacy-full-user-trust',
+  'desktop-update-check-cadence', 'desktop-dock-nudge', 'desktop-legacy-full-user-trust', 'desktop-repair-incidents',
 ]) {
   test('a count-preserving rename cannot erase ownership of ' + domain, t => {
     const root = inventoryFixture(t)

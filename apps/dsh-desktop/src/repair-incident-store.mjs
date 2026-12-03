@@ -1,7 +1,9 @@
-import { immutableSnapshot } from './immutable-snapshot.mjs'
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
+import { runOrderedFileOperation, runOrderedFileTransaction, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { immutableSnapshot } from './immutable-snapshot.mjs'
+import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
 
 const FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/u
 const SAFE_NAME_PATTERN = /^[a-zA-Z0-9@._/+:-]{1,128}$/u
@@ -25,10 +27,6 @@ const TRANSITIONS = new Map([
   ['running', new Set(['verified', 'applied', 'rolled-back', 'exhausted'])],
   ['verified', new Set(['applied', 'rolled-back', 'exhausted'])],
 ])
-
-function stableJson(value) {
-  return `${JSON.stringify(value, null, 2)}\n`
-}
 
 function sha256(value) {
   return createHash('sha256').update(value).digest('hex')
@@ -126,6 +124,7 @@ function assertIncident(value, fingerprint) {
     || value.schemaVersion !== 1
     || value.fingerprint !== fingerprint
     || !['created', 'claimed', 'running', 'verified', 'applied', 'rolled-back', 'exhausted'].includes(value.state)
+    || (value.claimOwnerPid !== undefined && (!Number.isSafeInteger(value.claimOwnerPid) || value.claimOwnerPid <= 0))
     || !Array.isArray(value.history)
     || !Array.isArray(value.modelAttempts)
     || !Array.isArray(value.toolActions)
@@ -142,10 +141,21 @@ function assertIncident(value, fingerprint) {
     || checks.some(name => typeof name !== 'string' || !/^[a-z0-9][a-z0-9-]{0,79}$/u.test(name))) {
     throw new Error('repair incident verification summary is invalid')
   }
-  return immutableSnapshot({ ...value, changedFiles, checks })
+  return { ...value, changedFiles, checks }
+}
+
+function publicIncident({ claimOwnerPid, ...incident }) {
+  return immutableSnapshot(incident)
+}
+
+function isUnstarted(incident) {
+  return (incident.state === 'created' || incident.state === 'claimed')
+    && incident.modelAttempts.length === 0 && incident.toolActions.length === 0
 }
 
 export class RepairIncidentStore {
+  #pendingWrites = new Set()
+
   constructor({ userDataDir, now = Date.now, staleLockTtlMs = 15 * 60 * 1000, isProcessAlive = defaultIsProcessAlive } = {}) {
     if (typeof userDataDir !== 'string' || !isAbsolute(userDataDir)) {
       throw new TypeError('repair incident userDataDir must be absolute')
@@ -161,13 +171,6 @@ export class RepairIncidentStore {
     this.now = now
     this.staleLockTtlMs = staleLockTtlMs
     this.isProcessAlive = isProcessAlive
-    this.queue = Promise.resolve()
-  }
-
-  #enqueue(operation) {
-    const result = this.queue.then(operation, operation)
-    this.queue = result.catch(() => {})
-    return result
   }
 
   #directory(fingerprint) {
@@ -186,108 +189,91 @@ export class RepairIncidentStore {
     return new Date(this.now()).toISOString()
   }
 
-  async #read(fingerprint) {
+  async #read(path, fingerprint) {
     let value
     try {
-      value = JSON.parse(await readFile(this.#path(fingerprint), 'utf8'))
+      value = await readJsonIfPresent(path)
     } catch (error) {
-      if (error?.code === 'ENOENT') return undefined
       throw new Error('repair incident state is unreadable', { cause: error })
     }
-    return assertIncident(value, fingerprint)
+    return value === undefined ? undefined : assertIncident(value, fingerprint)
   }
 
-  async #write(value) {
-    const directory = this.#directory(value.fingerprint)
-    await mkdir(directory, { recursive: true })
-    const temporary = join(directory, `.incident-${process.pid}-${randomUUID()}.tmp`)
-    try {
-      await writeFile(temporary, stableJson(value), { encoding: 'utf8', flag: 'wx', mode: 0o600 })
-      await rename(temporary, this.#path(value.fingerprint))
-    } finally {
-      await rm(temporary, { force: true }).catch(() => {})
-    }
-    return assertIncident(value, value.fingerprint)
+  async #write(path, value) {
+    const incident = assertIncident(value, value.fingerprint)
+    await writeJsonAtomic(path, incident, { mode: 0o600 })
+    return publicIncident(incident)
   }
 
-  /**
-   * A claim.lock survives a crashed process forever unless stale claims are
-   * reclaimable. A lock is stale when its owning pid is gone or its recorded
-   * start time exceeds the TTL; unparsable legacy locks fall back to file age.
-   */
-  async #staleClaimLock(lockPath) {
+  #transaction(fingerprint, perform) {
+    const pending = runOrderedFileTransaction(this.#path(fingerprint), perform)
+    this.#pendingWrites.add(pending)
+    return pending.finally(() => this.#pendingWrites.delete(pending))
+  }
+
+  /** Old builds wrote the owner separately. New claims publish it in the incident. */
+  async #readLegacyClaim(fingerprint) {
+    const lockPath = join(this.#directory(fingerprint), 'claim.lock')
     let raw
     try {
-      raw = await readFile(lockPath, 'utf8')
+      raw = await readFileIfPresent(lockPath, 'utf8')
     } catch {
-      return false
+      return { recent: true }
     }
+    if (raw === undefined) return { recent: false }
     let owner
     try {
       owner = JSON.parse(raw)
     } catch {
       owner = undefined
     }
+    const pid = Number(owner?.pid)
     const startedAt = Number(owner?.startedAt)
-    if (!Number.isFinite(startedAt)) {
-      try {
-        const metadata = await stat(lockPath)
-        return this.now() - metadata.mtimeMs > this.staleLockTtlMs
-      } catch {
-        return false
-      }
+    if (Number.isSafeInteger(pid) && pid > 0 && Number.isFinite(startedAt)) {
+      return { pid, recent: this.now() - startedAt <= this.staleLockTtlMs }
     }
-    if (!this.isProcessAlive(Number(owner?.pid))) return true
-    return this.now() - startedAt > this.staleLockTtlMs
-  }
-
-  async #acquireClaimLock(directory) {
-    const lockPath = join(directory, 'claim.lock')
     try {
-      return await open(lockPath, 'wx', 0o600)
+      return { recent: this.now() - (await stat(lockPath)).mtimeMs <= this.staleLockTtlMs }
     } catch (error) {
-      if (error?.code !== 'EEXIST') throw error
-      if (!await this.#staleClaimLock(lockPath)) return undefined
-      const reclaimed = await rm(lockPath, { force: true })
-        .then(() => open(lockPath, 'wx', 0o600))
-        .then((handle) => ({ handle }), () => undefined)
-      return reclaimed?.handle ?? undefined
+      return { recent: error?.code !== 'ENOENT' }
     }
   }
 
-  claim(input) {
-    return this.#enqueue(async () => {
-      const evidence = fingerprintEvidence(input)
-      const fingerprint = sha256(JSON.stringify(evidence))
-      const directory = this.#directory(fingerprint)
-      await mkdir(directory, { recursive: true })
-      const claimHandle = await this.#acquireClaimLock(directory)
-      if (claimHandle === undefined) {
-        const existing = await this.#read(fingerprint)
+  #claimOwner(fingerprint, incident) {
+    return incident?.claimOwnerPid !== undefined
+      ? { pid: incident.claimOwnerPid, recent: true }
+      : this.#readLegacyClaim(fingerprint)
+  }
+
+  async claim(input) {
+    const evidence = fingerprintEvidence(input)
+    const fingerprint = sha256(JSON.stringify(evidence))
+    return this.#transaction(fingerprint, async path => {
+      const existing = await this.#read(path, fingerprint)
+      if (existing !== undefined && !isUnstarted(existing)) {
+        return immutableSnapshot({ claimed: false, incident: publicIncident(existing) })
+      }
+      const owner = await this.#claimOwner(fingerprint, existing)
+      const ownerActive = owner.pid === undefined
+        ? owner.recent
+        : this.isProcessAlive(owner.pid) && (existing !== undefined || owner.recent)
+      if (ownerActive) {
         if (existing === undefined) throw new Error('repair incident claim is incomplete')
-        return immutableSnapshot({ claimed: false, incident: existing })
+        return immutableSnapshot({ claimed: false, incident: publicIncident(existing) })
       }
-      try {
-        await claimHandle.writeFile(`${JSON.stringify({ pid: process.pid, startedAt: this.now() })}\n`, 'utf8')
-      } finally {
-        await claimHandle.close()
-      }
-      const createdAt = this.#at()
-      const incident = await this.#write({
+      const at = this.#at()
+      const createdAt = existing?.createdAt ?? at
+      const incident = await this.#write(path, {
         schemaVersion: 1,
         fingerprint,
-        desktopVersion: evidence.desktopVersion,
-        runtimeVersion: evidence.runtimeVersion,
-        phase: evidence.phase,
-        error: evidence.error,
-        bundleDigest: evidence.bundleDigest,
-        bundleCount: evidence.bundleCount,
+        ...evidence,
         state: 'claimed',
+        claimOwnerPid: process.pid,
         createdAt,
-        updatedAt: createdAt,
+        updatedAt: at,
         history: [
           { state: 'created', at: createdAt },
-          { state: 'claimed', at: createdAt },
+          { state: 'claimed', at },
         ],
         modelAttempts: [],
         toolActions: [],
@@ -298,57 +284,73 @@ export class RepairIncidentStore {
     })
   }
 
-  inspect(fingerprint) {
-    return this.#enqueue(() => this.#read(assertFingerprint(fingerprint)))
+  async inspect(fingerprint) {
+    return runOrderedFileOperation(this.#path(fingerprint), async path => {
+      const incident = await this.#read(path, fingerprint)
+      return incident === undefined ? undefined : publicIncident(incident)
+    })
   }
 
-  latest() {
-    return this.#enqueue(async () => {
-      let entries
-      try {
-        entries = await readdir(this.rootDir, { withFileTypes: true })
-      } catch (error) {
-        if (error?.code === 'ENOENT') return undefined
-        throw error
+  async latest() {
+    await Promise.allSettled(this.#pendingWrites)
+    let entries
+    try {
+      entries = await readdir(this.rootDir, { withFileTypes: true })
+    } catch (error) {
+      if (error?.code === 'ENOENT') return undefined
+      throw error
+    }
+    let latest
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !FINGERPRINT_PATTERN.test(entry.name)) continue
+      const incident = await this.inspect(entry.name)
+      if (incident !== undefined && (!latest || incident.updatedAt.localeCompare(latest.updatedAt) > 0)) latest = incident
+    }
+    return latest
+  }
+
+  async #update(fingerprint, change) {
+    return this.#transaction(fingerprint, async path => {
+      const current = await this.#read(path, fingerprint)
+      if (current === undefined) throw new Error('repair incident is missing')
+      const owner = await this.#claimOwner(fingerprint, current)
+      if (owner.pid === undefined ? owner.recent : owner.pid !== process.pid) {
+        throw new Error('repair incident is owned by another process')
       }
-      const incidents = []
-      for (const entry of entries) {
-        if (!entry.isDirectory() || !FINGERPRINT_PATTERN.test(entry.name)) continue
-        const incident = await this.#read(entry.name)
-        if (incident !== undefined) incidents.push(incident)
-      }
-      return incidents.toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0]
+      const next = change(current)
+      return next === current ? publicIncident(current) : this.#write(path, next)
+    })
+  }
+
+  #updateRunning(fingerprint, change) {
+    return this.#update(fingerprint, current => {
+      if (current.state !== 'running') throw new Error('repair incident is not running')
+      return change(current)
     })
   }
 
   transition(fingerprint, state, detail) {
-    return this.#enqueue(async () => {
-      assertFingerprint(fingerprint)
-      const current = await this.#read(fingerprint)
-      if (current === undefined) throw new Error('repair incident is missing')
+    return this.#update(fingerprint, current => {
       if (current.state === state) return current
       if (TERMINAL_STATES.has(current.state) || !TRANSITIONS.get(current.state)?.has(state)) {
         throw new Error(`repair incident cannot transition from ${current.state} to ${state}`)
       }
       const at = this.#at()
       const safeDetail = detail === undefined ? undefined : safeName(detail, 'repair transition detail')
-      return this.#write({
+      return {
         ...current,
         state,
         updatedAt: at,
         history: [...current.history, { state, at, ...(safeDetail === undefined ? {} : { detail: safeDetail }) }],
-      })
+      }
     })
   }
 
   recordModelAttempt(fingerprint, attempt) {
-    return this.#enqueue(async () => {
-      const current = await this.#read(assertFingerprint(fingerprint))
-      if (current === undefined) throw new Error('repair incident is missing')
-      if (current.state !== 'running') throw new Error('repair incident is not running')
+    return this.#updateRunning(fingerprint, current => {
       if (current.modelAttempts.length >= 2) throw new Error('repair model attempt budget exhausted')
       const at = this.#at()
-      return this.#write({
+      return {
         ...current,
         updatedAt: at,
         modelAttempts: [...current.modelAttempts, {
@@ -357,19 +359,16 @@ export class RepairIncidentStore {
           outcome: safeName(attempt?.outcome, 'repair model outcome'),
           at,
         }],
-      })
+      }
     })
   }
 
   recordToolAction(fingerprint, action) {
-    return this.#enqueue(async () => {
-      const current = await this.#read(assertFingerprint(fingerprint))
-      if (current === undefined) throw new Error('repair incident is missing')
-      if (current.state !== 'running') throw new Error('repair incident is not running')
+    return this.#updateRunning(fingerprint, current => {
       if (current.toolActions.length >= 12) throw new Error('repair tool action budget exhausted')
       const at = this.#at()
       const path = safeRelativePath(action?.path)
-      return this.#write({
+      return {
         ...current,
         updatedAt: at,
         toolActions: [...current.toolActions, {
@@ -378,15 +377,12 @@ export class RepairIncidentStore {
           ...(path === undefined ? {} : { path }),
           at,
         }],
-      })
+      }
     })
   }
 
   recordVerification(fingerprint, { changedFiles = [], checks = [] } = {}) {
-    return this.#enqueue(async () => {
-      const current = await this.#read(assertFingerprint(fingerprint))
-      if (current === undefined) throw new Error('repair incident is missing')
-      if (current.state !== 'running') throw new Error('repair incident is not running')
+    return this.#updateRunning(fingerprint, current => {
       if (!Array.isArray(changedFiles) || changedFiles.length > 4_096
         || !Array.isArray(checks) || checks.length > 64) {
         throw new TypeError('repair verification summary exceeds its budget')
@@ -405,12 +401,12 @@ export class RepairIncidentStore {
       }))]
         .toSorted((left, right) => left.localeCompare(right, 'en'))
       const at = this.#at()
-      return this.#write({
+      return {
         ...current,
         updatedAt: at,
         changedFiles: safeFiles,
         checks: safeChecks,
-      })
+      }
     })
   }
 }

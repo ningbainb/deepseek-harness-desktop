@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import fsPromises, { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   RepairIncidentStore,
@@ -133,17 +135,107 @@ const STALE_CLAIM_INPUT = {
   bundles: [],
 }
 
+test('a restart cannot regain the budget after a repair started or ended', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-repair-durable-budget-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  for (const state of ['running', 'verified', 'applied', 'exhausted']) {
+    const input = { ...STALE_CLAIM_INPUT, phase: state }
+    const first = new RepairIncidentStore({ userDataDir: root, now: () => 1_000 })
+    const { incident } = await first.claim(input)
+    await first.transition(incident.fingerprint, 'running')
+    await first.recordModelAttempt(incident.fingerprint, { provider: 'fixture', model: 'example', outcome: 'attempted' })
+    if (state !== 'running') await first.transition(incident.fingerprint, state)
+    const recorded = await first.inspect(incident.fingerprint)
+
+    const restart = new RepairIncidentStore({ userDataDir: root, now: () => 8_000, isProcessAlive: () => false })
+    assert.deepEqual(await restart.claim(input), { claimed: false, incident: recorded }, state)
+  }
+})
+
+test('an interrupted pre-run claim can be reassigned without granting a second claimant', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-repair-interrupted-claim-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const first = new RepairIncidentStore({ userDataDir: root, now: () => 1_000 })
+  const { incident } = await first.claim(STALE_CLAIM_INPUT)
+  const restarted = new RepairIncidentStore({ userDataDir: root, now: () => 8_000, isProcessAlive: () => false })
+  const reclaimed = await restarted.claim(STALE_CLAIM_INPUT)
+  assert.equal(reclaimed.claimed, true)
+  assert.equal(reclaimed.incident.createdAt, incident.createdAt)
+  assert.equal((await first.claim(STALE_CLAIM_INPUT)).claimed, false)
+})
+
+test('latest observes a first claim already requested through the same store', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-repair-latest-pending-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new RepairIncidentStore({ userDataDir: root })
+  const pending = store.claim(STALE_CLAIM_INPUT)
+  const [latest, claim] = await Promise.all([store.latest(), pending])
+  assert.deepEqual(latest, claim.incident)
+})
+
+test('independent stores preserve both summaries when a publication stalls', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-repair-concurrent-record-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const first = new RepairIncidentStore({ userDataDir: root })
+  const second = new RepairIncidentStore({ userDataDir: root })
+  const { incident: { fingerprint } } = await first.claim(STALE_CLAIM_INPUT)
+  await first.transition(fingerprint, 'running')
+  const path = join(first.incidentDirectory(fingerprint), 'incident.json')
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const actualRename = fsPromises.rename
+  let paused = false
+  const rename = t.mock.method(fsPromises, 'rename', async (source, destination) => {
+    if (destination === path && !paused) {
+      paused = true
+      entered.resolve()
+      await resume.promise
+    }
+    return actualRename(source, destination)
+  })
+  syncBuiltinESMExports()
+  const operations = [first.recordModelAttempt(fingerprint, { provider: 'fixture', model: 'example', outcome: 'attempted' })]
+  try {
+    await Promise.race([entered.promise, operations[0].then(() => { throw new Error('First publication did not wait') })])
+    operations.push(second.recordToolAction(fingerprint, { tool: 'fixture', outcome: 'ok' }))
+    await Promise.race([operations[1], delay(250)])
+    resume.resolve()
+    await Promise.all(operations)
+    const saved = await first.inspect(fingerprint)
+    assert.equal(saved.modelAttempts.length, 1)
+    assert.equal(saved.toolActions.length, 1)
+  } finally {
+    resume.resolve()
+    await Promise.allSettled(operations)
+    rename.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
 async function seedClaimLock(root, fingerprint, content) {
-  const { mkdir, writeFile } = await import('node:fs/promises')
   const directory = join(root, 'repair-agent', 'incidents', fingerprint)
   await mkdir(directory, { recursive: true })
   await writeFile(join(directory, 'claim.lock'), content, 'utf8')
 }
 
+test('legacy claim markers reject mutation by an external or unverified owner', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-repair-legacy-owner-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new RepairIncidentStore({ userDataDir: root, isProcessAlive: () => true })
+  const { incident } = await store.claim(STALE_CLAIM_INPUT)
+  const directory = store.incidentDirectory(incident.fingerprint)
+  await writeFile(join(directory, 'incident.json'), JSON.stringify(incident))
+  await seedClaimLock(root, incident.fingerprint, JSON.stringify({ pid: process.pid + 1, startedAt: Date.now() }))
+
+  await assert.rejects(store.transition(incident.fingerprint, 'running'), /owned by another process/u)
+  await seedClaimLock(root, incident.fingerprint, '')
+  await assert.rejects(store.transition(incident.fingerprint, 'running'), /owned by another process/u)
+  assert.deepEqual(await store.inspect(incident.fingerprint), incident)
+})
+
 test('a claim.lock owned by a dead process is reclaimed so a crash cannot burn the budget forever', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-repair-stale-dead-'))
   try {
-    const { repairIncidentFingerprint } = await import('../src/repair-incident-store.mjs')
     const fingerprint = repairIncidentFingerprint(STALE_CLAIM_INPUT)
     await seedClaimLock(root, fingerprint, `${JSON.stringify({ pid: 4_194_303, startedAt: 5 })}\n`)
     const store = new RepairIncidentStore({
@@ -166,7 +258,6 @@ test('a claim.lock owned by a dead process is reclaimed so a crash cannot burn t
 test('a claim.lock whose owner lives but exceeded the TTL is reclaimed; a fresh live owner is respected', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-repair-stale-ttl-'))
   try {
-    const { repairIncidentFingerprint } = await import('../src/repair-incident-store.mjs')
     const fingerprint = repairIncidentFingerprint(STALE_CLAIM_INPUT)
     await seedClaimLock(root, fingerprint, `${JSON.stringify({ pid: process.pid, startedAt: 100 })}\n`)
     const store = new RepairIncidentStore({
@@ -195,7 +286,6 @@ test('a claim.lock whose owner lives but exceeded the TTL is reclaimed; a fresh 
 test('an unparsable legacy claim.lock falls back to file age for staleness', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-repair-stale-legacy-'))
   try {
-    const { repairIncidentFingerprint } = await import('../src/repair-incident-store.mjs')
     const fingerprint = repairIncidentFingerprint(STALE_CLAIM_INPUT)
     await seedClaimLock(root, fingerprint, 'leftover garbage from an old build\n')
     const store = new RepairIncidentStore({

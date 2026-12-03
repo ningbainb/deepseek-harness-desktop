@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
 
 import { AutomaticRepairRunner } from '../src/automatic-repair-runner.mjs'
+import { RepairIncidentStore } from '../src/repair-incident-store.mjs'
 
 const FIXTURE_HOME = resolve('test-fixtures', 'repair-home')
 const FIXTURE_PROFILE = join(FIXTURE_HOME, 'profiles', 'desktop')
@@ -123,6 +126,24 @@ test('an already claimed fingerprint skips the model and converges to fallback',
 
   assert.deepEqual(repaired, { status: 'unavailable', reason: 'budget-exhausted' })
   assert.equal(calls.length, 0)
+})
+
+test('a fresh runner skips the model after an earlier run consumed the persisted budget', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-repair-runner-restart-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const first = fixture({ modelStatus: 'model-unavailable' })
+  first.runner.incidentStore = new RepairIncidentStore({ userDataDir: root })
+  const input = { failures: [Object.assign(new Error('fixture failure'), { code: 'PLUGIN_LOAD' })] }
+  await first.runner.run(input)
+  assert.equal(first.calls.filter(([operation]) => operation === 'model-runtime').length, 1)
+
+  const restarted = fixture()
+  restarted.runner.incidentStore = new RepairIncidentStore({ userDataDir: root, isProcessAlive: () => false })
+  assert.deepEqual(await restarted.runner.run(input), { status: 'unavailable', reason: 'budget-exhausted' })
+  assert.deepEqual(restarted.calls, [])
+  const incident = await restarted.runner.incidentStore.latest()
+  assert.equal(incident.state, 'exhausted')
+  assert.equal(incident.modelAttempts.length, 1)
 })
 
 test('passes the checked tools capability and bounded fallback list into the repair job', async () => {

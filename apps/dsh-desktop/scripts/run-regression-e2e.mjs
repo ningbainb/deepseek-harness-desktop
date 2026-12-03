@@ -392,6 +392,8 @@ const CORE_SUITES = [
       'test/log-store.test.mjs',
       'test/notifications.test.mjs',
       'test/repair-agent-integration.test.mjs',
+      'test/repair-incident-store.test.mjs',
+      'test/automatic-repair-runner.test.mjs',
       'test/session-preservation.test.mjs',
       'test/legacy-session-backend.test.mjs',
       'test/runtime-large-legacy-history.test.mjs',

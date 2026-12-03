@@ -10948,19 +10948,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/automatic-repair-runner.test.mjs",
-      "line": 44,
+      "line": 47,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/automatic-repair-runner.test.mjs",
-      "line": 161,
+      "line": 182,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/automatic-repair-runner.test.mjs",
-      "line": 189,
+      "line": 210,
       "operation": "profileDir"
     },
     {

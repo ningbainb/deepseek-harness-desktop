@@ -1437,9 +1437,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/test/agent-team-runtime.test.mjs | 28 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/agent-team-runtime.test.mjs | 29 | profileDir |
 | profile-home | apps/dsh-desktop/test/agent-team-runtime.test.mjs | 32 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/test/automatic-repair-runner.test.mjs | 44 | profileDir |
-| profile-home | apps/dsh-desktop/test/automatic-repair-runner.test.mjs | 161 | profileDir |
-| profile-home | apps/dsh-desktop/test/automatic-repair-runner.test.mjs | 189 | profileDir |
+| profile-home | apps/dsh-desktop/test/automatic-repair-runner.test.mjs | 47 | profileDir |
+| profile-home | apps/dsh-desktop/test/automatic-repair-runner.test.mjs | 182 | profileDir |
+| profile-home | apps/dsh-desktop/test/automatic-repair-runner.test.mjs | 210 | profileDir |
 | profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 9 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 9 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 19 | ensureDesktopProfile |
