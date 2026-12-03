@@ -13,7 +13,7 @@ test('Agent WSL permission defaults to ask and persists an explicit user choice'
     assert.deepEqual(await store.status(), { mode: 'ask', valid: true })
     assert.deepEqual(await store.setMode('off'), { mode: 'off', valid: true })
     assert.deepEqual(await store.setMode('allow'), { mode: 'allow', valid: true })
-    assert.equal((await readFile(agentShellPermissionPath(dshHome), 'utf8')).includes('"mode":"allow"'), true)
+    assert.equal(await readFile(agentShellPermissionPath(dshHome), 'utf8'), '{"version":1,"mode":"allow"}\n')
     await assert.rejects(store.setMode('unknown'), /unknown Agent shell permission mode/u)
   } finally { await rm(dshHome, { recursive: true, force: true }) }
 })
@@ -39,13 +39,13 @@ test('Agent WSL permission creates a missing home and survives store recreation'
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
-test('Agent WSL permission serializes choices without exposing partial JSON to readers', async () => {
+test('Agent WSL permission serializes choices across stores without exposing partial JSON', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'dsh-agent-shell-policy-'))
   let reading = true
   let observed = 0
   try {
-    const store = new AgentShellPermissionStore({ dshHome })
-    await store.setMode('ask')
+    const stores = [new AgentShellPermissionStore({ dshHome }), new AgentShellPermissionStore({ dshHome })]
+    await stores[0].setMode('ask')
     const reader = (async () => {
       while (reading) {
         const snapshot = JSON.parse(await readFile(agentShellPermissionPath(dshHome), 'utf8'))
@@ -55,8 +55,8 @@ test('Agent WSL permission serializes choices without exposing partial JSON to r
       }
     })()
     try {
-      const modes = Array.from({ length: 60 }, (_, index) => index % 2 === 0 ? 'off' : 'ask')
-      const results = await Promise.all(modes.map(mode => store.setMode(mode)))
+      const modes = Array.from({ length: 60 }, (_, index) => ['off', 'allow', 'ask'][index % 3])
+      const results = await Promise.all(modes.map((mode, index) => stores[index % stores.length].setMode(mode)))
       assert.deepEqual(results.map(result => result.mode), modes)
       assert.ok(results.every(result => result.valid))
     } finally {

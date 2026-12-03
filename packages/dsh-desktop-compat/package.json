@@ -65,6 +65,7 @@
     "lib/**/*.js",
     "lib/**/*.js.map",
     "lib/**/*.d.ts",
+    "lib/**/*.d.mts",
     "lib/**/*.d.ts.map",
     "src",
     "cordis.patch.yml",

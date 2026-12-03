@@ -17045,19 +17045,19 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/src/agent-wsl-permission.ts",
-      "line": 21,
+      "line": 14,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/src/agent-wsl-permission.ts",
-      "line": 21,
+      "line": 14,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/src/agent-wsl-permission.ts",
-      "line": 23,
+      "line": 17,
       "operation": "DSH_HOME"
     },
     {

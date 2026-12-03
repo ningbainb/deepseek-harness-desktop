@@ -1,28 +1,22 @@
 import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import {
+  type AGENT_SHELL_PERMISSION_MODES, INVALID_AGENT_SHELL_PERMISSION, agentShellPermissionPath, parseAgentShellPermission,
+} from './agent-shell-permission-contract.mjs'
 
-export type AgentWslPermission = 'off' | 'ask' | 'allow'
+export type AgentWslPermission = typeof AGENT_SHELL_PERMISSION_MODES[number]
 
 /** Missing settings retain the original per-call approval. Corrupt settings fail closed. */
 export function parseAgentWslPermission(raw?: string): AgentWslPermission {
-  if (raw === undefined) return 'ask'
-  try {
-    const value: unknown = JSON.parse(raw)
-    if (value && typeof value === 'object' && !Array.isArray(value)
-      && 'version' in value && value.version === 1
-      && 'mode' in value && ['off', 'ask', 'allow'].includes(String(value.mode))) {
-      return value.mode as AgentWslPermission
-    }
-  } catch {}
-  return 'off'
+  return parseAgentShellPermission(raw).mode
 }
 
 export function currentAgentWslPermission(environment: NodeJS.ProcessEnv = process.env): AgentWslPermission {
-  if (typeof environment.DSH_HOME !== 'string' || environment.DSH_HOME.length === 0) return 'ask'
+  if (typeof environment.DSH_HOME !== 'string' || environment.DSH_HOME.length === 0) return parseAgentWslPermission()
+  let raw: string | undefined
   try {
-    return parseAgentWslPermission(readFileSync(join(environment.DSH_HOME, 'desktop-agent-shell.json'), 'utf8'))
+    raw = readFileSync(agentShellPermissionPath(environment.DSH_HOME), 'utf8')
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'ask'
-    return 'off'
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return INVALID_AGENT_SHELL_PERMISSION.mode
   }
+  return parseAgentWslPermission(raw)
 }

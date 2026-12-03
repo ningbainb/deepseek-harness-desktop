@@ -14,4 +14,8 @@ describe('Agent WSL permission policy', () => {
       expect(parseAgentWslPermission(raw)).toBe('off')
     }
   })
+
+  it.each([['off'], ['ask'], ['allow']])('fails closed for a non-string mode containing %s', mode => {
+    expect(parseAgentWslPermission(JSON.stringify({ version: 1, mode: [mode] }))).toBe('off')
+  })
 })

@@ -1,13 +1,13 @@
-import { FRIENDLY_CANCELLED_MESSAGE, createQueueRecoveryScheduler, normalizeCancellationDecision, recoverQueuedTurns } from "./recovery.js";
+import { FRIENDLY_CANCELLED_MESSAGE, createQueueRecoveryScheduler, manageQueuedTurnsExplicitly, normalizeCancellationDecision, recoverQueuedTurns } from "./recovery.js";
 import { DESKTOP_WORKSPACE_FILE_OPEN_TOKEN_ENV, isDesktopWorkspaceFileOpenToken, isSafeDesktopWorkspaceFileOpenPath } from "./workspace-file-open-policy.js";
 import { createRequire } from "node:module";
 import { createCipheriv, createDecipheriv, createHash, createHmac, createPublicKey, randomBytes, randomUUID, timingSafeEqual, verify } from "node:crypto";
-import { installModelSelection } from "@deepseek-ai/dsh-agent";
-import { createUserMessage } from "@deepseek-ai/dsh-llm";
-import { SessionId } from "@deepseek-ai/dsh-session";
-import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep, win32 } from "node:path";
+import { installModelSelection } from "@deepseek-ai/dsh-agent";
+import { MessageId, freezeMessage } from "@deepseek-ai/dsh-llm";
+import { SessionId } from "@deepseek-ai/dsh-session";
 import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
+import { homedir } from "node:os";
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { BlockList, isIP } from "node:net";
@@ -19,6 +19,28 @@ import { spawn } from "node:child_process";
 import { ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
 import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
+//#region src/task-scheduler-contract.ts
+/** The task execution fields and decision shared by Host and browser scheduling. */
+const EFFECTIVE_ISOLATION_MODES = ["shared-workspace", "git-worktree"];
+function isIsolationMode(value) {
+	return value === "inherit" || isHostSchedulerIsolationMode(value);
+}
+function isHostSchedulerIsolationMode(value) {
+	return EFFECTIVE_ISOLATION_MODES.some((mode) => mode === value);
+}
+function effectiveScheduledTaskIsolation(task, project) {
+	if (isHostSchedulerIsolationMode(task.isolationMode)) return task.isolationMode;
+	return project?.defaultIsolation ?? "shared-workspace";
+}
+function canHostSchedulerOwnTask(ownership, task, project) {
+	if (task.personalRoutineOwner !== void 0) {
+		if (ownership.supportsPersonalRoutines !== true || task.projectId !== void 0 || project !== void 0) return false;
+	} else if (ownership.requiresProject && project === void 0) return false;
+	if (ownership.requiresPrompt && task.prompt.trim() === "") return false;
+	if (task.isolationMode !== void 0 && !isIsolationMode(task.isolationMode)) return false;
+	return ownership.supportedIsolationModes.includes(effectiveScheduledTaskIsolation(task, project));
+}
+//#endregion
 //#region src/background-scheduler-runner.ts
 /**
 * Desktop-owned Task Board runner for the durable Host scheduler.
@@ -69,38 +91,95 @@ const DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP = Object.freeze({
 function boundedError(error) {
 	return (error instanceof Error ? error.message : String(error)).replace(/[\r\n\t]+/gu, " ").trim().slice(0, 500) || "scheduled task failed";
 }
-function terminalReason(events, firstSequence) {
-	for (let index = events.length - 1; index >= 0; index -= 1) {
-		const event = events[index];
-		if (event === void 0 || event.seq < firstSequence) continue;
-		if (event.type === "turn/end") return event.data.reason;
-	}
-}
 function terminalOutcome(reason) {
 	if (reason?.kind === "completed") return "succeeded";
 	if (reason?.kind === "aborted") return "cancelled";
 	return "failed";
 }
-function hasScheduledPrompt(events, prompt) {
-	return events.some((event) => {
-		if (event.type !== "user/message") return false;
-		const message = event.data;
-		if (message === null || typeof message !== "object" || Array.isArray(message)) return false;
-		const source = message.source;
-		const content = message.content;
-		if (source === null || typeof source !== "object" || Array.isArray(source) || source.kind !== "user" || !Array.isArray(content)) return false;
-		return content.some((block) => block !== null && typeof block === "object" && !Array.isArray(block) && block.type === "text" && typeof block.text === "string" && (prompt === void 0 || block.text === prompt));
-	});
+const SCHEDULED_MESSAGE_PREFIX = "task-board-scheduled-message-";
+function isLegacySubmission(message, legacy) {
+	return !message.id?.startsWith(SCHEDULED_MESSAGE_PREFIX) && Array.isArray(message.content) && message.content.some((block) => block?.type === "text" && typeof block.text === "string" && (legacy.prompt === void 0 || block.text === legacy.prompt));
+}
+function findScheduledSubmission(events, messageId, legacy) {
+	let turn;
+	let firstTurn;
+	let observedTurn = false;
+	let firstUserSubmission;
+	for (const event of events) {
+		if (event.type === "turn/start" || event.type === "turn/end") {
+			observedTurn = true;
+			if (event.type === "turn/start") {
+				turn = event.data.turn;
+				firstTurn ??= turn;
+			} else if (event.data.turn === turn) turn = void 0;
+			continue;
+		}
+		if (event.type !== "user/message" || event.data?.source?.kind !== "user") continue;
+		const submission = {
+			seq: event.seq,
+			turn
+		};
+		if (event.data.id === messageId) return submission;
+		if (legacy !== void 0 && firstUserSubmission === void 0 && turn === firstTurn) firstUserSubmission = isLegacySubmission(event.data, legacy) ? submission : "unidentified";
+	}
+	return firstUserSubmission ?? (legacy !== void 0 && observedTurn ? "unidentified" : void 0);
+}
+function observeScheduledInbox(events, messageId, legacy) {
+	let firstQueued;
+	let turnStarted = false;
+	for (const event of events) {
+		if (event.type === "turn/start" || event.type === "turn/end") turnStarted = true;
+		if (event.type !== "agent/inbox/spliced" || event.data.target !== "next-turn") continue;
+		if (event.data.inserted.some((message) => message.id === messageId)) return observeInboxMessage(events, messageId);
+		if (!turnStarted) firstQueued ??= event.data.inserted.find((message) => message.source.kind === "user");
+	}
+	if (firstQueued === void 0) return void 0;
+	return isLegacySubmission(firstQueued, legacy) ? observeInboxMessage(events, firstQueued.id) : { kind: "unidentified" };
+}
+/** Follow only the selected message's position through the SDK's durable inbox splice log. */
+function observeInboxMessage(events, id) {
+	let turn;
+	let attempt;
+	for (const event of events) {
+		if (event.type === "turn/start") turn = event.data.turn;
+		if (event.type === "turn/end" && event.data.turn === turn) turn = void 0;
+		if (event.type !== "agent/inbox/spliced" || event.data.target !== "next-turn") continue;
+		const { start, removedCount = 0, inserted, outcome } = event.data;
+		if (attempt?.kind === "queued" && attempt.index >= start) if (attempt.index >= start + removedCount) attempt.index += inserted.length - removedCount;
+		else if (inserted.length !== 0) attempt = { kind: "unidentified" };
+		else if (outcome === "canceled") attempt = { kind: "cancelled" };
+		else attempt = {
+			kind: "claimed",
+			id,
+			submission: {
+				seq: event.seq,
+				turn
+			}
+		};
+		const index = inserted.findIndex((message) => message.id === id);
+		if (index !== -1) attempt = {
+			kind: "queued",
+			id,
+			index: start + index
+		};
+	}
+	return attempt;
+}
+function submittedTurnReason(events, submission) {
+	for (const event of events) {
+		if (event.seq <= submission.seq || event.type !== "turn/end") continue;
+		if (submission.turn === void 0 || event.data.turn === submission.turn) return event.data.reason;
+	}
 }
 function failure$2(input, error) {
 	return {
 		kind: "settled",
 		outcome: "failed",
 		error,
-		workspaceId: input.project?.workspaceId ?? input.run.workspaceId
+		workspaceId: input.run.workspaceId
 	};
 }
-function completeRun(input, sessionId, workspaceId, outcome, now, error) {
+function completeRun(input, sessionId, workspaceId, outcome, now, error, sessionCwdVerified = true) {
 	return {
 		...input.run,
 		runId: input.executionKey,
@@ -108,8 +187,23 @@ function completeRun(input, sessionId, workspaceId, outcome, now, error) {
 		workspaceId,
 		finishedAt: now(),
 		resultStatus: outcome === "succeeded" ? "awaiting-review" : outcome,
-		runtimeProviderEvidence: PROVIDER_EVIDENCE,
+		runtimeProviderEvidence: sessionCwdVerified ? PROVIDER_EVIDENCE : {
+			...PROVIDER_EVIDENCE,
+			sessionCwdVerified
+		},
 		...error === void 0 ? {} : { fallbackReason: error }
+	};
+}
+function settleTurn(input, sessionId, workspaceId, now, reason, state, sessionCwdVerified = true) {
+	const outcome = state === "cancelled" ? "cancelled" : state === "unrecorded" && reason?.kind === "completed" ? "failed" : terminalOutcome(reason);
+	const error = outcome !== "failed" ? void 0 : reason?.kind === "error" ? `${reason.error.code}: ${reason.error.message}`.slice(0, 500) : reason?.kind === "completed" ? "scheduled turn ended without recording its user message" : `scheduled turn ended with ${reason?.kind ?? "no terminal outcome"}`;
+	return {
+		kind: "settled",
+		outcome,
+		sessionId,
+		workspaceId,
+		...error === void 0 ? {} : { error },
+		run: completeRun(input, sessionId, workspaceId, outcome, now, error, sessionCwdVerified)
 	};
 }
 function sessionIdForExecutionKey(executionKey, createSessionId) {
@@ -118,17 +212,20 @@ function sessionIdForExecutionKey(executionKey, createSessionId) {
 	return SessionId(value);
 }
 function defaultSessionId(executionKey) {
-	return `task-board-${createHash("sha256").update(executionKey).digest("hex")}`;
+	return `task-board-${executionDigest(executionKey)}`;
+}
+function executionDigest(executionKey) {
+	return createHash("sha256").update(executionKey).digest("hex");
 }
 /**
 * Checks every Desktop-only condition before the Host claims a schedule slot.
 * A false result is intentionally not an execution failure: the task remains
 * for the browser scheduler, which may have a different viable execution
-* path. Keep this in lockstep with the early guards in `run` below.
+* path. Workspace and model availability are live Desktop facts.
 */
 const AUTOMATION_RESTRICTED_PROVIDERS = /* @__PURE__ */ new Set(["antigravity-cli"]);
-async function canDesktopRunnerOwnTask(input, options) {
-	if (input.task.prompt.trim() === "") return false;
+async function canDesktopRunnerOwnTask(input, ownership, options) {
+	if (!canHostSchedulerOwnTask(ownership, input.task, input.project)) return false;
 	if (await resolveScheduledWorkspace(input, options) === void 0) return false;
 	const selection = options.defaultModel.currentSelection();
 	const provider = selection.provider.trim();
@@ -136,8 +233,7 @@ async function canDesktopRunnerOwnTask(input, options) {
 }
 async function resolveScheduledWorkspace(input, options) {
 	const { project, task } = input;
-	if ((task.isolationMode === "inherit" || task.isolationMode === void 0 ? project?.defaultIsolation ?? "shared-workspace" : task.isolationMode) !== "shared-workspace") return void 0;
-	if (task.personalRoutineOwner !== void 0) return project === void 0 ? options.personalWorkspace?.(task.personalRoutineOwner) : void 0;
+	if (task.personalRoutineOwner !== void 0) return options.personalWorkspace?.(task.personalRoutineOwner);
 	if (project === void 0) return void 0;
 	const workspace = options.workspaceRegistry.get(project.workspaceId);
 	return workspace !== void 0 && await workspace.status() === "ok" ? {
@@ -153,21 +249,25 @@ async function resolveScheduledWorkspace(input, options) {
 function createDesktopTaskBoardHostScheduleRunner(options) {
 	const now = options.now ?? Date.now;
 	const createSessionId = options.createSessionId ?? defaultSessionId;
+	const taskOwnership = options.personalWorkspace === void 0 ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
+		...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
+		supportsPersonalRoutines: true
+	});
 	return Object.freeze({
 		provider: "runtime-provider-host-job",
 		evidence: PROVIDER_EVIDENCE,
-		taskOwnership: options.personalWorkspace === void 0 ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
-			...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
-			supportsPersonalRoutines: true
-		}),
-		canOwnTask: (input) => canDesktopRunnerOwnTask(input, options),
+		taskOwnership,
+		canOwnTask: (input) => canDesktopRunnerOwnTask(input, taskOwnership, options),
 		async run(input) {
 			const project = input.project;
 			const personal = input.task.personalRoutineOwner !== void 0;
-			if (!personal && project === void 0) return failure$2(input, "scheduled task has no registered Desktop project");
-			if ((input.task.isolationMode === "inherit" || input.task.isolationMode === void 0 ? project?.defaultIsolation ?? "shared-workspace" : input.task.isolationMode) === "git-worktree") return failure$2(input, "background scheduling requires a Runtime Provider Worktree adapter; this task requests git-worktree isolation");
 			const approvedPrompt = input.task.prompt.trim();
-			if (approvedPrompt === "") return failure$2(input, "scheduled task prompt is empty");
+			if (!canHostSchedulerOwnTask(taskOwnership, input.task, project)) {
+				if (!personal && project === void 0) return failure$2(input, "scheduled task has no registered Desktop project");
+				if (effectiveScheduledTaskIsolation(input.task, project) === "git-worktree") return failure$2(input, "background scheduling requires a Runtime Provider Worktree adapter; this task requests git-worktree isolation");
+				if (approvedPrompt === "") return failure$2(input, "scheduled task prompt is empty");
+				return failure$2(input, personal ? "personal routine workspace is unavailable" : "scheduled task isolation mode is unsupported");
+			}
 			if (!personal && options.workspaceRegistry.get(project.workspaceId) === void 0) return failure$2(input, "scheduled task workspace is no longer registered");
 			const workspace = await resolveScheduledWorkspace(input, options);
 			if (!workspace) return failure$2(input, personal ? "personal routine workspace is unavailable" : "scheduled task workspace directory is unavailable");
@@ -178,14 +278,55 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 			const prompt = personal && options.preparePersonalPrompt !== void 0 ? options.preparePersonalPrompt(selection, approvedPrompt) : approvedPrompt;
 			if (prompt === void 0) return failure$2(input, "personal routine prompt was blocked by the outbound privacy policy");
 			let handle;
+			let savedSession;
 			try {
 				const sessionId = sessionIdForExecutionKey(input.executionKey, createSessionId);
+				const messageId = MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey));
+				const persisted = options.sessionPersistence !== void 0 && (await options.sessionPersistence.list()).some((snapshot) => String(snapshot.header.id) === String(sessionId));
+				const existing = options.agents.get(sessionId);
+				await existing?.whenIdle();
+				const previous = persisted || existing !== void 0 ? await options.sessionQuery.readSession(sessionId) : void 0;
+				let queuedId;
+				if (previous) {
+					savedSession = sessionId;
+					const legacy = { prompt: personal ? void 0 : prompt };
+					const submission = findScheduledSubmission(previous.events, messageId, legacy);
+					const inbox = typeof submission === "object" ? void 0 : observeScheduledInbox(previous.events, messageId, legacy);
+					const cwd = previous.session.cwd;
+					const sameCwd = cwd !== void 0 && relative(cwd, workspace.path) === "";
+					const originalWorkspaceId = personal && sameCwd ? workspace.id : input.run.workspaceId;
+					const sameWorkspace = sameCwd && originalWorkspaceId === workspace.id;
+					if (typeof submission === "object") return settleTurn(input, sessionId, originalWorkspaceId, now, submittedTurnReason(previous.events, submission), "submitted", sameWorkspace);
+					if (inbox?.kind === "cancelled" || inbox?.kind === "claimed") {
+						const reason = inbox.kind === "claimed" ? submittedTurnReason(previous.events, inbox.submission) : void 0;
+						return settleTurn(input, sessionId, originalWorkspaceId, now, reason, inbox.kind === "cancelled" ? "cancelled" : "unrecorded", sameWorkspace);
+					}
+					if (inbox?.kind === "unidentified" || inbox === void 0 && submission === "unidentified") throw new Error("existing scheduled session contains a submission that cannot be associated with this execution");
+					if (options.agents.get(sessionId)) throw new Error("scheduled session already has a live owner");
+					if (!sameWorkspace) throw new Error("scheduled task is no longer configured for its original workspace");
+					queuedId = inbox?.kind === "queued" ? inbox.id : void 0;
+				}
 				const agentOptions = {
 					provider: selection.provider,
 					model: selection.model,
 					...selection.reasoningEffort === void 0 ? {} : { reasoningEffort: selection.reasoningEffort }
 				};
-				const setup = (agentCtx) => {
+				const assertReadyToSubmit = (agent) => {
+					if (agent.status !== "idle") throw new Error("scheduled session is not idle");
+					if (previous) {
+						const expectedSeq = (previous.events.at(-1)?.seq ?? -1) + 1;
+						if (agent.session.seq !== expectedSeq || agent.session.header.cwd !== previous.session.cwd) throw new Error("scheduled session changed during recovery");
+					}
+					const { nextStep, nextTurn } = agent.inbox;
+					const [queued] = nextTurn;
+					if (nextStep.length !== 0 || nextTurn.length !== (queuedId === void 0 ? 0 : 1) || queued?.id !== queuedId) throw new Error("existing scheduled session contains other pending input");
+					if (queued && personal && options.preparePersonalPrompt !== void 0) {
+						const [block] = queued.content;
+						if (queued.content.length !== 1 || block?.type !== "text" || options.preparePersonalPrompt(selection, block.text) !== block.text) throw new Error("queued personal routine prompt no longer passes the outbound privacy policy");
+					}
+				};
+				const setup = (agentCtx, agent) => {
+					manageQueuedTurnsExplicitly(agent);
 					installModelSelection(agentCtx);
 					if (personal) {
 						const reason = "Personal routines can generate text and cannot run tools.";
@@ -196,9 +337,9 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 							reason
 						}), { prepend: true });
 					}
+					return { commit: () => assertReadyToSubmit(agent) };
 				};
-				const persisted = options.sessionPersistence === void 0 ? false : (await options.sessionPersistence.list()).some((snapshot) => String(snapshot.header.id) === String(sessionId));
-				handle = persisted ? await options.agents.resume({
+				handle = previous ? await options.agents.resume({
 					resumeSessionId: sessionId,
 					agentOptions,
 					setup
@@ -209,39 +350,38 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 					setup
 				});
 				const { agent } = handle;
-				await agent.whenIdle();
+				assertReadyToSubmit(agent);
 				const firstSequence = agent.session.seq;
-				const promptAlreadyAccepted = persisted && hasScheduledPrompt((await options.sessionQuery.readSession(agent.session.id)).events, personal ? void 0 : prompt);
-				if (!promptAlreadyAccepted) {
-					agent.followup(createUserMessage({
-						content: [{
-							type: "text",
-							text: prompt
-						}],
-						source: { kind: "user" }
-					}));
-					await agent.whenIdle();
-				}
+				if (queuedId !== void 0) {
+					if (!recoverQueuedTurns(agent)) throw new Error("scheduled session could not resume its queued prompt");
+				} else agent.followup(freezeMessage({
+					id: messageId,
+					role: "user",
+					content: [{
+						type: "text",
+						text: prompt
+					}],
+					source: { kind: "user" }
+				}));
+				await agent.whenIdle();
 				await options.sessions.flush(agent.session);
-				const reason = terminalReason((await options.sessionQuery.readSession(agent.session.id)).events, promptAlreadyAccepted ? 0 : firstSequence);
-				const outcome = terminalOutcome(reason);
-				const error = outcome === "failed" ? reason?.kind === "error" ? `${reason.error.code}: ${reason.error.message}`.slice(0, 500) : promptAlreadyAccepted ? `scheduled session was already accepted before recovery and ended with ${reason?.kind ?? "no terminal outcome"}` : `scheduled turn ended with ${reason?.kind ?? "no terminal outcome"}` : void 0;
-				return {
-					kind: "settled",
-					outcome,
-					...error === void 0 ? {} : { error },
-					sessionId: agent.id,
-					workspaceId: workspace.id,
-					run: completeRun(input, agent.id, workspace.id, outcome, now, error)
-				};
+				const { events } = await options.sessionQuery.readSession(agent.session.id);
+				const submittedId = queuedId ?? messageId;
+				const observed = findScheduledSubmission(events, submittedId);
+				const submission = typeof observed === "object" ? observed : void 0;
+				const inbox = submission === void 0 ? observeInboxMessage(events, submittedId) : void 0;
+				const reason = submittedTurnReason(events, submission ?? (inbox?.kind === "claimed" ? inbox.submission : { seq: firstSequence - 1 }));
+				return settleTurn(input, agent.id, workspace.id, now, reason, inbox?.kind === "cancelled" ? "cancelled" : submission === void 0 ? "unrecorded" : "submitted");
 			} catch (error) {
 				const message = boundedError(error);
-				const sessionId = handle?.agent.id;
+				const sessionId = handle?.agent.id ?? savedSession;
+				const workspaceId = handle === void 0 ? input.run.workspaceId : workspace.id;
 				return {
 					...failure$2(input, message),
 					...sessionId === void 0 ? {} : {
 						sessionId,
-						run: completeRun(input, sessionId, workspace.id, "failed", now, message)
+						workspaceId,
+						run: completeRun(input, sessionId, workspaceId, "failed", now, message, handle !== void 0)
 					}
 				};
 			} finally {
@@ -256,7 +396,7 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 var WorkspaceWatchRegistry = class {
 	spawn;
 	#roots = /* @__PURE__ */ new Map();
-	constructor(spawn = watch) {
+	constructor(spawn = process.platform === "linux" ? void 0 : watch) {
 		this.spawn = spawn;
 	}
 	#lost(key, observation) {
@@ -269,7 +409,7 @@ var WorkspaceWatchRegistry = class {
 		observation.subscribers.clear();
 	}
 	subscribe(root, change, fault) {
-		if (!isAbsolute(root)) return;
+		if (!this.spawn || !isAbsolute(root)) return;
 		const path = resolve(root);
 		const key = process.platform === "win32" ? path.toLowerCase() : path;
 		let identity;
@@ -783,7 +923,7 @@ function createPersonalRoutineWorkspaceResolver(ctx) {
 }
 function preparePersonalRoutinePrompt(ctx, selection, prompt) {
 	const dlp = getService(ctx, "outboundPromptDlp");
-	return dlp === void 0 ? prompt : dlp.prepare(selection, [prompt])?.[0];
+	return dlp === void 0 ? prompt : dlp.prepare(selection, [prompt], { unattended: true })?.[0];
 }
 function registerPersonalRoutineTool(ctx) {
 	if (!getService(ctx, "taskBoardPersonalRoutines")) return () => {};
@@ -4315,28 +4455,63 @@ function installSessionTitleCheckpoint(ctx) {
 	});
 }
 //#endregion
+//#region src/agent-shell-permission-contract.mjs
+const AGENT_SHELL_PERMISSION_FILE = "desktop-agent-shell.json";
+const AGENT_SHELL_PERMISSION_MODES = Object.freeze([
+	"off",
+	"ask",
+	"allow"
+]);
+const INVALID_AGENT_SHELL_PERMISSION = Object.freeze({
+	mode: "off",
+	valid: false
+});
+const version = 1;
+/** @param {unknown} mode */
+function permissionMode(mode) {
+	return AGENT_SHELL_PERMISSION_MODES.find((candidate) => candidate === mode);
+}
+/** @param {string} dshHome */
+function agentShellPermissionPath(dshHome) {
+	if (typeof dshHome !== "string" || dshHome.length === 0) throw new TypeError("DSH home is required");
+	return join(dshHome, AGENT_SHELL_PERMISSION_FILE);
+}
+/**
+* A missing file retains per-command approval. An invalid policy disables access.
+* @param {string} [raw]
+*/
+function parseAgentShellPermission(raw) {
+	if (raw === void 0) return Object.freeze({
+		mode: "ask",
+		valid: true
+	});
+	try {
+		const value = JSON.parse(raw);
+		if (value?.version === version) {
+			const mode = permissionMode(value.mode);
+			if (mode !== void 0) return Object.freeze({
+				mode,
+				valid: true
+			});
+		}
+	} catch {}
+	return INVALID_AGENT_SHELL_PERMISSION;
+}
+//#endregion
 //#region src/agent-wsl-permission.ts
 /** Missing settings retain the original per-call approval. Corrupt settings fail closed. */
 function parseAgentWslPermission(raw) {
-	if (raw === void 0) return "ask";
-	try {
-		const value = JSON.parse(raw);
-		if (value && typeof value === "object" && !Array.isArray(value) && "version" in value && value.version === 1 && "mode" in value && [
-			"off",
-			"ask",
-			"allow"
-		].includes(String(value.mode))) return value.mode;
-	} catch {}
-	return "off";
+	return parseAgentShellPermission(raw).mode;
 }
 function currentAgentWslPermission(environment = process.env) {
-	if (typeof environment.DSH_HOME !== "string" || environment.DSH_HOME.length === 0) return "ask";
+	if (typeof environment.DSH_HOME !== "string" || environment.DSH_HOME.length === 0) return parseAgentWslPermission();
+	let raw;
 	try {
-		return parseAgentWslPermission(readFileSync(join(environment.DSH_HOME, "desktop-agent-shell.json"), "utf8"));
+		raw = readFileSync(agentShellPermissionPath(environment.DSH_HOME), "utf8");
 	} catch (error) {
-		if (error.code === "ENOENT") return "ask";
-		return "off";
+		if (error.code !== "ENOENT") return INVALID_AGENT_SHELL_PERMISSION.mode;
 	}
+	return parseAgentWslPermission(raw);
 }
 //#endregion
 //#region src/control-tool-approval.ts
@@ -5871,18 +6046,23 @@ var NingbaiusePlayStore = class {
 		if (!(await lstat(this.root)).isDirectory() || !(await lstat(folder)).isDirectory()) throw new Error("Replay storage is unavailable.");
 		return readPlayFile(join(folder, id + ".dshplay"), scope, id, forSync);
 	}
-	async exportSync(scope) {
+	/** Validate existing sync directories while allowing an empty destination. */
+	async hasSyncStorage(scope) {
 		if (!hasDigest(scope)) throw new Error("Invalid replay scope.");
 		const folder = this.folder(scope);
-		await this.writes.get(scope);
-		const items = [];
 		try {
 			if (!(await lstat(this.root)).isDirectory() || !(await lstat(folder)).isDirectory()) throw new Error("Replay storage is unavailable.");
+			return true;
 		} catch (error) {
-			if (error?.code === "ENOENT") return [];
+			if (error?.code === "ENOENT") return false;
 			throw error;
 		}
-		for await (const entry of await opendir(folder)) {
+	}
+	async exportSync(scope) {
+		await this.writes.get(scope);
+		if (!await this.hasSyncStorage(scope)) return [];
+		const items = [];
+		for await (const entry of await opendir(this.folder(scope))) {
 			if (!/^[a-f0-9]{32}\.dshplay$/u.test(entry.name)) continue;
 			if (items.length === MAX_SYNC_PLAYS || !entry.isFile()) throw new Error("Replay backup is unavailable.");
 			const id = entry.name.slice(0, 32);
@@ -6374,7 +6554,14 @@ function semanticReplay(ctx, root) {
 					active.call = void 0;
 				}
 			}
-			let completed = 0, cached = 0, healed = 0, lastSnapshot;
+			let completed = 0, cached = 0, healed = 0;
+			const snapshots = /* @__PURE__ */ new Set();
+			function freshSnapshot(id) {
+				if (!desktop) return true;
+				if (!id || snapshots.has(id)) return false;
+				snapshots.add(id);
+				return true;
+			}
 			const report = () => `Replay ${completed}/${command.rows.length} rows verified. ${cached} cached, ${healed} healed.`;
 			const partial = " Steps already dispatched for the stopped row may have applied.";
 			for (const row of command.rows) {
@@ -6388,18 +6575,17 @@ function semanticReplay(ctx, root) {
 						step,
 						value
 					});
-					if (!observation?.view || !observation.grounded || desktop && lastSnapshot === observation.view.window?.snapshot_id || index === play.steps.length - 1 && observation.statusAlreadyVisible) return report() + ` Stopped before row ${completed + 1}, step ${index + 1}: fresh target or status transition unavailable.` + (index ? partial : "");
+					if (!observation?.view || !observation.grounded || !freshSnapshot(observation.view.window?.snapshot_id) || index === play.steps.length - 1 && observation.statusAlreadyVisible) return report() + ` Stopped before row ${completed + 1}, step ${index + 1}: fresh target or status transition unavailable.` + (index ? partial : "");
 					const { ref, locator } = observation.grounded;
 					if (play.locators[step.group][step.control] === locator) hits++;
 					else replacements.push({
 						step,
 						locator
 					});
-					lastSnapshot = observation.view.window?.snapshot_id;
 					if (!await dispatch(tools[step.action], replayArguments(observation.view, ref, step.action, value))) return report() + ` Stopped at row ${completed + 1}, step ${index + 1}: native action did not confirm success. Steps already dispatched for the stopped row may have applied.`;
 				}
 				const verified = await dispatch(tools.observe, observationArgs, { kind: "verify" });
-				if (!verified?.verified || desktop && lastSnapshot === verified.view?.window?.snapshot_id) return report() + ` Stopped at row ${completed + 1}: result verification unavailable. Steps already dispatched for the stopped row may have applied.`;
+				if (!verified?.verified || !freshSnapshot(verified.view?.window?.snapshot_id)) return report() + ` Stopped at row ${completed + 1}: result verification unavailable. Steps already dispatched for the stopped row may have applied.`;
 				completed++;
 				cached += hits;
 				if (!replacements.length) continue;

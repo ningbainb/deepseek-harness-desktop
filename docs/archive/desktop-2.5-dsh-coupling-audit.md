@@ -2454,9 +2454,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-data-location/src/client/Panel.tsx | 22 | DSH_HOME |
 | profile-home | packages/dsh-data-location/src/client/Panel.tsx | 37 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/acp/acp-agent-manager.ts | 90 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 21 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 21 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 23 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 17 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 89 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 21 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 23 | DSH_HOME |

@@ -1360,6 +1360,7 @@
         "agent-pwsh-and-wsl-per-call-choice",
         "agent-wsl-one-shot-approval-and-distro-validation",
         "agent-wsl-user-controlled-off-ask-allow-policy",
+        "agent-wsl-policy-validation-identical-in-desktop-and-runtime",
         "agent-wsl-real-distribution-acceptance",
         "windows-build-and-test-dependencies-on-e-drive",
         "web-and-agent-terminal-pty-preserved"

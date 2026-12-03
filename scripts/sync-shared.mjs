@@ -143,6 +143,14 @@ const MANIFEST = [
     targets: ['apps/dsh-desktop/src/plain-record.mjs', 'packages/dsh-desktop-compat/src/plain-record.mjs'],
   },
   {
+    file: 'agent-shell-permission-contract.mjs',
+    source: 'shared/host/agent-shell-permission-contract.mjs',
+    targets: [
+      'apps/dsh-desktop/src/agent-shell-permission-contract.mjs',
+      'packages/dsh-desktop-compat/src/agent-shell-permission-contract.mjs',
+    ],
+  },
+  {
     file: 'repair-path.mjs',
     source: 'shared/host/repair-path.mjs',
     targets: ['apps/dsh-desktop/src/repair-path.mjs', 'packages/dsh-desktop-repair/src/repair-path.mjs'],
