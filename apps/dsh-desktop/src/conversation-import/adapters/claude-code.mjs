@@ -12,6 +12,7 @@ import { createInterface } from 'node:readline'
 
 import { createBoundedLineStream } from '../bounded-lines.mjs'
 import { Redactor } from '../redaction.mjs'
+import { searchTranscriptContent } from '../transcript-search.mjs'
 import {
   ADAPTER_STATUS,
   EVENT_ROLES,
@@ -671,94 +672,26 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
   }
 
   async searchContent(query, { signal, rootDir } = {}) {
-    if (!query || typeof query !== 'string') return []
-    const q = query.toLowerCase().trim()
-    if (!q) return []
-
-    const root = rootDir ? resolve(rootDir) : this.resolveRootDir()
-    const projectsDir = join(root, 'projects')
-    const results = []
-
-    const searchDir = async (dir) => {
-      try {
-        const entries = await readdir(dir, { withFileTypes: true })
-        for (const e of entries) {
-          const p = join(dir, e.name)
-          if (e.isDirectory()) await searchDir(p)
-          else if (e.isFile() && (e.name.endsWith('.jsonl') || e.name.endsWith('.json'))) {
-            results.push(p)
-          }
-        }
-      } catch {}
-    }
-
-    await searchDir(projectsDir)
-    await searchDir(join(root, 'sessions'))
-
-    const candidates = []
-    let remainingBytes = IMPORT_LIMITS.MAX_SEARCH_TOTAL_BYTES
-    const entries = await Promise.all(results.map(async (filePath) => ({
-      filePath,
-      stats: await stat(filePath).catch(() => null),
-    })))
-    for (const entry of entries
-      .filter((item) => item.stats)
-      .sort((a, b) => (b.stats.mtimeMs || 0) - (a.stats.mtimeMs || 0))) {
-      if (signal?.aborted || remainingBytes <= 0) break
-      const budget = Math.min(entry.stats.size, IMPORT_LIMITS.MAX_SEARCH_FILE_BYTES)
-      if (budget <= 0) continue
-      candidates.push({ ...entry, budget })
-      remainingBytes -= budget
-    }
-
-    const matched = []
-    const batchSize = 32
-    for (let i = 0; i < candidates.length; i += batchSize) {
-      if (signal?.aborted) break
-      const batch = candidates.slice(i, i + batchSize)
-      await Promise.all(
-        batch.map(async ({ filePath, stats }) => {
-          try {
+    return searchTranscriptContent(query, async () => {
+      const root = rootDir ? resolve(rootDir) : this.resolveRootDir()
+      const files = []
+      const searchDir = async dir => {
+        if (signal?.aborted) return
+        try {
+          const entries = await readdir(dir, { withFileTypes: true })
+          for (const entry of entries) {
             if (signal?.aborted) return
-            const ranges = stats.size <= IMPORT_LIMITS.MAX_SEARCH_FILE_BYTES
-              ? [{ start: undefined, end: undefined }]
-              : [
-                  { start: 0, end: Math.floor(IMPORT_LIMITS.MAX_SEARCH_FILE_BYTES / 2) - 1 },
-                  {
-                    start: Math.max(0, stats.size - Math.floor(IMPORT_LIMITS.MAX_SEARCH_FILE_BYTES / 2)),
-                    end: stats.size - 1,
-                  },
-                ]
-            for (const range of ranges) {
-              if (signal?.aborted) return
-              const stream = createReadStream(filePath, {
-                highWaterMark: 64 * 1024,
-                ...(signal ? { signal } : {}),
-                ...(range.start === undefined ? {} : { start: range.start, end: range.end }),
-              })
-              const boundedStream = createBoundedLineStream(stream, {
-                maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
-              })
-              const rl = createInterface({ input: boundedStream, crlfDelay: Infinity })
-              let found = false
-              for await (const line of rl) {
-                if (signal?.aborted) return
-                if (line.toLowerCase().includes(q)) {
-                  found = true
-                  break
-                }
-              }
-              rl.close()
-              if (found) {
-                matched.push(filePath)
-                break
-              }
-            }
-          } catch {}
-        }),
-      )
-      if (matched.length >= 100) break
-    }
-    return matched
+            const path = join(dir, entry.name)
+            if (entry.isDirectory()) await searchDir(path)
+            else if (entry.isFile() && /\.jsonl?$/u.test(entry.name)) files.push(path)
+          }
+        } catch {
+          // A source may have only one of these directories.
+        }
+      }
+      await searchDir(join(root, 'projects'))
+      await searchDir(join(root, 'sessions'))
+      return files
+    }, { signal })
   }
 }

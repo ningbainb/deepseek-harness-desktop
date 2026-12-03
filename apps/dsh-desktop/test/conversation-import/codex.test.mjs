@@ -133,19 +133,23 @@ test('CodexAdapter imports canonical event_msg messages and command results with
 test('CodexAdapter reads zstd-compressed archived rollouts', async () => {
   const tempDir = await mkdtemp(join(tmpdir(), 'codex-zstd-test-'))
   try {
-    const sessionFile = join(tempDir, 'rollout-019cc284-7ad8-7713-8ed9-128157054d82.jsonl.zst')
+    const archives = join(tempDir, 'archived_sessions')
+    await mkdir(archives)
+    const sessionFile = join(archives, 'rollout-019cc284-7ad8-7713-8ed9-128157054d82.jsonl.zst')
     const source = [
       JSON.stringify({ timestamp: '2026-08-21T12:00:00Z', type: 'event_msg', payload: { type: 'user_message', message: 'Read the archived session' } }),
       JSON.stringify({ timestamp: '2026-08-21T12:00:01Z', type: 'event_msg', payload: { type: 'agent_message', message: 'The archived session is readable.' } }),
     ].join('\n')
     await writeFile(sessionFile, zstdCompressSync(Buffer.from(source, 'utf8')))
 
-    const conversation = await new CodexAdapter({ rootDir: tempDir }).readConversation(sessionFile)
+    const adapter = new CodexAdapter({ rootDir: tempDir })
+    const conversation = await adapter.readConversation(sessionFile)
     assert.deepEqual(conversation.messages.map((message) => message.content), [
       'Read the archived session',
       'The archived session is readable.',
     ])
     assert.equal(conversation.source.sessionId, 'rollout-019cc284-7ad8-7713-8ed9-128157054d82')
+    assert.deepEqual(await adapter.searchContent('read the archived session'), [sessionFile])
   } finally {
     await rm(tempDir, { recursive: true, force: true })
   }

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { once } from 'node:events'
 import fs from 'node:fs'
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -111,3 +112,38 @@ test('Codex cancellation stops a decoder after the compressed file has closed', 
     await assert.rejects(reading, error => error === controller.signal.reason || error?.cause === controller.signal.reason)
   }
 })
+
+for (const source of ['claude-code', 'codex']) {
+  test(`${source} closes the transcript reader when a search matches the first line`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-import-search-close-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const directory = join(root, source === 'codex' ? 'sessions' : 'projects')
+    await mkdir(directory)
+    const file = join(directory, 'long-session.jsonl')
+    const first = JSON.stringify({ content: 'early fixture match' }) + '\n'
+    const remaining = JSON.stringify({ content: 'Later ordinary log output' }) + '\n'
+    await writeFile(file, first + remaining.repeat(60_000))
+    const adapter = source === 'codex' ? new CodexAdapter({ rootDir: root }) : new ClaudeCodeAdapter({ rootDir: root })
+
+    const open = fs.createReadStream
+    let stream
+    const replacement = t.mock.method(fs, 'createReadStream', (path, options) => {
+      const result = open(path, options)
+      if (path === file) stream = result
+      return result
+    })
+    syncBuiltinESMExports()
+    try {
+      assert.deepEqual(await adapter.searchContent('EARLY FIXTURE MATCH'), [file])
+      assert.equal(stream?.destroyed, true)
+    } finally {
+      replacement.mock.restore()
+      syncBuiltinESMExports()
+      if (stream && !stream.closed) {
+        const closed = once(stream, 'close')
+        stream.destroy()
+        await closed
+      }
+    }
+  })
+}
