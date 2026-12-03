@@ -23,7 +23,7 @@ export class ConversationImportService {
     this.activePlans = new Map()
     this.importsInFlight = new Map()
     this.activeBatchPlans = new Map()
-    this.batchControllers = new Map()
+    this.activeBatches = new Map()
     this.batchProgressListeners = new Set()
     this.activeSearchController = null
   }
@@ -268,6 +268,9 @@ export class ConversationImportService {
   }
 
   async confirmAndImportBatch(planId) {
+    const active = this.activeBatches.get(planId)
+    if (active) return active.result
+
     const plan = this.activeBatchPlans.get(planId)
     if (!plan) throw new Error('Batch import plan not found or has expired')
     if (Date.now() > plan.expiresAt) {
@@ -276,7 +279,14 @@ export class ConversationImportService {
     }
 
     const controller = new AbortController()
-    this.batchControllers.set(planId, controller)
+    // Register before the import emits progress. Observers may confirm or cancel immediately.
+    const result = Promise.resolve().then(() => this.#runBatchImport(plan, controller.signal))
+    this.activeBatches.set(planId, { controller, result })
+    return result
+  }
+
+  async #runBatchImport(plan, signal) {
+    const { planId } = plan
     const total = plan.items.length
     const results = []
     let completed = 0
@@ -286,7 +296,7 @@ export class ConversationImportService {
     try {
       this._emitBatchProgress({ planId, phase: 'started', total, completed: 0, importedCount: 0, reusedCount: 0, failedCount: 0 })
       for (const item of plan.items) {
-        if (controller.signal.aborted) {
+        if (signal.aborted) {
           results.push({ ok: false, itemId: item.itemId, projectKey: item.projectKey, sessionRef: item.sessionRef, cancelled: true, error: '批量导入已取消' })
           failedCount++
           completed++
@@ -366,12 +376,12 @@ export class ConversationImportService {
         })
       }
     } finally {
-      this.batchControllers.delete(planId)
+      this.activeBatches.delete(planId)
       this.activeBatchPlans.delete(planId)
     }
 
     const firstSuccess = results.find((result) => result?.ok)
-    const cancelled = controller.signal.aborted || results.some((result) => result?.cancelled)
+    const cancelled = signal.aborted || results.some((result) => result?.cancelled)
     const workspaces = []
     const workspaceSeen = new Set()
     for (const result of results) {
@@ -402,9 +412,9 @@ export class ConversationImportService {
   }
 
   cancelBatchImport(planId) {
-    const controller = this.batchControllers.get(planId)
-    if (!controller) return false
-    controller.abort()
+    const active = this.activeBatches.get(planId)
+    if (!active) return false
+    active.controller.abort()
     return true
   }
 

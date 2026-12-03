@@ -88,10 +88,18 @@ test('batch import maps one external project to one DSH workspace and keeps ever
     await assertSameDirectory(preview.workspaces[0].targetPath, targetWorkspace)
 
     const progress = []
-    const removeProgress = service.subscribeBatchProgress((event) => progress.push(event))
+    let repeated
+    const removeProgress = service.subscribeBatchProgress((event) => {
+      progress.push(event)
+      if (event.phase === 'started' && progress.length === 1) {
+        repeated = service.confirmAndImportBatch(preview.planId)
+      }
+    })
     const result = await service.confirmAndImportBatch(preview.planId)
     removeProgress()
 
+    assert.equal(progress.filter((event) => event.phase === 'started').length, 1)
+    assert.deepEqual(await repeated, result)
     assert.equal(result.ok, true)
     assert.equal(result.importedCount, 2)
     assert.equal(result.failedCount, 0)
@@ -100,8 +108,23 @@ test('batch import maps one external project to one DSH workspace and keeps ever
     assert.equal(sessions.size, 2)
     assert.equal(workspaces[0].sessionIds.length, 2)
     assert.notEqual(workspaces[0].sessionIds[0], workspaces[0].sessionIds[1])
-    assert.ok(progress.some((event) => event.phase === 'started'))
     assert.equal(progress.filter((event) => event.phase === 'item-complete').length, 2)
+
+    const cancelledPreview = await service.createBatchPreviewPlan({ sourceKind: 'claude-code' })
+    const stopAfterFirst = service.subscribeBatchProgress((event) => {
+      if (event.planId === cancelledPreview.planId && event.phase === 'item-complete') {
+        service.cancelBatchImport(cancelledPreview.planId)
+      }
+    })
+    const [cancelled, repeatedCancellation] = await Promise.all([
+      service.confirmAndImportBatch(cancelledPreview.planId),
+      service.confirmAndImportBatch(cancelledPreview.planId),
+    ])
+    stopAfterFirst()
+    assert.deepEqual(repeatedCancellation, cancelled)
+    assert.equal(cancelled.cancelled, true)
+    assert.equal(cancelled.reusedCount, 1)
+    assert.equal(service.cancelBatchImport(cancelledPreview.planId), false)
 
     const secondPreview = await service.createBatchPreviewPlan({ sourceKind: 'claude-code' })
     assert.equal(secondPreview.alreadyImportedCount, 2)

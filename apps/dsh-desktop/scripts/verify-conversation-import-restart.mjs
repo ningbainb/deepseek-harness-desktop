@@ -178,6 +178,22 @@ try {
       assert.equal(reused.workspaceId, item.workspaceId)
     }
     assert.deepEqual(await ids(), beforeReplay, 'replaying import must not add or replace a session')
+    phase = 'confirm the same batch twice'
+    const manualMappings = Object.fromEntries(secondScan.projects.map(project => [project.projectRef, workspace]))
+    const batch = await page.evaluate(options => window.dshDesktop.previewConversationImportBatch(options), {
+      sessionRefs: cases.map(item => item.path),
+      manualMappings,
+    })
+    assert.equal(batch.totalSessions, cases.length)
+    assert.equal(batch.alreadyImportedCount, cases.length)
+    const [batchResult, repeatedResult] = await page.evaluate(planId => Promise.all([
+      window.dshDesktop.confirmConversationImportBatch(planId),
+      window.dshDesktop.confirmConversationImportBatch(planId),
+    ]), batch.planId)
+    assert.deepEqual(repeatedResult, batchResult)
+    assert.equal(batchResult.failedCount, 0, batchResult.results.filter(item => !item.ok).map(item => item.error).join('\n'))
+    assert.equal(batchResult.reusedCount, cases.length)
+    assert.deepEqual(await ids(), beforeReplay, 'confirming the same batch twice must preserve the original sessions')
     phase = 'exit second process'
     await close()
     await new Promise(done => server.close(done))

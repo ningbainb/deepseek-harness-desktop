@@ -675,6 +675,7 @@ test('conversation import IPC exposes selected-root batch workflow and clone-saf
   const progressEvents = []
   const callbacks = []
   let progressListener
+  const batchResult = { ok: true, firstSessionId: 'session-1', firstWorkspaceId: 'workspace-1' }
   const service = {
     setSourceRoot: (kind, root) => {
       callbacks.push(['set-root', kind, root])
@@ -689,7 +690,7 @@ test('conversation import IPC exposes selected-root batch workflow and clone-saf
     createPreviewPlan: async () => ({ planId: 'plan-1' }),
     confirmAndImport: async () => ({ ok: true }),
     createBatchPreviewPlan: async (options) => ({ planId: 'batch-1', options }),
-    confirmAndImportBatch: async () => ({ ok: true, firstSessionId: 'session-1', firstWorkspaceId: 'workspace-1' }),
+    confirmAndImportBatch: async () => batchResult,
     cancelBatchImport: (planId) => planId === 'batch-1',
     searchContent: async () => [],
   }
@@ -732,11 +733,10 @@ test('conversation import IPC exposes selected-root batch workflow and clone-saf
       { planId: 'batch-1', options: { sourceKind: 'claude-code' } },
     )
     assert.deepEqual(await handlers.get('desktop:conversation-import-batch-cancel')({ sender }, 'batch-1'), true)
-    assert.deepEqual(await handlers.get('desktop:conversation-import-batch-confirm')({ sender }, 'batch-1'), {
-      ok: true,
-      firstSessionId: 'session-1',
-      firstWorkspaceId: 'workspace-1',
-    })
+    const confirm = handlers.get('desktop:conversation-import-batch-confirm')
+    assert.deepEqual(await Promise.all([confirm({ sender }, 'batch-1'), confirm({ sender }, 'batch-1')]), [
+      batchResult, batchResult,
+    ])
     assert.deepEqual(imported, [{
       ok: true,
       firstSessionId: 'session-1',

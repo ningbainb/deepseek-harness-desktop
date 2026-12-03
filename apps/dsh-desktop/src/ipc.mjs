@@ -840,15 +840,22 @@ export function registerDesktopIpc({
     if (!conversationImportService) throw new Error('conversation import service is unavailable')
     return await conversationImportService.createBatchPreviewPlan(options || {})
   })
+  const batchImportNotifications = new WeakMap()
   handle('desktop:conversation-import-batch-confirm', [main, extensions], async (_event, _surface, planId) => {
     if (!conversationImportService) throw new Error('conversation import service is unavailable')
     const result = await conversationImportService.confirmAndImportBatch(planId)
     if (typeof onConversationImportConfirmed === 'function' && result?.firstSessionId) {
-      await onConversationImportConfirmed({
-        ...result,
-        sessionId: result.firstSessionId,
-        workspaceId: result.firstWorkspaceId,
-      })
+      // Concurrent confirmations share the service result and its desktop notification.
+      let notification = batchImportNotifications.get(result)
+      if (!notification) {
+        notification = Promise.resolve().then(() => onConversationImportConfirmed({
+          ...result,
+          sessionId: result.firstSessionId,
+          workspaceId: result.firstWorkspaceId,
+        }))
+        batchImportNotifications.set(result, notification)
+      }
+      await notification
     }
     return result
   })
