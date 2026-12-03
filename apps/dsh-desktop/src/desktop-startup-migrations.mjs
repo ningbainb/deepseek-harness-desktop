@@ -1,6 +1,6 @@
-import { mkdir, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import { withFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
+import { withWritableFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
 import { isPlainRecord } from './plain-record.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
 
@@ -28,15 +28,14 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
     if (!commitPath) return operation()
     let operationFailed = false
     try {
-      await mkdir(migrationDirectory, { recursive: true, mode: 0o700 })
-      return await withFileLock(commitPath, async () => {
+      return await withWritableFileLock(commitPath, async () => {
         try {
           return await operation()
         } catch (error) {
           operationFailed = true
           throw error
         }
-      })
+      }, { dirMode: 0o700 })
     } catch (error) {
       if (!operationFailed && onLockError) return onLockError(error)
       throw error

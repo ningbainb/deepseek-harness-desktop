@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { rm } from 'node:fs/promises'
+import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
-import { withFileLock, writeFileAtomic, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { withWritableFileLock, writeFileAtomic, writeJsonAtomic } from './atomic-write-adapter.mjs'
 import { captureMigrationBackup, readVerifiedMigrationBackup } from './desktop-migration-backup.mjs'
 import { migrationJournalStates } from './desktop-migration-versions.mjs'
 import { isPlainRecord } from './plain-record.mjs'
@@ -72,9 +72,8 @@ export class DesktopMigrationJournal {
     }
   }
 
-  async #withJournalLock(operation) {
-    await mkdir(dirname(this.markerPath), { recursive: true, mode: this.#writeOptions.dirMode })
-    return withFileLock(this.markerPath, operation)
+  #withJournalLock(operation) {
+    return withWritableFileLock(this.markerPath, operation, { dirMode: this.#writeOptions.dirMode })
   }
 
   async prepare() {

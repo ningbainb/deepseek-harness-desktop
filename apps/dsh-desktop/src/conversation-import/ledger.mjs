@@ -5,11 +5,10 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { join, resolve } from 'node:path'
 
-import { withFileLock, writeFileAtomic } from '../atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writeFileAtomic } from '../atomic-write-adapter.mjs'
 import { readJsonIfPresent } from '../read-file-if-present.mjs'
 import { IMPORT_SCHEMA_VERSION_V2, LEDGER_STATUS } from './schema.mjs'
 
@@ -82,17 +81,16 @@ export class ImportLedgerStore {
     const dshHome = options.dshHome || process.env.DSH_HOME || join(homedir(), '.dsh')
     this.ledgerPath = options.ledgerPath || join(dshHome, 'state', 'external-conversation-imports-v2.json')
     this.v1LedgerPath = join(dshHome, 'state', 'external-conversation-imports-v1.json')
-    this._writes = Promise.resolve()
   }
 
   static makeKey(sourceKind, sourceSessionId, sourceFingerprint = '', mappingVersion = IMPORT_SCHEMA_VERSION_V2) {
     return `${sourceKind}:${sourceSessionId}:${sourceFingerprint || 'any'}:${mappingVersion}`
   }
 
-  async load() {
-    const current = await readLedger(this.ledgerPath)
+  async load(ledgerPath = this.ledgerPath, legacyPath = this.v1LedgerPath) {
+    const current = await readLedger(ledgerPath)
     if (current) return current
-    const v1Parsed = await readLedger(this.v1LedgerPath)
+    const v1Parsed = await readLedger(legacyPath)
     if (v1Parsed) {
       const migratedRecords = {}
       for (const [key, v1Rec] of Object.entries(v1Parsed.records)) {
@@ -229,22 +227,17 @@ export class ImportLedgerStore {
   }
 
   _updateRecord(key, update, signal) {
-    const write = this._writes.then(async () => {
+    const legacyPath = resolve(this.v1LedgerPath)
+    return runOrderedFileTransaction(this.ledgerPath, async path => {
+      const data = await this.load(path, legacyPath)
       signal?.throwIfAborted()
-      await mkdir(dirname(this.ledgerPath), { recursive: true })
-      return withFileLock(this.ledgerPath, async () => {
-        const data = await this.load()
-        signal?.throwIfAborted()
-        const previous = data.records[key]
-        const record = update(previous)
-        if (record !== previous) {
-          const next = { ...data, records: { ...data.records, [key]: record } }
-          await writeFileAtomic(this.ledgerPath, JSON.stringify(next, null, 2), { mode: 0o666 })
-        }
-        return record
-      }, { signal })
-    })
-    this._writes = write.catch(() => {})
-    return write
+      const previous = data.records[key]
+      const record = update(previous)
+      if (record !== previous) {
+        const next = { ...data, records: { ...data.records, [key]: record } }
+        await writeFileAtomic(path, JSON.stringify(next, null, 2), { mode: 0o666 })
+      }
+      return record
+    }, { signal })
   }
 }

@@ -121,7 +121,7 @@
       "path": "apps/dsh-desktop/src/atomic-write-adapter.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-atomic-write",
-      "line": 5,
+      "line": 6,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": true
@@ -8909,7 +8909,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/conversation-import/ledger.mjs",
-      "line": 82,
+      "line": 81,
       "operation": "DSH_HOME"
     },
     {

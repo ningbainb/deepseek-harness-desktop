@@ -2,8 +2,10 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { setImmediate as immediate } from 'node:timers/promises'
 import test from 'node:test'
 
+import { runOrderedFileOperation } from '../../src/atomic-write-adapter.mjs'
 import { ImportLedgerStore } from '../../src/conversation-import/ledger.mjs'
 import { LEDGER_STATUS } from '../../src/conversation-import/schema.mjs'
 
@@ -159,4 +161,38 @@ test('a previously loaded store preserves current malformed bytes and can retry 
   await writeFile(ledgerPath, previous)
   await ledger.recordImport(second)
   assert.equal(Object.keys((await ledger.load()).records).length, 2)
+})
+
+test('an import waits for the Desktop writer queue and cancellation leaves the next write usable', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ledger-ordered-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const ledger = new ImportLedgerStore({ dshHome: home })
+  const other = new ImportLedgerStore({ dshHome: home })
+  const pending = Promise.withResolvers()
+  const precedingWrite = runOrderedFileOperation(ledger.ledgerPath, () => pending.promise)
+  const controller = new AbortController()
+  const abortCheck = t.mock.method(controller.signal, 'throwIfAborted')
+  const record = { sourceKind: 'codex', sourceSessionId: 'source', sourceFingerprint: 'fp' }
+  const aborted = ledger.beginImport({ ...record, sessionId: 'cancelled-target', importId: 'cancelled' }, { signal: controller.signal })
+  let callerReleased = false
+  const observedAbort = assert.rejects(aborted, { name: 'AbortError' }).then(() => { callerReleased = true })
+  let followingWriteStarted = false
+  const followingWrite = runOrderedFileOperation(ledger.ledgerPath, () => { followingWriteStarted = true })
+  try {
+    await immediate()
+    assert.equal(abortCheck.mock.callCount(), 0, 'the queued import must not begin checking or opening its file')
+    controller.abort()
+    await immediate()
+    assert.equal(callerReleased, true, 'cancellation releases the caller while the preceding writer is still pending')
+    assert.equal(followingWriteStarted, false, 'cancellation does not let another write overtake the preceding writer')
+  } finally {
+    controller.abort()
+    pending.resolve()
+    await precedingWrite
+    await observedAbort
+    await followingWrite
+  }
+  const committed = await other.beginImport({ ...record, sessionId: 'next-target', importId: 'next' })
+  assert.equal(committed.sessionId, 'next-target')
+  assert.equal((await ledger.getRecord('codex', 'source', 'fp')).sessionId, 'next-target')
 })

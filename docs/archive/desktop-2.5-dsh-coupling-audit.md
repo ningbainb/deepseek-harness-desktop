@@ -29,7 +29,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | apps/dsh-desktop/scripts/verify-window-chrome.mjs | 10 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 12 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | apps/dsh-desktop/scripts/verify-workspace-relocation.mjs | 13 | static-import | @deepseek-ai/dsh-session | no | public-stable | no |
-| apps/dsh-desktop/src/atomic-write-adapter.mjs | 5 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | yes |
+| apps/dsh-desktop/src/atomic-write-adapter.mjs | 6 | static-import | @deepseek-ai/dsh-atomic-write | no | public-stable | yes |
 | apps/dsh-desktop/src/runtime-client-hmr.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | yes |
 | apps/dsh-desktop/src/runtime-community-index.mjs | 1 | static-import | @deepseek-ai/dsh-app-boot | no | public-stable | no |
 | apps/dsh-desktop/src/runtime-config-editor.mjs | 1 | static-import | @deepseek-ai/dsh-config-editor | no | public-stable | no |
@@ -1098,7 +1098,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 120 | profileDir |
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 194 | profileDir |
 | profile-home | apps/dsh-desktop/src/automatic-repair-runner.mjs | 194 | profileDir |
-| profile-home | apps/dsh-desktop/src/conversation-import/ledger.mjs | 82 | DSH_HOME |
+| profile-home | apps/dsh-desktop/src/conversation-import/ledger.mjs | 81 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 67 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 67 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/desktop-data-location.mjs | 70 | DSH_HOME |

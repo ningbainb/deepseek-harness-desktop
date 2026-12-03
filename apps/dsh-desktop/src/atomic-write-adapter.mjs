@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { addAbortListener } from 'node:events'
 import { mkdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
@@ -38,14 +39,31 @@ export async function runOrderedFileOperation(path, perform) {
 }
 
 /** Prepare the parent before locking a writable file. */
-export async function withWritableFileLock(path, perform, { dirMode } = {}) {
+export async function withWritableFileLock(path, perform, { dirMode, signal } = {}) {
+  signal?.throwIfAborted()
   await mkdir(dirname(path), { recursive: true, mode: dirMode })
-  return withFileLock(path, () => perform(path))
+  return withFileLock(path, () => perform(path), { signal })
 }
 
 /** Run a state transition in request order under the same lock across processes. */
-export function runOrderedFileTransaction(path, perform, options) {
-  return runOrderedFileOperation(path, absolute => withWritableFileLock(absolute, perform, options))
+export async function runOrderedFileTransaction(path, perform, { dirMode, signal } = {}) {
+  const locked = absolute => withWritableFileLock(absolute, perform, { dirMode, signal })
+  if (!signal) return runOrderedFileOperation(path, locked)
+  if (signal.aborted) throw signal.reason
+
+  // Let a queued caller leave immediately while keeping its place until prior writes settle.
+  // Once the operation starts, the SDK and the caller own cancellation and commit semantics.
+  const abort = Promise.withResolvers()
+  const listener = addAbortListener(signal, () => abort.reject(signal.reason))
+  try {
+    const operation = runOrderedFileOperation(path, absolute => {
+      listener[Symbol.dispose]()
+      return locked(absolute)
+    })
+    return await Promise.race([operation, abort.promise])
+  } finally {
+    listener[Symbol.dispose]()
+  }
 }
 
 /** Publish whole-file replacements to the same path in Desktop request order. */
