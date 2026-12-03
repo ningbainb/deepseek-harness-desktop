@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -49,7 +49,7 @@ test('promotion selects only the completed native preflight for the exact releas
 const describe = (file, data) => ({ file, size: Buffer.byteLength(data), sha256: createHash('sha256').update(data).digest('hex') })
 
 async function assetFixture(context) {
-  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-promotion-'))
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'dsh-release-promotion-')))
   context.after(() => rm(directory, { recursive: true, force: true }))
   const nativeDirectory = join(directory, 'native')
   const qaDirectory = join(directory, 'qa')
