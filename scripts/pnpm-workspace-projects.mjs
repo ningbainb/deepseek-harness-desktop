@@ -34,7 +34,13 @@ export function pnpmInvocation(args) {
 
 export function listPnpmWorkspaceProjects(root) {
   const [command, args] = pnpmInvocation(['-r', 'list', '--depth', '-1', '--json'])
-  const json = execFileSync(command, args, { cwd: root, encoding: 'utf8', windowsHide: true })
+  let json
+  try {
+    json = execFileSync(command, args, { cwd: root, encoding: 'utf8', windowsHide: true })
+  } catch (cause) {
+    const diagnostic = [cause.stderr, cause.stdout].filter(Boolean).join('\n').trim()
+    throw new Error('Could not list pnpm projects in ' + root + (diagnostic ? ': ' + diagnostic.slice(-2000) : ''), { cause })
+  }
   return readPnpmWorkspaceProjects(root, JSON.parse(json))
 }
 

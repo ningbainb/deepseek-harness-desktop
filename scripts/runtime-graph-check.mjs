@@ -34,7 +34,7 @@
  * - It only inspects identity-sensitive packages. Build/test-only tooling
  *   (tsdown, vitest, typescript, jsdom) is allowed to have several versions.
  * - The identity-sensitive list is DERIVED from the real runtime graph (Desktop
- *   app `dependencies` plus workspace packages' runtime `dependencies`). It is
+ *   app and plugin workspaces' required and optional dependencies). It is
  *   never hard-coded here, so adding a runtime dependency needs no edit to this
  *   file to stay protected.
  * - A missing resolution is a FAILURE, not a silent pass. If the lockfile cannot
@@ -54,7 +54,7 @@
 
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { familyPackageManifests } from './family-package-manifests.mjs'
+import { listPnpmWorkspaceProjects } from './pnpm-workspace-projects.mjs'
 import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
@@ -66,6 +66,12 @@ const { parse } = createRequire(new URL('../apps/dsh-desktop/package.json', impo
  * The version may carry a pnpm peer-resolution suffix such as `(react@18.3.1)`.
  */
 const PACKAGE_ENTRY = /^((?:@[^/@]+\/)?[^@]+)@(.+)$/u
+
+function installedPackageName(name, specifier) {
+  if (typeof specifier !== 'string' || !specifier.startsWith('npm:')) return name
+  const alias = specifier.slice('npm:'.length)
+  return PACKAGE_ENTRY.exec(alias)?.[1] ?? alias
+}
 
 const PROBLEM = Object.freeze({
   MULTIPLE_VERSIONS: 'multiple-versions',
@@ -144,19 +150,21 @@ export function parseLockfileImporters(lockfileText) {
 /**
  * Derive the identity-sensitive package list from real runtime manifests.
  *
- * Only `dependencies` counts, never `devDependencies`: plugin packages declare
+ * Required and optional dependencies count. Plugin packages may declare
  * the @deepseek-ai/* SDK in devDependencies purely for typechecking, and the
  * bundle keeps those external (see `neverBundle` in shared/tsdown.client.ts),
  * so they never enter a Runtime.
  *
- * @param {{ name?: string, dependencies?: Record<string,string> }[]} manifests
+ * @param {{ dependencies?: Record<string,string>, optionalDependencies?: Record<string,string> }[]} manifests
  * @returns {string[]} sorted identity-sensitive package names
  */
 export function collectIdentityPackages(manifests) {
   const identity = new Set()
   for (const manifest of manifests ?? []) {
-    for (const name of Object.keys(manifest?.dependencies ?? {})) {
-      if (name.startsWith('@deepseek-ai/')) identity.add(name)
+    const runtimeDependencies = { ...manifest?.dependencies, ...manifest?.optionalDependencies }
+    for (const [name, specifier] of Object.entries(runtimeDependencies)) {
+      const target = installedPackageName(name, specifier)
+      if (target.startsWith('@deepseek-ai/')) identity.add(target)
     }
   }
   return [...identity].sort()
@@ -202,16 +210,14 @@ export function checkRuntimeIdentityGraph({ lockfileText, identityPackages = [] 
   return problems
 }
 
-/** Workspace manifests whose `dependencies` describe a real Runtime graph. */
+/** Desktop and selected plugin workspaces share the Desktop Runtime. */
 export function runtimeManifests(root) {
-  const files = [join(root, 'apps/dsh-desktop/package.json'), ...familyPackageManifests(root, { followLinks: false })]
-  return files.map(file => {
-    try {
-      return JSON.parse(readFileSync(file, 'utf8'))
-    } catch (cause) {
-      throw new Error(`Cannot read runtime manifest ${file}`, { cause })
-    }
-  })
+  const workspaces = listPnpmWorkspaceProjects(root)
+  const desktop = workspaces.find(project => project.directory === 'apps/dsh-desktop')
+  if (!desktop) throw new Error('apps/dsh-desktop/package.json is missing from the pnpm project list')
+  return [desktop.manifest, ...workspaces
+    .filter(project => project.directory.startsWith('packages/'))
+    .map(project => project.manifest)]
 }
 
 const isCli = process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url
@@ -238,9 +244,11 @@ if (isCli) {
   const consumersOf = (name) => {
     const found = []
     for (const [importer, deps] of importers) {
-      const dep = deps.get(name)
-      if (dep) found.push(`- ${importer} (${dep.section}) declares "${dep.specifier}"`
-        + (dep.version ? `, resolved "${dep.version}"` : ''))
+      for (const [declared, dep] of deps) {
+        if (installedPackageName(declared, dep.specifier) !== name) continue
+        found.push(`- ${importer} (${dep.section}) declares ${declared} "${dep.specifier}"`
+          + (dep.version ? `, resolved "${dep.version}"` : ''))
+      }
     }
     return found
   }

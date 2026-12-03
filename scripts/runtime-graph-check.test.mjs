@@ -105,6 +105,13 @@ describe('parseLockfileImporters', () => {
 })
 
 describe('collectIdentityPackages', () => {
+  test('protects optional SDK packages and the canonical targets of npm aliases', () => {
+    assert.deepEqual(collectIdentityPackages([{
+      dependencies: { 'error-api': 'npm:@deepseek-ai/dsh-error@0.1.2' },
+      optionalDependencies: { '@deepseek-ai/dsh-tools': '0.1.2' },
+      devDependencies: { 'session-test': 'npm:@deepseek-ai/dsh-session@0.1.2' },
+    }]), ['@deepseek-ai/dsh-error', '@deepseek-ai/dsh-tools'])
+  })
   test('takes runtime dependencies only, never devDependencies', () => {
     const identity = collectIdentityPackages([
       { name: 'app', dependencies: { '@deepseek-ai/dsh-tools': '0.1.1-rc.1' } },
@@ -292,6 +299,8 @@ describe('checkRuntimeIdentityGraph', () => {
 test('runtime inventory rejects missing Desktop and malformed plugin manifests', t => {
   const root = mkdtempSync(join(tmpdir(), 'runtime-manifests-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
+  writeFileSync(join(root, 'package.json'), '{"name":"workspace-fixture","private":true}')
+  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages: ["apps/*", "packages/*"]\n')
   assert.throws(() => runtimeManifests(root), /dsh-desktop.*package.json/)
   const desktop = join(root, 'apps/dsh-desktop')
   mkdirSync(desktop, { recursive: true })
@@ -301,4 +310,19 @@ test('runtime inventory rejects missing Desktop and malformed plugin manifests',
   assert.deepEqual(runtimeManifests(root), [{ name: 'desktop' }])
   writeFileSync(join(plugin, 'package.json'), '{invalid')
   assert.throws(() => runtimeManifests(root), /dsh-example.*package.json/)
+})
+
+test('runtime inventory honors the pnpm project list while keeping separately deployed apps out', t => {
+  const root = mkdtempSync(join(tmpdir(), 'runtime-manifests-scoped-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  writeFileSync(join(root, 'package.json'), '{"name":"workspace-fixture","private":true}')
+  writeFileSync(join(root, 'pnpm-workspace.yaml'), 'packages: ["apps/*", "packages/**", "!packages/old"]\n')
+  for (const [dir, name] of [
+    ['apps/dsh-desktop', 'desktop'], ['apps/worker', 'worker'],
+    ['packages/old', 'old'], ['packages/nested/example', 'example'],
+  ]) {
+    mkdirSync(join(root, dir), { recursive: true })
+    writeFileSync(join(root, dir, 'package.json'), JSON.stringify({ name }))
+  }
+  assert.deepEqual(runtimeManifests(root).map(manifest => manifest.name).sort(), ['desktop', 'example'])
 })
