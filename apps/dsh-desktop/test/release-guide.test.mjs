@@ -113,6 +113,22 @@ test('ReleaseGuideStore claims only once per version, handles concurrency, and t
   }
 })
 
+test('release guide stores share one claim and retain the pending notice for a different release', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-guide-concurrent-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const path = join(directory, 'state.json')
+  const first = new ReleaseGuideStore({ path })
+  const second = new ReleaseGuideStore({ path })
+  assert.deepEqual(await Promise.all([first.claim(RELEASE_GUIDE_VERSION), second.claim(RELEASE_GUIDE_VERSION)]), [true, false])
+
+  const otherRelease = { pendingVersion: '6.1.0', progressVersion: '6.1.0', completedTurns: ['a'.repeat(64)] }
+  await writeFile(path, JSON.stringify({ schemaVersion: 1, shownVersions: [], ...otherRelease }))
+  assert.equal(await second.markSeen(RELEASE_GUIDE_VERSION), true)
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
+    schemaVersion: 1, shownVersions: [RELEASE_GUIDE_VERSION], ...otherRelease,
+  })
+})
+
 test('release guide surface script renders 4 cards, triggers dock actions, and closes on Escape', async () => {
   const dom = new JSDOM('<!doctype html><html lang="zh-CN"><body></body></html>', { url: 'https://desktop.invalid' })
   const { window } = dom

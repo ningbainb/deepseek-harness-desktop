@@ -23,18 +23,23 @@ async function replaceFile(path, content, options) {
   }
 }
 
-/** Publish whole-file replacements to the same path in Desktop request order. */
-export async function writeOrderedFileAtomic(path, content, options = { mode: 0o666 }) {
+/** Serialize operations on one absolute path. An operation may write directly under its own lock. */
+export async function runOrderedFileOperation(path, perform) {
   const absolute = resolve(path)
   const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute
   const previous = pendingWrites.get(key) ?? Promise.resolve()
-  const operation = previous.catch(() => {}).then(() => replaceFile(absolute, content, options))
+  const operation = previous.catch(() => {}).then(() => perform(absolute))
   pendingWrites.set(key, operation)
   try {
-    await operation
+    return await operation
   } finally {
     if (pendingWrites.get(key) === operation) pendingWrites.delete(key)
   }
+}
+
+/** Publish whole-file replacements to the same path in Desktop request order. */
+export function writeOrderedFileAtomic(path, content, options = { mode: 0o666 }) {
+  return runOrderedFileOperation(path, absolute => replaceFile(absolute, content, options))
 }
 
 function serializeJson(value) {

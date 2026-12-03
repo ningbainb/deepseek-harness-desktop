@@ -488,8 +488,6 @@ export function getReleaseGuide(version = RELEASE_GUIDE_VERSION) {
 }
 
 export class ReleaseGuideStore {
-  #operation = Promise.resolve()
-
   constructor({ path, targetVersion = RELEASE_GUIDE_VERSION } = {}) {
     if (!path) throw new TypeError('release guide state path is required')
     this.path = path
@@ -513,12 +511,8 @@ export class ReleaseGuideStore {
   }
 
   #update(currentVersion, update) {
-    const operation = this.#operation.then(() => {
-      if (currentVersion !== this.targetVersion || !getReleaseGuide(currentVersion)) return false
-      return update()
-    })
-    this.#operation = operation.catch(() => {})
-    return operation
+    if (currentVersion !== this.targetVersion || !getReleaseGuide(currentVersion)) return Promise.resolve(false)
+    return update()
   }
 }
 

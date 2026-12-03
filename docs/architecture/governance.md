@@ -131,6 +131,7 @@
 85. 连接器目录使用现有 SemVer 库比较 Desktop 版本门槛，与更新器共用优先级规则。目录发布 Schema 与实际读取共用规范版本格式的回归，覆盖数字预发布标识及构建元数据。
 86. 终端 Shell 偏好由 Desktop 原子写入器发布。同一实例按保存顺序提交，多个实例各自使用独立的同目录临时文件。既有紧凑 JSON 格式和权限沿用原契约。
 87. Desktop 对同一路径的整文件替换在进程内按请求顺序发布，共用原子替换与暂存清理。各偏好存储保有输入验证和文件格式，依赖读取旧值的事务继续使用原有文件锁。
+88. 升级指南、点赞提示和启动检查共用版本提示历史的正常化规则。历史认领和成功对话计数按目标文件排队，在 SDK 文件锁内读取、判定和发布。认领只清理匹配版本的待展示标记和进度，计数沿用单版本格式。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
@@ -148,7 +149,7 @@
 | Git 分支选择器 | dsh-git-graph 的 BranchChip 与 slot-contracts | 工具栏使用当前会话的工作区。切换、创建、搜索分支和打开图谱沿用原宿主接口。历史源码类型仍从原位置导出。 |
 | 工作区 Git 子进程 | shared/host/workspace-git-env.ts | AionUI 和 Git 图谱分别保留执行、错误及重试策略。共享实现清除继承的仓库定位和整组索引配置变量，让 Git 使用所选目录。 |
 | Profile 文件与目录项 | 桌面 profile-files.mjs | Profile 准备、隔离恢复、插件暂存与归档共用目录项存在性判定。检查保留断链，只有 ENOENT 表示缺失。事务路径另按原有平台策略刷盘，各自负责回滚次序。 |
-| 首次提示与版本引导 | 桌面 version-prompt-state.mjs | 星标提示和更新引导各自串行处理自己的状态文件，共用已展示的版本历史、原子写入及认领规则。升级引导独立处理 pending 状态。 |
+| 首次提示与版本引导 | 桌面 version-prompt-state.mjs | 两种提示保留各自状态文件，共用按目标文件排队的读改写事务与版本历史。最新版进度只记录去重后的三个成功对话，认领按版本消费待展示状态。 |
 | 本地 HTTP 来源 | shared/host/loopback-request.ts | 七个独立 npm 包分别携带同一检查函数。路由先核对 socket、Host、浏览器来源，再按自己的主体、令牌或请求头契约授权。CI 验证每个受管副本。 |
 | 回环 URL 主机名 | shared/host/loopback-hostname.ts | Settings Bridge 与 Remote Web 共用 WHATWG URL 标准化后的主机名判定。请求授权和 socket 信任仍由各自路由决定。 |
 | 本地路由 JSON 应答 | shared/host 的 private-json-response.ts、no-store-json-response.ts、no-referrer-json-response.ts | 三份源分别对应既有响应头及失败时序。允许调用方在序列化失败后返回错误的路由，沿用先序列化的应答函数。独立 npm 发布使用 CI 检查的受管副本。 |

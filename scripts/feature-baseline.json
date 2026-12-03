@@ -1721,6 +1721,7 @@
         "bilingual-current-version-cards",
         "bilingual-cumulative-change-list-with-count-and-keyboard-topic-navigation",
         "shown-once-per-version",
+        "version-prompt-claims-are-atomic-across-store-instances",
         "reopen-from-help-menu",
         "native-responsive-highlight-cards-with-single-column-on-narrow-windows",
         "keyboard-dismiss-returns-to-opener-without-stealing-action-focus",
@@ -1742,7 +1743,8 @@
         "offline-author-url-qr",
         "optional-sponsorship-with-dismiss",
         "completed-deliverable-only-turns-count-toward-the-local-star-prompt",
-        "release-star-prompt-waits-for-three-distinct-completed-user-conversations"
+        "release-star-prompt-waits-for-three-distinct-completed-user-conversations",
+        "parallel-star-progress-preserves-distinct-successful-turns"
       ]
     },
     {

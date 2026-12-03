@@ -76,6 +76,16 @@ test('star prompt claims only the current release once, including concurrent cal
   }
 })
 
+test('star prompt does not lose successful turns recorded by different stores', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-star-concurrent-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const path = join(directory, 'state.json')
+  const stores = Array.from({ length: 3 }, () => new StarPromptStore({ path }))
+  assert.deepEqual(await Promise.all(stores.map((store, turn) => store.recordSuccess('shared-session', turn))), [false, false, true])
+  assert.deepEqual(await Promise.all(stores.map(store => store.claim(STAR_PROMPT_VERSION))), [true, false, false])
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), { schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] })
+})
+
 test('star prompt shows once after upgrading a profile that already saw 3.4.0', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-star-prompt-upgrade-'))
   const path = join(directory, 'state.json')

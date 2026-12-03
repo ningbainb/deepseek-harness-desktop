@@ -141,6 +141,7 @@ import { installSettingsWindow } from './settings-window.mjs'
 import { exportStartupDiagnostics } from './startup-diagnostics.mjs'
 import { SettingsWindowStateStore } from './settings-window-state.mjs'
 import { applyStarPromptSurface, installStarPromptSurface, STAR_PROMPT_VERSION, StarPromptStore } from './star-prompt.mjs'
+import { readVersionPromptState } from './version-prompt-state.mjs'
 import { applyReleaseGuideSurface, getReleaseGuide, installReleaseGuideSurface, RELEASE_GUIDE_VERSION, ReleaseGuideStore } from './release-guide.mjs'
 import { createDesktopTerminalPanel } from './terminal-window.mjs'
 import { TerminalShellPreferencesStore } from './terminal-shell-preferences.mjs'
@@ -1333,14 +1334,11 @@ export async function startElectronApp(metadata) {
   let starPromptPreSeededForCurrentRelease = false
   let starPromptHadPriorRelease = false
   try {
-    const parsedStarState = JSON.parse(await readFile(starPromptStatePath, 'utf8'))
-    const shownVersions = Array.isArray(parsedStarState?.shownVersions) ? parsedStarState.shownVersions : []
+    const { shownVersions } = await readVersionPromptState(starPromptStatePath)
     starPromptPreSeededForCurrentRelease = shownVersions.includes(STAR_PROMPT_VERSION)
     starPromptHadPriorRelease = shownVersions.length > 0 && !starPromptPreSeededForCurrentRelease
   } catch (error) {
-    if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) {
-      await logStore.append(`[star-prompt] failed to inspect pre-seeded state: ${error instanceof Error ? error.message : String(error)}`)
-    }
+    await logStore.append(`[star-prompt] failed to inspect pre-seeded state: ${error instanceof Error ? error.message : String(error)}`)
   }
   let starPromptClaimedThisSession = false
   const openReleaseGuideSurface = async () => {

@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
 import { DESKTOP_MANIFEST_VERSION } from './app-version.mjs'
 import { deferModalReveal } from './modal-reveal.mjs'
 import { AFDIAN_SPONSOR_URL } from './community-links.mjs'
 import { renderQrDataUrl } from './optional-integrations.mjs'
-import { claimVersionPrompt } from './version-prompt-state.mjs'
-import { writeJsonAtomic } from './atomic-write-adapter.mjs'
+import {
+  readVersionPromptState,
+  STAR_PROMPT_SUCCESSFUL_TURNS_REQUIRED,
+  updateVersionPromptState,
+  withVersionPromptShown,
+} from './version-prompt-state.mjs'
 
 let sponsorQr
 export function renderSponsorQr() {
@@ -15,24 +18,12 @@ export function renderSponsorQr() {
 // Follow the shipped Desktop manifest so release bumps cannot leave this prompt stale.
 export const STAR_PROMPT_VERSION = DESKTOP_MANIFEST_VERSION
 const STAR_PROMPT_SURFACE_ID = 'dsh-desktop-star-prompt'
-const SUCCESSFUL_TURNS_REQUIRED = 3
 
-async function readStarPromptState(path, version) {
-  let state
-  try { state = JSON.parse(await readFile(path, 'utf8')) } catch (error) {
-    if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
-  }
-  const shownVersions = Array.isArray(state?.shownVersions)
-    ? [...new Set(state.shownVersions.filter(item => typeof item === 'string').slice(-32))]
-    : []
-  const completedTurns = state?.progressVersion === version && Array.isArray(state.completedTurns)
-    ? [...new Set(state.completedTurns.filter(item => typeof item === 'string' && /^[a-f0-9]{64}$/u.test(item)))].slice(0, SUCCESSFUL_TURNS_REQUIRED)
-    : []
-  return { shownVersions, completedTurns }
+function completedTurnsForVersion(state, version) {
+  return state.progressVersion === version ? state.completedTurns ?? [] : []
 }
 
 export class StarPromptStore {
-  #operation = Promise.resolve()
   #shown = false
 
   constructor({ path, targetVersion = STAR_PROMPT_VERSION } = {}) {
@@ -41,47 +32,39 @@ export class StarPromptStore {
     this.targetVersion = targetVersion
   }
 
-  #serialize(action) {
-    const operation = this.#operation.then(action)
-    this.#operation = operation.catch(() => {})
-    return operation
-  }
-
   recordSuccess(sessionId, turn) {
-    if (typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 128
+    if (this.#shown || typeof sessionId !== 'string' || sessionId.length === 0 || sessionId.length > 128
       || !Number.isSafeInteger(turn) || turn < 0) return Promise.resolve(false)
-    return this.#serialize(async () => {
-      if (this.#shown) return false
-      const { shownVersions, completedTurns } = await readStarPromptState(this.path, this.targetVersion)
-      this.#shown = shownVersions.includes(this.targetVersion)
-      if (this.#shown || completedTurns.length >= SUCCESSFUL_TURNS_REQUIRED) return false
+    return updateVersionPromptState(this.path, state => {
+      this.#shown = state.shownVersions.includes(this.targetVersion)
+      const completedTurns = completedTurnsForVersion(state, this.targetVersion)
+      if (this.#shown || completedTurns.length >= STAR_PROMPT_SUCCESSFUL_TURNS_REQUIRED) return { result: false }
       const key = createHash('sha256').update(JSON.stringify([sessionId, turn])).digest('hex')
-      if (completedTurns.includes(key)) return false
+      if (completedTurns.includes(key)) return { result: false }
       completedTurns.push(key)
-      await writeJsonAtomic(this.path, { schemaVersion: 1, shownVersions, progressVersion: this.targetVersion, completedTurns })
-      return completedTurns.length === SUCCESSFUL_TURNS_REQUIRED
+      return {
+        result: completedTurns.length === STAR_PROMPT_SUCCESSFUL_TURNS_REQUIRED,
+        next: { ...state, progressVersion: this.targetVersion, completedTurns },
+      }
     })
   }
 
-  claim(currentVersion) {
-    return this.#serialize(async () => {
-      if (currentVersion !== this.targetVersion) return false
-      const { shownVersions, completedTurns } = await readStarPromptState(this.path, currentVersion)
-      this.#shown = shownVersions.includes(currentVersion)
-      if (this.#shown || completedTurns.length < SUCCESSFUL_TURNS_REQUIRED) return false
-      const claimed = await claimVersionPrompt(this.path, currentVersion)
-      this.#shown = true
-      return claimed
+  async claim(currentVersion) {
+    if (currentVersion !== this.targetVersion) return false
+    const claimed = await updateVersionPromptState(this.path, state => {
+      this.#shown = state.shownVersions.includes(currentVersion)
+      if (this.#shown || completedTurnsForVersion(state, currentVersion).length < STAR_PROMPT_SUCCESSFUL_TURNS_REQUIRED) return { result: false }
+      return { result: true, next: withVersionPromptShown(state, currentVersion) }
     })
+    if (claimed) this.#shown = true
+    return claimed
   }
 
-  isEligible() {
-    return this.#serialize(async () => {
-      if (this.#shown) return false
-      const { shownVersions, completedTurns } = await readStarPromptState(this.path, this.targetVersion)
-      this.#shown = shownVersions.includes(this.targetVersion)
-      return !this.#shown && completedTurns.length >= SUCCESSFUL_TURNS_REQUIRED
-    })
+  async isEligible() {
+    if (this.#shown) return false
+    const state = await readVersionPromptState(this.path)
+    this.#shown = state.shownVersions.includes(this.targetVersion)
+    return !this.#shown && completedTurnsForVersion(state, this.targetVersion).length >= STAR_PROMPT_SUCCESSFUL_TURNS_REQUIRED
   }
 }
 
