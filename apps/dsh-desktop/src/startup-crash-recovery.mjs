@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
-import { chmod, lstat, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
 import { writeFileAtomic } from './atomic-write-adapter.mjs'
 import { DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation } from './desktop-data-location.mjs'
+import { listMigrationSettingsBackups } from './desktop-migration-backup.mjs'
 import { lstatIfPresent } from './profile-files.mjs'
 
 const BACKUP_INFIXES = Object.freeze(['.bak-', '.backup-', '.previous-'])
@@ -175,38 +176,6 @@ export async function recoverAtomicWriteBackup(targetPath, {
   return { action: 'unchanged' }
 }
 
-async function discoverCommunitySettingsBackups(dshHome) {
-  const backupsRoot = join(dshHome, 'community', 'backups')
-  const paths = []
-  let versions
-  try {
-    versions = await readdir(backupsRoot, { withFileTypes: true })
-  } catch {
-    return paths
-  }
-  for (const ver of versions) {
-    if (!ver.isDirectory()) continue
-    const verDir = join(backupsRoot, ver.name)
-    let ids
-    try {
-      ids = await readdir(verDir, { withFileTypes: true })
-    } catch {
-      continue
-    }
-    for (const id of ids) {
-      if (!id.isDirectory()) continue
-      const candidate = join(verDir, id.name, 'settings.yaml')
-      try {
-        const info = await stat(candidate)
-        if (info.isFile()) paths.push(candidate)
-      } catch {
-        // Ignore missing settings backup.
-      }
-    }
-  }
-  return paths
-}
-
 /**
  * Self-heal interrupted atomic writes and NTFS zero-byte / all-NUL corruptions
  * across Desktop `userData` and `dshHome` before startup reads them.
@@ -282,7 +251,7 @@ export async function recoverPowerLossStartupState({
       onlyRecoverPowerLossBytes: true,
       quarantineIfCorrupt: false,
     })
-    const settingsExtra = await discoverCommunitySettingsBackups(dshHome).catch(() => [])
+    const settingsExtra = await listMigrationSettingsBackups(dshHome)
     targets.push({
       label: 'settings.yaml',
       path: join(dshHome, 'settings.yaml'),

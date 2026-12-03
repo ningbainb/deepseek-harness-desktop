@@ -63,7 +63,7 @@ const DATA_DOMAINS = Object.freeze([
   'tasks-runs-evidence', 'automation', 'ssh-qq-remote', 'window-theme-preferences', 'local-search-index',
   'workspace-checkpoints', 'privacy-policy', 'workbench-host-bookmarks', 'im-channel-settings',
   'nbfast-settings', 'windows-control-settings', 'desktop-control-center', 'conversation-import-ledger',
-  'desktop-data-relocation',
+  'desktop-data-relocation', 'desktop-migration-snapshots',
 ])
 
 function parse(root, path) {
