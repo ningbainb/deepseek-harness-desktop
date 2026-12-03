@@ -139,7 +139,6 @@ export class CodexAdapter extends ExternalConversationAdapter {
   constructor(options = {}) {
     super(SOURCE_KINDS.CODEX, 'Codex')
     this.customRootDir = options.rootDir
-    this._sessionIndexCache = undefined
   }
 
   resolveRootDir() {
@@ -219,27 +218,6 @@ export class CodexAdapter extends ExternalConversationAdapter {
     return indexMap
   }
 
-  async _getSessionIndex(root, signal) {
-    const indexPath = join(root, 'session_index.jsonl')
-    const current = await stat(indexPath, { bigint: true }).catch(() => undefined)
-    signal?.throwIfAborted()
-    const cached = this._sessionIndexCache
-    // Index rewrites can preserve the size and mtime. Track the filesystem's
-    // change time and file identity as well, including atomic replacements.
-    if (
-      cached?.root === root
-      && cached.stats?.dev === current?.dev
-      && cached.stats?.ino === current?.ino
-      && cached.stats?.size === current?.size
-      && cached.stats?.mtimeNs === current?.mtimeNs
-      && cached.stats?.ctimeNs === current?.ctimeNs
-    ) {
-      return cached.map
-    }
-    const map = await this._loadSessionIndex(root, signal)
-    this._sessionIndexCache = { root, stats: current, map }
-    return map
-  }
   async _peekSessionFast(filePath, indexMap, globalState, captureTranscriptPrefix) {
     let title = ''
     let titleIsGeneric = false
@@ -412,7 +390,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
   }
 
   async _scanAndIndex(root, options = {}) {
-    const indexMap = await this._getSessionIndex(root)
+    const indexMap = await this._loadSessionIndex(root)
     const globalState = await this._loadGlobalState(root)
     const projectsMap = new Map()
     const sessionMap = new Map()
@@ -539,11 +517,18 @@ export class CodexAdapter extends ExternalConversationAdapter {
 
     const sourceSessionId = sessionIdFromRef(sessionRef)
     const sourceRoot = options.rootDir ? resolve(options.rootDir) : this.resolveRootDir()
-    const sessionIndex = await this._getSessionIndex(sourceRoot, signal)
     const sessionIndexId = basename(sessionRef).match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/iu)?.[1]
-    const indexedTitle = sessionIndexId
-      ? (sessionIndex.get(sessionIndexId)?.title || sessionIndex.get(sessionIndexId.toLowerCase())?.title || '')
-      : ''
+    let indexedTitle = ''
+    if (sessionIndexId) {
+      // Each scan or preview reads the index. A batch can share that read within its own run.
+      const indexes = options.sourceIndexSnapshots
+      let index = indexes?.get(sourceRoot)
+      if (!index) {
+        index = await this._loadSessionIndex(sourceRoot, signal)
+        indexes?.set(sourceRoot, index)
+      }
+      indexedTitle = index.get(sessionIndexId)?.title || index.get(sessionIndexId.toLowerCase())?.title || ''
+    }
     const events = []
     const messages = []
     const referencedFiles = new Set()

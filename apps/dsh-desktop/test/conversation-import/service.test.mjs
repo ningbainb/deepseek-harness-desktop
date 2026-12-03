@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import fsPromises, { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -380,6 +380,26 @@ test('Codex import refreshes a rewritten session index with the same size and ti
   const listing = await service.discoverAll()
   const session = listing.projects.flatMap(p => p.sessions).find(s => s.sessionRef === sessionRef)
   assert.equal(session.title, 'Other title')
+
+  // Some filesystems can continue reporting the previous metadata after a rewrite.
+  const readStat = fsPromises.stat
+  const stableIndexStats = await readStat(indexPath, { bigint: true })
+  const indexStat = t.mock.method(fsPromises, 'stat', (path, options) => {
+    if (path === indexPath && options?.bigint) return Promise.resolve(stableIndexStats)
+    return readStat(path, options)
+  })
+  syncBuiltinESMExports()
+  try {
+    const rewritten = await rewriteIndex('Third title')
+    assert.equal(rewritten.size, original.size)
+    assert.equal(rewritten.mtimeMs, original.mtimeMs)
+    assert.equal((await preview()).sessionTitle, 'Third title')
+    const rescanned = (await service.discoverAll()).projects.flatMap(p => p.sessions).find(s => s.sessionRef === sessionRef)
+    assert.equal(rescanned.title, 'Third title')
+  } finally {
+    indexStat.mock.restore()
+    syncBuiltinESMExports()
+  }
 })
 
 test('overlapping Codex scans keep each result tied to its own transcript snapshot', async t => {

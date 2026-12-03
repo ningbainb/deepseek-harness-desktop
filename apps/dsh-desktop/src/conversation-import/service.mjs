@@ -280,6 +280,7 @@ export class ConversationImportService {
     const { planId } = plan
     const total = plan.items.length
     const results = []
+    const sourceIndexSnapshots = new Map()
     let completed = 0
     let importedCount = 0
     let reusedCount = 0
@@ -299,6 +300,7 @@ export class ConversationImportService {
           signal.throwIfAborted()
           const conversation = await adapter.readConversation(safeSessionRef, {
             rootDir: item.sourceRootDir,
+            sourceIndexSnapshots,
             signal,
           })
           signal.throwIfAborted()

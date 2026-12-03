@@ -1018,6 +1018,7 @@
         "anonymous-conversation-skill-funnel-metrics",
         "conversation-import-surface-metric",
         "conversation-import-detects-transcript-and-index-rewrites-with-preserved-file-mtime-and-size",
+        "codex-conversation-import-reads-the-index-without-file-metadata-cache",
         "codex-conversation-import-keeps-projects-and-sessions-together-across-overlapping-scans",
         "conversation-batch-import-shares-execution-cancellation-and-desktop-notification",
         "conversation-batch-import-checks-preview-expiry-before-start-and-revalidates-each-source",

@@ -186,7 +186,13 @@ test('batch import scans a selected Codex folder and groups sessions by their or
     await mkdir(join(sourceRoot, 'archived_sessions'), { recursive: true })
     await mkdir(targetWorkspace, { recursive: true })
 
-    for (const [name, title] of [['one', 'Codex first task'], ['two', 'Codex second task']]) {
+    const indexedSessions = [
+      ['019cc284-7ad8-7713-8ed9-128157054d82', 'Codex first task'],
+      ['019cc284-7ad8-7713-8ed9-128157054d83', 'Codex second task'],
+    ]
+    await writeFile(join(sourceRoot, 'session_index.jsonl'), indexedSessions.map(([id, title]) =>
+      JSON.stringify({ id, thread_name: title + ' (indexed)' })).join('\n'))
+    for (const [name, title] of indexedSessions) {
       await writeFile(join(sessionsDir, `${name}.jsonl`), [
         JSON.stringify({ type: 'session_meta', payload: { cwd: targetWorkspace } }),
         JSON.stringify({ type: 'response_item', payload: {
@@ -268,9 +274,14 @@ test('batch import scans a selected Codex folder and groups sessions by their or
     assert.equal(peekTranscript.mock.callCount(), 0)
     peekTranscript.mock.restore()
 
+    const readIndex = t.mock.method(service.discovery.getAdapter('codex'), '_loadSessionIndex')
     const result = await service.confirmAndImportBatch(preview.planId)
     assert.equal(result.ok, true)
     assert.equal(result.importedCount, 3)
+    assert.equal(readIndex.mock.callCount(), 1)
+    assert.deepEqual(result.results.map(item => item.sessionTitle).sort(), [
+      'Codex archived task', 'Codex first task (indexed)', 'Codex second task (indexed)',
+    ])
     assert.equal(workspaceCount, 1)
     assert.equal(sessions.size, 3)
     assert.equal(workspaces[0].sessionIds.length, 3)
