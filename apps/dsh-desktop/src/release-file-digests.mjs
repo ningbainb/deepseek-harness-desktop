@@ -2,6 +2,10 @@ import { createHash } from 'node:crypto'
 import { lstat, open } from 'node:fs/promises'
 import { basename } from 'node:path'
 
+export function describeReleaseBytes(file, bytes) {
+  return { file, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
+}
+
 function sameFile(before, after) {
   return before.dev === after.dev && before.ino === after.ino && before.size === after.size
     && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs

@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { desktopDistributionLayout } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
-import { readReleaseFileDigests } from '../apps/dsh-desktop/src/release-file-digests.mjs'
+import { describeReleaseBytes, readReleaseFileDigests } from '../apps/dsh-desktop/src/release-file-digests.mjs'
 import { updaterMetadataFileFor } from '../apps/dsh-desktop/src/release-channel-contract.mjs'
 import { classifyDesktopReleaseMetadata } from './desktop-release-metadata.mjs'
 
@@ -29,8 +28,6 @@ function releaseInventory(version, legacyAppImage = false) {
       ...groups.flatMap(group => group.distribution ? [group.sourceChecksum, group.distribution] : [group.sourceChecksum])],
   }
 }
-
-const describeBytes = (file, bytes) => ({ file, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
 
 async function describeFile(directory, file) {
   return { file, ...await readReleaseFileDigests(join(directory, file)) }
@@ -58,7 +55,7 @@ async function reconcileManifest(directory, version, files, windowsChecksum, com
   const sums = manifest.files.filter(entry => entry.file === combinedChecksumFile)
   assert.equal(sums.length, 1)
   const observed = new Map(files.map(entry => [entry.file, entry]))
-  observed.set(combinedChecksumFile, describeBytes(combinedChecksumFile, windowsChecksum))
+  observed.set(combinedChecksumFile, describeReleaseBytes(combinedChecksumFile, windowsChecksum))
   const seen = new Set()
   for (const entry of manifest.files) {
     const { file } = entry
@@ -69,7 +66,7 @@ async function reconcileManifest(directory, version, files, windowsChecksum, com
     assert.equal(actual.size, entry.size, `${file}: native receipt size mismatch`)
     assert.equal(actual.sha256, entry.sha256, `${file}: native receipt checksum mismatch`)
   }
-  Object.assign(sums[0], describeBytes(combinedChecksumFile, combined))
+  Object.assign(sums[0], describeReleaseBytes(combinedChecksumFile, combined))
   return manifest
 }
 
@@ -113,13 +110,13 @@ export async function prepareNativeReleaseAssets(directory, version, commit, pre
     }
     if (group.sourceChecksum === combinedChecksumFile) windowsChecksum = checksum
     files.push(...groupFiles)
-    nativeReceipts.push(describeBytes(group.receipt, checksum))
+    nativeReceipts.push(describeReleaseBytes(group.receipt, checksum))
   }
   const combined = Buffer.from(files.map(({ file, sha256 }) => `${sha256}  ${file}\n`).join(''))
   const manifest = await reconcileManifest(directory, version, files, windowsChecksum, combined)
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n')
   const evidence = { files, nativeReceipts, userInstallers: inventory.userInstallers, internalUpdaterFiles: inventory.internalUpdaterFiles,
-    combinedChecksums: describeBytes(combinedChecksumFile, combined), releaseManifest: describeBytes(manifestFile, manifestBytes) }
+    combinedChecksums: describeReleaseBytes(combinedChecksumFile, combined), releaseManifest: describeReleaseBytes(manifestFile, manifestBytes) }
   if (preflight) {
     for (const key of ['files', 'nativeReceipts', 'combinedChecksums', 'releaseManifest']) {
       assert.deepEqual(evidence[key], preflight.receipt[key], `${key}: does not match the preflight receipt`)

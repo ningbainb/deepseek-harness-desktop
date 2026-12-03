@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -16,6 +16,8 @@ import {
   defaultReleaseMetadata,
   verifyReleaseManifest,
   writeReleaseChecksums,
+  writeReleaseManifest,
+  writeReleaseMetadata,
   verifyWindowsExecutableSignatures,
   verifyWindowsSignature,
 } from '../src/release-manifest.mjs'
@@ -561,5 +563,55 @@ test('Windows manifest checksums and updater digests agree across stream chunks'
   assert.equal(observed.size, installerContent.length)
   assert.equal(observed.sha256, createHash('sha256').update(installerContent).digest('hex'))
   assert.equal(await readFile(join(directory, 'SHA256SUMS.txt'), 'utf8'), observed.sha256 + '  ' + installer + '\n')
+  await verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
+})
+
+test('combined release metadata matches the existing manifest and checksum bytes', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-write-metadata-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await writeReleaseFiles(directory)
+
+  const checksumPath = await writeReleaseChecksums(directory)
+  const manifestPath = await writeReleaseManifest(directory,
+    await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature }))
+  const paths = [checksumPath, manifestPath]
+  const previous = await Promise.all(paths.map(path => readFile(path)))
+  await Promise.all(paths.map(path => rm(path)))
+
+  assert.deepEqual(await writeReleaseMetadata({ directory, metadata, signatureVerifier: validSignature }), {
+    checksumPath, manifestPath,
+  })
+  assert.deepEqual(await Promise.all(paths.map(path => readFile(path))), previous)
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  await verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
+
+  const signingFailure = new Error('fixture: signature inspection failed')
+  await assert.rejects(writeReleaseMetadata({
+    directory, metadata, signatureVerifier: async () => { throw signingFailure },
+  }), error => error === signingFailure)
+  assert.deepEqual(await Promise.all(paths.map(path => readFile(path))), previous)
+})
+
+test('failed manifest replacement rolls back the checksum file before releasing the write lock', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-metadata-rollback-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await writeReleaseFiles(directory)
+  const manifestPath = join(directory, 'release-manifest.json')
+  const checksumPath = join(directory, 'SHA256SUMS.txt')
+  await mkdir(manifestPath)
+  await writeFile(checksumPath, 'existing checksum fixture\n')
+
+  const write = () => writeReleaseMetadata({ directory, metadata, signatureVerifier: validSignature })
+  await assert.rejects(write())
+  assert.equal(await readFile(checksumPath, 'utf8'), 'existing checksum fixture\n')
+  assert.ok((await readdir(directory)).every(file => !file.endsWith('.tmp') && !file.endsWith('.lock')))
+
+  await rm(checksumPath)
+  await assert.rejects(write())
+  await assert.rejects(readFile(checksumPath), { code: 'ENOENT' })
+
+  await rmdir(manifestPath)
+  await write()
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   await verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
 })
