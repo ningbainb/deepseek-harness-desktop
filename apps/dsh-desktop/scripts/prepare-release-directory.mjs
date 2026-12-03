@@ -1,16 +1,13 @@
 import { readdir, rm } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { UPDATE_CHANNELS, updaterMetadataFileFor } from '../src/release-channel-contract.mjs'
 
 const APP_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_RELEASE_DIRECTORY = join(APP_DIRECTORY, 'dist')
 const GENERATED_RELEASE_FILES = new Set([
-  'latest.yml',
-  'beta.yml',
-  'latest-mac.yml',
-  'beta-mac.yml',
-  'latest-linux.yml',
-  'beta-linux.yml',
+  ...['win32', 'darwin', 'linux'].flatMap(platform =>
+    UPDATE_CHANNELS.map(channel => updaterMetadataFileFor(channel, platform))),
   'SHA256SUMS.txt',
   'SHA256SUMS-macos.txt',
   'SHA256SUMS-linux.txt',

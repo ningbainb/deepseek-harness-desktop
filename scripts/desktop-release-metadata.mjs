@@ -1,11 +1,13 @@
 import { appendFile, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { updaterChannelFor } from '../apps/dsh-desktop/src/release-channel-contract.mjs'
 import { STABLE_DESKTOP_TAG_PREFIX, parseDesktopVersionCore, stableDesktopVersionFromTag } from '../website/desktop-release-version.mjs'
 
 const PREVIEW_LABEL = /^(?:rc|beta|alpha|test)\.(?:0|[1-9]\d*)$/u
 const TAG_REF_PREFIX = 'refs/tags/'
 const STABLE_TAG_REF_PREFIX = `${TAG_REF_PREFIX}${STABLE_DESKTOP_TAG_PREFIX}`
+const BETA_TAG_REF_PREFIX = `${TAG_REF_PREFIX}desktop-beta-v`
 
 export function classifyDesktopReleaseMetadata({ eventName, ref, version } = {}) {
   const parsed = parseDesktopVersionCore(version)
@@ -22,12 +24,30 @@ export function classifyDesktopReleaseMetadata({ eventName, ref, version } = {})
   return Object.freeze({ version, publish: true })
 }
 
-async function main() {
+export function classifyDesktopBetaReleaseMetadata({ eventName, ref, version } = {}) {
+  if (eventName !== 'push' || typeof ref !== 'string' || !ref.startsWith(BETA_TAG_REF_PREFIX)) {
+    throw new Error('Desktop Beta publication requires a desktop-beta-v tag push')
+  }
+  if (parseDesktopVersionCore(version)?.prerelease === undefined) {
+    throw new Error('Desktop Beta package version must be an exact prerelease version')
+  }
+  if (ref.slice(BETA_TAG_REF_PREFIX.length) !== version) {
+    throw new Error('Desktop Beta tag version must match the package version')
+  }
+  const channel = 'beta'
+  return Object.freeze({ version, channel, updater_channel: updaterChannelFor(channel), prerelease: true })
+}
+
+async function main({ beta }) {
   const { version } = JSON.parse(await readFile(new URL('../apps/dsh-desktop/package.json', import.meta.url), 'utf8'))
-  const metadata = classifyDesktopReleaseMetadata({ eventName: process.env.GITHUB_EVENT_NAME, ref: process.env.GITHUB_REF, version })
+  const classify = beta ? classifyDesktopBetaReleaseMetadata : classifyDesktopReleaseMetadata
+  const metadata = classify({ eventName: process.env.GITHUB_EVENT_NAME, ref: process.env.GITHUB_REF, version })
   if (!process.env.GITHUB_OUTPUT) throw new Error('GITHUB_OUTPUT is required for Desktop release metadata')
-  await appendFile(process.env.GITHUB_OUTPUT, `version=${metadata.version}\npublish=${metadata.publish}\n`, 'utf8')
+  const output = Object.entries(metadata).map(([key, value]) => `${key}=${value}\n`).join('')
+  await appendFile(process.env.GITHUB_OUTPUT, output, 'utf8')
   console.log(JSON.stringify(metadata))
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main({ beta: process.argv[2] === '--beta' })
+}

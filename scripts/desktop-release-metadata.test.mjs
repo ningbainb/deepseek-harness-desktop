@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
+import { classifyDesktopBetaReleaseMetadata } from './desktop-release-metadata.mjs'
 
 const moduleURL = new URL('./desktop-release-metadata.mjs', import.meta.url)
+const { parse } = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))('yaml')
 
 async function classify(input) {
   let classifier
@@ -85,4 +88,55 @@ test('metadata CLI writes nonpublishing dispatch outputs and leaves no outputs o
   assert.notEqual(refused.status, 0)
   assert.match(refused.stderr, /tag.*version|version.*tag/iu)
   assert.equal(await readFile(refusedOutput, 'utf8').catch(error => { if (error.code === 'ENOENT') return ''; throw error }), '')
+})
+
+test('the actual Beta workflow command resolves a prerelease with no installed dependencies', async context => {
+  const workflow = parse(await readFile(new URL('../.github/workflows/desktop-release.yml', import.meta.url), 'utf8'))
+  const steps = workflow.jobs.build.steps
+  const metadata = steps.find(step => step.id === 'release')
+  assert.deepEqual(workflow.on.push.tags, ['desktop-beta-v*'])
+  const setup = steps.findIndex(step => step.uses === 'actions/setup-node@v4')
+  assert.ok(setup >= 0 && setup < steps.indexOf(metadata))
+  const command = /^node (scripts\/desktop-release-metadata\.mjs) --beta$/u.exec(metadata.run)
+  assert.ok(command, 'the Beta job must run the shared release metadata CLI')
+  const packages = steps.find(step => step.name === 'Package the selected release channel')
+  assert.equal(packages.run.trim(), 'pnpm --filter @ningbainb/dsh-desktop pack:win')
+  assert.equal(packages.env.DSH_DESKTOP_UPDATE_CHANNEL, '${{ steps.release.outputs.channel }}')
+
+  const directory = await mkdtemp(join(tmpdir(), 'desktop-beta-metadata-'))
+  context.after(() => rm(directory, { recursive: true, force: true }))
+  for (const folder of ['scripts', 'website', 'apps/dsh-desktop/src']) await mkdir(join(directory, folder), { recursive: true })
+  for (const file of ['scripts/desktop-release-metadata.mjs', 'website/desktop-release-version.mjs', 'apps/dsh-desktop/src/release-channel-contract.mjs']) {
+    await copyFile(new URL('../' + file, import.meta.url), join(directory, file))
+  }
+  const version = '6.1.0-preview.2'
+  await writeFile(join(directory, 'apps/dsh-desktop/package.json'), JSON.stringify({ version }))
+  const stableRef = 'refs/tags/desktop-v6.1.0'
+  const betaRef = `refs/tags/desktop-beta-v${version}`
+  const launch = (eventName, ref, output) => spawnSync(process.execPath, [command[1], '--beta'], {
+    cwd: directory, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, GITHUB_EVENT_NAME: eventName, GITHUB_REF: ref, GITHUB_OUTPUT: output },
+  })
+  const output = join(directory, 'valid-output')
+  const result = launch('push', betaRef, output)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(await readFile(output, 'utf8'), `version=${version}\nchannel=beta\nupdater_channel=beta\nprerelease=true\n`)
+  for (const [event, ref] of [['workflow_dispatch', betaRef], ['push', stableRef],
+    ['push', 'refs/tags/desktop-beta-v6.1.0-PREVIEW.2'], ['push', 'refs/tags/desktop-beta-v6.1.0-preview.3']]) {
+    const refused = join(directory, 'no-release-output')
+    const result = launch(event, ref, refused)
+    assert.notEqual(result.status, 0, result.stdout)
+    await assert.rejects(readFile(refused), { code: 'ENOENT' })
+  }
+})
+
+test('Beta publication accepts exact prerelease versions and rejects malformed versions', () => {
+  for (const version of ['6.1.0-rc.0', '6.1.0-beta.2', '6.1.0-test.1', '6.1.0-RC.2', '6.1.0-preview.3']) {
+    const result = classifyDesktopBetaReleaseMetadata({ eventName: 'push', ref: `refs/tags/desktop-beta-v${version}`, version })
+    assert.deepEqual(result, { version, channel: 'beta', updater_channel: 'beta', prerelease: true })
+  }
+  for (const version of ['6.1.0', '06.1.0-beta.1', '6.1.0-beta.01', '6.1.0-beta..1', '6.1.0-beta.1+build']) {
+    assert.throws(() => classifyDesktopBetaReleaseMetadata({ eventName: 'push', ref: `refs/tags/desktop-beta-v${version}`, version }),
+      /exact prerelease version/u)
+  }
 })

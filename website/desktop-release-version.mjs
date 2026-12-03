@@ -3,6 +3,7 @@ export const STABLE_DESKTOP_TAG_PREFIX = 'desktop-v'
 const numeric = '(0|[1-9]\\d*)'
 const core = `${numeric}\\.${numeric}\\.${numeric}`
 const comparableVersion = new RegExp(`^${core}(?:-([0-9A-Za-z.-]+))?$`, 'u')
+const prereleaseIdentifier = /^(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)$/u
 
 export function isExactStableDesktopVersion(value) {
   const parsed = parseDesktopVersionCore(value)
@@ -16,12 +17,14 @@ export function stableDesktopVersionFromTag(tag) {
 }
 
 export function parseDesktopVersionCore(value) {
-  if (typeof value !== 'string') return undefined
+  if (typeof value !== 'string' || value.length > 256) return undefined
   const match = comparableVersion.exec(value)
   if (!match) return undefined
   const components = match.slice(1, 4).map(Number)
   if (!components.every(Number.isSafeInteger)) return undefined
-  return { components, prerelease: match[4] }
+  const prerelease = match[4]
+  if (prerelease !== undefined && !prerelease.split('.').every(part => prereleaseIdentifier.test(part))) return undefined
+  return { components, prerelease }
 }
 
 // Release floors and website snapshots compare the numeric core. The runtime

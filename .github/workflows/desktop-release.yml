@@ -16,34 +16,14 @@ jobs:
       - name: Preserve repository line endings
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
       - name: Classify release channel and validate the tag version
         id: release
-        shell: pwsh
-        run: |
-          $tag = '${{ github.ref_name }}'
-          $desktopVersion = (Get-Content -Raw -Encoding utf8 'apps/dsh-desktop/package.json' | ConvertFrom-Json).version
-          if ($tag -match '^desktop-v(?<version>\d+\.\d+\.\d+)$') {
-            $channel = 'stable'
-            $updaterChannel = 'latest'
-            $prerelease = 'false'
-            $tagVersion = $Matches.version
-          } elseif ($tag -match '^desktop-beta-v(?<version>\d+\.\d+\.\d+-[0-9A-Za-z.-]+)$') {
-            $channel = 'beta'
-            $updaterChannel = 'beta'
-            $prerelease = 'true'
-            $tagVersion = $Matches.version
-          } else {
-            throw "Release tag must be desktop-vX.Y.Z or desktop-beta-vX.Y.Z-prerelease; received $tag"
-          }
-          if ($tagVersion -ne $desktopVersion) {
-            throw "Release tag version $tagVersion does not match apps/dsh-desktop/package.json version $desktopVersion"
-          }
-          @(
-            "channel=$channel"
-            "updater_channel=$updaterChannel"
-            "prerelease=$prerelease"
-            "version=$desktopVersion"
-          ) | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+        run: node scripts/desktop-release-metadata.mjs --beta
       - name: Select Windows signing policy
         id: signing
         shell: pwsh
@@ -59,11 +39,6 @@ jobs:
           ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
           $required = if (@($certificateMaterial).Count -gt 0) { 'true' } else { 'false' }
           "required=$required" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
-      - uses: pnpm/action-setup@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @ningbainb/dsh-desktop exec playwright install chromium
       - run: pnpm verify
@@ -117,7 +92,7 @@ jobs:
           $env:DSH_DESKTOP_E2E_EXECUTABLE = (Resolve-Path 'apps/dsh-desktop/dist/win-unpacked/DeepSeek Harness Desktop.exe').Path
           node apps/dsh-desktop/scripts/verify-packaged-orphaned-managed-link.mjs
       - name: Package the selected release channel
-        run: pnpm --filter @ningbainb/dsh-desktop pack:win --config.publish.channel=${{ steps.release.outputs.updater_channel }}
+        run: pnpm --filter @ningbainb/dsh-desktop pack:win
         env:
           DSH_DESKTOP_UPDATE_CHANNEL: ${{ steps.release.outputs.channel }}
           REQUIRE_SIGNING: ${{ steps.signing.outputs.required }}
