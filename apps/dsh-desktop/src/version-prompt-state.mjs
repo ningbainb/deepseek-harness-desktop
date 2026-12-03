@@ -1,6 +1,5 @@
-import { mkdir, readFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
-import { runOrderedFileOperation, withFileLock, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { runOrderedFileOperation, runOrderedFileTransaction, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { readJsonIfPresent } from './read-file-if-present.mjs'
 
 export const STAR_PROMPT_SUCCESSFUL_TURNS_REQUIRED = 3
 
@@ -12,9 +11,9 @@ function normalizeShownVersions(value) {
 async function readState(path) {
   let state
   try {
-    state = JSON.parse(await readFile(path, 'utf8'))
+    state = await readJsonIfPresent(path)
   } catch (error) {
-    if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error
+    if (!(error instanceof SyntaxError)) throw error
   }
   const hasProgress = typeof state?.progressVersion === 'string' && Array.isArray(state.completedTurns)
   return {
@@ -33,13 +32,10 @@ export function readVersionPromptState(path) {
 
 /** Read and publish one synchronous state transition under the file's writer lock. */
 export function updateVersionPromptState(path, decide) {
-  return runOrderedFileOperation(path, async absolute => {
-    await mkdir(dirname(absolute), { recursive: true })
-    return withFileLock(absolute, async () => {
-      const { next, result } = decide(await readState(absolute))
-      if (next !== undefined) await writeJsonAtomic(absolute, { schemaVersion: 1, ...next })
-      return result
-    })
+  return runOrderedFileTransaction(path, async absolute => {
+    const { next, result } = decide(await readState(absolute))
+    if (next !== undefined) await writeJsonAtomic(absolute, { schemaVersion: 1, ...next })
+    return result
   })
 }
 

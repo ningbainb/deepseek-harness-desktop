@@ -1,6 +1,6 @@
-import { writePrivateJson } from './atomic-write-adapter.mjs'
 import { createHmac, randomBytes } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { runOrderedFileTransaction, writePrivateJson } from './atomic-write-adapter.mjs'
+import { readJsonIfPresent } from './read-file-if-present.mjs'
 
 const STATE_SCHEMA_VERSION = 1
 const SECRET_BYTES = 32
@@ -18,6 +18,15 @@ function normalizeState(value) {
   ) return undefined
   const secret = Buffer.from(value.secret, 'base64url')
   return secret.length === SECRET_BYTES ? secret : undefined
+}
+
+async function readIdentitySecret(path) {
+  try {
+    return normalizeState(await readJsonIfPresent(path))
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return undefined
+  }
 }
 
 function periodActor(secret, period) {
@@ -49,31 +58,34 @@ export class ProductAnalyticsIdentity {
 }
 
 export class ProductAnalyticsIdentityStore {
+  #operation
+
   constructor({ path } = {}) {
     if (typeof path !== 'string' || path.length === 0) {
       throw new TypeError('product analytics state path is required')
     }
     this.path = path
-    this.operation = undefined
   }
 
   loadOrCreate() {
-    this.operation ??= this.#loadOrCreate()
-    return this.operation
+    this.#operation ??= this.#loadOrCreate().catch(error => {
+      this.#operation = undefined
+      throw error
+    })
+    return this.#operation
   }
 
   async #loadOrCreate() {
-    try {
-      const secret = normalizeState(JSON.parse(await readFile(this.path, 'utf8')))
-      if (secret !== undefined) return new ProductAnalyticsIdentity(secret)
-    } catch {
-      // Missing and malformed product-only state both receive a new identity.
-    }
-    const secret = randomBytes(SECRET_BYTES)
-    await writePrivateJson(this.path, {
-      schemaVersion: STATE_SCHEMA_VERSION,
-      secret: secret.toString('base64url'),
-    })
+    const secret = await readIdentitySecret(this.path) ?? await runOrderedFileTransaction(this.path, async path => {
+      const existing = await readIdentitySecret(path)
+      if (existing !== undefined) return existing
+      const generated = randomBytes(SECRET_BYTES)
+      await writePrivateJson(path, {
+        schemaVersion: STATE_SCHEMA_VERSION,
+        secret: generated.toString('base64url'),
+      })
+      return generated
+    }, { dirMode: 0o700 })
     return new ProductAnalyticsIdentity(secret)
   }
 }

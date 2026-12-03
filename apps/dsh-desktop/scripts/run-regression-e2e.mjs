@@ -371,6 +371,9 @@ const CORE_SUITES = [
       'test/update-mirrors.test.mjs',
       'test/updater.test.mjs',
       'test/telemetry-client.test.mjs',
+      'test/product-analytics-state.test.mjs',
+      'test/update-analytics-receipt.test.mjs',
+      'test/update-diagnostics.test.mjs',
     ],
   },
   {

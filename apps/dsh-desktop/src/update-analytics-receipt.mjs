@@ -1,11 +1,16 @@
-import { writePrivateJson } from './atomic-write-adapter.mjs'
-import { readFile, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
+import { runOrderedFileOperation, runOrderedFileTransaction, withFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
+import { readFileIfPresent } from './read-file-if-present.mjs'
 import { validUpdateDiagnostic } from './update-diagnostics.mjs'
 
 const VERSION_PATTERN = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:-[0-9A-Za-z.-]{1,20})?$/u
 
 function validVersion(value) {
   return typeof value === 'string' && VERSION_PATTERN.test(value)
+}
+
+function matchesReceiptDiagnostic(update, sourceVersion, targetVersion) {
+  return validUpdateDiagnostic(update) && update.source_version === sourceVersion && update.target_version === targetVersion
 }
 
 function normalizeReceipt(value) {
@@ -15,7 +20,7 @@ function normalizeReceipt(value) {
     || Array.isArray(value)
     || ![1, 2].includes(value.schemaVersion)
     || Object.keys(value).length !== (value.schemaVersion === 2 ? 6 : 5)
-    || (value.schemaVersion === 2 && (!validUpdateDiagnostic(value.update) || value.update.source_version !== value.sourceVersion || value.update.target_version !== value.targetVersion))
+    || (value.schemaVersion === 2 && !matchesReceiptDiagnostic(value.update, value.sourceVersion, value.targetVersion))
     || value.phase !== 'install-requested'
     || !validVersion(value.sourceVersion)
     || !validVersion(value.targetVersion)
@@ -26,6 +31,24 @@ function normalizeReceipt(value) {
   return Object.freeze({ ...value })
 }
 
+async function readReceiptFile(path) {
+  try {
+    return await readFileIfPresent(path, 'utf8')
+  } catch {
+    return undefined
+  }
+}
+
+function parseReceipt(text) {
+  if (text === undefined) return undefined
+  try {
+    return normalizeReceipt(JSON.parse(text))
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return undefined
+  }
+}
+
 export class UpdateAnalyticsReceiptStore {
   constructor({ path, now = () => new Date() } = {}) {
     if (typeof path !== 'string' || path.length === 0 || typeof now !== 'function') {
@@ -33,48 +56,42 @@ export class UpdateAnalyticsReceiptStore {
     }
     this.path = path
     this.now = now
-    this.queue = Promise.resolve()
-  }
-
-  #enqueue(operation) {
-    const result = this.queue.then(operation, operation)
-    this.queue = result.catch(() => {})
-    return result
   }
 
   recordInstallRequested({ sourceVersion, targetVersion, update } = {}) {
     if (!validVersion(sourceVersion) || !validVersion(targetVersion) || sourceVersion === targetVersion) {
       return Promise.reject(new TypeError('update analytics receipt version is invalid'))
     }
-    return this.#enqueue(async () => {
+    return runOrderedFileTransaction(this.path, async path => {
       const updatedAt = this.now()
       if (!(updatedAt instanceof Date) || !Number.isFinite(updatedAt.valueOf())) {
         throw new TypeError('update analytics receipt clock is invalid')
       }
-      await writePrivateJson(this.path, {
-        schemaVersion: validUpdateDiagnostic(update) ? 2 : 1,
+      const hasDiagnostic = matchesReceiptDiagnostic(update, sourceVersion, targetVersion)
+      await writePrivateJson(path, {
+        schemaVersion: hasDiagnostic ? 2 : 1,
         sourceVersion,
         targetVersion,
         phase: 'install-requested',
         updatedAt: updatedAt.toISOString(),
-        ...(validUpdateDiagnostic(update) ? { update } : {}),
+        ...(hasDiagnostic ? { update } : {}),
       })
       return true
-    })
+    }, { dirMode: 0o700 })
   }
 
   consumeCompleted(currentVersion, { withReceipt = false } = {}) {
     if (!validVersion(currentVersion)) return Promise.resolve(false)
-    return this.#enqueue(async () => {
-      let receipt
-      try {
-        receipt = normalizeReceipt(JSON.parse(await readFile(this.path, 'utf8')))
-      } catch {
-        return false
-      }
+    return runOrderedFileOperation(this.path, async path => {
+      const text = await readReceiptFile(path)
+      const receipt = parseReceipt(text)
       if (receipt?.targetVersion !== currentVersion) return false
-      await rm(this.path, { force: true })
-      return withReceipt ? receipt : true
+      // A concurrent install may publish a different receipt for the same version.
+      return withFileLock(path, async () => {
+        if (await readReceiptFile(path) !== text) return false
+        await rm(path, { force: true })
+        return withReceipt ? receipt : true
+      })
     })
   }
 }

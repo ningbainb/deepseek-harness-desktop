@@ -123,6 +123,19 @@ test('update receipt links target Desktop start to the original attempt across r
   assert.equal(await store.consumeCompleted('3.4.0'), false)
 })
 
+test('an unrelated diagnostic does not invalidate the install receipt', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-update-stale-diagnostic-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new UpdateAnalyticsReceiptStore({ path: join(root, 'receipt.json') })
+  const update = diagnostic({ stage: 'prepare', targetVersion: '3.4.0', error: undefined })
+  await store.recordInstallRequested({ sourceVersion: '3.3.0', targetVersion: '3.5.0', update })
+
+  const receipt = await store.consumeCompleted('3.5.0', { withReceipt: true })
+  assert.equal(receipt.schemaVersion, 1)
+  assert.equal(receipt.targetVersion, '3.5.0')
+  assert.equal(receipt.update, undefined)
+})
+
 test('legacy log analysis separates checking failures from migration blocks without exporting private content', () => {
   const result = analyzeUpdateLog('[updater] checking from 3.2.0\n[updater] net::ERR_CONNECTION_RESET https://secret?token=private\n[updater] checking from 3.2.0\n[updater] version 3.3.0 is available\n[updater] checksum mismatch C:\\Users\\private\n[migration] pre-bootstrap migration repair required; bootstrap blocked')
   assert.equal(result.failedAttempts, 2); assert.equal(result.migrationBlocks, 1)

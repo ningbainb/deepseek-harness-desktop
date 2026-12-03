@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { rename, rm } from 'node:fs/promises'
+import { mkdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -35,6 +35,14 @@ export async function runOrderedFileOperation(path, perform) {
   } finally {
     if (pendingWrites.get(key) === operation) pendingWrites.delete(key)
   }
+}
+
+/** Run a state transition in request order under the same lock across processes. */
+export function runOrderedFileTransaction(path, perform, { dirMode } = {}) {
+  return runOrderedFileOperation(path, async absolute => {
+    await mkdir(dirname(absolute), { recursive: true, mode: dirMode })
+    return withFileLock(absolute, () => perform(absolute))
+  })
 }
 
 /** Publish whole-file replacements to the same path in Desktop request order. */

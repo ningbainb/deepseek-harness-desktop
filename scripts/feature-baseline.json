@@ -1289,6 +1289,8 @@
         "update-failure-stage-and-code-diagnostics",
         "update-failure-prefers-structured-status-and-machine-code-over-message",
         "update-attempt-receipt-correlation",
+        "product-analytics-profile-identity-is-stable-across-concurrent-initialization",
+        "update-completion-receipt-is-consumed-once-without-removing-newer-requests",
         "update-telemetry-remains-active-until-exit",
         "telemetry-drain-honors-consent-and-update-and-shutdown-deadlines",
         "desktop-and-worker-telemetry-share-batch-event-and-utf8-byte-limits",
