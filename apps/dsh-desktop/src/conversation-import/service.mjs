@@ -63,7 +63,7 @@ export class ConversationImportService {
   }
 
   async discoverAll(options = {}) {
-    return this._annotateSessions(await this.discovery.discoverAll({ ...options, deferFingerprints: true }))
+    return this.#annotateSessions(await this.discovery.discoverAll({ ...options, deferFingerprints: true }))
   }
 
   /**
@@ -73,12 +73,12 @@ export class ConversationImportService {
    * accumulated over many years.
    */
   async discoverSelected(options = {}) {
-    return this._annotateSessions(await this.discovery.discoverSelected({ ...options, deferFingerprints: true }))
+    return this.#annotateSessions(await this.discovery.discoverSelected({ ...options, deferFingerprints: true }))
   }
 
-  async _annotateSessions(discoveryResult, ledgerSnapshot) {
+  async #annotateSessions(discoveryResult) {
     // Listing new sessions should not read every transcript in full.
-    ledgerSnapshot ??= await this.ledger.readSnapshot()
+    const ledgerSnapshot = await this.ledger.readSnapshot()
     for (const proj of discoveryResult.projects) {
       for (const sess of proj.sessions) {
         const sourceSessionId = sess.sessionId || sessionIdFromRef(sess.sessionRef)
@@ -108,7 +108,6 @@ export class ConversationImportService {
       deferFingerprints: true,
     })
     const ledgerSnapshot = await this.ledger.readSnapshot()
-    await this._annotateSessions(discoveryResult, ledgerSnapshot)
     const wantedProjects = Array.isArray(projectRefs) && projectRefs.length > 0
       ? new Set(projectRefs.map(entry => {
         if (entry && typeof entry === 'object') {
@@ -143,6 +142,7 @@ export class ConversationImportService {
     const projectPlans = []
     const items = []
     const workspaceGroups = new Map()
+    let alreadyImportedCount = 0
     for (const project of selectedProjects) {
       const { projectKey } = project
       const sessions = project.sessions || []
@@ -162,44 +162,31 @@ export class ConversationImportService {
       const effectiveCwd = matchResult.canImport
         ? matchResult.matchedPath || project.originalCwd
         : undefined
-      const sessionItems = []
+      const adapter = this.discovery.getAdapter(project.sourceKind)
+      let alreadyImportedInProject = 0
       for (const session of selectedSessions) {
         pendingScopedSessions.delete(JSON.stringify([projectKey, session.sessionRef]))
         const sourceSessionId = session.sessionId || sessionIdFromRef(session.sessionRef)
-        if (!session.fingerprint) {
-          session.fingerprint = await this.discovery.getAdapter(project.sourceKind).fingerprint(session.sessionRef).catch(() => '')
+        const fingerprint = session.fingerprint && !ledgerSnapshot.hasSource(project.sourceKind, sourceSessionId)
+          ? session.fingerprint
+          : await adapter.fingerprint(session.sessionRef).catch(() => '')
+        if (ledgerSnapshot.findReusableImport(project.sourceKind, sourceSessionId, fingerprint)) {
+          alreadyImportedInProject++
         }
-        const existingRec = ledgerSnapshot.findReusableImport(
-          project.sourceKind,
-          sourceSessionId,
-          session.fingerprint || '',
-        )
-        const item = {
+        items.push({
           itemId: `item-${randomUUID()}`,
           projectKey,
           sourceKind: project.sourceKind,
-          sourceDisplayName: project.sourceDisplayName,
           sourceRootDir: project.rootDir,
           projectRef: project.projectRef,
-          projectName: project.displayName,
-          originalCwd: project.originalCwd,
           sessionRef: session.sessionRef,
-          sourceSessionId,
-          fingerprint: session.fingerprint || '',
+          fingerprint,
           title: session.title || 'Untitled Session',
-          snippet: session.snippet || '',
-          createdAt: session.createdAt,
-          updatedAt: session.updatedAt,
-          messageCount: session.messageCount || 0,
-          status: session.status,
-          importStatus: existingRec ? 'imported' : session.importStatus,
-          existingRec,
           effectiveCwd,
           matchResult,
-        }
-        items.push(item)
-        sessionItems.push(item)
+        })
       }
+      alreadyImportedCount += alreadyImportedInProject
 
       const workspaceKey = effectiveCwd
         ? normalizePathKey(effectiveCwd)
@@ -215,8 +202,8 @@ export class ConversationImportService {
       }
       group.projectKeys.push(projectKey)
       group.projectNames.push(project.displayName)
-      group.sessionCount += sessionItems.length
-      group.alreadyImportedCount += sessionItems.filter((item) => Boolean(item.existingRec)).length
+      group.sessionCount += selectedSessions.length
+      group.alreadyImportedCount += alreadyImportedInProject
       group.requiresManualSelection ||= matchResult.requiresManualSelection || !matchResult.canImport
       workspaceGroups.set(workspaceKey, group)
 
@@ -229,8 +216,8 @@ export class ConversationImportService {
         displayName: project.displayName,
         originalCwd: project.originalCwd,
         effectiveCwd,
-        sessionCount: sessionItems.length,
-        alreadyImportedCount: sessionItems.filter((item) => Boolean(item.existingRec)).length,
+        sessionCount: selectedSessions.length,
+        alreadyImportedCount: alreadyImportedInProject,
         requiresManualSelection: matchResult.requiresManualSelection || !matchResult.canImport,
         matchResult: publicMatchResult(matchResult),
       })
@@ -266,7 +253,6 @@ export class ConversationImportService {
 
     const blockedProjects = projectPlans.filter((project) => project.requiresManualSelection)
     const importableItems = items.filter((item) => item.effectiveCwd && item.matchResult.canImport)
-    const alreadyImportedCount = items.filter((item) => Boolean(item.existingRec)).length
     return {
       planId,
       planType: 'batch',

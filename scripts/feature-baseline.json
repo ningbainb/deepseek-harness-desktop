@@ -1017,6 +1017,7 @@
         "conversation-batch-import-cancels-reads-before-ledger-admission-and-finishes-admitted-writes",
         "conversation-batch-import-retry-keeps-pending-sessions-and-approved-destinations",
         "conversation-import-scans-and-selects-projects-by-source-and-root-identity",
+        "conversation-batch-import-fingerprints-only-sessions-in-the-preview",
         "conversation-import-ledger-preserves-concurrent-receipts-and-retry-targets",
         "legacy-session-context-summary-opt-in-with-original-data-preserved",
         "desktop-skill-center-single-management-destination",

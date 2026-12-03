@@ -110,6 +110,13 @@ test('batch import maps one external project to one DSH workspace and keeps ever
     assert.notEqual(workspaces[0].sessionIds[0], workspaces[0].sessionIds[1])
     assert.equal(progress.filter((event) => event.phase === 'item-complete').length, 2)
 
+    const hashTranscript = t.mock.method(service.discovery.getAdapter('claude-code'), 'fingerprint')
+    const oneSession = await service.createBatchPreviewPlan({ sourceKind: 'claude-code', sessionRefs: [sessionFiles[0]] })
+    assert.equal(oneSession.totalSessions, 1)
+    assert.equal(oneSession.alreadyImportedCount, 1)
+    assert.deepEqual(hashTranscript.mock.calls.map(call => call.arguments[0]), [sessionFiles[0]])
+    hashTranscript.mock.restore()
+
     const cancelledPreview = await service.createBatchPreviewPlan({ sourceKind: 'claude-code' })
     const stopAfterFirst = service.subscribeBatchProgress((event) => {
       if (event.planId === cancelledPreview.planId && event.phase === 'item-complete') {
@@ -430,6 +437,16 @@ test('source-qualified project and session selectors isolate shared paths while 
     const byPath = await service.createBatchPreviewPlan(request)
     assert.deepEqual(byPath.projects.map(project => project.sourceKind).sort(), sourceKinds)
   }
+
+  await service.ledger.recordImport({
+    sourceKind: 'codex', sourceSessionId: 'shared', sourceFingerprint: 'cached:codex',
+    targetSessionId: 'prior-import', projectPath: projectRef,
+  })
+  const adapter = service.discovery.getAdapter('codex')
+  t.mock.method(adapter, 'discoverSessions', async () => [{ sessionRef, title: 'Codex session', fingerprint: 'cached:codex' }])
+  const changed = await service.createBatchPreviewPlan({ projectRefs: [codex.projectKey] })
+  assert.equal(changed.totalSessions, 1)
+  assert.equal(changed.alreadyImportedCount, 0, 'a cached inventory fingerprint cannot prove a prior import is reusable')
 })
 
 async function assertSameDirectory(actual, expected) {
