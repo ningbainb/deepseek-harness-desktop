@@ -153,7 +153,12 @@ export async function collectWorkspace(workspace: string, privateRoots: string |
     const { path, prefix, layers } = directories.pop()!
     if (relative(path, await realpath(path)) !== '') continue
     const entries = await readdir(path, { withFileTypes: true })
-    if (prefix && entries.some(entry => /^\.git(?:_disabled)?$/iu.test(entry.name))) continue
+    if (prefix && entries.some(entry => /^\.git(?:_disabled)?$/iu.test(entry.name))) {
+      const directory = pathKey(prefix.slice(0, -1))
+      ignored.add(directory)
+      ignoredDirectories.add(directory)
+      continue
+    }
     let scoped = layers
     const ignoreFile = entries.find(entry => pathKey(entry.name) === '.gitignore' && entry.isFile())
     if (ignoreFile) {
@@ -193,6 +198,7 @@ export async function collectWorkspace(workspace: string, privateRoots: string |
     visited,
     hasDirectory(path) { return rulesAt.has(path) },
     isIgnored(path, directory = false) {
+      if (ignoredDirectories.has(pathKey(path))) return true
       if (excluded.some(root => isInside(root, join(workspace, path)))) return true
       return ignoresPath(path, prefix => {
         const last = rulesAt.get(prefix)?.at(-1)

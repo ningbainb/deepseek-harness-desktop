@@ -2,7 +2,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -167,6 +167,29 @@ describe('isolated workspace checkpoints', () => {
       const preview = await engine.previewRestore(workspace, baseline.checkpointId, ['report/daily.txt'])
       expect(preview.files).toEqual([])
     } finally { engine.dispose() }
+  })
+
+  it('preserves a formerly nested repository when it is imported as ordinary files', async () => {
+    const { workspace, root, engine } = await fixture(null)
+    const vendor = join(workspace, 'vendor')
+    const readme = join(vendor, 'README.md')
+    const draft = join(workspace, 'draft.txt')
+    await mkdir(vendor)
+    cleanGit(vendor, ['init', '--quiet'])
+    await writeFile(readme, 'vendor documentation')
+    await writeFile(draft, 'saved draft')
+    const checkpoint = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    await rename(vendor, join(root, 'original-vendor'))
+    await mkdir(vendor)
+    await writeFile(readme, 'imported vendor documentation')
+    await writeFile(draft, 'later draft')
+    await writeFile(join(workspace, 'scratch.txt'), 'later addition')
+    const preview = await engine.previewRestore(workspace, checkpoint.checkpointId)
+    await engine.restore(workspace, { sessionId, ...preview })
+    expect(await readFile(readme, 'utf8')).toBe('imported vendor documentation')
+    expect(await readFile(draft, 'utf8')).toBe('saved draft')
+    expect(existsSync(join(workspace, 'scratch.txt'))).toBe(false)
+    expect(preview.files.map(file => file.path)).toEqual(['draft.txt', 'scratch.txt'])
   })
 
   it('keeps files excluded by the historical ignore rules after those rules were edited', async () => {
@@ -695,6 +718,54 @@ describe('isolated workspace checkpoints', () => {
       await engine.restore(workspace, { sessionId, checkpointId: baseline.checkpointId, token: retry.token })
       expect(await readFile(file, 'utf8')).toBe('old notes')
     } finally { engine.dispose() }
+  })
+
+  it.each(['added', 'modified', 'deleted'])('compensates the %s file when its first post-write stat fails', async status => {
+    const { workspace, engine } = await fixture(null)
+    const file = join(workspace, 'draft.txt')
+    if (status !== 'deleted') await writeFile(file, 'saved')
+    const target = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    if (status === 'added') await rm(file)
+    else await writeFile(file, 'working')
+    const preview = await engine.previewRestore(workspace, target.checkpointId)
+    const info = workspaceFiles.fileInfo
+    let failed = false
+    const stat = vi.spyOn(workspaceFiles, 'fileInfo').mockImplementation(async path => {
+      if (!failed && path === file && (status === 'deleted' ? !existsSync(file)
+        : existsSync(file) && readFileSync(file, 'utf8') === 'saved')) {
+        failed = true
+        throw new Error('Post-write stat unavailable')
+      }
+      return info(path)
+    })
+    try {
+      await expect(engine.restore(workspace, { sessionId, ...preview })).rejects.toThrow('Post-write stat unavailable')
+      if (status === 'added') expect(existsSync(file)).toBe(false)
+      else expect(await readFile(file, 'utf8')).toBe('working')
+      expect((await engine.list(workspace, sessionId))[0]?.source).toBe('pre-restore')
+    } finally { stat.mockRestore() }
+  })
+
+  it('preserves a concurrent save when the post-write fingerprint is unavailable', async () => {
+    const { workspace, engine } = await fixture(null)
+    const file = join(workspace, 'draft.txt')
+    await writeFile(file, 'saved')
+    const target = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    await writeFile(file, 'working')
+    const preview = await engine.previewRestore(workspace, target.checkpointId)
+    const info = workspaceFiles.fileInfo
+    const stat = vi.spyOn(workspaceFiles, 'fileInfo').mockImplementation(async path => {
+      if (path === file && readFileSync(file, 'utf8') === 'saved') {
+        await writeFile(file, 'edits')
+        throw new Error('Post-write stat unavailable')
+      }
+      return info(path)
+    })
+    try {
+      await expect(engine.restore(workspace, { sessionId, ...preview })).rejects.toThrow('saved pre-restore checkpoint')
+      expect(await readFile(file, 'utf8')).toBe('edits')
+      expect((await engine.list(workspace, sessionId))[0]?.source).toBe('pre-restore')
+    } finally { stat.mockRestore() }
   })
 
   it.each(['modified', 'added', 'deleted'])('preserves an editor save before the rollback fingerprint of a %s path', async status => {

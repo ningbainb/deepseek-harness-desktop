@@ -78,6 +78,12 @@ interface RestorePlan {
   token: string
 }
 
+interface AppliedFile {
+  path: string
+  // A null fingerprint records absence. A failed post-write stat leaves it unset.
+  state?: string | null
+}
+
 function digest(value: string): string { return createHash('sha256').update(value).digest('hex') }
 
 function isMissing(error: unknown): boolean { return (error as NodeJS.ErrnoException).code === 'ENOENT' }
@@ -681,7 +687,7 @@ export class ShadowGit {
       input.beforeApply?.()
       const undoCheckpoint = await this.#record(repository, { ...origin, source: 'pre-restore' }, plan.current,
         { filesChanged: 0, insertions: 0, deletions: 0 }, signal)
-      const applied: Array<{ path: string; state?: string }> = []
+      const applied: AppliedFile[] = []
       const observation = this.#watching.get(repository.directory)
       if (observation) observation.rescan = true
       const paths = plan.files.map(({ path }) => path)
@@ -698,8 +704,11 @@ export class ShadowGit {
             input.beforeApply?.()
             signal?.throwIfAborted()
             await this.#apply(filename, target && blobs.get(target.id), target)
+            // The write has succeeded even if its follow-up stat fails.
+            const change: AppliedFile = { path }
+            applied.push(change)
             const state = await fileInfo(filename)
-            applied.push({ path, state: state ? fileFingerprint(state) : undefined })
+            change.state = state ? fileFingerprint(state) : null
           }
         }
         const tree = await this.#workingTree(repository, undefined, true)
@@ -734,7 +743,8 @@ export class ShadowGit {
               // The post-write stat may already describe an editor's subsequent
               // save. Verify that the bytes (or absence) still match our write.
               const written = plan.target.get(path)
-              if (!!written !== !!current || state !== (current ? fileFingerprint(current) : undefined)) {
+              const fingerprint = current ? fileFingerprint(current) : null
+              if (!!written !== !!current || (state !== undefined && state !== fingerprint)) {
                 incomplete = true
                 continue
               }
@@ -747,7 +757,7 @@ export class ShadowGit {
                 const id = createHash('sha256').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
                 if (id !== written.id) { incomplete = true; continue }
               }
-              await this.#checkedRestoreTarget(repository, path, written && { ...written, fingerprint: state! }, false)
+              await this.#checkedRestoreTarget(repository, path, written && { ...written, fingerprint: fingerprint! }, false)
               input.beforeApply?.()
               await this.#apply(filename, data, entry)
             } catch { incomplete = true }

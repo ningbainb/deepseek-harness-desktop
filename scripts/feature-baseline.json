@@ -296,6 +296,8 @@
         "checkpoint-restore-preserves-files-excluded-by-historical-ignore-rules",
         "checkpoint-restore-preserves-exclusions-from-uncaptured-ignore-files",
         "checkpoint-restore-rolls-back-if-final-history-publication-fails",
+        "checkpoint-restore-compensates-writes-after-post-write-stat-failure",
+        "checkpoint-restore-preserves-formerly-nested-repositories",
         "checkpoint-restore-accepts-already-absent-deletions-from-the-turn-diff",
         "checkpoint-turn-statistics-avoid-relisting-the-baseline-tree",
         "checkpoint-history-preserves-turns-that-return-to-an-empty-workspace",
