@@ -70,6 +70,9 @@ test('the aggregate CLI preserves insert settings and the order of later Cordis 
   }
   mkdirSync(join(root, 'node_modules'))
   symlinkSync(dirname(desktop.resolve('yaml/package.json')), join(root, 'node_modules/yaml'), 'junction')
+  mkdirSync(join(root, 'node_modules/@deepseek-ai'))
+  symlinkSync(dirname(desktop.resolve('@deepseek-ai/cordis-plugin-include/package.json')),
+    join(root, 'node_modules/@deepseek-ai/cordis-plugin-include'), 'junction')
   writeFileSync(join(root, 'packages/all/package.json'), '{"name":"all"}')
   writeFileSync(join(root, 'packages/child/package.json'), '{"name":"child"}')
   writeFileSync(join(root, 'packages/all/aggregate.yml'), 'patchFrom:\n  - ../child\ndeps:\n  - ../child\n')
@@ -87,6 +90,9 @@ test('the aggregate CLI preserves insert settings and the order of later Cordis 
   assert.deepEqual(generated, parse(source))
   assert.deepEqual(composeEntries(generated).map(({ id, disabled }) => [id, disabled]),
     [['off', true], ['on', false], ['visible', false]])
+  writeFileSync(join(root, 'packages/child/cordis.patch.yml'), JSON.stringify(parse(source)))
+  execFileSync(process.execPath, [join(root, 'scripts/aggregate.mjs')], { stdio: 'pipe' })
+  assert.deepEqual(parse(readFileSync(join(root, 'packages/all/cordis.patch.yml'), 'utf8')), generated)
 })
 
 test('standalone Windows MCP stays disabled with its full settings until an authorized profile override enables it', async () => {

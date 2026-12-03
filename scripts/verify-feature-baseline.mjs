@@ -18,10 +18,10 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname, join, resolve as resolvePath } from 'node:path'
+import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
-import { collectPatchBlocks, parseManifest, parsePatchRows, resolveEntries } from './aggregate-manifest.mjs'
+import { collectPatchBlocks, inspectCordisPatch, parseCordisPatch, parseManifest, resolveEntries } from './aggregate-manifest.mjs'
 import { desktopFamilyPackage } from '../apps/dsh-desktop/src/desktop-package-identity.mjs'
 import { mergeDesktopPatch } from '../apps/dsh-desktop/src/profile.mjs'
 import * as desktopCatalog from '../apps/dsh-desktop/src/profile-bundle-catalog.mjs'
@@ -32,37 +32,27 @@ const REPO_ROOT = resolvePath(SCRIPT_DIR, '..')
 const AGGREGATE_DIR = join(REPO_ROOT, 'packages', 'dsh-web-ui-all')
 const LEGACY_WEB_ALL = '@linxin666/dsh-web-all'
 const desktopRequire = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))
-const { parse } = desktopRequire('yaml')
-
-function mountedRows(rows, errors) {
-  const mounts = new Map()
-  for (const row of rows) {
-    if (row.operation === 'insert') {
-      if (mounts.has(row.id)) errors.push(`[PATCH DUPLICATE] Cordis insert id "${row.id}" occurs more than once.`)
-      mounts.set(row.id, row)
-    } else {
-      const target = mounts.get(row.id)
-      // Cordis treats an override name as a guard on the existing package.
-      if (target && (!row.name || row.name === target.name) && row.disabled !== undefined) {
-        mounts.set(row.id, { ...target, disabled: row.disabled })
-      }
+function mountedRows(blocks, errors) {
+  const sources = new Map()
+  for (const { directory, rows } of blocks) {
+    for (const row of rows) {
+      if (row.operation !== 'insert') continue
+      if (sources.has(row.id)) errors.push(`[PATCH DUPLICATE] Cordis insert id "${row.id}" occurs more than once.`)
+      sources.set(row.id, directory)
     }
   }
-  return mounts
+  try {
+    const entries = composeEntries(blocks.map(block => block.operations))
+    return new Map(entries.map(row => [row.id, { ...row, directory: sources.get(row.id) }]))
+  } catch (error) {
+    errors.push(`[PATCH INVALID] ${error.message}`)
+    return new Map()
+  }
 }
 
 function hasEnabledMount(mounts, plugin) {
   const row = mounts.get(plugin.patchId)
   return row?.name === plugin.package && !row.disabled
-}
-
-function readDesktopPatch(source) {
-  const patch = parse(source ?? '', {
-    customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: value => value }],
-  })
-  if (patch === null) return []
-  if (!Array.isArray(patch)) throw new TypeError('Desktop patch must be a list')
-  return patch
 }
 
 /**
@@ -99,13 +89,12 @@ export function validateFeatureBaseline(
 
   const patchSources = new Set(aggregateManifest.patchFrom.map(entry => resolvePath(AGGREGATE_DIR, entry)))
   const dependencies = new Set(aggregateManifest.deps.map(entry => resolvePath(AGGREGATE_DIR, entry)))
-  const sources = aggregateManifest.blocks && mountedRows(aggregateManifest.blocks.flatMap(
-    block => block.rows.map(row => ({ ...row, directory: block.directory }))), errors)
+  const sources = aggregateManifest.blocks && mountedRows(aggregateManifest.blocks, errors)
   const dependencyNames = new Map(aggregateManifest.resolvedDeps?.map(({ entry, name }) => [resolvePath(AGGREGATE_DIR, entry), name]))
-  const inserted = mountedRows(parsePatchRows(cordisPatchContent, 'cordis.patch.yml', errors), errors)
+  const inserted = mountedRows([inspectCordisPatch(cordisPatchContent, 'cordis.patch.yml', errors)], errors)
   const desktopPatches = [
-    ...readDesktopPatch(profile.LEGACY_WEB_ALL_PATCH),
-    ...readDesktopPatch(profile.DESKTOP_MANAGED_PATCH),
+    ...parseCordisPatch(profile.LEGACY_WEB_ALL_PATCH),
+    ...parseCordisPatch(profile.DESKTOP_MANAGED_PATCH),
   ]
   const enabledDesktopRows = composeEntries(adaptDesktopRemoteWebPatches(desktopPatches, 'desktop'), () => {})
     .filter(row => !row.disabled)

@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import { validateFeatureBaseline } from './verify-feature-baseline.mjs'
+import { inspectCordisPatch } from './aggregate-manifest.mjs'
 
 const mockBaseline = {
   plugins: [
@@ -145,6 +146,21 @@ test('requires an enabled insert row containing the exact id and package togethe
   assert.deepEqual(errorsFor({ patch: mockCordisPatch + '\n- id: mock-plugin\n  name: "other-package"\n  disabled: true' }), [])
 })
 
+test('aggregate baseline uses the same inline and guarded overrides as the Cordis loader', () => {
+  const insert = '- insert: [{name: "@linxin666/dsh-mock-plugin", id: mock-plugin}]'
+  assert.deepEqual(errorsFor({ patch: insert }), [])
+  const wrongName = '\n- {id: mock-plugin, name: other-package, disabled: true}'
+  assert.deepEqual(errorsFor({ patch: insert + wrongName }), [])
+  const disable = '\n- {id: mock-plugin, disabled: true}'
+  assert.ok(errorsFor({ patch: mockCordisPatch + disable }).some(error => error.includes('[PATCH MISSING]')))
+  assert.deepEqual(errorsFor({ patch: insert + disable + '\n- {id: mock-plugin, disabled: false}' }), [])
+})
+
+test('a duplicate inline insert cannot replace a protected published mount silently', () => {
+  const override = '\n- insert: [{id: mock-plugin, name: "@linxin666/dsh-mock-plugin"}]'
+  assert.ok(errorsFor({ patch: mockCordisPatch + override }).some(error => error.includes('[PATCH DUPLICATE]')))
+})
+
 test('comments, retired registrations and other profile roles do not preserve a missing entry', () => {
   const profile = {
     ...mockDesktopProfile, BUILTIN_BUNDLES: [], AGGREGATED_BUNDLES: [], BUILTIN_SKIN_IDS: [],
@@ -158,26 +174,29 @@ test('comments, retired registrations and other profile roles do not preserve a 
   }
 })
 
+function sourceBlock(directory, source) {
+  const errors = []
+  const block = inspectCordisPatch(source, directory + '/cordis.patch.yml', errors)
+  assert.deepEqual(errors, [])
+  return { directory, ...block }
+}
+
 test('an override in the source can disable a protected row even when the generated patch is stale', () => {
   const directory = fileURLToPath(new URL('../packages/dsh-mock-plugin', import.meta.url))
-  const rows = [
-    { id: 'mock-plugin', operation: 'insert', name: '@linxin666/dsh-mock-plugin' },
-    { id: 'mock-plugin', operation: 'override', disabled: true },
-  ]
-  const aggregate = { ...mockAggregate, blocks: [{ directory, rows }] }
+  const source = mockCordisPatch + '\n- {id: mock-plugin, disabled: true}'
+  const aggregate = { ...mockAggregate, blocks: [sourceBlock(directory, source)] }
   assert.ok(errorsFor({ aggregate }).some(error => error.includes('[PATCH MISSING]')))
 })
 
 test('a later sibling override may enable a protected insert, but cannot supply a missing source insert', () => {
   const directory = fileURLToPath(new URL('../packages/dsh-mock-plugin', import.meta.url))
-  const row = { id: 'mock-plugin', name: '@linxin666/dsh-mock-plugin', operation: 'insert', disabled: true }
-  const owner = { directory, rows: [row] }
-  const sibling = { directory: directory + '-sibling', rows: [{ id: row.id, operation: 'override', disabled: false }] }
+  const owner = sourceBlock(directory, mockCordisPatch + '\n      disabled: true')
+  const sibling = sourceBlock(directory + '-sibling', '- {id: mock-plugin, disabled: false}')
   const patch = mockCordisPatch + '\n      disabled: true\n- id: mock-plugin\n  disabled: false'
   const check = blocks => errorsFor({ aggregate: { ...mockAggregate, blocks }, patch })
   assert.deepEqual(check([owner, sibling]), [])
   assert.ok(check([sibling, owner]).some(error => error.includes('[PATCH MISSING]')))
-  assert.ok(check([{ ...owner, rows: [] }, { ...sibling, rows: [{ ...row, disabled: false }] }])
+  assert.ok(check([sourceBlock(directory, ''), sourceBlock(sibling.directory, mockCordisPatch)])
     .some(error => error.includes('[PATCH MISSING]')))
 })
 

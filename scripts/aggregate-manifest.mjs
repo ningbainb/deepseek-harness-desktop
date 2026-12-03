@@ -1,8 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve as resolvePath } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
-const { parse } = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))('yaml')
+const desktop = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))
+const { parse } = desktop('yaml')
+const { parseEntryYaml, stringifyEntryYaml } = await import(pathToFileURL(desktop.resolve('@deepseek-ai/cordis-plugin-include')).href)
 const manifestSections = new Set(['children', 'patchFrom', 'deps', 'externalRows', 'self'])
 
 /** Read the ordered dependency and patch lists shared by the generator and baseline gate. */
@@ -40,47 +43,43 @@ export function parseManifest(ymlPath) {
   return manifest
 }
 
-// Aggregate sources use a fixed Cordis subset: root overrides and direct insert rows.
-export function parsePatchRows(source, patchPath, errors) {
-  const significant = []
-  for (const [i, raw] of source.split(/\r?\n/).entries()) {
-    const text = raw.trim().replace(/\s+#.*$/u, '')
-    if (text && !text.startsWith('#')) {
-      significant.push({
-        text,
-        line: i + 1,
-        indent: raw.length - raw.trimStart().length,
-      })
-    }
-  }
+export function parseCordisPatch(source) {
+  const patch = parseEntryYaml(source ?? '')
+  if (patch == null) return []
+  if (!Array.isArray(patch)) throw new TypeError('Cordis patch must be a list')
+  return patch
+}
+
+/** Keep complete loader operations and identify the rows contributed by each source. */
+export function inspectCordisPatch(source, patchPath, errors) {
   const rows = []
-  let insertIndent = null
-  for (let i = 0; i < significant.length; i++) {
-    const current = significant[i]
-    if (current.indent === 0) insertIndent = null
-    if (current.indent === 0 && current.text === '- insert:') {
-      insertIndent = significant[i + 1]?.indent
-      continue
+  try {
+    const operations = parseCordisPatch(source)
+    for (const [index, operation] of operations.entries()) {
+      if (!operation || typeof operation !== 'object' || Array.isArray(operation)) {
+        throw new TypeError(`operation ${index + 1} must be a mapping`)
+      }
+      const { id, name, insert, disabled } = operation
+      if (insert !== undefined) {
+        if (!Array.isArray(insert)) throw new TypeError(`operation ${index + 1} has a non-list insert`)
+        if (id) continue // A targeted insert does not contribute a top-level package mount.
+        for (const entry of insert) {
+          if (typeof entry?.id !== 'string' || (!entry.group && typeof entry.name !== 'string')) {
+            throw new TypeError(`operation ${index + 1} has an insert without an id or package name`)
+          }
+          rows.push({ id: entry.id, operation: 'insert', name: entry.name,
+            ...(entry.disabled !== undefined ? { disabled: entry.disabled } : {}) })
+        }
+      } else if (typeof id === 'string') {
+        rows.push({ id, operation: 'override', ...(name === undefined ? {} : { name }),
+          ...(disabled === undefined ? {} : { disabled }) })
+      }
     }
-    if (current.indent !== 0 && current.indent !== insertIndent) continue
-    const idMatch = current.text.match(/^-\s+id:\s*(['"]?)([\w.-]+)\1$/u)
-    if (!idMatch) continue
-    const row = { id: idMatch[2], operation: current.indent === 0 ? 'override' : 'insert' }
-    let hasProperties = false
-    while (significant[i + 1]?.indent > current.indent) {
-      const property = significant[++i]
-      if (property.indent !== current.indent + 2) continue
-      hasProperties = true
-      const name = property.text.match(/^name:\s*(['"]?)([^'"\s]+)\1$/u)
-      if (name) row.name = name[2]
-      if (/^disabled:/u.test(property.text)) row.disabled = !/^disabled:\s*false$/u.test(property.text)
-    }
-    if (!row.name && (row.operation === 'insert' || !hasProperties)) {
-      errors.push(`${patchPath}:${current.line}: missing name for Cordis row "${row.id}"`)
-    }
-    rows.push(row)
+    return { operations, rows }
+  } catch (error) {
+    errors.push(`${patchPath}: ${error.message}`)
+    return { operations: [], rows: [] }
   }
-  return rows
 }
 
 /**
@@ -115,16 +114,19 @@ function collectRows(pkgDir, entry, via, visited, errors, blocks) {
     return
   }
   const source = readFileSync(patchPath, 'utf8').replace(/\r\n/g, '\n')
-  const rows = parsePatchRows(source, patchPath, errors)
-  if (rows.length === 0) {
+  const { operations, rows } = inspectCordisPatch(source, patchPath, errors)
+  if (operations.length === 0) {
     errors.push(`no plugin rows parsed from ${patchPath}`)
     return
   }
   // The parser supplies mount metadata only. Cordis owns the row properties,
   // including nested config and the order of insertions and overrides.
   const firstOperation = source.search(/^-\s/m)
-  const patch = source.slice(firstOperation).replace(/\n$/, '')
-  blocks.push({ entry, via, rows, directory: pkgDir, patch })
+  // Prefer original bytes for ordinary block sources. A flow source needs
+  // conversion to join other root operations in the generated block list.
+  const patch = (firstOperation < 0 || /^\.\.\.[ \t]*(?:#.*)?$/mu.test(source)
+    ? stringifyEntryYaml(operations) : source.slice(firstOperation)).replace(/\n$/, '')
+  blocks.push({ entry, via, operations, rows, directory: pkgDir, patch })
 }
 
 export function collectPatchBlocks(pkgDir, manifest, errors) {
