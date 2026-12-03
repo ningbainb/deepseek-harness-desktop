@@ -158,6 +158,7 @@
 104. 办公连接器的持久配置归 ConnectorConfigStore。各入口在锁内按连接器合并最新配置，校验和发布共用同一文件。注册表保留同步提示使用的配置快照和独立的连接状态。慢速验证在锁外执行，提交前再确认配置修订和活动凭据均有效。
 105. ACP 持久状态由 AcpStateStore 和 AcpTranscriptStore 按各自文件管理。代理、恢复记录和转录统一通过按路径排队、文件锁和原子替换提交。活动进程与启动诊断归 AcpAgentManager。版本 1 文件保存历史代理别名，并区分新会话的规范代理 ID。
 106. 主 Runtime 固定覆写内容和路径由 primary-full-user-overlay.mjs 持有。准备阶段通过 Desktop 共享原子写入器发布，回读后再将路径交给 Runtime。原批准指纹继续由同一固定内容计算。
+107. 隐私策略的字段校验、存储和部分回滚同归 runtime-privacy-policy.mjs。Runtime 服务负责应用策略、刷新代理与重载。失败回滚在策略文件锁内核对字段值与写入版本。另一个锁协调多个 Runtime 的完整应用周期。旧版策略可以省略字段版本。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

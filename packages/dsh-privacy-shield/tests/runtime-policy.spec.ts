@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { expect, it } from 'vitest'
 import { adaptDesktopPrivacyPatches, applyPrivacyLaunchEnvironment, defaultPrivacyPolicy, loadPrivacyLaunchEnvironment, mergePrivacyPolicy, preparePrivacyWorkerEnvironment, readPrivacyPolicy, resetAnonymousId, storePrivacyPolicy } from '../../../apps/dsh-desktop/src/runtime-privacy-policy.mjs'
 import { filterChildEnvironment, installChildPrivacyBoundaries } from '../../../apps/dsh-desktop/src/runtime-privacy-environment.mjs'
+import { createDesktopPrivacyService } from '../../../apps/dsh-desktop/src/runtime-privacy-service.mjs'
 import { defaultRules } from '../src/core/dlp-scanner.ts'
 
 const desktop = createRequire(new URL('../../../apps/dsh-desktop/package.json', import.meta.url))
@@ -56,6 +57,139 @@ it('rotates corrupt policy, serializes concurrent partial writes and atomically 
     expect(second).not.toBe(first)
     expect((await readFile(join(home, '.anonymous-user-id'), 'utf8')).trim()).toBe(second)
   } finally { await rm(home, { recursive: true, force: true }) }
+})
+
+it('rolls back a failed Runtime reload without discarding other committed privacy settings', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'privacy-rollback-'))
+  const savedEnv = process.env
+  process.env = { ...savedEnv }
+  const initial = { config: defaultPrivacyPolicy(), recovered: false }
+  const reloadFailure = new Error('Fixture could not reload')
+  let reloads = 0
+  let runtime: Awaited<ReturnType<typeof createDesktopPrivacyService>> | undefined
+  try {
+    runtime = await createDesktopPrivacyService(home, initial, false, {}, () => undefined)
+    // The live Runtime has not observed this saved preference yet.
+    await storePrivacyPolicy(home, { officialKernel: { disableTimeContextPrompt: true } })
+    runtime.attach(() => undefined, async () => {
+      if (++reloads !== 1) return
+      await storePrivacyPolicy(home, { officialKernel: { blockProductAnalytics: false } })
+      await storePrivacyPolicy(home, {
+        officialKernel: { blockPluginInventory: false },
+        environment: { envFirewallMode: 'strict' },
+        dlp: { mode: 'off' },
+      })
+      throw reloadFailure
+    })
+    await expect(runtime.api.update({
+      officialKernel: { blockSessionLogUpload: false, blockProductAnalytics: false }, dlp: { mode: 'reversible-redact' },
+    })).rejects.toBe(reloadFailure)
+    const saved = readPrivacyPolicy(home).config
+    expect(saved).toMatchObject({
+      officialKernel: { blockSessionLogUpload: true, blockProductAnalytics: false, blockPluginInventory: false, disableTimeContextPrompt: true },
+      environment: { envFirewallMode: 'strict' },
+      dlp: { mode: 'off' },
+    })
+    expect(runtime.getConfig()).toEqual(saved)
+    expect(reloads).toBe(2)
+  } finally {
+    try { await runtime?.close() } finally {
+      process.env = savedEnv
+      await rm(home, { recursive: true, force: true })
+    }
+  }
+})
+
+it.each(['missing', 'malformed'])('does not roll back over protective defaults after a policy becomes %s', async failure => {
+  const home = await mkdtemp(join(tmpdir(), 'privacy-rollback-recovery-'))
+  const savedEnv = process.env
+  process.env = { ...savedEnv }
+  let runtime: Awaited<ReturnType<typeof createDesktopPrivacyService>> | undefined
+  const reloadFailure = new Error('Fixture could not reload')
+  try {
+    const initial = await storePrivacyPolicy(home, { officialKernel: { blockSessionLogUpload: false } })
+    runtime = await createDesktopPrivacyService(home, initial, false, {}, () => undefined)
+    let reloads = 0
+    runtime.attach(() => undefined, async () => {
+      if (++reloads !== 1) return
+      const path = join(home, 'privacy-shield.json')
+      if (failure === 'missing') await rm(path)
+      else await writeFile(path, '{incomplete')
+      throw reloadFailure
+    })
+    await expect(runtime.api.update({ officialKernel: { blockSessionLogUpload: true } })).rejects.toBe(reloadFailure)
+    expect(readPrivacyPolicy(home).config.officialKernel.blockSessionLogUpload).toBe(true)
+    expect(runtime.getConfig().officialKernel.blockSessionLogUpload).toBe(true)
+    if (failure === 'malformed') {
+      const quarantine = (await readdir(home)).find(name => name.startsWith('privacy-shield.json.corrupt.'))
+      expect(quarantine).toBeDefined()
+      expect(await readFile(join(home, quarantine!), 'utf8')).toBe('{incomplete')
+    }
+  } finally {
+    try { await runtime?.close() } finally {
+      process.env = savedEnv
+      await rm(home, { recursive: true, force: true })
+    }
+  }
+})
+
+it('keeps the original privacy setting when two Runtime reloads fail', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'privacy-rollback-overlap-'))
+  const savedEnv = process.env
+  process.env = { ...savedEnv }
+  const runtimes: Awaited<ReturnType<typeof createDesktopPrivacyService>>[] = []
+  const firstReload = Promise.withResolvers<void>()
+  const secondReload = Promise.withResolvers<void>()
+  const failFirst = Promise.withResolvers<void>()
+  const failSecond = Promise.withResolvers<void>()
+  const firstFailure = new Error('First reload failed')
+  const secondFailure = new Error('Second reload failed')
+  const results: Promise<void>[] = []
+  try {
+    const initial = { config: defaultPrivacyPolicy(), recovered: false }
+    const first = await createDesktopPrivacyService(home, initial, false, {}, () => undefined)
+    runtimes.push(first)
+    const second = await createDesktopPrivacyService(home, initial, false, {}, () => undefined)
+    runtimes.push(second)
+    let firstCalls = 0
+    let secondCalls = 0
+    first.attach(() => undefined, async () => {
+      if (++firstCalls !== 1) return
+      firstReload.resolve()
+      await failFirst.promise
+      throw firstFailure
+    })
+    second.attach(() => undefined, async () => {
+      if (++secondCalls !== 1) return
+      secondReload.resolve()
+      await failSecond.promise
+      throw secondFailure
+    })
+    results.push(expect(first.api.update({ officialKernel: { blockSessionLogUpload: false } })).rejects.toBe(firstFailure))
+    await firstReload.promise
+    results.push(expect(second.api.update({
+      officialKernel: { blockSessionLogUpload: true, disableDevContextPrompt: false },
+    })).rejects.toBe(secondFailure))
+    // Let the second reload overlap if it was admitted without waiting for the first apply.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try { await Promise.race([secondReload.promise, new Promise(resolve => { timer = setTimeout(resolve, 400) })]) }
+    finally { clearTimeout(timer) }
+    failFirst.resolve()
+    await results[0]
+    failSecond.resolve()
+    await results[1]
+    expect(readPrivacyPolicy(home).config.officialKernel).toEqual(initial.config.officialKernel)
+  } finally {
+    failFirst.resolve()
+    failSecond.resolve()
+    try {
+      await Promise.allSettled(results)
+      for (const runtime of runtimes.reverse()) await runtime.close()
+    } finally {
+      process.env = savedEnv
+      await rm(home, { recursive: true, force: true })
+    }
+  }
 })
 
 it('removes uncontrolled launch endpoints and sets explicit privacy values', () => {

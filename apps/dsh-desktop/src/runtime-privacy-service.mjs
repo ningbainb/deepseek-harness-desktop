@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import http from 'node:http'
-import { applyPrivacyLaunchEnvironment, resetAnonymousId, storePrivacyPolicy } from './runtime-privacy-policy.mjs'
+import { applyPrivacyLaunchEnvironment, resetAnonymousId, restorePrivacyPolicy, runPrivacyPolicyApply, storePrivacyPolicy } from './runtime-privacy-policy.mjs'
 import { filterChildEnvironment } from './runtime-privacy-environment.mjs'
 import { createPrivacyAudit, decisionForPrivacyHost, installNodePrivacyGuard, providerHostsFromPatches } from './runtime-privacy-egress-guard.mjs'
 import { createSubprocessPrivacyProxy } from './runtime-privacy-subprocess-proxy.mjs'
@@ -12,7 +12,6 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
   let providerHosts = []
   let loader
   let reload
-  let pending = Promise.resolve()
   const audit = createPrivacyAudit()
   const getConfig = () => config
   const proxy = createSubprocessPrivacyProxy({ getConfig, audit, proxyFor, getProviderHosts: () => providerHosts })
@@ -68,7 +67,10 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
     } catch (error) {
       config = previous
       applyPrivacyLaunchEnvironment(process.env, previous, launchBaseline)
-      await storePrivacyPolicy(home, previous, communityTelemetryAvailable)
+      const restored = await restorePrivacyPolicy(home, next, communityTelemetryAvailable)
+      recovered ||= restored.recovered
+      config = restored.config
+      applyPrivacyLaunchEnvironment(process.env, config, launchBaseline)
       await proxy.refresh()
       await reload?.()
       throw error
@@ -78,9 +80,7 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
   const api = {
     state, record, getConfig, childEnvironment,
     update(change) {
-      const operation = pending.then(() => update(change))
-      pending = operation.catch(() => {})
-      return operation
+      return runPrivacyPolicyApply(home, () => update(change))
     },
     async resetAnonymousId() { anonymousId = await resetAnonymousId(home) },
     clearAudit: () => audit.clear(),

@@ -779,6 +779,7 @@
         "privacy-pem-scan-preserves-surrounding-instructions-and-entropy-is-opt-in",
         "privacy-environment-references-pass-without-outbound-approval",
         "privacy-tool-and-history-text-is-masked-without-repeated-approval",
+        "privacy-update-rollback-preserves-other-committed-settings",
         "privacy-dock-settings-and-audit",
         "test-data-path-guard-stays-within-managed-data-roots",
         "connector-secret-read-approval-is-confined-to-managed-credential-paths"

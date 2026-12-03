@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdir, rename } from 'node:fs/promises'
+import { rename } from 'node:fs/promises'
 import { join } from 'node:path'
-import { withFileLock, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
+import { isDeepStrictEqual } from 'node:util'
+import { runOrderedFileTransaction, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
+
+const policyFilename = 'privacy-shield.json'
 
 export function defaultPrivacyPolicy(communityAvailable = false) {
   return {
@@ -62,34 +65,100 @@ export function mergePrivacyPolicy(current, change) {
   return next
 }
 
+function isSettingGroup(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function* settingFields(policy, prefix = '') {
+  for (const [key, value] of Object.entries(policy)) {
+    if (!prefix && key === 'version') continue
+    const path = prefix + key
+    if (isSettingGroup(value)) yield* settingFields(value, path + '.')
+    else yield path
+  }
+}
+
+const revisionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u
+
 // Readers in Electron and the controller never rename a file. The owning
 // Runtime quarantines invalid content while holding the same lock as writers.
 export function readPrivacyPolicy(home, communityAvailable = false) {
   const defaults = defaultPrivacyPolicy(communityAvailable)
   let data
-  try { data = readFileSync(join(home, 'privacy-shield.json'), 'utf8') }
+  try { data = readFileSync(join(home, policyFilename), 'utf8') }
   catch (error) {
-    if (error.code === 'ENOENT') return { config: defaults, missing: true, recovered: false }
+    if (error.code === 'ENOENT') return { config: defaults, revisions: {}, missing: true, recovered: false }
     throw error
   }
   try {
     const parsed = JSON.parse(data)
     if (parsed.version !== 1) throw new TypeError('Invalid policy version')
-    return { config: mergePrivacyPolicy(defaults, parsed), recovered: false }
+    const { settingRevisions, ...settings } = parsed
+    const config = mergePrivacyPolicy(defaults, settings)
+    const revisions = {}
+    for (const field of settingFields(config)) {
+      const id = isSettingGroup(settingRevisions) ? settingRevisions[field] : undefined
+      if (typeof id === 'string' && revisionId.test(id)) revisions[field] = id
+    }
+    return { config, revisions, recovered: false }
   } catch {
-    return { config: defaultPrivacyPolicy(false), recovered: true }
+    return { config: defaultPrivacyPolicy(false), revisions: {}, recovered: true }
   }
 }
 
-export async function storePrivacyPolicy(home, change, communityAvailable = false) {
-  const path = join(home, 'privacy-shield.json')
-  await mkdir(home, { recursive: true, mode: 0o700 })
-  return withFileLock(path, async () => {
+function updatePrivacyPolicyFile(home, communityAvailable, update) {
+  const path = join(home, policyFilename)
+  return runOrderedFileTransaction(path, async target => {
     const current = readPrivacyPolicy(home, communityAvailable)
+    const { config, revisions, revision } = update(current)
+    if (current.recovered) await rename(target, target + '.corrupt.' + Date.now() + '.' + randomUUID())
+    if (current.recovered || current.missing || !isDeepStrictEqual(config, current.config) || !isDeepStrictEqual(revisions, current.revisions)) {
+      await writePrivateJson(target, Object.keys(revisions).length ? { ...config, settingRevisions: revisions } : config)
+    }
+    return { config, previous: current.config, revision, recovered: current.recovered }
+  }, { dirMode: 0o700 })
+}
+
+// Serialize Runtime applications, including reload and recovery. The separate
+// lock leaves the policy file available to readers and independent writes.
+export function runPrivacyPolicyApply(home, operation) {
+  return runOrderedFileTransaction(join(home, policyFilename + '.apply'), operation, { dirMode: 0o700 })
+}
+
+export function storePrivacyPolicy(home, change, communityAvailable = false) {
+  return updatePrivacyPolicyFile(home, communityAvailable, current => {
     const config = mergePrivacyPolicy(current.config, change)
-    if (current.recovered) await rename(path, path + '.corrupt.' + Date.now() + '.' + randomUUID())
-    if (current.recovered || current.missing || Object.keys(change).length) await writePrivateJson(path, config)
-    return { config, recovered: current.recovered }
+    const revisions = { ...current.revisions }
+    const revision = randomUUID()
+    for (const field of settingFields(change)) revisions[field] = revision
+    return { config, revisions, revision }
+  })
+}
+
+function undoUnchangedSettings(current, previous, attempted, revisions, revision, prefix = '') {
+  const policy = { ...current }
+  for (const [key, value] of Object.entries(attempted)) {
+    const earlier = previous[key]
+    if (isDeepStrictEqual(earlier, value)) continue
+    const field = prefix + key
+    if (isSettingGroup(value)) {
+      policy[key] = undoUnchangedSettings(current[key], earlier, value, revisions, revision, field + '.')
+    } else if (revisions[field] === revision && isDeepStrictEqual(current[key], value)) {
+      policy[key] = earlier
+      delete revisions[field]
+    }
+  }
+  return policy
+}
+
+// Runtime reload runs outside the file lock. A newer write takes ownership
+// of its fields even when it explicitly saves the same value.
+export function restorePrivacyPolicy(home, transaction, communityAvailable = false) {
+  return updatePrivacyPolicyFile(home, communityAvailable, current => {
+    if (!transaction.revision || current.missing || current.recovered) return current
+    const revisions = { ...current.revisions }
+    const config = undoUnchangedSettings(current.config, transaction.previous, transaction.config, revisions, transaction.revision)
+    return { config, revisions }
   })
 }
 
