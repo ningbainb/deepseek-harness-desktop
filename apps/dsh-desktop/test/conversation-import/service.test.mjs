@@ -133,7 +133,10 @@ test('overlapping Codex scans keep each result tied to its own transcript snapsh
   const firstListing = service.discoverAll()
   const listedTitle = listing => listing.projects.find(row => row.sourceKind === 'codex').sessions[0].title
   try {
-    await firstScanReady.promise
+    await Promise.race([
+      firstScanReady.promise,
+      firstListing.then(() => { throw new Error('Discovery finished before the first Codex scan was ready') }),
+    ])
     const updated = await rewrite('Other message')
     assert.equal(updated.size, original.size)
     assert.equal(updated.mtimeMs, original.mtimeMs)
