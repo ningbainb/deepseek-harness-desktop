@@ -1786,15 +1786,6 @@ export async function startElectronApp(metadata) {
     await logStore.append(`[port] failed to read preferred port: ${error instanceof Error ? error.message : String(error)}`)
     return 0
   })
-  let legacyRuntimePort
-  try {
-    const portState = JSON.parse(await readFile(runtimePortStatePath, 'utf8'))
-    if (Number.isInteger(portState?.port) && portState.port > 0 && portState.port <= 65_535) legacyRuntimePort = portState.port
-  } catch (error) {
-    if (error?.code !== 'ENOENT' && !(error instanceof SyntaxError)) {
-      await logStore.append(`[runtime] legacy port state could not be read: ${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
 
   const broadcastStartupActivity = (activity) => {
     if (!activity || !mainWindow || mainWindow.isDestroyed()) return

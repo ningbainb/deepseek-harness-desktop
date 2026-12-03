@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events'
 
 import { ensureDesktopProfile, resolveDshCliPath, resolveRuntimePackages } from '../src/profile.mjs'
 import { DshRuntimeController } from '../src/runtime-controller.mjs'
+import { persistRuntimePort, selectPreferredRuntimePort } from '../src/runtime-port.mjs'
 import { DshRuntimeProvider } from '../src/runtime-provider.mjs'
 import { createDesktopShutdownLifecycle } from '../src/electron-app.mjs'
 import { createDesktopInstallPreparation } from '../src/install-preparation.mjs'
@@ -13,6 +14,7 @@ import { DesktopUpdateController } from '../src/updater.mjs'
 
 const temporaryRoot = await mkdtemp(join(tmpdir(), 'dsh-runtime-provider-'))
 const dshHome = join(temporaryRoot, 'dsh-home')
+const portFile = join(dshHome, 'profiles', 'desktop', '.dsh-desktop-runtime.json')
 const repositoryRoot = resolve(import.meta.dirname, '..', '..', '..')
 const runtimePackages = resolveRuntimePackages()
 const ensureProfile = () => ensureDesktopProfile({ dshHome, packageRoots: runtimePackages })
@@ -21,6 +23,7 @@ const startupTimings = []
 const shutdownMs = []
 let provider
 let updateController
+let portWrite
 
 async function waitForStartupCompletion(count) {
   const deadline = performance.now() + 15_000
@@ -54,6 +57,7 @@ try {
     startupTimeoutMs: 180_000,
     shutdownTimeoutMs: 15_000,
     preferredPort: 0,
+    onReadyPort: port => portWrite = persistRuntimePort(portFile, port),
   })
   provider = new DshRuntimeProvider({
     controller,
@@ -65,7 +69,9 @@ try {
   })
   const firstUrl = await provider.start()
   await waitForStartupCompletion(1)
+  await portWrite
   await measuredStop()
+  assert.equal(await selectPreferredRuntimePort(portFile), Number(new URL(firstUrl).port), 'the saved HTTP port is reusable once the runtime stops')
   const recoveredUrl = await provider.recover()
   await waitForStartupCompletion(2)
   // Exercise the shipped composition with a real Runtime and an installer
@@ -117,7 +123,9 @@ try {
   assert.match(installFailureRecoveredUrl, /^http:\/\/127\.0\.0\.1:/u)
   console.log('verified actual Runtime stop and recovery after composed installer launch failure')
   await waitForStartupCompletion(3)
+  await portWrite
   await measuredStop()
+  assert.equal(await selectPreferredRuntimePort(portFile), Number(new URL(installFailureRecoveredUrl).port), 'the recovered Runtime republishes its HTTP port')
   if (!firstUrl.startsWith('http://127.0.0.1:') || !recoveredUrl.startsWith('http://127.0.0.1:')) {
     throw new Error('runtime provider returned a non-loopback URL')
   }

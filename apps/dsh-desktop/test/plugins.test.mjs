@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fsPromises from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -289,6 +291,38 @@ test('plugin manager writes the derived desktop plugin diagnostic inside the pro
     )
   } finally {
     await rm(profileDir, { recursive: true, force: true })
+  }
+})
+
+test('plugin diagnostic readers can see the last complete lock while its replacement is pending', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-plugin-lock-replace-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  await writeFile(join(profileDir, 'package.json'), JSON.stringify({ dependencies: {}, dsh: { profile: { bundles: [] } } }))
+  const path = join(profileDir, 'desktop-plugins.lock.json')
+  const previous = '{"schemaVersion":1,"plugins":[]}\n'
+  await writeFile(path, previous)
+
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const realRename = fsPromises.rename
+  const replace = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (to === path) { entered.resolve(); await release.promise }
+    return realRename(from, to)
+  })
+  syncBuiltinESMExports()
+  const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', hostCompatibility })
+  const pending = manager.writeCompatibilityLock()
+  try {
+    await Promise.race([entered.promise, pending.then(() => { throw new Error('Diagnostic write skipped the rename barrier') })])
+    assert.equal(await readFile(path, 'utf8'), previous)
+    release.resolve()
+    const next = await pending
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), next)
+  } finally {
+    release.resolve()
+    await Promise.allSettled([pending])
+    replace.mock.restore()
+    syncBuiltinESMExports()
   }
 })
 

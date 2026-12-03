@@ -2,11 +2,11 @@ import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { execFile, spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { dirname, isAbsolute, join, win32 } from 'node:path'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import semver from 'semver'
 import { parse as parseYaml } from 'yaml'
 
-import { runOrderedFileTransaction, writeFileAtomic } from '../atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writeFileAtomic, writeJsonAtomic, writeOrderedJsonAtomic } from '../atomic-write-adapter.mjs'
 import {
   AGGREGATED_BUNDLES,
   materializeFilesystemPath,
@@ -399,32 +399,8 @@ function installedExternalPackageName(beforeManifest, afterManifest, descriptor)
   return validatePluginSpec(changedNames[0]).name
 }
 
-async function writeTextFile(path, content) {
-  const temporary = `${path}.tmp-${process.pid}-${Date.now()}`
-  await writeFile(temporary, content, { flag: 'wx' })
-  const backup = `${path}.bak-${process.pid}-${Date.now()}`
-  let movedExisting = false
-  try {
-    try {
-      await rename(path, backup)
-      movedExisting = true
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-    await rename(temporary, path)
-    if (movedExisting) await rm(backup, { force: true })
-  } catch (error) {
-    await rm(temporary, { force: true })
-    if (movedExisting) {
-      await rm(path, { force: true })
-      await rename(backup, path)
-    }
-    throw error
-  }
-}
-
 async function writeManifest(profileDir, manifest) {
-  return writeTextFile(join(profileDir, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`)
+  return writeJsonAtomic(join(profileDir, 'package.json'), manifest)
 }
 
 async function captureProfileSnapshot(profileDir) {
@@ -835,10 +811,7 @@ export class PluginManager {
   }
 
   async #writeCompatibilityLock(inventory, lock = createDesktopPluginsLock(inventory)) {
-    await writeTextFile(
-      join(this.profileDir, 'desktop-plugins.lock.json'),
-      `${JSON.stringify(lock, null, 2)}\n`,
-    )
+    await writeOrderedJsonAtomic(join(this.profileDir, 'desktop-plugins.lock.json'), lock)
     return lock
   }
 
