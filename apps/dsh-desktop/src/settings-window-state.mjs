@@ -1,4 +1,4 @@
-import { writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { writeOrderedJsonAtomic } from './atomic-write-adapter.mjs'
 import { readFile } from 'node:fs/promises'
 
 export const SETTINGS_WINDOW_MIN_WIDTH = 520
@@ -58,7 +58,6 @@ export function normalizeStoredSettingsWindowBounds(input) {
 export class SettingsWindowStateStore {
   constructor(path) {
     this.path = path
-    this.writeQueue = Promise.resolve()
   }
 
   async load() {
@@ -71,8 +70,6 @@ export class SettingsWindowStateStore {
 
   save(input) {
     const bounds = normalizeStoredSettingsWindowBounds(input)
-    const operation = this.writeQueue.then(() => writeJsonAtomic(this.path, bounds))
-    this.writeQueue = operation.catch(() => {})
-    return operation.then(() => bounds)
+    return writeOrderedJsonAtomic(this.path, bounds).then(() => bounds)
   }
 }

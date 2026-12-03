@@ -1,4 +1,4 @@
-import { writeFileAtomic } from './atomic-write-adapter.mjs'
+import { writeOrderedJsonAtomic } from './atomic-write-adapter.mjs'
 import { createServer } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import { readFile } from 'node:fs/promises'
@@ -146,7 +146,6 @@ export class DesktopLanGatewayStore {
   constructor(path) {
     if (typeof path !== 'string' || path.length === 0) throw new TypeError('LAN gateway state path is required')
     this.path = path
-    this.writeQueue = Promise.resolve()
   }
 
   async load() {
@@ -160,13 +159,7 @@ export class DesktopLanGatewayStore {
 
   save(input) {
     const config = normalizeDesktopLanGatewayConfig(input)
-    const operation = this.writeQueue.then(() => writeFileAtomic(
-      this.path,
-      `${JSON.stringify(config, null, 2)}\n`,
-      { mode: 0o600 },
-    ))
-    this.writeQueue = operation.catch(() => {})
-    return operation.then(() => config)
+    return writeOrderedJsonAtomic(this.path, config, { mode: 0o600 }).then(() => config)
   }
 }
 

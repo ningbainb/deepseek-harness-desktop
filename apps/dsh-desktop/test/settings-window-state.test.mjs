@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   normalizeSettingsWindowBounds,
@@ -81,6 +83,45 @@ test('settings state store survives missing/corrupt state and atomically persist
     })
     assert.deepEqual(await store.load(), { x: 44, y: 55, width: 760, height: 580 })
   } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test('separate settings stores publish the latest requested bounds when the first rename stalls', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-settings-state-overlap-'))
+  const path = join(directory, 'settings-window-state.json')
+  const first = new SettingsWindowStateStore(path)
+  const second = new SettingsWindowStateStore(relative(process.cwd(), path))
+  const independent = new SettingsWindowStateStore(join(directory, 'other-settings.json'))
+  const older = { x: 44, y: 55, width: 760, height: 580 }
+  const current = { ...older, x: 88 }
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const realRename = fsPromises.rename
+  const replace = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    if (resolve(to) === path && JSON.parse(await readFile(from, 'utf8')).x === older.x) {
+      entered.resolve()
+      await release.promise
+    }
+    return realRename(from, to)
+  })
+  syncBuiltinESMExports()
+
+  const pending = [first.save(older)]
+  try {
+    await Promise.race([entered.promise, pending[0].then(() => { throw new Error('First write did not reach the rename barrier') })])
+    pending.push(second.save(current))
+    pending.push(independent.save(current))
+    assert.deepEqual(await Promise.race([pending[2], delay(500)]), current, 'another path can publish while the first path waits')
+    await Promise.race([pending[1], delay(250)])
+    release.resolve()
+    assert.deepEqual(await Promise.all(pending), [older, current, current])
+    assert.deepEqual(await first.load(), current)
+  } finally {
+    release.resolve()
+    await Promise.allSettled(pending)
+    replace.mock.restore()
+    syncBuiltinESMExports()
     await rm(directory, { recursive: true, force: true })
   }
 })

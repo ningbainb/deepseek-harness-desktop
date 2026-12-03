@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 import { strToU8, zipSync } from 'fflate'
 
-import { writeUserSelectedFileAtomic } from './atomic-write-adapter.mjs'
+import { writeOrderedFileAtomic } from './atomic-write-adapter.mjs'
 import { sanitizeLogLine } from './log-redaction.mjs'
 import { publicRepairStatus } from './ipc.mjs'
 import { isStartupPhase } from './startup-phase.mjs'
@@ -599,7 +599,7 @@ export function serializeDiagnosticBundle(bundle, { format = 'json' } = {}) {
 /** Atomically replace an explicitly selected export path, preserving it on failure. */
 export async function writeStartupDiagnostics(path, content) {
   if (typeof path !== 'string' || path.length === 0) throw new TypeError('diagnostic export path is required')
-  await writeUserSelectedFileAtomic(path, content)
+  await writeOrderedFileAtomic(path, content)
 }
 
 export async function writeDiagnosticBundle(path, bundle, { writeDiagnostics = writeStartupDiagnostics } = {}) {

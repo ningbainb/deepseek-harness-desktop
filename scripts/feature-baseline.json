@@ -973,6 +973,7 @@
       "id": "settings-window",
       "features": [
         "dom-ready-settings-adaptation",
+        "desktop-whole-file-preference-writes-preserve-request-order-by-path",
         "settings-controller-remounts-every-document-without-navigation-details",
         "rc2-native-settings-title-drag-handle-with-legacy-slot-fallback",
         "reloaded-native-settings-retain-ordinary-pointer-entries",

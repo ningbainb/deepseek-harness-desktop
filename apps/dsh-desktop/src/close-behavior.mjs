@@ -1,4 +1,4 @@
-import { writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { writeOrderedJsonAtomic } from './atomic-write-adapter.mjs'
 import { readFile } from 'node:fs/promises'
 
 export const CLOSE_BEHAVIORS = Object.freeze({
@@ -69,7 +69,6 @@ export class DesktopClosePreferencesStore {
   constructor(path) {
     if (typeof path !== 'string' || path.length === 0) throw new TypeError('desktop preferences path is required')
     this.path = path
-    this.writeQueue = Promise.resolve()
   }
 
   async load() {
@@ -82,9 +81,7 @@ export class DesktopClosePreferencesStore {
 
   saveCloseBehavior(value) {
     const closeBehavior = assertCloseBehavior(value)
-    const operation = this.writeQueue.then(() => writeJsonAtomic(this.path, { closeBehavior }))
-    this.writeQueue = operation.catch(() => {})
-    return operation.then(() => closeBehavior)
+    return writeOrderedJsonAtomic(this.path, { closeBehavior }).then(() => closeBehavior)
   }
 }
 

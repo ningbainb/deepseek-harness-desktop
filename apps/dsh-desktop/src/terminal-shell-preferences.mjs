@@ -1,11 +1,9 @@
 import { readFile } from 'node:fs/promises'
 
-import { writeFileAtomic } from './atomic-write-adapter.mjs'
+import { writeOrderedFileAtomic } from './atomic-write-adapter.mjs'
 import { normalizeTerminalShellId } from './terminal-session.mjs'
 
 export class TerminalShellPreferencesStore {
-  #writeQueue = Promise.resolve()
-
   constructor(path) {
     if (typeof path !== 'string' || path.length === 0) throw new TypeError('terminal shell preferences path is required')
     this.path = path
@@ -22,10 +20,6 @@ export class TerminalShellPreferencesStore {
 
   save(value) {
     const shellId = normalizeTerminalShellId(value)
-    const operation = this.#writeQueue.then(() => {
-      return writeFileAtomic(this.path, `${JSON.stringify({ shellId })}\n`, { mode: 0o666 })
-    })
-    this.#writeQueue = operation.catch(() => {})
-    return operation.then(() => shellId)
+    return writeOrderedFileAtomic(this.path, `${JSON.stringify({ shellId })}\n`).then(() => shellId)
   }
 }
