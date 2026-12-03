@@ -24,6 +24,7 @@
 | 发布门禁、历史 Setup、版本下限、网站和更新器的桌面版本 | shared/desktop/desktop-release-version.mjs 管理正式版和 Beta 标签判定，也提供比较数字版本段的实现。运行时更新器使用同一标签语法及完整的 SemVer 排序。 |
 | 三端打包、更新元数据及持久化偏好的通道转换 | release-channel.mjs 持有 Stable 到 latest 的映射和平台文件名，删除 Mac、Linux 各自的转换包装。下载线路的语法由 update-mirrors.mjs 持有，偏好模块记录旧状态是否有效。 |
 | 官网和桌面的 GitHub 与镜像发布路径 | shared/desktop/release-downloads.mjs 提供同一发布仓库、资产路径和内置 CDN。Pages 与安装包使用受管副本，各自决定是否适合展示镜像直链或探测下载。 |
+| 发布工作流、安装包验收和运行时的匿名统计配置 | 移除六份工作流内联写入和安装包验收的独立端点解析。telemetry-config.mjs 持有资源字段、端点与运行时启用条件。工作流测试核对同一个写入命令在依赖安装后及打包前执行。 |
 
 ## 插件路由与状态
 

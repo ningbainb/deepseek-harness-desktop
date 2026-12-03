@@ -43,29 +43,9 @@ jobs:
             apps/dsh-desktop/test/macos-lifecycle-menu.test.mjs \
             apps/dsh-desktop/test/unsigned-mac-preview.test.mjs
       - name: Configure official anonymous product metrics
-        shell: bash
         env:
           DSH_TELEMETRY_ENDPOINT: ${{ vars.DSH_TELEMETRY_ENDPOINT }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { writeFile } from 'node:fs/promises'
-
-          const endpointText = process.env.DSH_TELEMETRY_ENDPOINT?.trim()
-          if (!endpointText) throw new Error('Repository variable DSH_TELEMETRY_ENDPOINT is required')
-          const endpoint = new URL(endpointText)
-          if (endpoint.protocol !== 'https:'
-            || endpoint.pathname !== '/v1/events'
-            || endpoint.search !== ''
-            || endpoint.hash !== ''
-            || endpoint.username !== ''
-            || endpoint.password !== '') {
-            throw new Error('DSH_TELEMETRY_ENDPOINT must be a credential-free HTTPS URL ending exactly in /v1/events')
-          }
-          await writeFile(
-            'apps/dsh-desktop/build/telemetry-config.json',
-            `${JSON.stringify({ endpoint: endpoint.href, officialBuild: true }, null, 2)}\n`,
-          )
-          NODE
+        run: node apps/dsh-desktop/scripts/write-telemetry-config.mjs
       - name: Build unsigned Apple Silicon package
         run: pnpm --filter @ningbainb/dsh-desktop pack:mac
       - name: Verify browser component with the packaged Electron carrier

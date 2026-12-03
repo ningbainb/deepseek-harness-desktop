@@ -30,6 +30,9 @@ test('accepts an ingestion endpoint only from an official packaged resource', as
     'https://user:secret@telemetry.example/v1/events',
     'https://telemetry.example/other',
     'https://telemetry.example/v1/events?user=1',
+    'https://telemetry.example/v1/events?',
+    'https://telemetry.example/v1/events#',
+    'https:telemetry.example/v1/events',
   ]) {
     assert.equal(await resolveTelemetryEndpoint({
       isPackaged: true,

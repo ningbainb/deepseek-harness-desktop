@@ -63,15 +63,9 @@ jobs:
         run: node --test apps/dsh-desktop/test/installer-hardening-native.test.mjs
       - run: pnpm verify
       - name: Configure anonymous product metrics
-        shell: pwsh
         env:
           DSH_TELEMETRY_ENDPOINT: ${{ vars.DSH_TELEMETRY_ENDPOINT }}
-        run: |
-          $endpoint = [Uri]::new(([string]$env:DSH_TELEMETRY_ENDPOINT).Trim())
-          if ($endpoint.Scheme -ne 'https' -or $endpoint.AbsolutePath -ne '/v1/events' -or $endpoint.Query -or $endpoint.Fragment -or $endpoint.UserInfo) {
-            throw 'DSH_TELEMETRY_ENDPOINT must be a credential-free HTTPS URL ending exactly in /v1/events.'
-          }
-          @{ endpoint = $endpoint.AbsoluteUri; officialBuild = $true } | ConvertTo-Json | Set-Content -Encoding utf8NoBOM apps/dsh-desktop/build/telemetry-config.json
+        run: node apps/dsh-desktop/scripts/write-telemetry-config.mjs
       - run: pnpm --filter @ningbainb/dsh-desktop pack:win
       - run: pnpm --filter @ningbainb/dsh-desktop pack:verify
       - run: node apps/dsh-desktop/scripts/verify-office-runtime.mjs --resources apps/dsh-desktop/dist/win-unpacked/resources --output apps/dsh-desktop/dist/office-runtime-verification
@@ -297,13 +291,7 @@ jobs:
       - name: Configure anonymous product metrics
         env:
           DSH_TELEMETRY_ENDPOINT: ${{ vars.DSH_TELEMETRY_ENDPOINT }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { writeFile } from 'node:fs/promises'
-          const endpoint = new URL(process.env.DSH_TELEMETRY_ENDPOINT)
-          if (endpoint.protocol !== 'https:' || endpoint.pathname !== '/v1/events' || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) throw new Error('Invalid telemetry endpoint')
-          await writeFile('apps/dsh-desktop/build/telemetry-config.json', JSON.stringify({ endpoint: endpoint.href, officialBuild: true }, null, 2) + '\n')
-          NODE
+        run: node apps/dsh-desktop/scripts/write-telemetry-config.mjs
       - run: pnpm --filter @ningbainb/dsh-desktop pack:mac
       - run: node apps/dsh-desktop/scripts/verify-distribution-artifacts.mjs darwin
       - run: pnpm --filter @ningbainb/dsh-desktop pack:verify:mac
@@ -363,13 +351,7 @@ jobs:
       - name: Configure anonymous product metrics
         env:
           DSH_TELEMETRY_ENDPOINT: ${{ vars.DSH_TELEMETRY_ENDPOINT }}
-        run: |
-          node --input-type=module <<'NODE'
-          import { writeFile } from 'node:fs/promises'
-          const endpoint = new URL(process.env.DSH_TELEMETRY_ENDPOINT)
-          if (endpoint.protocol !== 'https:' || endpoint.pathname !== '/v1/events' || endpoint.search || endpoint.hash || endpoint.username || endpoint.password) throw new Error('Invalid telemetry endpoint')
-          await writeFile('apps/dsh-desktop/build/telemetry-config.json', JSON.stringify({ endpoint: endpoint.href, officialBuild: true }, null, 2) + '\n')
-          NODE
+        run: node apps/dsh-desktop/scripts/write-telemetry-config.mjs
       - run: pnpm --filter @ningbainb/dsh-desktop pack:linux
       - run: node apps/dsh-desktop/scripts/verify-distribution-artifacts.mjs linux
       - run: pnpm --filter @ningbainb/dsh-desktop pack:verify:linux

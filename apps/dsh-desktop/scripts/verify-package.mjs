@@ -33,6 +33,7 @@ import { verifyPackagedRuntimeCriticalFiles, verifyWindowsSharpBinding } from '.
 import { verifyPackagedRuntimeSdkIdentity } from './packaged-runtime-sdk-identity.mjs'
 import { verifyPackagedWorkspaceAliases } from './verify-packaged-workspace-aliases.mjs'
 import { assertPackagedUpdateIdentity } from '../src/update-identity.mjs'
+import { isTelemetryConfiguration, parseTelemetryEndpoint, TELEMETRY_CONFIG_FILE_NAME } from '../src/telemetry-config.mjs'
 import { createCommunityQrImage } from '../src/community.mjs'
 import {
   assessRuntimeSupport,
@@ -564,35 +565,15 @@ console.log(`verified SHA256 integrity for ${verifyAsarIntegrity(join(resources,
 })} packed ASAR files`)
 await access(join(resources, 'app-icon.png'))
 await verifyBrandingAssets(appDir, { resources })
-const telemetryConfiguration = JSON.parse(await readFile(join(resources, 'telemetry-config.json'), 'utf8'))
-const telemetryConfigurationKeys = telemetryConfiguration !== null && typeof telemetryConfiguration === 'object'
-  ? Object.keys(telemetryConfiguration).sort()
-  : []
-if (
-  telemetryConfiguration === null
-  || typeof telemetryConfiguration !== 'object'
-  || Array.isArray(telemetryConfiguration)
-  || telemetryConfigurationKeys.length !== 2
-  || telemetryConfigurationKeys[0] !== 'endpoint'
-  || telemetryConfigurationKeys[1] !== 'officialBuild'
-  || typeof telemetryConfiguration.endpoint !== 'string'
-  || typeof telemetryConfiguration.officialBuild !== 'boolean'
-) {
+const telemetryConfiguration = JSON.parse(await readFile(join(resources, TELEMETRY_CONFIG_FILE_NAME), 'utf8'))
+if (!isTelemetryConfiguration(telemetryConfiguration)) {
   throw new Error('packaged anonymous metrics configuration is invalid')
 }
 if (telemetryConfiguration.endpoint.length > 0) {
   if (telemetryConfiguration.officialBuild !== true) {
     throw new Error('packaged anonymous metrics endpoint requires an official build')
   }
-  const telemetryEndpoint = new URL(telemetryConfiguration.endpoint)
-  if (
-    telemetryEndpoint.protocol !== 'https:'
-    || telemetryEndpoint.pathname !== '/v1/events'
-    || telemetryEndpoint.username
-    || telemetryEndpoint.password
-    || telemetryEndpoint.search
-    || telemetryEndpoint.hash
-  ) {
+  if (!parseTelemetryEndpoint(telemetryConfiguration.endpoint)) {
     throw new Error('packaged anonymous metrics endpoint is invalid')
   }
 } else if (telemetryConfiguration.officialBuild !== false) {
@@ -635,7 +616,7 @@ if (!packagingConfig.files?.includes('runtime-support/community-plugin-known-iss
 if (!packagingConfig.files.includes('runtime-support/community-plugin-index.json')) {
   throw new Error('packaging config is missing the community plugin index')
 }
-if (!packagingConfig.extraResources?.some((entry) => entry.to === 'telemetry-config.json')) {
+if (!packagingConfig.extraResources?.some((entry) => entry.to === TELEMETRY_CONFIG_FILE_NAME)) {
   throw new Error('packaging config is missing the anonymous metrics resource')
 }
 for (const runtimeSupportResource of [

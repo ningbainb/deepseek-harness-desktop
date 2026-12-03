@@ -3,7 +3,7 @@ import { join } from 'node:path'
 
 const CONFIG_FILE_NAME = 'telemetry-config.json'
 
-function exactConfiguration(value) {
+export function isTelemetryConfiguration(value) {
   return value !== null
     && typeof value === 'object'
     && !Array.isArray(value)
@@ -14,10 +14,13 @@ function exactConfiguration(value) {
     && typeof value.officialBuild === 'boolean'
 }
 
-function validEndpoint(value, { allowLocalHttp = false } = {}) {
+export function parseTelemetryEndpoint(value, { allowLocalHttp = false } = {}) {
+  if (typeof value !== 'string') return undefined
+  const source = value.trim()
+  if (!/^https?:\/\/[^/\\?#\s]+/iu.test(source) || source.includes('?') || source.includes('#')) return undefined
   let endpoint
   try {
-    endpoint = new URL(value)
+    endpoint = new URL(source)
   } catch {
     return undefined
   }
@@ -25,7 +28,7 @@ function validEndpoint(value, { allowLocalHttp = false } = {}) {
     && endpoint.protocol === 'http:'
     && (endpoint.hostname === '127.0.0.1' || endpoint.hostname === 'localhost' || endpoint.hostname === '::1')
   if (endpoint.protocol !== 'https:' && !localHttp) return undefined
-  if (endpoint.username || endpoint.password || endpoint.search || endpoint.hash) return undefined
+  if (endpoint.username || endpoint.password) return undefined
   if (endpoint.pathname !== '/v1/events') return undefined
   return endpoint.href
 }
@@ -37,7 +40,7 @@ export async function resolveTelemetryEndpoint({
   testEndpoint,
   automatedRun = false,
 }) {
-  if (testEndpoint !== undefined) return validEndpoint(testEndpoint, { allowLocalHttp: true })
+  if (testEndpoint !== undefined) return parseTelemetryEndpoint(testEndpoint, { allowLocalHttp: true })
   if (automatedRun) return undefined
   if (isPackaged !== true || typeof resourcesPath !== 'string' || resourcesPath.length === 0) return undefined
   let configuration
@@ -46,8 +49,8 @@ export async function resolveTelemetryEndpoint({
   } catch {
     return undefined
   }
-  if (!exactConfiguration(configuration) || configuration.officialBuild !== true || configuration.endpoint.length === 0) return undefined
-  return validEndpoint(configuration.endpoint)
+  if (!isTelemetryConfiguration(configuration) || configuration.officialBuild !== true || configuration.endpoint.length === 0) return undefined
+  return parseTelemetryEndpoint(configuration.endpoint)
 }
 
 export const TELEMETRY_CONFIG_FILE_NAME = CONFIG_FILE_NAME
