@@ -275,6 +275,7 @@
         "conversation-turn-search-and-workspace-knowledge",
         "quick-history-search-clears-stale-results-and-cancels-empty-queries",
         "latin-accent-keyword-parity-and-original-history-excerpts",
+        "knowledge-search-keeps-markdown-code-examples-out-of-heading-metadata",
         "worker-sqlite-and-scoped-vec0-knn-preselect-authorized-rowids",
         "knowledge-v2-sqlite-catalog-migrates-independent-of-the-derived-index"
       ],

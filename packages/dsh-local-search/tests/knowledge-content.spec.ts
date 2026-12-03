@@ -23,6 +23,21 @@ test('preserves literal trailing hashes in Markdown heading titles', () => {
   ])
 })
 
+test.each(['```', '~~~'])('keeps marker-prefixed example lines inside a %s code fence', marker => {
+  const example = [marker + 'markdown', marker + 'example', '# Sample', marker + marker[0] + '  '].join('\n')
+  expect(chunkMarkdown('# Guide\n' + example + '\n## Shipping\nRelease checklist')).toEqual([
+    { headings: ['Guide'], text: example.trimEnd() },
+    { headings: ['Guide', 'Shipping'], text: 'Release checklist' },
+  ])
+})
+
+test('keeps headings after a line starting with a triple-backtick inline code span', () => {
+  expect(chunkMarkdown('# Guide\n```some code```\n## Shipping\nRelease checklist')).toEqual([
+    { headings: ['Guide'], text: '```some code```' },
+    { headings: ['Guide', 'Shipping'], text: 'Release checklist' },
+  ])
+})
+
 async function knowledgeFixture() {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-outline-'))
   const workspace = join(root, 'project')
@@ -54,6 +69,25 @@ test('recovers imported outline documents from the previous empty derived index 
     const hits = await f.service.searchKnowledge(f.agent, 'Inventory')
     expect(hits).toMatchObject([{ title: 'Inventory', path: 'Outline.docx', excerpt: 'Inventory' }])
     expect(await f.service.readKnowledge(f.agent, hits[0]!.id)).toMatchObject({ headings: ['Handbook', 'Inventory'], text: 'Inventory' })
+  } finally { await f.close() }
+})
+
+test('restores the real heading after a code example in an existing knowledge index', async () => {
+  const f = await knowledgeFixture()
+  try {
+    const source = { workspaceId: 'workspace', path: 'Guide.docx', kind: 'document' as const,
+      markdown: '# Guide\n```markdown\n```example\n# Sample\n```\n## Shipping\nRelease checklist', updatedAt: 42 }
+    const seed = new WorkerPrincipalIndex(f.root, f.scope.principalId)
+    try {
+      await seed.changeKnowledge('save', source)
+      const oldPrefix = 'knowledge-v4:' + digest(JSON.stringify(['document', f.workspace, digest('{"mode":"off"}')])) + ':'
+      await seed.replace('knowledge', sourceKey(source), oldPrefix + documentSourceRevision(source), [{
+        id: 'old', scope: 'workspace', workspaceId: 'workspace', path: source.path, title: 'Sample',
+        headings: ['Sample'], text: '```\n## Shipping\nRelease checklist', updatedAt: 42,
+      }])
+    } finally { await seed.close() }
+    const hits = await f.service.searchKnowledge(f.agent, 'checklist')
+    expect(hits).toMatchObject([{ title: 'Shipping', path: 'Guide.docx', headings: ['Guide', 'Shipping'], excerpt: 'Release checklist' }])
   } finally { await f.close() }
 })
 

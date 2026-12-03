@@ -31,10 +31,15 @@ export function chunkMarkdown(markdown: string): MarkdownChunk[] {
     }
   }
   for (const line of markdown.replace(/\r\n?/gu, '\n').split('\n')) {
-    const marker = /^ {0,3}(\x60{3,}|~{3,})/u.exec(line)?.[1]
-    if (marker) {
-      if (fence === undefined) fence = marker
-      else if (marker[0] === fence[0] && marker.length >= fence.length) fence = undefined
+    const markerLine = /^ {0,3}(\x60{3,}|~{3,})/u.exec(line)
+    if (markerLine) {
+      const marker = markerLine[1]!
+      const suffix = line.slice(markerLine[0].length)
+      if (fence === undefined) {
+        if (marker[0] === '~' || !suffix.includes('`')) fence = marker
+      } else if (marker.startsWith(fence) && /^[ \t]*$/u.test(suffix)) {
+        fence = undefined
+      }
       section.push(line)
       continue
     }
