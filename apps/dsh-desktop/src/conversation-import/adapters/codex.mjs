@@ -211,22 +211,22 @@ export class CodexAdapter extends ExternalConversationAdapter {
 
   async _getSessionIndex(root) {
     const indexPath = join(root, 'session_index.jsonl')
-    const fileStats = await stat(indexPath).catch(() => undefined)
+    const current = await stat(indexPath, { bigint: true }).catch(() => undefined)
     const cached = this._sessionIndexCache
+    // Index rewrites can preserve the size and mtime. Track the filesystem's
+    // change time and file identity as well, including atomic replacements.
     if (
       cached?.root === root
-      && cached.size === fileStats?.size
-      && cached.mtimeMs === fileStats?.mtimeMs
+      && cached.stats?.dev === current?.dev
+      && cached.stats?.ino === current?.ino
+      && cached.stats?.size === current?.size
+      && cached.stats?.mtimeNs === current?.mtimeNs
+      && cached.stats?.ctimeNs === current?.ctimeNs
     ) {
       return cached.map
     }
     const map = await this._loadSessionIndex(root)
-    this._sessionIndexCache = {
-      root,
-      size: fileStats?.size,
-      mtimeMs: fileStats?.mtimeMs,
-      map,
-    }
+    this._sessionIndexCache = { root, stats: current, map }
     return map
   }
   async _collectSessionFiles(dir, maxDepth = 5, currentDepth = 0) {

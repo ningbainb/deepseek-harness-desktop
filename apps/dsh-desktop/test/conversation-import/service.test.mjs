@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -65,6 +65,37 @@ test('batch preview and discovery detect edited content behind an unchanged file
   const session = listing.projects.flatMap(p => p.sessions).find(s => s.sessionRef === sessionRef)
   assert.equal(session.importStatus, 'source-updated')
   assert.equal(session.targetSessionId, 'existing')
+})
+
+test('Codex import refreshes a rewritten session index with the same size and timestamp', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-index-rewrite-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const project = join(home, 'sessions')
+  await mkdir(project)
+  const sessionId = '019cc284-7ad8-7713-8ed9-128157054d82'
+  const sessionRef = join(project, `rollout-${sessionId}.jsonl`)
+  await writeFile(sessionRef, [
+    { type: 'session_meta', payload: { cwd: project } },
+    { type: 'event_msg', payload: { type: 'user_message', message: 'Read the meeting notes' } },
+  ].map(event => JSON.stringify(event)).join('\n'))
+  const indexPath = join(home, 'session_index.jsonl')
+  const rewriteIndex = async title => {
+    await writeFile(indexPath, JSON.stringify({ id: sessionId, thread_name: title }) + '\n')
+    await utimes(indexPath, 1700000000, 1700000000)
+    return stat(indexPath)
+  }
+  const original = await rewriteIndex('First title')
+  const service = new ConversationImportService({ dshHome: home, codexRootDir: home, currentWorkspaceDir: project })
+  const preview = () => service.createPreviewPlan({ sourceKind: 'codex', sessionRef, manualProjectCwd: project })
+  assert.equal((await preview()).sessionTitle, 'First title')
+
+  const updated = await rewriteIndex('Other title')
+  assert.equal(updated.size, original.size)
+  assert.equal(updated.mtimeMs, original.mtimeMs)
+  assert.equal((await preview()).sessionTitle, 'Other title')
+  const listing = await service.discoverAll()
+  const session = listing.projects.flatMap(p => p.sessions).find(s => s.sessionRef === sessionRef)
+  assert.equal(session.title, 'Other title')
 })
 
 test('a live transcript cannot be previewed under a newer fingerprint or imported after removal', async t => {
