@@ -1247,6 +1247,7 @@
         "windows-install-failure-releases-the-target-volume-staging-directory",
         "same-volume-payload-promotion-preserves-unrelated-directory-entries-and-rolls-back",
         "installer-process-ownership-excludes-prefix-siblings-and-unrelated-command-line-references",
+        "installer-ancestry-and-ownership-share-one-process-snapshot-per-poll",
         "offline-runtime-restoration-bytes-rounded-up-in-native-disk-space-gates",
         "marked-install-adoption-from-real-uninstall-command-without-installlocation",
         "production-setup-upgrade-witnesses-old-runtime-file-key-and-two-nonempty-isolated-session-contexts",

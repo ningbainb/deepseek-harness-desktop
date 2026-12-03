@@ -158,32 +158,16 @@ try {
     $null
   }
 
-  function Get-DirectInstallProcesses {
-    @(foreach ($process in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
-      $processId = [uint32] $process.ProcessId
-      if ($excludedProcessIds.Contains($processId)) {
-        continue
-      }
-      $path = [string] $process.ExecutablePath
-      $ownership = Get-Ownership $path
-      if (-not $ownership) {
-        continue
-      }
-      [pscustomobject]@{
-        ProcessId = $processId
-        ExecutablePath = $path
-        Kind = $ownership.Kind
-        Root = $ownership.Root
-      }
-    })
+  function Get-ProcessSnapshot {
+    @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId, Name, ExecutablePath, CommandLine -ErrorAction Stop)
   }
 
   # External hosts are owned only when their actual entry point is an installed
   # SDK runner. A path occurring in an argument or encoded message proves nothing.
-  function Get-AncestorProcessIds([uint32] $processId) {
+  function Get-AncestorProcessIds([uint32] $processId, [object[]] $snapshot) {
     $ancestors = [System.Collections.Generic.HashSet[uint32]]::new()
     $parents = @{}
-    foreach ($process in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
+    foreach ($process in $snapshot) {
       $parents[[uint32] $process.ProcessId] = [uint32] $process.ParentProcessId
     }
     $current = $processId
@@ -203,9 +187,6 @@ try {
   $selfPid = [uint32] $PID
   $excludedProcessIds = [System.Collections.Generic.HashSet[uint32]]::new()
   [void] $excludedProcessIds.Add($selfPid)
-  foreach ($ancestorId in (Get-AncestorProcessIds $selfPid)) {
-    [void] $excludedProcessIds.Add($ancestorId)
-  }
 
   function Split-WindowsArguments([string] $commandLine) {
     $result = [Collections.Generic.List[string]]::new()
@@ -385,10 +366,25 @@ try {
     return $null
   }
 
-  function Get-AttributedInstallProcesses([System.Collections.Generic.HashSet[uint32]] $directProcessIds) {
-    @(foreach ($cim in (Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)) {
-      $processId = [uint32] $cim.ProcessId
-      if ($excludedProcessIds.Contains($processId) -or $directProcessIds.Contains($processId)) {
+  function Get-InstallProcesses([object[]] $snapshot = @(Get-ProcessSnapshot)) {
+    $ownershipByPath = [System.Collections.Generic.Dictionary[string, object]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    @(foreach ($process in $snapshot) {
+      $processId = [uint32] $process.ProcessId
+      if ($excludedProcessIds.Contains($processId)) {
+        continue
+      }
+      $path = [string] $process.ExecutablePath
+      if (-not $ownershipByPath.ContainsKey($path)) {
+        $ownershipByPath[$path] = Get-Ownership $path
+      }
+      $ownership = $ownershipByPath[$path]
+      if ($ownership) {
+        [pscustomobject]@{
+          ProcessId = $processId
+          ExecutablePath = $path
+          Kind = $ownership.Kind
+          Root = $ownership.Root
+        }
         continue
       }
       # Electron-builder uninstallers through 2.2 reject any running process with
@@ -396,46 +392,25 @@ try {
       # no longer discoverable through the registry. Mirror that exact product-name
       # boundary so the legacy uninstaller cannot fail after this preflight succeeds.
       # The name is unique to the Desktop host; official dsh web runtimes use node.
-      if ($cim.Name -and $cim.Name.Equals($mainExecutableName, $comparison)) {
+      if ($process.Name -and $process.Name.Equals($mainExecutableName, $comparison)) {
         [pscustomobject]@{
           ProcessId = $processId
-          ExecutablePath = if ($cim.ExecutablePath) { $cim.ExecutablePath } else { $cim.Name }
+          ExecutablePath = if ($path) { $path } else { $process.Name }
           Kind = 'main'
           Root = ''
         }
         continue
       }
-      # The second WMI pass includes command lines and catches product-name or
-      # attributed descendants not already owned by an exact executable path.
-      $ownership = Get-Ownership $cim.ExecutablePath
-      if ($ownership) {
-        [pscustomobject]@{
-          ProcessId = $processId
-          ExecutablePath = $cim.ExecutablePath
-          Kind = $ownership.Kind
-          Root = $ownership.Root
-        }
-        continue
-      }
-      $matchedRoot = Get-ExternalRunnerRoot $cim
+      $matchedRoot = Get-ExternalRunnerRoot $process
       if ($null -ne $matchedRoot) {
           [pscustomobject]@{
             ProcessId = $processId
-            ExecutablePath = if ($cim.ExecutablePath) { $cim.ExecutablePath } else { $cim.Name }
+            ExecutablePath = if ($path) { $path } else { $process.Name }
             Kind = 'attributed'
             Root = $matchedRoot
           }
       }
     })
-  }
-
-  function Get-InstallProcesses {
-    $direct = @(Get-DirectInstallProcesses)
-    $directProcessIds = [System.Collections.Generic.HashSet[uint32]]::new()
-    foreach ($target in $direct) {
-      [void] $directProcessIds.Add($target.ProcessId)
-    }
-    $direct + @(Get-AttributedInstallProcesses $directProcessIds)
   }
 
   function New-ShutdownToken {
@@ -606,7 +581,13 @@ try {
     Complete-Preflight
   }
 
-  $targets = @(Get-InstallProcesses)
+  # Use the same WMI rows for ancestry and the first ownership check. Each
+  # subsequent poll reads current PIDs once and reuses repeated image paths.
+  $initialSnapshot = @(Get-ProcessSnapshot)
+  foreach ($ancestorId in (Get-AncestorProcessIds $selfPid $initialSnapshot)) {
+    [void] $excludedProcessIds.Add($ancestorId)
+  }
+  $targets = @(Get-InstallProcesses $initialSnapshot)
   if ($targets.Count -eq 0) {
     Complete-Preflight
   }

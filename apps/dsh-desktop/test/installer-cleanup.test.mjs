@@ -229,6 +229,8 @@ test('NSIS preflight cleans only stale processes owned by the previous install',
   assert.match(cleanup, /--expose-internals/u)
   assert.match(cleanup, /Start-Process[\s\S]*-WindowStyle Hidden/u)
   assert.match(cleanup, /Get-CimInstance Win32_Process/u)
+  assert.equal(cleanup.match(/Get-CimInstance Win32_Process(?! -Filter)/gu)?.length, 1,
+    'Ancestor and ownership checks must share one unfiltered process census')
   assert.match(cleanup, /\.Name\.Equals\(\$mainExecutableName, \$comparison\)/u)
   assert.match(cleanup, /\$selfPid/u)
   assert.match(cleanup, /Get-AncestorProcessIds/u)
