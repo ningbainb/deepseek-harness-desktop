@@ -10,6 +10,7 @@ import {
   isHostSchedulerActive,
   scheduledExecutionKey,
   type HostScheduledRunInput,
+  type HostScheduledRunResult,
   type HostScheduledTaskRunner,
 } from '../src/host/durable-scheduler.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
@@ -505,6 +506,8 @@ describe('HostDurableScheduler', () => {
     const admitted = (await restartedStore.load()).tasks[0]!
     expect(admitted.schedule).toMatchObject({ lastRunId: key, lastScheduledAt: at(10, 0) })
     expect(admitted.executions).toHaveLength(1)
+    expect(admitted.executions[0]?.hostDispatchId).toBe(firstCalls[0]?.execution.hostDispatchId)
+    expect(admitted.executions[0]?.hostDispatchId).toMatch(/^[0-9a-f-]{36}$/u)
     expect(admitted.runs).toHaveLength(1)
     expect(admitted.executions[0]?.sessionId).toBeUndefined()
     expect(admitted.runs?.[0]?.sessionId).toBeUndefined()
@@ -529,6 +532,145 @@ describe('HostDurableScheduler', () => {
     expect(settled.executions).toHaveLength(1)
     expect(settled.runs).toHaveLength(1)
     expect(settled.runs?.[0]).toMatchObject({ runId: key, resultStatus: 'awaiting-review' })
+  })
+
+  it.each(['while pending', 'after settlement'])('ignores the old Host result %s for a reclaimed slot', async phase => {
+    let now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    let finishOld!: (result: HostScheduledRunResult) => void
+    let finishNew!: (result: HostScheduledRunResult) => void
+    const oldResult = new Promise<HostScheduledRunResult>(resolve => { finishOld = resolve })
+    const newResult = new Promise<HostScheduledRunResult>(resolve => { finishNew = resolve })
+    const seen: HostScheduledRunInput[] = []
+    const scheduler = (ownerId: string, result: Promise<HostScheduledRunResult>) => new HostDurableScheduler({
+      store, ownerId, now: () => now, tickMs: 1, leaseMs: 1_000,
+      runner: { ...runner([]), run: async input => { seen.push(input); return result } },
+    })
+    const oldHost = scheduler('host-before-expiry', oldResult)
+    const newHost = scheduler('host-after-expiry', newResult)
+    await oldHost.tick()
+    now += 1_001
+    await newHost.tick()
+    expect(seen).toHaveLength(2)
+    expect(seen[0].executionKey).toBe(seen[1].executionKey)
+    expect(seen[0].execution.hostDispatchId).not.toBe(seen[1].execution.hostDispatchId)
+
+    if (phase === 'after settlement') {
+      finishNew({ kind: 'settled', outcome: 'succeeded', sessionId: 'new-session' })
+      await newHost.drain()
+    }
+    const before = await store.load()
+    finishOld({ kind: 'settled', outcome: 'failed', sessionId: 'old-session', error: 'old owner failed' })
+    await oldHost.drain()
+    expect(await store.load()).toEqual(before)
+    if (phase === 'while pending') {
+      finishNew({ kind: 'settled', outcome: 'succeeded', sessionId: 'new-session' })
+      await newHost.drain()
+    }
+    const task = (await store.load()).tasks[0]!
+    expect(task.executions).toEqual([expect.objectContaining({ result: 'succeeded', sessionId: 'new-session' })])
+    expect(task.runs).toEqual([expect.objectContaining({ resultStatus: 'awaiting-review', sessionId: 'new-session' })])
+    expect(task.schedule?.lastFailure).toBeUndefined()
+  })
+
+  it('keeps an identified session with its provider when only the rule lease passes to another Host', async () => {
+    let now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    let finish!: (result: HostScheduledRunResult) => void
+    const result = new Promise<HostScheduledRunResult>(resolve => { finish = resolve })
+    const host = new HostDurableScheduler({
+      store, ownerId: 'first', now: () => now, tickMs: 1, leaseMs: 1_000,
+      runner: { ...runner([]), run: async () => result },
+    })
+    await host.tick()
+    await store.mutate(document => {
+      const task = document.tasks[0]!
+      const references = { workspaceId: 'provider-workspace', sessionId: 'provider-session' }
+      document.tasks[0] = { ...task,
+        executions: task.executions.map(execution => ({ ...execution, ...references })),
+        runs: task.runs?.map(run => ({ ...run, ...references })),
+      }
+      return { result: undefined }
+    })
+    const secondCalls: HostScheduledRunInput[] = []
+    const second = new HostDurableScheduler({
+      store, ownerId: 'second', now: () => now, tickMs: 1, leaseMs: 1_000, runner: runner(secondCalls),
+    })
+    now += 1_001
+    await second.tick()
+    expect(secondCalls).toEqual([])
+    expect((await store.load()).tasks[0]?.schedule?.lease?.ownerId).toBe('second')
+    finish({ kind: 'settled', outcome: 'succeeded' })
+    await host.drain()
+    const task = (await store.load()).tasks[0]!
+    expect(task.executions[0]).toMatchObject({ result: 'succeeded', workspaceId: 'provider-workspace', sessionId: 'provider-session' })
+    expect(task.runs?.[0]).toMatchObject({ resultStatus: 'awaiting-review', workspaceId: 'provider-workspace', sessionId: 'provider-session' })
+  })
+
+  it('settles an active run without modifying a schedule edited during the run', async () => {
+    const now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    let finish!: (result: HostScheduledRunResult) => void
+    const result = new Promise<HostScheduledRunResult>(resolve => { finish = resolve })
+    const host = new HostDurableScheduler({
+      store, ownerId: 'active-host', now: () => now,
+      runner: { ...runner([]), run: async () => result },
+    })
+    await host.tick()
+    await store.mutate(document => {
+      const current = document.tasks[0]!
+      document.tasks[0] = withSchedule(current, {
+        cron: '0 13 * * *', nextRunAt: at(13, 0), enabled: false,
+        lease: undefined, lastTriggeredAt: undefined, lastRunId: undefined, lastScheduledAt: undefined,
+      }, now)
+      return { result: undefined }
+    })
+    const edited = (await store.load()).tasks[0]!.schedule
+    finish({ kind: 'settled', outcome: 'failed', error: 'previous schedule failed' })
+    await host.drain()
+    const task = (await store.load()).tasks[0]!
+    expect(task.executions[0]).toMatchObject({ result: 'failed', error: 'previous schedule failed' })
+    expect(task.schedule).toEqual(edited)
+  })
+
+  it('uses the explicit result workspace and session for both saved records', async () => {
+    const now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    const host = new HostDurableScheduler({
+      store, ownerId: 'host-result', now: () => now,
+      runner: { ...runner([]), run: async input => ({
+        kind: 'settled', outcome: 'succeeded', workspaceId: 'actual-workspace', sessionId: 'actual-session',
+        run: { ...input.run, runId: 'provider-internal', workspaceId: 'older-workspace', sessionId: 'older-session' },
+      }) },
+    })
+    await host.tick()
+    await host.drain()
+    const task = (await store.load()).tasks[0]!
+    expect(task.executions[0]).toMatchObject({ workspaceId: 'actual-workspace', sessionId: 'actual-session' })
+    expect(task.runs?.[0]).toMatchObject({ runId: task.executions[0].id, workspaceId: 'actual-workspace', sessionId: 'actual-session' })
+  })
+
+  it.each(['omits', 'replaces'])('keeps Host dispatch ownership when a current client save %s its marker', async edit => {
+    const now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    let finish!: (result: HostScheduledRunResult) => void
+    const result = new Promise<HostScheduledRunResult>(resolve => { finish = resolve })
+    const host = new HostDurableScheduler({
+      store, ownerId: 'host-edit', now: () => now,
+      runner: { ...runner([]), run: async () => result },
+    })
+    await host.tick()
+    const current = await store.load()
+    const execution = current.tasks[0].executions[0]
+    const hostDispatchId = execution.hostDispatchId
+    current.tasks[0].title = 'Edited by client'
+    if (edit === 'omits') delete execution.hostDispatchId
+    else execution.hostDispatchId = 'ffffffff-ffff-ffff-ffff-ffffffffffff'
+    await store.save(current)
+    expect((await store.load()).tasks[0].executions[0].hostDispatchId).toBe(hostDispatchId)
+    finish({ kind: 'settled', outcome: 'succeeded' })
+    await host.drain()
+    expect((await store.load()).tasks[0]).toMatchObject({ title: 'Edited by client', executions: [{ result: 'succeeded' }] })
   })
 
   it('uses fake timers and exposes explicit Host/client ownership status', async () => {

@@ -76,6 +76,19 @@ function cloneSnapshot(value: TaskStoreV3Snapshot): TaskStoreV3Snapshot {
   return structuredClone(value)
 }
 
+function preserveHostDispatchIds(tasks: TaskRecord[], currentTasks: readonly TaskRecord[]): void {
+  const currentById = new Map(currentTasks.map(task => [task.id, task]))
+  for (const task of tasks) {
+    const executions = currentById.get(task.id)?.executions ?? []
+    const dispatchIds = new Map(executions.map(execution => [execution.id, execution.hostDispatchId]))
+    for (const execution of task.executions) {
+      const dispatchId = dispatchIds.get(execution.id)
+      if (dispatchId === undefined) delete execution.hostDispatchId
+      else execution.hostDispatchId = dispatchId
+    }
+  }
+}
+
 /**
  * Host-owned v3 ledger. Loading a legacy v2 ledger is read-only: it is
  * normalized in memory and remains untouched on disk. The first real user or
@@ -131,8 +144,11 @@ export class HostTaskStoreV3 {
       } else {
         snapshot = value as TaskStoreV3Snapshot
       }
+      const incoming = cloneSnapshot(snapshot)
+      // Whole-document client saves may come from a tab opened before this field existed.
+      preserveHostDispatchIds(incoming.tasks, current.tasks)
       const next = createLedgerDocumentV3({
-        ...cloneSnapshot(snapshot),
+        ...incoming,
         revision: current.revision + 1,
         updatedAt: this.now(),
         migration: migrationForWrite(current.migration),

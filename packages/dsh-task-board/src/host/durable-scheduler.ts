@@ -8,6 +8,7 @@
  * of claiming slots and starving the legacy browser scheduler.
  */
 
+import { randomUUID } from 'node:crypto'
 import { createTaskRunReference, type Evidence, type Project, type RuntimeProviderEvidence, type TaskRunReference } from '../core/runs.ts'
 import { advanceDueSlot, defaultTimeZone, isValidTimeZone, nextRunAtMsInTimeZone } from '../core/schedule.ts'
 import {
@@ -410,7 +411,7 @@ export class HostDurableScheduler {
     const project = task.projectId === undefined ? undefined : document.projects.find(candidate => candidate.id === task.projectId)
     const workspaceId = project?.workspaceId ?? 'scheduled'
     const opened = startExecution(task, now, executionKey)
-    const execution: ExecutionRecord = { ...opened.execution, workspaceId }
+    const execution: ExecutionRecord = { ...opened.execution, workspaceId, hostDispatchId: randomUUID() }
     const startedTask: TaskRecord = {
       ...opened.task,
       executions: opened.task.executions.map(candidate => candidate.id === execution.id ? execution : candidate),
@@ -455,15 +456,14 @@ export class HostDurableScheduler {
     const scheduledAt = schedule.lastScheduledAt
     const executionKey = schedule.lastRunId
     if (scheduledAt === undefined || executionKey === undefined || scheduledExecutionKey(task.id, scheduledAt) !== executionKey) return undefined
-    const execution = task.executions.find(candidate => (candidate.runId ?? candidate.id) === executionKey
-      && candidate.finishedAt === undefined && candidate.endedAt === undefined)
+    const execution = openScheduledExecution(task, executionKey)
     const run = task.runs?.find(candidate => candidate.runId === executionKey && candidate.resultStatus === 'running')
     // If either side has a Session id, a real provider has taken ownership and
     // a fresh Host must not issue another agent prompt for that TaskRun.
     if (execution === undefined || run === undefined || execution.sessionId !== undefined || run.sessionId !== undefined) return undefined
     const project = task.projectId === undefined ? undefined : document.projects.find(candidate => candidate.id === task.projectId)
     const workspaceId = execution.workspaceId ?? run.workspaceId ?? project?.workspaceId ?? 'scheduled'
-    const recoveredExecution = execution.workspaceId === workspaceId ? execution : { ...execution, workspaceId }
+    const recoveredExecution: ExecutionRecord = { ...execution, workspaceId, hostDispatchId: randomUUID() }
     const recoveredRun = run.workspaceId === workspaceId ? run : { ...run, workspaceId }
     const recoveredTask = withSchedule({
       ...task,
@@ -496,17 +496,25 @@ export class HostDurableScheduler {
     const index = document.tasks.findIndex(task => task.id === input.task.id)
     if (index === -1) return { result: undefined, changed: false }
     const task = document.tasks[index]
-    if (!hasExecutionKey(task, input.executionKey)) return { result: undefined, changed: false }
-    const workspaceId = result.workspaceId ?? result.run?.workspaceId ?? input.run.workspaceId
-    const sessionId = result.sessionId ?? result.run?.sessionId
+    const execution = openScheduledExecution(task, input.executionKey)
+    // Reclaiming an unstarted slot supersedes the old provider invocation,
+    // even though both invocations use the same provider idempotency key.
+    if (!execution || execution.hostDispatchId === undefined || execution.hostDispatchId !== input.execution.hostDispatchId) {
+      return { result: undefined, changed: false }
+    }
+    const previousRun = task.runs?.find(run => run.runId === input.executionKey)
+    const workspaceId = result.workspaceId ?? result.run?.workspaceId ?? execution.workspaceId ?? previousRun?.workspaceId ?? input.run.workspaceId
+    const sessionId = result.sessionId ?? result.run?.sessionId ?? execution.sessionId ?? previousRun?.sessionId
     const error = result.kind === 'settled' ? boundedError(result.error) : undefined
-    let next = attachScheduledStart(task, input.executionKey, workspaceId, sessionId, now, result.run)
+    let next = attachScheduledStart(task, execution.id, input.executionKey, workspaceId, sessionId, now, result.run)
     if (result.kind === 'settled') {
-      next = settleScheduledRun(next, input.executionKey, result.outcome, error, now, result.run)
-      const failure: ScheduleFailure | undefined = result.outcome === 'failed'
-        ? { at: now, executionKey: input.executionKey, message: error ?? 'scheduled runner failed' }
-        : undefined
-      next = withSchedule(next, { lastFailure: failure }, now)
+      next = settleScheduledRun(next, execution.id, input.executionKey, result.outcome, error, now, result.run)
+      if (task.schedule?.lastRunId === input.executionKey && task.schedule.lastScheduledAt === input.scheduledAt) {
+        const failure: ScheduleFailure | undefined = result.outcome === 'failed'
+          ? { at: now, executionKey: input.executionKey, message: error ?? 'scheduled runner failed' }
+          : undefined
+        next = withSchedule(next, { lastFailure: failure }, now)
+      }
     }
     // Evidence is accepted only for this deterministic TaskRun. A provider
     // cannot accidentally attach another task's derived record while it is
@@ -544,6 +552,11 @@ function taskIsRunning(task: TaskRecord): boolean {
     || (task.runs ?? []).some(run => run.resultStatus === 'running')
 }
 
+function openScheduledExecution(task: TaskRecord, key: string): ExecutionRecord | undefined {
+  return task.executions.find(execution => (execution.runId ?? execution.id) === key
+    && execution.result === undefined && execution.finishedAt === undefined && execution.endedAt === undefined)
+}
+
 function hasExecutionKey(task: TaskRecord, key: string): boolean {
   return task.executions.some(execution => (execution.runId ?? execution.id) === key)
     || (task.runs ?? []).some(run => run.runId === key)
@@ -556,26 +569,23 @@ function hasActiveHostScheduledRun(task: TaskRecord, schedule: NonNullable<TaskR
   if (scheduledAt === undefined || executionKey === undefined
     || schedule.lease === undefined || schedule.providerEvidence === undefined
     || scheduledExecutionKey(task.id, scheduledAt) !== executionKey) return false
-  return task.executions.some(execution => (execution.runId ?? execution.id) === executionKey
-    && execution.finishedAt === undefined && execution.endedAt === undefined)
+  return openScheduledExecution(task, executionKey) !== undefined
     || (task.runs ?? []).some(run => run.runId === executionKey && run.resultStatus === 'running')
 }
 
 function attachScheduledStart(
   task: TaskRecord,
+  executionId: string,
   executionKey: string,
   workspaceId: string,
   sessionId: string | undefined,
   now: number,
   providerRun: TaskRunReference | undefined,
 ): TaskRecord {
-  const active = task.executions.some(execution => (execution.runId ?? execution.id) === executionKey
-    && execution.finishedAt === undefined && execution.endedAt === undefined)
   return {
     ...task,
     updatedAt: now,
-    executions: task.executions.map(execution => (execution.runId ?? execution.id) === executionKey
-      && execution.finishedAt === undefined && execution.endedAt === undefined
+    executions: task.executions.map(execution => execution.id === executionId
       ? {
         ...execution,
         workspaceId,
@@ -583,9 +593,9 @@ function attachScheduledStart(
       }
       : execution),
     runs: (task.runs ?? []).map(run => run.runId === executionKey
-      && (active || run.resultStatus === 'running')
       ? {
-        ...mergeProviderRun(run, providerRun),
+        ...run,
+        ...providerRun,
         // The scheduler's slot id is canonical. Provider implementations may
         // carry an internal job id, but it must not replace this durable key.
         runId: executionKey,
@@ -598,20 +608,21 @@ function attachScheduledStart(
 
 function settleScheduledRun(
   task: TaskRecord,
+  executionId: string,
   executionKey: string,
   outcome: 'succeeded' | 'failed' | 'cancelled',
   error: string | undefined,
   now: number,
   providerRun: TaskRunReference | undefined,
 ): TaskRecord {
-  const settled = settleExecution(task, executionKey, outcome, now, error)
+  const settled = settleExecution(task, executionId, outcome, now, error)
   const resultStatus: TaskRunReference['resultStatus'] = outcome === 'succeeded' ? 'awaiting-review' : outcome
   return {
     ...settled,
+    status: task.executions.at(-1)?.id === executionId ? settled.status : task.status,
     runs: (settled.runs ?? []).map(run => run.runId === executionKey
       ? {
-        ...mergeProviderRun(run, providerRun),
-        runId: executionKey,
+        ...run,
         // A runner may return the initial `running` reference alongside its
         // terminal outcome. The terminal scheduler outcome must win in that
         // case, otherwise a completed TaskRun could remain permanently live.
@@ -623,12 +634,6 @@ function settleScheduledRun(
       }
       : run),
   }
-}
-
-function mergeProviderRun(run: TaskRunReference, providerRun: TaskRunReference | undefined): Omit<TaskRunReference, 'runId'> & { runId: string } {
-  if (providerRun === undefined) return run
-  const { runId: _providerRunId, ...providerFields } = providerRun
-  return { ...run, ...providerFields, runId: run.runId }
 }
 
 function stableHash(value: string): string {

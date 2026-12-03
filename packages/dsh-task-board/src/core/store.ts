@@ -127,12 +127,15 @@ function normalizeExecutionRecord(value: unknown): ExecutionRecord | undefined {
     || (entry.result !== undefined && entry.result !== 'succeeded' && entry.result !== 'failed' && entry.result !== 'cancelled')
     || (entry.error !== undefined && typeof entry.error !== 'string')) return undefined
   const turnBoundary = normalizeTurnBoundary(entry.turnBoundary)
+  const hostDispatchId = typeof entry.hostDispatchId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(entry.hostDispatchId)
+    ? entry.hostDispatchId : undefined
   return {
     id: entry.id,
     ...(entry.runId === undefined ? {} : { runId: entry.runId }),
     ...(entry.workspaceId === undefined ? {} : { workspaceId: entry.workspaceId }),
     sessionId: entry.sessionId as string | undefined,
     ...(turnBoundary === undefined ? {} : { turnBoundary }),
+    ...(hostDispatchId === undefined ? {} : { hostDispatchId }),
     startedAt: entry.startedAt,
     endedAt: entry.endedAt as number | undefined,
     ...(entry.finishedAt === undefined ? {} : { finishedAt: entry.finishedAt as number }),

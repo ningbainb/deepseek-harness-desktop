@@ -29,6 +29,8 @@ export interface ExecutionRecord {
   sessionId: string | undefined
   /** Older ledgers predate the prompt boundary. */
   turnBoundary?: TurnBoundary
+  /** Identifies the Host dispatch allowed to publish this cron slot's result. */
+  hostDispatchId?: string
   /** When the run started (ms epoch). */
   startedAt: number
   /** When the run settled; absent while still running. */
