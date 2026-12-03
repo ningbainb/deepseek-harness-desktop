@@ -774,6 +774,8 @@
         "egress-host-matches-with-or-without-authority-port",
         "prompt-dlp-and-sensitive-read-approval",
         "global-outbound-model-projection-redacts-detached-text-and-restores-visible-output",
+        "unattended-outbound-privacy-preserves-task-continuity-with-masked-text",
+        "privacy-pem-scan-preserves-surrounding-instructions-and-entropy-is-opt-in",
         "privacy-dock-settings-and-audit",
         "test-data-path-guard-stays-within-managed-data-roots",
         "connector-secret-read-approval-is-confined-to-managed-credential-paths"

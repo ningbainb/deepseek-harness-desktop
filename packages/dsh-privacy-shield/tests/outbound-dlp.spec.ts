@@ -96,6 +96,29 @@ describe('global outbound prompt DLP', () => {
     expect(approved.requests).toEqual([input])
   })
 
+  it('continues a non-interactive model request with only a masked provider copy', async () => {
+    const input = request([{ role: 'tool', content: [{ type: 'text', text: 'Status before ' + secret + ' and next step' }] }], { sessionId: undefined })
+    const f = fixture('warn-confirm')
+    const chunks = await Array.fromAsync(f.stream(input))
+    expect(f.approve).not.toHaveBeenCalled()
+    expect(f.requests).toHaveLength(1)
+    expect(JSON.stringify(f.requests[0])).not.toContain(secret)
+    expect(JSON.stringify(f.requests[0])).toContain(' and next step')
+    expect(JSON.stringify(input)).toContain(secret)
+    expect(JSON.stringify(chunks)).not.toContain(secret)
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+    expect(f.record.mock.calls.some(call => call.includes('outbound-background-redacted'))).toBe(true)
+  })
+
+  it('continues with a masked request when the SDK has no available approval answerer', async () => {
+    const f = fixture('warn-confirm', 'unavailable')
+    const chunks = await Array.fromAsync(f.stream(request([{ role: 'tool', content: [{ type: 'text', text: secret }] }])))
+    expect(f.approve).toHaveBeenCalledTimes(1)
+    expect(f.requests).toHaveLength(1)
+    expect(JSON.stringify({ requests: f.requests, chunks })).not.toContain(secret)
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+  })
+
   it('keeps local secrets masked when the reply is delivered externally', async () => {
     const f = fixture('reversible-redact', 'rejected', false)
     const output = await Array.fromAsync(f.stream(request([{ role: 'tool', content: [{ type: 'text', text: secret }] }])))

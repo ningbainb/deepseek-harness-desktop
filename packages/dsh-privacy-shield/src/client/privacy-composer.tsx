@@ -92,7 +92,7 @@ export function installPrivacyComposer(ctx: Context): void {
         const signal = callerSignal ? AbortSignal.any([callerSignal, lifetime.signal]) : lifetime.signal
         const record = (decision: string) => { void privacyRequest('dlp-event', 'POST', { decision }).catch(() => {}) }
         // Ordinary messages need neither a profile read nor a connection to the management route.
-        if (!scanDlp(text, { ...defaultRules, piiAndInternalNet: true }).length) return original.call(this, session, text, ids, mode, callerSignal, accept)
+        if (!scanDlp(text, { ...defaultRules, highEntropy: true, piiAndInternalNet: true }).length) return original.call(this, session, text, ids, mode, callerSignal, accept)
         const policy = await privacyRequest<{dlp: PrivacyPolicy['dlp']; loopback: boolean; hostProjection?: boolean}>('send-policy?sessionId=' + encodeURIComponent(session.sessionId))
           .catch(() => ({ dlp: { rules: defaultRules, mode: 'warn-confirm', bypassForLoopbackModels: false }, loopback: false, hostProjection: false }))
         if (signal.aborted) return { kind: 'error' }

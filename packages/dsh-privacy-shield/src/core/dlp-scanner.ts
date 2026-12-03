@@ -7,7 +7,7 @@ export interface DlpRules {
 }
 
 export const defaultRules: DlpRules = {
-  apiKeys: true, privateKeys: true, connectionStrings: true, highEntropy: true, piiAndInternalNet: false,
+  apiKeys: true, privateKeys: true, connectionStrings: true, highEntropy: false, piiAndInternalNet: false,
 }
 
 export interface Finding {
@@ -35,7 +35,10 @@ export function scanDlp(text: string, rules: DlpRules = defaultRules): Finding[]
       if (!accept || accept(m[0])) matches.push({ start: m.index, end: m.index + m[0].length, rule })
     }
   }
-  collect('privateKeys', /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g)
+  collect('privateKeys', /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[ \t]*(?:\r?\n|\\(?:r\\)?n)(?:(?!-----BEGIN )[\s\S])*?(?:\r?\n|\\(?:r\\)?n)[ \t]*-----END \1-----/g)
+  // A clipped tool result can omit the footer. Keep prose following the
+  // payload intact, and leave a standalone marker in documentation alone.
+  collect('privateKeys', /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[ \t]*(?:\r?\n|\\(?:r\\)?n)[ \t]*[A-Za-z0-9+/]{16,}={0,2}(?:[ \t]*(?:\r?\n|\\(?:r\\)?n)[ \t]*[A-Za-z0-9+/]{16,}={0,2})*/g)
   collect('connectionStrings', /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis(?:s)?|amqps?|mssql):\/\/[^\s/@:]+:[^\s/@]+@[^\s"'<>]+/gi)
   collect('apiKeys', /\b(?:sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{24,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[\w-]{12,}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|mfa\.[\w-]{20,}|[A-Za-z0-9_-]{24,28}\.[\w-]{6}\.[\w-]{25,})\b/g)
   collect('apiKeys', /(?<=\b(?:api[_-]?key|token|secret|password|authorization|cloudflare_api_token)\s{0,8}[:=]\s{0,8}["']?(?:Bearer )?)[\w.+/=-]{12,}/gi)

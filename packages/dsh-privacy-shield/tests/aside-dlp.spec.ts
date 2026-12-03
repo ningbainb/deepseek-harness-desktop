@@ -46,4 +46,12 @@ describe('outbound text policy', () => {
     f.dlp.mode = 'warn-confirm'; f.dlp.rules.apiKeys = false; f.dlp.rules.highEntropy = false
     expect(f.guard.prepare(selection, [secret])).toEqual([secret])
   })
+
+  it('returns a non-restorable masked prompt for a previously approved unattended routine', () => {
+    const f = fixture()
+    const masked = f.guard.prepare(selection, ['Keep working ' + secret + ' tomorrow'], { unattended: true })
+    expect(masked).toEqual(['Keep working {{REDACTED_SECRET_1}} tomorrow'])
+    expect(f.guard.restore(masked!, masked![0]!)).toBe(masked![0])
+    expect(f.record.mock.calls.some(call => call.includes('outbound-background-redacted'))).toBe(true)
+  })
 })

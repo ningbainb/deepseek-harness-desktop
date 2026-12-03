@@ -230,35 +230,40 @@ export function installGlobalOutboundDlp(
     const projected = projectOutboundPrompt(request, policy.rules, policy.mode === 'warn-confirm' && sessionId
       ? value => grants.consume(sessionId, provider, model, value) : undefined)
     if (!projected.needsApproval) { yield* next(); return }
-    if (policy.mode === 'reversible-redact') {
-      if (projected.unprojectable || signal?.aborted) { yield blocked(signal); return }
-      shield.record('dlp', 'scrubbed', 'model-request', 'outbound-redacted')
+    const confirm = policy.mode === 'warn-confirm'
+    let decision: 'approved' | 'declined' | 'unavailable' = 'unavailable'
+    if (confirm && sessionId && !signal?.aborted) {
+      const controller = ctx.get('sessionController' as never, false) as
+        { resolveAgent(id: string): Promise<{ agent?: Agent }> } | undefined
+      const service = ctx.get('approval')
+      try {
+        const agent = (await controller?.resolveAgent(sessionId))?.agent
+        if (service && agent && String(agent.session.id) === sessionId && !signal?.aborted) {
+          const en = 'This model request contains sensitive text in its conversation or tool results. Send the assembled text to the selected model once?'
+          const zh = '本次模型请求的对话或工具结果包含敏感文本。是否允许将本次请求发送给当前模型？'
+          shield.record('dlp', 'prompted', 'model-request', 'outbound-confirmation')
+          const answer = await service.request({ agent, toolName: 'privacy-outbound-request', signal, reason: en,
+            displayReason: { en, zh, 'zh-CN': zh } })
+          if (answer !== 'unavailable') decision = answer === 'allowed-once' ? 'approved' : 'declined'
+        }
+      } catch { /* An unavailable owner can still use a masked request. */ }
+    }
+    if (decision === 'approved' && !signal?.aborted) {
+      projected.replacements.clear()
+      yield* next()
+      return
+    }
+    if (!projected.unprojectable && !signal?.aborted && decision === 'unavailable') {
+      shield.record('dlp', 'scrubbed', 'model-request', confirm ? 'outbound-background-redacted' : 'outbound-redacted')
       redispatched.add(projected.request)
       // The SDK allows a waterfall listener to short-circuit with its own
       // stream. Only the detached provider view is passed on this invocation.
       const current = ctx.get('userScope')?.currentScope()
-      if (current?.source === 'remote' || sessionId && !shouldRestore(sessionId)) projected.replacements.clear()
+      if (confirm || current?.source === 'remote' || sessionId && !shouldRestore(sessionId)) projected.replacements.clear()
       yield* restoreOutboundAnswer(this.stream(projected.request), projected.replacements)
       return
     }
     projected.replacements.clear()
-    const controller = ctx.get('sessionController' as never, false) as
-      { resolveAgent(id: string): Promise<{ agent?: Agent }> } | undefined
-    const service = ctx.get('approval')
-    shield.record('dlp', 'prompted', 'model-request', 'outbound-confirmation')
-    let approved = false
-    if (sessionId && service && controller && !signal?.aborted) {
-      try {
-        const agent = (await controller.resolveAgent(sessionId))?.agent
-        if (agent && String(agent.session.id) === sessionId && !signal?.aborted) {
-          const en = 'This model request contains sensitive text in its conversation or tool results. Send the assembled text to the selected model once?'
-          const zh = '本次模型请求的对话或工具结果包含敏感文本。是否允许将本次请求发送给当前模型？'
-          approved = await service.request({ agent, toolName: 'privacy-outbound-request', signal, reason: en,
-            displayReason: { en, zh, 'zh-CN': zh } }) === 'allowed-once'
-        }
-      } catch { /* Missing an interactive owner leaves the request local. */ }
-    }
-    if (approved && !signal?.aborted) { yield* next(); return }
     shield.record('dlp', 'blocked-by-config', 'model-request', 'outbound-denied')
     yield blocked(signal)
   }, { prepend: true })

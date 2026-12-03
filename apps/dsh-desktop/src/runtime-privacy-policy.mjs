@@ -24,7 +24,7 @@ export function defaultPrivacyPolicy(communityAvailable = false) {
       protectSensitivePaths: true, foldUserHomeInPrompts: false,
     },
     dlp: { mode: 'warn-confirm', rules: {
-      apiKeys: true, privateKeys: true, connectionStrings: true, highEntropy: true, piiAndInternalNet: false,
+      apiKeys: true, privateKeys: true, connectionStrings: true, highEntropy: false, piiAndInternalNet: false,
     }, bypassForLoopbackModels: true },
     ui: { showDockBadge: true },
   }

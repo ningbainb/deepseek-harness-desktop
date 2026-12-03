@@ -46,10 +46,22 @@ describe('content privacy', () => {
   })
   it('gates entropy and optional PII independently', () => {
     const entropyFixture = Array.from({length: 48}, (_, i) => '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz'[(i * 17) % 62]).join('')
-    expect(scanDlp(entropyFixture)).toHaveLength(1)
-    expect(scanDlp(entropyFixture, { ...defaultRules, highEntropy: false })).toEqual([])
+    expect(scanDlp(entropyFixture)).toEqual([])
+    expect(scanDlp(entropyFixture, { ...defaultRules, highEntropy: true })).toHaveLength(1)
     expect(scanDlp('Ready on 192.168.1.12')).toEqual([])
     expect(scanDlp('Ready on 192.168.1.12', { ...defaultRules, piiAndInternalNet: true })).toHaveLength(1)
     expect(scanDlp('Built 3 files successfully in 24 ms')).toEqual([])
+  })
+  it('passes prose that describes an isolated PEM header or footer', () => {
+    expect(scanDlp('Explain the literal -----BEGIN PRIVATE KEY----- marker and keep these instructions.')).toEqual([])
+    expect(scanDlp('Compare -----BEGIN PRIVATE KEY----- with -----END PRIVATE KEY----- in the manual.')).toEqual([])
+  })
+  it('protects an incomplete PEM body without consuming later plain-text instructions', () => {
+    const body = '-----BEGIN PRIVATE KEY-----\n' + 'SyntheticAbcdef'.repeat(3)
+    const text = body + '\nKeep the remaining instructions intact.'
+    const mapping = new Map<string, string>()
+    const output = redactDlp(text, scanDlp(text), mapping)
+    expect([...mapping.values()]).toEqual([body])
+    expect(output).toMatch(/\nKeep the remaining instructions intact\.$/u)
   })
 })

@@ -8,6 +8,7 @@
 - **数据迁移与启动** 源目录或目标目录变更、迁移过程中断电时，启动会先恢复已经提交的数据目录身份。重新导入 Web Profile 保留先前迁移，避免过期配置覆盖之后的修改。
 - **插件和模型** 插件市场安装失败会显示可识别的原因，并提供「诊断与恢复」及重试。恢复旧备份时保留当前 Provider 选择，「恢复默认模型」在重启后继续生效。
 - **中转、图片与跨设备** 修复已完成登录仍停在等待、模型选择串到其他会话、部分视觉模型无法发图的问题。上传失败时保留输入内容。手机端的审批刷新和模型同步更稳定。
+- **低打扰隐私守护** 普通文本按原文处理。密钥检测只处理命中的片段，后台无法确认时用安全脱敏的副本继续执行。通用高熵检测可按需启用。
 - **会话导入、搜索和记忆** 内容发生变化时通过摘要检出，即便大小和修改时间相同。提升大批量导入、搜索中文单字、记忆召回和后台索引刷新的正确性。
 - **恢复与后台任务** 大批量检查点和文件整理的撤销更稳。定时任务按规则时区显示，重启后按原执行记录恢复，保存失败时优先重试已有结果。
 - **自动化和办公交付** 自动化逐行回放只接受当前截图，修复框选遮罩异常导致主窗口隐藏、PDF 表单渲染漏值、Word 标题识别与长文件名、大表缓存分页、多模型议会匿名化和闪卡复习中断。
@@ -126,6 +127,7 @@ macOS 和 Linux 为预览版。请查看发布清单中的签名状态及对应�
 - **Startup and migration** Desktop recovers the committed Community Home location after an interruption. Repeated Web Profile imports preserve earlier migrated settings and reject stale writes.
 - **Plugins and providers** The plugin market reports actionable environment failures and offers a way to repair and retry. The provider editor remembers the selected model catalog after restoring old data and restarting.
 - **Relay, images, and mobile** Relay sign-in reconciles completed authorization. Desktop and mobile selections stay with their own conversations. Native vision models keep their image capability, and failed uploads preserve the draft.
+- **Privacy with fewer interruptions** Ordinary text passes through unchanged. Credential checks keep surrounding instructions intact. Background requests can continue with safely masked text if approval is unavailable. Generic entropy detection is opt-in.
 - **Conversation import, search, and memory** Content digests detect changed transcripts even when their size and timestamp match. Batch imports, single-character Chinese search, memory recall, and indexing now handle stale results more consistently.
 - **Recovery and scheduled work** Large checkpoint restores and file-organization undo handle more edge cases. Scheduled tasks display their rule time zone and can recover a saved outcome without repeat model work.
 - **Automation and documents** Replay uses fresh desktop captures for each row. Screenshot recovery, filled PDF previews, Word headings and filenames, cached table pagination, council anonymity, and flashcard reviews received targeted fixes.

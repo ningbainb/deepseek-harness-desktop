@@ -63,8 +63,8 @@ export function createPersonalRoutineWorkspaceResolver(ctx: Context): (owner: st
 }
 
 export function preparePersonalRoutinePrompt(ctx: Context, selection: { provider: string; model: string }, prompt: string): string | undefined {
-  const dlp = getService<{ prepare(route: typeof selection, texts: readonly string[]): readonly string[] | undefined }>(ctx, 'outboundPromptDlp')
-  return dlp === undefined ? prompt : dlp.prepare(selection, [prompt])?.[0]
+  const dlp = getService<{ prepare(route: typeof selection, texts: readonly string[], options: { unattended: boolean }): readonly string[] | undefined }>(ctx, 'outboundPromptDlp')
+  return dlp === undefined ? prompt : dlp.prepare(selection, [prompt], { unattended: true })?.[0]
 }
 
 export function registerPersonalRoutineTool(ctx: Context): () => void {

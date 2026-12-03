@@ -15,6 +15,8 @@ Privacy Shield adds a status badge to the composer and a Privacy & Security sect
 
 The active desktop profile's local policy is stored under `<DSH_HOME>/privacy-shield.json`. Audit entries stay in a bounded in-memory buffer. The local owner can read or change policy through authenticated desktop pipe routes at `/api/dsh-privacy-shield`. Environment values and request bodies are excluded from the audit view.
 
+The default checks cover recognizable credentials, private keys, and credentialed connection strings. Generic entropy detection is opt-in, and saved preferences still apply. Ordinary text passes unchanged. If a model request cannot ask for approval, the Host can send a safely masked copy so the task continues. Scheduled routines also use masked copies, and their placeholders stay masked. An explicit denial, cancellation, or input that cannot be masked safely still stops the send.
+
 The opt-in subprocess proxy requires a per-listener credential. It checks every resolved origin address, pins the connection to a verified address, and uses that address when tunneling through the Runtime's selected HTTP or HTTPS proxy. The original allowlist still controls explicit loopback literals.
 
 Side and BTW questions use the Host policy immediately before inference. It checks the question, visible session context and prior side messages. A flagged request in confirmation mode stays local. Edit the question or exclude earlier context, then retry. Reversible redaction uses short-lived placeholders. The existing configured loopback exemption also applies.

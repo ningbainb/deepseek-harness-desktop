@@ -8,9 +8,17 @@ import { spawn, spawnSync } from 'node:child_process'
 import { expect, it } from 'vitest'
 import { adaptDesktopPrivacyPatches, applyPrivacyLaunchEnvironment, defaultPrivacyPolicy, loadPrivacyLaunchEnvironment, mergePrivacyPolicy, preparePrivacyWorkerEnvironment, readPrivacyPolicy, resetAnonymousId, storePrivacyPolicy } from '../../../apps/dsh-desktop/src/runtime-privacy-policy.mjs'
 import { filterChildEnvironment, installChildPrivacyBoundaries } from '../../../apps/dsh-desktop/src/runtime-privacy-environment.mjs'
+import { defaultRules } from '../src/core/dlp-scanner.ts'
 
 const desktop = createRequire(new URL('../../../apps/dsh-desktop/package.json', import.meta.url))
 const sdk = createRequire(desktop.resolve('@deepseek-ai/dsh-base/package.json'))
+
+it('keeps sender and Host defaults aligned and preserves an explicit entropy preference', () => {
+  const policy = defaultPrivacyPolicy()
+  expect(policy.dlp.rules).toEqual(defaultRules)
+  expect(policy.dlp.rules.highEntropy).toBe(false)
+  expect(mergePrivacyPolicy(policy, { dlp: { rules: { highEntropy: true } } }).dlp.rules.highEntropy).toBe(true)
+})
 
 it('preserves service registration, nested preset tools, unrelated settings and live changes to other layers', async () => {
   const { composeEntries } = await import(pathToFileURL(desktop.resolve('@deepseek-ai/dsh-app-boot')).href)
