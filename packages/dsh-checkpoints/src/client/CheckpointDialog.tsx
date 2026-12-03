@@ -24,7 +24,7 @@ export function CheckpointDialog({ initial, initialComparison, sessionId, cwd, t
   const dialog = useRef<HTMLDialogElement>(null)
   const titleId = useId()
   const [checkpoint, setCheckpoint] = useState(initial)
-  const [against, setAgainst] = useState(initialComparison)
+  const [against, setAgainst] = useState<Comparison>(initial.source === 'pre-restore' ? 'working' : initialComparison)
   const [mode, setMode] = useState<DiffMode>('split')
   const [files, setFiles] = useState<CheckpointFile[]>()
   const [activePath, setActivePath] = useState<string>()

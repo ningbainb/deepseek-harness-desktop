@@ -300,6 +300,7 @@
         "checkpoint-diff-restore-and-undo-share-the-workspace-path-limit",
         "changed-turn-diff-with-split-and-unified-review",
         "scoped-restore-with-desktop-confirmation-and-undo",
+        "checkpoint-session-panel-reopens-saved-undo-snapshots",
         "shared-watch-fingerprints-and-bounded-git-blob-batches-preserve-restore-validation"
       ],
       "requiredInAggregate": true,

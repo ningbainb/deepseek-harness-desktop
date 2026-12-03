@@ -21,7 +21,7 @@ function visibleCheckpoints(checkpoints: readonly Checkpoint[]): Checkpoint[] {
     byId.set(item.checkpointId, item)
   }
   for (const item of checkpoints) {
-    if (item.source === 'pre-restore' && item.stats.filesChanged > 0) {
+    if (item.source === 'pre-restore') {
       byId.set(item.checkpointId, item)
     }
   }
@@ -54,7 +54,8 @@ export function CheckpointSessionSection({ sessionId, t, useSessions }: SectionP
               {item.source === 'pre-restore' ? t('undoCheckpoint') : t('turn', { turn: item.turnId ?? '' })}
             </strong>
             <span className={css.sessionItemMeta}>
-              {t('filesShort', { files: item.stats.filesChanged })} · +{item.stats.insertions} / -{item.stats.deletions}
+              {item.source === 'pre-restore' ? new Date(item.timestamp).toLocaleString()
+                : <>{t('filesShort', { files: item.stats.filesChanged })} · +{item.stats.insertions} / -{item.stats.deletions}</>}
             </span>
           </div>
           <div className={css.sessionItemActions}>

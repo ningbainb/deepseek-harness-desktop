@@ -197,6 +197,20 @@ try {
     await confirm.waitFor({ state: 'hidden', timeout })
     await review.locator('[data-checkpoint-feedback="restored"]').waitFor({ timeout })
     assert.equal(await readFile(note, 'utf8'), revisions[2], 'undo restored the exact pre-restore bytes')
+
+    await review.getByRole('button', { name: /^(关闭|Close)$/u }).click({ timeout })
+    const panelToggle = page.locator(`[id="dsh-session-panel-toggle-${sessionId}"]`)
+    if (await panelToggle.getAttribute('aria-expanded') !== 'true') await panelToggle.click({ timeout })
+    const history = page.locator('[data-dsh-checkpoints-panel]')
+    const saved = history.getByRole('listitem').filter({ hasText: /回滚前的快照|Checkpoint before restore/u })
+    await saved.nth(1).waitFor({ timeout })
+    assert.equal(await saved.count(), 2, 'both restore operations left a visible undo snapshot')
+    await saved.first().getByRole('button', { name: /^(查看变更|View changes)$/u }).click({ timeout })
+    await review.locator('[data-checkpoint-compare="working"][aria-pressed="true"]').waitFor({ timeout })
+    await review.locator(`[data-checkpoint-select-file="${filename}"]`).check({ timeout })
+    await review.locator('[data-checkpoint-prepare="selected"]').click({ timeout })
+    await review.locator('[data-checkpoint-preview-file="modified"]').filter({ hasText: filename }).waitFor({ timeout })
+    assert.equal(await readFile(note, 'utf8'), revisions[2], 'reopening and previewing the saved snapshot leaves the workspace intact')
   } finally {
     await app.evaluate(({ dialog }) => {
       const fixture = globalThis.checkpointApprovalFixture
