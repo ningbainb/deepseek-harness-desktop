@@ -18,6 +18,7 @@ import {
   shouldAutomaticallyEnterSafeMode,
 } from '../src/plugin-recovery.mjs'
 import { DesktopProfileBaselineQuarantine } from '../src/profile-baseline-quarantine.mjs'
+import { withFileLock, writeJsonAtomic } from '../src/atomic-write-adapter.mjs'
 import { BUILTIN_BUNDLES, ensureDesktopProfile } from '../src/profile.mjs'
 
 async function settleRecovery(recovery) {
@@ -1564,6 +1565,76 @@ test('direct startup restores plugins left disabled by an older release without 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('direct startup reads committed plugin state while another writer holds the lock', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-reader-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new PluginRecoveryStore({ stateDir: root, profileDir: join(root, 'profile') })
+  const incident = await store.recordIncident({ summary: 'preserve this record' })
+  const recovery = new DesktopPluginRecovery({
+    controller: new EventEmitter(), store, pluginManager: {}, ensureProfile: async () => {}, automatic: false,
+  })
+  t.after(() => recovery.dispose())
+  await withFileLock(store.statePath, async () => {
+    assert.equal((await recovery.initialize()).currentIncident.id, incident.id)
+    assert.equal((await recovery.restoreForDirectStartup()).changed, false)
+    assert.equal((await recovery.getState()).currentIncident.id, incident.id)
+    await assert.rejects(store.setSafeMode(true), { code: 'FILE_LOCK_TIMEOUT' })
+    assert.equal(await readFile(store.statePath + '.lock', 'utf8'), String(process.pid) + '\n')
+  })
+  await store.setSafeMode(true)
+  assert.equal((await store.getState()).safeMode, true)
+})
+
+test('a reader rechecks corrupt plugin state under the writer lock before archiving it', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-corrupt-read-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new PluginRecoveryStore({ stateDir: root, profileDir: join(root, 'profile') })
+  await writeFile(store.statePath, 'damaged')
+  const read = fsPromises.readFile
+  const replaced = t.mock.method(fsPromises, 'readFile', async (...args) => {
+    const bytes = await read(...args)
+    if (args[0] === store.statePath && bytes === 'damaged') {
+      await withFileLock(store.statePath, () => writeJsonAtomic(store.statePath, {
+        version: 1, snapshots: [], incidents: [], safeMode: true,
+      }))
+    }
+    return bytes
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.equal((await store.getState()).safeMode, true)
+    assert.deepEqual(await readdir(root), ['state.json'])
+  } finally {
+    replaced.mock.restore()
+    syncBuiltinESMExports()
+  }
+  await writeFile(store.statePath, 'still damaged')
+  assert.equal((await store.getState()).safeMode, false)
+  const [archive] = await readdir(root)
+  assert.match(archive, /^state\.corrupt-.*\.json$/u)
+  assert.equal(await readFile(join(root, archive), 'utf8'), 'still damaged')
+})
+
+test('automatic startup takes the writer lock only when its legacy policy needs updating', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-current-policy-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new PluginRecoveryStore({ stateDir: root, profileDir: join(root, 'profile') })
+  const recovery = new DesktopPluginRecovery({
+    controller: new EventEmitter(), store, pluginManager: {}, ensureProfile: async () => {},
+  })
+  t.after(() => recovery.dispose())
+  const state = { version: 1, policyVersion: 4, snapshots: [], incidents: [] }
+  await writeJsonAtomic(store.statePath, state)
+  await withFileLock(store.statePath, async () => {
+    assert.equal((await recovery.initialize()).safeMode, false)
+    await writeJsonAtomic(store.statePath, { ...state, policyVersion: 3 })
+    await assert.rejects(store.getLegacyAutoSafeModeRepair(), { code: 'FILE_LOCK_TIMEOUT' })
+    assert.equal(JSON.parse(await readFile(store.statePath)).policyVersion, 3)
+  })
+  assert.equal(await store.getLegacyAutoSafeModeRepair(), undefined)
+  assert.equal(JSON.parse(await readFile(store.statePath)).policyVersion, 4)
 })
 
 test('plugin recovery store deduplicates snapshots and retains only the latest three', async () => {

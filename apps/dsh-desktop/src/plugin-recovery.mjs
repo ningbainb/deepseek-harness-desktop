@@ -1,5 +1,5 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
-import { runOrderedFileTransaction, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { runOrderedFileOperation, withWritableFileLock, writeJsonAtomic } from './atomic-write-adapter.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
@@ -250,7 +250,7 @@ export class PluginRecoveryStore extends EventEmitter {
     this.now = now
   }
 
-  async #readState(path) {
+  async #readState(path, { writerLockHeld = false } = {}) {
     const source = await readFileIfPresent(path, 'utf8')
     if (source === undefined) return defaultState()
     try {
@@ -264,15 +264,24 @@ export class PluginRecoveryStore extends EventEmitter {
         policyVersion: Number.isInteger(parsed.policyVersion) ? parsed.policyVersion : 1,
       }
     } catch {
+      // Recovery changes the directory. Re-read after acquiring the writer lock
+      // so we never quarantine a valid replacement committed since this read.
+      if (!writerLockHeld) return withWritableFileLock(path, () => this.#readState(path, { writerLockHeld: true }))
       const preserved = join(dirname(path), `state.corrupt-${Date.now()}-${randomUUID()}.json`)
       await rename(path, preserved)
       return defaultState()
     }
   }
 
-  #transaction(perform) {
-    return runOrderedFileTransaction(this.statePath, async path => {
-      const state = await this.#readState(path)
+  #readCommitted(select) {
+    // Atomic replacement lets status readers see complete state without creating
+    // writer locks during shutdown. Keep their order relative to local mutations.
+    return runOrderedFileOperation(this.statePath, async path => select(await this.#readState(path)))
+  }
+
+  #transaction(perform, alreadyCurrent) {
+    const update = async path => {
+      const state = await this.#readState(path, { writerLockHeld: true })
       let published = false
       const save = async () => {
         await writeJsonAtomic(path, state)
@@ -283,6 +292,10 @@ export class PluginRecoveryStore extends EventEmitter {
       } finally {
         if (published) this.emit('change', publicRecoveryState(state))
       }
+    }
+    return runOrderedFileOperation(this.statePath, async path => {
+      if (alreadyCurrent && alreadyCurrent(await this.#readState(path))) return undefined
+      return withWritableFileLock(path, update)
     })
   }
 
@@ -305,7 +318,7 @@ export class PluginRecoveryStore extends EventEmitter {
   }
 
   getState() {
-    return this.#transaction(publicRecoveryState)
+    return this.#readCommitted(publicRecoveryState)
   }
 
   getLegacyAutoSafeModeRepair() {
@@ -333,7 +346,7 @@ export class PluginRecoveryStore extends EventEmitter {
         return undefined
       }
       return recoveryPlan(state)
-    })
+    }, state => state.policyVersion === RECOVERY_POLICY_VERSION)
   }
 
   completeLegacyAutoSafeModeRepair({ repair, success, restoredPlugins = [], error } = {}) {
@@ -360,11 +373,11 @@ export class PluginRecoveryStore extends EventEmitter {
   }
 
   getDisabledDependencies() {
-    return this.#transaction(state => Object.freeze({ ...(state.disabledDependencies ?? {}) }))
+    return this.#readCommitted(state => Object.freeze({ ...(state.disabledDependencies ?? {}) }))
   }
 
   getRecoveryPlan() {
-    return this.#transaction(recoveryPlan)
+    return this.#readCommitted(recoveryPlan)
   }
 
   completeRestore(plan, resolution) {
@@ -484,7 +497,7 @@ export class PluginRecoveryStore extends EventEmitter {
   }
 
   getDisabledDependency(name) {
-    return this.#transaction(state => state.disabledDependencies?.[name])
+    return this.#readCommitted(state => state.disabledDependencies?.[name])
   }
 
   forgetDisabledDependency(name) {
