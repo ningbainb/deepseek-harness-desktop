@@ -121,11 +121,28 @@ export async function probeUpdateSource(url, {
   now = () => performance.now(),
 } = {}) {
   const startedAt = now()
+  const elapsed = () => Math.max(0, now() - startedAt)
   const abortController = new AbortController()
-  const timer = setTimeout(() => abortController.abort(), timeoutMs)
-  timer.unref?.()
+  const timeoutError = new Error('update source probe timed out')
   let reader
-  try {
+  let timer
+  const checkDeadline = () => {
+    const milliseconds = elapsed()
+    if (milliseconds >= timeoutMs) abortController.abort(timeoutError)
+    abortController.signal.throwIfAborted()
+    return milliseconds
+  }
+  const cancelReader = () => {
+    if (!reader) return
+    const current = reader
+    reader = undefined
+    try {
+      void Promise.resolve(current.cancel?.()).catch(() => {})
+    } catch {
+      // Response cleanup does not determine source health.
+    }
+  }
+  const readSample = async () => {
     if (typeof fetchFn !== 'function') throw new Error('update source probe is unavailable')
     const response = await fetchFn(url, {
       method: 'GET',
@@ -137,27 +154,43 @@ export async function probeUpdateSource(url, {
       cache: 'no-store',
       signal: abortController.signal,
     })
+    const stream = response?.body?.getReader?.()
+    reader = stream
+    let observedAt = checkDeadline()
     if (!response?.ok || ![200, 206].includes(response.status) || isHtmlResponse(response)) {
       throw new Error(`unexpected probe response ${response?.status || 'unknown'}`)
     }
-    reader = response.body?.getReader?.()
     let received = 0
-    while (reader && received < PROBE_BYTES) {
-      const chunk = await reader.read()
+    while (stream && received < PROBE_BYTES) {
+      const chunk = await stream.read()
+      observedAt = checkDeadline()
       if (chunk.done) break
       received += chunk.value?.byteLength || 0
     }
-    await reader?.cancel?.().catch?.(() => {})
-    return { ok: true, elapsedMs: Math.max(0, now() - startedAt) }
+    if (received === 0) throw new Error('update source probe returned no bytes')
+    return observedAt
+  }
+  try {
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        reject(timeoutError)
+        abortController.abort(timeoutError)
+      }, timeoutMs)
+      timer.unref?.()
+    })
+    const elapsedMs = await Promise.race([readSample().finally(cancelReader), deadline])
+    return { ok: true, elapsedMs }
   } catch (error) {
-    await reader?.cancel?.().catch?.(() => {})
     return {
       ok: false,
-      elapsedMs: Math.max(0, now() - startedAt),
+      elapsedMs: elapsed(),
       error: error instanceof Error ? error.message : String(error),
     }
   } finally {
     clearTimeout(timer)
+    // A stalled read may still be pending. A response that arrives later
+    // is released by readSample's own cleanup path.
+    cancelReader()
   }
 }
 

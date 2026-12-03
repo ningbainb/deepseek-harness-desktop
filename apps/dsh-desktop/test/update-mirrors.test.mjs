@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
+import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises'
 import test from 'node:test'
 
 import {
@@ -104,6 +105,122 @@ test('source probe reads only a bounded range and rejects HTML responses', async
     }),
   })
   assert.equal(html.ok, false)
+})
+
+test('an empty successful response does not put the CDN ahead of a readable GitHub asset', async () => {
+  const [mirror] = parseUpdateMirrors('https://cdn.example/releases/')
+  const ranked = await rankUpdateSources({
+    officialUrl: OFFICIAL_ASSET,
+    mirrors: [mirror],
+    route: 'cdn',
+    probe: async (url, source) => probeUpdateSource(url, {
+      fetchFn: async () => new Response(
+        source.id === 'github' ? new Uint8Array([1, 2, 3]) : new Uint8Array(),
+        { status: 206 },
+      ),
+    }),
+  })
+  assert.deepEqual(ranked.map(source => [source.id, source.probe.ok]), [['github', true], ['cdn.example', false]])
+})
+
+test('the probe cancels a rejected response stream without trying to read its body', async () => {
+  let cancels = 0
+  let reads = 0
+  const result = await probeUpdateSource(OFFICIAL_ASSET, {
+    fetchFn: async () => ({
+      ok: false, status: 429,
+      body: { getReader: () => ({
+        read: async () => { reads += 1; return { done: true } },
+        cancel: async () => { cancels += 1 },
+      }) },
+    }),
+  })
+  assert.equal(result.ok, false)
+  assert.match(result.error, /429/u)
+  assert.equal(cancels, 1)
+  assert.equal(reads, 0)
+})
+
+test('pending stream cancellation cannot hold up an already rejected probe', async () => {
+  const cancellation = Promise.withResolvers()
+  let outcome
+  const probe = probeUpdateSource(OFFICIAL_ASSET, {
+    fetchFn: async () => new Response(new ReadableStream({ cancel: () => cancellation.promise }), { status: 429 }),
+  }).then(result => { outcome = result })
+  try {
+    await nextTurn()
+    assert.equal(outcome?.ok, false)
+    assert.match(outcome.error, /429/u)
+  } finally {
+    cancellation.resolve()
+    await probe
+  }
+})
+
+test('the probe deadline bounds a stalled sample read and requests stream cleanup', async t => {
+  const fixtureTimer = new AbortController()
+  t.after(() => fixtureTimer.abort())
+  const sample = Promise.withResolvers()
+  t.after(() => sample.resolve({ done: true }))
+  let signal
+  let cancellations = 0
+  const probe = probeUpdateSource(OFFICIAL_ASSET, {
+    timeoutMs: 10,
+    fetchFn: async (_url, options) => {
+      signal = options.signal
+      return { ok: true, status: 206, body: { getReader: () => ({
+        read: () => sample.promise,
+        cancel: async () => { cancellations += 1 },
+      }) } }
+    },
+  })
+  const result = await Promise.race([probe, delay(250, undefined, { signal: fixtureTimer.signal })])
+  assert.equal(result?.ok, false)
+  assert.match(result.error, /timed out/u)
+  assert.equal(signal.aborted, true)
+  assert.equal(cancellations, 1)
+})
+
+test('a response that arrives after the deadline is cancelled without sampling it', async t => {
+  const fixtureTimer = new AbortController()
+  t.after(() => fixtureTimer.abort())
+  const response = Promise.withResolvers()
+  let reads = 0
+  let cancellations = 0
+  const probe = probeUpdateSource(OFFICIAL_ASSET, { timeoutMs: 10, fetchFn: () => response.promise })
+  try {
+    const result = await Promise.race([probe, delay(250, undefined, { signal: fixtureTimer.signal })])
+    assert.equal(result?.ok, false)
+    assert.match(result.error, /timed out/u)
+  } finally {
+    response.resolve({ ok: true, status: 206, body: { getReader: () => ({
+      read: async () => { reads += 1; return { done: true } },
+      cancel: async () => { cancellations += 1 },
+    }) } })
+  }
+  await nextTurn()
+  assert.equal(cancellations, 1)
+  assert.equal(reads, 0)
+})
+
+test('sample data after the elapsed deadline is unhealthy even before its timer callback runs', async () => {
+  let clock = 0
+  let cancellations = 0
+  const result = await probeUpdateSource(OFFICIAL_ASSET, {
+    timeoutMs: 10,
+    now: () => clock,
+    fetchFn: async () => ({ ok: true, status: 206, body: { getReader: () => ({
+      read: async () => {
+        clock = 11
+        return { value: new Uint8Array(64 * 1024), done: false }
+      },
+      cancel: async () => { cancellations += 1 },
+    }) } }),
+  })
+  assert.equal(result.ok, false)
+  assert.equal(result.elapsedMs, 11)
+  assert.match(result.error, /timed out/u)
+  assert.equal(cancellations, 1)
 })
 
 test('GitHub official stays first while opt-in fallback sources are ranked by availability', async () => {
