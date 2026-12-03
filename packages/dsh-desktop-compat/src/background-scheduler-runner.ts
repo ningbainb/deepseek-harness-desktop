@@ -9,13 +9,15 @@
  */
 
 import { createHash } from 'node:crypto'
-import { installModelSelection, type AgentRegistry } from '@deepseek-ai/dsh-agent'
+import { relative } from 'node:path'
+import { installModelSelection, type Agent, type AgentRegistry, type AgentSetup } from '@deepseek-ai/dsh-agent'
 import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent, type SessionStore, type TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
+import { manageQueuedTurnsExplicitly, recoverQueuedTurns } from './recovery.ts'
 
 export interface DesktopScheduledTask {
   prompt: string
@@ -129,42 +131,109 @@ function boundedError(error: unknown): string {
   return message.replace(/[\r\n\t]+/gu, ' ').trim().slice(0, 500) || 'scheduled task failed'
 }
 
-function terminalReason(events: readonly SessionEvent[], firstSequence: number): TurnEndReason | undefined {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event === undefined || event.seq < firstSequence) continue
-    if (event.type === 'turn/end') return event.data.reason
-  }
-  return undefined
-}
-
 function terminalOutcome(reason: TurnEndReason | undefined): DesktopScheduledRunResult['outcome'] {
   if (reason?.kind === 'completed') return 'succeeded'
   if (reason?.kind === 'aborted') return 'cancelled'
   return 'failed'
 }
 
-function hasScheduledPrompt(events: readonly SessionEvent[], prompt: string | undefined): boolean {
-  return events.some((event) => {
-    if (event.type !== 'user/message') return false
-    const message = event.data
-    if (message === null || typeof message !== 'object' || Array.isArray(message)) return false
-    const source = message.source
-    const content = message.content
-    if (
-      source === null || typeof source !== 'object' || Array.isArray(source)
-      || source.kind !== 'user'
-      || !Array.isArray(content)
-    ) return false
-    return content.some((block) => (
-      block !== null
-      && typeof block === 'object'
-      && !Array.isArray(block)
-      && block.type === 'text'
-      && typeof block.text === 'string'
-      && (prompt === undefined || block.text === prompt)
-    ))
-  })
+const SCHEDULED_MESSAGE_PREFIX = 'task-board-scheduled-message-'
+
+interface ScheduledSubmission {
+  seq: number
+  turn?: number
+}
+
+type LegacySubmission = { prompt?: string }
+
+function isLegacySubmission(message: UserMessage, legacy: LegacySubmission): boolean {
+  return !message.id?.startsWith(SCHEDULED_MESSAGE_PREFIX) && Array.isArray(message.content)
+    && message.content.some(block => block?.type === 'text' && typeof block.text === 'string'
+      && (legacy.prompt === undefined || block.text === legacy.prompt))
+}
+
+function findScheduledSubmission(
+  events: readonly SessionEvent[],
+  messageId: MessageId,
+  legacy?: LegacySubmission,
+): ScheduledSubmission | 'unidentified' | undefined {
+  let turn: number | undefined
+  let firstTurn: number | undefined
+  let observedTurn = false
+  let firstUserSubmission: ScheduledSubmission | 'unidentified' | undefined
+  for (const event of events) {
+    if (event.type === 'turn/start' || event.type === 'turn/end') {
+      observedTurn = true
+      if (event.type === 'turn/start') {
+        turn = event.data.turn
+        firstTurn ??= turn
+      }
+      else if (event.data.turn === turn) turn = undefined
+      continue
+    }
+    if (event.type !== 'user/message' || event.data?.source?.kind !== 'user') continue
+    const submission = { seq: event.seq, turn }
+    if (event.data.id === messageId) return submission
+    if (legacy !== undefined && firstUserSubmission === undefined && turn === firstTurn) {
+      firstUserSubmission = isLegacySubmission(event.data, legacy) ? submission : 'unidentified'
+    }
+  }
+  // An attempted turn can close before the SDK records its user message.
+  return firstUserSubmission ?? (legacy !== undefined && observedTurn ? 'unidentified' : undefined)
+}
+
+type InboxAttempt =
+  | { kind: 'queued'; id: MessageId; index: number }
+  | { kind: 'claimed'; id: MessageId; submission: ScheduledSubmission }
+  | { kind: 'cancelled' | 'unidentified' }
+
+function observeScheduledInbox(events: readonly SessionEvent[], messageId: MessageId, legacy: LegacySubmission): InboxAttempt | undefined {
+  let firstQueued: UserMessage | undefined
+  let turnStarted = false
+  for (const event of events) {
+    if (event.type === 'turn/start' || event.type === 'turn/end') turnStarted = true
+    if (event.type !== 'agent/inbox/spliced' || event.data.target !== 'next-turn') continue
+    if (event.data.inserted.some(message => message.id === messageId)) {
+      return observeInboxMessage(events, messageId)
+    }
+    if (!turnStarted) firstQueued ??= event.data.inserted.find(message => message.source.kind === 'user')
+  }
+  if (firstQueued === undefined) return undefined
+  return isLegacySubmission(firstQueued, legacy) ? observeInboxMessage(events, firstQueued.id) : { kind: 'unidentified' }
+}
+
+/** Follow only the selected message's position through the SDK's durable inbox splice log. */
+function observeInboxMessage(events: readonly SessionEvent[], id: MessageId): InboxAttempt | undefined {
+  let turn: number | undefined
+  let attempt: InboxAttempt | undefined
+  for (const event of events) {
+    if (event.type === 'turn/start') turn = event.data.turn
+    if (event.type === 'turn/end' && event.data.turn === turn) turn = undefined
+    if (event.type !== 'agent/inbox/spliced' || event.data.target !== 'next-turn') continue
+    const { start, removedCount = 0, inserted, outcome } = event.data
+    if (attempt?.kind === 'queued' && attempt.index >= start) {
+      if (attempt.index >= start + removedCount) {
+        attempt.index += inserted.length - removedCount
+      } else if (inserted.length !== 0) {
+        attempt = { kind: 'unidentified' }
+      } else if (outcome === 'canceled') {
+        attempt = { kind: 'cancelled' }
+      } else {
+        attempt = { kind: 'claimed', id, submission: { seq: event.seq, turn } }
+      }
+    }
+    const index = inserted.findIndex(message => message.id === id)
+    if (index !== -1) attempt = { kind: 'queued', id, index: start + index }
+  }
+  return attempt
+}
+
+function submittedTurnReason(events: readonly SessionEvent[], submission: ScheduledSubmission): TurnEndReason | undefined {
+  for (const event of events) {
+    if (event.seq <= submission.seq || event.type !== 'turn/end') continue
+    if (submission.turn === undefined || event.data.turn === submission.turn) return event.data.reason
+  }
+  return undefined
 }
 
 function failure(input: DesktopScheduledRunInput, error: string): DesktopScheduledRunResult {
@@ -172,7 +241,7 @@ function failure(input: DesktopScheduledRunInput, error: string): DesktopSchedul
     kind: 'settled',
     outcome: 'failed',
     error,
-    workspaceId: input.project?.workspaceId ?? input.run.workspaceId,
+    workspaceId: input.run.workspaceId,
   }
 }
 
@@ -183,6 +252,7 @@ function completeRun(
   outcome: DesktopScheduledRunResult['outcome'],
   now: () => number,
   error?: string,
+  sessionCwdVerified = true,
 ): DesktopScheduledRunReference {
   return {
     ...input.run,
@@ -193,8 +263,30 @@ function completeRun(
     workspaceId,
     finishedAt: now(),
     resultStatus: outcome === 'succeeded' ? 'awaiting-review' : outcome,
-    runtimeProviderEvidence: PROVIDER_EVIDENCE,
+    runtimeProviderEvidence: sessionCwdVerified ? PROVIDER_EVIDENCE : { ...PROVIDER_EVIDENCE, sessionCwdVerified },
     ...(error === undefined ? {} : { fallbackReason: error }),
+  }
+}
+
+function settleTurn(
+  input: DesktopScheduledRunInput,
+  sessionId: string,
+  workspaceId: string,
+  now: () => number,
+  reason: TurnEndReason | undefined,
+  state: 'submitted' | 'unrecorded' | 'cancelled',
+  sessionCwdVerified = true,
+): DesktopScheduledRunResult {
+  const outcome = state === 'cancelled' ? 'cancelled'
+    : state === 'unrecorded' && reason?.kind === 'completed' ? 'failed' : terminalOutcome(reason)
+  const error = outcome !== 'failed' ? undefined
+    : reason?.kind === 'error' ? `${reason.error.code}: ${reason.error.message}`.slice(0, 500)
+    : reason?.kind === 'completed' ? 'scheduled turn ended without recording its user message'
+    : `scheduled turn ended with ${reason?.kind ?? 'no terminal outcome'}`
+  return {
+    kind: 'settled', outcome, sessionId, workspaceId,
+    ...(error === undefined ? {} : { error }),
+    run: completeRun(input, sessionId, workspaceId, outcome, now, error, sessionCwdVerified),
   }
 }
 
@@ -211,8 +303,11 @@ function defaultSessionId(executionKey: string): string {
   // Task Board uses executionKey as the durable idempotency boundary. Hash it
   // into a filesystem-safe SessionId so the exact same crash-recovery slot
   // resumes one transcript without leaking task text into a path or log name.
-  const digest = createHash('sha256').update(executionKey).digest('hex')
-  return `task-board-${digest}`
+  return `task-board-${executionDigest(executionKey)}`
+}
+
+function executionDigest(executionKey: string): string {
+  return createHash('sha256').update(executionKey).digest('hex')
 }
 
 /**
@@ -308,14 +403,70 @@ export function createDesktopTaskBoardHostScheduleRunner(
       if (prompt === undefined) return failure(input, 'personal routine prompt was blocked by the outbound privacy policy')
 
       let handle: Awaited<ReturnType<AgentRegistry['create']>> | undefined
+      let savedSession: SessionId | undefined
       try {
         const sessionId = sessionIdForExecutionKey(input.executionKey, createSessionId)
+        const messageId = MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey))
+        // Compare wire IDs across SDK peer graphs. Completed or cancelled work settles from the log
+        // without reclaiming an Agent handle and changing any unrelated pending messages on disposal.
+        const persisted = options.sessionPersistence !== undefined
+          && (await options.sessionPersistence.list()).some(snapshot => String(snapshot.header.id) === String(sessionId))
+        const existing = options.agents.get(sessionId)
+        // The query prefers live history. Let an existing owner finish its round before reading the outcome.
+        await existing?.whenIdle()
+        const previous = persisted || existing !== undefined ? await options.sessionQuery.readSession(sessionId) : undefined
+        let queuedId: MessageId | undefined
+        if (previous) {
+          savedSession = sessionId
+          const legacy = { prompt: personal ? undefined : prompt }
+          const submission = findScheduledSubmission(previous.events, messageId, legacy)
+          const inbox = typeof submission === 'object' ? undefined : observeScheduledInbox(previous.events, messageId, legacy)
+          const cwd = previous.session.cwd
+          const sameCwd = cwd !== undefined && relative(cwd, workspace.path) === ''
+          const originalWorkspaceId = personal && sameCwd ? workspace.id : input.run.workspaceId
+          const sameWorkspace = sameCwd && originalWorkspaceId === workspace.id
+          if (typeof submission === 'object') {
+            return settleTurn(input, sessionId, originalWorkspaceId, now, submittedTurnReason(previous.events, submission), 'submitted', sameWorkspace)
+          }
+          if (inbox?.kind === 'cancelled' || inbox?.kind === 'claimed') {
+            const reason = inbox.kind === 'claimed' ? submittedTurnReason(previous.events, inbox.submission) : undefined
+            return settleTurn(input, sessionId, originalWorkspaceId, now, reason, inbox.kind === 'cancelled' ? 'cancelled' : 'unrecorded', sameWorkspace)
+          }
+          if (inbox?.kind === 'unidentified' || (inbox === undefined && submission === 'unidentified')) {
+            throw new Error('existing scheduled session contains a submission that cannot be associated with this execution')
+          }
+          if (options.agents.get(sessionId)) throw new Error('scheduled session already has a live owner')
+          if (!sameWorkspace) throw new Error('scheduled task is no longer configured for its original workspace')
+          queuedId = inbox?.kind === 'queued' ? inbox.id : undefined
+        }
         const agentOptions = {
           provider: selection.provider,
           model: selection.model,
           ...(selection.reasoningEffort === undefined ? {} : { reasoningEffort: selection.reasoningEffort }),
         }
-        const setup = (agentCtx: Parameters<NonNullable<Parameters<AgentRegistry['create']>[0]['setup']>>[0]) => {
+        const assertReadyToSubmit = (agent: Agent) => {
+          if (agent.status !== 'idle') throw new Error('scheduled session is not idle')
+          if (previous) {
+            const expectedSeq = (previous.events.at(-1)?.seq ?? -1) + 1
+            if (agent.session.seq !== expectedSeq || agent.session.header.cwd !== previous.session.cwd) {
+              throw new Error('scheduled session changed during recovery')
+            }
+          }
+          const { nextStep, nextTurn } = agent.inbox
+          const [queued] = nextTurn
+          if (nextStep.length !== 0 || nextTurn.length !== (queuedId === undefined ? 0 : 1) || queued?.id !== queuedId) {
+            throw new Error('existing scheduled session contains other pending input')
+          }
+          if (queued && personal && options.preparePersonalPrompt !== undefined) {
+            const [block] = queued.content
+            if (queued.content.length !== 1 || block?.type !== 'text'
+              || options.preparePersonalPrompt(selection, block.text) !== block.text) {
+              throw new Error('queued personal routine prompt no longer passes the outbound privacy policy')
+            }
+          }
+        }
+        const setup: AgentSetup = (agentCtx, agent) => {
+          manageQueuedTurnsExplicitly(agent)
           // Agent setup is composition-only. The Agent scope owns the
           // selection listeners and unwinds them with the handle lifecycle.
           // The SDK owns durable selection; agentOptions supplies the route.
@@ -326,14 +477,10 @@ export function createDesktopTaskBoardHostScheduleRunner(
             agentCtx.tools.guard(() => reason)
             agentCtx.on('tools/pre-execute', async () => ({ kind: 'deny', reason }), { prepend: true })
           }
+          // Reject before publication so the SDK can unwind with the original inbox intact.
+          return { commit: () => assertReadyToSubmit(agent) }
         }
-        const persisted = options.sessionPersistence === undefined
-          ? false
-          // sessionPersistence can arrive from the runtime's peer graph while
-          // SessionId is branded by this package's graph. Compare the durable
-          // wire value instead of coupling those private TypeScript brands.
-          : (await options.sessionPersistence.list()).some(snapshot => String(snapshot.header.id) === String(sessionId))
-        handle = persisted
+        handle = previous
           ? await options.agents.resume({
               resumeSessionId: sessionId,
               agentOptions,
@@ -346,53 +493,40 @@ export function createDesktopTaskBoardHostScheduleRunner(
               setup,
             })
         const { agent } = handle
-        await agent.whenIdle()
+        assertReadyToSubmit(agent)
         const firstSequence = agent.session.seq
-        // A crash can happen after Agent Loop durably accepted the user
-        // message, but before Task Board observed and persisted sessionId.
-        // This recovery run owns the same SessionId, so never enqueue the
-        // prompt a second time. SessionPersistence cold recovery supplies the
-        // terminal boundary if the old process stopped mid-turn.
-        const promptAlreadyAccepted = persisted
-          && hasScheduledPrompt((await options.sessionQuery.readSession(agent.session.id)).events, personal ? undefined : prompt)
-        if (!promptAlreadyAccepted) {
-          agent.followup(createUserMessage({
+        if (queuedId !== undefined) {
+          if (!recoverQueuedTurns(agent)) throw new Error('scheduled session could not resume its queued prompt')
+        } else {
+          agent.followup(freezeMessage({
+            id: messageId,
+            role: 'user',
             content: [{ type: 'text', text: prompt }],
             source: { kind: 'user' },
           }))
-          await agent.whenIdle()
         }
+        await agent.whenIdle()
         await options.sessions.flush(agent.session)
-        const reason = terminalReason(
-          (await options.sessionQuery.readSession(agent.session.id)).events,
-          promptAlreadyAccepted ? 0 : firstSequence,
-        )
-        const outcome = terminalOutcome(reason)
-        const error = outcome === 'failed'
-          ? reason?.kind === 'error'
-            ? `${reason.error.code}: ${reason.error.message}`.slice(0, 500)
-            : promptAlreadyAccepted
-              ? `scheduled session was already accepted before recovery and ended with ${reason?.kind ?? 'no terminal outcome'}`
-              : `scheduled turn ended with ${reason?.kind ?? 'no terminal outcome'}`
-          : undefined
-        return {
-          kind: 'settled',
-          outcome,
-          ...(error === undefined ? {} : { error }),
-          sessionId: agent.id,
-          workspaceId: workspace.id,
-          run: completeRun(input, agent.id, workspace.id, outcome, now, error),
-        }
+        const { events } = await options.sessionQuery.readSession(agent.session.id)
+        const submittedId = queuedId ?? messageId
+        const observed = findScheduledSubmission(events, submittedId)
+        const submission = typeof observed === 'object' ? observed : undefined
+        const inbox = submission === undefined ? observeInboxMessage(events, submittedId) : undefined
+        const boundary = submission ?? (inbox?.kind === 'claimed' ? inbox.submission : { seq: firstSequence - 1 })
+        const reason = submittedTurnReason(events, boundary)
+        return settleTurn(input, agent.id, workspace.id, now, reason,
+          inbox?.kind === 'cancelled' ? 'cancelled' : submission === undefined ? 'unrecorded' : 'submitted')
       } catch (error) {
         const message = boundedError(error)
-        const sessionId = handle?.agent.id
+        const sessionId = handle?.agent.id ?? savedSession
+        const workspaceId = handle === undefined ? input.run.workspaceId : workspace.id
         return {
           ...failure(input, message),
           ...(sessionId === undefined
             ? {}
             : {
-                sessionId,
-                run: completeRun(input, sessionId, workspace.id, 'failed', now, message),
+                sessionId, workspaceId,
+                run: completeRun(input, sessionId, workspaceId, 'failed', now, message, handle !== undefined),
               }),
         }
       } finally {

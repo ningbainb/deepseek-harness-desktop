@@ -6,6 +6,12 @@ import type { PostToolDecision, ToolExecution, ToolExecutionResult } from '@deep
 export const FRIENDLY_CANCELLED_MESSAGE = '当前执行已停止，排队消息将继续发送。'
 
 const OBJECT_ABORT_MESSAGE = 'code run failed (abort): [object Object]'
+const explicitlyManagedQueues = new WeakSet<Agent>()
+
+/** The agent owner will validate and recover its own pending turns. */
+export function manageQueuedTurnsExplicitly(agent: Agent): void {
+  explicitlyManagedQueues.add(agent)
+}
 
 /**
  * Re-arm an idle official agent that retained ordinary turns across a cancel.
@@ -39,11 +45,11 @@ export function createQueueRecoveryScheduler(
   const pending = new WeakSet<Agent>()
 
   return (agent, status) => {
-    if (status !== 'idle' || pending.has(agent)) return
+    if (status !== 'idle' || explicitlyManagedQueues.has(agent) || pending.has(agent)) return
     pending.add(agent)
     enqueue(() => {
       pending.delete(agent)
-      if (agent.status !== 'idle') return
+      if (agent.status !== 'idle' || explicitlyManagedQueues.has(agent)) return
       try {
         recoverQueuedTurns(agent)
       } catch (error) {

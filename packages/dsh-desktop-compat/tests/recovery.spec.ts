@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   FRIENDLY_CANCELLED_MESSAGE,
   createQueueRecoveryScheduler,
+  manageQueuedTurnsExplicitly,
   normalizeCancellationDecision,
   recoverQueuedTurns,
 } from '../src/recovery.ts'
@@ -62,6 +63,21 @@ describe('queued turn recovery', () => {
     expect(callbacks).toHaveLength(1)
     callbacks[0]?.()
     expect(fixture.followup).toHaveBeenCalledOnce()
+  })
+
+  it('leaves an already scheduled idle wake to the explicit owner', () => {
+    const callbacks: Array<() => void> = []
+    const schedule = createQueueRecoveryScheduler(callback => callbacks.push(callback))
+    const { agent, followup } = fakeAgent([{ id: 'one', content: 'one' }])
+
+    schedule(agent as never, 'idle')
+    manageQueuedTurnsExplicitly(agent as never)
+    callbacks[0]?.()
+    schedule(agent as never, 'idle')
+    expect(callbacks).toHaveLength(1)
+    expect(followup).not.toHaveBeenCalled()
+    expect(recoverQueuedTurns(agent as never)).toBe(true)
+    expect(followup).toHaveBeenCalledOnce()
   })
 
   it('restores the final queued message if followup submission fails', () => {

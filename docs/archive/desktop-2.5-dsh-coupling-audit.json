@@ -1731,7 +1731,7 @@
       "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
-      "line": 12,
+      "line": 13,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1740,7 +1740,7 @@
       "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent-default-model",
-      "line": 13,
+      "line": 14,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1749,15 +1749,6 @@
       "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
-      "line": 14,
-      "typeOnly": false,
-      "classification": "compatibility-patch",
-      "controlled": true
-    },
-    {
-      "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-session",
       "line": 15,
       "typeOnly": false,
       "classification": "compatibility-patch",
@@ -1766,16 +1757,16 @@
     {
       "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-session-persistence",
+      "specifier": "@deepseek-ai/dsh-session",
       "line": 16,
-      "typeOnly": true,
+      "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true
     },
     {
       "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-session-query",
+      "specifier": "@deepseek-ai/dsh-session-persistence",
       "line": 17,
       "typeOnly": true,
       "classification": "compatibility-patch",
@@ -1784,8 +1775,17 @@
     {
       "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
       "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-workspace",
+      "specifier": "@deepseek-ai/dsh-session-query",
       "line": 18,
+      "typeOnly": true,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/background-scheduler-runner.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-workspace",
+      "line": 19,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -2299,6 +2299,15 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-llm",
       "line": 3,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-desktop-compat/tests/background-scheduler-runner.spec.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session",
+      "line": 4,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": false

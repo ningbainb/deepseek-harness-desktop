@@ -500,6 +500,7 @@
         "host-scheduler-claims-one-ledger-revision-per-tick",
         "host-scheduler-rejects-superseded-dispatch-results-for-the-same-slot",
         "host-scheduler-retries-receipt-writes-without-changing-provider-outcomes",
+        "host-scheduler-reuses-durable-prompt-identity-after-takeover",
         "browser-scheduler-honors-skip-and-run-once-after-sleep",
         "task-settlement-and-notifications-follow-the-latest-durable-turn-outcome",
         "live-task-settlement-uses-durable-session-sequence-across-history-window-changes",

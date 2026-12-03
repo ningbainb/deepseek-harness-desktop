@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { AgentModel, type AgentOptions } from '@deepseek-ai/dsh-agent'
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, ReasoningEffortId, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 
 import { createDesktopTaskBoardHostScheduleRunner } from '../src/background-scheduler-runner.ts'
+import { createQueueRecoveryScheduler } from '../src/recovery.ts'
 
 const input = {
   task: { prompt: 'Summarize the current workspace.' },
@@ -23,13 +25,21 @@ function fixture({
   model = true,
   persisted = false,
   persistedPrompt = false,
+  persistedCwd = 'C:\\workspace',
+  replayedEvents = undefined as readonly SessionEvent[] | undefined,
+  laterTurn = false,
+  blankHistory = false,
+  queuedMessages = [] as UserMessage[],
+  queuedSteps = [] as UserMessage[],
+  recoverOnResume = false,
+  finishExistingTurn = false,
+  skipUserMessage = false,
   reasoningEffort = undefined as string | undefined,
   personalWorkspace = undefined as ((owner: string) => Promise<{ id: string; path: string } | undefined>) | undefined,
+  preparePersonalPrompt = undefined as ((selection: { provider: string; model: string }, prompt: string) => string | undefined) | undefined,
 } = {}) {
   const calls: Record<string, unknown[]> = { create: [], resume: [], followup: [], flush: [], dispose: [] }
-  const session = {
-    seq: persistedPrompt ? 5 : 4,
-    events: [
+  const events = replayedEvents ? [...replayedEvents] : persisted && !blankHistory ? [
       { seq: 4, type: 'turn/start', data: { turn: 1 } },
       ...(persistedPrompt
         ? [{
@@ -42,25 +52,54 @@ function fixture({
           }]
         : []),
       { seq: persistedPrompt ? 6 : 5, type: 'turn/end', data: { turn: 1, reason } },
-    ],
-    snapshotEvents() {
-      return this.events
-    },
-  }
+      ...(laterTurn ? [
+        { seq: 7, type: 'turn/start', data: { turn: 2 } },
+        { seq: 8, type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Follow-up' }] } },
+        { seq: 9, type: 'turn/end', data: { turn: 2, reason: { kind: 'blocked' } } },
+      ] : []),
+  ] : []
+  const session = { seq: (events.at(-1)?.seq ?? -1) + 1, events, header: { id: 'task-board-session-1', cwd: persistedCwd }, snapshotEvents: () => events }
+  const queued = [...queuedMessages]
   const agent = {
     id: 'task-board-session-1',
     session,
+    status: 'idle',
+    inbox: {
+      nextTurn: queued, nextStep: queuedSteps,
+      remove(id: string) {
+        const index = queued.findIndex(message => message.id === id)
+        if (index === -1) return false
+        queued.splice(index, 1)
+        return true
+      },
+    },
     whenIdle: async () => {},
-    followup: (message: unknown) => { calls.followup.push(message) },
+    followup: (message: unknown) => {
+      calls.followup.push(message)
+      const turn = laterTurn ? 3 : persisted && !blankHistory ? 2 : 1
+      session.events.push(
+        { seq: session.seq++, type: 'turn/start', data: { turn } },
+        ...(skipUserMessage ? [] : [{ seq: session.seq++, type: 'user/message', data: message }]),
+        { seq: session.seq++, type: 'turn/end', data: { turn, reason } },
+      )
+    },
   }
   const runner = createDesktopTaskBoardHostScheduleRunner({
     agents: {
+      get: () => finishExistingTurn ? {
+        whenIdle: async () => {
+          await Promise.resolve()
+          session.events.push({ seq: session.seq++, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } })
+        },
+      } : undefined,
       create: async (options: unknown) => {
         calls.create.push(options)
         return { agent, dispose: async () => { calls.dispose.push(true) } }
       },
-      resume: async (options: unknown) => {
+      resume: async (options: { setup: (ctx: unknown, agent: unknown) => { commit: () => void } }) => {
         calls.resume.push(options)
+        options.setup({ on() {}, tools: { restrict() {}, guard() {} } }, agent).commit()
+        if (recoverOnResume) createQueueRecoveryScheduler()(agent as never, 'idle')
         return { agent, dispose: async () => { calls.dispose.push(true) } }
       },
     } as never,
@@ -73,7 +112,7 @@ function fixture({
     } as never,
     sessionQuery: {
       readSession: async () => ({
-        session: { id: 'task-board-session-1' },
+        session: session.header,
         inheritedEventCount: 0,
         events: session.events,
       }),
@@ -84,6 +123,7 @@ function fixture({
         : undefined,
     } as never,
     personalWorkspace,
+    preparePersonalPrompt,
     now: () => 500,
     createSessionId: () => 'task-board-session-1',
   })
@@ -176,7 +216,7 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(unavailable.calls.create).toHaveLength(0)
   })
 
-  it('resumes the deterministic session for an admitted crash-recovery slot instead of creating another agent', async () => {
+  it('settles the deterministic session from its completed history without publishing an Agent', async () => {
     const { calls, runner } = fixture({ persisted: true, persistedPrompt: true })
     const result = await runner.run(input)
 
@@ -187,13 +227,159 @@ describe('Desktop Task Board Host scheduler runner', () => {
       run: { runId: input.executionKey },
     })
     expect(calls.create).toHaveLength(0)
-    expect(calls.resume).toEqual([
-      expect.objectContaining({
-        resumeSessionId: 'task-board-session-1',
-        agentOptions: { provider: 'deepseek', model: 'deepseek-chat' },
-      }),
-    ])
+    expect(calls.resume).toEqual([])
     expect(calls.followup).toHaveLength(0)
+  })
+
+  it('recovers the original scheduled turn after a prompt edit and a later manual turn', async () => {
+    const first = fixture()
+    await first.runner.run(input)
+    const session = Session.create(SessionId('task-board-session-1'))
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', first.calls.followup[0] as UserMessage, { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    session.append('turn/start', { turn: 2 })
+    session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Manual follow-up' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 2, reason: { kind: 'blocked' } })
+    const recorded: SessionEvent[] = JSON.parse(JSON.stringify(session.snapshotEvents()))
+    const replayed = Session.create(session.id, recorded, session.header)
+    const edited = { ...input, task: { prompt: 'Edited prompt for the next occurrence.' } }
+    const resumed = fixture({ persisted: true, replayedEvents: replayed.snapshotEvents() })
+
+    expect(await resumed.runner.run(edited)).toMatchObject({ outcome: 'succeeded', sessionId: 'task-board-session-1' })
+    expect(resumed.calls.followup).toEqual([])
+  })
+
+  it('does not resend into a legacy session whose original prompt can no longer be matched', async () => {
+    const { calls, runner } = fixture({ persisted: true, persistedPrompt: true })
+    const edited = { ...input, task: { prompt: 'Edited legacy task.' } }
+
+    expect(await runner.run(edited)).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/cannot be associated/u) })
+    expect(calls.followup).toEqual([])
+  })
+
+  it('settles the matching legacy turn before a later manual turn', async () => {
+    const { calls, runner } = fixture({ persisted: true, persistedPrompt: true, laterTurn: true })
+
+    expect(await runner.run(input)).toMatchObject({ outcome: 'succeeded' })
+    expect(calls.followup).toEqual([])
+  })
+
+  it('does not enqueue a second attempt after a persisted turn closed before accepting a user message', async () => {
+    const { calls, runner } = fixture({ persisted: true, reason: { kind: 'blocked' } })
+    expect(await runner.run(input)).toMatchObject({ outcome: 'failed' })
+    expect(calls.followup).toEqual([])
+  })
+
+  it('can submit into a persisted blank and identifies the slot independently of prompt text', async () => {
+    const initial = fixture()
+    await initial.runner.run(input)
+    const blank = fixture({ persisted: true, blankHistory: true })
+    await expect(blank.runner.run({ ...input, task: { prompt: 'Edited while still blank.' } })).resolves.toMatchObject({ outcome: 'succeeded' })
+    expect(blank.calls.followup).toEqual([expect.objectContaining({
+      id: (initial.calls.followup[0] as { id: string }).id,
+      content: [{ type: 'text', text: 'Edited while still blank.' }],
+    })])
+  })
+
+  it.each(['pending', 'cancelled'] as const)('recovers a %s durable inbox entry without replacing its message', async phase => {
+    const initial = fixture()
+    await initial.runner.run(input)
+    const message = initial.calls.followup[0] as UserMessage
+    const session = Session.create(SessionId('task-board-session-1'))
+    session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+    if (phase === 'cancelled') session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [], outcome: 'canceled' })
+    const resumed = fixture({ persisted: true, replayedEvents: session.snapshotEvents(), queuedMessages: phase === 'pending' ? [message] : [], recoverOnResume: true })
+    const result = await resumed.runner.run({ ...input, task: { prompt: 'Different prompt after restart.' } })
+    expect(result.outcome).toBe(phase === 'pending' ? 'succeeded' : 'cancelled')
+    expect(resumed.calls.followup).toEqual(phase === 'pending' ? [message] : [])
+    expect(resumed.calls.create).toEqual([])
+    expect(resumed.calls.resume).toEqual(phase === 'pending' ? [expect.objectContaining({
+      resumeSessionId: 'task-board-session-1',
+      agentOptions: { provider: 'deepseek', model: 'deepseek-chat' },
+    })] : [])
+  })
+
+  it.each([false, true])('keeps a resumed session from dispatching into the old workspace (queued: %s)', async queued => {
+    const initial = fixture()
+    await initial.runner.run(input)
+    const message = initial.calls.followup[0] as UserMessage
+    const session = Session.create(SessionId('task-board-session-1'))
+    if (queued) session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+    const resumed = fixture({
+      persisted: true, persistedCwd: 'C:\\old-workspace', replayedEvents: session.snapshotEvents(),
+      queuedMessages: queued ? [message] : [], recoverOnResume: true,
+    })
+    expect(await resumed.runner.run(input)).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/original workspace/u) })
+    expect(resumed.calls.followup).toEqual([])
+  })
+
+  it('checks the queued personal prompt before the general idle recovery can send it', async () => {
+    const personalWorkspace = async () => ({ id: 'routine-workspace', path: 'C:\\routines' })
+    const task = { ...input.task, personalRoutineOwner: 'local-owner' }
+    const routine = { ...input, task, project: undefined, run: { ...input.run, workspaceId: 'scheduled' } }
+    const initial = fixture({ personalWorkspace })
+    await initial.runner.run(routine)
+    const message = initial.calls.followup[0] as UserMessage
+    const session = Session.create(SessionId('task-board-session-1'))
+    session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] })
+    const resumed = fixture({
+      persisted: true, persistedCwd: 'C:\\routines', replayedEvents: session.snapshotEvents(),
+      queuedMessages: [message], recoverOnResume: true, personalWorkspace,
+      preparePersonalPrompt: (_selection, prompt) => prompt === task.prompt ? undefined : prompt,
+    })
+    const edited = { ...routine, task: { ...task, prompt: 'Updated personal routine.' } }
+    expect(await resumed.runner.run(edited)).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/outbound privacy policy/u) })
+    expect(resumed.calls.followup).toEqual([])
+  })
+
+  it('settles a completed historical attempt in its original workspace without reopening the queue', async () => {
+    const { calls, runner } = fixture({ persisted: true, persistedPrompt: true, persistedCwd: 'C:\\old-workspace' })
+    const project = { ...input.project, workspaceId: 'new-workspace' }
+    expect(await runner.run({ ...input, project })).toMatchObject({
+      outcome: 'succeeded', workspaceId: input.run.workspaceId,
+      run: { workspaceId: input.run.workspaceId, runtimeProviderEvidence: { sessionCwdVerified: false } },
+    })
+    expect(calls.resume).toEqual([])
+  })
+
+  it('awaits an active owner of the same scheduled session before settling its history', async () => {
+    const initial = fixture()
+    await initial.runner.run(input)
+    const session = Session.create(SessionId('task-board-session-1'))
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', initial.calls.followup[0] as UserMessage, { surfaceOp: 'append' })
+    const { calls, runner } = fixture({ persisted: true, replayedEvents: session.snapshotEvents(), finishExistingTurn: true })
+    expect(await runner.run(input)).toMatchObject({ outcome: 'succeeded' })
+    expect(calls.resume).toEqual([])
+    expect(calls.followup).toEqual([])
+  })
+
+  it('does not submit or dispose an apparently blank session with unrelated next-step input', async () => {
+    const unrelated = createUserMessage({ content: [{ type: 'text', text: 'Manual draft' }], source: { kind: 'user' } })
+    const session = Session.create(SessionId('task-board-session-1'))
+    session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [unrelated] })
+    const { calls, runner } = fixture({ persisted: true, replayedEvents: session.snapshotEvents(), queuedSteps: [unrelated] })
+    expect(await runner.run(input)).toMatchObject({ outcome: 'failed', error: expect.stringMatching(/pending input/u) })
+    expect(calls.followup).toEqual([])
+    expect(calls.dispose).toEqual([])
+  })
+
+  it('does not attribute a later legacy message to a first turn that ended without one', async () => {
+    const session = Session.create(SessionId('task-board-session-1'))
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'blocked' } })
+    session.append('turn/start', { turn: 2 })
+    session.append('user/message', createUserMessage({ content: [{ type: 'text', text: input.task.prompt }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+    const { runner, calls } = fixture({ persisted: true, replayedEvents: session.snapshotEvents() })
+    expect(await runner.run(input)).toMatchObject({ outcome: 'failed' })
+    expect(calls.followup).toEqual([])
+  })
+
+  it('does not report a completed turn as success when the new prompt was never recorded', async () => {
+    const { runner } = fixture({ skipUserMessage: true })
+    expect(await runner.run(input)).toMatchObject({ outcome: 'failed' })
   })
 
   it('fails safely rather than silently converting a Git Worktree task into a shared-directory run', async () => {
