@@ -17,7 +17,7 @@ param(
   [long] $PayloadArchiveBytes = 0,
   [long] $PayloadInstalledBytes = 0,
   [switch] $CompleteRuntimePayload,
-  [scriptblock] $TraceBeginPhase = {}
+  [scriptblock] $TraceBeginPhase
 )
 
 $ErrorActionPreference = 'Stop'
@@ -582,7 +582,7 @@ function Invoke-Rollback([object] $journal) {
 }
 
 function Begin-Transaction {
-  & $TraceBeginPhase 'upgrade-transaction-start'
+  if ($TraceBeginPhase) { & $TraceBeginPhase 'upgrade-transaction-start' }
   Resolve-LegacyTransaction
   $existingJournal = Read-Journal
   if ($null -ne $existingJournal) {
@@ -670,7 +670,7 @@ function Begin-Transaction {
     registryPrepared = $false
   }
   Write-Journal $journal
-  & $TraceBeginPhase 'upgrade-journal-ready'
+  if ($TraceBeginPhase) { & $TraceBeginPhase 'upgrade-journal-ready' }
 
   try {
     # Clear every registration the native NSIS uninstall pass could read
@@ -683,7 +683,7 @@ function Begin-Transaction {
       Move-InstallToBackup $install
       Write-Output "upgrade-install-staged root=$($install.Root)"
     }
-    & $TraceBeginPhase 'upgrade-backup-complete'
+    if ($TraceBeginPhase) { & $TraceBeginPhase 'upgrade-backup-complete' }
     Write-Output 'upgrade-transaction-prepared'
   } catch {
     $beginError = $_.Exception
