@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process'
 import { existsSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
+import { APP_DIRECTORY, electronBuilderEnvironment, runPackageCommand } from './package-command.mjs'
 import { verifyWorkspaceOrigins } from './verify-workspace-origins.mjs'
 import { prepareReleaseDirectory } from './prepare-release-directory.mjs'
 import { buildVerifiedWindowsInstaller } from './package-win-stages.mjs'
@@ -16,7 +16,6 @@ import { verifyBrandingAssets } from './verify-branding-assets.mjs'
 import { defaultReleaseChannel, updaterChannelFor } from '../src/release-channel.mjs'
 import { assertPackagedUpdateIdentity } from '../src/update-identity.mjs'
 
-const APP_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PNPM_COMMAND = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm'
 const WINDOWS_COMMAND_SHELL = process.env.ComSpec || process.env.COMSPEC || 'cmd.exe'
 const PACKAGE_MANIFEST = JSON.parse(await readFile(resolve(APP_DIRECTORY, 'package.json'), 'utf8'))
@@ -28,47 +27,15 @@ const UPDATER_CHANNEL = updaterChannelFor(RELEASE_CHANNEL)
 const INSTALLER_ONLY = process.argv.includes('--installer-only')
 const BUILDER_ARGUMENTS = process.argv.slice(2).filter(arg => arg !== '--installer-only')
 
-export function packEnvironment(env = process.env) {
-  const userAgent = env.npm_config_user_agent
-  return {
-    ...env,
-    CSC_IDENTITY_AUTO_DISCOVERY: 'false',
-    npm_config_user_agent: typeof userAgent === 'string' && userAgent.includes('pnpm')
-      ? userAgent
-      : 'pnpm/11.22.0 npm/? node/? win32 x64',
-  }
-}
-
-function spawnProcess(command, args) {
-  const env = packEnvironment(process.env)
+function spawnWindowsPackageCommand(command, args, options) {
   if (process.platform === 'win32' && command.toLowerCase().endsWith('.cmd')) {
-    return spawn(WINDOWS_COMMAND_SHELL, ['/d', '/s', '/c', command, ...args], {
-      cwd: APP_DIRECTORY,
-      env,
-      stdio: 'inherit',
-      shell: false,
-    })
+    return spawn(WINDOWS_COMMAND_SHELL, ['/d', '/s', '/c', command, ...args], options)
   }
-  return spawn(command, args, {
-    cwd: APP_DIRECTORY,
-    env,
-    stdio: 'inherit',
-    shell: false,
-  })
+  return spawn(command, args, options)
 }
 
 function run(command, args) {
-  return new Promise((resolveRun, reject) => {
-    const child = spawnProcess(command, args)
-    child.once('error', reject)
-    child.once('exit', (code, signal) => {
-      if (code === 0) {
-        resolveRun()
-        return
-      }
-      reject(new Error(`${command} ${args.join(' ')} exited with ${signal || `code ${code}`}`))
-    })
-  })
+  return runPackageCommand(command, args, electronBuilderEnvironment('win32', 'x64'), spawnWindowsPackageCommand)
 }
 
 verifyWorkspaceOrigins()

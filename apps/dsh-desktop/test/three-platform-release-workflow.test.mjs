@@ -348,3 +348,14 @@ for (const mutation of ['duplicate-checksum', 'unexpected-checksum', 'malformed-
     await assert.rejects(readFile(join(state.directory, 'preflight-receipt.json')), { code: 'ENOENT' })
   })
 }
+
+test('native Preview jobs run shared packer tests before invoking the native builder', async () => {
+  for (const [system, target] of [['macos', 'mac'], ['linux', 'linux']]) {
+    const workflow = join(repoRoot, '.github', 'workflows', system + '-preview.yml')
+    const { steps } = YAML.parse(await readFile(workflow, 'utf8')).jobs.build
+    const check = steps.findIndex(step => step.run?.includes('apps/dsh-desktop/test/package-command.test.mjs'))
+    const build = steps.findIndex(step => step.run?.trim().endsWith('pack:' + target))
+    assert.ok(check >= 0 && check < build, system + ' must validate the shared packer before packaging')
+    assert.ok(steps[check].run.includes('apps/dsh-desktop/test/package-' + target + '.test.mjs'))
+  }
+})

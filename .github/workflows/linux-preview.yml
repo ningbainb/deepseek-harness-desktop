@@ -50,6 +50,7 @@ jobs:
           node --test \
             apps/dsh-desktop/test/electron-builder-linux.test.mjs \
             apps/dsh-desktop/test/distribution-artifacts.test.mjs \
+            apps/dsh-desktop/test/package-command.test.mjs \
             apps/dsh-desktop/test/package-linux.test.mjs \
             apps/dsh-desktop/test/verify-package-linux.test.mjs \
             apps/dsh-desktop/test/after-pack-linux.test.mjs \

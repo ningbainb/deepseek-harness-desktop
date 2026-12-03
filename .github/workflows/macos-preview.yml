@@ -38,6 +38,7 @@ jobs:
           node --test \
             apps/dsh-desktop/test/electron-builder-mac.test.mjs \
             apps/dsh-desktop/test/distribution-artifacts.test.mjs \
+            apps/dsh-desktop/test/package-command.test.mjs \
             apps/dsh-desktop/test/package-mac.test.mjs \
             apps/dsh-desktop/test/verify-package-mac.test.mjs \
             apps/dsh-desktop/test/macos-lifecycle-menu.test.mjs \

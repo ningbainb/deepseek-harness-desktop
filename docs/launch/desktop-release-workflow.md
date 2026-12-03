@@ -25,6 +25,8 @@ The Desktop version is `apps/dsh-desktop/package.json`; root `package.json` must
 
 ## Required verification
 
+The macOS and Linux packaging commands share platform validation, updater channel resolution and output directory preparation. Windows retains its installer stages. All three use the workspace pnpm version for the electron-builder fallback when the caller lacks a pnpm user agent. [Native packaging](../../apps/dsh-desktop/scripts/package-native.mjs) · [Package command environment](../../apps/dsh-desktop/scripts/package-command.mjs)
+
 The [three-platform workflow](../../.github/workflows/desktop-three-platform-release.yml) builds Windows x64, macOS arm64 and Linux x64 on their native GitHub Runners. Run it once with `workflow_dispatch` to validate the exact candidate commit without publishing. All three jobs must pass in the same run before creating an authorized `desktop-v5.1.0` tag on that commit. The tag triggers a second complete validation and publication only after all platform jobs pass. Never combine successful jobs from different commits or runs into one release verdict.
 
 When a maintainer authorizes publishing the tested binaries, cancel the tag-triggered run before publication and dispatch the same workflow on `main` with `verified_run` set to the successful preflight run ID. The promotion checks the existing stable tag, source commit, native jobs and artifact receipt from that run, then publishes the original files and the tagged release notes. The required artifacts must still be available in Actions.

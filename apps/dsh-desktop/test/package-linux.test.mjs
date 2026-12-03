@@ -8,14 +8,6 @@ import test from 'node:test'
 import { UPDATE_CHANNELS, updaterMetadataFileFor } from '../src/release-channel.mjs'
 import { prepareReleaseDirectory } from '../scripts/prepare-release-directory.mjs'
 import {
-  assertLinuxPackHost,
-  electronBuilderArgs,
-  electronBuilderCommand,
-  packEnvironment,
-  packLinux,
-  parsePackLinuxArguments,
-} from '../scripts/package-linux.mjs'
-import {
   assertIsolatedLinuxSmokePaths,
   assertLinuxSnapshotUnchanged,
   packagedLinuxExecutable,
@@ -23,48 +15,6 @@ import {
 } from '../scripts/verify-packaged-smoke-linux.mjs'
 
 const appDirectory = join(dirname(fileURLToPath(import.meta.url)), '..')
-
-test('pack:linux accepts only Linux and builds x64 without publishing', () => {
-  assert.deepEqual(parsePackLinuxArguments([]), { dir: false })
-  assert.deepEqual(parsePackLinuxArguments(['--dir']), { dir: true })
-  assert.deepEqual(
-    electronBuilderArgs([], 'stable'),
-    ['--linux', '--x64', '--publish', 'never', '--config.publish.channel=latest'],
-  )
-  assert.deepEqual(
-    electronBuilderArgs(['--dir'], 'beta'),
-    ['--linux', '--x64', '--publish', 'never', '--config.publish.channel=beta', '--dir'],
-  )
-  assert.match(packEnvironment({ PATH: '/usr/bin' }).npm_config_user_agent, /pnpm/u)
-  assert.throws(() => assertLinuxPackHost('win32'), /only runs on Linux/u)
-  assert.doesNotThrow(() => assertLinuxPackHost('linux'))
-  assert.match(electronBuilderCommand(), /electron-builder$/u)
-})
-
-test('pack:linux defaults to the manifest channel without publishing', async () => {
-  const manifest = JSON.parse(await readFile(join(appDirectory, 'package.json'), 'utf8'))
-  const channel = process.env.DSH_DESKTOP_UPDATE_CHANNEL === 'stable' ? 'latest'
-    : process.env.DSH_DESKTOP_UPDATE_CHANNEL === 'beta' || manifest.version.includes('-') ? 'beta' : 'latest'
-  assert.deepEqual(electronBuilderArgs([]), ['--linux', '--x64', '--publish', 'never', `--config.publish.channel=${channel}`])
-})
-
-test('pack:linux maps case and whitespace in an explicit Beta channel like the updater', () => {
-  assert.ok(electronBuilderArgs([], '  BETA  ').includes('--config.publish.channel=beta'))
-})
-
-test('pack:linux prepares the release directory before invoking electron-builder', async () => {
-  const calls = []
-  await packLinux({
-    argv: ['--dir'],
-    platform: 'linux',
-    prepare: async () => { calls.push('prepare') },
-    runCommand: async (command, args, env) => calls.push({ command, args, env }),
-  })
-  assert.equal(calls[0], 'prepare')
-  assert.deepEqual(calls[1].args, electronBuilderArgs(['--dir']))
-  assert.match(calls[1].env.npm_config_user_agent, /pnpm/u)
-  await assert.rejects(packLinux({ platform: 'darwin', prepare: async () => {} }), /only runs on Linux/u)
-})
 
 test('release preparation removes only known Linux outputs', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-linux-'))

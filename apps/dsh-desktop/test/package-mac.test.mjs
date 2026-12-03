@@ -7,14 +7,6 @@ import test from 'node:test'
 
 import { prepareReleaseDirectory } from '../scripts/prepare-release-directory.mjs'
 import {
-  assertDarwinPackHost,
-  electronBuilderArgs,
-  electronBuilderCommand,
-  packEnvironment,
-  packMac,
-  parsePackMacArguments,
-} from '../scripts/package-mac.mjs'
-import {
   PRODUCT_FILENAME,
 } from '../scripts/verify-package-mac.mjs'
 import {
@@ -27,70 +19,13 @@ import {
 
 const appDirectory = join(dirname(fileURLToPath(import.meta.url)), '..')
 
-test('pack:mac arguments default to a signed-off unsigned arm64 mac build', () => {
-  assert.deepEqual(parsePackMacArguments([]), { dir: false })
-  assert.deepEqual(parsePackMacArguments(['--dir']), { dir: true })
-  assert.deepEqual(
-    electronBuilderArgs([], 'stable'),
-    ['--mac', '--arm64', '--publish', 'never', '--config.publish.channel=latest'],
-  )
-  assert.deepEqual(
-    electronBuilderArgs(['--dir'], 'stable'),
-    ['--mac', '--arm64', '--publish', 'never', '--config.publish.channel=latest', '--dir'],
-  )
-  assert.deepEqual(electronBuilderArgs(['--dir'], 'beta'), ['--mac', '--arm64', '--publish', 'never', '--config.publish.channel=beta', '--dir'])
-  assert.equal(packEnvironment({ PATH: '/bin' }).CSC_IDENTITY_AUTO_DISCOVERY, 'false')
-  assert.match(packEnvironment({ PATH: '/bin' }).npm_config_user_agent, /pnpm/u)
-  assert.equal(
-    packEnvironment({ npm_config_user_agent: 'pnpm/11.22.0' }).npm_config_user_agent,
-    'pnpm/11.22.0',
-  )
-  assert.throws(() => assertDarwinPackHost('win32'), /only runs on macOS/u)
-  assert.doesNotThrow(() => assertDarwinPackHost('darwin'))
-})
-
-test('pack:mac defaults to the manifest channel without publishing', async () => {
-  const manifest = JSON.parse(await readFile(join(appDirectory, 'package.json'), 'utf8'))
-  const channel = process.env.DSH_DESKTOP_UPDATE_CHANNEL === 'stable' ? 'latest'
-    : process.env.DSH_DESKTOP_UPDATE_CHANNEL === 'beta' || manifest.version.includes('-') ? 'beta' : 'latest'
-  assert.deepEqual(electronBuilderArgs([]), ['--mac', '--arm64', '--publish', 'never', `--config.publish.channel=${channel}`])
-})
-
-test('pack:mac maps case and whitespace in an explicit Beta channel like the updater', () => {
-  assert.ok(electronBuilderArgs([], '  BETA  ').includes('--config.publish.channel=beta'))
-})
-
-test('pack:mac never prepares MinGit or asserts Windows signing', async () => {
-  const source = await readFile(join(appDirectory, 'scripts', 'package-mac.mjs'), 'utf8')
-  assert.equal(source.includes('prepare:bundled-git'), false)
-  assert.equal(source.includes('--assert-signing'), false)
-  assert.match(source, /CSC_IDENTITY_AUTO_DISCOVERY/u)
-  assert.match(source, /--mac/u)
-  assert.match(source, /--arm64/u)
-  assert.match(electronBuilderCommand(), /electron-builder$/u)
+test('native packaging has no Windows Git or signing preparation', async () => {
+  const source = await readFile(join(appDirectory, 'scripts', 'package-native.mjs'), 'utf8')
+  assert.doesNotMatch(source, /prepare:bundled-git|--assert-signing/u)
 
   const manifest = JSON.parse(await readFile(join(appDirectory, 'package.json'), 'utf8'))
   assert.match(manifest.scripts['pack:dir'], /^pnpm prepare:bundled-git && /u)
-  assert.equal(manifest.scripts['pack:mac'], 'node scripts/package-mac.mjs')
-  assert.equal(manifest.scripts['pack:mac:dir'], 'node scripts/package-mac.mjs --dir')
   assert.equal(manifest.scripts['pack:smoke:mac'], 'node scripts/verify-packaged-smoke-mac.mjs')
-
-  const calls = []
-  await packMac({
-    argv: ['--dir'],
-    platform: 'darwin',
-    releaseChannel: 'stable',
-    prepare: async () => { calls.push('prepare') },
-    runCommand: async (command, args, env) => {
-      calls.push({ command, args, env })
-    },
-  })
-  assert.equal(calls[0], 'prepare')
-  assert.equal(calls[1].command, electronBuilderCommand())
-  assert.deepEqual(calls[1].args, electronBuilderArgs(['--dir'], 'stable'))
-  assert.equal(calls[1].args.includes('--config.publish.channel=latest'), true)
-  assert.equal(calls[1].env.CSC_IDENTITY_AUTO_DISCOVERY, 'false')
-  await assert.rejects(packMac({ platform: 'linux', prepare: async () => {} }), /only runs on macOS/u)
 })
 
 test('release directory preparation also removes mac staging folders', async () => {
