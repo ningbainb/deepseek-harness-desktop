@@ -1,12 +1,10 @@
 import { AnalyticsService } from './analytics-service.mjs'
 import * as sql from './analytics-sql.mjs'
 import { exactFields, validCostEvent } from '../../dsh-desktop/src/cost-mode-events.mjs'
-import { PRODUCT_EVENT_POLICY, productEventPolicy } from '../../dsh-desktop/src/product-telemetry-policy.mjs'
+import { PRODUCT_BATCH_MAX_BYTES as MAX_REQUEST_BYTES, PRODUCT_BATCH_MAX_EVENTS as MAX_BATCH_EVENTS, PRODUCT_EVENT_POLICY, productEventPolicy } from '../../dsh-desktop/src/product-telemetry-policy.mjs'
 import { validUpdateEventDiagnostic } from '../../dsh-desktop/src/update-diagnostics.mjs'
 import { handleAdminRequest } from './admin-dashboard.mjs'
 
-const MAX_REQUEST_BYTES = 16_384
-const MAX_BATCH_EVENTS = 20
 const MAX_DOWNLOAD_CLICK_BYTES = 256
 const ADMIN_HOSTNAME = 'guanli.1521003.xyz'
 const OFFICIAL_WEBSITE_ORIGINS = new Set([

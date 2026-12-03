@@ -1,13 +1,22 @@
 import { COST_EVENT_NAMES, isFailure, legacyCostEvent, validCostEvent } from './cost-mode-events.mjs'
+import { PRODUCT_BATCH_MAX_BYTES as MAX_BATCH_BYTES, PRODUCT_BATCH_MAX_EVENTS as MAX_BATCH_EVENTS } from './product-telemetry-policy.mjs'
 import { createProductEvent } from './telemetry-events.mjs'
 
 const DEFAULT_FLUSH_INTERVAL_MS = 30_000
 const DEFAULT_TIMEOUT_MS = 2_000
-const MAX_BATCH_EVENTS = 20
-const MAX_BATCH_BYTES = 16_384
 const MAX_QUEUED_EVENTS = 200
+const BATCH_SUFFIX = ']}'
+
+function batchPrefix(schema) {
+  return `{"schema":${schema},"events":[`
+}
+
+function envelopeBytes(schema) {
+  return batchPrefix(schema).length + BATCH_SUFFIX.length
+}
 
 export class ProductTelemetryClient {
+  #queue = []
   #activeDrains = 0
   #deferredFlight
 
@@ -31,7 +40,6 @@ export class ProductTelemetryClient {
     this.cancelSchedule = cancelSchedule
     this.flushIntervalMs = flushIntervalMs
     this.timeoutMs = timeoutMs
-    this.queue = []
     this.timer = undefined
     this.inFlight = undefined
     this.stopping = false
@@ -52,12 +60,12 @@ export class ProductTelemetryClient {
 
   #discardPending() {
     this.#clearTimer()
-    this.queue.length = 0
+    this.#queue.length = 0
     this.activeRequest?.abort()
   }
 
   get queued() {
-    return this.queue.length
+    return this.#queue.length
   }
 
   record(name, dimensions) {
@@ -67,18 +75,22 @@ export class ProductTelemetryClient {
       const event = COST_EVENT_NAMES.includes(name)
         ? { name, ...this.context, ...actors, params: { ...dimensions.params }, timestamp: dimensions.timestamp ?? new Date().toISOString(), eventId: dimensions.eventId ?? crypto.randomUUID() }
         : legacyCostEvent(createProductEvent(this.context, actors, name, dimensions))
-      if (COST_EVENT_NAMES.includes(event.name) && !validCostEvent(event)) return false
-      if (event.params) Object.freeze(event.params)
-      Object.freeze(event)
-      if (this.queue.length >= MAX_QUEUED_EVENTS) {
-        const replace = isFailure(event) ? this.queue.findIndex(item => !isFailure(item)) : -1
+      const cost = COST_EVENT_NAMES.includes(event.name)
+      if (cost && !validCostEvent(event)) return false
+      const schema = event.update ? 6 : cost ? 5 : 4
+      const json = JSON.stringify(event)
+      const bytes = Buffer.byteLength(json)
+      if (bytes + envelopeBytes(schema) > MAX_BATCH_BYTES) return false
+      const entry = { json, bytes, schema, failure: isFailure(event) }
+      if (this.#queue.length >= MAX_QUEUED_EVENTS) {
+        const replace = entry.failure ? this.#queue.findIndex(item => !item.failure) : -1
         this.droppedEvents++
         if (replace < 0) return false
-        this.queue.splice(replace, 1)
+        this.#queue.splice(replace, 1)
       }
       // Failure-first draining prevents a success burst starving diagnostics.
-      if (isFailure(event)) this.queue.unshift(event)
-      else this.queue.push(event)
+      if (entry.failure) this.#queue.unshift(entry)
+      else this.#queue.push(entry)
       this.#resumeSending()
       return true
     } catch { return false }
@@ -86,7 +98,7 @@ export class ProductTelemetryClient {
 
   #resumeSending(defer = false) {
     if (this.stopping || this.#activeDrains || this.inFlight) return
-    if (!defer && this.queue.length >= MAX_BATCH_EVENTS) {
+    if (!defer && this.#queue.length >= MAX_BATCH_EVENTS) {
       void this.flush().catch(() => {})
     } else {
       this.#armTimer()
@@ -94,7 +106,7 @@ export class ProductTelemetryClient {
   }
 
   #armTimer() {
-    if (this.timer !== undefined || this.queue.length === 0 || this.stopping) return
+    if (this.timer !== undefined || this.#queue.length === 0 || this.stopping) return
     try {
       this.timer = this.schedule(() => {
         this.timer = undefined
@@ -109,7 +121,24 @@ export class ProductTelemetryClient {
     this.timer = undefined
   }
 
-  async #send(events, timeoutMs) {
+  #takeBatch() {
+    const events = []
+    let schema = 4
+    let eventBytes = 0
+    for (const entry of this.#queue) {
+      if (events.length === MAX_BATCH_EVENTS) break
+      const nextSchema = Math.max(schema, entry.schema)
+      const nextBytes = eventBytes + entry.bytes + (events.length ? 1 : 0)
+      if (nextBytes + envelopeBytes(nextSchema) > MAX_BATCH_BYTES) break
+      schema = nextSchema
+      eventBytes = nextBytes
+      events.push(entry.json)
+    }
+    this.#queue.splice(0, events.length)
+    return batchPrefix(schema) + events.join(',') + BATCH_SUFFIX
+  }
+
+  async #send(body, timeoutMs) {
     const controller = new AbortController()
     this.activeRequest = controller
     const { promise: aborted, resolve: settleAbort } = Promise.withResolvers()
@@ -122,7 +151,7 @@ export class ProductTelemetryClient {
         .then(() => this.enabled && !controller.signal.aborted && this.fetchImpl(this.endpoint, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ schema: events.some(e => e.update) ? 6 : events.some(e => COST_EVENT_NAMES.includes(e.name)) ? 5 : 4, events }),
+          body,
           signal: controller.signal,
         }))
         .then(response => response?.ok === true && !controller.signal.aborted && this.enabled)
@@ -141,15 +170,9 @@ export class ProductTelemetryClient {
   flush({ timeoutMs = this.timeoutMs } = {}) {
     if (!this.enabled) { this.refreshConsent(); return Promise.resolve(false) }
     if (this.inFlight) return this.inFlight
-    if (this.queue.length === 0) return Promise.resolve(false)
+    if (this.#queue.length === 0) return Promise.resolve(false)
     this.#clearTimer()
-    const events = []
-    while (this.queue.length && events.length < MAX_BATCH_EVENTS) {
-      const candidate = [...events, this.queue[0]]
-      if (new TextEncoder().encode(JSON.stringify({ schema: 4, events: candidate })).byteLength > MAX_BATCH_BYTES) break
-      events.push(this.queue.shift())
-    }
-    const operation = this.#send(events, timeoutMs).catch(() => false)
+    const operation = this.#send(this.#takeBatch(), timeoutMs).catch(() => false)
       .finally(() => {
         if (this.inFlight === operation) this.inFlight = undefined
         const defer = this.#deferredFlight === operation
@@ -184,11 +207,11 @@ export class ProductTelemetryClient {
     const withinDeadline = () => !ended && Date.now() < expires
     const operation = (async () => {
       let delivered = true
-      while (withinDeadline() && (this.inFlight || this.queue.length)) {
+      while (withinDeadline() && (this.inFlight || this.#queue.length)) {
         const result = await (this.inFlight ?? this.flush({ timeoutMs: Math.min(this.timeoutMs, Math.max(1, expires - Date.now())) }))
         delivered = result && delivered
       }
-      return delivered && withinDeadline() && !this.inFlight && this.queue.length === 0
+      return delivered && withinDeadline() && !this.inFlight && this.#queue.length === 0
     })()
     let deadline
     try {

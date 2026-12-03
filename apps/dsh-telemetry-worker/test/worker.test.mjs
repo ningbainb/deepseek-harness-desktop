@@ -12,6 +12,7 @@ import { __test as dashboardTest } from '../src/admin-dashboard.mjs'
 import { ProductTelemetryClient } from '../../dsh-desktop/src/telemetry-client.mjs'
 import { ProductMetricsRecorder } from '../../dsh-desktop/src/product-metrics.mjs'
 import { createProductEvent, normalizeProductContext } from '../../dsh-desktop/src/telemetry-events.mjs'
+import { updateDiagnostic } from '../../dsh-desktop/src/update-diagnostics.mjs'
 
 const VALID_EVENT = Object.freeze({
   name: 'runtime_start_result',
@@ -349,6 +350,62 @@ test('settings recovery telemetry and neighboring launch events are accepted in 
     assert.ok(database.batches.flat().some(statement => statement.values.includes('app_launch')))
   } finally {
     await client.shutdown()
+  }
+})
+
+test('Desktop sends exact-limit batches and splits larger diagnostics before Worker ingestion', async () => {
+  const version = '9999.9999.9999-preview.123456789012'
+  const context = normalizeProductContext({ version, platform: 'win32', osRelease: '10.0.1', locale: 'other' })
+  const { installationActor, dailyActor, monthlyActor } = VALID_SCHEMA_3_LAUNCH
+  const diagnostic = (index, targetVersion) => ({
+    outcome: 'error', detail: 'automatic', bucket: 'none',
+    update: updateDiagnostic({
+      attemptId: `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+      stage: 'download', sourceVersion: version, targetVersion, source: 'configured_mirror',
+      sourceAttempt: 100, error: { code: 'ERR_UPDATER_NO_PUBLISHED_VERSIONS' },
+      timestamp: '2026-12-03T12:00:00.000Z',
+    }),
+  })
+  const cases = [
+    { lastTarget: '9999.9999.9999-a', diagnostics: 20, expectedCounts: [20], exactLimit: true },
+    { lastTarget: version, diagnostics: 20, expectedCounts: [19, 1] },
+    { lastTarget: version, diagnostics: 18, expectedCounts: [20], mixed: true },
+  ]
+  for (const { lastTarget, diagnostics, expectedCounts, exactLimit, mixed } of cases) {
+    const database = new FakeDatabase()
+    const bodies = []
+    const client = new ProductTelemetryClient({
+      endpoint: 'https://telemetry.example/v1/events', context,
+      actorProvider: () => ({ installationActor, dailyActor, monthlyActor }),
+      fetchImpl: async (url, init) => {
+        bodies.push(init.body)
+        return worker.fetch(new Request(url, init), enabledEnvironment(database))
+      },
+    })
+    for (let index = 0; index < diagnostics; index++) {
+      assert.equal(client.record('update_error', diagnostic(index, index === diagnostics - 1 ? lastTarget : version)), true)
+    }
+    if (mixed) {
+      assert.equal(client.record('app_launch', { outcome: 'started', detail: 'normal', bucket: 'none' }), true)
+      assert.equal(client.record('cost_mode_route', {
+        params: { role: 'subagent', result: 'failure', strategy: 'stronger', model: 'custom-' + 'm'.repeat(89), error_type: 'invalid_request' },
+        timestamp: '2026-12-03T12:00:00.000Z', eventId: '00000000-0000-4000-8000-000000000020',
+      }), true)
+    }
+    assert.equal(await client.shutdown({ deadlineMs: 1_000 }), true)
+    const decoded = bodies.map(body => JSON.parse(body))
+    assert.deepEqual(decoded.map(batch => batch.events.length), expectedCounts)
+    assert.ok(decoded.every(batch => batch.schema === 6))
+    assert.ok(bodies.every(body => Buffer.byteLength(body) <= workerTest.MAX_REQUEST_BYTES))
+    if (exactLimit) assert.equal(Buffer.byteLength(bodies[0]), workerTest.MAX_REQUEST_BYTES)
+    const events = decoded.flatMap(batch => batch.events)
+    assert.deepEqual(events.filter(event => event.update).map(event => event.update.attempt_id),
+      Array.from({ length: diagnostics }, (_, index) => diagnostic(diagnostics - 1 - index, version).update.attempt_id))
+    if (mixed) {
+      assert.equal(events[0].name, 'cost_mode_route')
+      assert.equal(events.at(-1).name, 'app_launch')
+    }
+    assert.equal(database.points.length, 20)
   }
 })
 

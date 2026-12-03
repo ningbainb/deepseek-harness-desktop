@@ -122,6 +122,26 @@ test('keeps events in memory and flushes one bounded JSON batch', async () => {
   assert.equal(requests[0].init.headers.origin, undefined)
 })
 
+test('an event larger than a whole batch leaves room for the next record', async () => {
+  const context = { ...CONTEXT, language: '文'.repeat(6_000) }
+  const bodies = []
+  const client = new ProductTelemetryClient({
+    endpoint: 'https://telemetry.example/v1/events', context, actorProvider: () => ACTORS,
+    fetchImpl: async (_url, init) => {
+      bodies.push(JSON.parse(init.body))
+      return new Response(null, { status: 204 })
+    },
+  })
+  assert.equal(client.record('surface_opened', SURFACE_EVENT), false)
+  assert.equal(client.queued, 0)
+  assert.equal(await client.flush(), false)
+
+  context.language = 'zh'
+  assert.equal(client.record('surface_opened', SURFACE_EVENT), true)
+  assert.equal(await client.flush(), true)
+  assert.deepEqual(bodies.map(batch => batch.events.map(event => event.language)), [['zh']])
+})
+
 test('flushes at twenty events and never retries failed delivery', async () => {
   let requests = 0
   const client = new ProductTelemetryClient({

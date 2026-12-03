@@ -1,5 +1,8 @@
 import { FEATURE_EVENT_POLICY } from './feature-telemetry.mjs'
 
+export const PRODUCT_BATCH_MAX_BYTES = 16_384
+export const PRODUCT_BATCH_MAX_EVENTS = 20
+
 export const PRODUCT_EVENT_POLICY = Object.freeze({
   ...FEATURE_EVENT_POLICY,
   app_launch: Object.freeze({

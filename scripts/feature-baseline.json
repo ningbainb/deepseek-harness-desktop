@@ -1254,6 +1254,7 @@
         "update-attempt-receipt-correlation",
         "update-telemetry-remains-active-until-exit",
         "telemetry-drain-honors-consent-and-update-and-shutdown-deadlines",
+        "desktop-and-worker-telemetry-share-batch-event-and-utf8-byte-limits",
         "reversible-installer-launch-failure-recovery",
         "quit-during-recovery-stops-replacement-runtime",
         "quit-preserves-windows-until-safe-runtime-stop",
