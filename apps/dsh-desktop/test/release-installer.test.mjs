@@ -11,7 +11,7 @@ import { assertDisposableInstallerRunner, installerChecksum, previousInstallerVe
 test('production Setup retains legacy upgrades and permits exact newer release coverage', () => {
   assert.equal(previousInstallerVersion({}), '4.3.0')
   assert.equal(previousInstallerVersion({ DSH_DESKTOP_PREVIOUS_RELEASE_VERSION: '5.0.0' }), '5.0.0')
-  for (const version of ['', '../5.0.0', '5.0.1-beta.1', 'desktop-v5.0.0']) {
+  for (const version of ['', '../5.0.0', '05.0.0', '5.0.1-beta.1', 'desktop-v5.0.0']) {
     assert.throws(() => previousInstallerVersion({ DSH_DESKTOP_PREVIOUS_RELEASE_VERSION: version }))
   }
 })

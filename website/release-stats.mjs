@@ -1,3 +1,5 @@
+import { stableDesktopVersionFromTag } from './desktop-release-version.mjs'
+
 const installerPattern = /^DeepSeek-Harness-Desktop-Setup-[\w.-]+-x64\.exe$/
 const githubAssetBase = 'https://github.com/ningbainb/deepseek-harness-desktop/releases/download/'
 const mirrorAssetBase = 'https://download.1521003.xyz/releases/'
@@ -11,7 +13,7 @@ export function resolveMirroredDownload(download) {
 }
 
 export function resolvePlatformDownloads(release) {
-  const version = /^desktop-v(\d+\.\d+\.\d+)$/u.exec(release?.tag_name ?? '')?.[1]
+  const version = stableDesktopVersionFromTag(release?.tag_name)
   const names = {
     'windows-x64': [`DeepSeek-Harness-Desktop-Setup-${version}-x64.exe`],
     'macos-arm64': [`DeepSeek-Harness-Desktop-${version}-arm64.dmg`],

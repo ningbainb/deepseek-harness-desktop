@@ -38,6 +38,15 @@ test('each platform resolves only its same-version installer and never another p
   assert.deepEqual(resolvePlatformDownloads({ ...release, assets: null }), Object.fromEntries(['windows-x64', 'macos-arm64', 'linux-x64'].map(platform => [platform, release.html_url])))
 })
 
+test('unrecognized stable tags leave platform downloads on the GitHub release page', () => {
+  const release = {
+    tag_name: 'desktop-v05.0.0',
+    html_url: 'https://example.test/release',
+    assets: [{ name: 'DeepSeek-Harness-Desktop-Setup-05.0.0-x64.exe', browser_download_url: 'https://example.test/setup.exe' }],
+  }
+  assert.equal(resolvePlatformDownloads(release)['windows-x64'], release.html_url)
+})
+
 test('unreleased desktop candidates keep the public site on the last published installer', () => {
   assert.equal(resolveWebsiteVersion('4.2.0', '4.1.0'), '4.1.0')
   assert.equal(resolveWebsiteVersion('4.2.0-rc.1', '4.1.0'), '4.1.0')

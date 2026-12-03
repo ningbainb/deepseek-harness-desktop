@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 import { zstdCompressSync } from 'node:zlib'
 import { parseDocument } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
+import { isExactStableDesktopVersion } from '../../../website/desktop-release-version.mjs'
 import { desktopDistributionLayout } from './desktop-distribution-layout.mjs'
 import { runPackagedDesktop } from './packaged-smoke-runner.mjs'
 import { readSessionLogText } from './session-log-fixture.mjs'
@@ -262,7 +263,7 @@ export function installerChecksum(bytes, sums, file) {
 
 export function previousInstallerVersion(env) {
   const version = env.DSH_DESKTOP_PREVIOUS_RELEASE_VERSION ?? '4.3.0'
-  assert.match(version, /^\d+\.\d+\.\d+$/u, 'previous installer must have an exact stable version')
+  assert.ok(isExactStableDesktopVersion(version), 'previous installer must have an exact stable version')
   return version
 }
 

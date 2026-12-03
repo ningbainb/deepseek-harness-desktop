@@ -2,6 +2,7 @@ import { access, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
 import { desktopDistributionLayout, stableWindowsInstallerVersions } from '../apps/dsh-desktop/scripts/desktop-distribution-layout.mjs'
+import { compareDesktopVersionCores, isExactStableDesktopVersion, parseDesktopVersionCore } from '../website/desktop-release-version.mjs'
 import { resolveMirroredDownload } from '../website/release-stats.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -245,17 +246,11 @@ export function collectDiscoveryErrors(sitemap, robots, llms, keyFile, expectedV
 }
 
 export function resolveWebsiteVersion(candidateVersion, publishedVersion) {
-  if (!publishedVersion) throw new Error('public website requires a stable data-release-version')
-  const parseVersion = value => {
-    const match = /^(\d+)\.(\d+)\.(\d+)(?:-[\w.-]+)?$/u.exec(value)
-    if (!match) throw new Error(`invalid desktop or website version: ${value}`)
-    return match.slice(1, 4).map(Number)
-  }
-  const candidate = parseVersion(candidateVersion)
-  const published = parseVersion(publishedVersion)
-  for (let index = 0; index < 3; index += 1) {
-    if (candidate[index] > published[index]) return publishedVersion
-    if (candidate[index] < published[index]) throw new Error(`public website ${publishedVersion} is newer than desktop ${candidateVersion}`)
+  if (!isExactStableDesktopVersion(publishedVersion)) throw new Error('public website requires a stable data-release-version')
+  const candidate = parseDesktopVersionCore(candidateVersion)
+  if (candidate === undefined) throw new Error(`invalid desktop version: ${candidateVersion}`)
+  if (compareDesktopVersionCores(candidate, parseDesktopVersionCore(publishedVersion)) < 0) {
+    throw new Error(`public website ${publishedVersion} is newer than desktop ${candidateVersion}`)
   }
   return publishedVersion
 }

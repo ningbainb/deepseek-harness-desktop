@@ -33,6 +33,7 @@
 | 名称与目录 | npm name 是包标识，目录和安装位置由 pnpm 提供；新插件和宿主/客户端半区遵循 packages/AGENTS.md | 导出的 packages 图、包级类型检查、dsh-imports:check |
 | 公共基础设施 | shared/tsdown.client.ts 管构建预设，family-package-manifests.mjs 管插件家族清单发现 | 发布、文档、链接、质量和运行时图测试 |
 | 三端正式版资产 | desktop-distribution-layout.mjs 定义安装包、更新资源和原生分发凭据名称。finalize-three-platform-receipts.mjs 负责正式资产集合及公开清单 | 三端工作流、分发凭据、转发布及官网契约测试 |
+| 正式版标签与版本下限 | website/desktop-release-version.mjs 提供浏览器和 CI 可直接读取的版本规则。版本下限脚本负责 Git 标签证据，运行时更新器负责 SemVer 优先级 | 正式版元数据、版本下限、安装验收及官网测试 |
 | 测试与交付 | 插件构建与单测、结构门禁、源码 Electron E2E、原生平台打包分层执行。发布验收以原生作业为准 | 根 verify、desktop:regression:e2e、三端 release 工作流 |
 
 状态模式、标识映射及回滚范围见[状态所有权清单](data-ownership.json)。传输与原生依赖另有[接口清单](transport-inventory.json)及[原生能力清单](native-dependency-inventory.json)。官方 runtime 与桌面壳的历史边界见[Runtime 决策](desktop-4-runtime-boundary.md)。
@@ -65,6 +66,7 @@
 22. 聚合来源拥有各自 Cordis 行的完整内容。生成器保留配置、顺序与禁用标志。功能基线使用 SDK 的 YAML 方言和补丁合成器判定有效挂载，另行检查插入 ID 重复及来源目录归属。Win Control 设置文件持有用户偏好，Profile 中的受管块提供桥接配置，运行时的显式会话授权属于 WinControlGate。独立安装器消费调用方提供的设置，Host 安装器在发布前读取当前值。偏好已保存而桥同步失败时，Host 返回含已保存值的部分成功回执，界面用同一入口重试。
 23. 三端发布预检、标签发布及转发布使用同一模块读取原生作业上传的资产和凭据。模块以原始平台校验记录和逐文件 SHA-256 生成公开清单。转发布叠加现有标签、运行次数和预检凭据校验，在修改下载目录前逐项核对证据。平台打包器负责原生格式、签名与更新器元数据。历史 AppImage 校验由旧清单接口显式启用。
 24. 原生分发检查、Windows 安装验收、发布汇总及官网静态检查共享安装载体命名和角色。测试展开 electron-builder 的文件名模板，核对 CI 上传规则及网站实际选择的下载项。独立发布的网站还能使用历史 AppImage，macOS ZIP 由更新器使用。
+25. 正式版版本号和标签解析由网站可直接加载的纯模块提供。全量 Git 仓库用本地标签，浅克隆向 origin 查询实际引用。候选预检校验允许的后缀，运行时更新器按完整 SemVer 处理预发行优先级。官网记录可继续指向早于源码候选的已发布版本。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

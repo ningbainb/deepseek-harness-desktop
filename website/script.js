@@ -1,4 +1,5 @@
 import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=5.6.0'
+import { stableDesktopVersionFromTag } from './desktop-release-version.mjs'
 
 const releaseApi = 'https://api.github.com/repos/ningbainb/deepseek-harness-desktop/releases/latest'
 const releasesApi = 'https://api.github.com/repos/ningbainb/deepseek-harness-desktop/releases?per_page=100'
@@ -73,11 +74,13 @@ async function hydrateLatestRelease() {
     if (!response.ok) throw new Error(`GitHub returned ${response.status}`)
 
     const release = await response.json()
+    const publishedVersion = stableDesktopVersionFromTag(release.tag_name)
+    if (publishedVersion === undefined) throw new Error('invalid stable Desktop release tag')
     const installer = release.assets?.find(asset => asset.name.endsWith('-x64.exe'))
     const checksum = release.assets?.find(asset => asset.name === 'SHA256SUMS.txt')
     if (!installer) throw new Error('release installer is missing')
 
-    const version = String(release.tag_name || '').replace(/^desktop-v/, 'v')
+    const version = `v${publishedVersion}`
     const windowsDownload = resolveMirroredDownload(installer.browser_download_url)
     const platformDownloads = resolvePlatformDownloads(release)
     const macosDownload = resolveMirroredDownload(platformDownloads['macos-arm64'])

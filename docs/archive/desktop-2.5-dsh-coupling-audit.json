@@ -8491,13 +8491,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-release-installer.mjs",
-      "line": 295,
+      "line": 296,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-release-installer.mjs",
-      "line": 339,
+      "line": 340,
       "operation": "DSH_HOME"
     },
     {
@@ -18961,7 +18961,7 @@
     {
       "category": "session",
       "path": "apps/dsh-desktop/scripts/verify-release-installer.mjs",
-      "line": 76,
+      "line": 77,
       "operation": "get"
     },
     {

@@ -5,66 +5,58 @@
 // compared as strings. Prerelease tags never raise the floor.
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { STABLE_DESKTOP_TAG_PREFIX, compareDesktopVersionCores, parseDesktopVersionCore, stableDesktopVersionFromTag } from '../website/desktop-release-version.mjs'
 
 const execFileAsync = promisify(execFile)
 
 export const DESKTOP_MANIFEST = new URL('../apps/dsh-desktop/package.json', import.meta.url)
 
-export function parseSemanticVersion(value) {
-  const match = /^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?$/u.exec(String(value ?? '').trim())
-  if (!match) return undefined
-  return Object.freeze({
-    major: Number(match[1]),
-    minor: Number(match[2]),
-    patch: Number(match[3]),
-    prerelease: match[4] !== undefined,
-  })
-}
-
-function compareTriples(left, right) {
-  for (const field of ['major', 'minor', 'patch']) {
-    if (left[field] !== right[field]) return left[field] < right[field] ? -1 : 1
-  }
-  return 0
-}
-
-const STABLE_DESKTOP_TAG = /^desktop-v(\d+)\.(\d+)\.(\d+)$/u
-
 export function latestStableDesktopVersion(tags) {
-  let latest
+  let latestVersion
+  let latestCore
   for (const tag of tags ?? []) {
-    // Only fully stable release tags raise the floor; prerelease tags
-    // (desktop-vX.Y.Z-rc.N and desktop-beta-v...) never qualify.
-    const match = STABLE_DESKTOP_TAG.exec(String(tag))
-    if (!match) continue
-    const candidate = Object.freeze({ major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]) })
-    if (latest === undefined || compareTriples(latest, candidate) < 0) latest = candidate
+    const version = stableDesktopVersionFromTag(tag)
+    if (version === undefined) continue
+    const candidate = parseDesktopVersionCore(version)
+    if (!latestCore || compareDesktopVersionCores(latestCore, candidate) < 0) {
+      latestVersion = version
+      latestCore = candidate
+    }
   }
-  return latest === undefined ? undefined : `${latest.major}.${latest.minor}.${latest.patch}`
+  return latestVersion
 }
 
 /** Pure floor decision so tests and the CLI share one comparison path. */
 export function evaluateDesktopVersionFloor({ version, tags }) {
-  const current = parseSemanticVersion(version)
+  const current = parseDesktopVersionCore(typeof version === 'string' ? version.trim() : version)
   if (current === undefined) throw new Error(`invalid desktop version: ${JSON.stringify(version)}`)
   const floor = latestStableDesktopVersion(tags)
-  return { current: version, floor, ok: floor === undefined || compareTriples(current, parseSemanticVersion(floor)) >= 0 }
+  return { current: version, floor, ok: floor === undefined || compareDesktopVersionCores(current, parseDesktopVersionCore(floor)) >= 0 }
 }
 
 async function listGitTags() {
-  try {
-    const { stdout } = await execFileAsync('git', ['tag', '--list', 'desktop-v*'], { encoding: 'utf8' })
-    if (stdout.trim().length > 0) return stdout.split(/\r?\n/u).filter(Boolean)
-  } catch {
-    // Fall through to the network listing for shallow CI clones without tags.
-  }
+  const pattern = `${STABLE_DESKTOP_TAG_PREFIX}*`
+  const { stdout: local } = await execFileAsync('git', ['tag', '--list', pattern], { encoding: 'utf8' })
+  const tags = local.split(/\r?\n/u).filter(Boolean)
+  const { stdout: shallow } = await execFileAsync('git', ['rev-parse', '--is-shallow-repository'], { encoding: 'utf8' })
+  if (shallow.trim() === 'false') return tags
+  const { stdout: remotes } = await execFileAsync('git', ['remote'], { encoding: 'utf8' })
+  if (!remotes.trim().split(/\r?\n/u).includes('origin')) return tags
+
+  const refPrefix = 'refs/tags/'
   const { stdout } = await execFileAsync(
     'git',
-    ['ls-remote', '--tags', 'origin', 'refs/tags/desktop-v*.tips'],
+    ['ls-remote', '--tags', '--refs', 'origin', `${refPrefix}${pattern}`],
     { encoding: 'utf8' },
-  ).catch(() => ({ stdout: '' }))
-  return [...stdout.matchAll(/refs\/tags\/(desktop-v[0-9A-Za-z.-]+)$/gm)].map(([, tag]) => tag)
+  ).catch(() => { throw new Error('Unable to verify Desktop release tags from origin') })
+  for (const line of stdout.split(/\r?\n/u)) {
+    const ref = line.split('\t')[1]
+    if (ref?.startsWith(refPrefix)) tags.push(ref.slice(refPrefix.length))
+  }
+  return tags
 }
 
 async function resolveFloorFromRepository({ readText = readFile } = {}) {
@@ -72,7 +64,7 @@ async function resolveFloorFromRepository({ readText = readFile } = {}) {
   return evaluateDesktopVersionFloor({ version: manifest.version, tags: await listGitTags() })
 }
 
-if (process.argv[1] !== undefined && import.meta.url === new URL(`file://${process.argv[1].replace(/\\/gu, '/')}`).href) {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { current, floor, ok } = await resolveFloorFromRepository()
   if (floor === undefined) {
     console.log(`desktop version ${current}: no released desktop-vX.Y.Z tag found; floor check skipped`)

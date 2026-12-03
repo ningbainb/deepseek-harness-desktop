@@ -53,7 +53,7 @@ for (const [eventName, ref] of [['push', 'refs/heads/main'], ['push', 'refs/tags
   })
 }
 
-for (const version of ['', '5.2', '05.2.0', '5.2.0-beta.01', '5.2.0\npublish=true']) {
+for (const version of ['', '5.2', '05.2.0', '5.2.0-beta.01', '9007199254740993.0.0', '9007199254740993.0.0-rc.1', '5.2.0\npublish=true']) {
   test(`invalid stable package version cannot reach workflow outputs: ${JSON.stringify(version)}`, async () => {
     await assert.rejects(classify({ eventName: 'workflow_dispatch', ref: 'refs/heads/main', version }), /stable.*version|version.*stable/iu)
   })
