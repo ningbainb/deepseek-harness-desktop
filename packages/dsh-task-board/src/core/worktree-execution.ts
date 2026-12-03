@@ -1,7 +1,9 @@
 /** Typed Runtime Provider boundary and the Task Board Worktree execution chain. */
 
 import { collectEvidence, type DiffEvidenceSnapshot, type EvidenceStore, type WorktreeEvidenceStatus } from './evidence.ts'
+import type { ExecutionEvent } from './execution.ts'
 import { appendAudit, createTaskRunReference, type Project, type RuntimeProviderEvidence, type TaskRunReference, type TaskRunResultStatus } from './runs.ts'
+import type { TaskExecutionOutcome } from './task-scheduler-contract.ts'
 import type { ExecutionRecord, TaskRecord } from './tasks.ts'
 
 export interface ProviderCapabilitySnapshot {
@@ -13,7 +15,7 @@ export interface ProviderCapabilitySnapshot {
 
 export interface ProviderSessionEvent {
   type: 'started' | 'completed' | 'failed' | 'cancelled' | 'error' | string
-  resultStatus?: 'succeeded' | 'failed' | 'cancelled'
+  resultStatus?: TaskExecutionOutcome
   error?: string
 }
 
@@ -445,7 +447,7 @@ export class WorktreeExecutionCoordinator {
     task: TaskRecord,
     execution: ExecutionRecord,
     project: Project | undefined,
-    onEvent: (event: { kind: 'started'; taskId: string; executionId: string; sessionId: string; workspaceId?: string } | { kind: 'settled'; taskId: string; executionId: string; outcome: 'succeeded' | 'failed' | 'cancelled'; error?: string }) => void,
+    onEvent: (event: ExecutionEvent) => void,
   ): Promise<WorktreeExecutionResult> {
     const result = await this.run({
       task,

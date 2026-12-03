@@ -6,7 +6,9 @@
  * never serializes messages, tool results, credentials, or an unbounded diff.
  */
 
-export type IsolationMode = 'inherit' | 'shared-workspace' | 'git-worktree'
+import type { ScheduledProject } from './task-scheduler-contract.ts'
+
+export { isIsolationMode, type IsolationMode } from './task-scheduler-contract.ts'
 
 export type TaskRunResultStatus =
   | 'running'
@@ -19,11 +21,9 @@ export type TaskRunResultStatus =
 
 export type ReviewAction = 'commit' | 'merge' | 'keep' | 'discard'
 
-export interface Project {
+export interface Project extends ScheduledProject {
   id: string
   name: string
-  /** Runtime-provider workspace id; never a renderer supplied path. */
-  workspaceId: string
   /** Optional Host-owned root reference for diagnostics. */
   rootRef?: string
   /** Optional repository identity captured by the Host. */
@@ -32,7 +32,6 @@ export interface Project {
     head?: string
     remoteHash?: string
   }
-  defaultIsolation: Exclude<IsolationMode, 'inherit'>
   permissionPolicyRef?: string
 }
 
@@ -128,10 +127,6 @@ const SAFE_ID = /^[a-z0-9][a-z0-9._-]{0,127}$/u
 
 export function isSafeRunId(value: unknown): value is string {
   return typeof value === 'string' && SAFE_ID.test(value)
-}
-
-export function isIsolationMode(value: unknown): value is IsolationMode {
-  return value === 'inherit' || value === 'shared-workspace' || value === 'git-worktree'
 }
 
 export function isTaskRunResultStatus(value: unknown): value is TaskRunResultStatus {

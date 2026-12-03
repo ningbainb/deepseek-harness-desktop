@@ -19354,25 +19354,25 @@
     {
       "category": "session",
       "path": "packages/dsh-task-board/src/core/execution.ts",
-      "line": 320,
+      "line": 321,
       "operation": "create"
     },
     {
       "category": "session",
       "path": "packages/dsh-task-board/src/core/worktree-execution.ts",
-      "line": 286,
+      "line": 288,
       "operation": "subscribe"
     },
     {
       "category": "session",
       "path": "packages/dsh-task-board/src/core/worktree-execution.ts",
-      "line": 288,
+      "line": 290,
       "operation": "prompt"
     },
     {
       "category": "session",
       "path": "packages/dsh-task-board/src/core/worktree-execution.ts",
-      "line": 388,
+      "line": 390,
       "operation": "subscribe"
     },
     {

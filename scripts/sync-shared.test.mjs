@@ -30,7 +30,7 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 113)
+  assert.equal(entries.length, 115)
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/desktop/desktop-release-version.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/desktop-release-version.mjs'),
     join(REPO_ROOT, 'website/desktop-release-version.mjs'),
@@ -87,6 +87,10 @@ test('copies cover each client and host helper and its consuming plugins', () =>
     ['dsh-remote-web-ui', 'dsh-web-ui-settings'].map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/loopback-hostname.ts')))
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/config-field.ts').map(entry => entry.target),
     ['dsh-live-stats', 'dsh-remote-web-ui', 'dsh-task-board'].map(pkg => join(REPO_ROOT, 'packages', pkg, 'src/host/config-field.ts')))
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/task-scheduler-contract.ts').map(entry => entry.target), [
+    join(REPO_ROOT, 'packages/dsh-task-board/src/core/task-scheduler-contract.ts'),
+    join(REPO_ROOT, 'packages/dsh-desktop-compat/src/task-scheduler-contract.ts'),
+  ])
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/no-store-json-response.ts').map(entry => entry.target), [
     join(REPO_ROOT, 'packages/dsh-desktop-compat/src/json-response.ts'),
     ...['dsh-im-hub', 'dsh-win-control', 'nbfast'].map(pkg =>

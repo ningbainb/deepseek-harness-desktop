@@ -18,6 +18,7 @@ import { collectEvidence, type EvidenceStore } from './evidence.ts'
 import type { EvidenceReviewService } from './review.ts'
 import { createTaskRunReference, type Evidence, type Project, type ReviewResult, type TaskRunReference } from './runs.ts'
 import type { TaskStore } from './store.ts'
+import type { TaskExecutionOutcome } from './task-scheduler-contract.ts'
 import type { WorktreeExecutionResult } from './worktree-execution.ts'
 import {
   settleExecution, startExecution, withStatus,
@@ -60,7 +61,7 @@ export interface ControllerDeps {
     taskId: string
     title: string
     executionId: string
-    outcome: 'succeeded' | 'failed' | 'cancelled'
+    outcome: TaskExecutionOutcome
     error?: string
   }>) => void | Promise<void>
   /** Optional derived Evidence store; absent for legacy shared-workspace web. */

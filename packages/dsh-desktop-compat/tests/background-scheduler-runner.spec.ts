@@ -165,6 +165,16 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(calls.create).toEqual([expect.objectContaining({ meta: { cwd: 'C:\\routines' } })])
   })
 
+  it('rejects a personal routine with a ledger project even when no Project object resolves', async () => {
+    const { calls, runner } = fixture({ personalWorkspace: async () => ({ id: 'routine-workspace', path: 'C:\\routines' }) })
+    const task = { prompt: input.task.prompt, personalRoutineOwner: 'local-owner', projectId: 'removed-project' }
+    const candidate = { ...input, project: undefined, task, run: { ...input.run, workspaceId: 'scheduled' } }
+
+    expect(await runner.canOwnTask(candidate)).toBe(false)
+    expect(await runner.run(candidate)).toMatchObject({ outcome: 'failed' })
+    expect(calls.create).toEqual([])
+  })
+
   it('uses a registered workspace and durable DSH session, then retains the canonical TaskRun key', async () => {
     const { calls, runner } = fixture()
     const result = await runner.run(input)

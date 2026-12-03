@@ -21,6 +21,7 @@ import {
   type HostSchedulerTaskOwnership,
 } from '../core/scheduler-authority.ts'
 import { settleExecution, startExecution, withSchedule, type ExecutionRecord, type ScheduleFailure, type ScheduleLease, type TaskRecord } from '../core/tasks.ts'
+import type { TaskExecutionOutcome } from '../core/task-scheduler-contract.ts'
 import type { TaskLedgerDocumentV3 } from '../core/store-v3.ts'
 import type { HostTaskStoreV3 } from './v3-file-store.ts'
 
@@ -66,7 +67,7 @@ export type HostScheduledRunResult =
   | {
     /** The provider completed synchronously (useful for a host-job adapter). */
     kind: 'settled'
-    outcome: 'succeeded' | 'failed' | 'cancelled'
+    outcome: TaskExecutionOutcome
     error?: string
     sessionId?: string
     workspaceId?: string
@@ -681,7 +682,7 @@ function settleScheduledRun(
   task: TaskRecord,
   executionId: string,
   executionKey: string,
-  outcome: 'succeeded' | 'failed' | 'cancelled',
+  outcome: TaskExecutionOutcome,
   error: string | undefined,
   now: number,
   providerRun: TaskRunReference | undefined,

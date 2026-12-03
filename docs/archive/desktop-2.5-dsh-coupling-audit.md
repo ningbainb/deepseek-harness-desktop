@@ -2838,10 +2838,10 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | session | packages/dsh-remote-web-ui/src/mobile/views/SessionListView.tsx | 10 | create |
 | session | packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts | 21 | list |
 | session | packages/dsh-task-board/src/client/index.ts | 163 | create |
-| session | packages/dsh-task-board/src/core/execution.ts | 320 | create |
-| session | packages/dsh-task-board/src/core/worktree-execution.ts | 286 | subscribe |
-| session | packages/dsh-task-board/src/core/worktree-execution.ts | 288 | prompt |
-| session | packages/dsh-task-board/src/core/worktree-execution.ts | 388 | subscribe |
+| session | packages/dsh-task-board/src/core/execution.ts | 321 | create |
+| session | packages/dsh-task-board/src/core/worktree-execution.ts | 288 | subscribe |
+| session | packages/dsh-task-board/src/core/worktree-execution.ts | 290 | prompt |
+| session | packages/dsh-task-board/src/core/worktree-execution.ts | 390 | subscribe |
 | session | packages/dsh-user-scope/src/index.ts | 383 | list |
 | session | packages/dsh-user-scope/tests/lifecycle.spec.ts | 77 | create |
 | session | packages/dsh-user-scope/tests/lifecycle.spec.ts | 103 | create |

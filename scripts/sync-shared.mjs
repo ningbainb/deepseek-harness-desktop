@@ -62,6 +62,14 @@ const MANIFEST = [
       .map(pkg => `packages/${pkg}/src/host/config-field.ts`),
   },
   {
+    file: 'task-scheduler-contract.ts',
+    source: 'shared/host/task-scheduler-contract.ts',
+    targets: [
+      'packages/dsh-task-board/src/core/task-scheduler-contract.ts',
+      'packages/dsh-desktop-compat/src/task-scheduler-contract.ts',
+    ],
+  },
+  {
     file: 'loopback-hostname.ts',
     source: 'shared/host/loopback-hostname.ts',
     targets: ['dsh-remote-web-ui', 'dsh-web-ui-settings'].map(pkg => `packages/${pkg}/src/loopback-hostname.ts`),

@@ -13,6 +13,7 @@
  * so tests drive it with plain fakes.
  */
 import type { ExecutionRecord, TaskRecord, TurnBoundary } from './tasks.ts'
+import type { TaskExecutionOutcome } from './task-scheduler-contract.ts'
 
 /** The narrow sessions face the service needs. */
 export interface SessionsExecutionFace {
@@ -99,7 +100,7 @@ export interface ExecutionEnvironment {
 /** Outcome events the service emits to the controller. */
 export type ExecutionEvent =
   | { kind: 'started'; taskId: string; executionId: string; sessionId: string; workspaceId?: string; turnBoundary?: TurnBoundary }
-  | { kind: 'settled'; taskId: string; executionId: string; outcome: 'succeeded' | 'failed' | 'cancelled'; error?: string }
+  | { kind: 'settled'; taskId: string; executionId: string; outcome: TaskExecutionOutcome; error?: string }
 
 /** Human copy for a run failure. */
 function messageOf(error: unknown): string {

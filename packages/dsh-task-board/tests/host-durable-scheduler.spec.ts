@@ -8,6 +8,7 @@ import { createProject, createTaskRunReference, type Project } from '../src/core
 import { createTask, settleExecution, startExecution, withSchedule, withStatus, type TaskRecord } from '../src/core/tasks.ts'
 import {
   HostDurableScheduler,
+  canHostSchedulerOwnTask,
   isHostSchedulerActive,
   scheduledExecutionKey,
   type HostScheduledRunInput,
@@ -110,6 +111,14 @@ function runner(
 }
 
 describe('HostDurableScheduler', () => {
+  it('accepts a complete Project literal in the public ownership check', () => {
+    expect(canHostSchedulerOwnTask(
+      { requiresProject: true, requiresPrompt: true, supportedIsolationModes: ['shared-workspace'] },
+      { prompt: 'Prepare a summary', projectId: 'project', isolationMode: 'inherit' },
+      { id: 'project', name: 'Project', workspaceId: 'workspace', defaultIsolation: 'shared-workspace' },
+    )).toBe(true)
+  })
+
   it('repairs a leap-day cursor in the durable ledger and dispatches it after reopening', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-task-board-leap-day-'))
     roots.push(root)

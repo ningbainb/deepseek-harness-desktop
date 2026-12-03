@@ -7,11 +7,13 @@
  * same native-notification behavior.
  */
 
+import type { TaskExecutionOutcome } from '../core/task-scheduler-contract.ts'
+
 export interface SettledExecutionNotificationEvent {
   taskId: string
   title: string
   executionId: string
-  outcome: 'succeeded' | 'failed' | 'cancelled'
+  outcome: TaskExecutionOutcome
   error?: string
 }
 

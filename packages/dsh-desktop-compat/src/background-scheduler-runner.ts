@@ -18,17 +18,18 @@ import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { manageQueuedTurnsExplicitly, recoverQueuedTurns } from './recovery.ts'
+import {
+  canHostSchedulerOwnTask,
+  effectiveScheduledTaskIsolation,
+  type HostSchedulerTaskOwnership,
+  type ScheduledProject,
+  type TaskExecutionOutcome,
+  type ScheduledTask,
+} from './task-scheduler-contract.ts'
 
-export interface DesktopScheduledTask {
-  prompt: string
-  personalRoutineOwner?: string
-  isolationMode?: 'inherit' | 'shared-workspace' | 'git-worktree'
-}
-
-export interface DesktopScheduledProject {
-  workspaceId: string
-  defaultIsolation: 'shared-workspace' | 'git-worktree'
-}
+export interface DesktopScheduledTask extends ScheduledTask {}
+export interface DesktopScheduledProject extends ScheduledProject {}
+export interface DesktopScheduledTaskOwnership extends HostSchedulerTaskOwnership {}
 
 export interface DesktopScheduledRunReference {
   runId: string
@@ -39,14 +40,6 @@ export interface DesktopScheduledRunReference {
   sessionId?: string
   finishedAt?: number
   fallbackReason?: string
-}
-
-/** Structural counterpart of Task Board's serialized Host ownership boundary. */
-export interface DesktopScheduledTaskOwnership {
-  requiresProject: boolean
-  supportsPersonalRoutines?: boolean
-  requiresPrompt: boolean
-  supportedIsolationModes: readonly ('shared-workspace' | 'git-worktree')[]
 }
 
 /** Structural counterpart of dsh-task-board's HostScheduledRunInput. */
@@ -65,7 +58,7 @@ export interface DesktopScheduledTaskEligibilityInput {
 
 export interface DesktopScheduledRunResult {
   kind: 'settled'
-  outcome: 'succeeded' | 'failed' | 'cancelled'
+  outcome: TaskExecutionOutcome
   error?: string
   sessionId?: string
   workspaceId?: string
@@ -314,15 +307,16 @@ function executionDigest(executionKey: string): string {
  * Checks every Desktop-only condition before the Host claims a schedule slot.
  * A false result is intentionally not an execution failure: the task remains
  * for the browser scheduler, which may have a different viable execution
- * path. Keep this in lockstep with the early guards in `run` below.
+ * path. Workspace and model availability are live Desktop facts.
  */
 const AUTOMATION_RESTRICTED_PROVIDERS = new Set(['antigravity-cli'])
 
 async function canDesktopRunnerOwnTask(
   input: DesktopScheduledTaskEligibilityInput,
+  ownership: DesktopScheduledTaskOwnership,
   options: DesktopTaskBoardHostScheduleRunnerOptions,
 ): Promise<boolean> {
-  if (input.task.prompt.trim() === '') return false
+  if (!canHostSchedulerOwnTask(ownership, input.task, input.project)) return false
   if (await resolveScheduledWorkspace(input, options) === undefined) return false
   const selection = options.defaultModel.currentSelection()
   const provider = selection.provider.trim()
@@ -334,12 +328,8 @@ async function resolveScheduledWorkspace(
   options: DesktopTaskBoardHostScheduleRunnerOptions,
 ): Promise<{ id: string; path: string } | undefined> {
   const { project, task } = input
-  const isolation = task.isolationMode === 'inherit' || task.isolationMode === undefined
-    ? project?.defaultIsolation ?? 'shared-workspace'
-    : task.isolationMode
-  if (isolation !== 'shared-workspace') return undefined
   if (task.personalRoutineOwner !== undefined) {
-    return project === undefined ? options.personalWorkspace?.(task.personalRoutineOwner) : undefined
+    return options.personalWorkspace?.(task.personalRoutineOwner)
   }
   if (project === undefined) return undefined
   const workspace = options.workspaceRegistry.get(project.workspaceId as WorkspaceId)
@@ -358,29 +348,28 @@ export function createDesktopTaskBoardHostScheduleRunner(
 ): DesktopTaskBoardHostScheduleRunner {
   const now = options.now ?? Date.now
   const createSessionId = options.createSessionId ?? defaultSessionId
+  const taskOwnership = options.personalWorkspace === undefined ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
+    ...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
+    supportsPersonalRoutines: true,
+  })
 
   return Object.freeze({
     provider: 'runtime-provider-host-job' as const,
     evidence: PROVIDER_EVIDENCE,
-    taskOwnership: options.personalWorkspace === undefined ? DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP : Object.freeze({
-      ...DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP,
-      supportsPersonalRoutines: true,
-    }),
-    canOwnTask: (input: DesktopScheduledTaskEligibilityInput) => canDesktopRunnerOwnTask(input, options),
+    taskOwnership,
+    canOwnTask: (input: DesktopScheduledTaskEligibilityInput) => canDesktopRunnerOwnTask(input, taskOwnership, options),
     async run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult> {
       const project = input.project
       const personal = input.task.personalRoutineOwner !== undefined
-      if (!personal && project === undefined) {
-        return failure(input, 'scheduled task has no registered Desktop project')
-      }
-      const isolation = input.task.isolationMode === 'inherit' || input.task.isolationMode === undefined
-        ? project?.defaultIsolation ?? 'shared-workspace'
-        : input.task.isolationMode
-      if (isolation === 'git-worktree') {
-        return failure(input, 'background scheduling requires a Runtime Provider Worktree adapter; this task requests git-worktree isolation')
-      }
       const approvedPrompt = input.task.prompt.trim()
-      if (approvedPrompt === '') return failure(input, 'scheduled task prompt is empty')
+      if (!canHostSchedulerOwnTask(taskOwnership, input.task, project)) {
+        if (!personal && project === undefined) return failure(input, 'scheduled task has no registered Desktop project')
+        if (effectiveScheduledTaskIsolation(input.task, project) === 'git-worktree') {
+          return failure(input, 'background scheduling requires a Runtime Provider Worktree adapter; this task requests git-worktree isolation')
+        }
+        if (approvedPrompt === '') return failure(input, 'scheduled task prompt is empty')
+        return failure(input, personal ? 'personal routine workspace is unavailable' : 'scheduled task isolation mode is unsupported')
+      }
 
       if (!personal && options.workspaceRegistry.get(project!.workspaceId as WorkspaceId) === undefined) {
         return failure(input, 'scheduled task workspace is no longer registered')

@@ -6,6 +6,7 @@
  */
 
 import type { IsolationMode, RuntimeProviderEvidence, TaskRunReference } from './runs.ts'
+import type { TaskExecutionOutcome, ScheduledTask } from './task-scheduler-contract.ts'
 
 /** Task lifecycle status, one per kanban column. */
 export type TaskStatus = 'backlog' | 'todo' | 'running' | 'done' | 'failed'
@@ -38,7 +39,7 @@ export interface ExecutionRecord {
   /** v2 name for the settled instant; endedAt remains for v1 compatibility. */
   finishedAt?: number
   /** Outcome once settled. */
-  result: 'succeeded' | 'failed' | 'cancelled' | undefined
+  result: TaskExecutionOutcome | undefined
   /** Human failure text when the run failed (prompt rejection or agent error). */
   error: string | undefined
 }
@@ -100,15 +101,13 @@ export interface ScheduleRule {
 }
 
 /** One task on the board. */
-export interface TaskRecord {
+export interface TaskRecord extends ScheduledTask {
   /** Stable task id (uuid). */
   id: string
   /** Short display title. */
   title: string
   /** Longer human description shown in the detail view. */
   description: string
-  /** The prompt sent to dsh when this task is executed. */
-  prompt: string
   /** Current column. */
   status: TaskStatus
   /** Creation instant (ms epoch). */
@@ -117,12 +116,6 @@ export interface TaskRecord {
   updatedAt: number
   /** Every execution attempt, most recent last. */
   executions: ExecutionRecord[]
-  /** Optional project reference introduced by Desktop 2.6. */
-  projectId?: string
-  /** Profile owner for a Host-only personal routine. */
-  personalRoutineOwner?: string
-  /** Explicit isolation choice; absent means the pre-2.6 shared default. */
-  isolationMode?: IsolationMode
   /** Compact 2.6 run references; execution history remains for v2 UI compatibility. */
   runs?: TaskRunReference[]
   /** Optional scheduled-run rule (absent on tasks without a schedule). */
@@ -265,7 +258,7 @@ export function startExecution(
 export function settleExecution(
   task: TaskRecord,
   executionId: string,
-  outcome: 'succeeded' | 'failed' | 'cancelled',
+  outcome: TaskExecutionOutcome,
   now: number,
   error: string | undefined,
 ): TaskRecord {
