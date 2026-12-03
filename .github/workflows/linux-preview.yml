@@ -11,6 +11,8 @@ on:
       - 'packages/**'
       - 'shared/**'
       - 'scripts/feature-baseline.json'
+      - 'scripts/desktop-release-metadata.mjs'
+      - 'website/desktop-release-version.mjs'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
 
@@ -25,6 +27,8 @@ jobs:
   build:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
+    outputs:
+      assets: ${{ steps.assets.outputs.assets }}
     env:
       REQUIRE_SIGNING: 'false'
     steps:
@@ -42,6 +46,9 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Resolve native release asset names
+        id: assets
+        run: node scripts/desktop-release-metadata.mjs --assets
       - run: pnpm install --frozen-lockfile
       - name: Verify source and Linux packaging contracts
         run: |
@@ -89,10 +96,11 @@ jobs:
       - name: Validate Linux archives and write checksums
         shell: bash
         working-directory: apps/dsh-desktop/dist
+        env:
+          DSH_LINUX_DEB: ${{ fromJSON(steps.assets.outputs.assets).linux.installer }}
         run: |
           set -euo pipefail
-          version="$(node -p "require('../package.json').version")"
-          deb="DeepSeek-Harness-Desktop-${version}-amd64.deb"
+          deb="$DSH_LINUX_DEB"
           dpkg-deb --info "$deb" >/dev/null
           dpkg-deb --contents "$deb" > deb-contents.txt
           grep -q 'deepseek-harness-desktop' deb-contents.txt
@@ -110,9 +118,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            apps/dsh-desktop/dist/DeepSeek-Harness-Desktop-*-amd64.deb
+            apps/dsh-desktop/dist/${{ fromJSON(steps.assets.outputs.assets).linux.installer }}
             apps/dsh-desktop/dist/SHA256SUMS-linux.txt
-            apps/dsh-desktop/dist/distribution-artifacts-linux-x64.json
+            apps/dsh-desktop/dist/${{ fromJSON(steps.assets.outputs.assets).linux.receipt }}
             apps/dsh-desktop/dist/runtime-prune-report.json
             apps/dsh-desktop/dist/office-runtime-verification/report.json
 
@@ -122,6 +130,8 @@ jobs:
     timeout-minutes: 45
     env:
       REQUIRE_SIGNING: 'false'
+      DSH_LINUX_DEB: ${{ fromJSON(needs.build.outputs.assets).linux.installer }}
+      DSH_LINUX_RECEIPT: ${{ fromJSON(needs.build.outputs.assets).linux.receipt }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -156,13 +166,16 @@ jobs:
           import { createHash } from 'node:crypto'
           import { createReadStream } from 'node:fs'
           import { readFile, stat } from 'node:fs/promises'
-          const receipt = JSON.parse(await readFile('distribution-artifacts-linux-x64.json', 'utf8'))
+          import { desktopDistributionLayout } from '../src/desktop-distribution-layout.mjs'
           const manifest = JSON.parse(await readFile('../package.json', 'utf8'))
+          const { installer: expected, receipt: receiptName } = desktopDistributionLayout(manifest.version).linux
+          assert.equal(process.env.DSH_LINUX_DEB, expected)
+          assert.equal(process.env.DSH_LINUX_RECEIPT, receiptName)
+          const receipt = JSON.parse(await readFile(receiptName, 'utf8'))
           assert.equal(receipt.sourceCommit, process.env.GITHUB_SHA)
           assert.equal(receipt.version, manifest.version)
           assert.equal(receipt.platform, 'linux')
           assert.equal(receipt.arch, 'x64')
-          const expected = `DeepSeek-Harness-Desktop-${manifest.version}-amd64.deb`
           assert.deepEqual(receipt.files.map(artifact => artifact.file), [expected])
           const artifact = receipt.files[0]
           assert.equal(artifact.role, 'user-installer')
@@ -182,8 +195,7 @@ jobs:
           checkpoint() { check=$1; printf '[ubuntu24] %s\n' "$check"; }
           mkdir -p linux-ubuntu24-qa
           checkpoint 'inspect and extract the same verified deb'
-          version="$(node -p "require('../package.json').version")"
-          deb="DeepSeek-Harness-Desktop-${version}-amd64.deb"
+          deb="$DSH_LINUX_DEB"
           dpkg-deb --info "$deb" >/dev/null
           inspection="$(mktemp -d "$RUNNER_TEMP/dsh-deb-ubuntu24.XXXXXX")"
           dpkg-deb --extract "$deb" "$inspection"
@@ -284,7 +296,7 @@ jobs:
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict'
           import { readFile, writeFile } from 'node:fs/promises'
-          const receipt = JSON.parse(await readFile('distribution-artifacts-linux-x64.json', 'utf8'))
+          const receipt = JSON.parse(await readFile(process.env.DSH_LINUX_RECEIPT, 'utf8'))
           assert.equal(receipt.sourceCommit, process.env.GITHUB_SHA)
           await writeFile('linux-ubuntu24-qa/result.json', JSON.stringify({
             schemaVersion: 1, status: 'passed', sourceCommit: receipt.sourceCommit,
@@ -301,4 +313,4 @@ jobs:
           path: |
             apps/dsh-desktop/dist/linux-ubuntu24-qa/**
             apps/dsh-desktop/dist/SHA256SUMS-linux.txt
-            apps/dsh-desktop/dist/distribution-artifacts-linux-x64.json
+            apps/dsh-desktop/dist/${{ fromJSON(needs.build.outputs.assets).linux.receipt }}

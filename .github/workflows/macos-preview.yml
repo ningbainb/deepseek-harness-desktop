@@ -30,6 +30,9 @@ jobs:
         with:
           node-version: 24
           cache: pnpm
+      - name: Resolve native release asset names
+        id: assets
+        run: node scripts/desktop-release-metadata.mjs --assets
       - run: pnpm install --frozen-lockfile
       - name: Verify source and macOS packaging contracts
         run: |
@@ -77,14 +80,16 @@ jobs:
       - name: Write macOS checksums
         shell: bash
         working-directory: apps/dsh-desktop/dist
+        env:
+          DSH_MACOS_DMG: ${{ fromJSON(steps.assets.outputs.assets).darwin.installer }}
+          DSH_MACOS_ZIP: ${{ fromJSON(steps.assets.outputs.assets).darwin.updater }}
         run: |
           set -euo pipefail
-          version="$(node -p "require('../package.json').version")"
-          hdiutil verify "DeepSeek-Harness-Desktop-${version}-arm64.dmg"
-          unzip -t "DeepSeek-Harness-Desktop-${version}-arm64.zip" >/dev/null
+          hdiutil verify "$DSH_MACOS_DMG"
+          unzip -t "$DSH_MACOS_ZIP" >/dev/null
           shasum -a 256 \
-            "DeepSeek-Harness-Desktop-${version}-arm64.dmg" \
-            "DeepSeek-Harness-Desktop-${version}-arm64.zip" \
+            "$DSH_MACOS_DMG" \
+            "$DSH_MACOS_ZIP" \
             > SHA256SUMS-macos.txt
           shasum -a 256 -c SHA256SUMS-macos.txt
       - uses: actions/upload-artifact@v4
@@ -93,14 +98,14 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           path: |
-            apps/dsh-desktop/dist/DeepSeek-Harness-Desktop-*-arm64.dmg
+            apps/dsh-desktop/dist/${{ fromJSON(steps.assets.outputs.assets).darwin.installer }}
       - uses: actions/upload-artifact@v4
         with:
           name: DeepSeek-Harness-Desktop-macos-arm64-preview-internal-updater
           if-no-files-found: error
           retention-days: 14
           path: |
-            apps/dsh-desktop/dist/DeepSeek-Harness-Desktop-*-arm64.zip
+            apps/dsh-desktop/dist/${{ fromJSON(steps.assets.outputs.assets).darwin.updater }}
             apps/dsh-desktop/dist/SHA256SUMS-macos.txt
             apps/dsh-desktop/dist/office-runtime-verification/report.json
-            apps/dsh-desktop/dist/distribution-artifacts-macos-arm64.json
+            apps/dsh-desktop/dist/${{ fromJSON(steps.assets.outputs.assets).darwin.receipt }}

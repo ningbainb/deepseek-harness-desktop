@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
 import YAML from 'yaml'
+import { desktopDistributionLayout } from '../src/desktop-distribution-layout.mjs'
 
 const appDirectory = join(dirname(fileURLToPath(import.meta.url)), '..')
 const repositoryDirectory = join(appDirectory, '..', '..')
@@ -39,7 +40,7 @@ test('Linux packaging provides one x64 deb installer and retains legacy AppImage
   assert.equal(config.deb.packageCategory, 'devel')
 })
 
-for (const mutation of ['none', 'source-commit', 'installer-hash', 'version']) {
+for (const mutation of ['none', 'source-commit', 'installer-hash', 'installer-name', 'upstream-installer-name', 'version']) {
   test(`Ubuntu 24 executes the downloaded-installer identity guard: ${mutation}`, async t => {
     const workflow = YAML.parse(await readFile(join(repositoryDirectory, '.github', 'workflows', 'linux-preview.yml'), 'utf8'))
     const step = workflow.jobs['validate-ubuntu24'].steps.find(candidate => candidate.name === 'Verify the candidate commit and installer bytes')
@@ -53,7 +54,9 @@ for (const mutation of ['none', 'source-commit', 'installer-hash', 'version']) {
     const directory = join(root, 'dist')
     await mkdir(directory)
     const version = '5.3.0-rc.1'
-    const name = `DeepSeek-Harness-Desktop-${version}-amd64.deb`
+    const { installer: name, receipt: receiptName } = desktopDistributionLayout(version).linux
+    const previous = desktopDistributionLayout('5.2.0').linux.installer
+    const uploadedName = mutation === 'upstream-installer-name' ? previous : name
     const payload = Buffer.from('same native installer fixture')
     const commit = 'a'.repeat(40)
     const receipt = { sourceCommit: commit, version, platform: 'linux', arch: 'x64', files: [{
@@ -61,15 +64,23 @@ for (const mutation of ['none', 'source-commit', 'installer-hash', 'version']) {
     }] }
     if (mutation === 'source-commit') receipt.sourceCommit = 'b'.repeat(40)
     if (mutation === 'installer-hash') receipt.files[0].sha256 = '0'.repeat(64)
+    if (mutation === 'installer-name' || mutation === 'upstream-installer-name') receipt.files[0].file = previous
     if (mutation === 'version') receipt.version = '5.2.0'
     await writeFile(join(root, 'package.json'), JSON.stringify({ version }))
-    await writeFile(join(directory, name), payload)
-    await writeFile(join(directory, 'distribution-artifacts-linux-x64.json'), JSON.stringify(receipt))
+    await mkdir(join(root, 'src'))
+    await copyFile(new URL('../src/desktop-distribution-layout.mjs', import.meta.url), join(root, 'src', 'desktop-distribution-layout.mjs'))
+    await writeFile(join(directory, uploadedName), payload)
+    await writeFile(join(directory, receiptName), JSON.stringify(receipt))
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
-      cwd: directory, env: { ...process.env, GITHUB_SHA: commit }, encoding: 'utf8', windowsHide: true,
+      cwd: directory, env: { ...process.env, GITHUB_SHA: commit, DSH_LINUX_RECEIPT: receiptName, DSH_LINUX_DEB: uploadedName }, encoding: 'utf8', windowsHide: true,
     })
-    if (mutation === 'none') assert.equal(result.status, 0, result.stderr)
-    else assert.notEqual(result.status, 0, 'a different commit, version or installer must not reach native acceptance')
+    if (mutation === 'none') {
+      assert.equal(result.status, 0, result.stderr)
+      assert.match(result.stdout, /Verified the Ubuntu 22 installer/u)
+    } else {
+      assert.notEqual(result.status, 0, 'a different commit, version or installer must not reach native acceptance')
+      assert.match(result.stderr, /AssertionError/u)
+    }
   })
 }
 
@@ -114,7 +125,8 @@ test('Linux preview verifies the sole deb, its updater identity, and archive con
   assert.match(run, /xvfb-run -a/u)
   const uploads = workflow.jobs.build.steps.filter(step => step.uses === 'actions/upload-artifact@v4')
   assert.equal(uploads.some(step => step.with.path.includes('.AppImage')), false)
-  assert.equal(uploads.some(step => step.with.path.includes('*-amd64.deb')), true)
+  assert.ok(uploads.some(step => step.with.path.includes('apps/dsh-desktop/dist/${{ fromJSON(steps.assets.outputs.assets).linux.installer }}')))
+  assert.ok(uploads.every(step => !step.with.path.includes('*-amd64.deb')))
 })
 
 test('Linux preview builds once on Ubuntu 22 and verifies the same hashed deb on Ubuntu 24', async () => {

@@ -89,6 +89,7 @@ test('the release layout matches native artifact names and exposes only user ins
   assert.equal(layout.linux.installer, expand(config.deb.artifactName, 'x64', 'deb'))
   assert.equal(layout.linux.legacyInstaller, expand(config.appImage.artifactName, 'x64', 'AppImage'))
   assert.equal(layout.win32.updater, layout.win32.installer)
+  assert.ok(posix.matchesGlob(desktopDistributionLayout('5.3.5').win32.installer, layout.win32.diagnosticInstallerGlob))
   assert.equal(layout.linux.updater, layout.linux.installer)
   const href = name => 'https://example.test/' + name
   const assets = [layout.win32.installer, layout.darwin.updater, layout.darwin.installer,
@@ -103,7 +104,9 @@ test('the release layout matches native artifact names and exposes only user ins
 
 test('each native upload includes the configured public assets and their receipts', async () => {
   const { jobs } = parse(await readFile(new URL('../../../.github/workflows/desktop-three-platform-release.yml', import.meta.url), 'utf8'))
-  const { win32, darwin, linux } = desktopDistributionLayout('6.0.0')
+  assert.equal(jobs.metadata.outputs.assets, '${{ steps.meta.outputs.assets }}')
+  const layout = desktopDistributionLayout('6.0.0')
+  const { win32, darwin, linux } = layout
   const filesByJob = {
     windows: [win32.installer, win32.blockmap, 'latest.yml', 'SHA256SUMS.txt', 'release-manifest.json'],
     macos: [darwin.installer, darwin.updater, darwin.receipt, 'SHA256SUMS-macos.txt'],
@@ -112,10 +115,53 @@ test('each native upload includes the configured public assets and their receipt
   for (const [job, files] of Object.entries(filesByJob)) {
     const upload = jobs[job].steps.find(step => step.uses === 'actions/upload-artifact@v4')
     assert.ok(upload, `${job} must upload native artifacts`)
-    const patterns = upload.with.path.trim().split(/\r?\n/u).map(path => posix.basename(path))
-    for (const file of files) {
-      assert.ok(patterns.some(pattern => posix.matchesGlob(file, pattern)), `${job} upload must include ${file}`)
+    const expectedPlatform = { windows: 'win32', macos: 'darwin', linux: 'linux' }[job]
+    assert.ok([jobs[job].needs].flat().includes('metadata'))
+    const published = upload.with.path.trim().split(/\r?\n/u).map(path => {
+      const basename = posix.basename(path)
+      if (!basename.startsWith('${{')) return basename
+      const match = /^\$\{\{ fromJSON\(needs\.metadata\.outputs\.assets\)\.(win32|darwin|linux)\.(installer|blockmap|updater|receipt) \}\}$/u.exec(basename)
+      assert.ok(match, 'Upload uses canonical release metadata: ' + path)
+      assert.equal(match[1], expectedPlatform)
+      return layout[match[1]][match[2]]
+    })
+    assert.deepEqual(published.sort(), files.sort(), `${job} must upload exactly the intended files`)
+  }
+})
+
+test('Preview build and acceptance share the emitted native asset names', async () => {
+  const read = async name => parse(await readFile(new URL('../../../.github/workflows/' + name, import.meta.url), 'utf8'))
+  for (const [name, pack, checksumName] of [
+    ['macos-preview.yml', 'mac', 'Write macOS checksums'],
+    ['linux-preview.yml', 'linux', 'Validate Linux archives and write checksums'],
+  ]) {
+    const { jobs } = await read(name)
+    const { steps } = jobs.build
+    const metadata = steps.findIndex(step => step.id === 'assets')
+    const packaging = steps.findIndex(step => step.run?.endsWith('pack:' + pack))
+    assert.ok(metadata >= 0 && metadata < packaging)
+    assert.equal(steps[metadata].run, 'node scripts/desktop-release-metadata.mjs --assets')
+    const checksums = steps.find(step => step.name === checksumName)
+    const uploads = steps.filter(step => step.uses === 'actions/upload-artifact@v4').map(step => step.with.path)
+    const paths = uploads.join('\n').trim().split(/\r?\n/u).map(path => posix.basename(path))
+    if (pack === 'mac') {
+      const dmg = '${{ fromJSON(steps.assets.outputs.assets).darwin.installer }}'
+      const zip = '${{ fromJSON(steps.assets.outputs.assets).darwin.updater }}'
+      assert.deepEqual(checksums.env, { DSH_MACOS_DMG: dmg, DSH_MACOS_ZIP: zip })
+      assert.equal(uploads[0].trim(), 'apps/dsh-desktop/dist/' + dmg)
+      assert.ok(paths.includes(zip))
+      assert.ok(paths.includes('${{ fromJSON(steps.assets.outputs.assets).darwin.receipt }}'))
+    } else {
+      const deb = '${{ fromJSON(steps.assets.outputs.assets).linux.installer }}'
+      assert.equal(checksums.env.DSH_LINUX_DEB, deb)
+      assert.ok(paths.includes(deb))
+      assert.ok(paths.includes('${{ fromJSON(steps.assets.outputs.assets).linux.receipt }}'))
+      assert.equal(jobs.build.outputs.assets, '${{ steps.assets.outputs.assets }}')
+      const installed = jobs['validate-ubuntu24']
+      assert.equal(installed.needs, 'build')
+      assert.equal(installed.env.DSH_LINUX_DEB, '${{ fromJSON(needs.build.outputs.assets).linux.installer }}')
+      assert.equal(installed.env.DSH_LINUX_RECEIPT, '${{ fromJSON(needs.build.outputs.assets).linux.receipt }}')
     }
-    assert.ok(patterns.every(pattern => files.some(file => posix.matchesGlob(file, pattern))), `${job} uploads must match the expected cohort`)
+    assert.ok(paths.every(path => !path.includes('*')), 'Preview uploads must use exact filenames')
   }
 })

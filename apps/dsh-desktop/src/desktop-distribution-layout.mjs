@@ -32,7 +32,10 @@ export function desktopDistributionLayout(version) {
   const setup = setupPrefix + '-' + version + setupSuffix
   const deb = base + linuxInstallerSuffix
   return {
-    win32: { arch: 'x64', installer: setup, updater: setup, blockmap: windowsSetupBlockmapName(setup) },
+    win32: {
+      arch: 'x64', installer: setup, updater: setup, blockmap: windowsSetupBlockmapName(setup),
+      diagnosticInstallerGlob: setupPrefix + '-*' + setupExtension,
+    },
     darwin: {
       arch: 'arm64',
       installer: base + macInstallerSuffix,

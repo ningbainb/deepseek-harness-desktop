@@ -45,6 +45,8 @@ The committed telemetry resource is inert. The official release, Beta, and Previ
 
 The Windows Beta workflow uses the [shared signing policy](../../apps/dsh-desktop/src/release-signing.mjs) before dependency installation. It passes a boolean requirement to the installer build and verification jobs. With signing required, missing credentials, an invalid Authenticode signature, or a missing timestamp fails before publication. Without certificate material, an unsigned community release is allowed, and the manifest records `unsigned`. The installer hash remains the baseline integrity check.
 
+The [release metadata command](../../scripts/desktop-release-metadata.mjs) provides exact names for release and Preview uploads and their native checks. Ubuntu 24 also derives the expected DEB and receipt from its checkout before accepting the Ubuntu 22 download. Failed Windows builds retain their separate diagnostic upload.
+
 The Windows release manifest binds the Setup filename to the release version, checks its optional companion blockmap, and reconciles the manifest with the publishable files on disk. The updater metadata must name the same Setup in its legacy path and any active file row.
 
 An authorized maintainer must compare the intended channel with updater metadata and inspect the installer, `SHA256SUMS.txt`, `release-manifest.json`, and actual signature state from the same Release. Never overwrite a public tag or asset to hide a failed gate.

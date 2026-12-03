@@ -1,6 +1,7 @@
 import { appendFile, readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { desktopDistributionLayout } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
 import { updaterChannelFor } from '../apps/dsh-desktop/src/release-channel-contract.mjs'
 import { BETA_DESKTOP_TAG_PREFIX, STABLE_DESKTOP_TAG_PREFIX, parseDesktopVersionCore, stableDesktopVersionFromTag } from '../website/desktop-release-version.mjs'
 
@@ -38,16 +39,24 @@ export function classifyDesktopBetaReleaseMetadata({ eventName, ref, version } =
   return Object.freeze({ version, channel, updater_channel: updaterChannelFor(channel), prerelease: true })
 }
 
-async function main({ beta }) {
-  const { version } = JSON.parse(await readFile(new URL('../apps/dsh-desktop/package.json', import.meta.url), 'utf8'))
-  const classify = beta ? classifyDesktopBetaReleaseMetadata : classifyDesktopReleaseMetadata
-  const metadata = classify({ eventName: process.env.GITHUB_EVENT_NAME, ref: process.env.GITHUB_REF, version })
+async function main([mode, assetVersion]) {
+  const assetsOnly = mode === '--assets'
+  const version = assetsOnly && assetVersion !== undefined
+    ? assetVersion
+    : JSON.parse(await readFile(new URL('../apps/dsh-desktop/package.json', import.meta.url), 'utf8')).version
+  const classify = mode === '--beta' ? classifyDesktopBetaReleaseMetadata : classifyDesktopReleaseMetadata
+  if (assetsOnly && !parseDesktopVersionCore(version)) throw new Error('Desktop asset version must be an exact SemVer version')
+  const metadata = assetsOnly
+    ? { version }
+    : classify({ eventName: process.env.GITHUB_EVENT_NAME, ref: process.env.GITHUB_REF, version })
   if (!process.env.GITHUB_OUTPUT) throw new Error('GITHUB_OUTPUT is required for Desktop release metadata')
-  const output = Object.entries(metadata).map(([key, value]) => `${key}=${value}\n`).join('')
+  const assets = desktopDistributionLayout(version)
+  const outputs = { ...metadata, assets: JSON.stringify(assets) }
+  const output = Object.entries(outputs).map(([key, value]) => `${key}=${value}\n`).join('')
   await appendFile(process.env.GITHUB_OUTPUT, output, 'utf8')
-  console.log(JSON.stringify(metadata))
+  console.log(JSON.stringify({ ...metadata, assets }))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main({ beta: process.argv[2] === '--beta' })
+  await main(process.argv.slice(2))
 }

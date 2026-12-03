@@ -149,8 +149,8 @@ jobs:
           prerelease: ${{ steps.release.outputs.prerelease }}
           overwrite_files: false
           files: |
-            apps/dsh-desktop/dist/DeepSeek-Harness-Desktop-Setup-*.exe
-            apps/dsh-desktop/dist/DeepSeek-Harness-Desktop-Setup-*.exe.blockmap
+            apps/dsh-desktop/dist/${{ fromJSON(steps.release.outputs.assets).win32.installer }}
+            apps/dsh-desktop/dist/${{ fromJSON(steps.release.outputs.assets).win32.blockmap }}
             apps/dsh-desktop/dist/${{ steps.release.outputs.updater_channel }}.yml
             apps/dsh-desktop/dist/SHA256SUMS.txt
             apps/dsh-desktop/dist/release-manifest.json

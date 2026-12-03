@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { classifyDesktopBetaReleaseMetadata } from './desktop-release-metadata.mjs'
+import { desktopDistributionLayout } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
 
 const moduleURL = new URL('./desktop-release-metadata.mjs', import.meta.url)
 const { parse } = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))('yaml')
@@ -79,7 +80,7 @@ test('metadata CLI writes nonpublishing dispatch outputs and leaves no outputs o
   const env = { ...process.env, GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: `refs/tags/desktop-v${version}`, GITHUB_OUTPUT: output }
   const dispatched = spawnSync(process.execPath, [fileURLToPath(moduleURL)], { env, encoding: 'utf8', windowsHide: true })
   assert.equal(dispatched.status, 0, dispatched.stderr)
-  assert.equal(await readFile(output, 'utf8'), `version=${version}\npublish=false\n`)
+  assert.equal(await readFile(output, 'utf8'), `version=${version}\npublish=false\nassets=${JSON.stringify(desktopDistributionLayout(version))}\n`)
   const refusedOutput = join(directory, 'refused-output')
   const refused = spawnSync(process.execPath, [fileURLToPath(moduleURL)], {
     env: { ...env, GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/desktop-v0.0.0', GITHUB_OUTPUT: refusedOutput },
@@ -102,11 +103,20 @@ test('the actual Beta workflow command resolves a prerelease with no installed d
   const packages = steps.find(step => step.name === 'Package the selected release channel')
   assert.equal(packages.run.trim(), 'pnpm --filter @ningbainb/dsh-desktop pack:win')
   assert.equal(packages.env.DSH_DESKTOP_UPDATE_CHANNEL, '${{ steps.release.outputs.channel }}')
+  const publish = steps.find(step => step.uses === 'softprops/action-gh-release@v2')
+  assert.deepEqual(publish.with.files.trim().split(/\r?\n/u), [
+    'apps/dsh-desktop/dist/${{ fromJSON(steps.release.outputs.assets).win32.installer }}',
+    'apps/dsh-desktop/dist/${{ fromJSON(steps.release.outputs.assets).win32.blockmap }}',
+    'apps/dsh-desktop/dist/${{ steps.release.outputs.updater_channel }}.yml',
+    'apps/dsh-desktop/dist/SHA256SUMS.txt',
+    'apps/dsh-desktop/dist/release-manifest.json',
+  ])
 
   const directory = await mkdtemp(join(tmpdir(), 'desktop-beta-metadata-'))
   context.after(() => rm(directory, { recursive: true, force: true }))
   for (const folder of ['scripts', 'website', 'apps/dsh-desktop/src']) await mkdir(join(directory, folder), { recursive: true })
-  for (const file of ['scripts/desktop-release-metadata.mjs', 'website/desktop-release-version.mjs', 'apps/dsh-desktop/src/release-channel-contract.mjs']) {
+  for (const file of ['scripts/desktop-release-metadata.mjs', 'website/desktop-release-version.mjs', 'apps/dsh-desktop/src/release-channel-contract.mjs',
+    'apps/dsh-desktop/src/desktop-distribution-layout.mjs']) {
     await copyFile(new URL('../' + file, import.meta.url), join(directory, file))
   }
   const version = '6.1.0-preview.2'
@@ -120,7 +130,14 @@ test('the actual Beta workflow command resolves a prerelease with no installed d
   const output = join(directory, 'valid-output')
   const result = launch('push', betaRef, output)
   assert.equal(result.status, 0, result.stderr)
-  assert.equal(await readFile(output, 'utf8'), `version=${version}\nchannel=beta\nupdater_channel=beta\nprerelease=true\n`)
+  assert.equal(await readFile(output, 'utf8'), `version=${version}\nchannel=beta\nupdater_channel=beta\nprerelease=true\nassets=${JSON.stringify(desktopDistributionLayout(version))}\n`)
+  const previewOutput = join(directory, 'preview-output')
+  const preview = spawnSync(process.execPath, [command[1], '--assets'], {
+    cwd: directory, encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, GITHUB_OUTPUT: previewOutput },
+  })
+  assert.equal(preview.status, 0, preview.stderr)
+  assert.equal(await readFile(previewOutput, 'utf8'), `version=${version}\nassets=${JSON.stringify(desktopDistributionLayout(version))}\n`)
   for (const [event, ref] of [['workflow_dispatch', betaRef], ['push', stableRef],
     ['push', 'refs/tags/desktop-beta-v6.1.0-PREVIEW.2'], ['push', 'refs/tags/desktop-beta-v6.1.0-preview.3']]) {
     const refused = join(directory, 'no-release-output')
@@ -139,4 +156,21 @@ test('Beta publication accepts exact prerelease versions and rejects malformed v
     assert.throws(() => classifyDesktopBetaReleaseMetadata({ eventName: 'push', ref: `refs/tags/desktop-beta-v${version}`, version }),
       /exact prerelease version/u)
   }
+})
+
+test('asset-only metadata accepts a Preview version and emits no publication flag', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'desktop-assets-metadata-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const version = '6.1.0-preview.2'
+  const invoke = (value, output) => spawnSync(process.execPath, [fileURLToPath(moduleURL), '--assets', value], {
+    encoding: 'utf8', windowsHide: true,
+    env: { ...process.env, GITHUB_EVENT_NAME: 'push', GITHUB_REF: 'refs/tags/desktop-v0.0.0', GITHUB_OUTPUT: output },
+  })
+  const output = join(directory, 'github-output')
+  const result = invoke(version, output)
+  assert.equal(result.status, 0, result.stderr)
+  assert.equal(await readFile(output, 'utf8'), `version=${version}\nassets=${JSON.stringify(desktopDistributionLayout(version))}\n`)
+  const refused = join(directory, 'refused-output')
+  assert.notEqual(invoke('../6.1.0', refused).status, 0)
+  await assert.rejects(readFile(refused), { code: 'ENOENT' })
 })
