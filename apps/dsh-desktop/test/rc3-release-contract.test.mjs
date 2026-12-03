@@ -8,8 +8,8 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('next Desktop has an unambiguous candidate version and exact official Alpha.2 core', () => {
-  assert.equal(manifest.version, '6.0.0')
+test('Desktop 6.1.0 retains the exact official Alpha.2 core', () => {
+  assert.equal(manifest.version, '6.1.0')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.2.3-alpha.2')

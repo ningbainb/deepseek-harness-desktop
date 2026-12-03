@@ -121,7 +121,8 @@ test('release guide stores share one claim and retain the pending notice for a d
   const second = new ReleaseGuideStore({ path })
   assert.deepEqual(await Promise.all([first.claim(RELEASE_GUIDE_VERSION), second.claim(RELEASE_GUIDE_VERSION)]), [true, false])
 
-  const otherRelease = { pendingVersion: '6.1.0', progressVersion: '6.1.0', completedTurns: ['a'.repeat(64)] }
+  const otherVersion = RELEASE_GUIDE_VERSION === '6.0.0' ? '6.1.0' : '6.0.0'
+  const otherRelease = { pendingVersion: otherVersion, progressVersion: otherVersion, completedTurns: ['a'.repeat(64)] }
   await writeFile(path, JSON.stringify({ schemaVersion: 1, shownVersions: [], ...otherRelease }))
   assert.equal(await second.markSeen(RELEASE_GUIDE_VERSION), true)
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {

@@ -147,7 +147,8 @@ test('direct startup keeps full profile materialization inside the coordinator-o
   const source = await readFile(new URL('../src/electron-app.mjs', import.meta.url), 'utf8')
   assert.doesNotMatch(source, /prepared\s*=\s*await\s+prepareDesktopRuntimeInputs/u)
   assert.doesNotMatch(source, /prepareProfile:\s*\(\)\s*=>\s*ensureDesktopProfile/u)
-  assert.match(source, /const ensureProfile = \(\) => ensureProfileForMode\('full'\)/u)
+  assert.match(source, /const ensureProfile = options => ensureProfileForMode\('full', options\)/u)
+  assert.match(source, /const fullRuntimeProvider = new DshRuntimeProvider\(\{\s*controller: rawRuntimeController,\s*ensureProfile,/u)
 })
 
 test('runtime transport telemetry shares the Electron startup scope', async () => {
