@@ -11,6 +11,8 @@ import { DESKTOP_UPDATE_PROVIDER } from '../src/release-downloads.mjs'
 const stableTag = 'desktop-v6.0.1'
 const betaTag = 'desktop-beta-v6.2.0-preview.2'
 const olderBetaTag = 'desktop-beta-v6.1.0-rc.1'
+const atomPath = '/ningbainb/deepseek-harness-desktop/releases.atom'
+const latestPath = '/ningbainb/deepseek-harness-desktop/releases/latest'
 const setupFor = version => `DeepSeek-Harness-Desktop-Setup-${version}-x64.exe`
 const feed = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom">
   ${[stableTag, olderBetaTag, 'v99.0.0', betaTag].map(tag => `<entry>
@@ -98,6 +100,45 @@ test('Beta discovery rejects metadata whose version differs from the selected re
   const { updater } = await fixture(t, { [metadataPath(betaTag, 'beta')]: metadata('6.8.0-beta.1') })
   updater.channel = 'beta'
   updater.allowPrerelease = true
+  await assert.rejects(updater.getUpdateInfoAndProvider(), { code: 'ERR_UPDATER_INVALID_UPDATE_INFO' })
+})
+
+for (const allowPrerelease of [false, true]) {
+  test(`an unavailable Atom feed cannot block Stable discovery (allowPrerelease=${allowPrerelease})`, async t => {
+    const { updater, requests } = await fixture(t, {
+      [atomPath]: Object.assign(new Error('fixture Atom rate limit'), { statusCode: 429 }),
+    })
+    updater.channel = allowPrerelease ? 'beta' : 'latest'
+    updater.allowPrerelease = allowPrerelease
+    assert.equal((await updater.getUpdateInfoAndProvider()).info.tag, stableTag)
+    assert.ok(requests.includes(latestPath))
+    assert.ok(requests.includes(metadataPath(stableTag, 'stable')))
+  })
+}
+
+test('a stalled Atom request is cancelled while the canonical Stable release remains usable', async t => {
+  const { updater, cancellations } = await fixture(t, { [atomPath]: new Promise(() => {}) })
+  updater.channel = 'latest'
+  updater.allowPrerelease = false
+  const fixtureTimer = new AbortController()
+  t.after(() => fixtureTimer.abort())
+  const result = await Promise.race([updater.getUpdateInfoAndProvider(), delay(5_000, undefined, { signal: fixtureTimer.signal })])
+  assert.equal(result?.info.tag, stableTag)
+  assert.equal(cancellations.get(atomPath)?.cancelled, true)
+})
+
+test('Stable discovery ignores a canonical non-Desktop release and uses the published Desktop tag', async t => {
+  const { updater, requests } = await fixture(t, { [latestPath]: JSON.stringify({ tag_name: 'v99.0.0' }) })
+  updater.channel = 'latest'
+  updater.allowPrerelease = false
+  assert.equal((await updater.getUpdateInfoAndProvider()).info.tag, stableTag)
+  assert.deepEqual(requests.filter(path => path.includes('/download/')), [metadataPath(stableTag, 'stable')])
+})
+
+test('Stable discovery rejects metadata whose version differs from the selected release tag', async t => {
+  const { updater } = await fixture(t, { [metadataPath(stableTag, 'stable')]: metadata('6.8.0') })
+  updater.channel = 'latest'
+  updater.allowPrerelease = false
   await assert.rejects(updater.getUpdateInfoAndProvider(), { code: 'ERR_UPDATER_INVALID_UPDATE_INFO' })
 })
 

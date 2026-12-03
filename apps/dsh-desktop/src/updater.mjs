@@ -4,6 +4,7 @@ import { lstat, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import { classifyUpdateError, updateDiagnostic } from './update-diagnostics.mjs'
+import { applyElectronProxyConfiguration } from './network-proxy.mjs'
 
 import { emitBestEffort } from './best-effort-events.mjs'
 import {
@@ -405,6 +406,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleError(error, forceVisible = false) {
+    if (this.status.phase === 'ready' && !this.installing) return
     if (this.#retryChangedChannel()) return
     if (this.downloading && this.downloadRouter?.shouldDeferError?.(error)) {
       this.#logUpdateDiagnostic('retrying', error)
@@ -539,7 +541,7 @@ export async function targetVolumeUpdaterCache(installDirectory) {
   return undefined
 }
 
-export async function loadElectronAutoUpdater(app, { configuration } = {}) {
+export async function loadElectronAutoUpdater(app, { configuration, updateProxy, log } = {}) {
   const electronUpdater = await import('electron-updater')
   let updater
   if (process.platform === 'win32' && app?.isPackaged) {
@@ -569,6 +571,9 @@ export async function loadElectronAutoUpdater(app, { configuration } = {}) {
     }
   }
   updater ??= electronUpdater.autoUpdater || electronUpdater.default?.autoUpdater
+  if (updateProxy !== undefined) {
+    await applyElectronProxyConfiguration(updater.netSession, updateProxy, { scope: 'update', log })
+  }
   if (configuration) {
     const { configureDesktopReleaseProvider } = await import('./desktop-github-updates.mjs')
     configureDesktopReleaseProvider(updater, configuration)

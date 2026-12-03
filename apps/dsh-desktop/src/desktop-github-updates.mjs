@@ -10,7 +10,9 @@ const { GitHubProvider } = updaterRequire('./out/providers/GitHubProvider.js')
 const { parseUpdateInfo } = updaterRequire('./out/providers/Provider.js')
 const { CancellationToken, newError, parseXml } = updaterRequire('builder-util-runtime')
 const releasesUrl = `${DESKTOP_GITHUB_REPOSITORY}/releases`
-const STABLE_LOOKUP_TIMEOUT_MS = 3_000
+const PRIMARY_LOOKUP_TIMEOUT_MS = 15_000
+const SUPPLEMENTAL_LOOKUP_TIMEOUT_MS = 3_000
+const UPDATE_METADATA_TIMEOUT_MS = 20_000
 
 function desktopReleases(feed) {
   const releases = new Map()
@@ -31,19 +33,19 @@ class DesktopGitHubProvider extends GitHubProvider {
     this.metadataPlatform = runtimeOptions.platform
   }
 
-  async lookupLatestStable() {
+  async requestWithDeadline(url, { accept, timeoutMs }) {
     const cancellation = new CancellationToken()
     let timer
     try {
       const deadline = new Promise((_, reject) => {
         timer = setTimeout(() => {
-          reject(newError('Timed out looking up latest Stable Desktop release', 'ETIMEDOUT'))
+          reject(newError('Timed out reading Desktop update metadata', 'ETIMEDOUT'))
           cancellation.cancel()
-        }, STABLE_LOOKUP_TIMEOUT_MS)
+        }, timeoutMs)
         timer.unref?.()
       })
       return await Promise.race([
-        this.httpRequest(new URL(`${releasesUrl}/latest`), { Accept: 'application/json' }, cancellation),
+        this.httpRequest(url, accept ? { Accept: accept } : undefined, cancellation),
         deadline,
       ])
     } finally {
@@ -52,44 +54,61 @@ class DesktopGitHubProvider extends GitHubProvider {
   }
 
   async getLatestVersion() {
-    if (!this.desktopUpdater.allowPrerelease) return super.getLatestVersion()
-
-    const cancellation = new CancellationToken()
+    const allowBeta = this.desktopUpdater.allowPrerelease
     const [atom, latest] = await Promise.allSettled([
-      this.httpRequest(new URL(`${releasesUrl}.atom`), { Accept: 'application/atom+xml' }, cancellation),
-      this.lookupLatestStable(),
+      this.requestWithDeadline(new URL(`${releasesUrl}.atom`), {
+        accept: 'application/atom+xml',
+        timeoutMs: allowBeta ? PRIMARY_LOOKUP_TIMEOUT_MS : SUPPLEMENTAL_LOOKUP_TIMEOUT_MS,
+      }),
+      this.requestWithDeadline(new URL(`${releasesUrl}/latest`), {
+        accept: 'application/json',
+        timeoutMs: allowBeta ? SUPPLEMENTAL_LOOKUP_TIMEOUT_MS : PRIMARY_LOOKUP_TIMEOUT_MS,
+      }),
     ])
-    if (atom.status === 'rejected') throw atom.reason
-    let releases
-    try {
-      releases = desktopReleases(parseXml(atom.value))
-    } catch {
-      throw newError('Cannot parse Desktop releases feed', 'ERR_UPDATER_INVALID_RELEASE_FEED')
+    let releases = new Map()
+    let atomError
+    if (atom.status === 'fulfilled') {
+      try {
+        releases = desktopReleases(parseXml(atom.value))
+      } catch {
+        atomError = newError('Cannot parse Desktop releases feed', 'ERR_UPDATER_INVALID_RELEASE_FEED')
+      }
+    } else {
+      atomError = atom.reason
     }
 
+    let canonicalStableTag
     let stableLookupError
     if (latest.status === 'fulfilled') {
       try {
         const tag = JSON.parse(latest.value)?.tag_name
         const version = stableDesktopVersionFromTag(tag)
-        if (version && !releases.has(tag)) releases.set(tag, { tag, version, channel: 'stable' })
+        if (version) {
+          canonicalStableTag = tag
+          if (!releases.has(tag)) releases.set(tag, { tag, version, channel: 'stable' })
+        }
       } catch {
         stableLookupError = newError('Cannot parse the latest Stable Desktop release', 'ERR_UPDATER_INVALID_RELEASE_FEED')
       }
     } else if (latest.reason?.statusCode !== 404) {
       stableLookupError = latest.reason
     }
-    if (releases.size === 0) {
-      throw stableLookupError ?? newError('No published Desktop versions on GitHub', 'ERR_UPDATER_NO_PUBLISHED_VERSIONS')
+    const candidates = [...releases.values()]
+      .filter(release => allowBeta || release.channel === 'stable')
+      .sort((a, b) => semver.rcompare(a.version, b.version))
+    if (!allowBeta && canonicalStableTag) {
+      const index = candidates.findIndex(release => release.tag === canonicalStableTag)
+      candidates.unshift(...candidates.splice(index, 1))
     }
-
-    const candidates = [...releases.values()].sort((a, b) => semver.rcompare(a.version, b.version))
+    if (candidates.length === 0) {
+      throw stableLookupError ?? atomError ?? newError('No published Desktop versions on GitHub', 'ERR_UPDATER_NO_PUBLISHED_VERSIONS')
+    }
     for (const release of candidates) {
       const filename = updaterMetadataFileFor(release.channel, this.metadataPlatform)
       const url = new URL(`${DESKTOP_GITHUB_ASSET_BASE}${release.tag}/${filename}`)
       let raw
       try {
-        raw = await this.httpRequest(url, undefined, cancellation)
+        raw = await this.requestWithDeadline(url, { timeoutMs: UPDATE_METADATA_TIMEOUT_MS })
       } catch (error) {
         // The Windows Beta workflow may lack assets for another platform.
         if (error?.statusCode === 404) continue

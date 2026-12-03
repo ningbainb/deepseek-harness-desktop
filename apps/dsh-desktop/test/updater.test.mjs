@@ -147,6 +147,19 @@ test('a late download failure or progress event cannot undo a retry or a ready u
   controller.dispose()
 })
 
+test('a late updater error cannot hide an already downloaded installer', async t => {
+  const { controller, updater } = createHarness()
+  t.after(() => controller.dispose())
+  await controller.check({ manual: true })
+  updater.emit('update-available', { version: '1.1.0' })
+  updater.emit('update-downloaded', { version: '1.1.0' })
+  updater.emit('error', Object.assign(new Error('late connection reset'), { code: 'ECONNRESET' }))
+  assert.equal(controller.getStatus().phase, 'ready')
+  assert.equal(controller.getStatus().version, '1.1.0')
+  assert.equal(await controller.install(), true)
+  assert.equal(updater.installs, 1)
+})
+
 test('switching channels during a check waits for the old feed and checks the new one', async () => {
   const successes = []
   const { controller, updater } = createHarness({
@@ -859,4 +872,26 @@ test('Windows packaged updater with volume cache initializes a usable httpExecut
   const updater = await loadElectronAutoUpdater(fakeApp)
   assert.equal(typeof updater.httpExecutor?.request, 'function')
   assert.equal(updater.createProviderRuntimeOptions().executor, updater.httpExecutor)
+
+  const { AppUpdater } = await import('electron-updater')
+  const updateProxy = { mode: 'fixed_servers', proxyRules: 'http://proxy.example:8080' }
+  const proxyStarted = Promise.withResolvers()
+  const proxyApplied = Promise.withResolvers()
+  const setProxy = t.mock.fn(() => {
+    proxyStarted.resolve()
+    return proxyApplied.promise
+  })
+  t.mock.getter(AppUpdater.prototype, 'netSession', () => ({ setProxy }))
+  let ready = false
+  const configured = loadElectronAutoUpdater(fakeApp, { updateProxy }).then(result => {
+    ready = true
+    return result
+  })
+  t.after(() => proxyApplied.resolve())
+  await Promise.race([configured, proxyStarted.promise])
+  assert.equal(setProxy.mock.callCount(), 1)
+  assert.deepEqual(setProxy.mock.calls[0].arguments, [updateProxy])
+  assert.equal(ready, false)
+  proxyApplied.resolve()
+  await configured
 })

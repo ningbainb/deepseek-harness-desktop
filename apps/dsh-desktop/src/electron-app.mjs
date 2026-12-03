@@ -3398,7 +3398,11 @@ export async function startElectronApp(metadata) {
       const configuration = app.isPackaged
         ? await loadVerifiedPackagedUpdateConfiguration(join(process.resourcesPath, 'app-update.yml'))
         : undefined
-      autoUpdater = await loadElectronAutoUpdater(app, { configuration })
+      autoUpdater = await loadElectronAutoUpdater(app, {
+        configuration,
+        updateProxy: networkPlan.update,
+        log: (line) => logStore.append(`[updater] ${line}`),
+      })
       rendererPrivacy.attach(autoUpdater.netSession)
     } catch (error) {
       autoUpdater = undefined
