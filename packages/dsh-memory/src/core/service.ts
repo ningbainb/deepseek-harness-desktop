@@ -27,7 +27,7 @@ import {
 } from './schema.ts'
 import { memoryScopeMatches, rankMemories, type MemoryQuery, type RankedMemory } from './rank.ts'
 import { matchesRecallScope, rankIndexedMemories, renderMemoryRecall, type MemoryRecallMatch, type MemoryRecallSummary, type MemorySearchMatch } from './recall.ts'
-import { MemoryStore, MemoryStoreError } from '../store.ts'
+import { MemoryStore } from '../store.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
 import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord, type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSelection } from './memory-sync.ts'
 import { renderMemoryItems } from './rank.ts'
@@ -413,7 +413,10 @@ export class MemoryService {
       if (!item || ignored() || isExpired(item, this.now()) || generation !== this.generations.get(owner)
         || !this.targetContext(context, item)) return { ok: true, value: undefined }
       return { ok: true, value: toPublicMemoryItem(item) }
-    } catch { return this.denied('store-unavailable') }
+    } catch {
+      this.invalidateIfCurrent(owner, generation)
+      return this.denied('store-unavailable')
+    }
   }
 
   private async loadRecall(context: MemoryRequestContext, query: string): Promise<MemoryReadResult<MemoryRecallMatch[]>> {
@@ -453,7 +456,10 @@ export class MemoryService {
       this.recalls.set(key, { owner, loadedAt: this.now(), matches: visible })
       while (this.recalls.size > MEMORY_RECALL_CACHE_LIMIT) this.recalls.delete(this.recalls.keys().next().value!)
       return { ok: true, value: visible }
-    } catch { return this.denied('store-unavailable') }
+    } catch {
+      this.invalidateIfCurrent(owner, generation)
+      return this.denied('store-unavailable')
+    }
   }
 
   private recallKey(context: MemoryRequestContext, query: string): string {
@@ -882,9 +888,9 @@ export class MemoryService {
     if (cached !== undefined && this.now() - (this.loadedAt.get(principalId) ?? 0) <= MEMORY_CACHE_TTL_MS) return cached
     const active = this.loading.get(principalId)
     if (active !== undefined) return active
-    const generation = this.generations.get(principalId) ?? 0
+    const generation = this.generations.get(principalId)
     const request = this.store.load(principalId).then(snapshot => {
-      if ((this.generations.get(principalId) ?? 0) !== generation) return this.cache.get(principalId)
+      if (this.generations.get(principalId) !== generation) return this.cache.get(principalId)
       // A newer disk snapshot supersedes both matching and empty recall results.
       // Recall can run before the first full snapshot has been loaded.
       const changed = cached
@@ -893,10 +899,9 @@ export class MemoryService {
       if (changed) this.invalidate(principalId)
       this.cacheSnapshot(principalId, snapshot)
       return snapshot
-    }).catch(error => {
-      if ((this.generations.get(principalId) ?? 0) === generation) this.cache.delete(principalId)
-      if (error instanceof MemoryStoreError) this.report('store-unavailable')
-      else this.report('store-unavailable')
+    }).catch(() => {
+      this.invalidateIfCurrent(principalId, generation)
+      this.report('store-unavailable')
       return undefined
     }).finally(() => { this.loading.delete(principalId) })
     this.loading.set(principalId, request)
@@ -907,6 +912,10 @@ export class MemoryService {
     this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1)
     this.cache.delete(principalId)
     this.clearRecall(principalId)
+  }
+
+  private invalidateIfCurrent(principalId: PrincipalId, generation: number | undefined): void {
+    if (this.generations.get(principalId) === generation) this.invalidate(principalId)
   }
 
   private cacheSnapshot(principalId: PrincipalId, snapshot: MemorySnapshot): void {

@@ -323,6 +323,7 @@
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",
         "memory-list-refresh-invalidates-positive-and-empty-recall-after-external-edit",
+        "memory-read-failures-invalidate-cached-prompt-recall",
         "memory-sqlite-migration-preserves-legacy-owner-snapshots-with-utf8-bom",
         "memory-suggestion-confirms-only-once-across-overlapping-windows",
         "memory-l0-l1-l2-disclosure-is-bounded-and-scoped-to-the-current-session",

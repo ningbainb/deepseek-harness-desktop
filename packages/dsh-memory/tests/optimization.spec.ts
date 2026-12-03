@@ -96,6 +96,27 @@ describe('memory reliability and visible controls', () => {
     expect(service.prepare(session, 'typescript', true)).toContain('typescript')
   })
 
+  it.each(['list', 'search', 'read'] as const)('drops cached recall after a failed %s and recovers when storage returns', async operation => {
+    const { service, context, session, store, tick } = await fixture()
+    const saved = await service.save(context, { scope: 'global', content: 'release manual' })
+    tick(6_000)
+    await service.preloadRecall(session, 'release')
+    expect(service.prepareRecall(session, 'release', true)).toContain('release manual')
+    tick(5_000)
+    const filename = store.filenameForPrincipal(owner)
+    await writeFile(filename, '{broken')
+    const result = operation === 'list' ? await service.list(session)
+      : operation === 'search' ? await service.searchRecall(session, 'deployment')
+      : await service.readRecall(session, 'release', saved.id, saved.updatedAt)
+    expect(result).toEqual({ ok: false, warning: { code: 'store-unavailable' } })
+    expect(service.prepareRecall(session, 'release', true)).toBe('')
+    expect(await service.searchRecall(session, 'release')).toEqual({ ok: false, warning: { code: 'store-unavailable' } })
+
+    await writeFile(filename, JSON.stringify({ version: 1, items: [{ ...saved, content: 'release automatic', updatedAt: saved.updatedAt + 1 }] }))
+    expect(await service.searchRecall(session, 'release')).toMatchObject({ ok: true, value: [{ summary: 'release automatic' }] })
+    expect(service.prepareRecall(session, 'release', true)).toContain('release automatic')
+  })
+
   it.each([true, false])('recalls an external edit after a regular list read (previous list loaded: %s)', async previouslyLoaded => {
     const { service, session, store, tick } = await fixture()
     const other = new MemoryStore({ rootDir: store.rootDir })
