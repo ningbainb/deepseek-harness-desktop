@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
 import { mkdir, mkdtemp, rename, rm, rmdir, stat, utimes, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -111,12 +113,21 @@ test('batch import maps one external project to one DSH workspace and keeps ever
     assert.equal(progress.filter((event) => event.phase === 'item-complete').length, 2)
 
     const adapter = service.discovery.getAdapter('claude-code')
-    const hashTranscript = t.mock.method(adapter, 'fingerprint')
+    const openTranscript = t.mock.method(fs, 'createReadStream')
+    syncBuiltinESMExports()
     const peekTranscript = t.mock.method(adapter, '_peekSession')
-    const oneSession = await service.createBatchPreviewPlan({ sourceKind: 'claude-code', sessionRefs: [sessionFiles[0]] })
+    let oneSession
+    let openedPaths
+    try {
+      oneSession = await service.createBatchPreviewPlan({ sourceKind: 'claude-code', sessionRefs: [sessionFiles[0]] })
+      openedPaths = openTranscript.mock.calls.map(call => call.arguments[0]).filter(path => sessionFiles.includes(path))
+    } finally {
+      openTranscript.mock.restore()
+      syncBuiltinESMExports()
+    }
     assert.equal(oneSession.totalSessions, 1)
     assert.equal(oneSession.alreadyImportedCount, 1)
-    assert.deepEqual(hashTranscript.mock.calls.map(call => call.arguments[0]), [sessionFiles[0]])
+    assert.deepEqual(openedPaths, [sessionFiles[0]])
     assert.deepEqual(peekTranscript.mock.calls.map(call => call.arguments[0]), [sessionFiles[0]])
     peekTranscript.mock.resetCalls()
     const capped = await service.createBatchPreviewPlan({
@@ -124,7 +135,6 @@ test('batch import maps one external project to one DSH workspace and keeps ever
     })
     assert.equal(capped.totalSessions, 1)
     assert.deepEqual(peekTranscript.mock.calls.map(call => call.arguments[0]).sort(), [...sessionFiles].sort())
-    hashTranscript.mock.restore()
     peekTranscript.mock.restore()
 
     const cancelledPreview = await service.createBatchPreviewPlan({ sourceKind: 'claude-code' })

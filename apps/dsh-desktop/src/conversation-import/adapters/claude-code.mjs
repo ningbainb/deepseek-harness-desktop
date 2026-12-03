@@ -221,8 +221,8 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
         const fileStats = await stat(filePath).catch(() => null)
         if (!fileStats) continue
 
-        const peek = await this._peekSession(filePath)
-        const fp = options.deferFingerprints ? '' : await this.fingerprint(filePath).catch(() => '')
+        const captureFingerprint = !options.deferFingerprints || options.shouldFingerprintSession?.(filePath) === true
+        const peek = await this._peekSession(filePath, captureFingerprint && fileStats.size <= IMPORT_LIMITS.MAX_FILE_SIZE_BYTES)
 
         results.push({
           sessionRef: filePath,
@@ -232,7 +232,8 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
           updatedAt: Math.round(fileStats.mtimeMs),
           messageCount: peek.messageCount || 0,
           status: peek.status || ADAPTER_STATUS.RECOGNIZED,
-          fingerprint: fp,
+          fingerprint: peek.fingerprint,
+          fingerprintFromPeek: captureFingerprint,
         })
       }
     } catch {
@@ -626,13 +627,14 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
     }
   }
 
-  async _peekSession(filePath) {
+  async _peekSession(filePath, captureFingerprint = false) {
     let title = ''
     let snippet = ''
     let messageCount = 0
     let isPartial = false
 
     const stream = createReadStream(filePath)
+    const digest = captureFingerprint ? trackTranscript(stream) : null
     const boundedStream = createBoundedLineStream(stream, {
       maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
     })
@@ -670,6 +672,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
       snippet: snippet || title,
       messageCount,
       status: isPartial ? ADAPTER_STATUS.PARTIALLY_READABLE : ADAPTER_STATUS.RECOGNIZED,
+      fingerprint: digest && stream.readableEnded && stream.bytesRead <= IMPORT_LIMITS.MAX_FILE_SIZE_BYTES ? digest() : '',
     }
   }
 

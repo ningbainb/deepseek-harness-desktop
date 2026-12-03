@@ -107,6 +107,7 @@ export class ConversationImportService {
       includeAll: includeAll !== false,
       sourceRoots,
       deferFingerprints: true,
+      fingerprintSelection: true,
       selection,
     })
     const ledgerSnapshot = await this.ledger.readSnapshot()
@@ -133,7 +134,9 @@ export class ConversationImportService {
       for (const session of sessions) {
         selection.markSeen(projectKey, session.sessionRef)
         const sourceSessionId = session.sessionId || sessionIdFromRef(session.sessionRef)
-        const fingerprint = session.fingerprint && !ledgerSnapshot.hasSource(project.sourceKind, sourceSessionId)
+        // An empty fingerprint from the peek represents an incomplete snapshot.
+        // Reading the path again here could bind a stale title to new bytes.
+        const fingerprint = session.fingerprintFromPeek || (session.fingerprint && !ledgerSnapshot.hasSource(project.sourceKind, sourceSessionId))
           ? session.fingerprint
           : await adapter.fingerprint(session.sessionRef).catch(() => '')
         if (ledgerSnapshot.findReusableImport(project.sourceKind, sourceSessionId, fingerprint)) {

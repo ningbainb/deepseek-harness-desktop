@@ -136,6 +136,37 @@ test('batch preview and discovery detect edited content behind an unchanged file
   assert.equal(session.targetSessionId, 'existing')
 })
 
+test('Claude batch preview rejects a same-size rewrite after reading its displayed title', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-import-batch-snapshot-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const project = join(home, 'projects', 'example')
+  await mkdir(project, { recursive: true })
+  const sessionRef = join(project, 'live.jsonl')
+  const sourceKind = 'claude-code'
+  const service = new ConversationImportService({ dshHome: home, claudeRootDir: home, currentWorkspaceDir: project })
+  const rewrite = async content => {
+    await writeFile(sessionRef, JSON.stringify({ cwd: project, role: 'user', content }))
+    await utimes(sessionRef, 1700000000, 1700000000)
+    return stat(sessionRef)
+  }
+  const initial = await rewrite('first')
+  const adapter = service.discovery.getAdapter(sourceKind)
+  const peek = adapter._peekSession.bind(adapter)
+  t.mock.method(adapter, '_peekSession', async (...args) => {
+    const metadata = await peek(...args)
+    assert.equal(metadata.title, 'first')
+    const edited = await rewrite('other')
+    assert.equal(edited.size, initial.size)
+    assert.equal(edited.mtimeMs, initial.mtimeMs)
+    return metadata
+  })
+  const plan = await service.createBatchPreviewPlan({ sourceKind, sessionRefs: [sessionRef] })
+  assert.equal(plan.totalSessions, 1)
+  const result = await service.confirmAndImportBatch(plan.planId)
+  assert.match(result.results[0].error, /重新扫描/u)
+  assert.deepEqual((await service.ledger.load()).records, {})
+})
+
 test('Codex import refreshes a rewritten session index with the same size and timestamp', async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-import-index-rewrite-'))
   t.after(() => rm(home, { recursive: true, force: true }))

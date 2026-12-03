@@ -308,9 +308,11 @@ export class ExternalSourceDiscoveryService {
         try {
           sessions = sessionsByProject
             ? sessionsByProject.get(proj.projectRef) || []
-            : await adapter.discoverSessions(proj.projectRef, selectBeforeReading
-              ? { ...scanOptions, shouldReadSession: matchesSession }
-              : scanOptions)
+            : await adapter.discoverSessions(proj.projectRef, {
+              ...scanOptions,
+              shouldReadSession: selectBeforeReading ? matchesSession : null,
+              shouldFingerprintSession: options.fingerprintSelection ? matchesSession || (() => true) : null,
+            })
         } catch {
           // ignore
         }
@@ -341,6 +343,7 @@ export class ExternalSourceDiscoveryService {
             messageCount: s.messageCount,
             status: s.status,
             fingerprint: s.fingerprint,
+            fingerprintFromPeek: s.fingerprintFromPeek,
             importStatus: s.importStatus,
             importedAt: s.importedAt,
             targetSessionId: s.targetSessionId,
