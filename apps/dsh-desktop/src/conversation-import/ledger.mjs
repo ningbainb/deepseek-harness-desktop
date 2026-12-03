@@ -140,7 +140,7 @@ export class ImportLedgerStore {
     return (await this.readSnapshot()).checkSessionStatus(sourceKind, sourceSessionId, currentFingerprint)
   }
 
-  async beginImport({ importId, sourceKind, sourceSessionId, sourceFingerprint, mappingVersion = IMPORT_SCHEMA_VERSION_V2, workspaceId, sessionId, eventCount }) {
+  async beginImport({ importId, sourceKind, sourceSessionId, sourceFingerprint, mappingVersion = IMPORT_SCHEMA_VERSION_V2, workspaceId, sessionId, eventCount }, { signal } = {}) {
     const key = ImportLedgerStore.makeKey(sourceKind, sourceSessionId, sourceFingerprint, mappingVersion)
     return this._updateRecord(key, existing => {
       if (existing?.status === LEDGER_STATUS.SUCCEEDED && existing.sessionId) {
@@ -180,7 +180,7 @@ export class ImportLedgerStore {
         completedAt: undefined,
         lastAttemptAt: Date.now(),
       }
-    })
+    }, signal)
   }
 
   async commitImport({ importId, sourceKind, sourceSessionId, sourceFingerprint, mappingVersion = IMPORT_SCHEMA_VERSION_V2, workspaceId, sessionId, eventCount, transcriptHash }) {
@@ -228,11 +228,13 @@ export class ImportLedgerStore {
     })
   }
 
-  _updateRecord(key, update) {
+  _updateRecord(key, update, signal) {
     const write = this._writes.then(async () => {
+      signal?.throwIfAborted()
       await mkdir(dirname(this.ledgerPath), { recursive: true })
       return withFileLock(this.ledgerPath, async () => {
         const data = await this.load()
+        signal?.throwIfAborted()
         const previous = data.records[key]
         const record = update(previous)
         if (record !== previous) {
@@ -240,7 +242,7 @@ export class ImportLedgerStore {
           await writeFileAtomic(this.ledgerPath, JSON.stringify(next, null, 2), { mode: 0o666 })
         }
         return record
-      })
+      }, { signal })
     })
     this._writes = write.catch(() => {})
     return write

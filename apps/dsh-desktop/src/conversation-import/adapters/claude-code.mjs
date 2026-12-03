@@ -240,11 +240,13 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
     return options.includeAll === true ? sorted : sorted.slice(0, IMPORT_LIMITS.MAX_SESSIONS_PER_PROJECT)
   }
 
-  async readConversation(sessionRef, _options = {}) {
+  async readConversation(sessionRef, options = {}) {
     if (!sessionRef || typeof sessionRef !== 'string') {
       throw new TypeError('sessionRef is required')
     }
 
+    const signal = options?.signal
+    signal?.throwIfAborted()
     const fileStats = await stat(sessionRef)
     if (fileStats.size > IMPORT_LIMITS.MAX_FILE_SIZE_BYTES) {
       throw new Error(`Session file exceeds maximum allowed size: ${fileStats.size} bytes`)
@@ -273,7 +275,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
     let endedAt = Math.round(fileStats.mtimeMs)
     let maxEventsReached = false
 
-    const fileStream = createReadStream(sessionRef)
+    const fileStream = createReadStream(sessionRef, { signal })
     const digest = trackTranscript(fileStream)
     const boundedStream = createBoundedLineStream(fileStream, {
       maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
@@ -506,6 +508,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
       }
     }
 
+    signal?.throwIfAborted()
     const fp = digest()
 
     return {
@@ -551,8 +554,8 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
     }
   }
 
-  async fingerprint(sessionRef) {
-    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_FILE_SIZE_BYTES)
+  async fingerprint(sessionRef, options) {
+    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_FILE_SIZE_BYTES, options?.signal)
   }
 
   _extractText(content) {

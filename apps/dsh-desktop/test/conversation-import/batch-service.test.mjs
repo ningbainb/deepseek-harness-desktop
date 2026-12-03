@@ -236,6 +236,71 @@ test('batch import scans a selected Codex folder and groups sessions by their or
   }
 })
 
+for (const stage of ['transcript', 'fingerprint', 'ledger', 'host']) {
+  test(`batch cancellation respects the write boundary during ${stage}`, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'batch-import-cancel-'))
+    t.after(() => rm(home, { recursive: true, force: true }))
+    const project = join(home, 'projects', 'workspace')
+    await mkdir(project, { recursive: true })
+    for (const id of ['first', 'second']) {
+      await writeFile(join(project, `${id}.jsonl`), JSON.stringify({
+        cwd: project, role: 'user', content: `Import ${id} transcript`,
+      }))
+    }
+
+    const sourceKind = 'claude-code'
+    const service = new ConversationImportService({
+      dshHome: home, claudeRootDir: home, codexRootDir: home, currentWorkspaceDir: project,
+    })
+    const preview = await service.createBatchPreviewPlan({ sourceKind })
+    assert.equal(preview.totalSessions, 2)
+    const progress = []
+    service.subscribeBatchProgress(event => progress.push(event.phase))
+    let cancelledByUser
+    const cancelSecond = () => {
+      if (cancelledByUser === undefined && progress.includes('item-complete')) {
+        cancelledByUser = service.cancelBatchImport(preview.planId)
+      }
+    }
+
+    const published = []
+    t.mock.method(service.bridge, 'importConversationSession', async ({ conversation, sessionId }) => {
+      if (stage === 'host') cancelSecond()
+      published.push(conversation.source.sessionId)
+      return { ok: true, sessionId, workspaceId: 'workspace' }
+    })
+    if (stage !== 'host') {
+      const adapter = service.discovery.getAdapter(sourceKind)
+      const [target, method] = stage === 'ledger' ? [service.ledger, 'load']
+        : [adapter, stage === 'transcript' ? 'readConversation' : 'fingerprint']
+      const operation = target[method].bind(target)
+      t.mock.method(target, method, async (...args) => {
+        const result = await operation(...args)
+        cancelSecond()
+        return result
+      })
+    }
+
+    const result = await service.confirmAndImportBatch(preview.planId)
+    const expectedImports = stage === 'host' ? 2 : 1
+    assert.equal(cancelledByUser, true)
+    assert.equal(result.cancelled, true)
+    assert.equal(result.importedCount, expectedImports)
+    assert.equal(published.length, expectedImports)
+    assert.equal(result.results[1].cancelled, stage === 'host' ? undefined : true)
+    assert.deepEqual(progress, ['started', 'item-complete', stage === 'host' ? 'item-complete' : 'cancelled'])
+    const records = Object.values((await service.ledger.load()).records)
+    assert.deepEqual(records.map(row => row.sourceSessionId), published)
+    assert.ok(records.every(row => row.status === 'succeeded'))
+
+    const retryPreview = await service.createBatchPreviewPlan({ sourceKind })
+    const retry = await service.confirmAndImportBatch(retryPreview.planId)
+    assert.equal(retry.ok, true)
+    assert.equal(retry.reusedCount, expectedImports)
+    assert.equal(retry.importedCount, 2 - expectedImports)
+  })
+}
+
 async function assertSameDirectory(actual, expected) {
   assert.equal(typeof actual, 'string')
   const [actualStats, expectedStats] = await Promise.all([

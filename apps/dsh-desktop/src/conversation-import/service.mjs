@@ -298,25 +298,21 @@ export class ConversationImportService {
     try {
       this._emitBatchProgress({ planId, phase: 'started', total, completed: 0, importedCount: 0, reusedCount: 0, failedCount: 0 })
       for (const item of plan.items) {
-        if (signal.aborted) {
-          results.push({ ok: false, itemId: item.itemId, projectKey: item.projectKey, sessionRef: item.sessionRef, cancelled: true, error: '批量导入已取消' })
-          failedCount++
-          completed++
-          this._emitBatchProgress({ planId, phase: 'cancelled', total, completed, importedCount, reusedCount, failedCount, itemId: item.itemId })
-          break
-        }
-
         let result
         try {
+          signal.throwIfAborted()
           if (!item.effectiveCwd || !item.matchResult?.canImport) {
             throw new Error(item.matchResult?.message || '必须先为该原项目选择目标工作区目录')
           }
           const adapter = this.discovery.getAdapter(item.sourceKind)
           if (!adapter) throw new Error(`Unsupported source adapter: ${item.sourceKind}`)
           const safeSessionRef = await this.discovery.assertSafePath(item.sessionRef)
+          signal.throwIfAborted()
           const conversation = await adapter.readConversation(safeSessionRef, {
             rootDir: item.sourceRootDir,
+            signal,
           })
+          signal.throwIfAborted()
           if (!item.fingerprint || conversation.source.sourceFingerprint !== item.fingerprint) {
             throw new Error('源会话在预览后发生变化或无法读取，请重新扫描并预览后再导入')
           }
@@ -327,7 +323,7 @@ export class ConversationImportService {
             conversation,
             matchResult: item.matchResult,
             effectiveCwd: item.effectiveCwd,
-          })
+          }, signal)
           result = {
             ...imported,
             itemId: item.itemId,
@@ -338,6 +334,12 @@ export class ConversationImportService {
           else importedCount++
         } catch (error) {
           failedCount++
+          if (signal.aborted && (error === signal.reason || error?.cause === signal.reason)) {
+            results.push({ ok: false, itemId: item.itemId, projectKey: item.projectKey, sessionRef: item.sessionRef, cancelled: true, error: '批量导入已取消' })
+            completed++
+            this._emitBatchProgress({ planId, phase: 'cancelled', total, completed, importedCount, reusedCount, failedCount, itemId: item.itemId })
+            break
+          }
           result = {
             ok: false,
             itemId: item.itemId,
@@ -373,7 +375,7 @@ export class ConversationImportService {
     }
 
     const firstSuccess = results.find((result) => result?.ok)
-    const cancelled = signal.aborted || results.some((result) => result?.cancelled)
+    const cancelled = signal.aborted
     const workspaces = []
     const workspaceSeen = new Set()
     for (const result of results) {
@@ -577,7 +579,7 @@ export class ConversationImportService {
     }
   }
 
-  async #importPreparedConversation(plan) {
+  async #importPreparedConversation(plan, signal) {
     const { sourceKind, sessionRef, fingerprint, effectiveCwd, conversation, matchResult } = plan
     const adapter = this.discovery.getAdapter(sourceKind)
 
@@ -590,7 +592,8 @@ export class ConversationImportService {
     // snapshot instead of silently importing history that no longer matches
     // the selected row, even if its size and timestamp were preserved.
     if (fingerprint && typeof adapter?.fingerprint === 'function') {
-      const latestFingerprint = await adapter.fingerprint(sessionRef).catch(() => '')
+      const latestFingerprint = await adapter.fingerprint(sessionRef, { signal }).catch(() => '')
+      signal?.throwIfAborted()
       if (latestFingerprint !== fingerprint) {
         throw new ChangedImportSourceError('源会话在预览后发生变化，请重新扫描并预览后再导入')
       }
@@ -600,7 +603,7 @@ export class ConversationImportService {
     const sourceSessionId = conversation.source?.sessionId || sessionRef
     const requestedSessionId = makeImportSessionId(importId)
 
-    // 1. Begin ledger record
+    // Once admitted by the ledger, let the Host write and its receipt settle together.
     const beginRecord = await this.ledger.beginImport({
       importId,
       sourceKind,
@@ -609,7 +612,7 @@ export class ConversationImportService {
       workspaceId: '',
       sessionId: requestedSessionId,
       eventCount: conversation.events?.length || 0,
-    })
+    }, { signal })
     const effectiveImportId = beginRecord.importId || importId
     const effectiveSessionId = beginRecord.sessionId || makeImportSessionId(effectiveImportId)
 

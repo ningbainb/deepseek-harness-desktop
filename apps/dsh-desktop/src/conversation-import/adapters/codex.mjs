@@ -9,7 +9,7 @@ import { readdir, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
-import { Readable } from 'node:stream'
+import { addAbortSignal, Readable } from 'node:stream'
 import * as zlib from 'node:zlib'
 
 import { createBoundedLineStream } from '../bounded-lines.mjs'
@@ -63,13 +63,14 @@ function sessionIdFromRef(value) {
 }
 function createCodexReadStream(filePath, options = {}, sourceStream) {
   if (!/\.jsonl\.zst$/iu.test(filePath)) return sourceStream ?? createReadStream(filePath, options)
-  const { encoding, ...sourceOptions } = options
-  const source = sourceStream ?? createReadStream(filePath, sourceOptions)
+  const { encoding, signal, ...sourceOptions } = options
+  const source = sourceStream ?? createReadStream(filePath, { ...sourceOptions, signal })
   if (typeof zlib.createZstdDecompress !== 'function') {
     source.destroy(new Error('This Node runtime cannot read Codex .jsonl.zst archives'))
     return source
   }
   const decoder = zlib.createZstdDecompress()
+  if (signal) addAbortSignal(signal, decoder)
   source.once('error', (error) => decoder.destroy(error))
   decoder.once('close', () => source.destroy())
   source.pipe(decoder)
@@ -148,12 +149,12 @@ export class CodexAdapter extends ExternalConversationAdapter {
     }
   }
 
-  async _loadGlobalState(root) {
+  async _loadGlobalState(root, signal) {
     const threadRoots = new Map()
     const savedRoots = []
     const statePath = join(root, '.codex-global-state.json')
     try {
-      const stream = createReadStream(statePath, { encoding: 'utf8' })
+      const stream = createReadStream(statePath, { encoding: 'utf8', signal })
       const rl = createInterface({ input: stream, crlfDelay: Infinity })
       let jsonText = ''
       for await (const line of rl) {
@@ -180,14 +181,15 @@ export class CodexAdapter extends ExternalConversationAdapter {
         }
       }
     } catch {}
+    signal?.throwIfAborted()
     return { threadRoots, savedRoots }
   }
 
-  async _loadSessionIndex(root) {
+  async _loadSessionIndex(root, signal) {
     const indexMap = new Map()
     const indexPath = join(root, 'session_index.jsonl')
     try {
-      const stream = createReadStream(indexPath, { encoding: 'utf8', highWaterMark: 128 * 1024 })
+      const stream = createReadStream(indexPath, { encoding: 'utf8', highWaterMark: 128 * 1024, signal })
       const rl = createInterface({ input: stream, crlfDelay: Infinity })
       for await (const line of rl) {
         if (!line || !line.trim()) continue
@@ -202,12 +204,14 @@ export class CodexAdapter extends ExternalConversationAdapter {
         } catch {}
       }
     } catch {}
+    signal?.throwIfAborted()
     return indexMap
   }
 
-  async _getSessionIndex(root) {
+  async _getSessionIndex(root, signal) {
     const indexPath = join(root, 'session_index.jsonl')
     const current = await stat(indexPath, { bigint: true }).catch(() => undefined)
+    signal?.throwIfAborted()
     const cached = this._sessionIndexCache
     // Index rewrites can preserve the size and mtime. Track the filesystem's
     // change time and file identity as well, including atomic replacements.
@@ -221,7 +225,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
     ) {
       return cached.map
     }
-    const map = await this._loadSessionIndex(root)
+    const map = await this._loadSessionIndex(root, signal)
     this._sessionIndexCache = { root, stats: current, map }
     return map
   }
@@ -587,6 +591,8 @@ export class CodexAdapter extends ExternalConversationAdapter {
       throw new TypeError('sessionRef is required')
     }
 
+    const { signal } = options
+    signal?.throwIfAborted()
     const fileStats = await stat(sessionRef)
     if (fileStats.size > IMPORT_LIMITS.MAX_CODEX_FILE_SIZE_BYTES) {
       throw new Error(`Session file exceeds maximum allowed size: ${fileStats.size} bytes`)
@@ -594,7 +600,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
 
     const sourceSessionId = sessionIdFromRef(sessionRef)
     const sourceRoot = options.rootDir ? resolve(options.rootDir) : this.resolveRootDir()
-    const sessionIndex = await this._getSessionIndex(sourceRoot)
+    const sessionIndex = await this._getSessionIndex(sourceRoot, signal)
     const sessionIndexId = basename(sessionRef).match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/iu)?.[1]
     const indexedTitle = sessionIndexId
       ? (sessionIndex.get(sessionIndexId)?.title || sessionIndex.get(sessionIndexId.toLowerCase())?.title || '')
@@ -697,9 +703,9 @@ export class CodexAdapter extends ExternalConversationAdapter {
       return true
     }
 
-    const raw = createReadStream(sessionRef, { highWaterMark: 256 * 1024 })
+    const raw = createReadStream(sessionRef, { highWaterMark: 256 * 1024, signal })
     const digest = trackTranscript(raw)
-    const fileStream = createCodexReadStream(sessionRef, {}, raw)
+    const fileStream = createCodexReadStream(sessionRef, { signal }, raw)
     const boundedStream = createBoundedLineStream(fileStream, {
       maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
     })
@@ -1065,13 +1071,14 @@ export class CodexAdapter extends ExternalConversationAdapter {
       const idMatch = basename(sessionRef).match(/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/iu)
       if (idMatch) {
         const root = options.rootDir ? resolve(options.rootDir) : this.resolveRootDir()
-        const globalState = await this._loadGlobalState(root)
+        const globalState = await this._loadGlobalState(root, signal)
         if (globalState.threadRoots?.has(idMatch[1].toLowerCase())) {
           detectedCwd = globalState.threadRoots.get(idMatch[1].toLowerCase())
         }
       }
     }
 
+    signal?.throwIfAborted()
     const fp = digest()
 
     return {
@@ -1117,8 +1124,8 @@ export class CodexAdapter extends ExternalConversationAdapter {
     }
   }
 
-  async fingerprint(sessionRef) {
-    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_CODEX_FILE_SIZE_BYTES)
+  async fingerprint(sessionRef, options) {
+    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_CODEX_FILE_SIZE_BYTES, options?.signal)
   }
 
   _extractText(content) {

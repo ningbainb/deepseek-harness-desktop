@@ -13,12 +13,14 @@ export function trackTranscript(stream) {
   }
 }
 
-export async function fingerprintTranscript(path, limit) {
+export async function fingerprintTranscript(path, limit, signal) {
+  signal?.throwIfAborted()
   const info = await stat(path)
   if (!info.isFile() || info.size > limit) throw new Error('Unsupported transcript size or type')
-  const stream = createReadStream(path, { highWaterMark: 256 * 1024, end: limit })
+  const stream = createReadStream(path, { highWaterMark: 256 * 1024, end: limit, signal })
   const digest = trackTranscript(stream)
   await finished(stream, { cleanup: true })
+  signal?.throwIfAborted()
   if (stream.bytesRead > limit) throw new Error('Transcript exceeds the import limit')
   return digest()
 }

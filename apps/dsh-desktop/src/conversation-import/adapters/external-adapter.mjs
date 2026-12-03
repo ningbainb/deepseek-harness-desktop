@@ -46,7 +46,7 @@ export class ExternalConversationAdapter {
   /**
    * Read and parse a session into ExternalConversationV1 normalized IR.
    * @param {string} _sessionRef
-   * @param {object} [options]
+   * @param {{ rootDir?: string, signal?: AbortSignal }} [_options]
    * @returns {Promise<import('../schema.mjs').ExternalConversationV1>}
    */
   async readConversation(_sessionRef, _options = {}) {
@@ -56,9 +56,10 @@ export class ExternalConversationAdapter {
   /**
    * Compute a fast digest/fingerprint for this session to detect future updates.
    * @param {string} _sessionRef
+   * @param {{ signal?: AbortSignal }} [_options]
    * @returns {Promise<string>}
    */
-  async fingerprint(_sessionRef) {
+  async fingerprint(_sessionRef, _options = {}) {
     throw new Error('fingerprint not implemented')
   }
 }

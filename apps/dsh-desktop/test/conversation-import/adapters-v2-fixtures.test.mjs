@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import zlib, { zstdCompressSync } from 'node:zlib'
 
 import { CodexAdapter } from '../../src/conversation-import/adapters/codex.mjs'
 import { ClaudeCodeAdapter } from '../../src/conversation-import/adapters/claude-code.mjs'
@@ -28,4 +34,80 @@ test('CodexAdapter and ClaudeCodeAdapter correctly parse sanitized V2 fixtures',
   assert.equal(claudeConv.events.length, 5)
   assert.equal(claudeConv.conversation.toolCallCount, 1)
   assert.equal(claudeConv.stats.skippedEvents, 1)
+})
+
+test('both adapters stop reading and hashing when cancelled after the first file chunk', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-import-stream-cancel-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const codex = new CodexAdapter({ rootDir: root })
+  const claude = new ClaudeCodeAdapter({ rootDir: root })
+  const codexLine = JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'Synthetic message' } }) + '\n'
+  const claudeLine = JSON.stringify({ role: 'user', content: 'Synthetic message' }) + '\n'
+  const fixtures = [
+    [claude, join(root, 'claude.jsonl'), claudeLine],
+    [codex, join(root, 'codex.jsonl'), codexLine],
+    [codex, join(root, 'codex.jsonl.zst'), zstdCompressSync(Buffer.from(codexLine))],
+  ]
+
+  const createReadStream = fs.createReadStream
+  for (const [adapter, file, bytes] of fixtures) {
+    await writeFile(file, bytes)
+    for (const operation of ['readConversation', 'fingerprint']) {
+      const controller = new AbortController()
+      const replacement = t.mock.method(fs, 'createReadStream', (path, options) => {
+        const stream = createReadStream(path, options)
+        if (path === file) stream.once('data', () => controller.abort())
+        return stream
+      })
+      syncBuiltinESMExports()
+      try {
+        await assert.rejects(adapter[operation](file, { signal: controller.signal }),
+          error => controller.signal.aborted && (error === controller.signal.reason || error?.cause === controller.signal.reason))
+      } finally {
+        replacement.mock.restore()
+        syncBuiltinESMExports()
+      }
+    }
+  }
+})
+
+test('Codex cancellation stops a decoder after the compressed file has closed', { timeout: 3000 }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-import-decoder-cancel-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const file = join(root, 'codex.jsonl.zst')
+  const line = JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: 'Synthetic message' } })
+  await writeFile(file, zstdCompressSync(Buffer.from(line + '\n')))
+
+  const rawClosed = Promise.withResolvers()
+  const finishDecoder = Promise.withResolvers()
+  const decoder = zlib.createZstdDecompress()
+  const end = decoder.end.bind(decoder)
+  t.mock.method(decoder, 'end', (...args) => {
+    void finishDecoder.promise.then(() => {
+      if (!decoder.destroyed) end(...args)
+    })
+    return decoder
+  })
+  const open = fs.createReadStream
+  const fileStream = t.mock.method(fs, 'createReadStream', (path, options) => {
+    const stream = open(path, options)
+    if (path === file) stream.once('close', rawClosed.resolve)
+    return stream
+  })
+  const decoderFactory = t.mock.method(zlib, 'createZstdDecompress', () => decoder)
+  syncBuiltinESMExports()
+  const controller = new AbortController()
+  const reading = new CodexAdapter({ rootDir: root }).readConversation(file, { signal: controller.signal })
+  try {
+    await Promise.race([rawClosed.promise, reading.then(() => assert.fail('decoder finished before being released'))])
+    assert.equal(decoder.destroyed, false)
+    controller.abort()
+    assert.equal(decoder.destroyed, true)
+  } finally {
+    finishDecoder.resolve()
+    fileStream.mock.restore()
+    decoderFactory.mock.restore()
+    syncBuiltinESMExports()
+    await assert.rejects(reading, error => error === controller.signal.reason || error?.cause === controller.signal.reason)
+  }
 })

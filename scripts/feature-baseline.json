@@ -1014,6 +1014,7 @@
         "codex-conversation-import-keeps-projects-and-sessions-together-across-overlapping-scans",
         "conversation-batch-import-shares-execution-cancellation-and-desktop-notification",
         "conversation-batch-import-checks-preview-expiry-before-start-and-revalidates-each-source",
+        "conversation-batch-import-cancels-reads-before-ledger-admission-and-finishes-admitted-writes",
         "conversation-import-ledger-preserves-concurrent-receipts-and-retry-targets",
         "legacy-session-context-summary-opt-in-with-original-data-preserved",
         "desktop-skill-center-single-management-destination",
