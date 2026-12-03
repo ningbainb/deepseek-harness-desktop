@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import {
   DesktopUpdateCheckStore,
@@ -124,4 +126,43 @@ test('concurrent cooldown stores merge failures within and across channels', asy
   const restarted = new DesktopUpdateCheckStore(options)
   assert.equal((await restarted.load('stable')).consecutiveFailures, 2)
   assert.equal((await restarted.load('beta')).lastDeferralReason, 'offline')
+})
+
+test('a later successful check wins even when an older store stalls before acquiring the file lock', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-update-check-order-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'state.json')
+  const now = 1_750_000_000_000
+  const older = new DesktopUpdateCheckStore({ path, now: () => now, random: () => 0 })
+  const newer = new DesktopUpdateCheckStore({ path, now: () => now + 1000, random: () => 0 })
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const realMkdir = fsPromises.mkdir
+  let paused = false
+  const mkdir = t.mock.method(fsPromises, 'mkdir', async (target, options) => {
+    if (target === root && !paused) {
+      paused = true
+      entered.resolve()
+      await resume.promise
+    }
+    return realMkdir(target, options)
+  })
+  syncBuiltinESMExports()
+  const operations = [older.recordFailure('stable', 'network')]
+  try {
+    await Promise.race([entered.promise, operations[0].then(() => { throw new Error('First write did not wait') })])
+    operations.push(newer.recordSuccess('stable'))
+    await Promise.race([operations[1], delay(250)])
+    resume.resolve()
+    await Promise.all(operations)
+    const state = await newer.load('stable')
+    assert.equal(state.consecutiveFailures, 0)
+    assert.equal(state.lastSuccessAt, now + 1000)
+    assert.equal(state.nextAutomaticCheckAt, now + 1000 + UPDATE_CHECK_SUCCESS_INTERVAL_MS)
+  } finally {
+    resume.resolve()
+    await Promise.allSettled(operations)
+    mkdir.mock.restore()
+    syncBuiltinESMExports()
+  }
 })

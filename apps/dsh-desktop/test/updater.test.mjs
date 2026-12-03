@@ -685,13 +685,15 @@ test('repeated interrupted downloads retain their failure count after restarting
   const now = 1_750_000_000_000
   for (let attempt = 1; attempt <= 2; attempt++) {
     const scheduleStore = new DesktopUpdateCheckStore({ path, now: () => now, random: () => 0 })
+    const recordFailure = t.mock.method(scheduleStore, 'recordFailure')
     const { updater, controller } = createHarness({ scheduleStore })
     try {
       updater.downloadUpdate = async () => { throw Object.assign(new Error('interrupted transfer'), { code: 'ECONNRESET' }) }
       await controller.check({ manual: true })
       updater.emit('update-available', { version: '1.1.0' })
       await tick()
-      await scheduleStore.writeQueue
+      assert.equal(recordFailure.mock.callCount(), 1)
+      await recordFailure.mock.calls[0].result
       assert.equal(controller.getStatus().phase, 'error')
       const state = await scheduleStore.load()
       assert.equal(state.consecutiveFailures, attempt)

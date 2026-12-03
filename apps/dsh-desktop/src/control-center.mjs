@@ -1,6 +1,7 @@
-import { access, mkdir, readFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
-import { withFileLock, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { access } from 'node:fs/promises'
+import { join } from 'node:path'
+import { runOrderedFileTransaction, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { readJsonIfPresent } from './read-file-if-present.mjs'
 
 export const CONTROL_CENTER_SCHEMA_VERSION = 1
 export const CONTROL_PROVIDERS = Object.freeze({
@@ -49,6 +50,15 @@ export function normalizeControlCenterConfiguration(value) {
   }
 }
 
+async function readConfiguration(path) {
+  try {
+    return normalizeControlCenterConfiguration(await readJsonIfPresent(path))
+  } catch (error) {
+    if (error instanceof SyntaxError) return copyConfiguration()
+    throw error
+  }
+}
+
 export class ControlCenterStore {
   constructor({ path, platform = process.platform, environment = process.env, browserCandidates } = {}) {
     if (typeof path !== 'string' || path.length === 0) throw new TypeError('control center path is required')
@@ -56,31 +66,20 @@ export class ControlCenterStore {
     this.platform = platform
     this.environment = environment
     this.browserCandidates = browserCandidates
-    this.queue = Promise.resolve()
   }
 
-  async load() {
-    try {
-      return normalizeControlCenterConfiguration(JSON.parse(await readFile(this.path, 'utf8')))
-    } catch (error) {
-      if (error?.code === 'ENOENT' || error instanceof SyntaxError) return copyConfiguration()
-      throw error
-    }
+  load() {
+    return readConfiguration(this.path)
   }
 
   #commit(change, { replace = false } = {}) {
-    const operation = this.queue.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true })
-      return withFileLock(this.path, async () => {
-        const current = replace ? undefined : await this.load()
-        const configuration = change(current)
-        const changed = configuration !== current
-        if (changed) await writeJsonAtomic(this.path, configuration, { mode: 0o600 })
-        return { configuration, changed }
-      })
+    return runOrderedFileTransaction(this.path, async path => {
+      const current = replace ? undefined : await readConfiguration(path)
+      const configuration = change(current)
+      const changed = configuration !== current
+      if (changed) await writeJsonAtomic(path, configuration, { mode: 0o600 })
+      return { configuration, changed }
     })
-    this.queue = operation.catch(() => {})
-    return operation
   }
 
   async save(value) {

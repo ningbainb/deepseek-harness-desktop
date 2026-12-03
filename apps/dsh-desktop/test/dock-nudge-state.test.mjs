@@ -36,6 +36,29 @@ test('dismissal hides the nudge for the rest of the current app launch', async (
   }
 })
 
+test('simultaneous launches share the same three-display budget', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-dock-shared-budget-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'state.json')
+  const stores = Array.from({ length: 5 }, () => new DockNudgeStore({ path }))
+  const claims = await Promise.all(stores.map(store => store.claimLaunch()))
+  assert.equal(claims.filter(Boolean).length, DOCK_NUDGE_LAUNCH_LIMIT)
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).shownLaunches, DOCK_NUDGE_LAUNCH_LIMIT)
+  assert.equal(await new DockNudgeStore({ path }).claimLaunch(), false)
+})
+
+test('a transient failure leaves the same launch eligible to retry', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-dock-retry-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const blocked = join(root, 'profile')
+  await writeFile(blocked, 'fixture')
+  const store = new DockNudgeStore({ path: join(blocked, 'state.json') })
+  await assert.rejects(store.claimLaunch())
+  await rm(blocked)
+  assert.equal(await store.claimLaunch(), true)
+  assert.equal(await store.dismiss(), true)
+})
+
 test('malformed state suppresses only the nudge without blocking the Dock entry', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-dock-corrupt-'))
   const path = join(directory, 'state.json')

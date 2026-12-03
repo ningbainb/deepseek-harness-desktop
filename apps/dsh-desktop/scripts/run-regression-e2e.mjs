@@ -425,6 +425,7 @@ const CORE_SUITES = [
       'test/dock-settings-fixture.test.mjs',
       'test/dock-settings-close.test.mjs',
       'test/dock-settings-save.test.mjs',
+      'test/dock-nudge-state.test.mjs',
       'test/control-center.test.mjs',
       'test/desktop-data-location.test.mjs',
       'test/desktop-data-migration.test.mjs',

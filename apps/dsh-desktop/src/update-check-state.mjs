@@ -1,7 +1,5 @@
-import { mkdir, readFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
-
-import { withFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writePrivateJson } from './atomic-write-adapter.mjs'
+import { readJsonIfPresent } from './read-file-if-present.mjs'
 import { DEFAULT_UPDATE_CHANNEL, UPDATE_CHANNELS } from './release-channel-contract.mjs'
 
 export const UPDATE_CHECK_SUCCESS_INTERVAL_MS = 6 * 60 * 60 * 1000
@@ -78,6 +76,15 @@ function backoffFor(errorType, consecutiveFailures) {
   return schedule[Math.min(Math.max(1, consecutiveFailures), schedule.length) - 1]
 }
 
+async function readCadence(path, { tolerateReadErrors = false } = {}) {
+  try {
+    return await readJsonIfPresent(path)
+  } catch (error) {
+    if (tolerateReadErrors || error instanceof SyntaxError) return undefined
+    throw error
+  }
+}
+
 /**
  * Desktop-owned automatic update cadence. The file contains only bounded
  * timestamps and fixed error categories per release channel. Manual checks are
@@ -91,20 +98,10 @@ export class DesktopUpdateCheckStore {
     this.path = path
     this.now = now
     this.random = random
-    this.writeQueue = Promise.resolve()
-  }
-
-  async #read({ tolerateReadErrors = false } = {}) {
-    try {
-      return JSON.parse(await readFile(this.path, 'utf8'))
-    } catch (error) {
-      if (tolerateReadErrors || error?.code === 'ENOENT' || error instanceof SyntaxError) return undefined
-      throw error
-    }
   }
 
   async load(channel = DEFAULT_UPDATE_CHANNEL) {
-    return normalizeUpdateCheckState(await this.#read({ tolerateReadErrors: true }), channel)
+    return normalizeUpdateCheckState(await readCadence(this.path, { tolerateReadErrors: true }), channel)
   }
 
   async shouldCheck(channel = DEFAULT_UPDATE_CHANNEL) {
@@ -158,21 +155,16 @@ export class DesktopUpdateCheckStore {
 
   #update(channel, transform) {
     const safeChannel = CHANNELS.has(channel) ? channel : DEFAULT_UPDATE_CHANNEL
-    const operation = this.writeQueue.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
-      return withFileLock(this.path, async () => {
-        const raw = await this.#read()
-        const current = normalizeUpdateCheckState(raw, safeChannel)
-        const next = normalizeUpdateCheckState(transform(current, this.now()), safeChannel)
-        const channels = Object.fromEntries(UPDATE_CHANNELS.map(candidate => [
-          candidate,
-          cadenceFields(candidate === safeChannel ? next : normalizeUpdateCheckState(raw, candidate)),
-        ]))
-        await writePrivateJson(this.path, { schemaVersion: 2, channels })
-        return next
-      })
-    })
-    this.writeQueue = operation.catch(() => {})
-    return operation
+    return runOrderedFileTransaction(this.path, async path => {
+      const raw = await readCadence(path)
+      const current = normalizeUpdateCheckState(raw, safeChannel)
+      const next = normalizeUpdateCheckState(transform(current, this.now()), safeChannel)
+      const channels = Object.fromEntries(UPDATE_CHANNELS.map(candidate => [
+        candidate,
+        cadenceFields(candidate === safeChannel ? next : normalizeUpdateCheckState(raw, candidate)),
+      ]))
+      await writePrivateJson(path, { schemaVersion: 2, channels })
+      return next
+    }, { dirMode: 0o700 })
   }
 }
