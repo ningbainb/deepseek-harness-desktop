@@ -3,17 +3,90 @@
  * Safely discovers and aggregates projects and sessions from all registered adapters.
  */
 
-import { realpath, stat } from 'node:fs/promises'
+import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 import { ClaudeCodeAdapter } from './adapters/claude-code.mjs'
 import { CodexAdapter } from './adapters/codex.mjs'
-import { ADAPTER_STATUS, IMPORT_LIMITS, SOURCE_KINDS } from './schema.mjs'
+import { ADAPTER_STATUS, SOURCE_KINDS } from './schema.mjs'
 
 export function sourcePathKey(sourceKind, rootDir, path) {
   const sourceRoot = typeof rootDir === 'string' && rootDir ? resolve(rootDir) : rootDir
   return [sourceKind || '', sourceRoot || '', path || ''].join('\u001f')
+}
+
+function scopedSessionKey(projectKey, sessionRef) {
+  return JSON.stringify([projectKey, sessionRef])
+}
+
+function legacyScopedSession(ref) {
+  if (typeof ref !== 'string' || !ref.startsWith('["')) return null
+  try {
+    const pair = JSON.parse(ref)
+    if (Array.isArray(pair) && pair.length === 2 && pair.every(value => typeof value === 'string')
+      && scopedSessionKey(...pair) === ref) {
+      return { projectKey: pair[0], sessionRef: pair[1] }
+    }
+  } catch {}
+  return null
+}
+
+export function createBatchSelection({ sourceKind, projectRefs, sessionRefs }) {
+  const wantedProjects = Array.isArray(projectRefs) && projectRefs.length > 0
+    ? new Set(projectRefs.map(entry => {
+      if (entry && typeof entry === 'object') {
+        return entry.sourceKind
+          ? sourcePathKey(entry.sourceKind, entry.rootDir || entry.sourceRootDir, entry.projectRef)
+          : entry.projectRef
+      }
+      return String(entry)
+    }))
+    : null
+  const hasSessionFilter = Array.isArray(sessionRefs) && sessionRefs.length > 0
+  const wantedSessions = new Set()
+  const scopedProjectsByPath = new Map()
+  const scopedProjects = new Set()
+  const pendingScopedSessions = new Map()
+  for (const entry of hasSessionFilter ? sessionRefs : []) {
+    const reportsMissing = typeof entry?.projectKey === 'string' && typeof entry.sessionRef === 'string'
+    const scoped = reportsMissing ? entry : legacyScopedSession(entry)
+    if (scoped) {
+      const { projectKey, sessionRef } = scoped
+      if (reportsMissing) pendingScopedSessions.set(scopedSessionKey(projectKey, sessionRef), { projectKey, sessionRef })
+      const keys = scopedProjectsByPath.get(sessionRef) || []
+      keys.push(projectKey)
+      scopedProjectsByPath.set(sessionRef, keys)
+      scopedProjects.add(projectKey)
+    } else if (entry && typeof entry === 'object') {
+      wantedSessions.add(entry.sourceKind ? `${entry.sourceKind}\u001f${entry.sessionRef || ''}` : entry.sessionRef)
+    } else {
+      wantedSessions.add(String(entry))
+    }
+  }
+  const matchesSessionPath = (kind, path) => !hasSessionFilter
+    || wantedSessions.has(`${kind}\u001f${path}`) || wantedSessions.has(path)
+  return {
+    sourceKind,
+    hasSessionFilter,
+    // An inventory that derives projects from transcripts needs all its rows for cross-project recency.
+    canFilterInventory: hasSessionFilter && (
+      (!wantedSessions.size && scopedProjects.size === 1)
+      || Boolean(sourceKind && (sessionRefs.length === 1 || wantedProjects?.size === 1))
+    ),
+    includesProject: project => !wantedProjects || wantedProjects.has(project.projectKey)
+      || wantedProjects.has(project.projectRef)
+      || wantedProjects.has(sourcePathKey(project.sourceKind, undefined, project.projectRef)),
+    sourcePathFilter(kind, rootDir) {
+      const scope = sourcePathKey(kind, rootDir)
+      return path => matchesSessionPath(kind, path)
+        || scopedProjectsByPath.get(path)?.some(key => key.startsWith(scope))
+    },
+    includesSession: (project, path) => scopedProjectsByPath.get(path)?.includes(project.projectKey)
+      || matchesSessionPath(project.sourceKind, path),
+    markSeen: (projectKey, sessionRef) => pendingScopedSessions.delete(scopedSessionKey(projectKey, sessionRef)),
+    remainingScopedSessions: () => [...pendingScopedSessions.values()],
+  }
 }
 
 export class ExternalSourceDiscoveryService {
@@ -169,6 +242,9 @@ export class ExternalSourceDiscoveryService {
       ? options.sourceRoots
       : undefined
     const includeAll = options?.includeAll === true
+    const selection = options?.selection
+    // The capped inventory keeps its existing order of capping, then filtering.
+    const selectBeforeReading = includeAll && selection?.hasSessionFilter
     const sourcesSummary = []
     const projectsGrouped = []
 
@@ -181,6 +257,7 @@ export class ExternalSourceDiscoveryService {
       } catch {
         rootDir = undefined
       }
+      if (selection?.sourceKind && selection.sourceKind !== id) continue
       const probeRes = await this.probeSource(id, rootDir).catch(() => ({ available: false, rootDir }))
       if (!probeRes.available) {
         sourcesSummary.push({
@@ -203,7 +280,9 @@ export class ExternalSourceDiscoveryService {
       let sessionsByProject
       try {
         if (adapter.discoverInventory) {
-          ({ projects, sessionsByProject } = await adapter.discoverInventory(scanOptions))
+          ({ projects, sessionsByProject } = await adapter.discoverInventory(selectBeforeReading && selection.canFilterInventory
+            ? { ...scanOptions, shouldReadSession: selection.sourcePathFilter(id, scanOptions.rootDir) }
+            : scanOptions))
         } else {
           projects = await adapter.discoverProjects(scanOptions)
         }
@@ -211,25 +290,40 @@ export class ExternalSourceDiscoveryService {
         // ignore
       }
 
+      let totalProjects = 0
       let totalSessions = 0
 
       for (const proj of projects) {
+        const project = {
+          sourceKind: id,
+          rootDir: scanOptions.rootDir,
+          projectRef: proj.projectRef,
+          projectKey: sourcePathKey(id, scanOptions.rootDir, proj.projectRef),
+        }
+        if (selection && !selection.includesProject(project)) continue
+        const matchesSession = selection?.hasSessionFilter
+          ? path => selection.includesSession(project, path)
+          : null
         let sessions = []
         try {
           sessions = sessionsByProject
             ? sessionsByProject.get(proj.projectRef) || []
-            : await adapter.discoverSessions(proj.projectRef, scanOptions)
+            : await adapter.discoverSessions(proj.projectRef, selectBeforeReading
+              ? { ...scanOptions, shouldReadSession: matchesSession }
+              : scanOptions)
         } catch {
           // ignore
         }
+        if (matchesSession) {
+          sessions = sessions.filter(session => matchesSession(session.sessionRef))
+          if (sessions.length === 0) continue
+        }
+        totalProjects++
         totalSessions += sessions.length
 
         projectsGrouped.push({
-          sourceKind: id,
+          ...project,
           sourceDisplayName: adapter.displayName,
-          rootDir: scanOptions.rootDir,
-          projectRef: proj.projectRef,
-          projectKey: sourcePathKey(id, scanOptions.rootDir, proj.projectRef),
           displayName: proj.displayName,
           originalCwd: proj.originalCwd,
           sessionCount: sessions.length,
@@ -258,7 +352,7 @@ export class ExternalSourceDiscoveryService {
         sourceKind: id,
         displayName: adapter.displayName,
         available: true,
-        projectCount: projects.length,
+        projectCount: totalProjects,
         sessionCount: totalSessions,
         rootDir: scanOptions.rootDir,
       })

@@ -7,7 +7,7 @@
 import { randomUUID } from 'node:crypto'
 
 import { ContextReconstructor } from './context-reconstructor.mjs'
-import { ExternalSourceDiscoveryService, sourcePathKey } from './discovery.mjs'
+import { createBatchSelection, ExternalSourceDiscoveryService, sourcePathKey } from './discovery.mjs'
 import { ImportLedgerStore } from './ledger.mjs'
 import { ProjectMatcher } from './project-matcher.mjs'
 import { Redactor } from './redaction.mjs'
@@ -102,55 +102,21 @@ export class ConversationImportService {
    * import so a large source folder does not duplicate all history in memory.
    */
   async createBatchPreviewPlan({ sourceKind, projectRefs, sessionRefs, manualMappings = {}, includeAll = true, sourceRoots } = {}) {
+    const selection = createBatchSelection({ sourceKind, projectRefs, sessionRefs })
     const discoveryResult = await this.discovery.discoverSelected({
       includeAll: includeAll !== false,
       sourceRoots,
       deferFingerprints: true,
+      selection,
     })
     const ledgerSnapshot = await this.ledger.readSnapshot()
-    const wantedProjects = Array.isArray(projectRefs) && projectRefs.length > 0
-      ? new Set(projectRefs.map(entry => {
-        if (entry && typeof entry === 'object') {
-          return entry.sourceKind
-            ? sourcePathKey(entry.sourceKind, entry.rootDir || entry.sourceRootDir, entry.projectRef)
-            : entry.projectRef
-        }
-        return String(entry)
-      }))
-      : null
-    const selectedProjects = discoveryResult.projects.filter((project) => {
-      if (sourceKind && project.sourceKind !== sourceKind) return false
-      if (!wantedProjects) return true
-      return wantedProjects.has(project.projectKey) || wantedProjects.has(project.projectRef)
-        || wantedProjects.has(sourcePathKey(project.sourceKind, undefined, project.projectRef))
-    })
-    const pendingScopedSessions = new Map()
-    const wantedSessions = Array.isArray(sessionRefs) && sessionRefs.length > 0
-      ? new Set(sessionRefs.map(entry => {
-        if (typeof entry?.projectKey === 'string' && typeof entry.sessionRef === 'string') {
-          const key = JSON.stringify([entry.projectKey, entry.sessionRef])
-          pendingScopedSessions.set(key, { projectKey: entry.projectKey, sessionRef: entry.sessionRef })
-          return key
-        }
-        if (entry && typeof entry === 'object') {
-          return entry.sourceKind ? `${entry.sourceKind}\u001f${entry.sessionRef || ''}` : entry.sessionRef
-        }
-        return String(entry)
-      }))
-      : null
 
     const projectPlans = []
     const items = []
     const workspaceGroups = new Map()
     let alreadyImportedCount = 0
-    for (const project of selectedProjects) {
-      const { projectKey } = project
-      const sessions = project.sessions || []
-      const selectedSessions = wantedSessions
-        ? sessions.filter(({ sessionRef }) => wantedSessions.has(JSON.stringify([projectKey, sessionRef]))
-          || wantedSessions.has(`${project.sourceKind}\u001f${sessionRef}`) || wantedSessions.has(sessionRef))
-        : sessions
-      if (wantedSessions && selectedSessions.length === 0) continue
+    for (const project of discoveryResult.projects) {
+      const { projectKey, sessions } = project
       const manualProjectCwd = resolveManualMapping(manualMappings, projectKey, project.projectRef)
       const matchResult = await ProjectMatcher.matchProject(
         {
@@ -164,8 +130,8 @@ export class ConversationImportService {
         : undefined
       const adapter = this.discovery.getAdapter(project.sourceKind)
       let alreadyImportedInProject = 0
-      for (const session of selectedSessions) {
-        pendingScopedSessions.delete(JSON.stringify([projectKey, session.sessionRef]))
+      for (const session of sessions) {
+        selection.markSeen(projectKey, session.sessionRef)
         const sourceSessionId = session.sessionId || sessionIdFromRef(session.sessionRef)
         const fingerprint = session.fingerprint && !ledgerSnapshot.hasSource(project.sourceKind, sourceSessionId)
           ? session.fingerprint
@@ -202,7 +168,7 @@ export class ConversationImportService {
       }
       group.projectKeys.push(projectKey)
       group.projectNames.push(project.displayName)
-      group.sessionCount += selectedSessions.length
+      group.sessionCount += sessions.length
       group.alreadyImportedCount += alreadyImportedInProject
       group.requiresManualSelection ||= matchResult.requiresManualSelection || !matchResult.canImport
       workspaceGroups.set(workspaceKey, group)
@@ -216,14 +182,14 @@ export class ConversationImportService {
         displayName: project.displayName,
         originalCwd: project.originalCwd,
         effectiveCwd,
-        sessionCount: selectedSessions.length,
+        sessionCount: sessions.length,
         alreadyImportedCount: alreadyImportedInProject,
         requiresManualSelection: matchResult.requiresManualSelection || !matchResult.canImport,
         matchResult: publicMatchResult(matchResult),
       })
     }
 
-    const unavailableSessions = [...pendingScopedSessions.values()]
+    const unavailableSessions = selection.remainingScopedSessions()
     const unavailableMappings = Object.fromEntries(unavailableSessions.flatMap(({ projectKey }) => {
       const target = resolveManualMapping(manualMappings, projectKey)
       return target ? [[projectKey, target]] : []

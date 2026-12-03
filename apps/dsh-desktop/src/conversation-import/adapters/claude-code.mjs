@@ -216,6 +216,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
       for (const entry of entries) {
         if (!entry.isFile() || (!entry.name.endsWith('.jsonl') && !entry.name.endsWith('.json'))) continue
         const filePath = join(projectRef, entry.name)
+        if (options.shouldReadSession && !options.shouldReadSession(filePath)) continue
 
         const fileStats = await stat(filePath).catch(() => null)
         if (!fileStats) continue

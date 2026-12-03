@@ -110,12 +110,22 @@ test('batch import maps one external project to one DSH workspace and keeps ever
     assert.notEqual(workspaces[0].sessionIds[0], workspaces[0].sessionIds[1])
     assert.equal(progress.filter((event) => event.phase === 'item-complete').length, 2)
 
-    const hashTranscript = t.mock.method(service.discovery.getAdapter('claude-code'), 'fingerprint')
+    const adapter = service.discovery.getAdapter('claude-code')
+    const hashTranscript = t.mock.method(adapter, 'fingerprint')
+    const peekTranscript = t.mock.method(adapter, '_peekSession')
     const oneSession = await service.createBatchPreviewPlan({ sourceKind: 'claude-code', sessionRefs: [sessionFiles[0]] })
     assert.equal(oneSession.totalSessions, 1)
     assert.equal(oneSession.alreadyImportedCount, 1)
     assert.deepEqual(hashTranscript.mock.calls.map(call => call.arguments[0]), [sessionFiles[0]])
+    assert.deepEqual(peekTranscript.mock.calls.map(call => call.arguments[0]), [sessionFiles[0]])
+    peekTranscript.mock.resetCalls()
+    const capped = await service.createBatchPreviewPlan({
+      sourceKind: 'claude-code', sessionRefs: [sessionFiles[0]], includeAll: false,
+    })
+    assert.equal(capped.totalSessions, 1)
+    assert.deepEqual(peekTranscript.mock.calls.map(call => call.arguments[0]).sort(), [...sessionFiles].sort())
     hashTranscript.mock.restore()
+    peekTranscript.mock.restore()
 
     const cancelledPreview = await service.createBatchPreviewPlan({ sourceKind: 'claude-code' })
     const stopAfterFirst = service.subscribeBatchProgress((event) => {
@@ -156,7 +166,7 @@ test('batch import maps one external project to one DSH workspace and keeps ever
   }
 })
 
-test('batch import scans a selected Codex folder and groups sessions by their original cwd', async () => {
+test('batch import scans a selected Codex folder and groups sessions by their original cwd', async t => {
   const tempDir = await mkdtemp(join(tmpdir(), 'batch-codex-service-'))
   try {
     const sourceRoot = join(tempDir, 'selected-codex')
@@ -231,6 +241,22 @@ test('batch import scans a selected Codex folder and groups sessions by their or
     assert.equal(preview.canImport, true)
     assert.equal(preview.workspaces.length, 1)
     await assertSameDirectory(preview.workspaces[0].targetPath, targetWorkspace)
+
+    const archived = join(sourceRoot, 'archived_sessions', 'archived.jsonl')
+    const peekTranscript = t.mock.method(service.discovery.getAdapter('codex'), '_peekSessionFast')
+    const oneArchive = await service.createBatchPreviewPlan({ sourceKind: 'codex', sessionRefs: [archived] })
+    assert.equal(oneArchive.totalSessions, 1)
+    await assertSameDirectory(oneArchive.workspaces[0].targetPath, targetWorkspace)
+    assert.deepEqual(peekTranscript.mock.calls.map(call => call.arguments[0]), [archived])
+    peekTranscript.mock.resetCalls()
+    const staleProjectKey = ['codex', join(tempDir, 'old-codex'), targetWorkspace].join('\u001f')
+    const pendingArchive = await service.createBatchPreviewPlan({
+      sessionRefs: [{ projectKey: staleProjectKey, sessionRef: archived }],
+    })
+    assert.equal(pendingArchive.unavailableSessionCount, 1)
+    assert.equal(pendingArchive.totalSessions, 0)
+    assert.equal(peekTranscript.mock.callCount(), 0)
+    peekTranscript.mock.restore()
 
     const result = await service.confirmAndImportBatch(preview.planId)
     assert.equal(result.ok, true)
@@ -307,6 +333,30 @@ for (const stage of ['transcript', 'fingerprint', 'ledger', 'host']) {
     assert.equal(retry.importedCount, 2 - expectedImports)
   })
 }
+
+test('Codex multi-project preview keeps project recency from the full inventory', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'batch-import-project-order-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const sessions = join(home, 'sessions')
+  const firstProject = join(home, 'recent-project')
+  const secondProject = join(home, 'older-project')
+  await Promise.all([sessions, firstProject, secondProject].map(dir => mkdir(dir)))
+  const writeTranscript = async (id, cwd, seconds) => {
+    const path = join(sessions, `${id}.jsonl`)
+    await writeFile(path, [
+      { type: 'session_meta', payload: { cwd } },
+      { type: 'event_msg', payload: { type: 'user_message', message: id } },
+    ].map(event => JSON.stringify(event)).join('\n'))
+    await utimes(path, seconds, seconds)
+    return path
+  }
+  const first = await writeTranscript('selected-older', firstProject, 1700000001)
+  const second = await writeTranscript('selected-newer', secondProject, 1700000002)
+  await writeTranscript('unselected-most-recent', firstProject, 1700000003)
+  const service = new ConversationImportService({ dshHome: home, codexRootDir: home, claudeRootDir: home })
+  const preview = await service.createBatchPreviewPlan({ sourceKind: 'codex', sessionRefs: [second, first] })
+  assert.deepEqual(preview.projects.map(project => project.projectRef), [firstProject, secondProject])
+})
 
 test('batch retry selects failed and unattempted sessions and keeps the selected target', async t => {
   const home = await mkdtemp(join(tmpdir(), 'batch-import-retry-'))
@@ -427,6 +477,7 @@ test('source-qualified project and session selectors isolate shared paths while 
     { sessionRefs: [{ sourceKind: 'codex', sessionRef }] },
     { sessionRefs: [`codex\u001f${sessionRef}`] },
     { sessionRefs: [{ projectKey: codex.projectKey, sessionRef }] },
+    { sessionRefs: [JSON.stringify([codex.projectKey, sessionRef])] },
   ]) {
     const preview = await service.createBatchPreviewPlan(request)
     assert.deepEqual(preview.projects.map(project => project.projectKey), [codex.projectKey])
@@ -447,6 +498,13 @@ test('source-qualified project and session selectors isolate shared paths while 
   const changed = await service.createBatchPreviewPlan({ projectRefs: [codex.projectKey] })
   assert.equal(changed.totalSessions, 1)
   assert.equal(changed.alreadyImportedCount, 0, 'a cached inventory fingerprint cannot prove a prior import is reusable')
+
+  const claude = service.discovery.getAdapter('claude-code')
+  const readOtherSource = t.mock.method(claude, 'discoverProjects')
+  const chosenClaudeRoot = join(home, 'new-claude')
+  await service.createBatchPreviewPlan({ sourceKind: 'codex', sourceRoots: { 'claude-code': chosenClaudeRoot } })
+  assert.equal(service.getSourceRoots()['claude-code'], chosenClaudeRoot)
+  assert.equal(readOtherSource.mock.callCount(), 0)
 })
 
 async function assertSameDirectory(actual, expected) {

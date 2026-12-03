@@ -1018,6 +1018,7 @@
         "conversation-batch-import-retry-keeps-pending-sessions-and-approved-destinations",
         "conversation-import-scans-and-selects-projects-by-source-and-root-identity",
         "conversation-batch-import-fingerprints-only-sessions-in-the-preview",
+        "conversation-batch-import-applies-exact-session-selection-before-reading-transcripts",
         "conversation-import-search-and-selection-keep-the-source-session-identity",
         "conversation-import-search-shares-transcript-reading-and-releases-streams-on-early-match",
         "conversation-import-search-enforces-per-source-byte-concurrency-and-match-budgets",

@@ -408,7 +408,8 @@ export class CodexAdapter extends ExternalConversationAdapter {
     // Codex moves older conversations to archived_sessions without changing
     // their transcript format, so excluding that directory would violate the
     // folder-level "import all" contract.
-    const allFiles = await collectCodexSessionFiles(root)
+    const files = await collectCodexSessionFiles(root)
+    const allFiles = options.shouldReadSession ? files.filter(options.shouldReadSession) : files
 
     // Process files in batches with bounded concurrency to prevent EMFILE
     const batchSize = 32

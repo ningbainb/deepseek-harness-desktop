@@ -2778,7 +2778,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | session | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 231 | create |
 | session | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 233 | get |
 | session | apps/dsh-desktop/test/conversation-import/batch-service.test.mjs | 50 | get |
-| session | apps/dsh-desktop/test/conversation-import/batch-service.test.mjs | 209 | get |
+| session | apps/dsh-desktop/test/conversation-import/batch-service.test.mjs | 219 | get |
 | session | apps/dsh-desktop/test/conversation-import/host-persistence.test.mjs | 80 | get |
 | session | apps/dsh-desktop/test/manual-compaction.test.mjs | 84 | create |
 | session | apps/dsh-desktop/test/primary-control-approval.test.mjs | 28 | create |
