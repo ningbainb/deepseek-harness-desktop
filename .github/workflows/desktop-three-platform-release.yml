@@ -422,10 +422,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-${{ needs.metadata.outputs.version }}-*
-          path: preflight-assets
+          path: native-assets
           merge-multiple: true
       - name: Verify native artifacts and write QA receipt
-        run: node scripts/finalize-three-platform-receipts.mjs preflight preflight-assets "$DSH_DESKTOP_VERSION"
+        run: node scripts/finalize-three-platform-receipts.mjs preflight native-assets "$DSH_DESKTOP_VERSION" preflight-assets
       - name: Preserve three-platform preflight evidence
         uses: actions/upload-artifact@v4
         with:
@@ -475,7 +475,7 @@ jobs:
           run-id: ${{ inputs.verified_run }}
           github-token: ${{ github.token }}
           pattern: desktop-${{ needs.metadata.outputs.version }}-*
-          path: release-assets
+          path: native-assets
           merge-multiple: true
       - uses: actions/download-artifact@v4
         with:
@@ -487,7 +487,7 @@ jobs:
         env:
           RELEASE_COMMIT: ${{ steps.preflight.outputs.commit }}
           PREFLIGHT_ATTEMPT: ${{ steps.preflight.outputs.attempt }}
-        run: node scripts/validate-three-platform-promotion.mjs assets release-assets preflight-qa
+        run: node scripts/validate-three-platform-promotion.mjs assets native-assets preflight-qa release-assets
       - uses: actions/checkout@v4
         with:
           ref: ${{ steps.preflight.outputs.commit }}
@@ -535,10 +535,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           pattern: desktop-${{ needs.metadata.outputs.version }}-*
-          path: release-assets
+          path: native-assets
           merge-multiple: true
       - name: Verify complete asset set and write combined checksums
-        run: node scripts/finalize-three-platform-receipts.mjs native release-assets "$DSH_DESKTOP_VERSION"
+        run: node scripts/finalize-three-platform-receipts.mjs native native-assets "$DSH_DESKTOP_VERSION" release-assets
       - uses: softprops/action-gh-release@v2
         with:
           name: DeepSeek Harness Desktop ${{ needs.metadata.outputs.version }} 正式版

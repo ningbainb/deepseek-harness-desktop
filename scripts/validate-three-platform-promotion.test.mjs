@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -16,6 +16,7 @@ const version = '5.3.5'
 const platformJobs = ['windows', 'macos', 'linux']
 const runNode = promisify(execFile)
 const finalizeScript = fileURLToPath(new URL('./finalize-three-platform-receipts.mjs', import.meta.url))
+const promotionScript = fileURLToPath(new URL('./validate-three-platform-promotion.mjs', import.meta.url))
 
 function sourceFixture() {
   return {
@@ -61,7 +62,11 @@ async function assetFixture(context) {
   const checksum = 'SHA256SUMS.txt'
   const nativeReceipts = [describe('SHA256SUMS-windows.txt', rows[0]), describe('SHA256SUMS-macos.txt', rows.slice(1, 3).join('')),
     describe('SHA256SUMS-linux.txt', rows[3])]
-  const manifest = { schemaVersion: 1, version, channel: 'stable', files: [files[0], describe(checksum, rows[0])] }
+  const feed = `version: ${version}\n`
+  const blockmap = `${setup}.blockmap`
+  const manifest = { schemaVersion: 1, version, channel: 'stable', files: [
+    files[0], describe(checksum, rows[0]), describe('latest.yml', feed), describe(blockmap, 'blockmap'),
+  ] }
   const nativeManifest = JSON.stringify(manifest, null, 2) + '\n'
   manifest.files[1] = describe(checksum, rows.join(''))
   const combinedManifest = JSON.stringify(manifest, null, 2) + '\n'
@@ -71,8 +76,8 @@ async function assetFixture(context) {
     combinedChecksums: describe(checksum, rows.join('')), releaseManifest: describe('release-manifest.json', combinedManifest) }
   await Promise.all([
     ...installerNames.map(file => writeFile(join(nativeDirectory, file), file)),
-    writeFile(join(nativeDirectory, 'latest.yml'), `version: ${version}\n`),
-    writeFile(join(nativeDirectory, `${setup}.blockmap`), 'blockmap'),
+    writeFile(join(nativeDirectory, 'latest.yml'), feed),
+    writeFile(join(nativeDirectory, blockmap), 'blockmap'),
     writeFile(join(nativeDirectory, checksum), rows[0]),
     writeFile(join(nativeDirectory, nativeReceipts[1].file), rows.slice(1, 3).join('')),
     writeFile(join(nativeDirectory, nativeReceipts[2].file), rows[3]),
@@ -82,35 +87,40 @@ async function assetFixture(context) {
     writeFile(join(qaDirectory, checksum), rows.join('')),
     writeFile(join(qaDirectory, 'preflight-receipt.json'), JSON.stringify(receipt)),
   ])
-  return { nativeDirectory, qaDirectory, installerNames, version, commit, runId, attempt: 1, rows }
+  return { nativeDirectory, qaDirectory, outputDirectory: join(directory, 'promoted'), installerNames, version, commit, runId, attempt: 1, rows }
 }
 
 test('promotion verifies exact preflight bytes and preserves original checksums', async context => {
   const fixture = await assetFixture(context)
   await prepareVerifiedReleaseAssets(fixture)
-  assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS-windows.txt'), 'utf8'), fixture.rows[0])
-  assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows.join(''))
+  assert.equal(await readFile(join(fixture.outputDirectory, 'SHA256SUMS-windows.txt'), 'utf8'), fixture.rows[0])
+  assert.equal(await readFile(join(fixture.outputDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows.join(''))
+  assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows[0])
 })
 
 test('preflight, tag publication and verified promotion produce the same public manifest', async context => {
   const fixture = await assetFixture(context)
   const preflightDirectory = join(fixture.qaDirectory, '..', 'preflight')
   const tagDirectory = join(fixture.qaDirectory, '..', 'tag')
-  await Promise.all([cp(fixture.nativeDirectory, preflightDirectory, { recursive: true }),
-    cp(fixture.nativeDirectory, tagDirectory, { recursive: true })])
   const env = { ...process.env, GITHUB_SHA: commit, GITHUB_RUN_ID: runId, GITHUB_RUN_ATTEMPT: '1',
     GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_REF: 'refs/heads/main', DSH_DESKTOP_PUBLISH: 'false',
     DSH_DESKTOP_NATIVE_RESULTS: JSON.stringify(Object.fromEntries(platformJobs.map(platform => [platform, { result: 'success' }]))) }
-  await runNode(process.execPath, [finalizeScript, 'preflight', preflightDirectory, version], { env })
-  await runNode(process.execPath, [finalizeScript, 'native', tagDirectory, version], {
+  await runNode(process.execPath, [finalizeScript, 'preflight', fixture.nativeDirectory, version, preflightDirectory], { env })
+  await runNode(process.execPath, [finalizeScript, 'native', fixture.nativeDirectory, version, tagDirectory], {
     env: { ...env, GITHUB_EVENT_NAME: 'push', GITHUB_REF: `refs/tags/desktop-v${version}`, DSH_DESKTOP_PUBLISH: 'true' },
   })
   const receipt = JSON.parse(await readFile(join(preflightDirectory, 'preflight-receipt.json'), 'utf8'))
   assert.deepEqual(receipt.userInstallers, [fixture.installerNames[0], fixture.installerNames[1], fixture.installerNames[3]])
   assert.deepEqual(receipt.internalUpdaterFiles, [fixture.installerNames[2]])
-  await prepareVerifiedReleaseAssets({ ...fixture, qaDirectory: preflightDirectory })
+  assert.deepEqual((await readdir(preflightDirectory)).toSorted(), [
+    'SHA256SUMS-linux.txt', 'SHA256SUMS-macos.txt', 'SHA256SUMS-windows.txt',
+    'SHA256SUMS.txt', 'preflight-receipt.json', 'release-manifest.json',
+  ].toSorted())
+  await runNode(process.execPath, [promotionScript, 'assets', fixture.nativeDirectory, preflightDirectory, fixture.outputDirectory], {
+    env: { ...env, RELEASE_VERSION: version, RELEASE_COMMIT: commit, PREFLIGHT_RUN_ID: runId, PREFLIGHT_ATTEMPT: '1' },
+  })
   for (const file of ['release-manifest.json', 'SHA256SUMS.txt', 'SHA256SUMS-windows.txt']) {
-    const expected = await readFile(join(fixture.nativeDirectory, file))
+    const expected = await readFile(join(fixture.outputDirectory, file))
     assert.deepEqual(await readFile(join(preflightDirectory, file)), expected)
     assert.deepEqual(await readFile(join(tagDirectory, file)), expected)
   }
@@ -120,11 +130,17 @@ test('native finalization rejects a partial platform checksum before editing pub
   const fixture = await assetFixture(context)
   const manifest = await readFile(join(fixture.nativeDirectory, 'release-manifest.json'))
   await writeFile(join(fixture.nativeDirectory, 'SHA256SUMS-macos.txt'), fixture.rows[1])
-  await assert.rejects(runNode(process.execPath, [finalizeScript, 'native', fixture.nativeDirectory, version], {
+  await assert.rejects(runNode(process.execPath, [finalizeScript, 'native', fixture.nativeDirectory, version, fixture.outputDirectory], {
     env: { ...process.env, GITHUB_SHA: commit },
   }), /native checksum entry count mismatch/u)
   assert.deepEqual(await readFile(join(fixture.nativeDirectory, 'release-manifest.json')), manifest)
   assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows[0])
+  assert.deepEqual((await readdir(join(fixture.nativeDirectory, '..'))).toSorted(), ['native', 'qa'])
+  await writeFile(join(fixture.nativeDirectory, 'SHA256SUMS-macos.txt'), fixture.rows.slice(1, 3).join(''))
+  await runNode(process.execPath, [finalizeScript, 'native', fixture.nativeDirectory, version, fixture.outputDirectory], {
+    env: { ...process.env, GITHUB_SHA: commit },
+  })
+  assert.equal(await readFile(join(fixture.outputDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows.join(''))
 })
 
 test('promotion with corrupt archived checksums leaves the downloaded manifest and Windows checksums intact', async context => {
@@ -147,3 +163,72 @@ for (const mutation of ['wrong commit', 'other attempt', 'tampered installer', '
     await assert.rejects(prepareVerifiedReleaseAssets(fixture))
   })
 }
+
+test('tag finalization keeps downloaded assets unchanged and writes a separate complete output', async context => {
+  const fixture = await assetFixture(context)
+  const output = join(fixture.nativeDirectory, '..', 'published')
+  const names = (await readdir(fixture.nativeDirectory)).toSorted()
+  const source = await Promise.all(names.map(file => readFile(join(fixture.nativeDirectory, file))))
+  const run = () => runNode(process.execPath, [finalizeScript, 'native', fixture.nativeDirectory, version, output], {
+    env: { ...process.env, GITHUB_SHA: commit },
+  })
+
+  await run()
+  assert.deepEqual((await readdir(fixture.nativeDirectory)).toSorted(), names)
+  assert.deepEqual(await Promise.all(names.map(file => readFile(join(fixture.nativeDirectory, file)))), source)
+  assert.deepEqual((await readdir(output)).toSorted(), [...names, 'SHA256SUMS-windows.txt'].toSorted())
+  assert.equal(await readFile(join(output, 'SHA256SUMS.txt'), 'utf8'), fixture.rows.join(''))
+  for (const file of names.filter(file => !['SHA256SUMS.txt', 'release-manifest.json'].includes(file))) {
+    assert.deepEqual(await readFile(join(output, file)), await readFile(join(fixture.nativeDirectory, file)))
+  }
+
+  await assert.rejects(run(), /already exists/u)
+  assert.deepEqual(await Promise.all(names.map(file => readFile(join(fixture.nativeDirectory, file)))), source)
+})
+
+test('a failed publication rename discards staging and can retry without re-downloading', async context => {
+  const fixture = await assetFixture(context)
+  const nativeFiles = (await readdir(fixture.nativeDirectory)).toSorted()
+  const original = await Promise.all(nativeFiles.map(file => readFile(join(fixture.nativeDirectory, file))))
+  const filename = 'release-manifest.json'
+  const env = { ...process.env, GITHUB_SHA: commit, FIXTURE_RELEASE_OUTPUT: fixture.outputDirectory }
+  const args = [finalizeScript, 'native', fixture.nativeDirectory, version, fixture.outputDirectory]
+  const hook = [
+    'import { createRequire, syncBuiltinESMExports } from "node:module"',
+    'import { execPath } from "node:process"',
+    'const fs = createRequire(execPath)("node:fs/promises")',
+    'const rename = fs.rename',
+    'fs.rename = (from, to) => to === process.env.FIXTURE_RELEASE_OUTPUT',
+    '  ? Promise.reject(new Error("fixture: unable to commit release directory"))',
+    '  : rename(from, to)',
+    'syncBuiltinESMExports()',
+  ].join('\n')
+  const loader = 'data:text/javascript;base64,' + Buffer.from(hook).toString('base64')
+
+  await assert.rejects(runNode(process.execPath, ['--import', loader, ...args], { env }),
+    /fixture: unable to commit release directory/u)
+  assert.deepEqual((await readdir(join(fixture.nativeDirectory, '..'))).toSorted(), ['native', 'qa'])
+  assert.deepEqual(await Promise.all(nativeFiles.map(file => readFile(join(fixture.nativeDirectory, file)))), original)
+  await runNode(process.execPath, args, { env })
+  assert.equal(JSON.parse(await readFile(join(fixture.outputDirectory, filename), 'utf8')).version, version)
+})
+
+test('native finalization requires the Windows manifest to bind the updater feed and blockmap', async context => {
+  const fixture = await assetFixture(context)
+  const manifestPath = join(fixture.nativeDirectory, 'release-manifest.json')
+  const { files, ...metadata } = JSON.parse(await readFile(manifestPath, 'utf8'))
+  const run = () => runNode(process.execPath, [finalizeScript, 'native', fixture.nativeDirectory, version, fixture.outputDirectory], {
+    env: { ...process.env, GITHUB_SHA: commit },
+  })
+  for (const file of ['latest.yml', fixture.installerNames[0] + '.blockmap']) {
+    await writeFile(manifestPath, JSON.stringify({ ...metadata, files: files.filter(entry => entry.file !== file) }))
+    await assert.rejects(run(), /Windows manifest must include the exact publishable files/u)
+    await assert.rejects(readFile(join(fixture.outputDirectory, 'release-manifest.json')), { code: 'ENOENT' })
+    const path = join(fixture.nativeDirectory, file)
+    const bytes = await readFile(path)
+    await writeFile(manifestPath, JSON.stringify({ ...metadata, files }))
+    await writeFile(path, Buffer.alloc(bytes.length, 1))
+    await assert.rejects(run(), /native receipt checksum mismatch/u)
+    await writeFile(path, bytes)
+  }
+})

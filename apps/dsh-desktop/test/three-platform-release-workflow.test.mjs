@@ -102,7 +102,7 @@ test('publication verifies each native checksum receipt before generating the co
     assert.notEqual(result.status, 0, result.stdout)
     assert.match(result.stderr, /checksum/u)
     assert.deepEqual(await readFile(join(state.directory, 'release-manifest.json')), manifest)
-    await assert.rejects(readFile(join(state.directory, 'SHA256SUMS-windows.txt')), { code: 'ENOENT' })
+    await assert.rejects(readFile(join(state.output, 'SHA256SUMS-windows.txt')), { code: 'ENOENT' })
   }
 })
 
@@ -217,6 +217,9 @@ test('verified promotion downloads the exact preflight assets and publishes the 
   const verification = promotion.steps.findIndex(step => step.run?.includes('validate-three-platform-promotion.mjs assets'))
   const publication = promotion.steps.find(step => step.uses === 'softprops/action-gh-release@v2')
   assert.ok(verification > promotion.steps.indexOf(downloads[1]) && verification < promotion.steps.indexOf(publication))
+  assert.deepEqual(downloads.map(step => step.with.path), ['native-assets', 'preflight-qa'])
+  assert.equal(promotion.steps[verification].run, 'node scripts/validate-three-platform-promotion.mjs assets native-assets preflight-qa release-assets')
+  assert.equal(publication.with.files, 'release-assets/*')
   assert.equal(publication.with.body_path, 'verified-release-source/docs/launch/release-notes.md')
   assert.equal(publication.with.overwrite_files, false)
 })
@@ -234,10 +237,12 @@ async function releaseFixture(context, jobName = 'verify-artifacts') {
   const job = jobs[jobName]
   const step = job.steps.find(step => step.run?.startsWith('node scripts/finalize-three-platform-receipts.mjs '))
   assert.ok(step, `${jobName} must run the native artifact verifier`)
-  const [, script, mode, target, versionArg] = step.run.trim().split(/\s+/u)
+  const [, script, mode, target, versionArg, output] = step.run.trim().split(/\s+/u)
   assert.equal(versionArg, '"$DSH_DESKTOP_VERSION"')
   const download = job.steps.find(step => step.uses === 'actions/download-artifact@v4')
   assert.equal(target, download.with.path)
+  assert.equal(output, jobName === 'verify-artifacts' ? 'preflight-assets' : 'release-assets')
+  assert.notEqual(target, output)
   assert.ok(job.steps.indexOf(download) < job.steps.indexOf(step))
   const root = await mkdtemp(join(tmpdir(), 'workflow-native-artifacts-'))
   context.after(() => rm(root, { recursive: true, force: true }))
@@ -252,9 +257,12 @@ async function releaseFixture(context, jobName = 'verify-artifacts') {
     'SHA256SUMS-linux.txt': sums(files.slice(3, 5)),
   }
   for (const [file, content] of Object.entries(receipts)) await writeFile(join(directory, file), content)
+  const feed = 'version: 5.2.0\n'
+  const blockmap = files[0].file + '.blockmap'
   const manifest = { schemaVersion: 1, version: '5.2.0', channel: 'stable', files: [
     { file: files[0].file, size: files[0].bytes.length, sha256: digest(files[0].bytes), signature: { status: 'unsigned' } },
-    { file: 'SHA256SUMS.txt', size: Buffer.byteLength(receipts['SHA256SUMS.txt']), sha256: digest(receipts['SHA256SUMS.txt']), signature: { status: 'not-applicable' } },
+    ...[['SHA256SUMS.txt', receipts['SHA256SUMS.txt']], ['latest.yml', feed], [blockmap, 'blockmap']]
+      .map(([file, bytes]) => ({ file, size: Buffer.byteLength(bytes), sha256: digest(bytes), signature: { status: 'not-applicable' } })),
   ] }
   await writeFile(join(directory, 'release-manifest.json'), JSON.stringify(manifest))
   const env = {
@@ -265,14 +273,14 @@ async function releaseFixture(context, jobName = 'verify-artifacts') {
     GITHUB_REF: 'refs/tags/desktop-v5.2.0', GITHUB_RUN_ID: '12345', GITHUB_RUN_ATTEMPT: '2',
   }
   await Promise.all([
-    writeFile(join(directory, 'latest.yml'), 'version: 5.2.0\n'),
-    writeFile(join(directory, `${files[0].file}.blockmap`), 'blockmap'),
+    writeFile(join(directory, 'latest.yml'), feed),
+    writeFile(join(directory, blockmap), 'blockmap'),
     ...[['distribution-artifacts-macos-arm64.json', files.slice(1, 3)], ['distribution-artifacts-linux-x64.json', files.slice(3)]]
       .map(([file, assets]) => writeFile(join(directory, file), JSON.stringify({ sourceCommit: env.GITHUB_SHA,
         version: env.DSH_DESKTOP_VERSION, files: assets.map(({ file, bytes }) => ({ file, size: bytes.length, sha256: digest(bytes) })) }))),
   ])
-  return { directory, files, receipts, manifest, env,
-    run: () => spawnSync(process.execPath, [join(repoRoot, script), mode, target, env.DSH_DESKTOP_VERSION],
+  return { directory, output: join(root, output), files, receipts, manifest, env,
+    run: () => spawnSync(process.execPath, [join(repoRoot, script), mode, target, env.DSH_DESKTOP_VERSION, output],
       { cwd: root, env, encoding: 'utf8', windowsHide: true }),
   }
 }
@@ -281,7 +289,7 @@ test('dispatch verifies three user installers and the internal macOS updater ZIP
   const state = await releaseFixture(context)
   const result = state.run()
   assert.equal(result.status, 0, result.stderr)
-  const receipt = JSON.parse(await readFile(join(state.directory, 'preflight-receipt.json'), 'utf8'))
+  const receipt = JSON.parse(await readFile(join(state.output, 'preflight-receipt.json'), 'utf8'))
   assert.equal(receipt.status, 'passed')
   assert.equal(receipt.version, '5.2.0')
   assert.equal(receipt.publish, false)
@@ -295,17 +303,18 @@ test('dispatch verifies three user installers and the internal macOS updater ZIP
   assert.deepEqual(receipt.userInstallers, [artifactNames[0], artifactNames[1], artifactNames[3]])
   assert.deepEqual(receipt.internalUpdaterFiles, [artifactNames[2]])
   assert.deepEqual(receipt.nativeReceipts.map(row => row.file), ['SHA256SUMS-windows.txt', 'SHA256SUMS-macos.txt', 'SHA256SUMS-linux.txt'])
-  assert.equal(await readFile(join(state.directory, 'SHA256SUMS-windows.txt'), 'utf8'), state.receipts['SHA256SUMS.txt'])
+  assert.equal(await readFile(join(state.output, 'SHA256SUMS-windows.txt'), 'utf8'), state.receipts['SHA256SUMS.txt'])
   for (const file of ['SHA256SUMS-macos.txt', 'SHA256SUMS-linux.txt']) {
-    assert.equal(await readFile(join(state.directory, file), 'utf8'), state.receipts[file])
+    assert.equal(await readFile(join(state.output, file), 'utf8'), state.receipts[file])
   }
-  const combined = await readFile(join(state.directory, 'SHA256SUMS.txt'))
-  const manifest = JSON.parse(await readFile(join(state.directory, 'release-manifest.json'), 'utf8'))
+  const combined = await readFile(join(state.output, 'SHA256SUMS.txt'))
+  const manifest = JSON.parse(await readFile(join(state.output, 'release-manifest.json'), 'utf8'))
   assert.deepEqual(manifest.files[0], state.manifest.files[0], 'preflight must preserve Windows installer evidence')
   assert.equal(manifest.files[1].sha256, digest(combined))
   assert.equal(manifest.files[1].size, combined.length)
   assert.equal(receipt.combinedChecksums.sha256, digest(combined))
-  assert.equal(receipt.releaseManifest.sha256, digest(await readFile(join(state.directory, 'release-manifest.json'))))
+  assert.equal(receipt.releaseManifest.sha256, digest(await readFile(join(state.output, 'release-manifest.json'))))
+  assert.equal(await readFile(join(state.directory, 'SHA256SUMS.txt'), 'utf8'), state.receipts['SHA256SUMS.txt'])
 })
 
 for (const file of artifactNames) {
@@ -317,7 +326,7 @@ for (const file of artifactNames) {
       const result = state.run()
       assert.notEqual(result.status, 0, result.stdout)
       assert.match(result.stderr, /checksum|missing|ENOENT/iu)
-      await assert.rejects(readFile(join(state.directory, 'preflight-receipt.json')), { code: 'ENOENT' })
+      await assert.rejects(readFile(join(state.output, 'preflight-receipt.json')), { code: 'ENOENT' })
     })
   }
 }
@@ -329,7 +338,7 @@ for (const receiptFile of ['SHA256SUMS.txt', 'SHA256SUMS-macos.txt', 'SHA256SUMS
     const result = state.run()
     assert.notEqual(result.status, 0, result.stdout)
     assert.match(result.stderr, /checksum/iu)
-    await assert.rejects(readFile(join(state.directory, 'preflight-receipt.json')), { code: 'ENOENT' })
+    await assert.rejects(readFile(join(state.output, 'preflight-receipt.json')), { code: 'ENOENT' })
   })
 }
 
@@ -351,7 +360,7 @@ for (const mutation of ['duplicate-checksum', 'unexpected-checksum', 'malformed-
     const result = state.run()
     assert.notEqual(result.status, 0, result.stdout)
     assert.match(result.stderr, /checksum|version|native|success|5\.1\.0/iu)
-    await assert.rejects(readFile(join(state.directory, 'preflight-receipt.json')), { code: 'ENOENT' })
+    await assert.rejects(readFile(join(state.output, 'preflight-receipt.json')), { code: 'ENOENT' })
   })
 }
 

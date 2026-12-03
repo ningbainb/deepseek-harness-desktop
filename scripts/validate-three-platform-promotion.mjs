@@ -33,7 +33,7 @@ export function validatePromotionSource({ run, jobs, repository, commit, runId, 
   return { commit, attempt }
 }
 
-export async function prepareVerifiedReleaseAssets({ nativeDirectory, qaDirectory, version, commit, runId, attempt }) {
+export async function prepareVerifiedReleaseAssets({ nativeDirectory, qaDirectory, outputDirectory, version, commit, runId, attempt }) {
   const receipt = await readJson(join(qaDirectory, preflightFile))
   assert.equal(receipt.schemaVersion, 1)
   assert.equal(receipt.kind, 'desktop-three-platform-preflight')
@@ -48,11 +48,11 @@ export async function prepareVerifiedReleaseAssets({ nativeDirectory, qaDirector
   for (const platform of nativePlatforms) assert.equal(receipt.nativeJobs[platform], 'success')
 
   const checksums = await readFile(join(qaDirectory, combinedChecksumFile))
-  await prepareNativeReleaseAssets(nativeDirectory, version, commit, { receipt, checksums })
+  await prepareNativeReleaseAssets(nativeDirectory, version, commit, { outputDirectory, preflight: { receipt, checksums } })
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  const [mode, first, second] = process.argv.slice(2)
+  const [mode, first, second, outputDirectory] = process.argv.slice(2)
   const { GITHUB_REPOSITORY: repository, GITHUB_OUTPUT: output, PREFLIGHT_RUN_ID: runId,
     PREFLIGHT_ATTEMPT: attempt, RELEASE_COMMIT: commit, RELEASE_VERSION: version } = process.env
   if (mode === 'source') {
@@ -63,7 +63,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     console.log(`Selected successful preflight ${runId} attempt ${source.attempt} for ${source.commit}`)
   } else {
     assert.equal(mode, 'assets')
-    await prepareVerifiedReleaseAssets({ nativeDirectory: first, qaDirectory: second, version, commit, runId, attempt })
+    await prepareVerifiedReleaseAssets({ nativeDirectory: first, qaDirectory: second, outputDirectory, version, commit, runId, attempt })
     console.log(`Verified the complete release asset set against preflight ${runId} attempt ${attempt}`)
   }
 }

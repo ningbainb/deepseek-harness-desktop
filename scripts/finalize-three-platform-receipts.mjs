@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFile, readdir, writeFile } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { constants } from 'node:fs'
+import { copyFile, lstat, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { desktopDistributionLayout } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
 import { describeReleaseBytes, readReleaseFileDigests } from '../apps/dsh-desktop/src/release-file-digests.mjs'
 import { updaterMetadataFileFor } from '../apps/dsh-desktop/src/release-channel-contract.mjs'
@@ -21,11 +22,12 @@ function releaseInventory(version, legacyAppImage = false) {
       sourceChecksum: 'SHA256SUMS-linux.txt', receipt: 'SHA256SUMS-linux.txt', distribution: linux.receipt },
   ]
   const files = groups.flatMap(group => group.files)
+  const windowsFiles = [win32.installer, win32.blockmap, updaterMetadataFileFor('stable'), combinedChecksumFile]
   return {
-    groups, files, windowsReceipt: groups[0].receipt,
+    groups, files, windowsFiles, windowsReceipt: groups[0].receipt,
     userInstallers: files.filter(file => file !== darwin.updater), internalUpdaterFiles: [darwin.updater],
-    nativeArtifacts: [...files, win32.blockmap, updaterMetadataFileFor('stable'), manifestFile,
-      ...groups.flatMap(group => group.distribution ? [group.sourceChecksum, group.distribution] : [group.sourceChecksum])],
+    nativeArtifacts: [...windowsFiles, manifestFile,
+      ...groups.slice(1).flatMap(group => [...group.files, group.sourceChecksum, group.distribution])],
   }
 }
 
@@ -46,12 +48,16 @@ function verifyChecksumRows(bytes, receipt, files, { canonical = false } = {}) {
   }
 }
 
-async function reconcileManifest(directory, version, files, windowsChecksum, combined) {
+async function reconcileManifest(directory, version, files, windowsChecksum, combined, windowsFiles) {
   const manifest = JSON.parse(await readFile(join(directory, manifestFile), 'utf8'))
   assert.equal(manifest.version, version)
   assert.equal(manifest.schemaVersion, 1)
   assert.equal(manifest.channel, 'stable')
   assert.ok(Array.isArray(manifest.files) && manifest.files.length > 0)
+  if (windowsFiles) {
+    assert.deepEqual(manifest.files.map(entry => entry.file).toSorted(), windowsFiles.toSorted(),
+      'Windows manifest must include the exact publishable files')
+  }
   const sums = manifest.files.filter(entry => entry.file === combinedChecksumFile)
   assert.equal(sums.length, 1)
   const observed = new Map(files.map(entry => [entry.file, entry]))
@@ -82,16 +88,20 @@ export async function finalizeThreePlatformReceipts(directory, version, { legacy
   return manifest
 }
 
-// Verify the native cohort before changing any of the downloaded bytes.
-export async function prepareNativeReleaseAssets(directory, version, commit, preflight) {
+async function checkedNativeInventory(directory, version, commit) {
   classifyDesktopReleaseMetadata({ version })
   assert.match(commit, /^[a-f0-9]{40}$/u)
   const inventory = releaseInventory(version)
   const entries = await readdir(directory, { withFileTypes: true })
   assert.ok(entries.every(entry => entry.isFile()), 'Native artifacts must be regular files')
-  assert.deepEqual(entries.map(entry => entry.name).sort(), inventory.nativeArtifacts.sort(), 'Missing or unexpected native artifacts')
+  assert.deepEqual(entries.map(entry => entry.name).sort(), inventory.nativeArtifacts.toSorted(), 'Missing or unexpected native artifacts')
+  return inventory
+}
+
+async function validateNativeReleaseAssets(directory, inventory, version, commit, preflight) {
   const files = []
   const nativeReceipts = []
+  const outputFiles = new Map()
   let windowsChecksum
   for (const group of inventory.groups) {
     const groupFiles = []
@@ -111,9 +121,10 @@ export async function prepareNativeReleaseAssets(directory, version, commit, pre
     if (group.sourceChecksum === combinedChecksumFile) windowsChecksum = checksum
     files.push(...groupFiles)
     nativeReceipts.push(describeReleaseBytes(group.receipt, checksum))
+    outputFiles.set(group.receipt, checksum)
   }
   const combined = Buffer.from(files.map(({ file, sha256 }) => `${sha256}  ${file}\n`).join(''))
-  const manifest = await reconcileManifest(directory, version, files, windowsChecksum, combined)
+  const manifest = await reconcileManifest(directory, version, files, windowsChecksum, combined, inventory.windowsFiles)
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n')
   const evidence = { files, nativeReceipts, userInstallers: inventory.userInstallers, internalUpdaterFiles: inventory.internalUpdaterFiles,
     combinedChecksums: describeReleaseBytes(combinedChecksumFile, combined), releaseManifest: describeReleaseBytes(manifestFile, manifestBytes) }
@@ -123,34 +134,85 @@ export async function prepareNativeReleaseAssets(directory, version, commit, pre
     }
     assert.ok(combined.equals(preflight.checksums), 'Archived combined checksum bytes mismatch')
   }
-  await writeFile(join(directory, inventory.windowsReceipt), windowsChecksum)
-  await writeFile(join(directory, combinedChecksumFile), combined)
-  await writeFile(join(directory, manifestFile), manifestBytes)
-  return evidence
+  outputFiles.set(combinedChecksumFile, combined)
+  outputFiles.set(manifestFile, manifestBytes)
+  return { evidence, outputFiles }
 }
 
-async function writePreflightReceipt(directory, version, env) {
+async function assertOutputAbsent(path) {
+  const existing = await lstat(path).catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return undefined
+  })
+  assert.ok(!existing, `Release output already exists: ${basename(path)}`)
+}
+
+async function stageReleaseDirectory(nativeDirectory, outputDirectory, prepare) {
+  assert.ok(typeof outputDirectory === 'string' && outputDirectory.length > 0, 'Release output directory is required')
+  const absoluteOutput = resolve(outputDirectory)
+  const parent = await realpath(dirname(absoluteOutput))
+  const output = join(parent, basename(absoluteOutput))
+  const fromNative = relative(await realpath(nativeDirectory), output)
+  assert.ok(isAbsolute(fromNative) || fromNative === '..' || fromNative.startsWith('..' + sep),
+    'Release output must be outside the downloaded native directory')
+  await assertOutputAbsent(output)
+  const staging = await mkdtemp(join(parent, '.' + basename(output) + '.staging-'))
+  let committed = false
+  try {
+    const prepared = await prepare(staging)
+    await assertOutputAbsent(output)
+    await rename(staging, output)
+    committed = true
+    return prepared
+  } finally {
+    if (!committed) await rm(staging, { recursive: true, force: true })
+  }
+}
+
+async function writeOutputFiles(directory, files) {
+  for (const [file, content] of files) await writeFile(join(directory, file), content)
+}
+
+/** Stage the exact cohort, verify the staged bytes, and expose the finished directory. */
+export async function prepareNativeReleaseAssets(directory, version, commit, { outputDirectory, preflight } = {}) {
+  const inventory = await checkedNativeInventory(directory, version, commit)
+  return stageReleaseDirectory(directory, outputDirectory, async staging => {
+    for (const file of inventory.nativeArtifacts) {
+      await copyFile(join(directory, file), join(staging, file), constants.COPYFILE_FICLONE)
+    }
+    const { evidence, outputFiles } = await validateNativeReleaseAssets(staging, inventory, version, commit, preflight)
+    await writeOutputFiles(staging, outputFiles)
+    return evidence
+  })
+}
+
+async function writePreflightReceipt(directory, version, outputDirectory, env) {
   const results = JSON.parse(env.DSH_DESKTOP_NATIVE_RESULTS)
   const nativeJobs = {}
   for (const platform of nativePlatforms) {
     assert.equal(results[platform]?.result, 'success', `${platform}: native job must succeed`)
     nativeJobs[platform] = results[platform].result
   }
-  const evidence = await prepareNativeReleaseAssets(directory, version, env.GITHUB_SHA)
-  const receipt = {
-    schemaVersion: 1, kind: 'desktop-three-platform-preflight', status: 'passed', version,
-    sourceCommit: env.GITHUB_SHA, eventName: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF,
-    runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, publish: env.DSH_DESKTOP_PUBLISH === 'true',
-    nativeJobs, ...evidence,
-  }
-  await writeFile(join(directory, preflightFile), JSON.stringify(receipt, null, 2) + '\n')
+  const inventory = await checkedNativeInventory(directory, version, env.GITHUB_SHA)
+  const receipt = await stageReleaseDirectory(directory, outputDirectory, async staging => {
+    const { evidence, outputFiles } = await validateNativeReleaseAssets(directory, inventory, version, env.GITHUB_SHA)
+    const record = {
+      schemaVersion: 1, kind: 'desktop-three-platform-preflight', status: 'passed', version,
+      sourceCommit: env.GITHUB_SHA, eventName: env.GITHUB_EVENT_NAME, ref: env.GITHUB_REF,
+      runId: env.GITHUB_RUN_ID, runAttempt: env.GITHUB_RUN_ATTEMPT, publish: env.DSH_DESKTOP_PUBLISH === 'true',
+      nativeJobs, ...evidence,
+    }
+    outputFiles.set(preflightFile, JSON.stringify(record, null, 2) + '\n')
+    await writeOutputFiles(staging, outputFiles)
+    return record
+  })
   console.log(JSON.stringify(receipt, null, 2))
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
-  const [mode, directory, version] = process.argv.slice(2)
-  if (version && mode === 'preflight') await writePreflightReceipt(resolve(directory), version, process.env)
-  else if (version && mode === 'native') await prepareNativeReleaseAssets(resolve(directory), version, process.env.GITHUB_SHA)
+  const [mode, directory, version, outputDirectory] = process.argv.slice(2)
+  if (version && mode === 'preflight') await writePreflightReceipt(resolve(directory), version, outputDirectory, process.env)
+  else if (version && mode === 'native') await prepareNativeReleaseAssets(resolve(directory), version, process.env.GITHUB_SHA, { outputDirectory })
   else await finalizeThreePlatformReceipts(resolve(mode), directory)
   console.log('Verified native receipts and reconciled the public Windows manifest with combined checksums')
 }

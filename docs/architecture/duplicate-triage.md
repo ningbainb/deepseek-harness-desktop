@@ -19,7 +19,7 @@
 | 桌面与遥测 Worker 的 `exactFields` | 生产者构造事件，value-mode 适配器验证输入。独立部署的 Worker 为历史 schema 2–6 保有自己的字段白名单。可复用测试载荷验证兼容性，接收方仍单独拒绝附带字段。 |
 | 桌面 E2E 的 `rpc`、`createWorkspace`、三组 `dismissStartup` | RPC 的权威测试实现是 `runtime-rpc-fixture.mjs`，覆盖 session.list 的特殊参数、返回 envelope、HTTP 状态及业务失败。创建工作区还要校验 workspaceId 和历史回包形状。七个验收入口通过 dismiss-onboarding-fixture.mjs 处理启动提示。只有可见的目标弹窗及其中的确认按钮可以被点击，首次引导和恢复提示保留各自的正文匹配与等待条件。 |
 | 直启矩阵和旧 localStorage 的 `requiredText`，打包脚本的 `run`、`fileHash`，受管 Git 的 `successfulGitSpawn` | 非空字符串判断留在各入口。三端复用 package-command.mjs 的退出处理和构建环境。macOS 与 Linux 的入口调用 package-native.mjs，Windows 保留安装器阶段和批处理适配。三个 Windows 验收脚本和一项预检测试共用 file-sha256-fixture.mjs 的流式 SHA-256。托管 Git 安装和运行时测试共用成功的子进程替身，仍各自提供预期版本，并单独模拟超时及可执行文件缺失。 |
-| 预检 Node 内联脚本、标签发布 Shell 检查与转发布校验 | 删除三处各自解释的正式资产清单。三个入口共用 finalize-three-platform-receipts.mjs 的流式文件校验与公开清单生成。转发布保留已归档凭据及运行来源的校验。 |
+| 预检 Node 内联脚本、标签发布 Shell 检查与转发布校验 | 三个入口共用 finalize-three-platform-receipts.mjs，保留原始下载并按用途提交独立输出。原生 Windows 清单覆盖发布载体与配套文件。转发布保留已归档凭据及运行来源的校验。 |
 | 原生分发检查、Setup 验收、清理、发布清单与官网静态检查中的载体文件名 | desktop-distribution-layout.mjs 持有名称、角色和生成归档范围。原生验证保留额外归档检查，清理只匹配已知归档。Windows 校验同时核对版本、块图、磁盘清单和更新条目。CI 校验与上传使用元数据命令生成的确切资产名。 |
 | 发布清单、原生验收和转发布中的文件摘要 | release-file-digests.mjs 提供同一份流式摘要和读取状态检查。Windows 复用安装包摘要校验活跃更新元数据。小型收据的内存缓冲和不同文件策略的运行时校验各自保留。 |
 | 发布清单和校验和的临时写入 | Windows 写入命令从同一份安装包摘要取得两个输出，复用已有原子写入器并协调发布元数据写锁。发生普通清单写入错误时恢复校验和。独立发布验收仍重新读取磁盘校验。 |
