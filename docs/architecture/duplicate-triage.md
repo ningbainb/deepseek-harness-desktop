@@ -21,6 +21,7 @@
 | 直启矩阵和旧 localStorage 的 `requiredText`，打包脚本的 `run`、`fileHash`，受管 Git 的 `successfulGitSpawn` | 非空字符串判断留在各入口。三端复用 package-command.mjs 的退出处理和构建环境。macOS 与 Linux 的入口调用 package-native.mjs，Windows 保留安装器阶段和批处理适配。三个 Windows 验收脚本和一项预检测试共用 file-sha256-fixture.mjs 的流式 SHA-256。托管 Git 安装和运行时测试共用成功的子进程替身，仍各自提供预期版本，并单独模拟超时及可执行文件缺失。 |
 | 预检 Node 内联脚本、标签发布 Shell 检查与转发布校验 | 删除三处各自解释的正式资产清单。三个入口共用 finalize-three-platform-receipts.mjs 的流式文件校验与公开清单生成。转发布保留已归档凭据及运行来源的校验。 |
 | 原生分发检查、Setup 验收、清理、发布清单与官网静态检查中的载体文件名 | desktop-distribution-layout.mjs 持有名称、角色和生成归档范围。原生验证保留额外归档检查，清理只匹配已知归档。Windows 校验同时核对版本、块图、磁盘清单和更新条目。CI 校验与上传使用元数据命令生成的确切资产名。 |
+| 发布清单、原生验收和转发布中的文件摘要 | release-file-digests.mjs 提供同一份流式摘要和读取状态检查。Windows 复用安装包摘要校验活跃更新元数据。小型收据的内存缓冲和不同文件策略的运行时校验各自保留。 |
 | 发布门禁、历史 Setup、版本下限、网站和更新器的桌面版本 | shared/desktop/desktop-release-version.mjs 管理正式版和 Beta 标签判定，也提供比较数字版本段的实现。运行时更新器使用同一标签语法及完整的 SemVer 排序。 |
 | 三端打包、更新元数据及持久化偏好的通道转换 | release-channel.mjs 持有 Stable 到 latest 的映射和平台文件名，删除 Mac、Linux 各自的转换包装。下载线路的语法由 update-mirrors.mjs 持有，偏好模块记录旧状态是否有效。 |
 | 官网和桌面的 GitHub 与镜像发布路径 | shared/desktop/release-downloads.mjs 提供同一发布仓库、资产路径和内置 CDN。Pages 与安装包使用受管副本，各自决定是否适合展示镜像直链或探测下载。 |

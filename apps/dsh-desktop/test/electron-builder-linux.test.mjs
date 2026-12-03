@@ -68,7 +68,9 @@ for (const mutation of ['none', 'source-commit', 'installer-hash', 'installer-na
     if (mutation === 'version') receipt.version = '5.2.0'
     await writeFile(join(root, 'package.json'), JSON.stringify({ version }))
     await mkdir(join(root, 'src'))
-    await copyFile(new URL('../src/desktop-distribution-layout.mjs', import.meta.url), join(root, 'src', 'desktop-distribution-layout.mjs'))
+    for (const file of ['desktop-distribution-layout.mjs', 'release-file-digests.mjs']) {
+      await copyFile(new URL('../src/' + file, import.meta.url), join(root, 'src', file))
+    }
     await writeFile(join(directory, uploadedName), payload)
     await writeFile(join(directory, receiptName), JSON.stringify(receipt))
     const result = spawnSync(process.execPath, ['--input-type=module', '--eval', script], {
@@ -163,7 +165,8 @@ test('Linux preview builds once on Ubuntu 22 and verifies the same hashed deb on
   assert.equal(download.with.path, 'apps/dsh-desktop/dist')
   assert.match(validationCommands, /sha256sum -c SHA256SUMS-linux\.txt/u)
   assert.match(validationCommands, /receipt\.sourceCommit, process\.env\.GITHUB_SHA/u)
-  assert.match(validationCommands, /digest\.digest\('hex'\), artifact\.sha256/u)
+  assert.match(validationCommands, /readReleaseFileDigests\(expected\)/u)
+  assert.match(validationCommands, /observed\.sha256, artifact\.sha256/u)
   assert.match(validationCommands, /dpkg-deb --extract/u)
   assert.match(validationCommands, /sudo apt-get install -y --no-install-recommends "\.\/\$deb"/u)
   assert.match(validationCommands, /dpkg-query -L "\$package"/u)

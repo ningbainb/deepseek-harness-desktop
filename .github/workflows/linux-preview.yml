@@ -163,10 +163,9 @@ jobs:
           sha256sum -c SHA256SUMS-linux.txt
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict'
-          import { createHash } from 'node:crypto'
-          import { createReadStream } from 'node:fs'
-          import { readFile, stat } from 'node:fs/promises'
+          import { readFile } from 'node:fs/promises'
           import { desktopDistributionLayout } from '../src/desktop-distribution-layout.mjs'
+          import { readReleaseFileDigests } from '../src/release-file-digests.mjs'
           const manifest = JSON.parse(await readFile('../package.json', 'utf8'))
           const { installer: expected, receipt: receiptName } = desktopDistributionLayout(manifest.version).linux
           assert.equal(process.env.DSH_LINUX_DEB, expected)
@@ -179,10 +178,9 @@ jobs:
           assert.deepEqual(receipt.files.map(artifact => artifact.file), [expected])
           const artifact = receipt.files[0]
           assert.equal(artifact.role, 'user-installer')
-          assert.equal((await stat(expected)).size, artifact.size)
-          const digest = createHash('sha256')
-          for await (const chunk of createReadStream(expected)) digest.update(chunk)
-          assert.equal(digest.digest('hex'), artifact.sha256)
+          const observed = await readReleaseFileDigests(expected)
+          assert.equal(observed.size, artifact.size)
+          assert.equal(observed.sha256, artifact.sha256)
           console.log(`Verified the Ubuntu 22 installer at ${receipt.sourceCommit}: ${artifact.sha256}`)
           NODE
       - name: Extract the same deb for Ubuntu 24 acceptance

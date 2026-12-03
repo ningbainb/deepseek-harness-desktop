@@ -1,24 +1,11 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { lstat, readFile, readdir, writeFile } from 'node:fs/promises'
-import { basename, join, resolve } from 'node:path'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { UPDATE_CHANNELS, defaultReleaseChannel, updaterMetadataFileFor } from '../src/release-channel.mjs'
 import { desktopDistributionLayout, isDesktopDistributionArchive } from '../src/desktop-distribution-layout.mjs'
-
-async function fileDigests(path) {
-  const info = await lstat(path)
-  assert.ok(info.isFile() && !info.isSymbolicLink() && info.size > 0, `${basename(path)}: archive must be a nonempty regular file`)
-  const sha256 = createHash('sha256')
-  const sha512 = createHash('sha512')
-  for await (const chunk of createReadStream(path)) {
-    sha256.update(chunk)
-    sha512.update(chunk)
-  }
-  return { size: info.size, sha256: sha256.digest('hex'), sha512: sha512.digest('base64') }
-}
+import { readReleaseFileDigests } from '../src/release-file-digests.mjs'
 
 /** Validate bytes and updater routing while distinguishing installer and internal ZIP. */
 export async function verifyDistributionArtifacts({ directory, platform, version, channel = 'latest' }) {
@@ -34,7 +21,9 @@ export async function verifyDistributionArtifacts({ directory, platform, version
   }
   const files = []
   for (const file of expected) {
-    files.push({ file, role: file === installer ? 'user-installer' : 'internal-updater', ...await fileDigests(join(directory, file)) })
+    const digests = await readReleaseFileDigests(join(directory, file), { includeSha512: true })
+    assert.ok(digests.size > 0, `${file}: archive must be a nonempty regular file`)
+    files.push({ file, role: file === installer ? 'user-installer' : 'internal-updater', ...digests })
   }
   const metadataFile = updaterMetadataFileFor(channel, platform)
   const metadata = parse(await readFile(join(directory, metadataFile), 'utf8'))

@@ -47,7 +47,7 @@ The Windows Beta workflow uses the [shared signing policy](../../apps/dsh-deskto
 
 The [release metadata command](../../scripts/desktop-release-metadata.mjs) provides exact names for release and Preview uploads and their native checks. Ubuntu 24 also derives the expected DEB and receipt from its checkout before accepting the Ubuntu 22 download. Failed Windows builds retain their separate diagnostic upload.
 
-The Windows release manifest binds the Setup filename to the release version, checks its optional companion blockmap, and reconciles the manifest with the publishable files on disk. The updater metadata must name the same Setup in its legacy path and any active file row.
+The Windows release manifest binds the Setup filename to the release version, checks its optional companion blockmap, and reconciles the manifest with the publishable files on disk. The updater metadata must name the same Setup in its legacy path and any active file row. The shared file reader computes both installer digests in one stream and checks for file changes through signature verification.
 
 An authorized maintainer must compare the intended channel with updater metadata and inspect the installer, `SHA256SUMS.txt`, `release-manifest.json`, and actual signature state from the same Release. Never overwrite a public tag or asset to hide a failed gate.
 

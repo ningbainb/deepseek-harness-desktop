@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { createReadStream } from 'node:fs'
-import { lstat, readFile, readdir, writeFile } from 'node:fs/promises'
+import { readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { desktopDistributionLayout } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
+import { readReleaseFileDigests } from '../apps/dsh-desktop/src/release-file-digests.mjs'
 import { updaterMetadataFileFor } from '../apps/dsh-desktop/src/release-channel-contract.mjs'
 import { classifyDesktopReleaseMetadata } from './desktop-release-metadata.mjs'
 
@@ -33,17 +33,7 @@ function releaseInventory(version, legacyAppImage = false) {
 const describeBytes = (file, bytes) => ({ file, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
 
 async function describeFile(directory, file) {
-  const path = join(directory, file)
-  const info = await lstat(path)
-  assert.ok(info.isFile(), `${file}: expected a regular file`)
-  const hash = createHash('sha256')
-  let size = 0
-  for await (const chunk of createReadStream(path)) {
-    size += chunk.length
-    hash.update(chunk)
-  }
-  assert.equal(size, info.size, `${file}: changed during read`)
-  return { file, size, sha256: hash.digest('hex') }
+  return { file, ...await readReleaseFileDigests(join(directory, file)) }
 }
 
 function verifyChecksumRows(bytes, receipt, files, { canonical = false } = {}) {

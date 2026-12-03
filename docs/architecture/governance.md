@@ -78,6 +78,7 @@
 32. macOS 和 Linux 打包脚本固定各自目标，通过 package-native.mjs 完成主机检查、通道解析、目录准备与构建调用。三端的打包子进程和环境由 package-command.mjs 管理。备用 pnpm 版本取自工作区 packageManager 字段。Windows 安装器保留独立的阶段编排与批处理适配。
 33. 桌面分发命名由 desktop-distribution-layout.mjs 持有。清理使用版本化的已知归档匹配，打包验收另外发现额外归档。Windows 发布清单、磁盘中的待发布文件与更新元数据复用安装包和块图的版本绑定，支持历史 path 更新记录。
 34. CI 的版本元数据命令将桌面分发规则用于校验与确切上传路径。仅解析预览和历史资产的命令使用相同命名规则。Ubuntu 24 验收从其检出版本重新计算预期文件名，并与构建作业输出和收据核对。Windows 失败诊断保留单独的产物选择策略。
+35. release-file-digests.mjs 持有发布资产的流式 SHA-256、可选 SHA-512 和读取期间文件一致性检查。Windows 签名校验、更新元数据和转发布凭据保留各自判定，复用同一次读取取得的摘要。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

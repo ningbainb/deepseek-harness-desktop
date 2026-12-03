@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -525,4 +525,41 @@ test('Windows release verification binds the updater file row to the same Setup 
   )
   await assert.rejects(verifyRow(installer, updaterSha512('stale bytes'), currentSize), /files entry checksum/u)
   await assert.rejects(verifyRow(installer, currentHash, currentSize + 1), /files entry size/u)
+})
+
+test('manifest creation and verification reject an installer changed during signature inspection', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-changed-installer-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const installer = await writeReleaseFiles(directory)
+  await writeReleaseChecksums(directory)
+  const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+  const compareAfterRewrite = async path => {
+    assert.equal(path, join(directory, installer))
+    await writeFile(path, 'rewritten bytes')
+    await utimes(path, 1700000000, 1700000000)
+    return validSignature()
+  }
+  await assert.rejects(
+    createReleaseManifest({ directory, metadata, signatureVerifier: compareAfterRewrite }),
+    /changed during read/u,
+  )
+  await writeFile(join(directory, installer), 'installer bytes')
+  await assert.rejects(
+    verifyReleaseManifest({ directory, manifest, signatureVerifier: compareAfterRewrite }),
+    /changed during read/u,
+  )
+})
+
+test('Windows manifest checksums and updater digests agree across stream chunks', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-multi-chunk-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const installerContent = Buffer.concat([Buffer.alloc(1024 * 1024, 7), Buffer.from('last bytes')])
+  const installer = await writeReleaseFiles(directory, { installerContent })
+  await writeReleaseChecksums(directory)
+  const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+  const observed = manifest.files.find(artifact => artifact.file === installer)
+  assert.equal(observed.size, installerContent.length)
+  assert.equal(observed.sha256, createHash('sha256').update(installerContent).digest('hex'))
+  assert.equal(await readFile(join(directory, 'SHA256SUMS.txt'), 'utf8'), observed.sha256 + '  ' + installer + '\n')
+  await verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
 })

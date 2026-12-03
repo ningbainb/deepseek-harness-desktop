@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
@@ -11,6 +10,7 @@ import { DESKTOP_API_VERSION } from './desktop-contract.mjs'
 import { desktopDistributionLayout, isWindowsSetupBlockmap, isWindowsSetupInstaller, windowsSetupBlockmapName } from './desktop-distribution-layout.mjs'
 import { UPDATE_CHANNELS, defaultReleaseChannel, parseUpdateChannel, updaterMetadataFileFor } from './release-channel.mjs'
 import { assertSigningConfiguration } from './release-signing.mjs'
+import { readReleaseFileDigests } from './release-file-digests.mjs'
 
 const executeFile = promisify(execFile)
 const APP_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -45,14 +45,6 @@ function safeRelativePath(value, label) {
     throw new TypeError(`${label} must be a relative path`)
   }
   return path
-}
-
-function sha256(content) {
-  return createHash('sha256').update(content).digest('hex')
-}
-
-function updaterSha512(content) {
-  return createHash('sha512').update(content).digest('base64')
 }
 
 function normalizedEnvironmentValue(value) {
@@ -288,13 +280,11 @@ export async function createReleaseManifest({ directory, metadata, signatureVeri
     if (insideDirectory === '..' || /^\.\.[\\/]/u.test(insideDirectory) || isAbsolute(insideDirectory)) {
       throw new Error(`release artifact escapes directory: ${file}`)
     }
-    const [content, details] = await Promise.all([readFile(path), stat(path)])
-    return {
-      file,
-      size: details.size,
-      sha256: sha256(content),
-      signature: await signatureForArtifact(path, file, signatureVerifier),
-    }
+    let signature
+    const digests = await readReleaseFileDigests(path, {
+      check: async () => { signature = await signatureForArtifact(path, file, signatureVerifier) },
+    })
+    return { file, ...digests, signature }
   }))
   return validateReleaseManifest({ schemaVersion: RELEASE_MANIFEST_SCHEMA_VERSION, ...normalized, files })
 }
@@ -320,7 +310,7 @@ function parseUpdaterMetadata(content, metadataFile) {
   return value
 }
 
-async function verifyUpdaterMetadata(directory, manifest) {
+async function verifyUpdaterMetadata(directory, manifest, { sha512: installerHash, size: installerSize }) {
   const metadataFile = updaterMetadataFileFor(manifest.channel)
   const updateMetadata = manifest.files.find((entry) => entry.file === metadataFile)
   if (!updateMetadata) throw new Error(`release manifest is missing ${metadataFile}`)
@@ -340,8 +330,6 @@ async function verifyUpdaterMetadata(directory, manifest) {
   if (typeof updater.sha512 !== 'string' || !UPDATER_SHA512_PATTERN.test(updater.sha512)) {
     throw new Error(`${metadataFile} sha512 must be a base64 SHA-512 digest`)
   }
-  const installerContent = await readFile(join(directory, installer.file))
-  const installerHash = updaterSha512(installerContent)
   if (updater.sha512 !== installerHash) {
     throw new Error(`${metadataFile} sha512 does not match ${installer.file}`)
   }
@@ -354,7 +342,7 @@ async function verifyUpdaterMetadata(directory, manifest) {
       throw new Error(`${metadataFile} files entry does not match the installer`)
     }
     if (row.sha512 !== installerHash) throw new Error(`${metadataFile} files entry checksum does not match the installer`)
-    if (row.size !== undefined && row.size !== installerContent.length) {
+    if (row.size !== undefined && row.size !== installerSize) {
       throw new Error(`${metadataFile} files entry size does not match the installer`)
     }
   }
@@ -391,10 +379,10 @@ export async function writeReleaseChecksums(directory, { version } = {}) {
   if (installer === undefined) {
     throw new Error(`no top-level Setup installer found in ${normalizedDirectory}`)
   }
-  const content = await readFile(join(normalizedDirectory, installer))
+  const { sha256 } = await readReleaseFileDigests(join(normalizedDirectory, installer))
   return writeTextAtomically(
     join(normalizedDirectory, 'SHA256SUMS.txt'),
-    `${sha256(content)}  ${installer}\n`,
+    `${sha256}  ${installer}\n`,
   )
 }
 /** Rehash artifacts and re-check signatures without trusting the release manifest itself. */
@@ -411,32 +399,38 @@ export async function verifyReleaseManifest({
   if (present.length !== recorded.length || present.some((file, index) => file !== recorded[index])) {
     throw new Error('release manifest inventory does not match the publishable files')
   }
+  let installerDigests
   for (const artifact of normalized.files) {
     const path = resolve(normalizedDirectory, artifact.file)
     const insideDirectory = relative(normalizedDirectory, path)
     if (insideDirectory === '..' || /^\.\.[\\/]/u.test(insideDirectory) || isAbsolute(insideDirectory)) {
       throw new Error(`release artifact escapes directory: ${artifact.file}`)
     }
-    const [content, details] = await Promise.all([readFile(path), stat(path)])
-    if (details.size !== artifact.size) throw new Error(`release artifact size mismatch: ${artifact.file}`)
-    if (sha256(content) !== artifact.sha256) throw new Error(`release artifact sha256 mismatch: ${artifact.file}`)
-    if (artifact.file.endsWith('.exe')) {
-      const observed = normalizedSignature(await signatureVerifier(path), { executable: true })
-      if (requireSigning && (observed.status !== 'valid' || !observed.timestamp)) {
-        throw new Error(`signature verification failed for ${artifact.file}`)
-      }
-      if (observed.status !== artifact.signature.status) {
-        throw new Error(`release artifact signature status mismatch: ${artifact.file}`)
-      }
-      if (observed.status === 'valid' && (
-        observed.signer !== artifact.signature.signer || observed.timestamp !== artifact.signature.timestamp
-      )) {
-        throw new Error(`release artifact signature identity mismatch: ${artifact.file}`)
-      }
-    }
+    const executable = artifact.file.endsWith('.exe')
+    const digests = await readReleaseFileDigests(path, {
+      includeSha512: executable,
+      check: async ({ size, sha256 }) => {
+        if (size !== artifact.size) throw new Error(`release artifact size mismatch: ${artifact.file}`)
+        if (sha256 !== artifact.sha256) throw new Error(`release artifact sha256 mismatch: ${artifact.file}`)
+        if (!executable) return
+        const observed = normalizedSignature(await signatureVerifier(path), { executable: true })
+        if (requireSigning && (observed.status !== 'valid' || !observed.timestamp)) {
+          throw new Error(`signature verification failed for ${artifact.file}`)
+        }
+        if (observed.status !== artifact.signature.status) {
+          throw new Error(`release artifact signature status mismatch: ${artifact.file}`)
+        }
+        if (observed.status === 'valid' && (
+          observed.signer !== artifact.signature.signer || observed.timestamp !== artifact.signature.timestamp
+        )) {
+          throw new Error(`release artifact signature identity mismatch: ${artifact.file}`)
+        }
+      },
+    })
+    if (executable) installerDigests = digests
   }
   await Promise.all([
-    verifyUpdaterMetadata(normalizedDirectory, normalized),
+    verifyUpdaterMetadata(normalizedDirectory, normalized, installerDigests),
     verifyChecksumFile(normalizedDirectory, normalized),
   ])
   return normalized
