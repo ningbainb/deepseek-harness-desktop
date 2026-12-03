@@ -1253,6 +1253,7 @@
         "update-failure-prefers-structured-status-and-machine-code-over-message",
         "update-attempt-receipt-correlation",
         "update-telemetry-remains-active-until-exit",
+        "telemetry-drain-honors-consent-and-update-and-shutdown-deadlines",
         "reversible-installer-launch-failure-recovery",
         "quit-during-recovery-stops-replacement-runtime",
         "quit-preserves-windows-until-safe-runtime-stop",

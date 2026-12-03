@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import { ProductTelemetryClient } from '../src/telemetry-client.mjs'
 
@@ -41,6 +42,40 @@ test('revoking community consent drops the queue, cancels active transport and p
   assert.equal(client.record('surface_opened', SURFACE_EVENT), false)
   assert.equal(await client.flush(), false)
   assert.equal(requests, 1)
+})
+
+test('a revoked transport cannot block fresh consent or acknowledge a late delivery', async () => {
+  let allowed = true
+  let respond
+  const requests = []
+  const client = new ProductTelemetryClient({
+    endpoint: 'https://telemetry.example/v1/events', context: CONTEXT, actorProvider: () => ACTORS,
+    consent: () => allowed,
+    schedule: () => 1, cancelSchedule: () => {},
+    fetchImpl: async (_url, init) => {
+      requests.push(init)
+      if (requests.length === 1) return new Promise(resolve => { respond = resolve })
+      return new Response(null, { status: 204 })
+    },
+  })
+  client.record('surface_opened', SURFACE_EVENT)
+  const revoked = client.flush()
+  await nextTurn()
+  allowed = false
+  client.refreshConsent()
+  allowed = true
+
+  try {
+    assert.equal(await Promise.race([revoked, nextTurn('still pending')]), false)
+    assert.equal(requests[0].signal.aborted, true)
+    assert.equal(client.record('surface_opened', { ...SURFACE_EVENT, detail: 'help' }), true)
+    assert.equal(await client.flush(), true)
+    assert.equal(JSON.parse(requests[1].body).events[0].detail, 'help')
+  } finally {
+    respond(new Response(null, { status: 204 }))
+  }
+  assert.equal(await revoked, false)
+  assert.equal(requests.length, 2)
 })
 
 test('disabled clients drop events without scheduling or fetching', async () => {
@@ -140,6 +175,123 @@ test('shutdown is best effort and never waits past its deadline', async () => {
   const started = Date.now()
   assert.equal(await client.shutdown({ deadlineMs: 20 }), false)
   assert.ok(Date.now() - started < 500)
+})
+
+test('shutdown aborts an already active transport even when that transport ignores abort', async () => {
+  const timers = new Map()
+  let nextId = 0
+  let signal
+  const client = new ProductTelemetryClient({
+    endpoint: 'https://telemetry.example/v1/events', context: CONTEXT, actorProvider: () => ACTORS,
+    fetchImpl: async (_url, init) => {
+      signal = init.signal
+      return new Promise(() => {})
+    },
+    schedule: (callback, delay) => {
+      timers.set(++nextId, { callback, delay })
+      return nextId
+    },
+    cancelSchedule: id => timers.delete(id),
+  })
+  client.record('surface_opened', SURFACE_EVENT)
+  const sending = client.flush()
+  await nextTurn()
+  const shutdown = client.shutdown({ deadlineMs: 20 })
+  const deadline = [...timers.values()].find(timer => timer.delay === 20)
+  assert.ok(deadline)
+  deadline.callback()
+  assert.equal(await shutdown, false)
+  assert.equal(signal.aborted, true)
+  assert.equal(await Promise.race([sending, nextTurn('still pending')]), false)
+  assert.equal(client.queued, 0)
+  assert.equal(timers.size, 0)
+})
+
+test('update drain controls the next batch timeout and leaves the client available afterward', async () => {
+  let requests = 0
+  let finishFirst
+  const delays = []
+  const client = new ProductTelemetryClient({
+    endpoint: 'https://telemetry.example/v1/events', context: CONTEXT, actorProvider: () => ACTORS,
+    timeoutMs: 5_000,
+    schedule: (_callback, delay) => { delays.push(delay); return delays.length },
+    cancelSchedule: () => {},
+    fetchImpl: async () => {
+      requests++
+      if (requests === 1) await new Promise(resolve => { finishFirst = resolve })
+      return new Response(null, { status: 204 })
+    },
+  })
+  client.record('surface_opened', SURFACE_EVENT)
+  void client.flush()
+  await nextTurn()
+  for (let index = 0; index < 20; index++) client.record('surface_opened', SURFACE_EVENT)
+  const drain = client.drain({ deadlineMs: 300 })
+  finishFirst()
+  assert.equal(await drain, true)
+  assert.equal(requests, 2)
+  assert.equal(delays.filter(delay => delay === 5_000).length, 1)
+  assert.equal(client.record('surface_opened', SURFACE_EVENT), true)
+  await client.shutdown()
+})
+
+test('a late acknowledgement cannot turn an expired update drain into success', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000 })
+  const response = Promise.withResolvers()
+  const client = new ProductTelemetryClient({
+    endpoint: 'https://telemetry.example/v1/events', context: CONTEXT, actorProvider: () => ACTORS,
+    schedule: () => 1, cancelSchedule: () => {}, fetchImpl: () => response.promise,
+  })
+  client.record('surface_opened', SURFACE_EVENT)
+  const sending = client.flush()
+  const drain = client.drain({ deadlineMs: 20 })
+  t.mock.timers.tick(20)
+  // The update timeout callback has not yet run, as when the event loop was busy.
+  response.resolve(new Response(null, { status: 204 }))
+  assert.equal(await sending, true)
+  assert.equal(await drain, false)
+})
+
+test('an expired update drain defers a queued batch to the regular timer', async () => {
+  const timers = new Map()
+  const response = Promise.withResolvers()
+  let nextId = 0
+  let requests = 0
+  let signal
+  const client = new ProductTelemetryClient({
+    endpoint: 'https://telemetry.example/v1/events', context: CONTEXT, actorProvider: () => ACTORS,
+    flushIntervalMs: 500, timeoutMs: 1_000,
+    schedule: (callback, delay) => {
+      timers.set(++nextId, { callback, delay })
+      return nextId
+    },
+    cancelSchedule: id => timers.delete(id),
+    fetchImpl: (_url, init) => {
+      if (++requests !== 1) return new Response(null, { status: 204 })
+      signal = init.signal
+      return response.promise
+    },
+  })
+  client.record('surface_opened', SURFACE_EVENT)
+  const sending = client.flush()
+  await nextTurn()
+  for (let index = 0; index < 20; index++) client.record('surface_opened', SURFACE_EVENT)
+  const drain = client.drain({ deadlineMs: 20 })
+  const deadline = [...timers.values()].find(timer => timer.delay === 20)
+  assert.ok(deadline)
+  deadline.callback()
+  assert.equal(await drain, false)
+  assert.equal(signal.aborted, false)
+  response.resolve(new Response(null, { status: 204 }))
+  assert.equal(await sending, true)
+  assert.equal(requests, 1)
+  assert.equal(client.queued, 20)
+
+  const timer = [...timers.values()].find(entry => entry.delay === 500)
+  assert.ok(timer)
+  assert.equal(await timer.callback(), true)
+  assert.equal(requests, 2)
+  assert.equal(client.queued, 0)
 })
 
 test('bad identity providers, validation and timers cannot throw into business callers', async () => {

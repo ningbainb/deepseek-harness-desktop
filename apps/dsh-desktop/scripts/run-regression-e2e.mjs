@@ -368,6 +368,7 @@ const CORE_SUITES = [
       'test/update-identity.test.mjs',
       'test/update-mirrors.test.mjs',
       'test/updater.test.mjs',
+      'test/telemetry-client.test.mjs',
     ],
   },
   {
