@@ -7,7 +7,12 @@ type Agent = NonNullable<ReturnType<HostContext['agents']['get']>>
 type LlmResolvedModelInfo = Awaited<ReturnType<HostContext['llm']['resolveModelInfo']>>
 
 interface ModelRoute { provider: string; model: string }
-export interface ImageCapability { acceptsImages: boolean; known: boolean }
+export interface ImageCapability {
+  acceptsImages: boolean
+  known: boolean
+  interceptImageSend?: false
+  fallbackReady?: boolean
+}
 
 const UNKNOWN: ImageCapability = { acceptsImages: false, known: false }
 

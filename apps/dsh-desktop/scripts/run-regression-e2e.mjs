@@ -364,6 +364,11 @@ const CORE_SUITES = [
     args: [],
   }] : []),
   {
+    name: 'Image Admission: Relay Vision and Unconfigured Fallback',
+    script: 'scripts/verify-describe-image-adaptation.mjs',
+    args: [],
+  },
+  {
     name: 'Encrypted Sync Storage and Interruption',
     script: '--test',
     args: ['test/encrypted-sync.test.mjs', 'test/encrypted-sync-interruption.test.mjs'],

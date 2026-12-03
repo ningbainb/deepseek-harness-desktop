@@ -6,7 +6,7 @@
  */
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { installSendHook, sessionAcceptsImages } from '../src/client/send-hook.ts'
+import { installSendHook, sessionAcceptsImages, sessionImageRoute } from '../src/client/send-hook.ts'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -121,6 +121,37 @@ function stubUpload() {
 }
 
 describe('current Desktop attachment protocol', () => {
+  it('uses the native admission path when the Host has disabled interception', async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({
+      ok: true, value: { acceptsImages: false, known: true, interceptImageSend: false },
+    })))
+    vi.stubGlobal('fetch', fetch)
+    const { face, original } = modernConversation()
+    const session = { sessionId: 'text' }
+    installSendHook(face, undefined, sessionImageRoute)
+    await face.sendSession(session, 'look', ['image1'], 'queue')
+    expect(original).toHaveBeenCalledExactlyOnceWith(session, 'look', ['image1'], 'queue', undefined)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps the draft and explains missing fallback before submitting a text-model image', async () => {
+    stubFileReader('QUJD')
+    const fetch = vi.fn(async (path: string) => new Response(JSON.stringify({ ok: true,
+      value: path.startsWith('/describe-image/capability')
+        ? { acceptsImages: false, known: true, fallbackReady: false }
+        : { note: 'N', markdown: 'R' },
+    })))
+    vi.stubGlobal('fetch', fetch)
+    const { face, original } = modernConversation()
+    installSendHook(face, () => true, sessionImageRoute)
+    expect(await face.sendSession({ sessionId: 'text' }, 'look', ['image1'], 'queue')).toEqual({
+      kind: 'error', text: expect.stringContaining('视觉模型'),
+    })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(original).not.toHaveBeenCalled()
+    expect(face.releaseDraftAttachment).not.toHaveBeenCalled()
+  })
+
   it('retains generic files, mode, signal and the exact shell outcome while rewriting only images', async () => {
     const fetch = stubUpload()
     const { face, original, outcome } = modernConversation()

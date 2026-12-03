@@ -13,6 +13,7 @@
  */
 
 import { readFileAsBase64, uploadImageForDescribe } from './attach.ts'
+import { t } from './locales.ts'
 
 /** One browser-owned attachment from the current or legacy conversation service. */
 interface DraftAttachmentFace {
@@ -23,6 +24,7 @@ interface DraftAttachmentFace {
 
 /** Current admission result; legacy shells complete with no return value. */
 interface SubmitOutcome { readonly kind: 'success' | 'error'; readonly text?: string }
+type ImageSendRoute = 'native' | 'describe' | 'unavailable'
 
 /** The conversation-service surface this hook wraps. */
 interface ConversationSendFace {
@@ -42,12 +44,12 @@ const HOOK_MARKER = '__dshDescribeImageSendHooked'
  * (older shell) or already wrapped.
  * @param conversation - the `conversation` service instance.
  * @param isEnabled - live interception switch, read on every send.
- * @param acceptsImages - live session capability check; native vision keeps raw images.
+ * @param resolveRoute - live routing verdict; older callers may use a boolean native capability check.
  */
 export function installSendHook(
   conversation: unknown,
   isEnabled?: () => boolean,
-  acceptsImages?: (session: unknown, signal?: AbortSignal) => boolean | Promise<boolean>,
+  resolveRoute?: (session: unknown, signal?: AbortSignal) => ImageSendRoute | boolean | Promise<ImageSendRoute | boolean>,
 ): void {
   const face = conversation as ConversationSendFace
   if (face === null || typeof face !== 'object') return
@@ -70,15 +72,16 @@ export function installSendHook(
     }
     const images = attachments.filter(attachment => current ? attachment.kind === 'image' : attachment.kind !== 'file')
     if (images.length === 0) return original.call(face, session, text, attachmentIds, mode, signal)
-    if (acceptsImages !== undefined) {
-      let native = false
+    if (resolveRoute !== undefined) {
+      let route: ImageSendRoute | boolean = 'describe'
       try {
-        native = await acceptsImages(session, signal)
+        route = await resolveRoute(session, signal)
       } catch {
         // Keep the text-model attachment path when capability discovery fails.
       }
       signal?.throwIfAborted()
-      if (native) return original.call(face, session, text, attachmentIds, mode, signal)
+      if (route === true || route === 'native') return original.call(face, session, text, attachmentIds, mode, signal)
+      if (route === 'unavailable') return { kind: 'error', text: t('attach.error.visionUnavailable') }
     }
     const refs: string[] = []
     for (const attachment of images) {
@@ -110,22 +113,35 @@ export function installSendHook(
   ;(face as unknown as Record<string, unknown>)[HOOK_MARKER] = true
 }
 
-/** Probe the live Host selection, including a model switch before its first request. */
-export async function sessionAcceptsImages(session: unknown, signal?: AbortSignal): Promise<boolean> {
+interface ImageRouteVerdict { acceptsImages?: unknown; known?: unknown; fallbackReady?: unknown; interceptImageSend?: unknown }
+
+async function probeSessionImageRoute(session: unknown, signal?: AbortSignal): Promise<ImageRouteVerdict | undefined> {
   const sessionId = (session as { sessionId?: unknown } | null)?.sessionId
-  if (typeof sessionId !== 'string' || sessionId === '') return false
+  if (typeof sessionId !== 'string' || sessionId === '') return undefined
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 1800)
   try {
     const response = await fetch(`/describe-image/capability?session=${encodeURIComponent(sessionId)}`, {
       signal: signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal]),
     })
-    if (!response.ok) return false
-    const envelope = await response.json() as { ok?: unknown; value?: { acceptsImages?: unknown } } | null
-    return envelope?.ok === true && envelope.value?.acceptsImages === true
+    if (!response.ok) return undefined
+    const envelope = await response.json() as { ok?: unknown; value?: ImageRouteVerdict } | null
+    return envelope?.ok === true ? envelope.value : undefined
   } catch {
-    return false
+    return undefined
   } finally {
     clearTimeout(timer)
   }
+}
+
+/** Probe the live Host selection, including a model switch before its first request. */
+export async function sessionAcceptsImages(session: unknown, signal?: AbortSignal): Promise<boolean> {
+  return (await probeSessionImageRoute(session, signal))?.acceptsImages === true
+}
+
+export async function sessionImageRoute(session: unknown, signal?: AbortSignal): Promise<ImageSendRoute> {
+  const verdict = await probeSessionImageRoute(session, signal)
+  if (verdict?.acceptsImages === true || verdict?.interceptImageSend === false) return 'native'
+  if (verdict?.fallbackReady === false) return verdict.known === true ? 'unavailable' : 'native'
+  return 'describe'
 }

@@ -119,13 +119,28 @@ export function apply(ctx: Context, config: Config = {}): void {
     resolveConfig(current())
   }
   const spec = (): ResolvedConfig => resolveConfig(current())
+  const prepareVision = async () => {
+    const active = spec()
+    return { active, apiKey: await resolveApiKey(ctx, active) }
+  }
   ctx.provide('documentVision', createDocumentVision(ctx, spec))
   // Short-lived semantic cache scoped to this mount: identical image + prompt
   // within the TTL reuse the prior answer instead of a second fetch.
   const visionCache = createVisionCache()
   // The webserver is optional (the loader-composition tests boot without one):
   // the attach route registers only when the service is actually mounted.
-  registerAttachRoute(ctx, () => current().maxBytes ?? DEFAULT_MAX_BYTES, createImageCapabilityProbe(ctx))
+  const probeImageCapability = createImageCapabilityProbe(ctx)
+  registerAttachRoute(ctx, () => current().maxBytes ?? DEFAULT_MAX_BYTES, async sessionId => {
+    const capability = await probeImageCapability(sessionId)
+    if (current().interceptImageSend === false) return { ...capability, interceptImageSend: false }
+    if (capability.acceptsImages) return capability
+    try {
+      await prepareVision()
+      return { ...capability, fallbackReady: true }
+    } catch {
+      return { ...capability, fallbackReady: false }
+    }
+  })
   ctx.tools.register(defineTool({
     name: 'describe_image',
     description: DESCRIPTION_HEAD
@@ -162,8 +177,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       render: (_args, value) => [{ type: 'text', text: value.text }],
     },
     async execute(args, exec) {
-      const active = spec()
-      const apiKey = await resolveApiKey(ctx, active)
+      const { active, apiKey } = await prepareVision()
       const image = await loadImage(ctx, args.image, exec.signal, active.maxBytes)
       const text = await callVision(active, apiKey, args.prompt ?? active.defaultPrompt, image, exec.signal, visionCache)
       return { text, model: active.model, image: args.image, mimeType: image.mimeType, bytes: image.bytes.length }

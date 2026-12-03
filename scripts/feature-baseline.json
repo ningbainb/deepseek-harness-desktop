@@ -670,6 +670,7 @@
       "features": [
         "official-sdk-draft-attachment-api",
         "native-vision-and-disabled-passthrough",
+        "text-model-without-vision-fallback-keeps-image-draft-and-prompts-for-setup",
         "preserve-non-image-files-and-submit-outcomes",
         "abort-and-rejected-submit-preserve-draft"
       ],
@@ -1507,6 +1508,7 @@
         "bai-onboarding-first-screen-in-native-model-settings",
         "bai-recommended-in-dock-navigation-and-model-picker",
         "bai-discovered-model-id-is-display-name",
+        "bai-known-sonnet-vision-survives-catalog-refresh-and-native-image-send",
         "bai-model-refresh-preserves-existing-list-on-failure",
         "unique-sidebar-destinations-fit-default-window",
         "wide-sidebar-destinations-stack-without-clipping",

@@ -133,6 +133,19 @@ export function normalizeRelayModels(payload: unknown): RelayModelView[] {
   return models
 }
 
+export function relayProfileModels(
+  models: readonly RelayModelView[],
+  previous: readonly Record<string, unknown>[] = [],
+): Record<string, unknown>[] {
+  return models.map(({ id, name }) => {
+    const saved = previous.find(model => model.id === id)
+    const entry: Record<string, unknown> = { ...saved, id, name }
+    // Anthropic documents text and image input for this exact Sonnet release.
+    if (id === 'claude-sonnet-5-5' && entry.input === undefined) entry.input = ['text', 'image']
+    return entry
+  })
+}
+
 /**
  * Build the only profile shape this onboarding route writes. It deliberately
  * names the credential reference rather than embedding the user's secret.
@@ -143,7 +156,7 @@ export function relayProviderProfile(models: readonly RelayModelView[]): Record<
     apiKeyEnv: RELAY_CREDENTIAL_REF,
     api: 'openai-completions',
     baseURL: RELAY_BASE_URL,
-    models: models.map(model => ({ id: model.id, name: model.name })),
+    models: relayProfileModels(models),
     defaultContextWindow: RELAY_DEFAULT_CONTEXT_WINDOW,
     defaultMaxTokens: RELAY_DEFAULT_MAX_TOKENS,
     defaultInput: ['text'],

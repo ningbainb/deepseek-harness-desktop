@@ -316,6 +316,29 @@ describe('relay automatic model updates and first default', () => {
     return { settings, credentials, selection, saveSelection, fetchImpl, routes, call, officialAccount }
   }
 
+  it.each([RELAY_REFRESH_PATH, RELAY_CONFIGURE_PATH])('fills discovered Sonnet image input on setup and %s while preserving overrides', async path => {
+    const fixture = setup()
+    const sonnet = { id: 'claude-sonnet-5-5', name: 'Claude Sonnet' }
+    const alias = { id: 'claude-sonnet-5-5-custom', name: 'Claude Sonnet' }
+    fixture.fetchImpl.mockImplementation(async () => Response.json({ data: [sonnet, alias] }))
+    try {
+      expect((await fixture.call(RELAY_CONFIGURE_PATH, { apiKey: 'test-key' })).status).toBe(200)
+      const profile = (fixture.settings.value.providers as Record<string, Record<string, unknown>>)['project-relay']
+      expect(profile.defaultInput).toEqual(['text'])
+      expect(profile.models).toEqual([{ ...sonnet, input: ['text', 'image'] }, alias])
+
+      const configuredAlias = { ...alias, input: ['text', 'image'], contextWindow: 12_345 }
+      profile.models = [{ ...sonnet, reasoning: true }, configuredAlias]
+      expect((await fixture.call(path, { apiKey: 'test-key' })).status).toBe(200)
+      expect(profile.models).toEqual([{ ...sonnet, reasoning: true, input: ['text', 'image'] }, configuredAlias])
+
+      const manualSonnet = { ...sonnet, input: ['text'] }
+      profile.models = [manualSonnet, configuredAlias]
+      expect((await fixture.call(path, { apiKey: 'test-key' })).status).toBe(200)
+      expect(profile.models).toEqual([manualSonnet, configuredAlias])
+    } finally { fixture.routes.dispose() }
+  })
+
   it('never queries bai or opens authorization passively for an unconfigured account', async () => {
     vi.useFakeTimers()
     const fixture = setup()

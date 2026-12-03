@@ -20,7 +20,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { ConversationController } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { installSendHook, sessionAcceptsImages } from './send-hook.ts'
+import { installSendHook, sessionImageRoute } from './send-hook.ts'
 import { DescribeImageSettingsCard, DescribeImageSettingsCardController, type DescribeImageSettings } from './DescribeImageSettingsCard.tsx'
 import { dictionaries, setLanguage, type DescribeImageClientKey } from './locales.ts'
 
@@ -83,18 +83,15 @@ export function apply(ctx: ClientContext): void {
   ctx.inject(['slots', 'conversation'], (scope: ClientContext) => {
     const conversation = scope.conversation
     const slots = scope.slots
-    let liveSettings: SettingsScope<DescribeImageSettings> | undefined
-
     // Text-only models reject image blocks at submit: rewrite image-bearing
-    // sends into describe-image references before they reach the model.
-    installSendHook(conversation, () => liveSettings?.getSnapshot().value?.interceptImageSend !== false, sessionAcceptsImages)
+    // sends when the Host's current settings allow the vision fallback.
+    installSendHook(conversation, undefined, sessionImageRoute)
 
     // The settings card: bound to the describe-image namespace through the
     // family bridge when the official scope does not expose it.
     ctx.inject(['configForms'], (settingsCtx: ClientContext) => {
       const binder = settingsCtx.get('webUiSettings') ?? { bind: <S>(spec: SettingsScopeSpec<S>) => settingsCtx.configForms.get<S>(spec.namespace) }
       const settingsScope = binder.bind<DescribeImageSettings>({ namespace: NS })
-      liveSettings = settingsScope
       const settingsCard = new DescribeImageSettingsCardController(settingsScope)
       slots.inject('web-ui.plugin.item', () =>
         slots.register({

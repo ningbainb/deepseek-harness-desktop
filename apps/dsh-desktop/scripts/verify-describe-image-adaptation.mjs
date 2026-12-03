@@ -14,6 +14,8 @@ import { ensureDesktopProfile } from '../src/profile.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
+import { relayProviderProfile } from '../../../packages/dsh-web-ui-settings/src/relay-protocol.ts'
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-image-adaptation-'))
@@ -24,6 +26,7 @@ const requests = []
 const capabilities = []
 const errors = []
 const fixtureName = '@fixture/dsh-image-adaptation'
+const sonnet = 'claude-sonnet-5-5'
 let app
 let main
 let settings
@@ -61,16 +64,20 @@ async function installClientProbe() {
   await writeFile(join(target, 'client.js'), `window.__ModuleLoader__.load({ id: ${JSON.stringify(fixtureName)}, factory: () => ({
     inject: ['sessions', 'conversation', 'uiWorkspace'],
     apply(ctx) {
+      const recentDrafts = new Map();
       globalThis.__imageAdaptation = {
         async create(workspaceId) { const id = await ctx.sessions.create({ workspaceId }); ctx.uiWorkspace.openSession(id); return id; },
         hookInstalled() { return ctx.conversation.__dshDescribeImageSendHooked === true; },
         snapshot(sessionId) { return ctx.sessions.binding(sessionId)?.session.getSnapshot(); },
-        async send(sessionId, text) {
+        retained(sessionId) { return ctx.conversation.resolveDraftAttachments(recentDrafts.get(sessionId) ?? []).length; },
+        async send(sessionId, text, corruptImage = false) {
           const session = ctx.sessions.binding(sessionId)?.session;
           if (!session) throw new Error('real Session binding is absent');
-          const bytes = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), char => char.charCodeAt(0));
+          const bytes = corruptImage ? Uint8Array.of(0, 1, 2)
+            : Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), char => char.charCodeAt(0));
           const drafts = ctx.conversation.createDrafts(sessionId, [new File([bytes], 'pixel.png', { type: 'image/png' })]);
           const ids = drafts.map(draft => draft.id);
+          recentDrafts.set(sessionId, ids);
           const outcome = await ctx.conversation.sendSession(session, text, ids, 'queue', new AbortController().signal);
           return { outcome, retained: ctx.conversation.resolveDraftAttachments(ids).length };
         },
@@ -84,10 +91,12 @@ async function installClientProbe() {
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2))
 }
 
-async function selectModel(sessionId, model) {
+async function selectModel(sessionId, model, fallbackReady = true) {
   await rpc(main, 'session/selectModel', { sessionId, provider: 'image-fixture', model })
   const capability = await main.evaluate(async id => (await fetch('/describe-image/capability?session=' + encodeURIComponent(id))).json(), sessionId)
-  assert.deepEqual(capability, { ok: true, value: { acceptsImages: model === 'vision', known: true } })
+  assert.deepEqual(capability, { ok: true, value: model === sonnet
+    ? { acceptsImages: true, known: true }
+    : { acceptsImages: false, known: true, fallbackReady } })
   capabilities.push({ model, ...capability.value })
 }
 
@@ -102,19 +111,30 @@ async function waitForModelRequest(predicate) {
 async function waitForIdle(sessionId) {
   await main.waitForFunction(id => {
     const snapshot = globalThis.__imageAdaptation.snapshot(id)
-    return snapshot && !snapshot.running && !snapshot.awaitingFirstTurn && snapshot.queue.length === 0 && snapshot.pendingSubmissions.length === 0
+    return snapshot && !snapshot.running && !snapshot.awaitingFirstTurn && snapshot.pendingSubmissions.length === 0
   }, sessionId, { timeout: 30000 })
   assert.equal(await main.evaluate(id => globalThis.__imageAdaptation.snapshot(id).lastAgentError, sessionId), null)
 }
 
-async function saveInterception(enabled) {
-  const select = settings.locator('#settings-describe-image-intercept')
-  await select.selectOption(String(enabled))
+async function saveVisionSettings() {
   await settings.locator('[data-dsh-dock-settings="describe-image"] [data-dock-save]').click()
   await settings.waitForFunction(() => document.querySelector('[data-dsh-dock-settings="describe-image"] [data-dock-dirty]')?.getAttribute('data-dock-dirty') === 'false')
+}
+
+async function waitForVisionSetting(sessionId, property, value) {
+  await waitForAsyncPageFunction(main, async ({ sessionId, property, value }) => {
+    const response = await fetch('/describe-image/capability?session=' + encodeURIComponent(sessionId))
+    const envelope = await response.json()
+    return envelope.ok === true && envelope.value[property] === value
+  }, { sessionId, property, value }, { timeout: 12000, polling: 200 })
+}
+
+async function saveInterception(sessionId, enabled) {
+  const select = settings.locator('#settings-describe-image-intercept')
+  await select.selectOption(String(enabled))
+  await saveVisionSettings()
   assert.equal(await select.inputValue(), String(enabled))
-  // The official settings mirror publishes to the main renderer separately.
-  await main.waitForTimeout(400)
+  await waitForVisionSetting(sessionId, enabled ? 'fallbackReady' : 'interceptImageSend', enabled)
 }
 
 try {
@@ -127,11 +147,10 @@ try {
     'llm-pi-ai': { providers: { 'image-fixture': {
       baseURL: `http://127.0.0.1:${port}/v1`, apiKeyEnv: 'DSH_IMAGE_FIXTURE_KEY', api: 'openai-completions', displayName: 'Image Fixture',
       models: [
-        { id: 'text', name: 'Text Fixture', input: ['text'], contextWindow: 32768, maxTokens: 1024 },
-        { id: 'vision', name: 'Vision Fixture', input: ['text', 'image'], contextWindow: 32768, maxTokens: 1024 },
+        { id: 'text', name: 'Text Fixture', input: ['text'], contextWindow: 262144, maxTokens: 1024 },
+        { ...relayProviderProfile([{ id: sonnet, name: 'Vision Fixture' }]).models[0], contextWindow: 262144, maxTokens: 1024 },
       ],
     } } },
-    'describe-image': { baseURL: `http://127.0.0.1:${port}/v1`, model: 'vision', apiKeyEnv: 'DSH_IMAGE_FIXTURE_KEY', interceptImageSend: true },
   }))
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
   await seedPrimaryRuntimePermissionForTest({ userData })
@@ -144,7 +163,8 @@ try {
   try {
     app = await electron.launch({ executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, env: {
       ...process.env, DSH_HOME: dshHome, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(temporary, 'agents'),
-      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_IMAGE_FIXTURE_KEY: 'synthetic-image-key',
+      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
+      DSH_IMAGE_FIXTURE_KEY: 'synthetic-image-key', VISION_API_KEY: 'synthetic-image-key',
     } })
   } finally {
     childProcess.spawn = originalSpawn
@@ -161,13 +181,33 @@ try {
   main.on('request', request => { if (new URL(request.url()).pathname === '/describe-image/attach') attachRequests.push(request) })
 
   stage = 'native-images'
-  await selectModel(sessionId, 'vision')
+  await selectModel(sessionId, sonnet)
   let count = attachRequests.length
   const native = await main.evaluate(id => globalThis.__imageAdaptation.send(id, 'Native image fixture.'), sessionId)
-  assert.deepEqual(native, { outcome: { kind: 'success' }, retained: 0 })
+  assert.deepEqual(native.outcome, { kind: 'success' })
   assert.equal(attachRequests.length, count)
-  await waitForModelRequest(body => body.messages?.some(message => Array.isArray(message.content) && message.content.some(part => part.type === 'image_url')))
+  await waitForModelRequest(body => body.model === sonnet && body.messages?.some(message =>
+    Array.isArray(message.content) && message.content.some(part => part.type === 'image_url')))
   await waitForIdle(sessionId)
+  await main.waitForFunction(id => globalThis.__imageAdaptation.retained(id) === 0, sessionId)
+
+  stage = 'unconfigured-fallback'
+  await selectModel(sessionId, 'text', false)
+  count = attachRequests.length
+  const unconfigured = await main.evaluate(id => globalThis.__imageAdaptation.send(id, 'Unconfigured image fixture.'), sessionId)
+  assert.equal(unconfigured.outcome.kind, 'error')
+  assert.match(unconfigured.outcome.text, /视觉模型|vision model/u)
+  assert.equal(unconfigured.retained, 1)
+  assert.equal(attachRequests.length, count)
+  assert.equal(requests.some(body => body.messages?.some(message =>
+    message.role === 'user' && JSON.stringify(message.content).includes('Unconfigured image fixture.'))), false)
+
+  stage = 'configure-fallback'
+  settings = (await openDockSetting(app, main, 'describe-image')).settings
+  await settings.locator('#settings-describe-image-baseurl').fill(`http://127.0.0.1:${port}/v1`)
+  await settings.locator('#settings-describe-image-model').fill(sonnet)
+  await saveVisionSettings()
+  await waitForVisionSetting(sessionId, 'fallbackReady', true)
 
   stage = 'text-images'
   await selectModel(sessionId, 'text')
@@ -179,24 +219,25 @@ try {
   await waitForIdle(sessionId)
 
   stage = 'dock-toggle'
-  settings = (await openDockSetting(app, main, 'describe-image')).settings
   await settings.locator('#settings-describe-image-intercept').waitFor()
-  await saveInterception(false)
+  await saveInterception(sessionId, false)
   count = attachRequests.length
   const disabled = await main.evaluate(id => globalThis.__imageAdaptation.send(id, 'Disabled image fixture.'), sessionId)
   assert.equal(attachRequests.length, count)
   assert.equal(disabled.outcome.kind, 'error', 'text model rejects raw images when interception is explicitly disabled')
   assert.equal(disabled.retained, 1, 'failed native admission retains the real SDK draft')
-  await saveInterception(true)
+  await saveInterception(sessionId, true)
 
   stage = 'upload-failure'
-  await main.route('**/describe-image/attach', route => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { message: 'synthetic upload rejection' } }) }))
-  const failure = await main.evaluate(id => globalThis.__imageAdaptation.send(id, 'Upload failure fixture.'), sessionId)
+  const [rejected, failure] = await Promise.all([
+    main.waitForResponse(response => new URL(response.url()).pathname === '/describe-image/attach'),
+    main.evaluate(id => globalThis.__imageAdaptation.send(id, 'Upload failure fixture.', true), sessionId),
+  ])
+  assert.equal(rejected.status(), 422)
   assert.equal(failure.outcome.kind, 'error')
   assert.equal(failure.retained, 1)
-  await main.unroute('**/describe-image/attach')
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ passed: true, mode: 'development-electron', capabilities, nativeImages: true, convertedImages: true, dockSwitch: true, failedDraftsPreserved: true, syntheticRequests: requests.length, paidRequests: 0 }))
+  console.log(JSON.stringify({ passed: true, mode: 'development-electron', capabilities, nativeImages: true, convertedImages: true, dockSwitch: true, unconfiguredDraftPreserved: true, failedDraftsPreserved: true, syntheticRequests: requests.length, paidRequests: 0 }))
 } catch (error) {
   console.error(JSON.stringify({ stage, temporary, errors, modelRequests: requests.map(body => ({ model: body.model, stream: body.stream, messages: body.messages?.map(message => ({ role: message.role, parts: Array.isArray(message.content) ? message.content.map(part => part.type) : 'text' })) })), page: await main?.evaluate(() => ({ url: location.href, text: document.body?.innerText.slice(0, 1600), probe: Boolean(globalThis.__imageAdaptation) })).catch(() => undefined) }))
   throw error

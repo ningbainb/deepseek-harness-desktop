@@ -290,6 +290,20 @@ describe('registerAttachRoute', () => {
     expect(JSON.parse(body())).toEqual({ ok: true, value: { acceptsImages: true, known: true } })
   })
 
+  it('publishes the Host readiness or disabled switch alongside the live capability', async () => {
+    let route: { handler(req: IncomingMessage, res: ServerResponse): Promise<void> } | undefined
+    registerAttachRoute({ get: () => ({ register: (row: typeof route) => { route = row } }) } as unknown as Context,
+      undefined, async id => id === 'disabled'
+        ? { acceptsImages: false, known: true, interceptImageSend: false }
+        : { acceptsImages: false, known: true, fallbackReady: false })
+    const text = makeRes()
+    await route!.handler(makeReq('GET', undefined, '/describe-image/capability?session=text'), text.res)
+    expect(JSON.parse(text.body())).toEqual({ ok: true, value: { acceptsImages: false, known: true, fallbackReady: false } })
+    const disabled = makeRes()
+    await route!.handler(makeReq('GET', undefined, '/describe-image/capability?session=disabled'), disabled.res)
+    expect(JSON.parse(disabled.body())).toEqual({ ok: true, value: { acceptsImages: false, known: true, interceptImageSend: false } })
+  })
+
   it('answers non-GET/non-POST requests with 405', async () => {
     const registrations = capture(undefined, true)
     const { res, status } = makeRes()

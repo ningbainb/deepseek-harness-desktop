@@ -231,6 +231,7 @@ async function serveRawImage(ctx: Context, req: IncomingMessage, res: ServerResp
  * immediately; the attachment service is resolved per call.
  * @param ctx - registrant context; webServer is required.
  * @param readMaxBytes - per-request byte-bound reader (defaults to the constant).
+ * @param probe - reads the selected model's live input capability.
  */
 export function registerAttachRoute(
   ctx: Context,

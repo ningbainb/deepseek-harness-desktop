@@ -34,6 +34,7 @@ import {
   type RelayModelView,
   type RelayStatusResponse,
   normalizeRelayModels,
+  relayProfileModels,
   relayProviderProfile,
 } from './relay-protocol.ts'
 
@@ -332,7 +333,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       saved = true
       const previous = managedProfile(profile) && Array.isArray(profile?.models) ? profile.models.filter(isRecord) : []
       const mutations: SettingsPathOp[] = managedProfile(profile)
-        ? [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: models.map(model => ({ ...previous.find(entry => entry.id === model.id), ...model })) }]
+        ? [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: relayProfileModels(models, previous) }]
         : providerMutation(models)
       try { await deps.settings.mutate(LLM_SETTINGS_NAMESPACE, mutations) }
       catch { throw new RelayRouteError('settings-save-failed') }
@@ -371,7 +372,7 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
         const profile = profileFromSettings(deps.settings)
         if (disposed || current?.value !== credential.value || !managedProfile(profile)) throw new RelayRouteError('configuration-changed')
         const previous = Array.isArray(profile!.models) ? profile!.models.filter(isRecord) : []
-        const next = models.map(model => ({ ...previous.find(entry => entry.id === model.id), ...model }))
+        const next = relayProfileModels(models, previous)
         if (JSON.stringify(previous) !== JSON.stringify(next)) {
           try { await deps.settings.mutate(LLM_SETTINGS_NAMESPACE, [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID, 'models'], value: next }]) }
           catch { throw new RelayRouteError('settings-save-failed') }
@@ -442,23 +443,6 @@ export function makeRelayRoutes(deps: RelayRouteDeps, access?: BridgeAccess): We
       if (pathname === RELAY_CONFIGURE_PATH) {
         const result = await configure(body.apiKey)
         writeJson(response, 200, result)
-        return
-      }
-
-      if (pathname === RELAY_REFRESH_PATH) {
-        configuring = true
-        const profile = profileFromSettings(deps.settings)
-        if (!managedProfile(profile)) throw new RelayRouteError('not-configured')
-        if (deps.settings.writable === false) throw new RelayRouteError('forbidden')
-        let credential
-        try { credential = await deps.credentials.resolve(RELAY_CREDENTIAL) }
-        catch { throw new RelayRouteError('credential-unavailable') }
-        if (!credential?.value) throw new RelayRouteError('credential-unavailable')
-        const models = await relayModels(credential.value, fetchImpl)
-        const updatedProfile = { ...profile, models: models.map(model => ({ id: model.id, name: model.id })) }
-        try { await deps.settings.mutate(LLM_SETTINGS_NAMESPACE, [{ op: 'set', path: ['providers', RELAY_PROVIDER_ID], value: updatedProfile }]) }
-        catch { throw new RelayRouteError('settings-save-failed') }
-        writeJson(response, 200, { ok: true, modelCount: models.length, models })
         return
       }
 
