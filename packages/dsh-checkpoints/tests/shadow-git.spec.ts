@@ -600,6 +600,25 @@ describe('isolated workspace checkpoints', () => {
     await expect(engine.previewRestore(workspace, checkpoint.checkpointId, ['visible.txt'])).rejects.toThrow('excluded path')
   }, 30_000)
 
+  it('records the final empty tree when a turn creates and then removes its only file', async () => {
+    const { workspace, engine } = await fixture(null)
+    const origin = { sessionId, turnId: 'empty-again' }
+    const baseline = (await engine.capture(workspace, { ...origin, source: 'pre-turn' }))!
+    const turn = { ...origin, baseCheckpointId: baseline.checkpointId }
+    const path = join(workspace, 'draft.txt')
+    await writeFile(path, 'temporary draft')
+    const intermediate = (await engine.capture(workspace, { ...turn, source: 'post-tool' }))!
+    await rm(path)
+    await engine.capture(workspace, { ...turn, source: 'post-tool' })
+    await engine.capture(workspace, { ...turn, source: 'post-turn' })
+    const [final] = await engine.list(workspace, sessionId)
+    expect(final).toMatchObject({ source: 'post-turn', treeHash: baseline.treeHash, stats: { filesChanged: 0 } })
+    expect((await engine.previewRestore(workspace, final!.checkpointId)).files).toEqual([])
+    expect((await engine.previewRestore(workspace, intermediate.checkpointId)).files).toMatchObject([
+      { path: 'draft.txt', status: 'added' },
+    ])
+  })
+
   it('finalizes the last write as a completed turn and reports aggregate edits against the first baseline', async () => {
     const { workspace, engine } = await fixture()
     await writeFile(join(workspace, 'one.txt'), 'one\n')

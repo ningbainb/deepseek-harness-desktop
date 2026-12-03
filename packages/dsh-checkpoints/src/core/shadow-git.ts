@@ -503,7 +503,7 @@ export class ShadowGit {
       }
       const base = repository.manifest.checkpoints.find(item => item.checkpointId === input.baseCheckpointId)
       const baseTree = base?.treeHash ?? prior
-      if (tree.hash === EMPTY_TREE && baseTree === EMPTY_TREE && input.source !== 'pre-turn' && input.source !== 'pre-tool') return undefined
+      if (!previous && tree.hash === EMPTY_TREE && input.source !== 'pre-turn' && input.source !== 'pre-tool') return undefined
       const statistics = this.#statistics(repository, baseTree, tree.hash, undefined, signal).then(rows => summarize(rows.values()))
       return this.#record(repository, { ...input, baseCheckpointId: base?.checkpointId }, tree, statistics, signal)
     }, signal)
