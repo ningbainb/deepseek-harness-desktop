@@ -58,6 +58,21 @@ test('only public GitHub Release asset URLs are rewritten', () => {
   )
 })
 
+test('the built-in release mirror is scoped to Desktop releases and the official URL is tried once', async () => {
+  const otherProduct = 'https://github.com/example/another-app/releases/download/desktop-v6.0.0/another-setup.exe'
+  const mirror = DEFAULT_UPDATE_MIRRORS[0]
+  assert.equal(rewriteGitHubReleaseUrl(otherProduct, mirror).href, otherProduct)
+  const requests = []
+  const ranked = await rankUpdateSources({
+    officialUrl: otherProduct, mirrors: [mirror], route: 'cdn',
+    probe: async url => { requests.push(url); return { ok: true, elapsedMs: 10 } },
+  })
+  assert.deepEqual(ranked.map(source => source.id), ['github'])
+  assert.deepEqual(requests, [otherProduct])
+  const [custom] = parseUpdateMirrors('https://cdn.example/releases/')
+  assert.equal(rewriteGitHubReleaseUrl(otherProduct, custom).href, 'https://cdn.example/releases/desktop-v6.0.0/another-setup.exe')
+})
+
 test('source probe reads only a bounded range and rejects HTML responses', async () => {
   const requests = []
   let cancelled = false

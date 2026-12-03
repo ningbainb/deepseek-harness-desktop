@@ -1,15 +1,15 @@
 import { stableDesktopVersionFromTag } from './desktop-release-version.mjs'
+import { DESKTOP_GITHUB_ASSET_BASE, parseGitHubReleaseAsset, releasePathOnMirror } from './release-downloads.mjs'
 
 const installerPattern = /^DeepSeek-Harness-Desktop-Setup-[\w.-]+-x64\.exe$/
-const githubAssetBase = 'https://github.com/ningbainb/deepseek-harness-desktop/releases/download/'
-const mirrorAssetBase = 'https://download.1521003.xyz/releases/'
 const verifiedMirrorTags = new Set(['desktop-v5.5.0', 'desktop-v5.6.0', 'desktop-v6.0.0'])
 
 export function resolveMirroredDownload(download) {
-  if (typeof download !== 'string' || !download.startsWith(githubAssetBase)) return download
-  const [tag, asset, extra] = download.slice(githubAssetBase.length).split('/')
-  if (!verifiedMirrorTags.has(tag) || extra !== undefined || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(asset ?? '')) return download
-  return `${mirrorAssetBase}${tag}/${asset}`
+  if (typeof download !== 'string' || !download.startsWith(DESKTOP_GITHUB_ASSET_BASE)) return download
+  const asset = parseGitHubReleaseAsset(new URL(download))
+  if (!asset || !verifiedMirrorTags.has(asset.tag) || !/^[A-Za-z0-9][A-Za-z0-9._-]*$/u.test(asset.file)) return download
+  if (download !== `${DESKTOP_GITHUB_ASSET_BASE}${asset.tag}/${asset.file}`) return download
+  return releasePathOnMirror(asset).href
 }
 
 export function resolvePlatformDownloads(release) {

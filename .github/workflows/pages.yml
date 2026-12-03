@@ -26,7 +26,9 @@ jobs:
         uses: actions/configure-pages@v5
 
       - name: Validate website
-        run: node scripts/validate-website.mjs
+        run: |
+          node scripts/sync-shared.mjs --check
+          node scripts/validate-website.mjs
 
       - name: Upload website
         uses: actions/upload-pages-artifact@v3

@@ -3,6 +3,7 @@ import path from 'node:path'
 import process from 'node:process'
 import { desktopDistributionLayout, stableWindowsInstallerVersions } from '../apps/dsh-desktop/scripts/desktop-distribution-layout.mjs'
 import { compareDesktopVersionCores, isExactStableDesktopVersion, parseDesktopVersionCore } from '../website/desktop-release-version.mjs'
+import { DESKTOP_GITHUB_ASSET_BASE, DESKTOP_GITHUB_REPOSITORY } from '../website/release-downloads.mjs'
 import { resolveMirroredDownload } from '../website/release-stats.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -147,11 +148,12 @@ export async function collectWebsiteErrors(html, expectedVersion) {
     if (!/\balt=["'][^"']*["']/i.test(image[0])) errors.push(`image is missing alt text: ${image[0]}`)
   }
 
-  const officialInstaller = `https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v${expectedVersion}/${expectedArtifact}`
+  const officialInstaller = `${DESKTOP_GITHUB_ASSET_BASE}desktop-v${expectedVersion}/${expectedArtifact}`
   const mirrorInstaller = resolveMirroredDownload(officialInstaller)
   for (const match of html.matchAll(/<a\b[^>]*\bdata-download-source=["'][^"']+["'][^>]*>/gi)) {
     const [href] = collectAttributeValues(match[0], 'href')
-    const directGitHub = /^https:\/\/github\.com\/ningbainb\/deepseek-harness-desktop\/releases\/(?:latest\/)?download\//iu.test(href ?? '')
+    const directGitHub = [DESKTOP_GITHUB_ASSET_BASE, `${DESKTOP_GITHUB_REPOSITORY}/releases/latest/download/`]
+      .some(prefix => href?.toLowerCase().startsWith(prefix))
     const verifiedMirror = mirrorInstaller !== officialInstaller && href === mirrorInstaller
     if (!directGitHub && !verifiedMirror) {
       errors.push(`tracked installer link must be a direct GitHub or verified first-party mirror download: ${match[0]}`)

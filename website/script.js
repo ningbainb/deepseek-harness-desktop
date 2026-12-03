@@ -1,9 +1,10 @@
 import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from './release-stats.mjs?v=5.6.0'
 import { stableDesktopVersionFromTag } from './desktop-release-version.mjs'
+import { DESKTOP_UPDATE_PROVIDER } from './release-downloads.mjs'
 
-const releaseApi = 'https://api.github.com/repos/ningbainb/deepseek-harness-desktop/releases/latest'
-const releasesApi = 'https://api.github.com/repos/ningbainb/deepseek-harness-desktop/releases?per_page=100'
-const repositoryApi = 'https://api.github.com/repos/ningbainb/deepseek-harness-desktop'
+const repositoryApi = `https://api.github.com/repos/${DESKTOP_UPDATE_PROVIDER.owner}/${DESKTOP_UPDATE_PROVIDER.repo}`
+const releaseApi = `${repositoryApi}/releases/latest`
+const releasesApi = `${repositoryApi}/releases?per_page=100`
 
 const siteThemeToggle = document.querySelector('[data-site-theme-toggle]')
 const siteThemeLabel = document.querySelector('[data-site-theme-label]')

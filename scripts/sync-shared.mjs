@@ -2,7 +2,7 @@
 'use strict'
 
 /**
- * Mirror family-shared modules into independently published plugin packages.
+ * Mirror shared modules into independently shipped applications and packages.
  * Edit the source under shared/ and commit its generated consumer copies.
  * The CI drift check validates the contents of each published copy.
  *
@@ -22,6 +22,11 @@ export const REPO_ROOT = resolve(SCRIPT_DIR, '..')
  * live exactly once under shared/; consumers import the committed copy.
  */
 const MANIFEST = [
+  {
+    file: 'release-downloads.mjs',
+    source: 'shared/desktop/release-downloads.mjs',
+    targets: ['apps/dsh-desktop/src/release-downloads.mjs', 'website/release-downloads.mjs'],
+  },
   {
     file: 'aside-messages.ts', source: 'shared/workbench/aside-messages.ts',
     targets: ['dsh-web-ui-settings', 'dsh-remote-web-ui'].map(pkg => `packages/${pkg}/src/client/aside-messages.ts`),

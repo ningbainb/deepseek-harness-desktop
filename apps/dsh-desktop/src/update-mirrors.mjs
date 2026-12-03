@@ -1,6 +1,8 @@
 import { performance } from 'node:perf_hooks'
+import { DESKTOP_RELEASE_MIRROR, isDesktopReleaseAsset, parseGitHubReleaseAsset, releasePathOnMirror } from './release-downloads.mjs'
 
 const PROBE_BYTES = 64 * 1024
+const DESKTOP_RELEASE_MIRROR_HOST = new URL(DESKTOP_RELEASE_MIRROR).hostname
 
 // Built-in first-party Cloudflare R2/Workers release mirror. In mainland China
 // `auto` probes both sources and prefers this mirror when healthy and faster,
@@ -9,9 +11,9 @@ const PROBE_BYTES = 64 * 1024
 // disable mirrors via DSH_DESKTOP_UPDATE_MIRRORS=off.
 export const DEFAULT_UPDATE_MIRRORS = Object.freeze([
   Object.freeze({
-    id: 'download.1521003.xyz',
-    label: 'CDN 加速 download.1521003.xyz',
-    prefix: 'https://download.1521003.xyz/releases/',
+    id: DESKTOP_RELEASE_MIRROR_HOST,
+    label: `CDN 加速 ${DESKTOP_RELEASE_MIRROR_HOST}`,
+    prefix: DESKTOP_RELEASE_MIRROR,
     mode: 'release-path',
   }),
 ])
@@ -97,18 +99,13 @@ export function parseUpdateMirrors(value, defaults = DEFAULT_UPDATE_MIRRORS) {
     })
 }
 
-function isPublicGitHubReleaseAsset(url) {
-  return url.protocol === 'https:'
-    && url.hostname === 'github.com'
-    && /^\/[^/]+\/[^/]+\/releases\/download\/[^/]+\/[^/]+/.test(url.pathname)
-}
-
 export function rewriteGitHubReleaseUrl(value, source) {
-  const original = value instanceof URL ? new URL(value.href) : new URL(value)
-  if (!source?.prefix || !isPublicGitHubReleaseAsset(original)) return original
+  const original = new URL(value)
+  if (!source?.prefix) return original
+  const asset = parseGitHubReleaseAsset(original)
+  if (!asset || (source.prefix === DESKTOP_RELEASE_MIRROR && !isDesktopReleaseAsset(asset))) return original
   if (source.mode === 'release-path' || /\/releases\/$/iu.test(source.prefix)) {
-    const match = /^\/[^/]+\/[^/]+\/releases\/download\/([^/]+\/.+)$/.exec(original.pathname)
-    if (match) return new URL(`${source.prefix}${match[1]}`)
+    return releasePathOnMirror(asset, source.prefix)
   }
   return new URL(`${source.prefix}${original.href}`)
 }
@@ -172,12 +169,17 @@ export async function rankUpdateSources({
   preferCdn = false,
 }) {
   const normalizedRoute = normalizeUpdateDownloadRoute(route)
-  const candidates = [
-    { ...OFFICIAL_UPDATE_SOURCE, url: new URL(officialUrl) },
-    ...(normalizedRoute === 'github'
-      ? []
-      : mirrors.map((source) => ({ ...source, url: rewriteGitHubReleaseUrl(officialUrl, source) }))),
-  ]
+  const officialAsset = new URL(officialUrl)
+  const candidates = [{ ...OFFICIAL_UPDATE_SOURCE, url: officialAsset }]
+  const seen = new Set([officialAsset.href])
+  if (normalizedRoute !== 'github') {
+    for (const source of mirrors) {
+      const url = rewriteGitHubReleaseUrl(officialAsset, source)
+      if (seen.has(url.href)) continue
+      seen.add(url.href)
+      candidates.push({ ...source, url })
+    }
+  }
   const results = await Promise.all(candidates.map(async (source, index) => {
     try {
       const result = await probe(source.url.href, source)
@@ -259,7 +261,7 @@ export class UpdateDownloadRouter {
     const ownResolveFiles = provider.resolveFiles
     const resolveOfficialFiles = provider.resolveFiles.bind(provider)
     const officialFiles = resolveOfficialFiles(info)
-    const officialAsset = officialFiles.find((file) => isPublicGitHubReleaseAsset(file.url))
+    const officialAsset = officialFiles.find((file) => parseGitHubReleaseAsset(file.url))
     if (!officialAsset) {
       onSource(OFFICIAL_UPDATE_SOURCE)
       return this.updater.downloadUpdate()

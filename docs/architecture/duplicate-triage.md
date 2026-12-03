@@ -23,6 +23,7 @@
 | 原生分发检查、Setup 验收、官网静态检查和发布汇总中的载体文件名 | desktop-distribution-layout.mjs 持有名称、角色和用于发现旧文件的匹配规则。契约测试核对 electron-builder 产物模板、原生作业上传路径和静态网站的下载选择。 |
 | 发布门禁、历史 Setup、版本下限和网站的正式版本 | website/desktop-release-version.mjs 管理版本与标签判定，也提供比较数字版本段的实现。运行时更新器对预发行版本的完整排序保持独立。 |
 | 三端打包、更新元数据及持久化偏好的通道转换 | release-channel.mjs 持有 Stable 到 latest 的映射和平台文件名，删除 Mac、Linux 各自的转换包装。下载线路的语法由 update-mirrors.mjs 持有，偏好模块记录旧状态是否有效。 |
+| 官网和桌面的 GitHub 与镜像发布路径 | shared/desktop/release-downloads.mjs 提供同一发布仓库、资产路径和内置 CDN。Pages 与安装包使用受管副本，各自决定是否适合展示镜像直链或探测下载。 |
 
 ## 插件路由与状态
 

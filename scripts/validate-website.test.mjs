@@ -5,6 +5,7 @@ import test from 'node:test'
 
 import { collectDiscoveryErrors, collectPrivacyErrors, collectWebsiteErrors, collectWebsiteScriptErrors, resolveWebsiteVersion } from './validate-website.mjs'
 import { resolveMirroredDownload, resolvePlatformDownloads, sumInstallerDownloads } from '../website/release-stats.mjs'
+import { DEFAULT_UPDATE_MIRRORS, rewriteGitHubReleaseUrl } from '../apps/dsh-desktop/src/update-mirrors.mjs'
 
 const websitePath = resolve(import.meta.dirname, '..', 'website', 'index.html')
 const privacyPath = resolve(import.meta.dirname, '..', 'website', 'privacy.html')
@@ -192,6 +193,15 @@ test('live release downloads keep verified assets on the mirror and other releas
   const releasePage = `${github}tag/desktop-v5.6.0`
   assert.equal(resolveMirroredDownload(next), next)
   assert.equal(resolveMirroredDownload(releasePage), releasePage)
+})
+
+test('the website and updater agree on mirror addresses while future releases remain probe-only on the desktop', () => {
+  const verified = 'https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.0.0/DeepSeek-Harness-Desktop-Setup-6.0.0-x64.exe'
+  const future = verified.replaceAll('6.0.0', '6.0.1')
+  assert.equal(resolveMirroredDownload(verified), rewriteGitHubReleaseUrl(verified, DEFAULT_UPDATE_MIRRORS[0]).href)
+  assert.equal(resolveMirroredDownload(future), future)
+  assert.equal(rewriteGitHubReleaseUrl(future, DEFAULT_UPDATE_MIRRORS[0]).href,
+    'https://download.1521003.xyz/releases/desktop-v6.0.1/DeepSeek-Harness-Desktop-Setup-6.0.1-x64.exe')
 })
 
 test('sumInstallerDownloads totals only Windows x64 installer assets', () => {
