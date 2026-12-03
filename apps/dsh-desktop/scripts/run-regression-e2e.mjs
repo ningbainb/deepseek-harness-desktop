@@ -184,6 +184,11 @@ const CORE_SUITES = [
     args: [],
   },
   {
+    name: 'Extension Dock Legacy Trust Revocation',
+    script: 'scripts/verify-legacy-trust-revocation.mjs',
+    args: [],
+  },
+  {
     name: 'Extension Dock Opaque Surfaces, Contrast and Preserved Navigation',
     script: 'scripts/verify-dock-clarity.mjs',
     args: [],
@@ -427,6 +432,9 @@ const CORE_SUITES = [
       'test/dock-settings-save.test.mjs',
       'test/dock-nudge-state.test.mjs',
       'test/control-center.test.mjs',
+      'test/free-mode-permission-store.test.mjs',
+      'test/free-mode-permission-contract.test.mjs',
+      'test/primary-runtime-permission.test.mjs',
       'test/desktop-data-location.test.mjs',
       'test/desktop-data-migration.test.mjs',
       'test/startup-crash-recovery.test.mjs',

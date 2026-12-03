@@ -1529,6 +1529,7 @@
         "computer-use-safe-mode-after-repeated-native-failure",
         "smart-control-serializes-provider-preference-and-failure-updates",
         "control-provider-errors-are-sanitized",
+        "extension-dock-legacy-trust-revocation-commits-remembered-grants-together",
         "control-toggle-bounded-terminal-state",
         "agent-shell-policy-official-atomic-write-with-windows-retry-and-restart-persistence",
         "feature-switch-preflight-keeps-runtime-alive-when-profile-needs-repair",

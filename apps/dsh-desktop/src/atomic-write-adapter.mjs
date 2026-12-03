@@ -37,12 +37,15 @@ export async function runOrderedFileOperation(path, perform) {
   }
 }
 
+/** Prepare the parent before locking a writable file. */
+export async function withWritableFileLock(path, perform, { dirMode } = {}) {
+  await mkdir(dirname(path), { recursive: true, mode: dirMode })
+  return withFileLock(path, () => perform(path))
+}
+
 /** Run a state transition in request order under the same lock across processes. */
-export function runOrderedFileTransaction(path, perform, { dirMode } = {}) {
-  return runOrderedFileOperation(path, async absolute => {
-    await mkdir(dirname(absolute), { recursive: true, mode: dirMode })
-    return withFileLock(absolute, () => perform(absolute))
-  })
+export function runOrderedFileTransaction(path, perform, options) {
+  return runOrderedFileOperation(path, absolute => withWritableFileLock(absolute, perform, options))
 }
 
 /** Publish whole-file replacements to the same path in Desktop request order. */

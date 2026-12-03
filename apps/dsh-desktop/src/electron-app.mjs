@@ -1312,12 +1312,7 @@ export async function startElectronApp(metadata) {
     if (fullUserPermissionStore === undefined) {
       throw new Error('the local permission store could not be opened')
     }
-    const grants = await fullUserPermissionStore.load()
-    let revokedCount = 0
-    for (const grant of grants) {
-      if (grant.state !== 'active' || grant.trustScope === 'once') continue
-      if (await fullUserPermissionStore.revoke(grant.grantId)) revokedCount += 1
-    }
+    const revokedCount = await fullUserPermissionStore.revokePersistentGrants()
     await logStore.append(`[plugins] revoked legacy full-user trust count=${revokedCount}`).catch(() => {})
     return true
   }

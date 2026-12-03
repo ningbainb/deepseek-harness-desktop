@@ -10,7 +10,7 @@ import { validateArchitectureInventories } from './verify-architecture-inventori
 test('4.0 architecture inventories are complete and point to executable evidence', () => {
   const result = validateArchitectureInventories()
   assert.equal(result.transports >= 13, true)
-  assert.equal(result.dataDomains, 29)
+  assert.equal(result.dataDomains, 30)
   assert.equal(result.nativeDependencies >= 7, true)
 })
 
@@ -33,7 +33,10 @@ test('a transport owner must point to existing local source', t => {
   assert.throws(() => validateArchitectureInventories(root), /transport source is missing or invalid for release-plugin-adapter/)
 })
 
-for (const domain of ['workspace-checkpoints', 'nbfast-settings', 'windows-control-settings', 'desktop-update-check-cadence', 'desktop-dock-nudge']) {
+for (const domain of [
+  'workspace-checkpoints', 'nbfast-settings', 'windows-control-settings',
+  'desktop-update-check-cadence', 'desktop-dock-nudge', 'desktop-legacy-full-user-trust',
+]) {
   test('a count-preserving rename cannot erase ownership of ' + domain, t => {
     const root = inventoryFixture(t)
     const path = join(root, 'docs/architecture/data-ownership.json')

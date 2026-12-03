@@ -1,15 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute } from 'node:path'
+import { isAbsolute } from 'node:path'
 
+import { runOrderedFileOperation, withWritableFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
 import {
-  FREE_MODE_PERMISSION_SCHEMA_VERSION,
   authorizeFreeModeFullPermission,
   issueFreeModeFullPermissionGrant,
   restoreFreeModeFullPermissionGrant,
   revokeFreeModeFullPermissionGrant,
   serializeFreeModeFullPermissionGrant,
 } from './free-mode-permission-contract.mjs'
+import { readJsonIfPresent } from './read-file-if-present.mjs'
 
 export const FREE_MODE_PERMISSION_STORE_SCHEMA_VERSION = 1
 
@@ -58,32 +58,20 @@ function publicGrant(grant) {
   })
 }
 
-async function writeAtomically(path, content, { fs = { mkdir, readFile, rename, rm, writeFile } } = {}) {
-  await fs.mkdir(dirname(path), { recursive: true, mode: 0o700 })
-  const suffix = `${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  const temporary = `${path}.tmp-${suffix}`
-  const backup = `${path}.bak-${suffix}`
-  await fs.writeFile(temporary, content, { encoding: 'utf8', flag: 'wx', mode: 0o600 })
-  let movedExisting = false
+async function readPersistentGrants(path) {
+  let value
   try {
-    try {
-      await fs.rename(path, backup)
-      movedExisting = true
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-    await fs.rename(temporary, path)
-    const verified = await fs.readFile(path, 'utf8')
-    if (verified !== content) throw new Error('free-mode permission store did not verify after write')
-    if (movedExisting) await fs.rm(backup, { force: true })
+    value = await readJsonIfPresent(path)
   } catch (error) {
-    await fs.rm(temporary, { force: true }).catch(() => {})
-    if (movedExisting) {
-      await fs.rm(path, { force: true }).catch(() => {})
-      await fs.rename(backup, path).catch(() => {})
-    }
-    throw error
+    if (!(error instanceof SyntaxError)) throw error
+    throw new Error('free-mode permission store is not valid JSON', { cause: error })
   }
+  const grants = value === undefined ? [] : normalizeSnapshot(value)
+  return new Map(grants.map(grant => [grant.grantId, grant]))
+}
+
+function byGrantId(left, right) {
+  return left.grantId.localeCompare(right.grantId)
 }
 
 /**
@@ -92,105 +80,76 @@ async function writeAtomically(path, content, { fs = { mkdir, readFile, rename, 
  * native confirmation can supply the approval object to this store.
  */
 export class FreeModePermissionStore {
-  constructor({
-    path,
-    fs = { mkdir, readFile, rename, rm, writeFile },
-    idFactory = randomUUID,
-  } = {}) {
-    if (!fs || typeof fs.readFile !== 'function' || typeof fs.writeFile !== 'function') {
-      throw new TypeError('free-mode permission store requires file operations')
-    }
+  #persistedGrants = new Map()
+  #sessionGrants = new Map()
+
+  constructor({ path, idFactory = randomUUID } = {}) {
     if (typeof idFactory !== 'function') throw new TypeError('free-mode permission store idFactory must be a function')
     this.path = assertPath(path)
-    this.fs = fs
     this.idFactory = idFactory
-    this.grants = new Map()
-    this.loaded = false
-    this.queue = Promise.resolve()
   }
 
-  #enqueue(operation) {
-    const result = this.queue.then(operation, operation)
-    this.queue = result.catch(() => {})
-    return result
-  }
-
-  async #loadNow() {
-    if (this.loaded) return
-    let text
-    try {
-      text = await this.fs.readFile(this.path, 'utf8')
-    } catch (error) {
-      if (error?.code === 'ENOENT') {
-        this.loaded = true
-        return
-      }
-      throw error
-    }
-    let parsed
-    try {
-      parsed = JSON.parse(text)
-    } catch (error) {
-      throw new Error('free-mode permission store is not valid JSON', { cause: error })
-    }
-    const grants = normalizeSnapshot(parsed)
-    this.grants = new Map(grants.map((grant) => [grant.grantId, grant]))
-    this.loaded = true
-  }
-
-  #snapshotNow() {
-    const grants = [...this.grants.values()]
-      .filter((grant) => PERSISTED_TRUST_SCOPES.has(grant.trustScope))
-      .toSorted((left, right) => left.grantId.localeCompare(right.grantId))
-      .map((grant) => serializeFreeModeFullPermissionGrant(grant))
-    return Object.freeze({
-      schemaVersion: FREE_MODE_PERMISSION_STORE_SCHEMA_VERSION,
-      grants: Object.freeze(grants),
+  #withSnapshot(perform) {
+    return runOrderedFileOperation(this.path, async path => {
+      this.#persistedGrants = await readPersistentGrants(path)
+      return perform()
     })
   }
 
-  async #persistNow() {
-    const content = `${JSON.stringify(this.#snapshotNow(), null, 2)}\n`
-    await writeAtomically(this.path, content, { fs: this.fs })
+  #changePersistedGrants(path, change) {
+    return withWritableFileLock(path, async absolute => {
+      const current = await readPersistentGrants(absolute)
+      this.#persistedGrants = current
+      const next = new Map(current)
+      const { result, changed } = change(next)
+      if (changed) {
+        const grants = [...next.values()].sort(byGrantId).map(serializeFreeModeFullPermissionGrant)
+        await writePrivateJson(absolute, { schemaVersion: FREE_MODE_PERMISSION_STORE_SCHEMA_VERSION, grants })
+        this.#persistedGrants = next
+      }
+      return result
+    }, { dirMode: 0o700 })
+  }
+
+  #grants() {
+    const session = [...this.#sessionGrants.values()].filter(grant => !this.#persistedGrants.has(grant.grantId))
+    return [...this.#persistedGrants.values(), ...session]
+  }
+
+  #addGrant(target, grant) {
+    if (this.#persistedGrants.has(grant.grantId) || this.#sessionGrants.has(grant.grantId)) {
+      throw new TypeError('free-mode permission grant ID already exists')
+    }
+    target.set(grant.grantId, grant)
+    return publicGrant(grant)
   }
 
   load() {
-    return this.#enqueue(async () => {
-      await this.#loadNow()
-      return this.list()
-    })
+    return this.#withSnapshot(() => this.list())
   }
 
   list() {
-    return Object.freeze([...this.grants.values()]
-      .toSorted((left, right) => left.grantId.localeCompare(right.grantId))
-      .map(publicGrant))
+    return Object.freeze(this.#grants().sort(byGrantId).map(publicGrant))
   }
 
-  approve({ grantId, trustScope, source, sessionId, approval } = {}) {
-    return this.#enqueue(async () => {
-      await this.#loadNow()
-      const generatedGrantId = grantId ?? this.idFactory()
-      const grant = issueFreeModeFullPermissionGrant({
-        grantId: generatedGrantId,
-        trustScope,
-        source,
-        ...(sessionId === undefined ? {} : { sessionId }),
-        approval,
-      })
-      if (this.grants.has(grant.grantId)) throw new TypeError('free-mode permission grant ID already exists')
-      this.grants.set(grant.grantId, grant)
-      if (PERSISTED_TRUST_SCOPES.has(grant.trustScope)) await this.#persistNow()
-      return publicGrant(grant)
+  async approve({ grantId, trustScope, source, sessionId, approval } = {}) {
+    const grant = issueFreeModeFullPermissionGrant({
+      grantId: grantId ?? this.idFactory(),
+      trustScope,
+      source,
+      sessionId,
+      approval,
     })
+    if (grant.trustScope === 'once') return this.#withSnapshot(() => this.#addGrant(this.#sessionGrants, grant))
+    return runOrderedFileOperation(this.path, path =>
+      this.#changePersistedGrants(path, grants => ({ result: this.#addGrant(grants, grant), changed: true })))
   }
 
   authorize({ source, sessionId } = {}) {
-    return this.#enqueue(async () => {
-      await this.#loadNow()
-      const grants = [...this.grants.values()]
+    return this.#withSnapshot(() => {
+      const grants = this.#grants()
         .filter((grant) => grant.state === 'active')
-        .toSorted((left, right) => left.trustScope.localeCompare(right.trustScope) || left.grantId.localeCompare(right.grantId))
+        .sort((left, right) => left.trustScope.localeCompare(right.trustScope) || byGrantId(left, right))
       for (const grant of grants) {
         const decision = authorizeFreeModeFullPermission({ grant, source, sessionId })
         if (decision.allowed) return decision
@@ -199,25 +158,41 @@ export class FreeModePermissionStore {
     })
   }
 
-  revoke(grantId, { revokedAt } = {}) {
-    return this.#enqueue(async () => {
-      await this.#loadNow()
-      const grant = this.grants.get(grantId)
-      if (grant === undefined || grant.state === 'revoked') return false
-      const revoked = revokeFreeModeFullPermissionGrant(grant, { revokedAt })
-      this.grants.set(grantId, revoked)
-      if (PERSISTED_TRUST_SCOPES.has(revoked.trustScope)) await this.#persistNow()
-      return true
+  revoke(grantId, { revokedAt = new Date().toISOString() } = {}) {
+    return runOrderedFileOperation(this.path, path => {
+      const sessionGrant = this.#sessionGrants.get(grantId)
+      if (sessionGrant !== undefined && !this.#persistedGrants.has(grantId)) {
+        if (sessionGrant.state === 'revoked') return false
+        this.#sessionGrants.set(grantId, revokeFreeModeFullPermissionGrant(sessionGrant, { revokedAt }))
+        return true
+      }
+      return this.#changePersistedGrants(path, grants => {
+        const grant = grants.get(grantId)
+        if (grant === undefined || grant.state === 'revoked') return { result: false }
+        grants.set(grantId, revokeFreeModeFullPermissionGrant(grant, { revokedAt }))
+        return { result: true, changed: true }
+      })
     })
   }
 
+  revokePersistentGrants({ revokedAt = new Date().toISOString() } = {}) {
+    return runOrderedFileOperation(this.path, path => this.#changePersistedGrants(path, grants => {
+      let revoked = 0
+      for (const [grantId, grant] of grants) {
+        if (grant.state !== 'active') continue
+        grants.set(grantId, revokeFreeModeFullPermissionGrant(grant, { revokedAt }))
+        revoked += 1
+      }
+      return { result: revoked, changed: revoked > 0 }
+    }))
+  }
+
   clearSession(sessionId) {
-    return this.#enqueue(async () => {
-      await this.#loadNow()
+    return runOrderedFileOperation(this.path, () => {
       let removed = 0
-      for (const [grantId, grant] of this.grants) {
-        if (grant.trustScope !== 'once' || grant.sessionId !== sessionId) continue
-        this.grants.delete(grantId)
+      for (const [grantId, grant] of this.#sessionGrants) {
+        if (grant.sessionId !== sessionId) continue
+        this.#sessionGrants.delete(grantId)
         removed += 1
       }
       return removed

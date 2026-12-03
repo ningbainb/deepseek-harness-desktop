@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import fsPromises, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -75,6 +76,84 @@ test('revocation is durable and forged permission JSON never becomes a grant', a
     assert.equal(await store.revoke(approved.grantId, { revokedAt: '2026-08-20T13:01:00.000Z' }), true)
     const restored = createStore()
     assert.equal((await restored.authorize({ source: SOURCE })).allowed, false)
+  })
+})
+
+test('stores that already loaded the ledger preserve other approvals and refresh revocations', async () => {
+  await withStore(async ({ createStore }) => {
+    const first = createStore()
+    const second = createStore()
+    await Promise.all([first.load(), second.load()])
+    const one = await first.approve({ trustScope: 'source', source: SOURCE, approval: APPROVAL })
+    const two = await second.approve({ trustScope: 'content', source: SOURCE, approval: APPROVAL })
+
+    assert.deepEqual((await first.load()).map(grant => grant.grantId), [one.grantId, two.grantId])
+    assert.equal(await first.revoke(one.grantId), true)
+    assert.equal((await second.load()).find(grant => grant.grantId === one.grantId).active, false)
+    assert.equal((await second.load()).find(grant => grant.grantId === two.grantId).active, true)
+  })
+})
+
+test('failed replacement keeps the published and displayed grants in sync', async t => {
+  await withStore(async ({ path, createStore }) => {
+    const realRename = fsPromises.rename
+    let failReplacement = false
+    const rename = t.mock.method(fsPromises, 'rename', (source, destination) => {
+      if (destination === path && failReplacement) {
+        failReplacement = false
+        throw Object.assign(new Error('fixture replacement failure'), { code: 'EIO' })
+      }
+      return realRename(source, destination)
+    })
+    syncBuiltinESMExports()
+    const store = createStore()
+    let first
+    try {
+      first = await store.approve({ trustScope: 'content', source: SOURCE, approval: APPROVAL })
+      const original = await readFile(path, 'utf8')
+      failReplacement = true
+      await assert.rejects(store.approve({ trustScope: 'source', source: SOURCE, approval: APPROVAL }), /fixture replacement failure/u)
+      assert.deepEqual(store.list(), [first])
+      assert.equal(await readFile(path, 'utf8'), original)
+      failReplacement = true
+      await assert.rejects(store.revoke(first.grantId, { revokedAt: '2026-08-20T13:01:00.000Z' }), /fixture replacement failure/u)
+      assert.deepEqual(store.list(), [first])
+      assert.equal(await readFile(path, 'utf8'), original)
+    } finally {
+      rename.mock.restore()
+      syncBuiltinESMExports()
+    }
+    assert.equal(await store.revoke(first.grantId), true)
+    assert.equal((await createStore().load())[0].active, false)
+  })
+})
+
+test('bulk revocation preserves current session grants and revokes each remembered approval once', async () => {
+  await withStore(async ({ createStore }) => {
+    const store = createStore()
+    await store.approve({ trustScope: 'content', source: SOURCE, approval: APPROVAL })
+    await store.approve({ trustScope: 'source', source: SOURCE, approval: APPROVAL })
+    await store.approve({ trustScope: 'once', source: SOURCE, sessionId: 'current-session', approval: APPROVAL })
+
+    assert.equal(await store.revokePersistentGrants(), 2)
+    assert.equal(await store.revokePersistentGrants(), 0)
+    assert.equal((await store.authorize({ source: SOURCE, sessionId: 'current-session' })).allowed, true)
+    assert.equal((await store.authorize({ source: SOURCE })).allowed, false)
+    assert.deepEqual((await createStore().load()).map(grant => grant.active), [false, false])
+  })
+})
+
+test('session cleanup and once-grant revocation work if the persistent ledger becomes unreadable', async () => {
+  await withStore(async ({ path, createStore }) => {
+    const store = createStore()
+    const one = await store.approve({ trustScope: 'once', source: SOURCE, sessionId: 'session-one', approval: APPROVAL })
+    await store.approve({ trustScope: 'once', source: SOURCE, sessionId: 'session-two', approval: APPROVAL })
+    await writeFile(path, '{invalid')
+
+    assert.equal(await store.revoke(one.grantId), true)
+    assert.equal(await store.clearSession('session-two'), 1)
+    assert.deepEqual(store.list().map(grant => [grant.grantId, grant.active]), [[one.grantId, false]])
+    assert.equal(await readFile(path, 'utf8'), '{invalid')
   })
 })
 
