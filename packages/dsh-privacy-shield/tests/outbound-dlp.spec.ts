@@ -12,6 +12,8 @@ const sessionId = 'session-1' as NonNullable<GenerateOptions['sessionId']>
 const request = (messages: unknown[], data = {}): GenerateOptions => ({
   provider: 'test', model: 'model', sessionId, messages, ...data,
 }) as GenerateOptions
+const userMessage = (text: string) => ({ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
+const toolResult = (text: string) => ({ role: 'tool', content: [{ type: 'text', text }] })
 
 function fixture(mode: PrivacyPolicy['dlp']['mode'], decision = 'rejected', allowRestore = true) {
   type Stream = (input: GenerateOptions) => AsyncIterable<StreamChunk>
@@ -85,7 +87,7 @@ describe('global outbound prompt DLP', () => {
   })
 
   it('blocks denied model calls before reaching the provider and approves only the native positive choice', async () => {
-    const input = request([{ role: 'tool', content: [{ type: 'text', text: secret }] }])
+    const input = request([userMessage(secret)])
     const denied = fixture('warn-confirm')
     const chunks = await Array.fromAsync(denied.stream(input))
     expect(denied.requests).toHaveLength(0)
@@ -112,11 +114,83 @@ describe('global outbound prompt DLP', () => {
 
   it('continues with a masked request when the SDK has no available approval answerer', async () => {
     const f = fixture('warn-confirm', 'unavailable')
-    const chunks = await Array.fromAsync(f.stream(request([{ role: 'tool', content: [{ type: 'text', text: secret }] }])))
+    const chunks = await Array.fromAsync(f.stream(request([userMessage(secret)])))
     expect(f.approve).toHaveBeenCalledTimes(1)
     expect(f.requests).toHaveLength(1)
     expect(JSON.stringify({ requests: f.requests, chunks })).not.toContain(secret)
     expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+  })
+
+  it('keeps a tool continuation and a later turn moving with history masked', async () => {
+    const history = [userMessage(secret), toolResult('Status before ' + secret + ' and next step')]
+    const requests = [request(history), request([...history, userMessage('Summarize the status')])]
+    const f = fixture('warn-confirm')
+    for (const input of requests) {
+      const chunks = await Array.fromAsync(f.stream(input))
+      expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+      expect(JSON.stringify(chunks)).not.toContain(secret)
+    }
+    expect(f.approve).not.toHaveBeenCalled()
+    expect(f.requests).toHaveLength(2)
+    expect(JSON.stringify(f.requests)).not.toContain(secret)
+    expect(JSON.stringify(f.requests)).toContain(' and next step')
+    expect(JSON.stringify(requests)).toContain(secret)
+  })
+
+  it('keeps historical values masked after confirming the current user text', async () => {
+    const currentValue = 'sk-' + 'newfixture'.repeat(4)
+    const input = request([toolResult(secret), userMessage(currentValue)])
+    const f = fixture('warn-confirm', 'allowed-once')
+    await Array.fromAsync(f.stream(input))
+    expect(f.approve).toHaveBeenCalledTimes(1)
+    expect(f.requests).toHaveLength(1)
+    const providerInput = JSON.stringify(f.requests[0])
+    expect(providerInput).toContain(currentValue)
+    expect(providerInput).not.toContain(secret)
+  })
+
+  it('does not send input that cannot be masked without explicit approval', async () => {
+    const input = request([{ role: 'user', content: [{ type: 'file', attachment: { name: secret } }] }])
+    const f = fixture('warn-confirm', 'unavailable')
+    const chunks = await Array.fromAsync(f.stream(input))
+    expect(f.approve).toHaveBeenCalledTimes(1)
+    expect(f.requests).toHaveLength(0)
+    expect(chunks).toMatchObject([{ reason: { kind: 'error', failure: { code: 'OUTBOUND_DLP' } } }])
+  })
+
+  it('only authorizes the current text that was present when approval was requested', async () => {
+    const replacement = 'sk-' + 'differentfixture'.repeat(2)
+    const message = userMessage(secret)
+    const f = fixture('warn-confirm')
+    f.approve.mockImplementationOnce(async () => {
+      message.content[0]!.text = replacement
+      return 'allowed-once'
+    })
+    const chunks = await Array.fromAsync(f.stream(request([message])))
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+    expect(f.requests).toHaveLength(1)
+    expect(JSON.stringify(f.requests)).not.toContain(replacement)
+  })
+
+  it('does not extend current text approval to input that becomes unmaskable', async () => {
+    const newerInput = request([userMessage(secret)])
+    const f = fixture('warn-confirm')
+    f.approve.mockImplementationOnce(async () => {
+      newerInput.messages = request([{ role: 'user', content: [{ type: 'file', attachment: { name: secret } }] }]).messages
+      return 'allowed-once'
+    })
+    const chunks = await Array.fromAsync(f.stream(newerInput))
+    expect(f.requests).toHaveLength(0)
+    expect(chunks).toMatchObject([{ reason: { kind: 'error', failure: { code: 'OUTBOUND_DLP' } } }])
+  })
+
+  it('does not send a masked background request after cancellation', async () => {
+    const input = request([toolResult(secret)], { signal: AbortSignal.abort() })
+    const f = fixture('warn-confirm')
+    const chunks = await Array.fromAsync(f.stream(input))
+    expect(f.approve).not.toHaveBeenCalled()
+    expect(f.requests).toHaveLength(0)
+    expect(chunks).toMatchObject([{ reason: { kind: 'aborted' } }])
   })
 
   it('continues without a privacy prompt when a tool returns code referencing an environment variable', async () => {

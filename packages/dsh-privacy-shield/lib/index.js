@@ -255,6 +255,7 @@ function projectOutboundPrompt(request, rules, allowDirectUser = () => false) {
 	const salt = randomBytes(8).toString("hex");
 	let scanned = 0;
 	let needsApproval = false;
+	let unapprovedUserText = false;
 	let unprojectable = false;
 	function text(value, approveUser = false, allowReplace = true) {
 		scanned += value.length;
@@ -265,6 +266,7 @@ function projectOutboundPrompt(request, rules, allowDirectUser = () => false) {
 		const findings = scanDlp(value, rules);
 		if (!findings.length || approveUser && allowDirectUser(value)) return value;
 		needsApproval = true;
+		if (approveUser) unapprovedUserText = true;
 		if (!allowReplace) {
 			unprojectable = true;
 			return value;
@@ -337,9 +339,10 @@ function projectOutboundPrompt(request, rules, allowDirectUser = () => false) {
 		}
 		return json(block);
 	}
-	const last = request.messages.findLastIndex((message) => message.role === "user" && message.source?.kind === "user");
+	const last = request.messages.findLastIndex((message) => message.role !== "system" && message.role !== "developer");
+	const directUser = request.messages[last]?.role === "user" && request.messages[last].source?.kind === "user" ? last : -1;
 	const messages = request.messages.map((message, index) => {
-		const parts = message.content.map((block) => content(block, index === last));
+		const parts = message.content.map((block) => content(block, index === directUser));
 		return parts.some((block, position) => block !== message.content[position]) ? {
 			...message,
 			content: parts
@@ -370,6 +373,7 @@ function projectOutboundPrompt(request, rules, allowDirectUser = () => false) {
 	}) : messages;
 	return {
 		needsApproval,
+		unapprovedUserText,
 		unprojectable,
 		replacements,
 		request: {
@@ -475,21 +479,25 @@ function installGlobalOutboundDlp(ctx, grants, isLoopback, shouldRestore = () =>
 			return;
 		}
 		const { sessionId, provider, model, signal } = request;
-		const projected = projectOutboundPrompt(request, policy.rules, policy.mode === "warn-confirm" && sessionId ? (value) => grants.consume(sessionId, provider, model, value) : void 0);
+		const confirm = policy.mode === "warn-confirm";
+		const reviewedText = /* @__PURE__ */ new Set();
+		let projected = projectOutboundPrompt(request, policy.rules, confirm && sessionId ? (value) => {
+			reviewedText.add(value);
+			return grants.consume(sessionId, provider, model, value);
+		} : void 0);
 		if (!projected.needsApproval) {
 			yield* next();
 			return;
 		}
-		const confirm = policy.mode === "warn-confirm";
 		let decision = "unavailable";
-		if (confirm && sessionId && !signal?.aborted) {
+		if (confirm && (projected.unapprovedUserText || projected.unprojectable) && sessionId && !signal?.aborted) {
 			const controller = ctx.get("sessionController", false);
 			const service = ctx.get("approval");
 			try {
 				const agent = (await controller?.resolveAgent(sessionId))?.agent;
 				if (service && agent && String(agent.session.id) === sessionId && !signal?.aborted) {
-					const en = "This model request contains sensitive text in its conversation or tool results. Send the assembled text to the selected model once?";
-					const zh = "本次模型请求的对话或工具结果包含敏感文本。是否允许将本次请求发送给当前模型？";
+					const en = projected.unprojectable ? "Privacy Shield could not safely mask this entire request. Send the assembled request to the selected model once?" : "Send the sensitive text in your current message to the selected model once? History and tool results will stay masked.";
+					const zh = projected.unprojectable ? "隐私守护无法完整脱敏这次请求。是否允许将完整请求发送给当前模型一次？" : "是否允许将当前消息中的敏感文本发送给当前模型一次？历史消息和工具结果仍会脱敏。";
 					shield.record("dlp", "prompted", "model-request", "outbound-confirmation");
 					const answer = await service.request({
 						agent,
@@ -508,10 +516,18 @@ function installGlobalOutboundDlp(ctx, grants, isLoopback, shouldRestore = () =>
 		}
 		if (decision === "approved" && !signal?.aborted) {
 			projected.replacements.clear();
-			yield* next();
-			return;
+			const sameRoute = request.provider === provider && request.model === model && request.sessionId === sessionId;
+			if (sameRoute && projected.unprojectable) {
+				yield* next();
+				return;
+			}
+			projected = projectOutboundPrompt(request, policy.rules, (value) => sameRoute && reviewedText.has(value));
+			if (!projected.needsApproval) {
+				yield* next();
+				return;
+			}
 		}
-		if (!projected.unprojectable && !signal?.aborted && decision === "unavailable") {
+		if (!projected.unprojectable && !signal?.aborted && decision !== "declined") {
 			shield.record("dlp", "scrubbed", "model-request", confirm ? "outbound-background-redacted" : "outbound-redacted");
 			redispatched.add(projected.request);
 			const current = ctx.get("userScope")?.currentScope();

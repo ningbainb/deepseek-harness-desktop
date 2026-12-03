@@ -8,6 +8,7 @@ export declare function createOriginalSendGrants(now?: () => number): {
 export type OriginalSendGrants = ReturnType<typeof createOriginalSendGrants>;
 interface OutboundProjection {
     needsApproval: boolean;
+    unapprovedUserText: boolean;
     unprojectable: boolean;
     replacements: Map<string, string>;
     request: GenerateOptions;

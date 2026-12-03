@@ -34,6 +34,7 @@ export type OriginalSendGrants = ReturnType<typeof createOriginalSendGrants>
 
 interface OutboundProjection {
   needsApproval: boolean
+  unapprovedUserText: boolean
   unprojectable: boolean
   replacements: Map<string, string>
   request: GenerateOptions
@@ -50,6 +51,7 @@ export function projectOutboundPrompt(
   const salt = randomBytes(8).toString('hex')
   let scanned = 0
   let needsApproval = false
+  let unapprovedUserText = false
   let unprojectable = false
 
   function text(value: string, approveUser = false, allowReplace = true) {
@@ -58,6 +60,7 @@ export function projectOutboundPrompt(
     const findings = scanDlp(value, rules)
     if (!findings.length || approveUser && allowDirectUser(value)) return value
     needsApproval = true
+    if (approveUser) unapprovedUserText = true
     if (!allowReplace) { unprojectable = true; return value }
     let result = ''
     let offset = 0
@@ -120,9 +123,11 @@ export function projectOutboundPrompt(
     return json(block) as ContentBlock
   }
 
-  const last = request.messages.findLastIndex(message => message.role === 'user' && message.source?.kind === 'user')
+  // A user message stops being the current input once the model or a tool has replied.
+  const last = request.messages.findLastIndex(message => message.role !== 'system' && message.role !== 'developer')
+  const directUser = request.messages[last]?.role === 'user' && request.messages[last].source?.kind === 'user' ? last : -1
   const messages = request.messages.map((message, index): RequestMessage => {
-    const parts = message.content.map((block: ContentBlock) => content(block, index === last))
+    const parts = message.content.map((block: ContentBlock) => content(block, index === directUser))
     return (parts.some((block, position) => block !== message.content[position])
       ? { ...message, content: parts } : message) as RequestMessage
   })
@@ -145,7 +150,8 @@ export function projectOutboundPrompt(
     const { replayState: _discarded, ...source } = message.source
     return { ...message, source }
   }) : messages
-  return { needsApproval, unprojectable, replacements, request: { ...request, messages: sanitizedMessages, tools, toolHistory, system, stop } }
+  return { needsApproval, unapprovedUserText, unprojectable, replacements,
+    request: { ...request, messages: sanitizedMessages, tools, toolHistory, system, stop } }
 }
 
 export function createOutboundAnswerDecoder(replacements: Map<string, string>) {
@@ -227,20 +233,27 @@ export function installGlobalOutboundDlp(
       return
     }
     const { sessionId, provider, model, signal } = request
-    const projected = projectOutboundPrompt(request, policy.rules, policy.mode === 'warn-confirm' && sessionId
-      ? value => grants.consume(sessionId, provider, model, value) : undefined)
-    if (!projected.needsApproval) { yield* next(); return }
     const confirm = policy.mode === 'warn-confirm'
+    const reviewedText = new Set<string>()
+    let projected = projectOutboundPrompt(request, policy.rules, confirm && sessionId ? value => {
+      reviewedText.add(value)
+      return grants.consume(sessionId, provider, model, value)
+    } : undefined)
+    if (!projected.needsApproval) { yield* next(); return }
     let decision: 'approved' | 'declined' | 'unavailable' = 'unavailable'
-    if (confirm && sessionId && !signal?.aborted) {
+    if (confirm && (projected.unapprovedUserText || projected.unprojectable) && sessionId && !signal?.aborted) {
       const controller = ctx.get('sessionController' as never, false) as
         { resolveAgent(id: string): Promise<{ agent?: Agent }> } | undefined
       const service = ctx.get('approval')
       try {
         const agent = (await controller?.resolveAgent(sessionId))?.agent
         if (service && agent && String(agent.session.id) === sessionId && !signal?.aborted) {
-          const en = 'This model request contains sensitive text in its conversation or tool results. Send the assembled text to the selected model once?'
-          const zh = '本次模型请求的对话或工具结果包含敏感文本。是否允许将本次请求发送给当前模型？'
+          const en = projected.unprojectable
+            ? 'Privacy Shield could not safely mask this entire request. Send the assembled request to the selected model once?'
+            : 'Send the sensitive text in your current message to the selected model once? History and tool results will stay masked.'
+          const zh = projected.unprojectable
+            ? '隐私守护无法完整脱敏这次请求。是否允许将完整请求发送给当前模型一次？'
+            : '是否允许将当前消息中的敏感文本发送给当前模型一次？历史消息和工具结果仍会脱敏。'
           shield.record('dlp', 'prompted', 'model-request', 'outbound-confirmation')
           const answer = await service.request({ agent, toolName: 'privacy-outbound-request', signal, reason: en,
             displayReason: { en, zh, 'zh-CN': zh } })
@@ -250,10 +263,18 @@ export function installGlobalOutboundDlp(
     }
     if (decision === 'approved' && !signal?.aborted) {
       projected.replacements.clear()
-      yield* next()
-      return
+      const sameRoute = request.provider === provider && request.model === model && request.sessionId === sessionId
+      if (sameRoute && projected.unprojectable) {
+        yield* next()
+        return
+      }
+      projected = projectOutboundPrompt(request, policy.rules, value => sameRoute && reviewedText.has(value))
+      if (!projected.needsApproval) {
+        yield* next()
+        return
+      }
     }
-    if (!projected.unprojectable && !signal?.aborted && decision === 'unavailable') {
+    if (!projected.unprojectable && !signal?.aborted && decision !== 'declined') {
       shield.record('dlp', 'scrubbed', 'model-request', confirm ? 'outbound-background-redacted' : 'outbound-redacted')
       redispatched.add(projected.request)
       // The SDK allows a waterfall listener to short-circuit with its own

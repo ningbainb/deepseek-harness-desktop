@@ -58,12 +58,16 @@ const server = createServer(async (req, res) => {
     const toolReply = body.messages.find(message => message.role === 'tool' && message.tool_call_id === protectedRead.callId)
     if (toolReply) {
       const content = JSON.stringify(toolReply.content)
-      protectedRead.result = { receivedMarker: content.includes(protectedRead.marker), denied: content.includes('Protected read was not approved') }
+      protectedRead.result = protectedRead.fileName ? {
+        receivedMarker: content.includes(protectedRead.marker),
+        masked: /\{\{DSH-SECRET-[a-f0-9]+\.\d+\}\}/u.test(content),
+        preservedText: content.includes('Continue with the next step.'),
+      } : { receivedMarker: content.includes(protectedRead.marker), denied: content.includes('Protected read was not approved') }
       delta.content = protectedRead.done
     } else if (body.tools.some(tool => tool.function?.name === 'read')) {
       protectedRead.requested = true
       delta = { role: 'assistant', tool_calls: [{ index: 0, id: protectedRead.callId, type: 'function',
-        function: { name: 'read', arguments: JSON.stringify({ file_path: join(workspace, '.env') }) } }] }
+        function: { name: 'read', arguments: JSON.stringify({ file_path: join(workspace, protectedRead.fileName ?? '.env') }) } }] }
       finish = 'tool_calls'
     } else {
       delta.content = 'Official read tool unavailable in this session'
@@ -508,6 +512,21 @@ try {
   await flow.getByText(environmentReferenceAnswer, { exact: true }).waitFor()
   assert.equal(await warning.count(), 0)
   check('ordinary environment reference reaches the provider unchanged without asking for approval')
+  protectedRead = {
+    fileName: 'ordinary-report.txt',
+    prompt: 'Read the ordinary report and continue.',
+    callId: 'ordinary-report-read',
+    done: 'Finished the ordinary report.',
+    marker: example,
+  }
+  await writeFile(join(workspace, protectedRead.fileName), 'Sample value: ' + example + '\nContinue with the next step.\n')
+  await input.fill(protectedRead.prompt)
+  await send.click()
+  await flow.getByText(protectedRead.done, { exact: true }).waitFor()
+  assert.equal(await warning.count(), 0)
+  assert.equal(await page.locator('[data-approval-key]:visible').count(), 0)
+  assert.deepEqual(protectedRead.result, { receivedMarker: false, masked: true, preservedText: true })
+  check('tool results are masked before provider dispatch without stopping an ordinary task')
   assert.deepEqual(report.errors,[])
 } catch (error) {
   report.failure = error.message

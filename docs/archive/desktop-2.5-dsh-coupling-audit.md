@@ -1018,7 +1018,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-plugin-proxy-routing.mjs | 116 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/verify-preset-export.mjs | 34 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-privacy-subprocess.mjs | 38 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-privacy-surface.mjs | 92 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-privacy-surface.mjs | 96 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-privacy-traffic.mjs | 67 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-private-apps.mjs | 72 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-profile-migration.mjs | 41 | DSH_HOME |

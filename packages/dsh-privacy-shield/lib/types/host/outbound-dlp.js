@@ -34,6 +34,7 @@ export function projectOutboundPrompt(request, rules, allowDirectUser = () => fa
     const salt = randomBytes(8).toString('hex');
     let scanned = 0;
     let needsApproval = false;
+    let unapprovedUserText = false;
     let unprojectable = false;
     function text(value, approveUser = false, allowReplace = true) {
         scanned += value.length;
@@ -45,6 +46,8 @@ export function projectOutboundPrompt(request, rules, allowDirectUser = () => fa
         if (!findings.length || approveUser && allowDirectUser(value))
             return value;
         needsApproval = true;
+        if (approveUser)
+            unapprovedUserText = true;
         if (!allowReplace) {
             unprojectable = true;
             return value;
@@ -120,9 +123,11 @@ export function projectOutboundPrompt(request, rules, allowDirectUser = () => fa
         }
         return json(block);
     }
-    const last = request.messages.findLastIndex(message => message.role === 'user' && message.source?.kind === 'user');
+    // A user message stops being the current input once the model or a tool has replied.
+    const last = request.messages.findLastIndex(message => message.role !== 'system' && message.role !== 'developer');
+    const directUser = request.messages[last]?.role === 'user' && request.messages[last].source?.kind === 'user' ? last : -1;
     const messages = request.messages.map((message, index) => {
-        const parts = message.content.map((block) => content(block, index === last));
+        const parts = message.content.map((block) => content(block, index === directUser));
         return (parts.some((block, position) => block !== message.content[position])
             ? { ...message, content: parts } : message);
     });
@@ -146,7 +151,8 @@ export function projectOutboundPrompt(request, rules, allowDirectUser = () => fa
         const { replayState: _discarded, ...source } = message.source;
         return { ...message, source };
     }) : messages;
-    return { needsApproval, unprojectable, replacements, request: { ...request, messages: sanitizedMessages, tools, toolHistory, system, stop } };
+    return { needsApproval, unapprovedUserText, unprojectable, replacements,
+        request: { ...request, messages: sanitizedMessages, tools, toolHistory, system, stop } };
 }
 export function createOutboundAnswerDecoder(replacements) {
     const first = replacements.keys().next().value;
@@ -228,48 +234,63 @@ export function installGlobalOutboundDlp(ctx, grants, isLoopback, shouldRestore 
             return;
         }
         const { sessionId, provider, model, signal } = request;
-        const projected = projectOutboundPrompt(request, policy.rules, policy.mode === 'warn-confirm' && sessionId
-            ? value => grants.consume(sessionId, provider, model, value) : undefined);
+        const confirm = policy.mode === 'warn-confirm';
+        const reviewedText = new Set();
+        let projected = projectOutboundPrompt(request, policy.rules, confirm && sessionId ? value => {
+            reviewedText.add(value);
+            return grants.consume(sessionId, provider, model, value);
+        } : undefined);
         if (!projected.needsApproval) {
             yield* next();
             return;
         }
-        if (policy.mode === 'reversible-redact') {
-            if (projected.unprojectable || signal?.aborted) {
-                yield blocked(signal);
+        let decision = 'unavailable';
+        if (confirm && (projected.unapprovedUserText || projected.unprojectable) && sessionId && !signal?.aborted) {
+            const controller = ctx.get('sessionController', false);
+            const service = ctx.get('approval');
+            try {
+                const agent = (await controller?.resolveAgent(sessionId))?.agent;
+                if (service && agent && String(agent.session.id) === sessionId && !signal?.aborted) {
+                    const en = projected.unprojectable
+                        ? 'Privacy Shield could not safely mask this entire request. Send the assembled request to the selected model once?'
+                        : 'Send the sensitive text in your current message to the selected model once? History and tool results will stay masked.';
+                    const zh = projected.unprojectable
+                        ? '隐私守护无法完整脱敏这次请求。是否允许将完整请求发送给当前模型一次？'
+                        : '是否允许将当前消息中的敏感文本发送给当前模型一次？历史消息和工具结果仍会脱敏。';
+                    shield.record('dlp', 'prompted', 'model-request', 'outbound-confirmation');
+                    const answer = await service.request({ agent, toolName: 'privacy-outbound-request', signal, reason: en,
+                        displayReason: { en, zh, 'zh-CN': zh } });
+                    if (answer !== 'unavailable')
+                        decision = answer === 'allowed-once' ? 'approved' : 'declined';
+                }
+            }
+            catch { /* An unavailable owner can still use a masked request. */ }
+        }
+        if (decision === 'approved' && !signal?.aborted) {
+            projected.replacements.clear();
+            const sameRoute = request.provider === provider && request.model === model && request.sessionId === sessionId;
+            if (sameRoute && projected.unprojectable) {
+                yield* next();
                 return;
             }
-            shield.record('dlp', 'scrubbed', 'model-request', 'outbound-redacted');
+            projected = projectOutboundPrompt(request, policy.rules, value => sameRoute && reviewedText.has(value));
+            if (!projected.needsApproval) {
+                yield* next();
+                return;
+            }
+        }
+        if (!projected.unprojectable && !signal?.aborted && decision !== 'declined') {
+            shield.record('dlp', 'scrubbed', 'model-request', confirm ? 'outbound-background-redacted' : 'outbound-redacted');
             redispatched.add(projected.request);
             // The SDK allows a waterfall listener to short-circuit with its own
             // stream. Only the detached provider view is passed on this invocation.
             const current = ctx.get('userScope')?.currentScope();
-            if (current?.source === 'remote' || sessionId && !shouldRestore(sessionId))
+            if (confirm || current?.source === 'remote' || sessionId && !shouldRestore(sessionId))
                 projected.replacements.clear();
             yield* restoreOutboundAnswer(this.stream(projected.request), projected.replacements);
             return;
         }
         projected.replacements.clear();
-        const controller = ctx.get('sessionController', false);
-        const service = ctx.get('approval');
-        shield.record('dlp', 'prompted', 'model-request', 'outbound-confirmation');
-        let approved = false;
-        if (sessionId && service && controller && !signal?.aborted) {
-            try {
-                const agent = (await controller.resolveAgent(sessionId))?.agent;
-                if (agent && String(agent.session.id) === sessionId && !signal?.aborted) {
-                    const en = 'This model request contains sensitive text in its conversation or tool results. Send the assembled text to the selected model once?';
-                    const zh = '本次模型请求的对话或工具结果包含敏感文本。是否允许将本次请求发送给当前模型？';
-                    approved = await service.request({ agent, toolName: 'privacy-outbound-request', signal, reason: en,
-                        displayReason: { en, zh, 'zh-CN': zh } }) === 'allowed-once';
-                }
-            }
-            catch { /* Missing an interactive owner leaves the request local. */ }
-        }
-        if (approved && !signal?.aborted) {
-            yield* next();
-            return;
-        }
         shield.record('dlp', 'blocked-by-config', 'model-request', 'outbound-denied');
         yield blocked(signal);
     }, { prepend: true });

@@ -8438,7 +8438,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-privacy-surface.mjs",
-      "line": 92,
+      "line": 96,
       "operation": "DSH_HOME"
     },
     {
