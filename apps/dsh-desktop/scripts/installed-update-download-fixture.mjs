@@ -3,11 +3,24 @@ import { createReadStream } from 'node:fs'
 import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { basename, dirname } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { _electron as electron } from 'playwright'
 import { parse } from 'yaml'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 
 const releasesPath = '/ningbainb/deepseek-harness-desktop/releases'
+
+export async function waitForInstalledUpdate(page, { timeoutMs = 240_000, pollingMs = 500 } = {}) {
+  const deadline = performance.now() + timeoutMs
+  while (true) {
+    // The native status is an IPC promise. Keep the polling loop in Node so each read settles.
+    const status = await page.evaluate(() => window.dshDesktop.getUpdateStatus())
+    if (['ready', 'error', 'unavailable'].includes(status.phase)) return status
+    const remainingMs = deadline - performance.now()
+    assert.ok(remainingMs > 0, 'Installed updater did not finish, last phase: ' + status.phase)
+    await delay(Math.min(pollingMs, remainingMs))
+  }
+}
 
 export async function verifyInstalledUpdateDownload({ appPath, userData, dshHome, setupEnvironment,
   previousVersion, targetVersion, installer, metadataPath }) {
@@ -87,11 +100,7 @@ export async function verifyInstalledUpdateDownload({ appPath, userData, dshHome
       await window.dshDesktop.setUpdateDownloadRoute('github')
       await window.dshDesktop.checkForUpdates()
     })
-    const terminal = await page.waitForFunction(async () => {
-      const status = await window.dshDesktop.getUpdateStatus()
-      return ['ready', 'error', 'unavailable'].includes(status.phase) && status
-    }, undefined, { timeout: 240_000, polling: 500 })
-    const status = await terminal.jsonValue()
+    const status = await waitForInstalledUpdate(page)
     assert.equal(status.phase, 'ready', status.update ? JSON.stringify(status.update) : status.phase)
     assert.equal(status.version, targetVersion)
     assert.ok(requests.metadata > 0 && requests.installer > 0, 'The installed updater must fetch the candidate metadata and bytes')

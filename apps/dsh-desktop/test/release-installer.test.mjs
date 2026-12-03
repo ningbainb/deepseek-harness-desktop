@@ -6,7 +6,29 @@ import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { parse, stringify } from 'yaml'
 import * as installerAcceptance from '../scripts/verify-release-installer.mjs'
+import { waitForInstalledUpdate } from '../scripts/installed-update-download-fixture.mjs'
 import { assertDisposableInstallerRunner, installerChecksum, previousInstallerVersion } from '../scripts/verify-release-installer.mjs'
+
+test('real updater acceptance waits across asynchronous non-terminal download states', async () => {
+  const responses = [{ phase: 'idle' }, { phase: 'downloading' }, { phase: 'ready', version: '6.1.0' }]
+  const observed = []
+  const page = { async evaluate() {
+    const result = responses.shift()
+    observed.push(result.phase)
+    return result
+  } }
+  assert.deepEqual(await waitForInstalledUpdate(page, { timeoutMs: 1_000, pollingMs: 1 }), { phase: 'ready', version: '6.1.0' })
+  assert.deepEqual(observed, ['idle', 'downloading', 'ready'])
+})
+
+test('installed updater acceptance reports terminal failures and incomplete downloads', async () => {
+  for (const phase of ['error', 'unavailable']) {
+    const status = { phase, version: '6.1.0' }
+    assert.equal(await waitForInstalledUpdate({ async evaluate() { return status } }), status)
+  }
+  const unfinished = { async evaluate() { return { phase: 'downloading' } } }
+  await assert.rejects(waitForInstalledUpdate(unfinished, { timeoutMs: 0 }), /did not finish, last phase: downloading/u)
+})
 
 test('production Setup retains legacy upgrades and permits exact newer release coverage', () => {
   assert.equal(previousInstallerVersion({}), '4.3.0')
