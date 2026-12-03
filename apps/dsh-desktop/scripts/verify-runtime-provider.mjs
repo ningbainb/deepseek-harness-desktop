@@ -85,6 +85,9 @@ try {
     setPreparing: value => { preparing = value },
   })
   const updater = new EventEmitter()
+  const updateInfo = { version: '3.4.0' }
+  updater.checkForUpdates = async () => { updater.emit('update-available', updateInfo) }
+  updater.downloadUpdate = async () => { updater.emit('update-downloaded', updateInfo) }
   let launchAttempts = 0
   updater.quitAndInstall = () => {
     launchAttempts += 1
@@ -100,7 +103,8 @@ try {
     setIntervalFn: () => ({}), clearIntervalFn: () => {},
   })
   updateController.start()
-  updater.emit('update-downloaded', { version: '3.4.0' })
+  assert.equal(await updateController.check({ manual: true }), true)
+  assert.equal(updateController.status.phase, 'ready')
   assert.equal(await updateController.install(), false)
   assert.equal(launchAttempts, 1)
   assert.equal(updateController.status.phase, 'error')
