@@ -13,7 +13,7 @@ import { invalidateNsisArchiveCache } from './nsis-archive-cache.mjs'
 import { verifyPackagedRuntimeSdkIdentity } from './packaged-runtime-sdk-identity.mjs'
 import { verifyAsarIntegrity } from './verify-asar-integrity.mjs'
 import { verifyBrandingAssets } from './verify-branding-assets.mjs'
-import { defaultReleaseChannel } from '../src/release-manifest.mjs'
+import { defaultReleaseChannel, updaterChannelFor } from '../src/release-channel.mjs'
 import { assertPackagedUpdateIdentity } from '../src/update-identity.mjs'
 
 const APP_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -24,7 +24,7 @@ const RELEASE_CHANNEL = defaultReleaseChannel({
   version: PACKAGE_MANIFEST.version,
   configuredChannel: process.env.DSH_DESKTOP_UPDATE_CHANNEL,
 })
-const UPDATER_CHANNEL = RELEASE_CHANNEL === 'beta' ? 'beta' : 'latest'
+const UPDATER_CHANNEL = updaterChannelFor(RELEASE_CHANNEL)
 const INSTALLER_ONLY = process.argv.includes('--installer-only')
 const BUILDER_ARGUMENTS = process.argv.slice(2).filter(arg => arg !== '--installer-only')
 

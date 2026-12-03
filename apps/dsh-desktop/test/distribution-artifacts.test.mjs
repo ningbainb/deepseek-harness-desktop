@@ -49,6 +49,15 @@ test('macOS exposes only DMG as installer while the verified ZIP is an internal 
   assert.equal(result.updaterFile, state.names[1])
 })
 
+test('native distribution accepts Stable and latest for the same updater file', async t => {
+  const state = await fixture(t, 'linux')
+  await writeFile(join(state.directory, 'latest-linux.yml'), stringify(state.metadata))
+  const stable = await verifyDistributionArtifacts({ ...state, channel: 'stable' })
+  const latest = await verifyDistributionArtifacts({ ...state, channel: 'latest' })
+  assert.equal(stable.metadataFile, 'latest-linux.yml')
+  assert.deepEqual(latest, stable)
+})
+
 for (const mutation of ['duplicate-user-installer', 'stale-archive', 'wrong-package-type', 'wrong-version', 'wrong-hash', 'duplicate-metadata', 'wrong-update-path']) {
   test(`distribution verification rejects ${mutation}`, async t => {
     const state = await fixture(t, 'linux')

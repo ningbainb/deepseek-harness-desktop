@@ -3,18 +3,15 @@ import { readFile } from 'node:fs/promises'
 
 import {
   DEFAULT_UPDATE_CHANNEL,
-  UPDATE_CHANNELS,
   normalizeUpdateChannel,
+  parseUpdateChannel,
 } from './release-channel.mjs'
 import {
   DEFAULT_UPDATE_DOWNLOAD_ROUTE,
-  UPDATE_DOWNLOAD_ROUTES,
   assertUpdateDownloadRoute,
   normalizeUpdateDownloadRoute,
+  parseUpdateDownloadRoute,
 } from './update-mirrors.mjs'
-
-const UPDATE_CHANNEL_SET = new Set(UPDATE_CHANNELS)
-const UPDATE_DOWNLOAD_ROUTE_SET = new Set(UPDATE_DOWNLOAD_ROUTES)
 
 /** Return the conservative Stable default for absent or malformed Desktop state. */
 export function normalizeUpdateChannelPreference(input) {
@@ -25,8 +22,8 @@ export function normalizeUpdateChannelPreference(input) {
 
 /** Validate an explicit renderer request instead of silently changing it to Stable. */
 export function assertUpdateChannel(value) {
-  const channel = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  if (!UPDATE_CHANNEL_SET.has(channel)) {
+  const channel = parseUpdateChannel(value)
+  if (channel === undefined) {
     throw new TypeError(`invalid update channel: ${JSON.stringify(value)}`)
   }
   return channel
@@ -54,11 +51,11 @@ export class DesktopUpdateChannelStore {
   async loadState() {
     try {
       const raw = JSON.parse(await readFile(this.path, 'utf8'))
-      const requested = typeof raw?.channel === 'string' ? raw.channel.trim().toLowerCase() : ''
+      const channel = parseUpdateChannel(raw?.channel)
       return Object.freeze({
-        channel: normalizeUpdateChannelPreference(raw).channel,
+        channel: channel ?? DEFAULT_UPDATE_CHANNEL,
         exists: true,
-        valid: UPDATE_CHANNEL_SET.has(requested),
+        valid: channel !== undefined,
       })
     } catch (error) {
       return Object.freeze({
@@ -95,9 +92,7 @@ export class DesktopUpdateChannelStore {
     const normalized = assertUpdateChannel(channel)
     const operation = this.writeQueue.then(async () => {
       const existing = await this.#readExistingRaw()
-      const route = typeof existing.downloadRoute === 'string' && UPDATE_DOWNLOAD_ROUTE_SET.has(existing.downloadRoute.trim().toLowerCase())
-        ? existing.downloadRoute.trim().toLowerCase()
-        : undefined
+      const route = parseUpdateDownloadRoute(existing.downloadRoute)
       await writeFileAtomic(
         this.path,
         `${JSON.stringify({ schemaVersion: 1, channel: normalized, ...(route ? { downloadRoute: route } : {}) }, null, 2)}\n`,

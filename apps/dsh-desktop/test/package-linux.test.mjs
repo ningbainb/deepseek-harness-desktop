@@ -5,12 +5,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 
+import { UPDATE_CHANNELS, updaterMetadataFileFor } from '../src/release-channel.mjs'
 import { prepareReleaseDirectory } from '../scripts/prepare-release-directory.mjs'
 import {
   assertLinuxPackHost,
   electronBuilderArgs,
   electronBuilderCommand,
-  electronBuilderPublishChannel,
   packEnvironment,
   packLinux,
   parsePackLinuxArguments,
@@ -35,8 +35,6 @@ test('pack:linux accepts only Linux and builds x64 without publishing', () => {
     electronBuilderArgs(['--dir'], 'beta'),
     ['--linux', '--x64', '--publish', 'never', '--config.publish.channel=beta', '--dir'],
   )
-  assert.equal(electronBuilderPublishChannel('stable'), 'latest')
-  assert.equal(electronBuilderPublishChannel('beta'), 'beta')
   assert.match(packEnvironment({ PATH: '/usr/bin' }).npm_config_user_agent, /pnpm/u)
   assert.throws(() => assertLinuxPackHost('win32'), /only runs on Linux/u)
   assert.doesNotThrow(() => assertLinuxPackHost('linux'))
@@ -48,6 +46,10 @@ test('pack:linux defaults to the manifest channel without publishing', async () 
   const channel = process.env.DSH_DESKTOP_UPDATE_CHANNEL === 'stable' ? 'latest'
     : process.env.DSH_DESKTOP_UPDATE_CHANNEL === 'beta' || manifest.version.includes('-') ? 'beta' : 'latest'
   assert.deepEqual(electronBuilderArgs([]), ['--linux', '--x64', '--publish', 'never', `--config.publish.channel=${channel}`])
+})
+
+test('pack:linux maps case and whitespace in an explicit Beta channel like the updater', () => {
+  assert.ok(electronBuilderArgs([], '  BETA  ').includes('--config.publish.channel=beta'))
 })
 
 test('pack:linux prepares the release directory before invoking electron-builder', async () => {
@@ -83,6 +85,16 @@ test('release preparation removes only known Linux outputs', async () => {
   } finally {
     await rm(directory, { recursive: true, force: true })
   }
+})
+
+test('standalone release cleanup recognizes metadata for every current feed and platform', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-feeds-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const metadata = ['win32', 'darwin', 'linux'].flatMap(platform => UPDATE_CHANNELS
+    .map(channel => updaterMetadataFileFor(channel, platform)))
+  for (const file of [...metadata, 'custom-mac.yml']) await writeFile(join(directory, file), '{}')
+  assert.deepEqual((await prepareReleaseDirectory(directory)).sort(), metadata.sort())
+  assert.equal(await readFile(join(directory, 'custom-mac.yml'), 'utf8'), '{}')
 })
 
 test('Linux smoke paths use linux-unpacked and never real ~/.dsh', () => {

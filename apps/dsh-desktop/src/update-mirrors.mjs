@@ -27,16 +27,18 @@ export const DEFAULT_UPDATE_DOWNLOAD_ROUTE = 'auto'
 const UPDATE_DOWNLOAD_ROUTE_SET = new Set(UPDATE_DOWNLOAD_ROUTES)
 const CHINA_TIMEZONES = new Set(['Asia/Shanghai', 'Asia/Chongqing', 'Asia/Harbin', 'Asia/Urumqi', 'PRC'])
 
-export function normalizeUpdateDownloadRoute(value, fallback = DEFAULT_UPDATE_DOWNLOAD_ROUTE) {
+export function parseUpdateDownloadRoute(value) {
   const candidate = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  if (UPDATE_DOWNLOAD_ROUTE_SET.has(candidate)) return candidate
-  const normalizedFallback = typeof fallback === 'string' ? fallback.trim().toLowerCase() : ''
-  return UPDATE_DOWNLOAD_ROUTE_SET.has(normalizedFallback) ? normalizedFallback : DEFAULT_UPDATE_DOWNLOAD_ROUTE
+  return UPDATE_DOWNLOAD_ROUTE_SET.has(candidate) ? candidate : undefined
+}
+
+export function normalizeUpdateDownloadRoute(value, fallback = DEFAULT_UPDATE_DOWNLOAD_ROUTE) {
+  return parseUpdateDownloadRoute(value) ?? parseUpdateDownloadRoute(fallback) ?? DEFAULT_UPDATE_DOWNLOAD_ROUTE
 }
 
 export function assertUpdateDownloadRoute(value) {
-  const route = typeof value === 'string' ? value.trim().toLowerCase() : ''
-  if (!UPDATE_DOWNLOAD_ROUTE_SET.has(route)) {
+  const route = parseUpdateDownloadRoute(value)
+  if (route === undefined) {
     throw new TypeError(`invalid update download route: ${JSON.stringify(value)}`)
   }
   return route

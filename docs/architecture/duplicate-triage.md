@@ -22,6 +22,7 @@
 | 预检 Node 内联脚本、标签发布 Shell 检查与转发布校验 | 删除三处各自解释的正式资产清单。三个入口共用 finalize-three-platform-receipts.mjs 的流式文件校验与公开清单生成。转发布保留已归档凭据及运行来源的校验。 |
 | 原生分发检查、Setup 验收、官网静态检查和发布汇总中的载体文件名 | desktop-distribution-layout.mjs 持有名称、角色和用于发现旧文件的匹配规则。契约测试核对 electron-builder 产物模板、原生作业上传路径和静态网站的下载选择。 |
 | 发布门禁、历史 Setup、版本下限和网站的正式版本 | website/desktop-release-version.mjs 管理版本与标签判定，也提供比较数字版本段的实现。运行时更新器对预发行版本的完整排序保持独立。 |
+| 三端打包、更新元数据及持久化偏好的通道转换 | release-channel.mjs 持有 Stable 到 latest 的映射和平台文件名，删除 Mac、Linux 各自的转换包装。下载线路的语法由 update-mirrors.mjs 持有，偏好模块记录旧状态是否有效。 |
 
 ## 插件路由与状态
 

@@ -10,7 +10,6 @@ import {
   assertDarwinPackHost,
   electronBuilderArgs,
   electronBuilderCommand,
-  electronBuilderPublishChannel,
   packEnvironment,
   packMac,
   parsePackMacArguments,
@@ -39,8 +38,6 @@ test('pack:mac arguments default to a signed-off unsigned arm64 mac build', () =
     electronBuilderArgs(['--dir'], 'stable'),
     ['--mac', '--arm64', '--publish', 'never', '--config.publish.channel=latest', '--dir'],
   )
-  assert.equal(electronBuilderPublishChannel('stable'), 'latest')
-  assert.equal(electronBuilderPublishChannel('beta'), 'beta')
   assert.deepEqual(electronBuilderArgs(['--dir'], 'beta'), ['--mac', '--arm64', '--publish', 'never', '--config.publish.channel=beta', '--dir'])
   assert.equal(packEnvironment({ PATH: '/bin' }).CSC_IDENTITY_AUTO_DISCOVERY, 'false')
   assert.match(packEnvironment({ PATH: '/bin' }).npm_config_user_agent, /pnpm/u)
@@ -57,6 +54,10 @@ test('pack:mac defaults to the manifest channel without publishing', async () =>
   const channel = process.env.DSH_DESKTOP_UPDATE_CHANNEL === 'stable' ? 'latest'
     : process.env.DSH_DESKTOP_UPDATE_CHANNEL === 'beta' || manifest.version.includes('-') ? 'beta' : 'latest'
   assert.deepEqual(electronBuilderArgs([]), ['--mac', '--arm64', '--publish', 'never', `--config.publish.channel=${channel}`])
+})
+
+test('pack:mac maps case and whitespace in an explicit Beta channel like the updater', () => {
+  assert.ok(electronBuilderArgs([], '  BETA  ').includes('--config.publish.channel=beta'))
 })
 
 test('pack:mac never prepares MinGit or asserts Windows signing', async () => {

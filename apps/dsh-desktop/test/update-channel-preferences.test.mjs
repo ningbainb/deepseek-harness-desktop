@@ -26,6 +26,11 @@ test('update channel preference keeps existing and malformed Desktop state on St
     assert.deepEqual(normalizeUpdateChannelPreference({ channel: ' BETA ' }), { channel: 'beta' })
     assert.equal(assertUpdateChannel(' BETA '), 'beta')
     assert.throws(() => assertUpdateChannel('nightly'), /update channel/u)
+    await writeFile(path, JSON.stringify({ channel: ' BETA ', downloadRoute: ' GITHUB ' }), 'utf8')
+    assert.deepEqual(await store.loadState(), { channel: 'beta', exists: true, valid: true })
+    await store.save('stable')
+    assert.equal(await store.loadDownloadRoute(), 'github')
+    assert.equal(JSON.parse(await readFile(path, 'utf8')).downloadRoute, 'github')
   } finally {
     await rm(directory, { recursive: true, force: true })
   }

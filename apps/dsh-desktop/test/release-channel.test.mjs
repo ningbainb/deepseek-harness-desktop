@@ -14,6 +14,7 @@ import {
   isPrereleaseVersion,
   normalizeUpdateChannel,
   updaterChannelFor,
+  updaterMetadataFileFor,
 } from '../src/release-channel.mjs'
 
 test('release channels default existing installations to stable and map to updater metadata channels', () => {
@@ -23,6 +24,12 @@ test('release channels default existing installations to stable and map to updat
   assert.equal(normalizeUpdateChannel('unknown'), 'stable')
   assert.equal(updaterChannelFor('stable'), 'latest')
   assert.equal(updaterChannelFor('beta'), 'beta')
+  assert.equal(updaterMetadataFileFor('stable'), 'latest.yml')
+  assert.equal(updaterMetadataFileFor('beta'), 'beta.yml')
+  assert.equal(updaterMetadataFileFor('stable', 'darwin'), 'latest-mac.yml')
+  assert.equal(updaterMetadataFileFor('beta', 'darwin'), 'beta-mac.yml')
+  assert.equal(updaterMetadataFileFor('stable', 'linux'), 'latest-linux.yml')
+  assert.equal(updaterMetadataFileFor('beta', 'linux'), 'beta-linux.yml')
   assert.equal(isPrereleaseVersion('3.1.0-beta.1'), true)
   assert.equal(isPrereleaseVersion('not-a-version'), false)
   assert.equal(initialUpdateChannel({ hasPersistedPreference: false, hasExistingDesktopState: false, appVersion: '3.1.0-beta.1' }), 'beta')

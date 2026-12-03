@@ -5,7 +5,7 @@ import { lstat, readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
-import { defaultReleaseChannel } from '../src/release-manifest.mjs'
+import { UPDATE_CHANNELS, defaultReleaseChannel, updaterMetadataFileFor } from '../src/release-channel.mjs'
 import { desktopDistributionLayout, isDesktopDistributionArchive } from './desktop-distribution-layout.mjs'
 
 async function fileDigests(path) {
@@ -24,7 +24,7 @@ async function fileDigests(path) {
 export async function verifyDistributionArtifacts({ directory, platform, version, channel = 'latest' }) {
   assert.ok(['darwin', 'linux'].includes(platform), 'distribution platform must be darwin or linux')
   assert.match(version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u, 'distribution version must be exact SemVer')
-  assert.ok(['latest', 'stable', 'beta'].includes(channel), 'distribution channel must be stable/latest or beta')
+  assert.ok(channel === 'latest' || UPDATE_CHANNELS.includes(channel), 'distribution channel must be stable/latest or beta')
   const { arch, installer, updater: updaterFile } = desktopDistributionLayout(version)[platform]
   const expected = new Set([installer, updaterFile])
   const candidates = (await readdir(directory)).filter(isDesktopDistributionArchive)
@@ -36,7 +36,7 @@ export async function verifyDistributionArtifacts({ directory, platform, version
   for (const file of expected) {
     files.push({ file, role: file === installer ? 'user-installer' : 'internal-updater', ...await fileDigests(join(directory, file)) })
   }
-  const metadataFile = `${channel === 'stable' ? 'latest' : channel}-${platform === 'linux' ? 'linux' : 'mac'}.yml`
+  const metadataFile = updaterMetadataFileFor(channel, platform)
   const metadata = parse(await readFile(join(directory, metadataFile), 'utf8'))
   assert.equal(metadata?.version, version, 'updater metadata version mismatch')
   assert.ok(Array.isArray(metadata.files) && metadata.files.length > 0, 'updater metadata files are required')
@@ -61,7 +61,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const manifest = JSON.parse(await readFile(join(appDirectory, 'package.json'), 'utf8'))
   const directory = resolve(process.argv[3] ?? join(appDirectory, 'dist'))
   const channel = defaultReleaseChannel({ version: manifest.version, configuredChannel: process.env.DSH_DESKTOP_UPDATE_CHANNEL })
-  const result = await verifyDistributionArtifacts({ directory, platform, version: manifest.version, channel: channel === 'beta' ? 'beta' : 'latest' })
+  const result = await verifyDistributionArtifacts({ directory, platform, version: manifest.version, channel })
   const { receipt } = desktopDistributionLayout(manifest.version)[platform]
   await writeFile(join(directory, receipt), JSON.stringify({ ...result, sourceCommit: process.env.GITHUB_SHA ?? null }, null, 2) + '\n')
   console.log(`Verified one ${platform} user installer and matching updater payload at ${manifest.version}`)

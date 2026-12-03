@@ -8,13 +8,13 @@ import { promisify } from 'node:util'
 import { parseDocument } from 'yaml'
 
 import { DESKTOP_API_VERSION } from './desktop-contract.mjs'
-import { isPrereleaseVersion, normalizeUpdateChannel } from './release-channel.mjs'
+import { UPDATE_CHANNELS, defaultReleaseChannel, parseUpdateChannel, updaterMetadataFileFor } from './release-channel.mjs'
 
 const executeFile = promisify(execFile)
 const APP_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const REPOSITORY_ROOT = resolve(APP_DIRECTORY, '../..')
 const RELEASE_MANIFEST_NAME = 'release-manifest.json'
-const RELEASE_ARTIFACT_NAMES = new Set(['latest.yml', 'beta.yml', 'SHA256SUMS.txt'])
+const RELEASE_ARTIFACT_NAMES = new Set([...UPDATE_CHANNELS.map(channel => updaterMetadataFileFor(channel)), 'SHA256SUMS.txt'])
 const RELEASE_MANIFEST_SCHEMA_VERSION = 1
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u
@@ -26,7 +26,7 @@ const SIGNATURE_STATUSES = new Set(['valid', 'unsigned', 'not-applicable'])
 const WINDOWS_INSTALLER_PATTERN = /^DeepSeek-Harness-Desktop-Setup-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-x64\.exe$/u
 const WINDOWS_INSTALLER_BLOCKMAP_PATTERN = /^DeepSeek-Harness-Desktop-Setup-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-x64\.exe\.blockmap$/u
 
-export { RELEASE_MANIFEST_NAME, RELEASE_MANIFEST_SCHEMA_VERSION }
+export { RELEASE_MANIFEST_NAME, RELEASE_MANIFEST_SCHEMA_VERSION, defaultReleaseChannel }
 
 function nonEmptyText(value, label) {
   if (typeof value !== 'string' || value.trim().length === 0) throw new TypeError(`${label} must be a non-empty string`)
@@ -250,8 +250,8 @@ function normalizedMetadata(metadata) {
   if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
     throw new TypeError('release metadata must be an object')
   }
-  const channel = nonEmptyText(metadata.channel, 'release channel').toLowerCase()
-  if (!['stable', 'beta'].includes(channel)) throw new TypeError('release channel must be stable or beta')
+  const channel = parseUpdateChannel(nonEmptyText(metadata.channel, 'release channel'))
+  if (!channel) throw new TypeError('release channel must be stable or beta')
   const runtime = metadata.runtime
   if (!runtime || typeof runtime !== 'object' || Array.isArray(runtime)) throw new TypeError('release runtime metadata is required')
   const integrity = nonEmptyText(runtime.integrity, 'runtime integrity')
@@ -343,7 +343,7 @@ function parseUpdaterMetadata(content, metadataFile) {
 }
 
 async function verifyUpdaterMetadata(directory, manifest) {
-  const metadataFile = manifest.channel === 'beta' ? 'beta.yml' : 'latest.yml'
+  const metadataFile = updaterMetadataFileFor(manifest.channel)
   const updateMetadata = manifest.files.find((entry) => entry.file === metadataFile)
   if (!updateMetadata) throw new Error(`release manifest is missing ${metadataFile}`)
   const content = await readFile(join(directory, updateMetadata.file), 'utf8')
@@ -461,13 +461,6 @@ export async function writeReleaseManifest(directory, manifest) {
 }
 
 const DEFAULT_CHANNEL_FROM_ENV = process.env.DSH_DESKTOP_UPDATE_CHANNEL
-
-export function defaultReleaseChannel({ version, configuredChannel } = {}) {
-  if (typeof configuredChannel === 'string' && configuredChannel.trim().length > 0) {
-    return normalizeUpdateChannel(configuredChannel)
-  }
-  return isPrereleaseVersion(version) ? 'beta' : 'stable'
-}
 
 export async function defaultReleaseMetadata({ channel = DEFAULT_CHANNEL_FROM_ENV } = {}) {
   const [desktopManifestText, supportText] = await Promise.all([

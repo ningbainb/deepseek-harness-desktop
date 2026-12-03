@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url'
 
 import { APP_DIRECTORY, runPackageCommand } from './package-command.mjs'
 import { prepareReleaseDirectory } from './prepare-release-directory.mjs'
-import { defaultReleaseChannel } from '../src/release-manifest.mjs'
+import { defaultReleaseChannel, updaterChannelFor } from '../src/release-channel.mjs'
 
 const ELECTRON_BUILDER_BIN = join(APP_DIRECTORY, 'node_modules', '.bin', 'electron-builder')
 const PACKAGE_MANIFEST = JSON.parse(await readFile(resolve(APP_DIRECTORY, 'package.json'), 'utf8'))
@@ -25,10 +25,6 @@ export function electronBuilderCommand() {
   return ELECTRON_BUILDER_BIN
 }
 
-export function electronBuilderPublishChannel(releaseChannel = RELEASE_CHANNEL) {
-  return releaseChannel === 'beta' ? 'beta' : 'latest'
-}
-
 export function electronBuilderArgs(argv = [], releaseChannel = RELEASE_CHANNEL) {
   const extra = argv.filter((argument) => argument !== '--dir')
   const args = [
@@ -36,7 +32,7 @@ export function electronBuilderArgs(argv = [], releaseChannel = RELEASE_CHANNEL)
     '--x64',
     '--publish',
     'never',
-    `--config.publish.channel=${electronBuilderPublishChannel(releaseChannel)}`,
+    `--config.publish.channel=${updaterChannelFor(releaseChannel)}`,
   ]
   if (argv.includes('--dir')) args.push('--dir')
   args.push(...extra)
