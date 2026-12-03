@@ -17,6 +17,12 @@ test('keeps each otherwise unrepresented leaf of a Markdown outline', () => {
   expect(chunkMarkdown('   \n')).toEqual([])
 })
 
+test('preserves literal trailing hashes in Markdown heading titles', () => {
+  expect(chunkMarkdown('# C#\n## F# ###\nCompiler')).toEqual([
+    { headings: ['C#', 'F#'], text: 'Compiler' },
+  ])
+})
+
 async function knowledgeFixture() {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-outline-'))
   const workspace = join(root, 'project')

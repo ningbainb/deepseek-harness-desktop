@@ -38,7 +38,7 @@ export function chunkMarkdown(markdown: string): MarkdownChunk[] {
       section.push(line)
       continue
     }
-    const heading = fence === undefined ? /^ {0,3}(#{1,6}) +(.+?) *#* *$/u.exec(line) : null
+    const heading = fence === undefined ? /^ {0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/u.exec(line) : null
     if (!heading) {
       section.push(line)
       continue

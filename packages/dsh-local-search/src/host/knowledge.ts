@@ -56,7 +56,7 @@ async function safeMarkdown(path: string): Promise<string | undefined> {
 }
 
 function revisionPrefix(source: Pick<KnowledgeSource, 'kind'>, root: string, embeddingRevision: string): string {
-  return 'knowledge-v3:' + digest(JSON.stringify([source.kind, root, embeddingRevision])) + ':'
+  return 'knowledge-v4:' + digest(JSON.stringify([source.kind, root, embeddingRevision])) + ':'
 }
 
 export function currentKnowledgeRevision(source: KnowledgeSourceSummary, root: string, embeddingRevision: string, revision?: string): boolean {
