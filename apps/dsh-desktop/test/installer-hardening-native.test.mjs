@@ -30,6 +30,22 @@ test.before(async () => {
   compiler = await resolveNsisCompiler()
   plugins = await builderRequire('app-builder-lib/out/toolsets/windows.js').getNsisPluginsPath()
   sevenZip = await builderRequire('app-builder-lib/out/toolsets/7zip.js').getPath7za()
+
+  // NSIS is x86. Prepare the same Windows PowerShell host on a missing
+  // installation before measuring the real upgrade and Cancel interaction.
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-native-powershell-'))
+  const platformIs64Bit = process.arch !== 'ia32' || Boolean(process.env.PROCESSOR_ARCHITEW6432)
+  const systemDirectory = platformIs64Bit ? 'SysWOW64' : 'System32'
+  const powerShell = join(process.env.SystemRoot, systemDirectory, 'WindowsPowerShell', 'v1.0', 'powershell.exe')
+  const started = performance.now()
+  try {
+    await exec(powerShell, ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass',
+      '-File', join(desktop, 'build/cleanup-stale-processes.ps1'), '-InstallDirectory', join(directory, 'not-installed')],
+    { windowsHide: true, timeout: 45_000 })
+    console.log('Prepared the native installer PowerShell host in ' + Math.round(performance.now() - started) + ' ms')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 }, { timeout: 120_000 })
 
 test('stock CopyFiles failure followed by its real Cancel button immediately restores old install and registry', { ...windowsOnly, timeout: 60_000 }, async t => {

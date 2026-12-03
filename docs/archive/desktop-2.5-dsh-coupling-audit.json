@@ -11513,7 +11513,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/installer-hardening-native.test.mjs",
-      "line": 109,
+      "line": 125,
       "operation": "DSH_HOME"
     },
     {
