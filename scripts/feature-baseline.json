@@ -1069,6 +1069,7 @@
         "startup-migration-rollback-resumes-in-reverse-order-before-new-prepare",
         "startup-settings-recovery-verifies-published-migration-backup-identity",
         "startup-projection-and-notifications-share-fallback-reasons",
+        "desktop-and-worker-share-modern-product-event-dimensions",
         "profile-parent-directory-preparation-shared-only-within-one-reconciliation",
         "silent-legacy-managed-link-drift-repair",
         "post-migration-protected-graph-proof",

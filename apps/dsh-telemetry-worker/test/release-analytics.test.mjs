@@ -5,12 +5,16 @@ import worker, { __test as ingest } from '../src/index.mjs'
 import { releaseFeatureHealth, releaseFilters, releaseSummary } from '../src/release-analytics.mjs'
 import { ProductTelemetryClient } from '../../dsh-desktop/src/telemetry-client.mjs'
 import { createProductEvent } from '../../dsh-desktop/src/telemetry-events.mjs'
+import { costDimensions, legacyCostEvent } from '../../dsh-desktop/src/cost-mode-events.mjs'
 
 const actors = { installationActor: 'a'.repeat(64), dailyActor: 'b'.repeat(64), monthlyActor: 'c'.repeat(64) }
 const context = { appVersion: '3.3.0', channel: 'stable', os: 'windows-11', language: 'zh' }
 const launch = createProductEvent(context, actors, 'app_launch', { outcome: 'started', detail: 'normal', bucket: 'none' })
+function submit(db, events, day) {
+  return worker.fetch(new Request('https://test.invalid/v1/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ schema: 4, events }) }), { INGEST_ENABLED: '1', METRICS: db, ANALYTICS: db.analytics }, { now: () => new Date(day + 'T12:00:00Z') })
+}
 async function send(db, events, day = '2026-09-09') {
-  const response = await worker.fetch(new Request('https://test.invalid/v1/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ schema: 4, events }) }), { INGEST_ENABLED: '1', METRICS: db, ANALYTICS: db.analytics }, { now: () => new Date(day + 'T12:00:00Z') })
+  const response = await submit(db, events, day)
   await db.flush(day)
   return response
 }
@@ -93,10 +97,32 @@ test('release filters reject unknown fields, repeated values and SQL input', () 
   for (const params of ['days=365', 'days=7&days=30', 'version=x', 'version=3.3.0&path=secret', 'days=7;DROP TABLE metric_daily']) assert.equal(releaseFilters(new URLSearchParams(params)), undefined)
 })
 
-test('every Worker allowlisted combination is also accepted by the Desktop schema', () => {
-  assert.ok(Object.values(ingest.EVENT_POLICY).reduce((count, policy) => count + policy.outcomes.size * policy.details.size, 0) <= 200, 'release query must return every allowed event dimension')
-  for (const [name, policy] of Object.entries(ingest.EVENT_POLICY)) for (const outcome of policy.outcomes) for (const detail of policy.details) for (const bucket of policy.buckets) {
-    assert.equal(createProductEvent(context, actors, name, { outcome, detail, bucket }).name, name)
+test('release summaries retain every accepted product event grouping after ingestion and rollup', async () => {
+  const day = '2026-09-09'
+  const now = new Date(day + 'T12:00:00Z')
+  const { db, wrapper } = database()
+  try {
+    const events = []
+    for (const [name, policy] of Object.entries(ingest.EVENT_POLICY)) {
+      const [bucket] = policy.buckets
+      for (const outcome of policy.outcomes) for (const detail of policy.details) {
+        events.push(createProductEvent(context, actors, name, { outcome, detail, bucket }))
+      }
+    }
+    for (let offset = 0; offset < events.length; offset += ingest.MAX_BATCH_EVENTS) {
+      assert.equal((await submit(wrapper, events.slice(offset, offset + ingest.MAX_BATCH_EVENTS), day)).status, 204)
+    }
+    await wrapper.flush(day)
+    const actual = await releaseSummary(wrapper, { days: 7, version: context.appVersion }, now)
+    const expected = events.map(event => {
+      const normalized = legacyCostEvent(event, now)
+      const { outcome, detail } = normalized.params ? costDimensions(normalized) : normalized
+      return JSON.stringify([normalized.name, outcome, detail])
+    })
+    const groups = actual.events.map(row => JSON.stringify([row.event, row.outcome, row.detail]))
+    assert.deepEqual(new Set(groups), new Set(expected))
+  } finally {
+    db.close()
   }
 })
 

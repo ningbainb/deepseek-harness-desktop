@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 
+import { readWorkerUploadModules } from '../scripts/worker-upload-modules.mjs'
 import worker, { __test as workerTest } from '../src/index.mjs'
 import { __test as dashboardTest } from '../src/admin-dashboard.mjs'
 import { ProductTelemetryClient } from '../../dsh-desktop/src/telemetry-client.mjs'
-import { normalizeProductContext } from '../../dsh-desktop/src/telemetry-events.mjs'
+import { ProductMetricsRecorder } from '../../dsh-desktop/src/product-metrics.mjs'
+import { createProductEvent, normalizeProductContext } from '../../dsh-desktop/src/telemetry-events.mjs'
 
 const VALID_EVENT = Object.freeze({
   name: 'runtime_start_result',
@@ -314,6 +320,98 @@ test('native platform telemetry reaches ingestion without leaking kernel details
     const rejected = await worker.fetch(requestFor({ schema: 4, events: [{ ...VALID_SCHEMA_3_LAUNCH, os }] }), enabledEnvironment())
     assert.equal(rejected.status, 400)
   }
+})
+
+test('settings recovery telemetry and neighboring launch events are accepted in the same Desktop batch', async () => {
+  const database = new FakeDatabase()
+  const payloads = []
+  const client = new ProductTelemetryClient({
+    endpoint: 'https://telemetry.example/v1/events',
+    context: normalizeProductContext({ version: '6.0.0', platform: 'win32', osRelease: '10.0.22631', locale: 'zh-CN' }),
+    actorProvider: () => ({ installationActor: 'c'.repeat(64), dailyActor: 'a'.repeat(64), monthlyActor: 'b'.repeat(64) }),
+    fetchImpl: async (_url, init) => {
+      const payload = JSON.parse(init.body)
+      payloads.push(payload)
+      return worker.fetch(requestFor(payload), enabledEnvironment(database))
+    },
+  })
+  const metrics = new ProductMetricsRecorder({ client })
+  try {
+    assert.equal(metrics.recordLaunch('normal'), true)
+    assert.equal(metrics.recordBuiltinsFallbackReady({ detail: 'settings-recovery-required', durationMs: 3200 }), true)
+    assert.equal(await client.flush(), true)
+    assert.equal(payloads[0].schema, 4)
+    assert.deepEqual(payloads[0].events.map(({ name, detail }) => [name, detail]), [
+      ['app_launch', 'normal'], ['builtins_fallback_ready', 'settings-recovery-required'],
+    ])
+    assert.equal(database.points.length, 2)
+    assert.ok(database.points.some(point => point.blobs.includes('settings-recovery-required')))
+    assert.ok(database.batches.flat().some(statement => statement.values.includes('app_launch')))
+  } finally {
+    await client.shutdown()
+  }
+})
+
+test('modern feature dimensions are accepted without widening the schema 2 and 3 rules', async () => {
+  const examples = [
+    ['feature_dock_setting', 'opened', 'control-center'],
+    ['feature_bai_connect', 'started', 'browser'],
+    ['feature_chatgpt_login', 'continued', 'device-code'],
+    ['feature_browser_use', 'succeeded', 'probe'],
+    ['feature_computer_use', 'failed', 'enable'],
+    ['feature_control_provider', 'tested', 'playwright'],
+    ['feature_control_permission', 'opened', 'computer'],
+  ]
+  const events = examples.map(([name, outcome, detail]) => ({ ...VALID_SCHEMA_3_LAUNCH, name, outcome, detail }))
+  for (const schema of [4, 5, 6]) {
+    const database = new FakeDatabase()
+    const response = await worker.fetch(requestFor({ schema, events }), enabledEnvironment(database))
+    assert.equal(response.status, 204)
+    assert.equal(database.points.length, events.length)
+  }
+  for (const event of events) {
+    const { installationActor, ...legacy } = event
+    assert.equal(workerTest.validEvent(legacy, 2), false)
+    assert.equal(workerTest.validEvent(event, 3), false)
+  }
+  const fallback = { ...VALID_SCHEMA_3_LAUNCH, name: 'builtins_fallback_ready', outcome: 'ready', detail: 'settings-recovery-required', bucket: '2-5s' }
+  assert.equal(workerTest.validEvent(fallback, 3), false)
+  assert.equal(workerTest.validEvent({ ...fallback, detail: 'no-model' }, 3), true)
+  assert.equal(workerTest.validEvent({ ...fallback, detail: 'rollback-failed' }, 4), false)
+})
+
+test('current ingestion schemas accept every declared Desktop product dimension', () => {
+  const context = normalizeProductContext({ version: '6.0.0', platform: 'win32', osRelease: '10.0.22631', locale: 'zh-CN' })
+  const actors = {
+    installationActor: VALID_SCHEMA_3_LAUNCH.installationActor,
+    dailyActor: VALID_SCHEMA_3_LAUNCH.dailyActor,
+    monthlyActor: VALID_SCHEMA_3_LAUNCH.monthlyActor,
+  }
+  for (const [name, policy] of Object.entries(workerTest.EVENT_POLICY)) {
+    for (const outcome of policy.outcomes) for (const detail of policy.details) for (const bucket of policy.buckets) {
+      const event = createProductEvent(context, actors, name, { outcome, detail, bucket })
+      for (const schema of [4, 5, 6]) assert.ok(workerTest.validEvent(event, schema), `${schema} ${name} ${outcome} ${detail} ${bucket}`)
+    }
+  }
+})
+
+test('flat Cloudflare upload modules load the same shared telemetry policy locally', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-telemetry-upload-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const modules = await readWorkerUploadModules()
+  assert.equal(new Set(modules.map(module => module.file)).size, modules.length)
+  await Promise.all(modules.map(({ file, source }) => writeFile(join(root, file), source)))
+  const { default: uploadedWorker } = await import(pathToFileURL(join(root, 'index.mjs')).href)
+  const database = new FakeDatabase()
+  const response = await uploadedWorker.fetch(requestFor({ schema: 4, events: [{
+    ...VALID_SCHEMA_3_LAUNCH,
+    name: 'builtins_fallback_ready',
+    outcome: 'ready',
+    detail: 'settings-recovery-required',
+    bucket: '2-5s',
+  }] }), enabledEnvironment(database))
+  assert.equal(response.status, 204)
+  assert.ok(database.points[0].blobs.includes('settings-recovery-required'))
 })
 
 test('accepts Value Mode lifecycle and route events without model identity', async () => {

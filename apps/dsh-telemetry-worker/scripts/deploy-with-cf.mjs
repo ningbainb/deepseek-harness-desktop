@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
+import { readWorkerUploadModules } from './worker-upload-modules.mjs'
 
 const account = '2bb454806328793bb1891295126e8880'
 const script = 'dsh-desktop-telemetry'
@@ -32,10 +33,7 @@ assert.equal(settings.bindings.find(binding => binding.name === 'METRICS')?.id ?
 assert.equal(settings.bindings.find(binding => binding.name === 'INGEST_ENABLED')?.text, '1')
 for (const name of ['ADMIN_PASSWORD_SHA256', 'ADMIN_SESSION_SECRET']) assert.equal(settings.bindings.find(binding => binding.name === name)?.type, 'secret_text')
 const deployments = await api(`/workers/scripts/${script}/deployments`)
-const files = ['index.mjs', 'admin-auth.mjs', 'admin-dashboard.mjs', 'release-analytics.mjs', 'analytics-service.mjs', 'analytics-sql.mjs', 'analytics-rollup.mjs', 'cost-mode-summary.mjs', 'update-diagnostics-summary.mjs']
-const modules = await Promise.all(files.map(async file => ({ file, source: (await readFile(new URL('../src/' + file, import.meta.url), 'utf8')).replaceAll('../../dsh-desktop/src/cost-mode-events.mjs', './cost-mode-events.mjs').replaceAll('../../dsh-desktop/src/update-diagnostics.mjs', './update-diagnostics.mjs') })))
-modules.push({ file: 'cost-mode-events.mjs', source: await readFile(new URL('../../dsh-desktop/src/cost-mode-events.mjs', import.meta.url), 'utf8') })
-modules.push({ file: 'update-diagnostics.mjs', source: await readFile(new URL('../../dsh-desktop/src/update-diagnostics.mjs', import.meta.url), 'utf8') })
+const modules = await readWorkerUploadModules()
 console.log(JSON.stringify({ mode, account, script, database, previous: deployments.deployments?.[0]?.versions, modules: modules.map(module => ({ file: module.file, sha256: createHash('sha256').update(module.source).digest('hex') })) }))
 if (mode === '--apply') {
   const tables = await api(`/d1/database/${database}/query`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ sql: "SELECT name FROM sqlite_master WHERE name IN ('product_release_daily','product_measurement_coverage','analytics_daily','analytics_failure','metric_daily_all','download_click_daily_all')" }) })

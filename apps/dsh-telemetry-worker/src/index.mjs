@@ -1,6 +1,7 @@
 import { AnalyticsService } from './analytics-service.mjs'
 import * as sql from './analytics-sql.mjs'
 import { exactFields, validCostEvent } from '../../dsh-desktop/src/cost-mode-events.mjs'
+import { PRODUCT_EVENT_POLICY, productEventPolicy } from '../../dsh-desktop/src/product-telemetry-policy.mjs'
 import { validUpdateEventDiagnostic } from '../../dsh-desktop/src/update-diagnostics.mjs'
 import { handleAdminRequest } from './admin-dashboard.mjs'
 
@@ -40,189 +41,6 @@ const OPERATING_SYSTEMS = new Set(['windows-10', 'windows-11', 'windows-other', 
 const LANGUAGES = new Set(['zh', 'en', 'other'])
 const DOWNLOAD_SOURCES = new Set(['nav', 'hero', 'terminal', 'install'])
 
-const EVENT_POLICY = Object.freeze({
-  feature_project: Object.freeze({ outcomes: new Set(['started', 'succeeded', 'failed']), details: new Set(['create', 'connect']), buckets: new Set(['none']) }),
-  feature_attachment: Object.freeze({ outcomes: new Set(['started', 'succeeded', 'failed', 'cancelled']), details: new Set(['file']), buckets: new Set(['none']) }),
-  feature_skill: Object.freeze({ outcomes: new Set(['opened', 'succeeded', 'failed']), details: new Set(['conversation-menu', 'conversation-insert']), buckets: new Set(['none']) }),
-  feature_dock_setting: Object.freeze({ outcomes: new Set(['opened', 'failed']), details: new Set(['relay', 'value-mode', 'personal-prompt', 'memory', 'particle-theme', 'describe-image']), buckets: new Set(['none']) }),
-  feature_agent_team: Object.freeze({ outcomes: new Set(['succeeded', 'failed']), details: new Set(['enable', 'disable']), buckets: new Set(['none']) }),
-  feature_local_lan: Object.freeze({ outcomes: new Set(['succeeded', 'failed', 'cancelled']), details: new Set(['enable', 'disable', 'reconfigure']), buckets: new Set(['none']) }),
-  app_launch: Object.freeze({
-    outcomes: new Set(['started']),
-    details: new Set(['normal', 'updated', 'deep-link', 'unknown']),
-    buckets: new Set(['none']),
-  }),
-  runtime_start_result: Object.freeze({
-    outcomes: new Set(['ready', 'failed']),
-    details: new Set([
-      'none',
-      'http',
-      'pipe',
-      'runtime-missing',
-      'port-conflict',
-      'integrity-failed',
-      'repeated-crash',
-      'startup-failed',
-      'unknown',
-    ]),
-    buckets: new Set(['under-2s', '2-5s', '5-15s', '15-60s', 'over-60s', 'unknown']),
-  }),
-  direct_start_ready: Object.freeze({
-    outcomes: new Set(['ready']),
-    details: new Set(['fresh-home', 'existing-home', 'repaired', 'unknown']),
-    buckets: new Set(['under-2s', '2-5s', '5-15s', '15-60s', 'over-60s', 'unknown']),
-  }),
-  full_start_failed: Object.freeze({
-    outcomes: new Set(['failed']),
-    details: new Set([
-      'plugin-startup',
-      'profile-invalid',
-      'runtime-missing',
-      'port-conflict',
-      'integrity-failed',
-      'repeated-crash',
-      'startup-failed',
-      'unknown',
-    ]),
-    buckets: new Set(['under-2s', '2-5s', '5-15s', '15-60s', 'over-60s', 'unknown']),
-  }),
-  repair_agent_started: Object.freeze({
-    outcomes: new Set(['started']),
-    details: new Set(['default-model', 'fallback-model']),
-    buckets: new Set(['none']),
-  }),
-  repair_agent_succeeded: Object.freeze({
-    outcomes: new Set(['succeeded']),
-    details: new Set(['default-model', 'fallback-model']),
-    buckets: new Set(['under-2s', '2-5s', '5-15s', '15-60s', 'over-60s', 'unknown']),
-  }),
-  repair_agent_failed: Object.freeze({
-    outcomes: new Set(['failed']),
-    details: new Set([
-      'model-unavailable',
-      'model-error',
-      'timeout',
-      'invalid-result',
-      'verification-failed',
-      'restart-failed',
-      'rollback-failed',
-      'budget-exhausted',
-      'unknown',
-    ]),
-    buckets: new Set(['under-2s', '2-5s', '5-15s', '15-60s', 'over-60s', 'unknown']),
-  }),
-  builtins_fallback_ready: Object.freeze({
-    outcomes: new Set(['ready']),
-    details: new Set(['no-model', 'repair-failed', 'budget-exhausted', 'full-retry-failed', 'unknown']),
-    buckets: new Set(['under-2s', '2-5s', '5-15s', '15-60s', 'over-60s', 'unknown']),
-  }),
-  installation_repair_required: Object.freeze({
-    outcomes: new Set(['blocked']),
-    details: new Set(['runtime-missing', 'integrity-failed', 'unsupported', 'unknown']),
-    buckets: new Set(['none']),
-  }),
-  runtime_recovery_action: Object.freeze({
-    outcomes: new Set(['requested']),
-    details: new Set(['retry', 'repair', 'safe-mode', 'disable-plugin']),
-    buckets: new Set(['none']),
-  }),
-  surface_opened: Object.freeze({
-    outcomes: new Set(['opened']),
-    details: new Set(['settings', 'extensions', 'community', 'updates', 'help', 'conversation-import']),
-    buckets: new Set(['none']),
-  }),
-  update_result: Object.freeze({
-    outcomes: new Set(['current', 'available', 'downloaded', 'install-requested', 'error']),
-    details: new Set(['automatic', 'manual', 'none']),
-    buckets: new Set(['none']),
-  }),
-  update_available: Object.freeze({
-    outcomes: new Set(['available']),
-    details: new Set(['automatic', 'manual', 'none']),
-    buckets: new Set(['none']),
-  }),
-  update_downloaded: Object.freeze({
-    outcomes: new Set(['downloaded']),
-    details: new Set(['automatic', 'manual', 'none']),
-    buckets: new Set(['none']),
-  }),
-  update_install_requested: Object.freeze({
-    outcomes: new Set(['requested']),
-    details: new Set(['automatic', 'manual', 'none']),
-    buckets: new Set(['none']),
-  }),
-  update_completed: Object.freeze({
-    outcomes: new Set(['completed']),
-    details: new Set(['receipt']),
-    buckets: new Set(['none']),
-  }),
-  update_error: Object.freeze({
-    outcomes: new Set(['error']),
-    details: new Set(['automatic', 'manual', 'none']),
-    buckets: new Set(['none']),
-  }),
-  dock_entry_impression: Object.freeze({
-    outcomes: new Set(['shown']),
-    details: new Set(['settings-adjacent']),
-    buckets: new Set(['none']),
-  }),
-  dock_nudge_shown: Object.freeze({
-    outcomes: new Set(['shown']),
-    details: new Set(['first-three-launches']),
-    buckets: new Set(['none']),
-  }),
-  dock_nudge_dismissed: Object.freeze({
-    outcomes: new Set(['dismissed']),
-    details: new Set(['close', 'escape', 'clicked', 'limit']),
-    buckets: new Set(['none']),
-  }),
-  dock_entry_click: Object.freeze({
-    outcomes: new Set(['clicked']),
-    details: new Set(['settings-adjacent']),
-    buckets: new Set(['none']),
-  }),
-  dock_opened: Object.freeze({
-    outcomes: new Set(['opened', 'failed']),
-    details: new Set(['settings-adjacent']),
-    buckets: new Set(['none']),
-  }),
-  extension_operation: Object.freeze({
-    outcomes: new Set(['success', 'failure']),
-    details: new Set(['install', 'update', 'remove', 'enable', 'disable']),
-    buckets: new Set(['none']),
-  }),
-  value_mode_entry: Object.freeze({
-    outcomes: new Set(['selected']),
-    details: new Set(['configured', 'unconfigured']),
-    buckets: new Set(['none']),
-  }),
-  value_mode_onboarding: Object.freeze({
-    outcomes: new Set(['shown', 'completed', 'dismissed', 'failed']),
-    details: new Set(['hero', 'header', 'settings']),
-    buckets: new Set(['none']),
-  }),
-  value_mode_state: Object.freeze({
-    outcomes: new Set(['enabled', 'disabled', 'failed']),
-    details: new Set(['onboarding', 'manual', 'auto', 'settings']),
-    buckets: new Set(['none']),
-  }),
-  value_mode_strategy: Object.freeze({
-    outcomes: new Set(['selected']),
-    details: new Set(['saver', 'balanced', 'powerful']),
-    buckets: new Set(['none']),
-  }),
-  value_mode_call: Object.freeze({
-    outcomes: new Set(['started', 'failed']),
-    details: new Set(['controller', 'subagent']),
-    buckets: new Set(['none']),
-  }),
-  app_session_end: Object.freeze({
-    outcomes: new Set(['closed']),
-    details: new Set(['normal']),
-    buckets: new Set(['under-5m', '5-30m', '30-120m', 'over-120m']),
-  }),
-})
-
 function response(status, body = null, headers = {}) {
   return new Response(body, {
     status,
@@ -248,7 +66,7 @@ function validEvent(event, schema = 3) {
   if (!ACTOR_PATTERN.test(event.dailyActor) || !ACTOR_PATTERN.test(event.monthlyActor)) return false
   if ([3, 4, 5, 6].includes(schema) && !ACTOR_PATTERN.test(event.installationActor)) return false
   if (!CHANNELS.has(event.channel) || !OPERATING_SYSTEMS.has(event.os) || !LANGUAGES.has(event.language)) return false
-  const policy = Object.hasOwn(EVENT_POLICY, event.name) ? EVENT_POLICY[event.name] : undefined
+  const policy = productEventPolicy(event.name, schema)
   return policy !== undefined
     && policy.outcomes.has(event.outcome)
     && policy.details.has(event.detail)
@@ -387,7 +205,7 @@ export const __test = Object.freeze({
   ADMIN_HOSTNAME,
   EVENT_FIELDS_V2,
   EVENT_FIELDS_V3,
-  EVENT_POLICY,
+  EVENT_POLICY: PRODUCT_EVENT_POLICY,
   DOWNLOAD_CLICK_FIELDS,
   DOWNLOAD_CLICK_UPSERT_SQL: sql.DOWNLOAD_CLICK_UPSERT_SQL,
   DOWNLOAD_RETENTION_SQL: sql.DOWNLOAD_RETENTION_SQL,
