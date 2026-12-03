@@ -510,7 +510,6 @@ export function registerDesktopIpc({
   setUpdateChannel = async () => { throw new Error('update channel selection is unavailable') },
   getUpdateDownloadRoute = () => DEFAULT_UPDATE_DOWNLOAD_ROUTE,
   setUpdateDownloadRoute = async (route) => route,
-  confirmUpdateChannelChange = async () => true,
   getSettingsWindowBounds = async () => undefined,
   setSettingsWindowBounds = async () => undefined,
   onSettingsOpened = () => {},
@@ -728,14 +727,6 @@ export function registerDesktopIpc({
   handle('desktop:update-channel-get', main, () => publicUpdateChannel(getUpdateChannel()))
   handle('desktop:update-channel-set', main, async (_event, _surface, rawChannel) => {
     const channel = assertUpdateChannel(rawChannel)
-    const current = normalizeUpdateChannel(getUpdateChannel())
-    // The Main DSH renderer can host community code. Stable-to-Beta is an
-    // account-level release-policy change, so it must be confirmed by a native
-    // Desktop dialog rather than trusting page code or a capability string.
-    if (current === 'stable' && channel === 'beta') {
-      const confirmed = await confirmUpdateChannelChange({ from: current, to: channel })
-      if (confirmed !== true) return publicUpdateChannel(current)
-    }
     const persisted = await setUpdateChannel(channel)
     return publicUpdateChannel(persisted?.channel ?? persisted ?? channel)
   })

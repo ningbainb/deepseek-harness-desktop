@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { resolve } from 'node:path'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -22,6 +24,7 @@ import {
 } from '../src/ipc.mjs'
 import { DESKTOP_ERROR_CODES } from '../src/desktop-contract.mjs'
 import { DesktopSurfaceRegistry } from '../src/desktop-surfaces.mjs'
+import { DesktopUpdateChannelStore } from '../src/update-channel-preferences.mjs'
 
 test('desktop action validation exposes only diagnostics and exit', () => {
   for (const action of ['open-logs', 'export-diagnostics', 'exit']) {
@@ -944,7 +947,7 @@ test('desktop:status projects plugin-recovery details without exposing raw key, 
   }
 })
 
-test('a Main renderer cannot silently opt a Stable installation into Beta', async () => {
+test('a Main renderer cannot silently opt a Stable installation into Beta', async t => {
   const handlers = new Map()
   const ipcMain = {
     handle: (channel, handler) => handlers.set(channel, handler),
@@ -955,9 +958,17 @@ test('a Main renderer cannot silently opt a Stable installation into Beta', asyn
   surfaceRegistry.register(sender, 'main')
   const controller = new EventEmitter()
   controller.status = { state: 'ready' }
-  let updateChannel = 'stable'
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-ipc-update-channel-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
   let writes = 0
   const confirmations = []
+  const updateStore = new DesktopUpdateChannelStore(join(directory, 'preferences.json'), {
+    onCommit: () => { writes++ },
+    confirmBeta: async (change) => {
+      confirmations.push(change)
+      return false
+    },
+  })
   const unregister = registerDesktopIpc({
     ipcMain,
     surfaceRegistry,
@@ -973,16 +984,8 @@ test('a Main renderer cannot silently opt a Stable installation into Beta', asyn
     handleToolAction: async () => {},
     setWindowChromeTheme: () => {},
     getUpdateController: () => undefined,
-    getUpdateChannel: () => updateChannel,
-    setUpdateChannel: async (next) => {
-      writes += 1
-      updateChannel = next
-      return next
-    },
-    confirmUpdateChannelChange: async (change) => {
-      confirmations.push(change)
-      return false
-    },
+    getUpdateChannel: () => 'stable',
+    setUpdateChannel: (next) => updateStore.save(next),
   })
   try {
     assert.deepEqual(await handlers.get('desktop:update-channel-set')({ sender }, 'beta'), {
@@ -991,7 +994,7 @@ test('a Main renderer cannot silently opt a Stable installation into Beta', asyn
     })
     assert.deepEqual(confirmations, [{ from: 'stable', to: 'beta' }])
     assert.equal(writes, 0)
-    assert.equal(updateChannel, 'stable')
+    assert.deepEqual(await updateStore.loadState(), { channel: 'stable', exists: false, valid: false })
   } finally {
     unregister()
   }

@@ -365,6 +365,7 @@ const CORE_SUITES = [
       'test/desktop-github-updates.test.mjs',
       'test/packaged-update-config.test.mjs',
       'test/release-channel.test.mjs',
+      'test/update-channel-preferences.test.mjs',
       'test/update-identity.test.mjs',
       'test/update-mirrors.test.mjs',
       'test/updater.test.mjs',

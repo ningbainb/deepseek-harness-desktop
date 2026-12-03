@@ -1274,6 +1274,8 @@
         "historical-3.3-profile-bundle-preservation",
         "upgrade-reuses-verified-custom-install-directory",
         "persistent-automatic-update-check-backoff",
+        "update-channel-and-download-route-publish-one-committed-preference-snapshot",
+        "beta-transition-confirmation-uses-the-current-committed-channel",
         "offline-update-check-deferred-without-failure",
         "update-diagnostics-instance-first-summary"
       ]

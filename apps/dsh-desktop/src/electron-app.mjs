@@ -3,7 +3,7 @@ import { installElectronPrivacyGuard, watchDesktopNetworkPolicy } from './electr
 import { spawnSync } from 'node:child_process'
 import { homedir, release as osRelease } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
@@ -746,7 +746,7 @@ export async function startElectronApp(metadata) {
     },
     relaunch: async () => { app.relaunch(); app.quit() },
   })
-  await recoverPowerLossStartupState({
+  const userDataStartupRecovery = await recoverPowerLossStartupState({
     userData,
     log: line => void logStore.append(line).catch(() => {}),
   })
@@ -1071,7 +1071,6 @@ export async function startElectronApp(metadata) {
   if (state.maximized) mainWindow.maximize()
   let activeOrigin
   let updateController
-  let updateChannelWriteQueue = Promise.resolve()
   const loadStartupSurface = createSerializedStartupSurfaceLoader({
     capture: () => runtimePresentation.capture(),
     load: async (options) => {
@@ -1351,11 +1350,33 @@ export async function startElectronApp(metadata) {
     return opened
   }
   const closePreferencesStore = new DesktopClosePreferencesStore(desktopPreferencesPath)
-  const updateChannelStore = new DesktopUpdateChannelStore(updateChannelPreferencesPath)
+  const updateChannelStore = new DesktopUpdateChannelStore(updateChannelPreferencesPath, {
+    // Renderer pages can request a channel, but only this native dialog can
+    // approve a Stable-to-Beta transition when the store processes the request.
+    confirmBeta: async () => {
+      const confirmation = await dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: '切换到 Beta 更新通道',
+        message: 'Beta 更新可能包含未完成验证的功能。',
+        detail: 'Stable 用户不会被自动切换到 Beta。切回 Stable 不会自动降级已安装的更高 Beta。',
+        buttons: ['切换到 Beta', '保持 Stable'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true,
+      })
+      return confirmation.response === 0
+    },
+    onLockCleanupError: error => {
+      void logStore.append(`[updater] preferences lock cleanup failed: ${error instanceof Error ? error.name : 'unknown'}`).catch(() => {})
+    },
+    onCommit: (next) => {
+      const channelChanged = next.channel !== updatePreferences.channel
+      updatePreferences = next
+      if (channelChanged) updateController?.setUpdateChannel(next.channel)
+    },
+  })
   let closeBehavior = (await closePreferencesStore.load()).closeBehavior
-  const updateChannelPreference = await updateChannelStore.loadState()
-  let updateChannel = updateChannelPreference.channel
-  let updateDownloadRoute = await updateChannelStore.loadDownloadRoute()
+  let updatePreferences = await updateChannelStore.loadPreferences()
   let trayLifecycle
   let closeBehaviorController
   let refreshApplicationMenu = () => {}
@@ -1385,15 +1406,14 @@ export async function startElectronApp(metadata) {
   })
   const setCloseBehavior = value => closeBehaviorUpdater.set(value)
   await logStore.append(`[startup] application-ready=${Math.round(applicationReadyAt - applicationStartedAt)}ms`)
-  if (!updateChannelPreference.exists) {
+  if (!updatePreferences.exists) {
     const seededChannel = initialUpdateChannel({
-      hasPersistedPreference: false,
+      hasPersistedPreference: userDataStartupRecovery.quarantined.includes(basename(updateChannelPreferencesPath)),
       hasExistingDesktopState: existingHomeAtLaunch,
       appVersion: desktopVersion,
     })
     if (seededChannel === 'beta') {
-      updateChannel = seededChannel
-      await updateChannelStore.save(seededChannel).catch(async (error) => {
+      await updateChannelStore.seedIfMissing(seededChannel).catch(async (error) => {
         await logStore.append(`[updater] could not seed Beta channel preference: ${error instanceof Error ? error.message : String(error)}`)
       })
     }
@@ -1991,33 +2011,15 @@ export async function startElectronApp(metadata) {
     },
   })
 
-  const persistUpdateChannel = (channel) => {
-    const operation = updateChannelWriteQueue.then(async () => {
-      const previous = updateController?.getChannel?.() ?? updateChannel
-      const controller = updateController
-      controller?.setUpdateChannel?.(channel)
-      try {
-        const persisted = await updateChannelStore.save(channel)
-        updateChannel = persisted
-        void logStore.append(`[updater] update channel selected: ${persisted}`).catch(() => {})
-        return persisted
-      } catch (error) {
-        controller?.setUpdateChannel?.(previous)
-        throw error
-      }
-    })
-    updateChannelWriteQueue = operation.catch(() => {})
-    return operation
+  const persistUpdateChannel = async (channel) => {
+    const persisted = await updateChannelStore.save(channel)
+    if (persisted === channel) void logStore.append(`[updater] update channel selected: ${persisted}`).catch(() => {})
+    return persisted
   }
-  const persistUpdateDownloadRoute = (route) => {
-    const operation = updateChannelWriteQueue.then(async () => {
-      const persisted = await updateChannelStore.saveDownloadRoute(route)
-      updateDownloadRoute = persisted
-      void logStore.append(`[updater] update download route selected: ${persisted}`).catch(() => {})
-      return persisted
-    })
-    updateChannelWriteQueue = operation.catch(() => {})
-    return operation
+  const persistUpdateDownloadRoute = async (route) => {
+    const persisted = await updateChannelStore.saveDownloadRoute(route)
+    void logStore.append(`[updater] update download route selected: ${persisted}`).catch(() => {})
+    return persisted
   }
   installNavigationPolicy({
     webContents: mainWindow.webContents,
@@ -2437,24 +2439,10 @@ export async function startElectronApp(metadata) {
       }
       return status
     },
-    getUpdateChannel: () => updateController?.getChannel?.() ?? updateChannel,
+    getUpdateChannel: () => updatePreferences.channel,
     setUpdateChannel: persistUpdateChannel,
-    getUpdateDownloadRoute: () => updateDownloadRoute,
+    getUpdateDownloadRoute: () => updatePreferences.downloadRoute,
     setUpdateDownloadRoute: persistUpdateDownloadRoute,
-    confirmUpdateChannelChange: async ({ from, to }) => {
-      if (from !== 'stable' || to !== 'beta') return true
-      const confirmation = await dialog.showMessageBox(mainWindow, {
-        type: 'warning',
-        title: '切换到 Beta 更新通道',
-        message: 'Beta 更新可能包含未完成验证的功能。',
-        detail: 'Stable 用户不会被自动切换到 Beta。切回 Stable 不会自动降级已安装的更高 Beta。',
-        buttons: ['切换到 Beta', '保持 Stable'],
-        defaultId: 1,
-        cancelId: 1,
-        noLink: true,
-      })
-      return confirmation.response === 0
-    },
     getSettingsWindowBounds: () => settingsWindowStateStore.load(),
     setSettingsWindowBounds: (bounds) => settingsWindowStateStore.save(bounds),
     onSettingsOpened: () => productMetrics.recordSurface('settings'),
@@ -3426,7 +3414,7 @@ export async function startElectronApp(metadata) {
   const updateDownloadRouter = autoUpdater ? new UpdateDownloadRouter({
     updater: autoUpdater,
     mirrors: parseUpdateMirrors(process.env.DSH_DESKTOP_UPDATE_MIRRORS),
-    getDownloadRoute: () => updateDownloadRoute,
+    getDownloadRoute: () => updatePreferences.downloadRoute,
     probe: (url) => probeUpdateSource(url, {
       fetchFn: updateProbeFetch,
     }),
@@ -3469,7 +3457,7 @@ export async function startElectronApp(metadata) {
     unavailableReason: updateAvailability.reason === UNSIGNED_MAC_PREVIEW_REASON
       ? UNSIGNED_MAC_PREVIEW_REASON
       : undefined,
-    updateChannel,
+    updateChannel: updatePreferences.channel,
     scheduleStore: new DesktopUpdateCheckStore({ path: updateCheckStatePath }),
     isOnline: () => electronNet?.isOnline?.() !== false,
     downloadRouter: updateDownloadRouter,
