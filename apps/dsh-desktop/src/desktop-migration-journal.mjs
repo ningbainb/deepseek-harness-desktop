@@ -91,21 +91,35 @@ export class DesktopMigrationJournal {
     try { return await this.#operation } finally { this.#operation = undefined }
   }
 
-  async commitHealthy(expected) {
-    return this.#withJournalLock(async () => {
-      const marker = await this.readMarker()
-      if (marker?.state === 'COMMITTED') {
-        const { committedAt, ...prepared } = marker
-        assertExpectedMarker({ ...prepared, state: 'PREPARED' }, expected, 'health commit')
-        return Object.freeze({ ...marker })
-      }
-      assertExpectedMarker(marker, expected, 'health commit')
-      if (marker?.state !== 'PREPARED') throw new Error(`${this.#name} migration is not prepared`)
-      await this.readBackup(marker)
-      const committed = { ...marker, state: 'COMMITTED', committedAt: new Date().toISOString() }
+  #checkHealthCommit(marker, expected) {
+    if (marker?.state === 'COMMITTED') {
+      const { committedAt, ...prepared } = marker
+      const original = { ...prepared, state: 'PREPARED' }
+      assertExpectedMarker(original, expected, 'health commit')
+      return original
+    }
+    assertExpectedMarker(marker, expected, 'health commit')
+    if (marker?.state !== 'PREPARED') throw new Error(`${this.#name} migration is not prepared`)
+    return marker
+  }
+
+  async prepareHealthCommit(expected) {
+    const marker = await this.readMarker()
+    const prepared = this.#checkHealthCommit(marker, expected)
+    if (marker.state === 'PREPARED') await this.readBackup(marker)
+    return () => this.#withJournalLock(async () => {
+      const current = await this.readMarker()
+      this.#checkHealthCommit(current, prepared)
+      if (current.state === 'COMMITTED') return Object.freeze({ ...current })
+      const committed = { ...current, state: 'COMMITTED', committedAt: new Date().toISOString() }
       await this.writeMarker(committed)
       return Object.freeze(committed)
     })
+  }
+
+  async commitHealthy(expected) {
+    const commit = await this.prepareHealthCommit(expected)
+    return commit()
   }
 
   async prepareRollback(expected) {

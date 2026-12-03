@@ -2629,8 +2629,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2767 | stop |
 | runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2769 | start |
 | runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 2784 | recover |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3264 | stop |
-| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3270 | start |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3265 | stop |
+| runtime-lifecycle | apps/dsh-desktop/src/electron-app.mjs | 3271 | start |
 | runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 427 | stop |
 | runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 446 | stop |
 | runtime-lifecycle | apps/dsh-desktop/src/extension-ipc.mjs | 1138 | stop |

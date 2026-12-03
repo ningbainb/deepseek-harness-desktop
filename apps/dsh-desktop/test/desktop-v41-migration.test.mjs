@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import { mkdtemp, mkdir, readFile, rm, rmdir, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -255,4 +257,121 @@ test('two startup checks can commit the same prepared attempt idempotently', asy
   const [left, right] = await Promise.all([first.commitHealthy(prepared), second.commitHealthy(prepared)])
   assert.equal(left.state, 'COMMITTED')
   assert.deepEqual(right, left)
+})
+
+test('damaged backup in a later health commit leaves every migration prepared', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-health-preflight-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const settings = join(root, 'settings.yaml')
+  await writeFile(settings, 'model: original\n')
+  const migrations = [DesktopV53Migration, DesktopV41Migration, DesktopV42Migration]
+    .map(Migration => new Migration({ dshHome: root }))
+  const startup = createDesktopStartupMigrations(migrations)
+  await startup.prepare()
+  const originals = await Promise.all(migrations.map(migration => migration.readMarker()))
+  const { migration, backupId } = originals[0]
+  await writeFile(join(root, 'community', 'backups', migration, backupId, 'settings.yaml'), 'damaged')
+
+  await assert.rejects(startup.commitHealthy(), /checksum mismatch/u)
+  assert.deepEqual(await Promise.all(migrations.map(item => item.readMarker())), originals)
+  assert.equal(await readFile(settings, 'utf8'), 'model: original\n')
+})
+
+test('after a partial health commit, a new startup preserves settings and finishes the same attempts', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-health-resume-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const settings = join(root, 'settings.yaml')
+  await writeFile(settings, 'model: original\n')
+  const layers = () => [DesktopV53Migration, DesktopV41Migration, DesktopV42Migration]
+    .map(Migration => new Migration({ dshHome: root }))
+  const migrations = layers()
+  const startup = createDesktopStartupMigrations(migrations)
+  await startup.prepare()
+  const originals = await Promise.all(migrations.map(migration => migration.readMarker()))
+  await writeFile(settings, 'model: verified-runtime\n')
+  t.mock.method(migrations[1], 'writeMarker', async () => { throw new Error('fixture write failed') })
+
+  assert.equal(await startup.commitHealthy(), false)
+  const decisionPath = join(root, 'community', 'migrations', 'startup-health-commit.json')
+  assert.deepEqual(JSON.parse(await readFile(decisionPath, 'utf8')).markers, [...originals].reverse())
+  const partial = await Promise.all(migrations.map(migration => migration.readMarker()))
+  assert.deepEqual(partial.map(marker => marker.state), ['PREPARED', 'PREPARED', 'COMMITTED'])
+
+  const next = layers()
+  const restarted = createDesktopStartupMigrations(next)
+  assert.equal(await restarted.rollback(), false)
+  assert.equal(await readFile(settings, 'utf8'), 'model: verified-runtime\n')
+  await restarted.prepare()
+  assert.equal(await restarted.rollback(), false)
+  assert.notEqual(await restarted.commitHealthy(), false)
+  const committed = await Promise.all(next.map(migration => migration.readMarker()))
+  assert.deepEqual(committed.map(marker => marker.state), ['COMMITTED', 'COMMITTED', 'COMMITTED'])
+  assert.deepEqual(committed.map(marker => marker.attemptId), originals.map(marker => marker.attemptId))
+  assert.equal(committed[2].committedAt, partial[2].committedAt)
+  assert.equal(await readFile(settings, 'utf8'), 'model: verified-runtime\n')
+  await assert.rejects(readFile(decisionPath), { code: 'ENOENT' })
+})
+
+test('an unreadable health commit record blocks fallback recovery without overwriting files', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-health-record-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const settings = join(root, 'settings.yaml')
+  await writeFile(settings, 'model: original\n')
+  const migration = new DesktopV53Migration({ dshHome: root })
+  const prepared = await migration.prepare()
+  const decisionPath = join(root, 'community', 'migrations', 'startup-health-commit.json')
+  await writeFile(decisionPath, '{"version":1,"markers":')
+  await writeFile(settings, 'model: preserve-live\n')
+  const startup = createDesktopStartupMigrations([migration])
+
+  assert.equal(await startup.rollback(), false)
+  await assert.rejects(startup.prepare(), SyntaxError)
+  assert.equal(await readFile(decisionPath, 'utf8'), '{"version":1,"markers":')
+  assert.equal(await readFile(settings, 'utf8'), 'model: preserve-live\n')
+  assert.deepEqual(await migration.readMarker(), prepared)
+})
+
+for (const failurePoint of ['decision write', 'lock acquisition']) {
+  test(`health ${failurePoint} failure delays commit and prevents fallback on the same startup`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-health-record-write-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const settings = join(root, 'settings.yaml')
+    await writeFile(settings, 'model: original\n')
+    const migration = new DesktopV53Migration({ dshHome: root })
+    const startup = createDesktopStartupMigrations([migration])
+    await startup.prepare()
+    const prepared = await migration.readMarker()
+    await writeFile(settings, 'model: verified-runtime\n')
+    const decisionPath = join(root, 'community', 'migrations', 'startup-health-commit.json')
+    const method = failurePoint === 'decision write' ? 'rename' : 'writeFile'
+    const operation = fs[method]
+    const failure = t.mock.method(fs, method, async (...args) => {
+      const matches = method === 'rename' ? args[1] === decisionPath : args[0] === `${decisionPath}.lock`
+      if (matches) throw Object.assign(new Error('fixture health commit I/O failed'), { code: 'EIO' })
+      return operation(...args)
+    })
+    syncBuiltinESMExports()
+    try {
+      assert.equal(await startup.commitHealthy(), false)
+      assert.equal(await startup.rollback(), false)
+      assert.deepEqual(await migration.readMarker(), prepared)
+      assert.equal(await readFile(settings, 'utf8'), 'model: verified-runtime\n')
+    } finally {
+      failure.mock.restore()
+      syncBuiltinESMExports()
+    }
+    await startup.commitHealthy()
+    assert.equal((await migration.readMarker()).state, 'COMMITTED')
+  })
+}
+
+test('builtins startup reports unresolved migration when the coordinator lock cannot be created', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-health-directory-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'community'))
+  const blocked = join(root, 'community', 'migrations')
+  await writeFile(blocked, 'preserve conflicting file')
+  const startup = createDesktopStartupMigrations([new DesktopV53Migration({ dshHome: root })])
+  assert.equal(await startup.rollback(), false)
+  assert.equal(await readFile(blocked, 'utf8'), 'preserve conflicting file')
 })

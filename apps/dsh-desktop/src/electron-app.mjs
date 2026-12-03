@@ -43,7 +43,7 @@ import {
 } from './local-lan-gateway.mjs'
 import { createDesktopIngress, registerDesktopProtocolClient } from './desktop-ingress.mjs'
 import { CommunityHomeMigration } from './community-home-migration.mjs'
-import { createDesktopStartupMigrations } from './desktop-migration-backup.mjs'
+import { createDesktopStartupMigrations } from './desktop-startup-migrations.mjs'
 import { DesktopV41Migration } from './desktop-v41-migration.mjs'
 import { DesktopV42Migration, DesktopV53Migration } from './desktop-v42-migration.mjs'
 import { LegacyPluginRecovery } from './legacy-plugin-recovery.mjs'
@@ -3173,6 +3173,7 @@ export async function startElectronApp(metadata) {
       }
       if (state === 'rolling-back') await showDirectStartupState('repairing')
       if (state === 'ready-full') {
+        // An already recorded health decision can finish on restart without stopping this Runtime.
         await desktopMigrations.commitHealthy()
         if (
           communityHomeMigration !== undefined
