@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
@@ -89,4 +89,54 @@ test('native computer provider is safely suspended after two consecutive failure
   assert.equal(status.computer.enabled, true)
   await store.setFeature('computer', true, 'cua-native')
   assert.equal((await store.load()).computer.suspended, false)
+})
+
+test('concurrent provider failures and browser settings preserve all updates across stores', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-control-center-concurrent-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'settings.json')
+  const desktop = new ControlCenterStore({ path })
+  const recovery = new ControlCenterStore({ path })
+  await desktop.setFeature('computer', true, 'cua-native')
+
+  const [first, second] = await Promise.all([
+    desktop.recordComputerProviderFailure(),
+    recovery.recordComputerProviderFailure(),
+    desktop.setFeature('browser', true, 'chrome-devtools'),
+  ])
+  assert.deepEqual([first.suspended, second.suspended].sort(), [false, true])
+  assert.ok(first.changed && second.changed)
+  const state = await new ControlCenterStore({ path }).load()
+  assert.deepEqual(state.browser, { enabled: true, provider: 'chrome-devtools' })
+  assert.deepEqual(state.computer, { enabled: true, provider: 'cua-native', suspended: true, failureCount: 2 })
+  assert.equal((await desktop.profileConfiguration()).computer.enabled, false)
+})
+
+test('Smart Control removes failed writes and keeps the store usable for retry', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-control-center-retry-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'settings.json')
+  const store = new ControlCenterStore({ path })
+  await mkdir(path)
+
+  await assert.rejects(store.save({ browser: { enabled: true, provider: 'playwright' } }))
+  assert.deepEqual(await readdir(root), ['settings.json'])
+  await rmdir(path)
+
+  const saved = await store.setFeature('browser', true, 'playwright')
+  assert.deepEqual(await store.load(), saved)
+  assert.deepEqual(await readdir(root), ['settings.json'])
+})
+
+test('concurrent browser and computer settings from one store do not discard either choice', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-control-center-choices-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new ControlCenterStore({ path: join(root, 'settings.json') })
+  await Promise.all([
+    store.setFeature('browser', true, 'chrome-devtools'),
+    store.setFeature('computer', true, 'cua-mcp'),
+  ])
+  const { browser, computer } = await store.load()
+  assert.deepEqual(browser, { enabled: true, provider: 'chrome-devtools' })
+  assert.deepEqual(computer, { enabled: true, provider: 'cua-mcp', suspended: false, failureCount: 0 })
 })

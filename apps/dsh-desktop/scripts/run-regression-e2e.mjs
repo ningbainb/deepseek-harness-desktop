@@ -414,6 +414,7 @@ const CORE_SUITES = [
       'test/dock-settings-fixture.test.mjs',
       'test/dock-settings-close.test.mjs',
       'test/dock-settings-save.test.mjs',
+      'test/control-center.test.mjs',
       'test/extensions-renderer-actions.test.mjs',
       'test/panel-layout-menu.test.mjs',
       'test/desktop-ingress.test.mjs',

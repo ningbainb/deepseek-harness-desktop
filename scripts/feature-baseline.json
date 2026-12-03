@@ -1460,6 +1460,7 @@
         "smart-control-deep-link-single-window",
         "browser-use-visible-isolated-session",
         "computer-use-safe-mode-after-repeated-native-failure",
+        "smart-control-serializes-provider-preference-and-failure-updates",
         "control-provider-errors-are-sanitized",
         "control-toggle-bounded-terminal-state",
         "agent-shell-policy-official-atomic-write-with-windows-retry-and-restart-persistence",

@@ -14,6 +14,7 @@
 | Trading 两代皮肤的 `trendOf`、`timeoutSignal`、`toNumber`、`parseTencentRow`、`classifyDirectSymbol`、`tzMinutes`、`continuousPhase`、`splitPhase`、`marketSessions`、`placeholderQuote`、`pctText`、`priceText` | 行情解析、开收市与显示的十二个算法对应。V2 只有 hooks 上下文，缺少 V1 的 Longbridge RPC 与工作区服务，走公开数据降级。若决定让两代皮肤共用构建输入，需要界定 npm 版本与桌面散列的发布次序，并测试各自的离线与卸载行为。 |
 | 主窗口、扩展和兼容 preload 的 `createSubscription` | 三个沙箱入口各自固定允许的通道，剥离 Electron event 后转发 payload，并返回原监听器的解绑函数。兼容文件被外部启动器直接引用，沙箱无法 require 同目录模块。在现有直接启动契约下保留本地实现。 |
 | 社区 Home 迁移与旧插件恢复的 `exists`、`writeJsonAtomic` | 恢复模块中无调用的私有 `exists` 已删除。社区 Home 的同名函数使用 `stat`，会追随链接。两种恢复日志现共用桌面原子 JSON 写入器，保留 UTF-8、换行和默认权限。状态机各自负责健康确认、回滚和重启。 |
+| 智能操控设置的临时文件和备份路径 | 删除独立的时间戳临时文件和旧目标移位。ControlCenterStore 统一编排文件锁内的领域更新，原子替换交给桌面适配器。 |
 | Profile 隔离与维护的 `pathExists`，技能导入和事务测试的 `exists`，profile 与集成测试的 `readJsonIfPresent` | Profile 维护、基线隔离、插件暂存和归档通过 `profile-files.mjs` 判断目录项是否存在或读取其元数据。悬空链接算作存在，只有 ENOENT 表示缺失。技能导入负责编排自己的目标冲突检查。文件系统测试保留独立探针，以实际磁盘结果验证暂存、还原及旧配置迁移。 |
 | 桌面和修复插件的 `isWithin` | shared/host/repair-path.mjs 持有四处修复路径共同使用的词法判断，允许根目录自身。桌面与独立修复包分别随包携带。备份物化、插件工具和 incident 校验保留各自的真实路径、链接与权限检查。 |
 | 桌面与遥测 Worker 的 `exactFields` | 生产者构造事件，value-mode 适配器验证输入。独立部署的 Worker 为历史 schema 2–6 保有自己的字段白名单。可复用测试载荷验证兼容性，接收方仍单独拒绝附带字段。 |

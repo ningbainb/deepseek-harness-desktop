@@ -1,5 +1,6 @@
-import { access, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
+import { withFileLock, writeJsonAtomic } from './atomic-write-adapter.mjs'
 
 export const CONTROL_CENTER_SCHEMA_VERSION = 1
 export const CONTROL_PROVIDERS = Object.freeze({
@@ -67,58 +68,53 @@ export class ControlCenterStore {
     }
   }
 
-  async save(value) {
-    const normalized = normalizeControlCenterConfiguration(value)
+  #commit(change, { replace = false } = {}) {
     const operation = this.queue.then(async () => {
       await mkdir(dirname(this.path), { recursive: true })
-      const transactionId = `${process.pid}-${Date.now()}`
-      const temporary = `${this.path}.staging-${transactionId}`
-      const backup = `${this.path}.backup-${transactionId}`
-      await writeFile(temporary, `${JSON.stringify(normalized, null, 2)}\n`, { encoding: 'utf8', mode: 0o600 })
-      await rename(temporary, this.path).catch(async (error) => {
-        if (this.platform !== 'win32' || error?.code !== 'EEXIST') throw error
-        await rename(this.path, backup)
-        try {
-          await rename(temporary, this.path)
-          await rm(backup, { force: true })
-        } catch (replacementError) {
-          await rename(backup, this.path).catch(() => {})
-          throw replacementError
-        }
+      return withFileLock(this.path, async () => {
+        const current = replace ? undefined : await this.load()
+        const configuration = change(current)
+        const changed = configuration !== current
+        if (changed) await writeJsonAtomic(this.path, configuration, { mode: 0o600 })
+        return { configuration, changed }
       })
-      return normalized
     })
     this.queue = operation.catch(() => {})
     return operation
+  }
+
+  async save(value) {
+    const normalized = normalizeControlCenterConfiguration(value)
+    const { configuration } = await this.#commit(() => normalized, { replace: true })
+    return configuration
   }
 
   async setFeature(kind, enabled, provider) {
     if (!['browser', 'computer'].includes(kind)) throw new TypeError('unknown control feature')
     if (typeof enabled !== 'boolean') throw new TypeError('control feature state must be boolean')
     if (!CONTROL_PROVIDERS[kind].includes(provider)) throw new TypeError('unknown control provider')
-    const current = await this.load()
-    current[kind] = kind === 'computer'
+    const feature = kind === 'computer'
       ? { enabled, provider, suspended: false, failureCount: 0 }
       : { enabled, provider }
-    return this.save(current)
+    const { configuration } = await this.#commit(current => ({ ...current, [kind]: feature }))
+    return configuration
   }
 
   async recordComputerProviderFailure() {
-    const current = await this.load()
-    if (!current.computer.enabled || current.computer.provider !== 'cua-native') {
-      return Object.freeze({ suspended: false, changed: false })
-    }
-    const failureCount = Math.min(2, current.computer.failureCount + 1)
-    current.computer = { ...current.computer, failureCount, suspended: failureCount >= 2 }
-    await this.save(current)
-    return Object.freeze({ suspended: current.computer.suspended, changed: true })
+    const { configuration, changed } = await this.#commit(current => {
+      if (!current.computer.enabled || current.computer.provider !== 'cua-native') return current
+      const failureCount = Math.min(2, current.computer.failureCount + 1)
+      return { ...current, computer: { ...current.computer, failureCount, suspended: failureCount >= 2 } }
+    })
+    return Object.freeze({ suspended: changed && configuration.computer.suspended, changed })
   }
 
   async clearComputerProviderFailures() {
-    const current = await this.load()
-    if (!current.computer.suspended && current.computer.failureCount === 0) return current
-    current.computer = { ...current.computer, suspended: false, failureCount: 0 }
-    return this.save(current)
+    const { configuration } = await this.#commit(current => {
+      if (!current.computer.suspended && current.computer.failureCount === 0) return current
+      return { ...current, computer: { ...current.computer, suspended: false, failureCount: 0 } }
+    })
+    return configuration
   }
 
   browserPaths() {
