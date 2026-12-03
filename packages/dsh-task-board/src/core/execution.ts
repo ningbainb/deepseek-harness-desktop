@@ -52,6 +52,7 @@ export interface WorkspacesExecutionFace {
 /** One raw session-history event narrowed to the failure signal reconcile needs. */
 export interface ExecutionHistoryEvent {
   type: string
+  seq?: number
   data?: unknown
 }
 
@@ -104,28 +105,62 @@ function messageOf(error: unknown): string {
 }
 
 type TurnOutcome = Pick<Extract<ExecutionEvent, { kind: 'settled' }>, 'outcome' | 'error'>
+type SessionBinding = NonNullable<ReturnType<SessionsExecutionFace['binding']>>
+type DriverSnapshot = ReturnType<SessionDriver['getSnapshot']>
+type TurnBoundary = { seq: number } | { count: number }
+type EventEntries = ReturnType<SessionEventSourceFace['getSnapshot']>['entries']
 
 /** Both the live window and the durable history expose SDK turn/end reasons in chronological order. */
-function latestTurnOutcome(entries: readonly (ExecutionHistoryEvent | { event: ExecutionHistoryEvent })[], lastError?: string | null): TurnOutcome | undefined {
+function latestTurnEnd(entries: readonly (ExecutionHistoryEvent | { event: ExecutionHistoryEvent })[]): ExecutionHistoryEvent | undefined {
   for (let index = entries.length - 1; index >= 0; index--) {
     const entry = entries[index]
     const event = 'event' in entry ? entry.event : entry
-    if (event.type !== 'turn/end') continue
-    const reason = (event.data as { reason?: { kind?: unknown; error?: { message?: unknown } } } | null)?.reason
-    if (typeof reason?.kind !== 'string') return undefined
-    if (reason.kind === 'completed') return { outcome: 'succeeded' }
-    if (reason.kind === 'aborted') return { outcome: 'cancelled' }
-    const detail = reason.kind === 'error' ? reason.error?.message : undefined
-    return { outcome: 'failed', error: typeof detail === 'string' ? detail.slice(0, 500)
-      : reason.kind === 'error' ? lastError ?? 'agent turn failed' : `agent turn ended with ${reason.kind}`.slice(0, 500) }
+    if (event.type === 'turn/end') return event
   }
   return undefined
 }
 
-function snapshotOutcome(binding: NonNullable<ReturnType<SessionsExecutionFace['binding']>>, lastError: string | null): TurnOutcome {
+function turnOutcome(event: ExecutionHistoryEvent | undefined, lastError?: string | null): TurnOutcome | undefined {
+  const reason = (event?.data as { reason?: { kind?: unknown; error?: { message?: unknown } } } | undefined)?.reason
+  if (typeof reason?.kind !== 'string') return undefined
+  if (reason.kind === 'completed') return { outcome: 'succeeded' }
+  if (reason.kind === 'aborted') return { outcome: 'cancelled' }
+  const detail = reason.kind === 'error' ? reason.error?.message : undefined
+  return { outcome: 'failed', error: typeof detail === 'string' ? detail.slice(0, 500)
+    : reason.kind === 'error' ? lastError ?? 'agent turn failed' : `agent turn ended with ${reason.kind}`.slice(0, 500) }
+}
+
+function legacyTurnCount(entries: EventEntries | undefined, snapshot: DriverSnapshot): number {
+  return entries?.reduce((count, entry) => count + (entry.event.type === 'turn/end' ? 1 : 0), 0)
+    ?? snapshot.turnEnds?.size ?? 0
+}
+
+function captureTurnBoundary(binding: SessionBinding): TurnBoundary {
   const entries = binding.eventSource?.getSnapshot().entries
-  return (entries && latestTurnOutcome(entries, lastError)) ?? (lastError === null
-    ? { outcome: 'succeeded' } : { outcome: 'failed', error: lastError })
+  // Loading older pages can change window length without advancing the session.
+  // Capture the durable tail even when the loaded window contains no turn end.
+  for (let index = (entries?.length ?? 0) - 1; entries && index >= 0; index--) {
+    const event = entries[index].event
+    if (event.type !== 'assistant/live-chunk' && typeof event.seq === 'number' && Number.isSafeInteger(event.seq)) {
+      return { seq: event.seq }
+    }
+  }
+  return { count: legacyTurnCount(entries, binding.session.getSnapshot()) }
+}
+
+function completedTurn(binding: SessionBinding, snapshot: DriverSnapshot, baseline?: TurnBoundary): TurnOutcome | undefined {
+  if (snapshot.running) return undefined
+  const entries = binding.eventSource?.getSnapshot().entries
+  const turnEnd = entries && latestTurnEnd(entries)
+  if (baseline && 'seq' in baseline) {
+    if (turnEnd?.seq === undefined || !Number.isSafeInteger(turnEnd.seq) || turnEnd.seq <= baseline.seq) return undefined
+  } else if (baseline) {
+    if (legacyTurnCount(entries, snapshot) <= baseline.count) return undefined
+  } else if (!turnEnd && (entries || !snapshot.turnEnds?.size)) {
+    return undefined
+  }
+  return turnOutcome(turnEnd, snapshot.lastAgentError) ?? (snapshot.lastAgentError === null
+    ? { outcome: 'succeeded' } : { outcome: 'failed', error: snapshot.lastAgentError })
 }
 
 /**
@@ -158,7 +193,7 @@ export class ExecutionService {
       const owned = this.env.sessions.acquire?.(sessionId)
       release = owned?.release
       if (owned !== undefined) await owned.ready
-      const binding = owned?.binding ?? this.bindingOf(sessionId)
+      const binding = owned?.binding ?? this.env.sessions.binding(sessionId)
       if (binding === undefined) {
         onEvent({ kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'failed', error: 'execution session is not ready' })
         return
@@ -166,10 +201,10 @@ export class ExecutionService {
       const { session: driver } = binding
       // Best-effort rename so the execution is recognizable in the session list.
       await driver.rename(task.title).catch(() => { /* rename is cosmetic */ })
-      // Baseline the turn counter BEFORE the prompt round-trip: a turn that
+      // Capture the boundary BEFORE the prompt round-trip: a turn that
       // completes while prompt is in flight must still advance past this
       // baseline, or the watch below would never observe it settle.
-      const baseline = this.turnEndCount(binding)
+      const baseline = captureTurnBoundary(binding)
       const accepted = await this.sendPrompt(driver, task)
       if (!accepted.ok) {
         onEvent({
@@ -216,12 +251,13 @@ export class ExecutionService {
       return { kind: 'settled', taskId: task.id, executionId: execution.id, outcome: 'cancelled', error: 'execution session no longer exists' }
     }
     if (summary.running) return undefined
-    const binding = this.bindingOf(execution.sessionId)
+    const binding = this.env.sessions.binding(execution.sessionId)
     if (binding !== undefined) {
       const snapshot = binding.session.getSnapshot()
       if (snapshot.running) return undefined
-      if (this.turnEndCount(binding) > 0) {
-        return { kind: 'settled', taskId: task.id, executionId: execution.id, ...snapshotOutcome(binding, snapshot.lastAgentError) }
+      const outcome = completedTurn(binding, snapshot)
+      if (outcome) {
+        return { kind: 'settled', taskId: task.id, executionId: execution.id, ...outcome }
       }
     }
     // A cold desktop binding has no events until the public Session reference opens.
@@ -233,10 +269,9 @@ export class ExecutionService {
       try {
         reference = this.env.sessions.acquire(execution.sessionId)
         await reference.ready
-        const snapshot = reference.binding.session.getSnapshot()
-        if (snapshot.running || this.turnEndCount(reference.binding) === 0) return undefined
-        return { kind: 'settled', taskId: task.id, executionId: execution.id,
-          ...snapshotOutcome(reference.binding, snapshot.lastAgentError) }
+        const outcome = completedTurn(reference.binding, reference.binding.session.getSnapshot())
+        if (outcome) return { kind: 'settled', taskId: task.id, executionId: execution.id, ...outcome }
+        return undefined
       } catch {
         // A failed history open is not evidence of completion. The next reconcile can retry.
         return undefined
@@ -248,7 +283,7 @@ export class ExecutionService {
     let outcome: TurnOutcome | undefined
     try {
       const tail = await this.env.history?.loadTail(execution.sessionId)
-      if (tail) outcome = latestTurnOutcome(tail.events)
+      if (tail) outcome = turnOutcome(latestTurnEnd(tail.events))
     } catch (error) {
       console.error('[dsh-task-board] history outcome probe failed', error)
     }
@@ -262,22 +297,6 @@ export class ExecutionService {
       throw new Error('no workspace available to run the task in')
     }
     return { sessionId: await this.env.workspaces.connectWorkspace(workspaceId), workspaceId }
-  }
-
-  private bindingOf(sessionId: string): ReturnType<SessionsExecutionFace['binding']> {
-    return this.env.sessions.binding(sessionId)
-  }
-
-  /** Count durable turn completions on both current and legacy Session faces. */
-  private turnEndCount(binding: NonNullable<ReturnType<SessionsExecutionFace['binding']>>): number {
-    const eventSource = binding.eventSource
-    if (eventSource !== undefined) {
-      return eventSource.getSnapshot().entries.reduce(
-        (count, entry) => count + (entry.event.type === 'turn/end' ? 1 : 0),
-        0,
-      )
-    }
-    return binding.session.getSnapshot().turnEnds?.size ?? 0
   }
 
   private async sendPrompt(
@@ -295,16 +314,14 @@ export class ExecutionService {
 
   /**
    * Subscribe to the execution session and settle the run once the accepted
-   * turn completes (turn counter advanced past the acceptance baseline and
-   * the session is no longer running). Never settles while the session is
-   * still running; unsubscribes on settle.
+   * turn completes after the acceptance baseline and the session stops running.
    */
   private watchForSettlement(
-    binding: NonNullable<ReturnType<SessionsExecutionFace['binding']>>,
+    binding: SessionBinding,
     taskId: string,
     executionId: string,
     onEvent: (event: ExecutionEvent) => void,
-    baseline: number,
+    baseline: TurnBoundary,
     release?: () => void,
   ): void {
     const driver = binding.session
@@ -313,15 +330,15 @@ export class ExecutionService {
     let unsubscribeEvents: () => void = () => {}
     const check = (): void => {
       if (settled) return
-      const snapshot = driver.getSnapshot()
-      if (snapshot.running || this.turnEndCount(binding) <= baseline) return
+      const outcome = completedTurn(binding, driver.getSnapshot(), baseline)
+      if (!outcome) return
       settled = true
       unsubscribeSession()
       unsubscribeEvents()
       try {
         onEvent({
           kind: 'settled', taskId, executionId,
-          ...snapshotOutcome(binding, snapshot.lastAgentError),
+          ...outcome,
         })
       } finally { release?.() }
     }

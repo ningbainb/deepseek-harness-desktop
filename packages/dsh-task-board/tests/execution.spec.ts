@@ -5,20 +5,22 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { SessionLiveEventEntry } from '@deepseek-ai/dsh-api-session-controller/client'
+import { SessionSeq, type TurnEndReason } from '@deepseek-ai/dsh-session/types'
 import { BoardController } from '../src/core/controller.ts'
 import { notifyDesktopExecutionSettled } from '../src/client/desktop-notifications.ts'
 import { HostTaskStoreV3 } from '../src/host/v3-file-store.ts'
 import { describe, expect, it, vi } from 'vitest'
-import { ExecutionService, type ExecutionEnvironment, type SessionDriver } from '../src/core/execution.ts'
+import { ExecutionService, type ExecutionEnvironment, type ExecutionHistoryEvent, type SessionDriver } from '../src/core/execution.ts'
 import { createTask, startExecution } from '../src/core/tasks.ts'
 
 const NOW = 1_700_000_000_000
 
 class FakeEventSource {
-  private entries: Array<{ event: { type: string } }> = []
+  private entries: Array<{ event: ExecutionHistoryEvent }> = []
   private listeners = new Set<() => void>()
 
-  getSnapshot(): { entries: readonly { event: { type: string } }[] } {
+  getSnapshot(): { entries: readonly { event: ExecutionHistoryEvent }[] } {
     return { entries: this.entries }
   }
 
@@ -28,7 +30,11 @@ class FakeEventSource {
   }
 
   setTurnEnds(count: number, reason?: string): void {
-    this.entries = Array.from({ length: count }, () => ({ event: { type: 'turn/end', data: { reason: { kind: reason } } } }))
+    this.replace(Array.from({ length: count }, () => ({ event: { type: 'turn/end', data: { reason: { kind: reason } } } })))
+  }
+
+  replace(entries: Array<{ event: ExecutionHistoryEvent }>): void {
+    this.entries = entries
     for (const fn of [...this.listeners]) fn()
   }
 }
@@ -233,6 +239,38 @@ describe('ExecutionService.run', () => {
     await service.run(task, execution, event => { events.push(event) })
     expect(events.map(e => e.kind)).toEqual(['started', 'settled'])
     expect(events[1]).toMatchObject({ kind: 'settled', outcome: 'succeeded' })
+  })
+
+  it.each(['replaced', 'prepended'])('settles only on a new turn sequence when history is %s', async change => {
+    const { env } = makeEnv()
+    const events = new FakeEventSource()
+    const ending = (seq: number, turn: number, reason: TurnEndReason): SessionLiveEventEntry => ({
+      type: 'event', event: { type: 'turn/end', seq: SessionSeq(seq), time: NOW, data: { turn, reason } },
+    })
+    const oldEnd = ending(20, 1, { kind: 'completed' })
+    const tail: SessionLiveEventEntry = {
+      type: 'event', event: { type: 'turn/start', seq: SessionSeq(21), time: NOW, data: { turn: 2 } },
+    }
+    events.replace(change === 'replaced' ? [oldEnd, tail] : [tail])
+    const bind = env.sessions.binding
+    env.sessions.binding = id => {
+      const binding = bind(id)
+      return binding && { ...binding, eventSource: events }
+    }
+    const { task, execution } = startExecution(sampleTask(), NOW, 'exec-1')
+    const emit = vi.fn()
+    await new ExecutionService(env).run(task, execution, emit)
+    expect(emit).toHaveBeenCalledOnce()
+    if (change === 'prepended') {
+      events.replace([oldEnd, tail])
+      expect(emit).toHaveBeenCalledOnce()
+    }
+    const newEnd = ending(22, 2, { kind: 'blocked' })
+    events.replace([tail, newEnd])
+    expect(emit).toHaveBeenCalledTimes(2)
+    expect(emit).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'settled', outcome: 'failed' }))
+    events.replace([tail, newEnd, ending(23, 3, { kind: 'completed' })])
+    expect(emit).toHaveBeenCalledTimes(2)
   })
 
   it('settles failed when no workspace is available', async () => {

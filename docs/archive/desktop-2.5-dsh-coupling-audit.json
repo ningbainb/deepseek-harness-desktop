@@ -5733,6 +5733,24 @@
       "controlled": false
     },
     {
+      "path": "packages/dsh-task-board/tests/execution.spec.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-api-session-controller/client",
+      "line": 8,
+      "typeOnly": true,
+      "classification": "public-experimental",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-task-board/tests/execution.spec.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-session/types",
+      "line": 9,
+      "typeOnly": false,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
       "path": "packages/dsh-tool-describe-image/src/attach-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-attachment",
