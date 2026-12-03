@@ -54,7 +54,7 @@
 
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { listPnpmWorkspaceProjects } from './pnpm-workspace-projects.mjs'
+import { listPnpmWorkspaceProjects, packageDependencyDeclarations } from './pnpm-workspace-projects.mjs'
 import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
@@ -161,8 +161,8 @@ export function parseLockfileImporters(lockfileText) {
 export function collectIdentityPackages(manifests) {
   const identity = new Set()
   for (const manifest of manifests ?? []) {
-    const runtimeDependencies = { ...manifest?.dependencies, ...manifest?.optionalDependencies }
-    for (const [name, specifier] of Object.entries(runtimeDependencies)) {
+    for (const { name, specifier, runtime } of packageDependencyDeclarations(manifest ?? {})) {
+      if (!runtime) continue
       const target = installedPackageName(name, specifier)
       if (target.startsWith('@deepseek-ai/')) identity.add(target)
     }

@@ -105,6 +105,13 @@ describe('parseLockfileImporters', () => {
 })
 
 describe('collectIdentityPackages', () => {
+  test('the optional declaration replaces a required declaration with the same name', () => {
+    assert.deepEqual(collectIdentityPackages([{
+      dependencies: { 'sdk-alias': 'npm:@deepseek-ai/dsh-error@0.1.2' },
+      optionalDependencies: { 'sdk-alias': 'npm:@deepseek-ai/dsh-tools@0.1.2' },
+    }]), ['@deepseek-ai/dsh-tools'])
+  })
+
   test('protects optional SDK packages and the canonical targets of npm aliases', () => {
     assert.deepEqual(collectIdentityPackages([{
       dependencies: { 'error-api': 'npm:@deepseek-ai/dsh-error@0.1.2' },

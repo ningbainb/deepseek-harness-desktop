@@ -85,6 +85,14 @@ test('workspace aliases report the declared and installed target and enforce pac
   assert.deepEqual(report.workspaceArtifactImports, [
     { file: 'app/main.mjs', specifier: '@old/core', packageName: '@current/core', target: 'core/lib/index.js', kind: 'static' },
   ])
+  writeFileSync(join(app, 'package.json'), JSON.stringify({
+    name: 'app',
+    peerDependencies: { '@old/core': '^1.0.0' },
+    devDependencies: appManifest.dependencies,
+  }))
+  const devReport = JSON.parse(execFileSync(process.execPath, [script], options))
+  assert.deepEqual(devReport.workspaceArtifactImports, report.workspaceArtifactImports)
+  writeFileSync(join(app, 'package.json'), JSON.stringify(appManifest))
   // A declared alias alone cannot prove that the installed artifact belongs to the workspace.
   const other = join(cwd, 'app', 'node_modules', 'published')
   mkdirSync(join(other, 'lib'), { recursive: true })
@@ -98,6 +106,23 @@ test('workspace aliases report the declared and installed target and enforce pac
   const result = spawnSync(process.execPath, [script, '--check'], options)
   assert.equal(result.status, 1)
   assert.match(result.stderr, /Workspace package dependency cycle: app -> @current\/core -> app/u)
+
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ ...appManifest, dependencies: { '@old/core': 'link:../core' } }))
+  const linkedCycle = spawnSync(process.execPath, [script, '--check'], options)
+  assert.equal(linkedCycle.status, 1)
+  assert.match(linkedCycle.stderr, /Workspace package dependency cycle: app -> @current\/core -> app/u)
+
+  writeFileSync(join(app, 'package.json'), JSON.stringify({
+    ...appManifest,
+    dependencies: { '@old/core': 'link:../core' },
+    optionalDependencies: { '@old/core': '1.0.0' },
+  }))
+  execFileSync(process.execPath, [script, '--check'], options)
+
+  writeFileSync(join(app, 'package.json'), JSON.stringify({ ...appManifest, dependencies: { '@old/core': 'workspace:../excluded' } }))
+  const missingTarget = spawnSync(process.execPath, [script, '--check'], options)
+  assert.equal(missingTarget.status, 1)
+  assert.match(missingTarget.stderr, /Workspace dependency @old\/core .*outside the pnpm project list/u)
 })
 
 test('duplicate function reports collapse only declared copies with a matching source function', t => {

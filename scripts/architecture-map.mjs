@@ -5,7 +5,7 @@ import { relative, resolve, sep } from 'node:path'
 import ts from 'typescript'
 import { visitSourceImports } from './source-imports.mjs'
 import { copyEntries } from './sync-shared.mjs'
-import { readPnpmWorkspaceProjects, workspaceDependencyTarget } from './pnpm-workspace-projects.mjs'
+import { createWorkspaceDependencyResolver, packageDependencyDeclarations, readPnpmWorkspaceProjects } from './pnpm-workspace-projects.mjs'
 
 // pnpm reports the active workspace, including projects with no dependencies.
 const projects = await json(process.stdin)
@@ -25,22 +25,29 @@ const files = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--
   .sort()
 const sourceFiles = new Set(files)
 const workspaceRoots = new Map(workspaces.map(({ root, manifest }) => [manifest.name, root]))
-const workspaceNamesByRoot = new Map(workspaces.map(({ root, manifest }) => [root, manifest.name]))
+const resolveWorkspaceDependency = createWorkspaceDependencyResolver(workspaces)
+const packageImports = new Map()
+const aliasesByDirectory = new Map()
 const packages = workspaces.map(({ root, directory, manifest }) => {
   const dependencies = []
-  for (const kind of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
-    for (const [name, specifier] of Object.entries(manifest[kind] ?? {})) {
-      const target = workspaceDependencyTarget(name, specifier, root, workspaceNamesByRoot)
-      if (workspaceRoots.has(target)) {
-        dependencies.push({ name, kind, specifier, ...(name === target ? {} : { target }) })
-      }
+  const runtimeTargets = []
+  const aliases = new Map()
+  const runtimeAliases = new Map()
+  for (const declaration of packageDependencyDeclarations(manifest)) {
+    const { name, kind, specifier, runtime, shadowed } = declaration
+    const linkedTarget = resolveWorkspaceDependency(declaration, root)
+    const target = linkedTarget ?? name
+    if (runtime && linkedTarget) runtimeTargets.push(linkedTarget)
+    if (workspaceRoots.has(target)) {
+      dependencies.push({ name, kind, specifier, ...(name === target ? {} : { target }) })
     }
+    if (runtime) runtimeAliases.set(name, target)
+    else if (!shadowed && name !== target) aliases.set(name, target)
   }
+  packageImports.set(manifest.name, runtimeTargets)
+  aliasesByDirectory.set(directory, new Map([...aliases, ...runtimeAliases]))
   return { directory, name: manifest.name, dependencies }
 })
-const aliasesByDirectory = new Map(packages.map(({ directory, dependencies }) => [
-  directory, new Map(dependencies.filter(edge => edge.target).map(edge => [edge.name, edge.target])),
-]))
 
 function packageAliasesFor(file) {
   for (let end = file.lastIndexOf('/'); end > 0; end = file.lastIndexOf('/', end - 1)) {
@@ -163,11 +170,6 @@ function checkPluginLayers() {
 
 const duplicateFunctions = [...bodies.values()].filter(group => group.files.length > 1)
 if (process.argv.includes('--check')) {
-  const packageImports = new Map(packages.map(({ name, dependencies }) => [
-    name,
-    dependencies.filter(({ kind, specifier }) => (kind === 'dependencies' || kind === 'optionalDependencies')
-      && specifier.startsWith('workspace:')).map(edge => edge.target ?? edge.name),
-  ]))
   assertAcyclic(packageImports, 'Workspace package dependency cycle')
   // Plugin source contracts also obey the direction of module dependencies.
   // Dynamic imports and require remain visible in the report as separate edge kinds.

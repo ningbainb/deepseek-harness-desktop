@@ -44,19 +44,51 @@ export function listPnpmWorkspaceProjects(root) {
   return readPnpmWorkspaceProjects(root, JSON.parse(json))
 }
 
-export function workspaceDependencyTarget(name, specifier, root, namesByRoot) {
-  if (!specifier.startsWith('workspace:')) return name
-  const reference = specifier.slice('workspace:'.length)
-  if (reference.startsWith('.')) return namesByRoot.get(resolve(root, reference))
-  return /^((?:@[^/@]+\/)?[^/@]+)@.+$/u.exec(reference)?.[1] ?? name
+/** Preserve declared sections and mark the effective pnpm runtime dependencies. */
+export function* packageDependencyDeclarations(manifest) {
+  const optional = manifest.optionalDependencies ?? {}
+  for (const kind of ['dependencies', 'optionalDependencies', 'peerDependencies', 'devDependencies']) {
+    for (const [name, specifier] of Object.entries(manifest[kind] ?? {})) {
+      const shadowed = kind === 'dependencies' && Object.hasOwn(optional, name)
+      const runtime = kind === 'optionalDependencies' || (kind === 'dependencies' && !shadowed)
+      yield { name, specifier, kind, runtime, shadowed }
+    }
+  }
+}
+
+/** Resolve explicit links to pnpm-selected projects, independent of node_modules. */
+export function createWorkspaceDependencyResolver(projects) {
+  const namesByRoot = new Map(projects.map(({ root, manifest }) => [root, manifest.name]))
+  const names = new Set(namesByRoot.values())
+  return ({ name, specifier, shadowed }, root) => {
+    const workspace = specifier.startsWith('workspace:')
+    const link = specifier.startsWith('link:')
+    if (!workspace && !link) return undefined
+    const reference = specifier.slice(specifier.indexOf(':') + 1)
+    let target
+    if (link || reference.startsWith('.')) {
+      try {
+        target = namesByRoot.get(realpathSync.native(resolve(root, reference)))
+      } catch (error) {
+        if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') throw error
+      }
+    } else {
+      const candidate = /^((?:@[^/@]+\/)?[^/@]+)@.+$/u.exec(reference)?.[1] ?? name
+      if (names.has(candidate)) target = candidate
+    }
+    if (workspace && !target && !shadowed) {
+      throw new Error(`Workspace dependency ${name} (${specifier}) in ${root} references a package outside the pnpm project list`)
+    }
+    return target
+  }
 }
 
 /** Load manifests for the projects selected by pnpm's recursive workspace list. */
 export function readPnpmWorkspaceProjects(repository, projects) {
   if (!Array.isArray(projects) || !projects.length) throw new Error('Expected a pnpm workspace project list')
-  const checkout = realpathSync(repository)
+  const checkout = realpathSync.native(repository)
   return projects.map(({ path }) => {
-    const root = realpathSync(path)
+    const root = realpathSync.native(path)
     const directory = relative(checkout, root)
     if (isAbsolute(directory) || directory === '..' || directory.startsWith('..' + sep)) {
       throw new Error(`pnpm project is outside the repository: ${root}`)

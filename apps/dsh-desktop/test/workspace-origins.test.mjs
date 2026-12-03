@@ -11,7 +11,7 @@ const alias = '@linxin666/dsh-example'
 const aggregate = '@linxin666/dsh-web-all'
 const published = '@linxin666/dsh-pet'
 
-function fixture(t, { foreignRuntime = false, foreignAlias = false } = {}) {
+function fixture(t, { foreignRuntime = false, foreignAlias = false, aliasSpecifier = 'workspace:' + name + '@*' } = {}) {
   const temp = realpathSync(mkdtempSync(join(tmpdir(), 'dsh-workspace-origins-')))
   t.after(() => rmSync(temp, { recursive: true, force: true }))
   const workspace = join(temp, 'current')
@@ -28,7 +28,7 @@ function fixture(t, { foreignRuntime = false, foreignAlias = false } = {}) {
   }
   manifest(workspace, { name: 'workspace-fixture', private: true })
   manifest(appDir, { name: 'desktop', dependencies: {
-    [name]: 'workspace:*', [alias]: 'workspace:' + name + '@*', [aggregate]: '1.0.0', [published]: '1.0.0',
+    [name]: 'workspace:*', [alias]: aliasSpecifier, [aggregate]: '1.0.0', [published]: '1.0.0',
   } })
   writeFileSync(join(workspace, 'pnpm-workspace.yaml'), 'packages: ["apps/*", "packages/*"]\n')
   const current = manifest(join(workspace, 'packages/example'), { name })
@@ -54,6 +54,24 @@ test('a foreign legacy alias blocks validation even when the runtime and direct 
   const options = fixture(t, { foreignAlias: true })
   assert.throws(() => verifyWorkspaceOrigins({ ...options, packages: [name] }), error =>
     error.message.includes(alias + ' (Desktop dependency)') && error.message.includes(options.other))
+})
+
+test('an alias linked to a workspace package is verified through the same runtime and Desktop origins', t => {
+  const aliasSpecifier = 'link:../../packages/example'
+  const current = fixture(t, { aliasSpecifier })
+  assert.equal(verifyWorkspaceOrigins({ ...current, packages: [alias] }), 1)
+  const foreign = fixture(t, { aliasSpecifier, foreignAlias: true })
+  assert.throws(() => verifyWorkspaceOrigins({ ...foreign, packages: [alias] }), error =>
+    error.message.includes(alias + ' (Desktop dependency)') && error.message.includes(foreign.other))
+})
+
+test('Windows dependency paths resolve to the selected workspace despite differences in path casing', {
+  skip: process.platform !== 'win32',
+}, t => {
+  for (const protocol of ['link:', 'workspace:']) {
+    const options = fixture(t, { aliasSpecifier: protocol + '../../PACKAGES/EXAMPLE' })
+    assert.equal(verifyWorkspaceOrigins({ ...options, packages: [alias] }), 1)
+  }
 })
 
 test('this checkout passes with canonical and alias links and registry-pinned packages outside the checkout', t => {

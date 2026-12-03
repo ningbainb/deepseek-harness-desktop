@@ -4,7 +4,7 @@ import { realpathSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
-import { listPnpmWorkspaceProjects, workspaceDependencyTarget } from '../../../scripts/pnpm-workspace-projects.mjs'
+import { createWorkspaceDependencyResolver, listPnpmWorkspaceProjects, packageDependencyDeclarations } from '../../../scripts/pnpm-workspace-projects.mjs'
 import { resolvePackageRoot, resolveRuntimePackages } from '../src/profile.mjs'
 
 const desktop = fileURLToPath(new URL('..', import.meta.url))
@@ -16,15 +16,13 @@ export function verifyWorkspaceOrigins({ appDir = desktop, packages = [], runtim
   const projects = listPnpmWorkspaceProjects(workspace)
   const desktopProject = projects.find(project => relative(project.root, appRoot) === '')
   if (!desktopProject) throw new Error('Desktop is not in the pnpm workspace: ' + appRoot)
-  const { dependencies, optionalDependencies } = desktopProject.manifest
-  const namesByRoot = new Map(projects.map(({ root, manifest }) => [root, manifest.name]))
-  const declarations = Object.entries({ ...dependencies, ...optionalDependencies })
-    .filter(([, spec]) => spec.startsWith('workspace:'))
-    .map(([name, spec]) => {
-      const target = workspaceDependencyTarget(name, spec, appRoot, namesByRoot)
-      if (!target) throw new Error(`Workspace dependency ${name} references a directory outside the pnpm project list: ${spec}`)
-      return { name, target }
-    })
+  const resolveWorkspaceDependency = createWorkspaceDependencyResolver(projects)
+  const declarations = []
+  for (const declaration of packageDependencyDeclarations(desktopProject.manifest)) {
+    if (!declaration.runtime) continue
+    const target = resolveWorkspaceDependency(declaration, appRoot)
+    if (target) declarations.push({ name: declaration.name, target })
+  }
   const targets = new Set(packages.length ? packages.map(request => {
     const decl = declarations.find(({ name, target }) => name === request || target === request)
     if (!decl) throw new Error('Not a declared Desktop workspace dependency: ' + request)
