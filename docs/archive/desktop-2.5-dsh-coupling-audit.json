@@ -120,7 +120,7 @@
       "path": "apps/dsh-desktop/src/atomic-write-adapter.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-atomic-write",
-      "line": 1,
+      "line": 5,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": true

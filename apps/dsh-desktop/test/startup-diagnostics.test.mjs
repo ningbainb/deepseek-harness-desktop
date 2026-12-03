@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { strFromU8, unzipSync } from 'fflate'
 
@@ -15,6 +17,7 @@ import {
   redactDiagnosticValue,
   serializeDiagnosticBundle,
   startupDiagnosticsFilename,
+  summarizeDiagnosticLog,
   writeStartupDiagnostics,
 } from '../src/startup-diagnostics.mjs'
 
@@ -87,6 +90,8 @@ test('diagnostic archive excludes user content and carries a local-only manifest
   const manifest = JSON.parse(strFromU8(entries['manifest.json']))
   const exported = strFromU8(entries['diagnostics.json'])
   assert.equal(manifest.files[0].sha256, bundle.manifest.files[0].sha256)
+  assert.equal(manifest.files[0].sha256, createHash('sha256').update(entries['diagnostics.json']).digest('hex'))
+  assert.equal(manifest.files[0].size, entries['diagnostics.json'].byteLength)
   assert.doesNotMatch(exported, /private-value|do not export/u)
 })
 
@@ -149,6 +154,15 @@ test('startup diagnostic package combines runtime, startup log, recovery, and pl
   const serialized = JSON.stringify(diagnostics)
   assert.doesNotMatch(serialized, /openai-secret|plugin-token|log-secret|Alice|43125/u)
   assert.doesNotMatch(serialized, /<dsh-home>|file:/u)
+})
+
+test('startup reports do not count blank log rows as events', async () => {
+  assert.equal(summarizeDiagnosticLog(''), '')
+  const options = { logStore: { tail: async () => '\n[startup] shell ready\r\n \t\r\n' } }
+  const diagnostics = await collectStartupDiagnostics(options)
+  assert.equal(diagnostics.startup.recentRuntimeLog, '[startup] 1 local event(s) recorded')
+  const empty = await collectStartupDiagnostics({ logStore: { tail: async () => '' } })
+  assert.equal(empty.startup.recentRuntimeLog, '')
 })
 
 test('session recovery diagnostics are bounded and contain only safe metadata', async () => {
@@ -377,7 +391,9 @@ test('diagnostic export presents the manifest for confirmation and leaves the se
   })
   assert.deepEqual(result, { canceled: true })
   assert.equal(writes, 0)
-  assert.match(diagnosticBundleFilename(new Date('2026-08-20T01:02:03.000Z')), /\.zip$/u)
+  const timestamp = new Date('2026-08-20T01:02:03.000Z')
+  assert.equal(diagnosticBundleFilename(timestamp), 'dsh-diagnostics-2026-08-20_01-02-03.zip')
+  assert.equal(startupDiagnosticsFilename(timestamp), 'dsh-startup-diagnostics-2026-08-20_01-02-03.json')
 })
 
 test('canceling the save dialog returns promptly without waiting for unavailable runtime collectors', async () => {
@@ -439,36 +455,53 @@ test('write failures are logged in redacted form and return a stable user-facing
   assert.match(logLines[0], /OPENAI_API_KEY=\[redacted\]|<dsh-home>/u)
 })
 
-test('atomic startup diagnostic writer restores an existing file when replacement cannot complete', async () => {
+test('atomic startup diagnostic writer preserves a destination it cannot replace', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-startup-diagnostics-atomic-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
   const target = join(directory, 'report.json')
-  const original = '{"previous":true}\n'
-  let renameCalls = 0
-  try {
-    await writeStartupDiagnostics(target, original)
-    const fileSystem = {
-      mkdir: async () => {},
-      writeFile: async () => {},
-      rename: async (...args) => {
-        renameCalls += 1
-        if (renameCalls === 1) return await import('node:fs/promises').then(({ rename }) => rename(...args))
-        if (renameCalls === 2) throw new Error('target replace failed')
-        return await import('node:fs/promises').then(({ rename }) => rename(...args))
-      },
-      rm: async (...args) => await import('node:fs/promises').then(({ rm }) => rm(...args)),
+  const existing = join(target, 'existing.txt')
+  await mkdir(target)
+  await writeFile(existing, 'keep these bytes')
+
+  await assert.rejects(writeStartupDiagnostics(target, '{"next":true}\n'))
+  assert.equal(await readFile(existing, 'utf8'), 'keep these bytes')
+  assert.deepEqual(await readdir(directory), ['report.json'])
+})
+
+test('overlapping diagnostic exports leave an existing destination readable and complete', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-startup-diagnostics-overlap-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const target = join(directory, 'report.json')
+  const records = Array.from({ length: 4 }, (_, index) => JSON.stringify({ index, sample: '文'.repeat(1024) }) + '\n')
+  await writeStartupDiagnostics(target, records[0])
+  let finished = false
+  const writes = Promise.allSettled(records.slice(1).map(contents => writeStartupDiagnostics(target, contents)))
+    .finally(() => { finished = true })
+  const observe = (async () => {
+    // Finish sampling so an active Windows reader can release the file for rename.
+    for (let sample = 0; sample < 8 && !finished; sample++) {
+      assert.ok(records.includes(await readFile(target, 'utf8')))
+      await delay(5)
     }
-    await assert.rejects(
-      writeStartupDiagnostics(target, '{"next":true}\n', {
-        fileSystem,
-        randomId: (() => {
-          let value = 0
-          return () => `id-${value++}`
-        })(),
-      }),
-      /target replace failed/u,
-    )
-    assert.equal(await readFile(target, 'utf8'), original)
-  } finally {
-    await rm(directory, { recursive: true, force: true })
+  })()
+  const [outcomes, observed] = await Promise.allSettled([writes, observe])
+  if (observed.status === 'rejected') throw observed.reason
+  assert.equal(outcomes.status, 'fulfilled')
+  for (const outcome of outcomes.value) {
+    if (outcome.status === 'rejected') throw outcome.reason
   }
+  assert.equal(await readFile(target, 'utf8'), records.at(-1))
+  assert.deepEqual(await readdir(directory), ['report.json'])
+})
+
+test('diagnostics can replace an existing export with a long but valid filename', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-diagnostics-long-name-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const filename = 'a'.repeat(245) + '.zip'
+  const target = join(directory, filename)
+  await writeFile(target, 'previous export')
+  const contents = Buffer.from('new binary diagnostic', 'utf8')
+  await writeStartupDiagnostics(target, contents)
+  assert.deepEqual(await readFile(target), contents)
+  assert.deepEqual(await readdir(directory), [filename])
 })

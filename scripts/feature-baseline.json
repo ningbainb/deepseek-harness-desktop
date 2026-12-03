@@ -1261,6 +1261,7 @@
         "final-state-failure-precedes-irreversible-shutdown",
         "terminal-diagnostics-drain-before-window-destruction-with-bounded-visible-deferral",
         "runtime-log-and-startup-diagnostics-share-credential-masking-including-legacy-tails",
+        "startup-diagnostic-exports-atomically-replace-selected-files-and-preserve-long-names",
         "runtime-log-reuses-one-append-handle-and-drains-it-before-rotation-or-exit",
         "runtime-log-keeps-one-write-stream-open-per-rotation",
         "reentrant-window-close-cannot-bypass-terminal-quit-barrier",

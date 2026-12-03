@@ -1,9 +1,9 @@
-import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { createHash } from 'node:crypto'
+import { join } from 'node:path'
 
 import { strToU8, zipSync } from 'fflate'
 
+import { writeUserSelectedFileAtomic } from './atomic-write-adapter.mjs'
 import { sanitizeLogLine } from './log-redaction.mjs'
 import { publicRepairStatus } from './ipc.mjs'
 import { isStartupPhase } from './startup-phase.mjs'
@@ -16,7 +16,6 @@ const MAX_LOG_LENGTH = 160_000
 const MAX_ARRAY_ITEMS = 240
 const MAX_OBJECT_ENTRIES = 240
 const DEFAULT_COLLECTION_TIMEOUT_MS = 3_000
-const DEFAULT_FILE_SYSTEM = { mkdir, rename, rm, writeFile }
 
 const WINDOWS_USER_PATH = /[a-z]:[\\/]+users[\\/]+[^\\/\s"'`]+/giu
 const POSIX_USER_PATH = /(?:\/users|\/home)\/[^/\s"'`]+/giu
@@ -139,6 +138,7 @@ function stableErrorFingerprint(value) {
 export function summarizeDiagnosticLog(value, { limit = MAX_LOG_LENGTH } = {}) {
   const categories = new Map()
   for (const line of String(value ?? '').replaceAll('\u0000', '').split(/\r?\n/u)) {
+    if (!line.trim()) continue
     const category = /^\[([a-z0-9-]{1,64})\]/iu.exec(line)?.[1]?.toLowerCase()
     const key = category ?? 'unclassified'
     categories.set(key, (categories.get(key) ?? 0) + 1)
@@ -505,9 +505,6 @@ export async function collectStartupDiagnostics({
       // Answers "where did it hang" from the export alone: every phase with
       // its duration and outcome. Carries no tokens, paths or message text.
       ...(startupPhases === undefined ? {} : { phases: startupPhases }),
-      recentRuntimeLog: typeof recentRuntimeLog === 'string'
-        ? summarizeDiagnosticLog(recentRuntimeLog, { limit: MAX_LOG_LENGTH })
-        : undefined,
     },
     recovery: projectRecoveryDiagnostics(recovery),
     ...(pluginArchiveRecoverySummary === undefined
@@ -535,16 +532,17 @@ export async function collectStartupDiagnostics({
   return redacted
 }
 
-export function startupDiagnosticsFilename(now = new Date()) {
+function diagnosticFilenameStamp(now) {
   const date = now instanceof Date && Number.isFinite(now.valueOf()) ? now : new Date()
-  const stamp = date.toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-')
-  return `dsh-startup-diagnostics-${stamp}.json`
+  return date.toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-')
+}
+
+export function startupDiagnosticsFilename(now = new Date()) {
+  return `dsh-startup-diagnostics-${diagnosticFilenameStamp(now)}.json`
 }
 
 export function diagnosticBundleFilename(now = new Date()) {
-  const date = now instanceof Date && Number.isFinite(now.valueOf()) ? now : new Date()
-  const stamp = date.toISOString().slice(0, 19).replace('T', '_').replaceAll(':', '-')
-  return `dsh-diagnostics-${stamp}.zip`
+  return `dsh-diagnostics-${diagnosticFilenameStamp(now)}.zip`
 }
 
 function sha256(value) {
@@ -598,44 +596,14 @@ export function serializeDiagnosticBundle(bundle, { format = 'json' } = {}) {
 }
 
 /** Atomically replace an explicitly selected export path, preserving it on failure. */
-export async function writeStartupDiagnostics(path, content, {
-  fileSystem = DEFAULT_FILE_SYSTEM,
-  randomId = randomUUID,
-} = {}) {
+export async function writeStartupDiagnostics(path, content) {
   if (typeof path !== 'string' || path.length === 0) throw new TypeError('diagnostic export path is required')
-  const directory = dirname(path)
-  const temporary = join(directory, `.${randomId()}.dsh-startup-diagnostics.tmp`)
-  const backup = join(directory, `.${randomId()}.dsh-startup-diagnostics.bak`)
-  await fileSystem.mkdir(directory, { recursive: true })
-  try {
-    await fileSystem.writeFile(temporary, content, { encoding: 'utf8', flag: 'wx' })
-  } catch (error) {
-    await fileSystem.rm(temporary, { force: true }).catch(() => {})
-    throw error
-  }
-  let movedExisting = false
-  try {
-    try {
-      await fileSystem.rename(path, backup)
-      movedExisting = true
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
-    }
-    await fileSystem.rename(temporary, path)
-    if (movedExisting) await fileSystem.rm(backup, { force: true })
-  } catch (error) {
-    await fileSystem.rm(temporary, { force: true }).catch(() => {})
-    if (movedExisting) {
-      await fileSystem.rm(path, { force: true }).catch(() => {})
-      await fileSystem.rename(backup, path).catch(() => {})
-    }
-    throw error
-  }
+  await writeUserSelectedFileAtomic(path, content)
 }
 
-export async function writeDiagnosticBundle(path, bundle, options = {}) {
+export async function writeDiagnosticBundle(path, bundle, { writeDiagnostics = writeStartupDiagnostics } = {}) {
   const format = /\.zip$/iu.test(path) ? 'zip' : 'json'
-  return writeStartupDiagnostics(path, serializeDiagnosticBundle(bundle, { format }), options)
+  return writeDiagnostics(path, serializeDiagnosticBundle(bundle, { format }))
 }
 
 async function confirmDiagnosticContents(dialog, getWindow, manifest) {
@@ -696,8 +664,7 @@ export async function exportStartupDiagnostics({
     if (!await confirmDiagnosticContents(dialog, getWindow, bundle.manifest)) {
       return Object.freeze({ canceled: true })
     }
-    const format = /\.zip$/iu.test(result.filePath) ? 'zip' : 'json'
-    await writeDiagnostics(result.filePath, serializeDiagnosticBundle(bundle, { format }))
+    await writeDiagnosticBundle(result.filePath, bundle, { writeDiagnostics })
     await appendExportDiagnostic(logStore, '[diagnostics] startup diagnostic package exported')
     return Object.freeze({ canceled: false, exported: true })
   } catch (error) {
