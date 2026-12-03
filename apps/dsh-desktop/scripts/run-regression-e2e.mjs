@@ -375,6 +375,9 @@ const CORE_SUITES = [
     script: '--test',
     args: [
       'test/packaged-direct-start-matrix.test.mjs',
+      'test/repair-state.test.mjs',
+      'test/startup-surface.test.mjs',
+      'test/notifications.test.mjs',
       'test/repair-agent-integration.test.mjs',
       'test/session-preservation.test.mjs',
       'test/legacy-session-backend.test.mjs',

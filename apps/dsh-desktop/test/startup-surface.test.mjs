@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
 import { computeWhalePose } from '../src/ui/whale-particles.mjs'
+import { directStartupPresentation } from '../src/repair-state.mjs'
 
 const uiRoot = new URL('../src/ui/', import.meta.url)
 
@@ -38,11 +39,18 @@ test('startup surface is status-only and exposes no recovery decisions', async (
   assert.doesNotMatch(html, /recovery-summary|data-action=|data-tool-action=|<button|<dialog/u)
   assert.match(renderer, /STARTUP_STALL_NOTICE_MS = 30_000/u)
   assert.doesNotMatch(renderer, /\.action\(|\.toolAction\(|safe-mode|disable-plugin|export-diagnostics/u)
-  for (const copy of ['正在启动全部插件', '正在自动恢复', '正在自动修复插件', '正在验证修复']) {
-    assert.match(renderer, new RegExp(copy, 'u'))
+  assert.match(renderer, /import \{ directStartupPresentation \} from '\.\.\/repair-state\.mjs'/u)
+  assert.match(renderer, /directStartupPresentation\(directState, directReasonKey\)/u)
+  for (const [state, heading] of [
+    ['starting-full', '正在启动全部插件'],
+    ['retrying-full', '正在自动恢复'],
+    ['repairing', '正在自动修复插件'],
+    ['verifying', '正在验证修复'],
+  ]) {
+    assert.equal(directStartupPresentation(state).heading, heading)
   }
   assert.match(html, /startup-steps|startup-guidance/u)
-  assert.match(renderer, /directReason|missing-credentials|填写 Key/u)
+  assert.match(directStartupPresentation('ready-builtins', 'missing-credentials').guidance, /填写 Key/u)
   assert.match(renderer, /renderDirectProcess/u)
 })
 

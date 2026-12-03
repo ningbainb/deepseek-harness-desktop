@@ -5,6 +5,7 @@ import {
   initialProgressForState,
   phaseIndexForProgress,
 } from './startup-progress.mjs'
+import { directStartupPresentation } from '../repair-state.mjs'
 import { STARTUP_PHASE_LABELS, isStartupPhase } from '../startup-phase.mjs'
 import { mountParticleWhale, OFFICIAL_WHALE_PATH } from './whale-particles.mjs'
 
@@ -33,37 +34,6 @@ const copy = {
   crashed: ['正在自动处理启动问题', '应用会自动重试并保留原有数据'],
 }
 
-const directCopy = Object.freeze({
-  preparing: ['正在准备本地环境', '正在载入原有数据和全部插件'],
-  'starting-full': ['正在启动全部插件', '原有数据会直接用于当前版本'],
-  'retrying-full': ['正在自动恢复', '应用正在重新载入全部插件'],
-  repairing: ['正在自动修复插件', '完成验证后会自动继续启动'],
-  verifying: ['正在验证修复', '验证通过后会自动继续启动'],
-  'ready-full': ['探索界面已经就绪', '正在进入 DeepSeek Harness'],
-  'ready-builtins': ['正在载入内置插件', '原有数据保持不变'],
-  'installation-repair-required': ['应用安装需要处理', '检测到安装环境或文件完整性异常，请选择操作继续启动'],
-  'system-startup-failed': ['启动未能完成', '完整模式和内置模式都无法启动；请查看日志或导出诊断'],
-})
-
-const directReasonCopy = Object.freeze({
-  'full-retry-failed': { heading: '已使用内置插件启动', message: '自动修复未完成，应用已使用内置插件启动；原有对话和设置仍在。', guidance: '可在设置页查看脱敏修复记录，确认模型配置后再尝试。' },
-  'missing-credentials': { heading: '自动修复未启用', message: '未配置模型 Key，应用已使用内置插件启动。', guidance: '请在模型设置中填写 Key 并保存，然后点击“保存后重新尝试”。' },
-  'no-model': { heading: '自动修复未启用', message: '未配置可用的修复模型，应用已使用内置插件启动。', guidance: '请在模型设置中选择修复模型并配置 Key。' },
-  'unsupported-tools': { heading: '自动修复暂不可用', message: '当前模型不支持自动修复所需的工具，应用已使用内置插件启动。', guidance: '请改用支持工具调用的模型后再尝试。' },
-  'repair-failed': { heading: '自动修复未完成', message: '自动修复未通过验证，应用已使用内置插件启动；原有对话和设置仍在。', guidance: '可在设置页查看脱敏修复记录，确认模型配置后再尝试。' },
-  'budget-exhausted': { heading: '自动修复未完成', message: '自动修复达到安全尝试上限，应用已使用内置插件启动。', guidance: '可在设置页查看脱敏修复记录，稍后再尝试。' },
-  'profile-permission': { heading: '正在修复应用安装', message: '应用数据目录权限阻止了完整启动，应用已使用内置插件启动。', guidance: '请检查应用数据目录权限后再尝试。' },
-  'profile-installation': { heading: '正在修复应用安装', message: '应用安装文件阻止了完整启动，应用已使用内置插件启动。', guidance: '请修复或重新安装应用后再尝试。' },
-  'profile-failed': { heading: '已使用内置插件启动', message: '应用数据目录未能完成启动，应用已使用内置插件启动；原有对话和设置仍在。', guidance: '可检查本地日志了解安装问题，再尝试启动。' },
-  'settings-recovery-required': { heading: '设置需要检查', message: '应用已使用内置插件启动，无法确认设置已完整恢复。', guidance: '请保留现有配置及备份，在设置页导出诊断后再重试。' },
-  'rollback-failed': { heading: '插件修复已回滚', message: '自动修复启动失败后已恢复原插件文件，但部分文件未能完全复原；应用已使用内置插件启动。', guidance: '可在设置页导出脱敏诊断了解详情，必要时手动恢复插件目录。' },
-  'plugin-archive-blocked': { heading: '插件恢复需要处理', message: '无法验证上次插件变更的恢复副本，应用已使用内置插件启动；原有插件文件保持不变。', guidance: '请在拓展坞的恢复页先导出脱敏诊断，再使用“修复插件环境”；处理前不要继续安装、更新或移除插件。' },
-})
-function safeDirectReason(value) {
-  return typeof value === 'string' && Object.prototype.hasOwnProperty.call(directReasonCopy, value)
-    ? value
-    : undefined
-}
 let currentState = 'stopped'
 let progress = 0
 let latestStatus = { state: 'stopped' }
@@ -158,15 +128,7 @@ function hideDirectProcess() {
   document.body.removeAttribute('data-direct-state')
 }
 
-function directCopyFor(state, reason) {
-  const reasonCopy = directReasonCopy[reason]
-  if (state === 'ready-builtins' && reasonCopy !== undefined) {
-    return [reasonCopy.heading, reasonCopy.message]
-  }
-  return directCopy[state]
-}
-
-function renderDirectProcess(state, reason) {
+function renderDirectProcess(state, { guidance = '', skipRepair = false }) {
   if (!startupStepsContainer) return
   startupStepsContainer.hidden = state === 'preparing' || state === 'system-startup-failed'
   const currentStep = {
@@ -183,21 +145,18 @@ function renderDirectProcess(state, reason) {
     'ready-full': 3,
     'ready-builtins': 4,
   }[state] ?? -1
-  const skipModelProcess = state === 'ready-builtins'
-    && ['missing-credentials', 'no-model', 'unsupported-tools'].includes(reason)
   startupSteps.forEach((step, index) => {
     let status = index <= completedThrough ? 'done' : 'pending'
     if (index === currentStep) status = 'current'
-    if (skipModelProcess && (index === 2 || index === 3)) status = 'skipped'
+    if (skipRepair && (index === 2 || index === 3)) status = 'skipped'
     if (state === 'ready-full' && index === 4) status = 'skipped'
     step.dataset.status = status
     if (status === 'current') step.setAttribute('aria-current', 'step')
     else step.removeAttribute('aria-current')
   })
   if (startupGuidance) {
-    const reasonCopy = directReasonCopy[reason] ?? directReasonCopy['full-retry-failed']
     startupGuidance.hidden = state !== 'ready-builtins'
-    startupGuidance.textContent = state === 'ready-builtins' ? reasonCopy.guidance : ''
+    startupGuidance.textContent = guidance
   }
   document.body.dataset.directState = state
 }
@@ -272,9 +231,9 @@ window.addEventListener('beforeunload', () => {
 })
 
 function renderDirectState(directState, directReasonKey) {
-  if (!directState || !directCopy[directState]) return
-  const directReason = safeDirectReason(directReasonKey)
-  const [heading, message] = directCopyFor(directState, directReason)
+  const presentation = directStartupPresentation(directState, directReasonKey)
+  if (!presentation) return
+  const { heading, message } = presentation
   const directProgress = {
     preparing: 8,
     'starting-full': 24,
@@ -303,7 +262,7 @@ function renderDirectState(directState, directReasonKey) {
   // would compete with it, so keep it hidden in this mode.
   hidePhase()
   renderProgress(directProgress[directState] ?? 8)
-  renderDirectProcess(directState, directReason)
+  renderDirectProcess(directState, presentation)
 }
 
 const previewState = new URLSearchParams(window.location.search).get('preview')
