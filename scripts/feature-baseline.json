@@ -1490,6 +1490,7 @@
         "close-save-waits-for-new-draft",
         "plugin-update-refresh-outside-mutation-lock",
         "plugin-repair-retry-within-active-operation",
+        "plugin-recovery-snapshot-and-state-commit-preserve-recoverable-history",
         "plugin-diagnostics-use-loaded-inventory",
         "collaboration-deep-link-single-window",
         "collaboration-unified-page",

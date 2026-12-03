@@ -1,9 +1,10 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
-import { writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writeJsonAtomic } from './atomic-write-adapter.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { PLUGIN_PACKAGE_MANIFEST_READ_ERROR } from './extensions/plugins.mjs'
 
@@ -13,6 +14,7 @@ const LEGACY_FALSE_POSITIVE_POLICY_VERSION = 2
 const MAX_INCIDENTS = 20
 const MAX_TECHNICAL_DETAILS = 8_000
 const MAX_RECOVERY_CANDIDATES = 48
+const SNAPSHOT_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u
 
 const HOST_STARTUP_FAILURE = /(?:\bEADDRINUSE\b|\blisten\b[^\r\n]{0,160}\b(?:127\.0\.0\.1|localhost|::1)\b|\bport\s+\d{2,5}\s+(?:is\s+)?(?:already\s+)?(?:in\s+use|occupied)\b|\b(?:powershell(?:\.exe)?|pwsh(?:\.exe)?)\b[^\r\n]{0,160}(?:-windowstyle|\bwindowstyle\b|\bhidden\b|\bencodedcommand\b)|\bWindows\s+code\s+0xFFFFFFFF\b|\bsigned\s+-1\b|\bcode\s*(?:=|:)?\s*-1\b|\b4294967295\b|\b-WindowStyle\b|\bruntime integrity\b|\bapp\.asar\b)/iu
 // Only Desktop/runtime executable lookup failures are host faults. A blanket
@@ -205,6 +207,19 @@ function publicIncident(incident) {
   }
 }
 
+function publicRecoveryState(state) {
+  const current = state.incidents.find((item) => item.id === state.currentIncidentId)
+  return Object.freeze({
+    safeMode: state.safeMode === true,
+    currentIncident: publicIncident(current),
+    incidents: Object.freeze(state.incidents.map(publicIncident)),
+    disabledPlugins: Object.freeze(Object.keys(state.disabledDependencies ?? {}).toSorted()),
+    snapshots: Object.freeze(state.snapshots.map(({ id, createdAt, kind, label }) => ({ id, createdAt, kind, label }))),
+  })
+}
+
+class SnapshotIntegrityError extends Error {}
+
 export class PluginRecoveryStore extends EventEmitter {
   constructor({
     profileDir,
@@ -222,156 +237,154 @@ export class PluginRecoveryStore extends EventEmitter {
     this.builtInBundles = new Set(builtInBundles)
     this.maxSnapshots = maxSnapshots
     this.now = now
-    this.state = defaultState()
-    this.initialized = false
-    this.queue = Promise.resolve()
   }
 
-  #enqueue(operation) {
-    const result = this.queue.then(operation, operation)
-    this.queue = result.catch(() => {})
-    return result
-  }
-
-  async #initialize() {
-    if (this.initialized) return
-    await mkdir(this.snapshotsDir, { recursive: true })
-    const source = await readFileIfPresent(this.statePath, 'utf8')
-    if (source !== undefined) {
-      try {
-        const parsed = JSON.parse(source)
-        if (parsed?.version !== STATE_VERSION || !Array.isArray(parsed.snapshots) || !Array.isArray(parsed.incidents)) {
-          throw new Error('unsupported plugin recovery state')
-        }
-        this.state = {
-          ...defaultState(),
-          ...parsed,
-          policyVersion: Number.isInteger(parsed.policyVersion) ? parsed.policyVersion : 1,
-        }
-      } catch {
-        const preserved = join(this.stateDir, `state.corrupt-${Date.now()}.json`)
-        await rename(this.statePath, preserved).catch(() => {})
-        this.state = defaultState()
+  async #readState(path) {
+    const source = await readFileIfPresent(path, 'utf8')
+    if (source === undefined) return defaultState()
+    try {
+      const parsed = JSON.parse(source)
+      if (parsed?.version !== STATE_VERSION || !Array.isArray(parsed.snapshots) || !Array.isArray(parsed.incidents)) {
+        throw new Error('unsupported plugin recovery state')
       }
+      return {
+        ...defaultState(),
+        ...parsed,
+        policyVersion: Number.isInteger(parsed.policyVersion) ? parsed.policyVersion : 1,
+      }
+    } catch {
+      const preserved = join(dirname(path), `state.corrupt-${Date.now()}-${randomUUID()}.json`)
+      await rename(path, preserved)
+      return defaultState()
     }
-    this.initialized = true
   }
 
-  async #save() {
-    await writeJsonAtomic(this.statePath, this.state)
-    this.emit('change', this.publicState())
-  }
-
-  publicState() {
-    const current = this.state.incidents.find((item) => item.id === this.state.currentIncidentId)
-    return Object.freeze({
-      safeMode: this.state.safeMode === true,
-      currentIncident: publicIncident(current),
-      incidents: Object.freeze(this.state.incidents.map(publicIncident)),
-      disabledPlugins: Object.freeze(Object.keys(this.state.disabledDependencies ?? {}).toSorted()),
-      snapshots: Object.freeze(this.state.snapshots.map(({ id, createdAt, kind, label }) => ({
-        id,
-        createdAt,
-        kind,
-        label,
-      }))),
+  #transaction(perform) {
+    return runOrderedFileTransaction(this.statePath, async path => {
+      const state = await this.#readState(path)
+      let published = false
+      const save = async () => {
+        await writeJsonAtomic(path, state)
+        published = true
+      }
+      try {
+        return await perform(state, save)
+      } finally {
+        if (published) this.emit('change', publicRecoveryState(state))
+      }
     })
+  }
+
+  #snapshotDirectory(id) {
+    if (typeof id !== 'string' || !SNAPSHOT_ID_PATTERN.test(id)) throw new TypeError('invalid plugin recovery snapshot ID')
+    const root = resolve(this.snapshotsDir)
+    const directory = resolve(root, id)
+    if (dirname(directory) !== root) throw new TypeError('invalid plugin recovery snapshot directory')
+    return directory
+  }
+
+  async #readSnapshot(snapshot) {
+    const directory = this.#snapshotDirectory(snapshot.id)
+    const manifest = await readFile(join(directory, 'package.json'), 'utf8')
+    const lock = snapshot.hasLock ? await readFile(join(directory, 'pnpm-lock.yaml'), 'utf8') : undefined
+    if (snapshot.hash !== undefined && snapshotHash(manifest, lock) !== snapshot.hash) {
+      throw new SnapshotIntegrityError('plugin recovery snapshot contents do not match its recorded checksum')
+    }
+    return Object.freeze({ manifest, lock })
   }
 
   getState() {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      return this.publicState()
-    })
+    return this.#transaction(publicRecoveryState)
   }
 
   getLegacyAutoSafeModeRepair() {
-    return this.#enqueue(async () => {
-      await this.#initialize()
+    return this.#transaction(async (state, save) => {
       // Only Desktop releases before policy v2 entered safe mode for every
       // unknown timeout. Policy v3 deliberately recovers plugin-shaped
       // unknown failures, so do not undo a v2/v3 recovery on upgrade.
-      if (this.state.policyVersion >= LEGACY_FALSE_POSITIVE_POLICY_VERSION) {
-        if (this.state.policyVersion !== RECOVERY_POLICY_VERSION) {
-          this.state.policyVersion = RECOVERY_POLICY_VERSION
-          await this.#save()
+      if (state.policyVersion >= LEGACY_FALSE_POSITIVE_POLICY_VERSION) {
+        if (state.policyVersion !== RECOVERY_POLICY_VERSION) {
+          state.policyVersion = RECOVERY_POLICY_VERSION
+          await save()
         }
         return undefined
       }
-      const incident = this.state.incidents.find((item) => item.id === this.state.currentIncidentId)
-      const legacyUnknownTimeout = this.state.safeMode === true
+      const incident = state.incidents.find((item) => item.id === state.currentIncidentId)
+      const legacyUnknownTimeout = state.safeMode === true
         && incident?.identified !== true
         && incident?.resolution === 'safe-mode-auto'
         && /(?:did not become ready within\s*120000\s*ms|runtime\s*120\s*(?:s|秒)[^\r\n]*(?:not ready|未就绪))/iu.test(
           String(incident?.technicalDetails ?? ''),
         )
       if (!legacyUnknownTimeout) {
-        this.state.policyVersion = RECOVERY_POLICY_VERSION
-        await this.#save()
+        state.policyVersion = RECOVERY_POLICY_VERSION
+        await save()
         return undefined
       }
       return Object.freeze({
         incidentId: incident.id,
-        disabledDependencies: Object.freeze({ ...(this.state.disabledDependencies ?? {}) }),
+        disabledDependencies: Object.freeze({ ...(state.disabledDependencies ?? {}) }),
       })
     })
   }
 
-  completeLegacyAutoSafeModeRepair({ success, restoredPlugins = [], error } = {}) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      this.state.policyVersion = RECOVERY_POLICY_VERSION
-      const incident = this.state.incidents.find((item) => item.id === this.state.currentIncidentId)
+  completeLegacyAutoSafeModeRepair({ repair, success, restoredPlugins = [], error } = {}) {
+    return this.#transaction(async (state, save) => {
+      const incident = state.incidents.find((item) => item.id === state.currentIncidentId)
+      if (!repair || incident?.id !== repair.incidentId || incident?.resolution !== 'safe-mode-auto'
+        || state.safeMode !== true || state.policyVersion >= LEGACY_FALSE_POSITIVE_POLICY_VERSION
+        || !isDeepStrictEqual(state.disabledDependencies ?? {}, repair.disabledDependencies)) return false
+      state.policyVersion = RECOVERY_POLICY_VERSION
       if (success === true) {
-        this.state.safeMode = false
-        this.state.disabledDependencies = {}
+        state.safeMode = false
+        state.disabledDependencies = {}
         if (incident) incident.resolution = 'legacy-false-positive-repaired'
       }
-      this.state.lastRepair = {
+      state.lastRepair = {
         at: this.now().toISOString(),
         success: success === true,
         restoredPlugins: [...new Set(restoredPlugins.filter((name) => typeof name === 'string'))].toSorted(),
         ...(success === true ? {} : { error: asMessage(error) }),
       }
-      await this.#save()
+      await save()
       return success === true
     })
   }
 
   getDisabledDependencies() {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      return Object.freeze({ ...(this.state.disabledDependencies ?? {}) })
-    })
+    return this.#transaction(state => Object.freeze({ ...(state.disabledDependencies ?? {}) }))
   }
 
   clearRecoveryMode(resolution = 'restored-by-user') {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      this.state.policyVersion = RECOVERY_POLICY_VERSION
-      this.state.safeMode = false
-      this.state.disabledDependencies = {}
-      const incident = this.state.incidents.find((item) => item.id === this.state.currentIncidentId)
+    return this.#transaction(async (state, save) => {
+      state.policyVersion = RECOVERY_POLICY_VERSION
+      state.safeMode = false
+      state.disabledDependencies = {}
+      const incident = state.incidents.find((item) => item.id === state.currentIncidentId)
       if (incident) incident.resolution = String(resolution).slice(0, 80)
-      await this.#save()
+      await save()
       return true
     })
   }
 
   captureSnapshot({ kind = 'manual', label = 'Profile 配置' } = {}) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
+    return this.#transaction(async (state, save) => {
       const manifest = await readFile(join(this.profileDir, 'package.json'), 'utf8')
       const lock = await readFileIfPresent(join(this.profileDir, 'pnpm-lock.yaml'), 'utf8')
       const hash = snapshotHash(manifest, lock)
-      const existing = this.state.snapshots.find((item) => item.hash === hash)
-      if (existing) return { ...existing }
+      const hasLock = lock !== undefined
+      const existing = state.snapshots.find(item => item.hash === hash && Boolean(item.hasLock) === hasLock)
+      if (existing) {
+        try {
+          await this.#readSnapshot(existing)
+          return { ...existing }
+        } catch (error) {
+          if (!(error instanceof SnapshotIntegrityError) && error?.code !== 'ENOENT') throw error
+        }
+      }
 
       const id = `${Date.now()}-${randomUUID().slice(0, 8)}`
-      const directory = join(this.snapshotsDir, id)
-      await mkdir(directory, { recursive: true })
-      await writeFile(join(directory, 'package.json'), manifest, { flag: 'wx' })
-      if (lock !== undefined) await writeFile(join(directory, 'pnpm-lock.yaml'), lock, { flag: 'wx' })
+      const directory = this.#snapshotDirectory(id)
       const parsed = JSON.parse(manifest)
       const snapshot = {
         id,
@@ -379,22 +392,34 @@ export class PluginRecoveryStore extends EventEmitter {
         kind,
         label: String(label).slice(0, 160),
         hash,
-        hasLock: lock !== undefined,
+        hasLock,
         enabledBundles: [...new Set(parsed?.dsh?.profile?.bundles ?? [])],
       }
-      this.state.snapshots.unshift(snapshot)
-      const removed = this.state.snapshots.splice(this.maxSnapshots)
-      await this.#save()
+      await mkdir(this.snapshotsDir, { recursive: true })
+      await mkdir(directory)
+      // A corrupt duplicate must not occupy a retention slot after its replacement commits.
+      if (existing) state.snapshots = state.snapshots.filter(item => item !== existing)
+      state.snapshots.unshift(snapshot)
+      const removed = state.snapshots.splice(this.maxSnapshots)
+      if (existing) removed.push(existing)
+      try {
+        await writeFile(join(directory, 'package.json'), manifest, { flag: 'wx' })
+        if (hasLock) await writeFile(join(directory, 'pnpm-lock.yaml'), lock, { flag: 'wx' })
+        await save()
+      } catch (error) {
+        await rm(directory, { recursive: true, force: true }).catch(() => {})
+        throw error
+      }
       for (const item of removed) {
-        await rm(join(this.snapshotsDir, item.id), { recursive: true, force: true })
+        if (typeof item.id !== 'string' || !SNAPSHOT_ID_PATTERN.test(item.id)) continue
+        await rm(this.#snapshotDirectory(item.id), { recursive: true, force: true }).catch(() => {})
       }
       return { ...snapshot }
     })
   }
 
   recordIncident(analysis) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
+    return this.#transaction(async (state, save) => {
       const incident = {
         id: randomUUID(),
         createdAt: this.now().toISOString(),
@@ -406,92 +431,79 @@ export class PluginRecoveryStore extends EventEmitter {
         technicalDetails: asMessage(analysis?.technicalDetails),
         candidatePlugins: recoveryCandidates(analysis?.candidatePlugins),
       }
-      this.state.incidents.unshift(incident)
-      this.state.incidents.splice(MAX_INCIDENTS)
-      this.state.currentIncidentId = incident.id
-      await this.#save()
+      state.incidents.unshift(incident)
+      state.incidents.splice(MAX_INCIDENTS)
+      state.currentIncidentId = incident.id
+      await save()
       return publicIncident(incident)
     })
   }
 
   resolveIncident(id, resolution) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      const incident = this.state.incidents.find((item) => item.id === id)
+    return this.#transaction(async (state, save) => {
+      const incident = state.incidents.find((item) => item.id === id)
       if (!incident) return false
       incident.resolution = String(resolution).slice(0, 80)
-      await this.#save()
+      await save()
       return true
     })
   }
 
   setSafeMode(value) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      this.state.safeMode = value === true
-      await this.#save()
-      return this.state.safeMode
+    return this.#transaction(async (state, save) => {
+      state.safeMode = value === true
+      await save()
+      return state.safeMode
     })
   }
 
   rememberDisabledDependencies(entries) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
+    return this.#transaction(async (state, save) => {
       for (const [name, spec] of Object.entries(entries ?? {})) {
         if (typeof name === 'string' && typeof spec === 'string' && spec.length > 0) {
-          this.state.disabledDependencies[name] = spec
+          state.disabledDependencies[name] = spec
         }
       }
-      await this.#save()
+      await save()
       return true
     })
   }
 
   getDisabledDependency(name) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      return this.state.disabledDependencies?.[name]
-    })
+    return this.#transaction(state => state.disabledDependencies?.[name])
   }
 
   forgetDisabledDependency(name) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      if (!Object.hasOwn(this.state.disabledDependencies ?? {}, name)) return false
-      delete this.state.disabledDependencies[name]
-      await this.#save()
+    return this.#transaction(async (state, save) => {
+      if (!Object.hasOwn(state.disabledDependencies ?? {}, name)) return false
+      delete state.disabledDependencies[name]
+      await save()
       return true
     })
   }
 
   clearDisabledDependencies() {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      this.state.disabledDependencies = {}
-      await this.#save()
+    return this.#transaction(async (state, save) => {
+      state.disabledDependencies = {}
+      await save()
       return true
     })
   }
 
   readSnapshot(id) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
-      const snapshot = this.state.snapshots.find((item) => item.id === id)
+    return this.#transaction(state => {
+      const snapshot = state.snapshots.find(item => item.id === id)
       if (!snapshot) throw new TypeError('unknown plugin recovery snapshot')
-      return Object.freeze({
-        manifest: await readFile(join(this.snapshotsDir, id, 'package.json'), 'utf8'),
-        lock: snapshot.hasLock ? await readFile(join(this.snapshotsDir, id, 'pnpm-lock.yaml'), 'utf8') : undefined,
-      })
+      return this.#readSnapshot(snapshot)
     })
   }
 
   diagnostics(extra = {}) {
-    return this.#enqueue(async () => {
-      await this.#initialize()
+    return this.#transaction(async state => {
       const manifest = JSON.parse(await readFile(join(this.profileDir, 'package.json'), 'utf8'))
       return {
         generatedAt: this.now().toISOString(),
-        recovery: this.publicState(),
+        recovery: publicRecoveryState(state),
         profile: {
           dependencies: manifest.dependencies ?? {},
           enabledBundles: manifest.dsh?.profile?.bundles ?? [],
@@ -665,18 +677,20 @@ export class DesktopPluginRecovery extends EventEmitter {
         try {
           prepared = await this.#prepareDisabledDependencyRestore(legacyRepair.disabledDependencies)
           await this.ensureProfile()
-          for (const transaction of prepared.transactions) transaction.commit()
-          await this.store.completeLegacyAutoSafeModeRepair({
+          const completed = await this.store.completeLegacyAutoSafeModeRepair({
+            repair: legacyRepair,
             success: true,
             restoredPlugins: prepared.restoredPlugins,
           })
+          if (!completed) throw new Error('plugin recovery state changed during legacy restore')
+          for (const transaction of prepared.transactions) transaction.commit()
           await this.#log(`[plugin-recovery] repaired legacy unknown-timeout safe mode; restored=${prepared.restoredPlugins.join(',') || 'none'}`)
         } catch (error) {
           for (const transaction of [...(prepared?.transactions ?? [])].reverse()) {
             await transaction.rollback().catch(() => {})
           }
           await this.ensureProfile().catch(() => {})
-          await this.store.completeLegacyAutoSafeModeRepair({ success: false, error })
+          await this.store.completeLegacyAutoSafeModeRepair({ repair: legacyRepair, success: false, error })
           await this.#log(`[plugin-recovery] legacy safe-mode repair needs user action: ${asMessage(error instanceof Error ? error.message : error)}`)
         }
       }

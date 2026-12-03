@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
-import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -1188,6 +1189,51 @@ test('2.2 repairs the legacy unknown-timeout safe mode without touching plugin f
   }
 })
 
+test('late legacy restore rolls back its staged changes without clearing a newer incident', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-late-legacy-repair-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const options = { profileDir: join(root, 'profile'), stateDir: join(root, 'recovery') }
+  await mkdir(options.stateDir)
+  await writeFile(join(options.stateDir, 'state.json'), JSON.stringify({
+    version: 1,
+    safeMode: true,
+    snapshots: [],
+    incidents: [{
+      id: 'legacy-timeout', identified: false,
+      technicalDetails: 'runtime 120s 未就绪', resolution: 'safe-mode-auto',
+    }],
+    currentIncidentId: 'legacy-timeout',
+    disabledDependencies: { '@fixture/older': '1.0.0' },
+  }))
+  const store = new PluginRecoveryStore(options)
+  const other = new PluginRecoveryStore(options)
+  const lifecycle = []
+  let newer
+  const recovery = new DesktopPluginRecovery({
+    controller: new EventEmitter(),
+    store,
+    pluginManager: {
+      inventory: async () => [],
+      setEnabled: async () => ({
+        commit: () => lifecycle.push('commit'),
+        rollback: async () => lifecycle.push('rollback'),
+      }),
+    },
+    ensureProfile: async () => {
+      if (newer) return
+      newer = await other.recordIncident({ reasonCode: 'missing-dependency' })
+      await other.rememberDisabledDependencies({ '@fixture/newer': '2.0.0' })
+    },
+  })
+  t.after(() => recovery.dispose())
+  const state = await recovery.initialize()
+  assert.deepEqual(lifecycle, ['rollback'])
+  assert.equal(state.safeMode, true)
+  assert.equal(state.currentIncident.id, newer.id)
+  assert.equal(state.currentIncident.resolution, undefined)
+  assert.deepEqual(state.disabledPlugins, ['@fixture/newer', '@fixture/older'])
+})
+
 test('direct startup restores plugins left disabled by an older release without a Runtime cycle', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-user-safe-mode-'))
   const profileDir = join(root, 'profile')
@@ -1350,6 +1396,79 @@ test('plugin recovery store preserves incidents and snapshot contents across res
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('stores reload committed recovery state before updating different fields', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-shared-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const options = { profileDir: join(root, 'profile'), stateDir: join(root, 'recovery') }
+  const first = new PluginRecoveryStore(options)
+  const second = new PluginRecoveryStore(options)
+  await Promise.all([first.getState(), second.getState()])
+  const [incident] = await Promise.all([
+    first.recordIncident({ reasonCode: 'missing-dependency' }),
+    second.rememberDisabledDependencies({ '@fixture/addon': '1.0.0' }),
+  ])
+  const reopened = new PluginRecoveryStore(options)
+  assert.equal((await reopened.getState()).currentIncident?.id, incident.id)
+  assert.deepEqual(await first.getDisabledDependencies(), { '@fixture/addon': '1.0.0' })
+  assert.deepEqual(await reopened.getDisabledDependencies(), { '@fixture/addon': '1.0.0' })
+})
+
+test('a failed snapshot publication preserves the prior snapshot and can be retried', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-publish-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  const stateDir = join(root, 'recovery')
+  const manifestPath = join(profileDir, 'package.json')
+  await mkdir(profileDir)
+  await writeFile(manifestPath, '{"version":"1.0.0"}')
+  const store = new PluginRecoveryStore({ profileDir, stateDir, maxSnapshots: 1 })
+  const first = await store.captureSnapshot()
+  await writeFile(manifestPath, '{"version":"2.0.0"}')
+  const actualRename = fsPromises.rename
+  const rename = t.mock.method(fsPromises, 'rename', (source, target) => {
+    if (target === join(stateDir, 'state.json')) throw Object.assign(new Error('fixture publication failure'), { code: 'EIO' })
+    return actualRename(source, target)
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(store.captureSnapshot(), /fixture publication failure/u)
+    assert.deepEqual((await store.getState()).snapshots.map(snapshot => snapshot.id), [first.id])
+    assert.deepEqual(await readdir(join(stateDir, 'snapshots')), [first.id])
+  } finally {
+    rename.mock.restore()
+    syncBuiltinESMExports()
+  }
+  const replacement = await store.captureSnapshot()
+  const reopened = new PluginRecoveryStore({ profileDir, stateDir })
+  assert.deepEqual((await reopened.getState()).snapshots.map(snapshot => snapshot.id), [replacement.id])
+  assert.equal((await reopened.readSnapshot(replacement.id)).manifest, '{"version":"2.0.0"}')
+})
+
+test('snapshot restore distinguishes a missing lockfile from an empty lockfile and verifies backed-up bytes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-snapshot-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  const stateDir = join(root, 'recovery')
+  await mkdir(profileDir)
+  await writeFile(join(profileDir, 'package.json'), '{"version":"1.0.0"}')
+  const store = new PluginRecoveryStore({ profileDir, stateDir, maxSnapshots: 2 })
+  const missing = await store.captureSnapshot()
+  await writeFile(join(profileDir, 'pnpm-lock.yaml'), '')
+  const empty = await store.captureSnapshot()
+  assert.notEqual(empty.id, missing.id)
+  assert.equal((await store.readSnapshot(missing.id)).lock, undefined)
+  assert.equal((await store.readSnapshot(empty.id)).lock, '')
+
+  await writeFile(join(stateDir, 'snapshots', empty.id, 'package.json'), '{"version":"3.0.0"}')
+  await assert.rejects(store.readSnapshot(empty.id), /snapshot contents do not match/u)
+  const repaired = await store.captureSnapshot()
+  assert.notEqual(repaired.id, empty.id)
+  assert.equal((await store.readSnapshot(repaired.id)).manifest, '{"version":"1.0.0"}')
+  assert.deepEqual((await store.getState()).snapshots.map(snapshot => snapshot.id), [repaired.id, missing.id])
+  assert.equal((await store.readSnapshot(missing.id)).lock, undefined)
+  await assert.rejects(readFile(join(stateDir, 'snapshots', empty.id, 'package.json')), { code: 'ENOENT' })
 })
 
 test('a host failure after one isolated plugin does not disable the remaining plugins', async () => {
