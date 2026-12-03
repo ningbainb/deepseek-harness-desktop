@@ -559,7 +559,7 @@ export class ClaudeCodeAdapter extends ExternalConversationAdapter {
   }
 
   async fingerprint(sessionRef, options) {
-    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_FILE_SIZE_BYTES, options?.signal)
+    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_FILE_SIZE_BYTES, options?.signal, options?.transcriptPrefix)
   }
 
   _extractText(content) {

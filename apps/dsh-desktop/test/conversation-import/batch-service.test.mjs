@@ -364,8 +364,10 @@ test('Codex multi-project preview keeps project recency from the full inventory'
   const second = await writeTranscript('selected-newer', secondProject, 1700000002)
   await writeTranscript('unselected-most-recent', firstProject, 1700000003)
   const service = new ConversationImportService({ dshHome: home, codexRootDir: home, claudeRootDir: home })
+  const fingerprint = t.mock.method(service.discovery.getAdapter('codex'), 'fingerprint')
   const preview = await service.createBatchPreviewPlan({ sourceKind: 'codex', sessionRefs: [second, first] })
   assert.deepEqual(preview.projects.map(project => project.projectRef), [firstProject, secondProject])
+  assert.equal(fingerprint.mock.callCount(), 0, 'the small transcript digests come from the inventory read')
 })
 
 test('batch retry selects failed and unattempted sessions and keeps the selected target', async t => {

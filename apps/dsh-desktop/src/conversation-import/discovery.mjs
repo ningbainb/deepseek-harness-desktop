@@ -275,6 +275,7 @@ export class ExternalSourceDiscoveryService {
         rootDir: probeRes.rootDir,
         includeAll,
         deferFingerprints: options.deferFingerprints,
+        captureTranscriptPrefix: options.fingerprintSelection === true,
       }
       let projects = []
       let sessionsByProject
@@ -344,6 +345,7 @@ export class ExternalSourceDiscoveryService {
             status: s.status,
             fingerprint: s.fingerprint,
             fingerprintFromPeek: s.fingerprintFromPeek,
+            transcriptPrefix: s.transcriptPrefix,
             importStatus: s.importStatus,
             importedAt: s.importedAt,
             targetSessionId: s.targetSessionId,

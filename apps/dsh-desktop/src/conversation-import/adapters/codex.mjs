@@ -3,13 +3,14 @@
  * Reads local Codex sessions, rollouts, session index, and working context.
  */
 
-import { fingerprintTranscript, trackTranscript } from './transcript-fingerprint.mjs'
+import { fingerprintTranscript, trackTranscript, trackTranscriptPrefix } from './transcript-fingerprint.mjs'
 import { createReadStream } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { addAbortSignal, Readable } from 'node:stream'
+import { finished } from 'node:stream/promises'
 import * as zlib from 'node:zlib'
 
 import { createBoundedLineStream } from '../bounded-lines.mjs'
@@ -88,9 +89,9 @@ function openCodexSearchReaders(filePath, options) {
   return reader === raw ? { reader } : { reader, raw }
 }
 
-async function* readDiscoveryPrefix(filePath) {
+async function* readDiscoveryPrefix(reader) {
   let remaining = IMPORT_LIMITS.MAX_SEARCH_FILE_BYTES
-  for await (const chunk of createCodexReadStream(filePath, { highWaterMark: 64 * 1024 })) {
+  for await (const chunk of reader) {
     if (chunk.length >= remaining) {
       yield chunk.subarray(0, remaining)
       return
@@ -239,7 +240,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
     this._sessionIndexCache = { root, stats: current, map }
     return map
   }
-  async _peekSessionFast(filePath, indexMap, globalState) {
+  async _peekSessionFast(filePath, indexMap, globalState, captureTranscriptPrefix) {
     let title = ''
     let titleIsGeneric = false
     let snippet = ''
@@ -268,7 +269,10 @@ export class CodexAdapter extends ExternalConversationAdapter {
       }
     }
 
-    const boundedStream = createBoundedLineStream(Readable.from(readDiscoveryPrefix(filePath)), {
+    const raw = createReadStream(filePath, { highWaterMark: 64 * 1024 })
+    const readPrefix = captureTranscriptPrefix && trackTranscriptPrefix(raw)
+    const reader = createCodexReadStream(filePath, {}, raw)
+    const boundedStream = createBoundedLineStream(Readable.from(readDiscoveryPrefix(reader)), {
       maxLineBytes: IMPORT_LIMITS.MAX_LINE_LENGTH_BYTES,
     })
     try {
@@ -376,14 +380,23 @@ export class CodexAdapter extends ExternalConversationAdapter {
       isPartial = true
     } finally {
       boundedStream.destroy()
+      reader.destroy()
+      raw.destroy()
+      await finished(reader, { cleanup: true }).catch(() => {})
+      if (raw !== reader) await finished(raw, { cleanup: true }).catch(() => {})
     }
 
     const effectiveTitle = !isGenericCodexTitle(title) ? title : firstUserTitle
+    const prefix = readPrefix ? readPrefix() : undefined
+    const fingerprintFromPeek = Boolean(prefix && raw.readableEnded)
     return {
       title: effectiveTitle,
       snippet: snippet || effectiveTitle,
       cwd,
       messageCount,
+      fingerprintFromPeek,
+      fingerprint: fingerprintFromPeek && prefix.byteLength <= IMPORT_LIMITS.MAX_CODEX_FILE_SIZE_BYTES ? prefix.fingerprint : '',
+      transcriptPrefix: fingerprintFromPeek ? undefined : prefix,
       hasVisibleUser,
       internalOnly: internalSession || (sawUserRecord && !hasVisibleUser),
       createdAt,
@@ -419,8 +432,11 @@ export class CodexAdapter extends ExternalConversationAdapter {
         batch.map(async (filePath) => {
           const fileStats = await stat(filePath).catch(() => null)
           if (!fileStats) return null
-          const peek = await this._peekSessionFast(filePath, indexMap, globalState)
-          const fp = options.deferFingerprints ? '' : await this.fingerprint(filePath).catch(() => '')
+          const peek = await this._peekSessionFast(filePath, indexMap, globalState,
+            options.captureTranscriptPrefix || !options.deferFingerprints)
+          const fp = peek.fingerprintFromPeek || options.deferFingerprints
+            ? peek.fingerprint
+            : await this.fingerprint(filePath, { transcriptPrefix: peek.transcriptPrefix }).catch(() => '')
           return {
             filePath,
             fileStats,
@@ -463,6 +479,8 @@ export class CodexAdapter extends ExternalConversationAdapter {
           messageCount: peek.messageCount || 0,
           status: peek.status || ADAPTER_STATUS.RECOGNIZED,
           fingerprint,
+          fingerprintFromPeek: peek.fingerprintFromPeek,
+          transcriptPrefix: options.captureTranscriptPrefix ? peek.transcriptPrefix : undefined,
         }
 
         const sessList = sessionMap.get(originalCwd) || []
@@ -1046,7 +1064,7 @@ export class CodexAdapter extends ExternalConversationAdapter {
   }
 
   async fingerprint(sessionRef, options) {
-    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_CODEX_FILE_SIZE_BYTES, options?.signal)
+    return fingerprintTranscript(sessionRef, IMPORT_LIMITS.MAX_CODEX_FILE_SIZE_BYTES, options?.signal, options?.transcriptPrefix)
   }
 
   _extractText(content) {

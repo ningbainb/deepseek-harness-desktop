@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { constants as zlibConstants, zstdCompressSync } from 'node:zlib'
 import { Session, SessionId } from '@deepseek-ai/dsh-session'
 
 import { ConversationImportService } from '../../src/conversation-import/service.mjs'
@@ -166,6 +168,66 @@ test('Claude batch preview rejects a same-size rewrite after reading its display
   assert.match(result.results[0].error, /重新扫描/u)
   assert.deepEqual((await service.ledger.load()).records, {})
 })
+
+for (const [compressed, partial] of [[false, false], [true, false], [false, true], [true, true]]) {
+  const format = compressed ? 'archive' : 'transcript'
+  test(`Codex batch preview rejects a same-size ${format} rewrite after a ${partial ? 'prefix' : 'complete'} read`, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-codex-batch-snapshot-'))
+    t.after(() => rm(home, { recursive: true, force: true }))
+    const project = join(home, compressed ? 'archived_sessions' : 'sessions')
+    await mkdir(project)
+    const sessionRef = join(project, compressed ? 'live.jsonl.zst' : 'live.jsonl')
+    const service = new ConversationImportService({ dshHome: home, codexRootDir: home, currentWorkspaceDir: project })
+    const importSession = t.mock.method(service.bridge, 'importConversationSession', async ({ sessionId }) => ({ ok: true, sessionId, workspaceId: 'workspace' }))
+    const tail = partial ? Array.from({ length: 6000 }, (_, index) => JSON.stringify({
+      type: 'event_msg', payload: { type: 'agent_message', message: createHash('sha256').update(String(index)).digest('hex') },
+    })).join('\n') : ''
+    const rewrite = async message => {
+      const transcript = [
+        { type: 'session_meta', payload: { cwd: project } },
+        { type: 'event_msg', payload: { type: 'user_message', message } },
+      ].map(event => JSON.stringify(event)).join('\n') + '\n' + tail
+      const content = compressed
+        ? zstdCompressSync(Buffer.from(transcript), { params: { [zlibConstants.ZSTD_c_compressionLevel]: -1000 } })
+        : transcript
+      await writeFile(sessionRef, content)
+      await utimes(sessionRef, 1700000000, 1700000000)
+      return stat(sessionRef)
+    }
+    const initial = await rewrite('first')
+    const adapter = service.discovery.getAdapter('codex')
+    const peek = adapter._peekSessionFast.bind(adapter)
+    let seenTitle
+    let fullRead
+    let edited
+    const replaceAfterPeek = t.mock.method(adapter, '_peekSessionFast', async (...args) => {
+      const metadata = await peek(...args)
+      seenTitle = metadata.title
+      fullRead = metadata.fingerprintFromPeek
+      edited = await rewrite('other')
+      return metadata
+    })
+    const preview = () => service.createBatchPreviewPlan({ sourceKind: 'codex', sessionRefs: [sessionRef] })
+    const plan = await preview()
+    assert.equal(seenTitle, 'first')
+    assert.equal(fullRead, !partial)
+    assert.equal(edited.size, initial.size)
+    assert.equal(edited.mtimeMs, initial.mtimeMs)
+    assert.equal(plan.totalSessions, 1)
+    const result = await service.confirmAndImportBatch(plan.planId)
+    assert.match(result.results[0].error, /重新扫描/u)
+    assert.equal(importSession.mock.callCount(), 0)
+    assert.deepEqual((await service.ledger.load()).records, {})
+
+    replaceAfterPeek.mock.restore()
+    const fingerprint = await adapter.fingerprint(sessionRef)
+    await service.ledger.recordImport({
+      sourceKind: 'codex', sourceSessionId: 'live', sourceFingerprint: fingerprint,
+      targetSessionId: 'existing', projectPath: project,
+    })
+    assert.equal((await preview()).alreadyImportedCount, 1)
+  })
+}
 
 test('Codex import refreshes a rewritten session index with the same size and timestamp', async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-import-index-rewrite-'))

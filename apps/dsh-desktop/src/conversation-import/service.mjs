@@ -138,7 +138,7 @@ export class ConversationImportService {
         // Reading the path again here could bind a stale title to new bytes.
         const fingerprint = session.fingerprintFromPeek || (session.fingerprint && !ledgerSnapshot.hasSource(project.sourceKind, sourceSessionId))
           ? session.fingerprint
-          : await adapter.fingerprint(session.sessionRef).catch(() => '')
+          : await adapter.fingerprint(session.sessionRef, { transcriptPrefix: session.transcriptPrefix }).catch(() => '')
         if (ledgerSnapshot.findReusableImport(project.sourceKind, sourceSessionId, fingerprint)) {
           alreadyImportedInProject++
         }

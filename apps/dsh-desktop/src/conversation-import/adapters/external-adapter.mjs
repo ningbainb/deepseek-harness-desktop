@@ -4,6 +4,8 @@
 
 import { ADAPTER_STATUS } from '../schema.mjs'
 
+/** @typedef {{ byteLength: number, fingerprint: string }} TranscriptPrefix */
+
 export class ExternalConversationAdapter {
   /**
    * @param {string} id - Unique source identifier (e.g. 'claude-code', 'codex')
@@ -35,9 +37,12 @@ export class ExternalConversationAdapter {
 
   /**
    * Discover all sessions belonging to a specific project.
+   * fingerprintFromPeek binds the fingerprint to the metadata read. An empty
+   * value marks that snapshot unusable. A partial read can instead provide
+   * transcriptPrefix for validation while hashing the whole file.
    * @param {string} _projectRef
    * @param {object} [options]
-   * @returns {Promise<Array<{ sessionRef: string, title?: string, createdAt?: number, updatedAt?: number, messageCount: number, status: string, fingerprint?: string }>>}
+   * @returns {Promise<Array<{ sessionRef: string, title?: string, createdAt?: number, updatedAt?: number, messageCount: number, status: string, fingerprint?: string, fingerprintFromPeek?: boolean, transcriptPrefix?: TranscriptPrefix }>>}
    */
   async discoverSessions(_projectRef, _options = {}) {
     return []
@@ -54,9 +59,9 @@ export class ExternalConversationAdapter {
   }
 
   /**
-   * Compute a fast digest/fingerprint for this session to detect future updates.
+   * Digest the stored session bytes and reject a supplied preview prefix mismatch.
    * @param {string} _sessionRef
-   * @param {{ signal?: AbortSignal }} [_options]
+   * @param {{ signal?: AbortSignal, transcriptPrefix?: TranscriptPrefix }} [_options]
    * @returns {Promise<string>}
    */
   async fingerprint(_sessionRef, _options = {}) {

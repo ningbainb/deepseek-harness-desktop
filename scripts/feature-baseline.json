@@ -1023,6 +1023,7 @@
         "conversation-batch-import-fingerprints-only-sessions-in-the-preview",
         "conversation-batch-import-applies-exact-session-selection-before-reading-transcripts",
         "claude-conversation-batch-preview-binds-metadata-to-the-fingerprint-from-one-read",
+        "codex-conversation-batch-preview-verifies-stored-transcript-bytes-for-metadata",
         "conversation-import-search-and-selection-keep-the-source-session-identity",
         "conversation-import-search-shares-transcript-reading-and-releases-streams-on-early-match",
         "conversation-import-search-enforces-per-source-byte-concurrency-and-match-budgets",

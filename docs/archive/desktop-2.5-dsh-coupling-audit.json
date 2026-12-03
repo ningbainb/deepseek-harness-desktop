@@ -291,7 +291,7 @@
       "path": "apps/dsh-desktop/test/conversation-import/service.test.mjs",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session",
-      "line": 8,
+      "line": 10,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false
