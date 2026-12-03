@@ -1,36 +1,40 @@
 import { existsSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join, resolve as resolvePath } from 'node:path'
 
-/**
- * Parse the hand-written manifest. YAML subset on purpose: comment lines and
- * blank lines are skipped, "<key>:" lines start a section, "- <value>" lines
- * belong to the current section.
- */
+const { parse } = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))('yaml')
+const manifestSections = new Set(['children', 'patchFrom', 'deps', 'externalRows', 'self'])
+
+/** Read the ordered dependency and patch lists shared by the generator and baseline gate. */
 export function parseManifest(ymlPath) {
   const manifest = { patchFrom: [], deps: [], externalRows: [], self: null }
-  let section = null
-  for (const raw of readFileSync(ymlPath, 'utf8').split(/\r?\n/)) {
-    const line = raw.trim()
-    if (!line || line.startsWith('#')) continue
-    const sectionMatch = line.match(/^[A-Za-z0-9_-]+:\s*$/)
-    if (sectionMatch) {
-      section = line.slice(0, -1)
-      continue
+  let document
+  try {
+    document = parse(readFileSync(ymlPath, 'utf8'), { schema: 'failsafe' })
+  } catch (cause) {
+    throw new Error(`Cannot read aggregate manifest ${ymlPath}: ${cause.message}`, { cause })
+  }
+  if (document !== null && (typeof document !== 'object' || Array.isArray(document))) {
+    throw new TypeError(`${ymlPath}: aggregate manifest must be a mapping`)
+  }
+  for (const [section, items] of Object.entries(document ?? {})) {
+    if (!manifestSections.has(section)) continue
+    if (!Array.isArray(items) || items.some(item => typeof item !== 'string' || !item.trim() || /[\0\r\n]/u.test(item))) {
+      throw new TypeError(`${ymlPath}: "${section}" must be a list of single-line strings`)
     }
-    const entryMatch = line.match(/^-\s+(.+)$/)
-    if (!entryMatch) continue
-    const entry = entryMatch[1].trim().replace(/\s+#.*$/, '')
+    const entries = items.map(item => item.trim())
     if (section === 'children') {
-      manifest.patchFrom.push(entry)
-      manifest.deps.push(entry)
-    } else if (section === 'patchFrom') manifest.patchFrom.push(entry)
-    else if (section === 'deps') manifest.deps.push(entry)
-    else if (section === 'externalRows') manifest.externalRows.push(entry)
-    else if (section === 'self') {
-      if (manifest.self !== null && manifest.self !== entry) {
-        console.warn(`aggregate.yml defines several self entries (${manifest.self}, ${entry}); keeping the last one`)
+      manifest.patchFrom.push(...entries)
+      manifest.deps.push(...entries)
+    } else if (section === 'self') {
+      for (const entry of entries) {
+        if (manifest.self !== null && manifest.self !== entry) {
+          console.warn(`aggregate.yml defines several self entries (${manifest.self}, ${entry}); keeping the last one`)
+        }
+        manifest.self = entry
       }
-      manifest.self = entry
+    } else {
+      manifest[section].push(...entries)
     }
   }
   return manifest

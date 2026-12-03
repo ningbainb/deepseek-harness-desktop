@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { collectPatchBlocks, parseManifest } from './aggregate-manifest.mjs'
@@ -36,6 +36,31 @@ test('real nested skin and remote startup entries retain their source directory 
     { operation: 'override', id: 'web-startup', name: '@ningbainb/dsh-remote-web-ui/startup' })
 })
 
+test('aggregate manifests accept YAML sequence syntax and reject malformed recognized fields', t => {
+  const root = mkdtempSync(join(tmpdir(), 'dsh-aggregate-manifest-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const file = join(root, 'aggregate.yml')
+  writeFileSync(file, [
+    'deps: ["../foundation"]',
+    'children:',
+    '  - "../first" # mounted as well as installed',
+    '  - ../second',
+    'patchFrom: ["../patch"]',
+    'externalRows: ["id @linxin666/dsh-legacy 0.4.4"]',
+    'self: [compat]',
+  ].join('\n'))
+  assert.deepEqual(parseManifest(file), {
+    patchFrom: ['../first', '../second', '../patch'],
+    deps: ['../foundation', '../first', '../second'],
+    externalRows: ['id @linxin666/dsh-legacy 0.4.4'],
+    self: 'compat',
+  })
+  for (const source of ['children: ../first', 'patchFrom: [{path: ../first}]', 'deps: [']) {
+    writeFileSync(file, source)
+    assert.throws(() => parseManifest(file), /aggregate\.yml/u)
+  }
+})
+
 test('the aggregate CLI preserves insert settings and the order of later Cordis overrides', t => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-aggregate-order-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
@@ -43,6 +68,8 @@ test('the aggregate CLI preserves insert settings and the order of later Cordis 
   for (const name of ['aggregate.mjs', 'aggregate-manifest.mjs']) {
     copyFileSync(new URL(name, import.meta.url), join(root, 'scripts', name))
   }
+  mkdirSync(join(root, 'node_modules'))
+  symlinkSync(dirname(desktop.resolve('yaml/package.json')), join(root, 'node_modules/yaml'), 'junction')
   writeFileSync(join(root, 'packages/all/package.json'), '{"name":"all"}')
   writeFileSync(join(root, 'packages/child/package.json'), '{"name":"child"}')
   writeFileSync(join(root, 'packages/all/aggregate.yml'), 'patchFrom:\n  - ../child\ndeps:\n  - ../child\n')
