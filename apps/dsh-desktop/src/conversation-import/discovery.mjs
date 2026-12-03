@@ -11,6 +11,11 @@ import { ClaudeCodeAdapter } from './adapters/claude-code.mjs'
 import { CodexAdapter } from './adapters/codex.mjs'
 import { ADAPTER_STATUS, IMPORT_LIMITS, SOURCE_KINDS } from './schema.mjs'
 
+export function sourceProjectKey(sourceKind, rootDir, projectRef) {
+  const sourceRoot = typeof rootDir === 'string' && rootDir ? resolve(rootDir) : rootDir
+  return [sourceKind || '', sourceRoot || '', projectRef || ''].join('\u001f')
+}
+
 export class ExternalSourceDiscoveryService {
   constructor(options = {}) {
     this.adapters = new Map([
@@ -217,8 +222,9 @@ export class ExternalSourceDiscoveryService {
         projectsGrouped.push({
           sourceKind: id,
           sourceDisplayName: adapter.displayName,
-          rootDir: probeRes.rootDir || rootDir,
+          rootDir: scanOptions.rootDir,
           projectRef: proj.projectRef,
+          projectKey: sourceProjectKey(id, scanOptions.rootDir, proj.projectRef),
           displayName: proj.displayName,
           originalCwd: proj.originalCwd,
           sessionCount: sessions.length,
@@ -248,7 +254,7 @@ export class ExternalSourceDiscoveryService {
         available: true,
         projectCount: projects.length,
         sessionCount: totalSessions,
-        rootDir: probeRes.rootDir || rootDir,
+        rootDir: scanOptions.rootDir,
       })
     }
 

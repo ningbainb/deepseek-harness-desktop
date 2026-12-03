@@ -101,12 +101,17 @@ async function verifyHandoffRetry(page) {
   const targetProject = join(root, 'selected-retry-workspace')
   await mkdir(targetProject)
   const target = await realpath(targetProject)
-  const writeCase = (name, message) => writeFile(join(codex, 'sessions', name + '.jsonl'), [
-    { type: 'session_meta', payload: { cwd: sourceProject } },
+  const writeCase = (name, message, cwd = sourceProject) => writeFile(join(codex, 'sessions', name + '.jsonl'), [
+    { type: 'session_meta', payload: { cwd } },
     { type: 'event_msg', payload: { type: 'user_message', message } },
   ].map(row => JSON.stringify(row)).join('\n'))
   await writeCase('retry-unchanged', 'Unchanged fixture message')
   await writeCase('retry-updated', 'Fixture message before confirmation')
+  const sharedProject = join(claude, 'projects', 'shared-source-path')
+  await mkdir(sharedProject)
+  await writeFile(join(sharedProject, 'shared-claude.jsonl'),
+    JSON.stringify({ cwd: sharedProject, role: 'user', content: 'Claude fixture from the shared path' }) + '\n')
+  await writeCase('shared-codex', 'Codex fixture from the shared path', sharedProject)
   await app.evaluate(({ dialog }, folder) => {
     globalThis.importFixtureDirectoryPicker = { original: dialog.showOpenDialog, calls: 0 }
     dialog.showOpenDialog = async () => {
@@ -120,6 +125,26 @@ async function verifyHandoffRetry(page) {
       page.evaluate(() => window.dshDesktop.openConversationImport()),
     ])
     await handoff.waitForURL(/handoff\.html(?:\?|$)/u, { timeout: 20_000 })
+    const filter = handoff.locator('#project-select')
+    const groups = handoff.locator('.project-group')
+    const sharedOptions = filter.locator('option').filter({ hasText: 'shared-source-path' })
+    await sharedOptions.nth(1).waitFor({ state: 'attached', timeout: 20_000 })
+    const values = await sharedOptions.evaluateAll(options => options.map(option => [option.textContent, option.value]))
+    assert.equal(new Set(values.map(([, value]) => value)).size, 2, 'the same path in two sources needs two filter values')
+    for (const [label, value] of values) {
+      await filter.selectOption(value)
+      assert.equal(await groups.count(), 1)
+      assert.ok((await groups.locator('.project-title-main').textContent()).startsWith(label.split(' (')[0]))
+    }
+    const codexOption = values.find(([label]) => label.startsWith('[Codex]'))
+    await filter.selectOption(codexOption[1])
+    const confirmScoped = handoff.waitForEvent('dialog', { timeout: 20_000 })
+    const startScoped = groups.getByRole('button', { name: '导入此工作区' }).click({ timeout: 20_000 })
+    const scopedDialog = await confirmScoped
+    assert.match(scopedDialog.message(), /将导入 1 个会话/u)
+    await scopedDialog.dismiss()
+    await startScoped
+    await filter.selectOption('all')
     const group = handoff.locator('.project-group').filter({ hasText: 'moved-retry-project' })
     const confirmFirst = handoff.waitForEvent('dialog', { timeout: 20_000 })
     const start = group.getByRole('button', { name: '导入此工作区' }).click({ timeout: 20_000 })

@@ -54,10 +54,6 @@ const elements = {
   batchProgress: document.getElementById('batch-progress'),
 }
 
-function projectKey(project) {
-  return [project?.sourceKind || '', project?.rootDir || project?.sourceRootDir || '', project?.projectRef || ''].join('\u001f')
-}
-
 function displayPath(value, fallback) {
   if (!value) return fallback
   const text = String(value)
@@ -123,7 +119,7 @@ async function loadSourcesAndScan() {
       elements.projectSelect.innerHTML = '<option value="all">[全部项目] (All Projects)</option>'
       for (const p of allProjects) {
         const opt = document.createElement('option')
-        opt.value = p.projectRef
+        opt.value = p.projectKey
         const count = p.sessions?.length || p.sessionCount || 0
         opt.textContent = `[${p.sourceDisplayName}] ${p.displayName} (${count} 个会话) - ${p.originalCwd || p.projectRef}`
         elements.projectSelect.appendChild(opt)
@@ -176,7 +172,7 @@ function triggerSearch(filterText) {
 
 function renderProjectList(filterText = '', deepMatches = null) {
   const needle = filterText.trim().toLowerCase()
-  const selectedProjRef = elements.projectSelect?.value || 'all'
+  const selectedProjectKey = elements.projectSelect?.value || 'all'
   elements.projectsContainer.innerHTML = ''
 
   if (allProjects.length === 0) {
@@ -190,7 +186,8 @@ function renderProjectList(filterText = '', deepMatches = null) {
   let visibleCount = 0
 
   for (const project of allProjects) {
-    if (selectedProjRef !== 'all' && project.projectRef !== selectedProjRef) {
+    const isSelectedProject = selectedProjectKey === project.projectKey
+    if (selectedProjectKey !== 'all' && !isSelectedProject) {
       continue
     }
 
@@ -211,7 +208,6 @@ function renderProjectList(filterText = '', deepMatches = null) {
     visibleCount += filteredSessions.length
 
     const groupDiv = document.createElement('div')
-    const isSelectedProject = selectedProjRef !== 'all' && selectedProjRef === project.projectRef
     const shouldCollapseLargeProject = !needle && !isSelectedProject && filteredSessions.length > 25
     groupDiv.className = shouldCollapseLargeProject ? 'project-group collapsed' : 'project-group'
 
@@ -242,11 +238,11 @@ function renderProjectList(filterText = '', deepMatches = null) {
     const projectCheckbox = document.createElement('input')
     projectCheckbox.type = 'checkbox'
     projectCheckbox.className = 'project-select-checkbox'
-    projectCheckbox.checked = selectedProjectKeys.has(projectKey(project))
+    projectCheckbox.checked = selectedProjectKeys.has(project.projectKey)
     projectCheckbox.title = '选择此工作区用于批量导入'
     projectCheckbox.addEventListener('click', (event) => event.stopPropagation())
     projectCheckbox.addEventListener('change', () => {
-      const key = projectKey(project)
+      const key = project.projectKey
       if (projectCheckbox.checked) selectedProjectKeys.add(key)
       else selectedProjectKeys.delete(key)
       updateBatchButtons()
@@ -456,7 +452,7 @@ function updateBatchButtons() {
   const activeBatchImport = batchPhase !== null
   const hasProjects = allProjects.length > 0
   if (elements.importAllBtn) elements.importAllBtn.disabled = activeBatchImport || !hasProjects
-  if (elements.importSelectedBtn) elements.importSelectedBtn.disabled = activeBatchImport || selectedProjectKeys.size === 0
+  if (elements.importSelectedBtn) elements.importSelectedBtn.disabled = activeBatchImport || selectedProjects().length === 0
   if (elements.rescanBtn) elements.rescanBtn.disabled = activeBatchImport
   if (elements.pickClaudeRootBtn) elements.pickClaudeRootBtn.disabled = activeBatchImport
   if (elements.pickCodexRootBtn) elements.pickCodexRootBtn.disabled = activeBatchImport
@@ -465,7 +461,7 @@ function updateBatchButtons() {
 }
 
 function selectedProjects() {
-  return allProjects.filter((project) => selectedProjectKeys.has(projectKey(project)))
+  return allProjects.filter(project => selectedProjectKeys.has(project.projectKey))
 }
 
 function batchPreviewText(preview) {
@@ -516,11 +512,7 @@ async function runBatchImport(projects = null, {
   }
 
   const request = retryPreview ?? {
-    projectRefs: selected?.map(project => ({
-      sourceKind: project.sourceKind,
-      rootDir: project.rootDir,
-      projectRef: project.projectRef,
-    })),
+    projectRefs: selected?.map(project => project.projectKey),
   }
   const mappings = retryPreview ? { ...retryPreview.manualMappings } : manualProjectMappings
   let preview

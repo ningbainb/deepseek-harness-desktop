@@ -381,6 +381,57 @@ test('batch retry selects failed and unattempted sessions and keeps the selected
   assert.equal(missingTarget.blockedProjects.length, 1)
 })
 
+test('source-qualified project and session selectors isolate shared paths while bare paths still match both', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'batch-import-identities-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const projectRef = join(home, 'workspace')
+  const sessionRef = join(home, 'shared.jsonl')
+  await mkdir(projectRef)
+  await writeFile(sessionRef, '{}\n')
+  const sourceKinds = ['claude-code', 'codex']
+  const roots = Object.fromEntries(sourceKinds.map(kind => [kind, join(home, kind)]))
+  const service = new ConversationImportService({
+    dshHome: home, claudeRootDir: roots['claude-code'], codexRootDir: roots.codex, currentWorkspaceDir: projectRef,
+  })
+  for (const kind of sourceKinds) {
+    service.discovery.registerAdapter({
+      id: kind,
+      resolveRootDir: () => roots[kind],
+      probe: async ({ rootDir }) => ({ available: true, rootDir }),
+      discoverProjects: async () => [{ projectRef, displayName: 'Workspace', originalCwd: projectRef }],
+      discoverSessions: async () => [{ sessionRef, title: `${kind} session` }],
+      fingerprint: async () => `fixture:${kind}`,
+    })
+  }
+
+  const selection = { sourceKind: 'codex', rootDir: roots.codex, projectRef }
+  const scoped = await service.createBatchPreviewPlan({ projectRefs: [selection] })
+  assert.deepEqual(scoped.projects.map(project => project.sourceKind), ['codex'])
+  const scan = await service.discoverAll()
+  const codex = scan.projects.find(project => project.sourceKind === 'codex')
+  assert.equal(codex.projectKey, scoped.projects[0].projectKey)
+  assert.equal(new Set(scan.projects.map(project => project.projectKey)).size, 2)
+
+  for (const request of [
+    { projectRefs: [codex.projectKey] },
+    { projectRefs: [{ sourceKind: 'codex', projectRef }] },
+    { projectRefs: [{ sourceKind: 'codex', sourceRootDir: roots.codex, projectRef }] },
+    { projectRefs: [{ ...selection, rootDir: `${roots.codex}/./` }] },
+    { sessionRefs: [{ sourceKind: 'codex', sessionRef }] },
+    { sessionRefs: [`codex\u001f${sessionRef}`] },
+    { sessionRefs: [{ projectKey: codex.projectKey, sessionRef }] },
+  ]) {
+    const preview = await service.createBatchPreviewPlan(request)
+    assert.deepEqual(preview.projects.map(project => project.projectKey), [codex.projectKey])
+  }
+  const stale = await service.createBatchPreviewPlan({ projectRefs: [{ ...selection, rootDir: roots['claude-code'] }] })
+  assert.equal(stale.canImport, false)
+  for (const request of [{ projectRefs: [projectRef] }, { sessionRefs: [sessionRef] }]) {
+    const byPath = await service.createBatchPreviewPlan(request)
+    assert.deepEqual(byPath.projects.map(project => project.sourceKind).sort(), sourceKinds)
+  }
+})
+
 async function assertSameDirectory(actual, expected) {
   assert.equal(typeof actual, 'string')
   const [actualStats, expectedStats] = await Promise.all([
