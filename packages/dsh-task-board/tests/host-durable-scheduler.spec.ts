@@ -1,8 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
+import { collectEvidence } from '../src/core/evidence.ts'
 import { createProject, createTaskRunReference, type Project } from '../src/core/runs.ts'
 import { createTask, settleExecution, startExecution, withSchedule, withStatus, type TaskRecord } from '../src/core/tasks.ts'
 import {
@@ -671,6 +672,187 @@ describe('HostDurableScheduler', () => {
     finish({ kind: 'settled', outcome: 'succeeded' })
     await host.drain()
     expect((await store.load()).tasks[0]).toMatchObject({ title: 'Edited by client', executions: [{ result: 'succeeded' }] })
+  })
+
+  it.each(['succeeded', 'failed'] as const)('preserves a %s provider result after a temporary ledger write error', async outcome => {
+    let now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    let finish!: (result: HostScheduledRunResult) => void
+    const result = new Promise<HostScheduledRunResult>(resolve => { finish = resolve })
+    const calls: HostScheduledRunInput[] = []
+    const host = new HostDurableScheduler({
+      store, ownerId: 'host-retry', now: () => now,
+      runner: { ...runner([]), run: async input => { calls.push(input); return result } },
+    })
+    await host.tick()
+    const completedAt = now
+    vi.spyOn(store, 'mutate')
+      .mockRejectedValueOnce(new Error('temporary ledger write error'))
+      .mockRejectedValueOnce(new Error('first retry also could not write'))
+    finish({ kind: 'settled', outcome, sessionId: 'provider-session', ...(outcome === 'failed' ? { error: 'actual provider failure' } : {}) })
+    await host.drain()
+    const pending = (await store.load()).tasks[0]
+    expect(pending.status).toBe('running')
+    expect(pending.executions[0].result).toBeUndefined()
+    expect(pending.schedule?.lastFailure).toBeUndefined()
+
+    now += 2_000
+    await host.tick()
+    const retryPending = (await store.load()).tasks[0]
+    expect(retryPending.executions[0].result).toBeUndefined()
+    expect(retryPending.schedule?.lease?.renewedAt).toBe(now)
+    now += 2_000
+    await host.tick()
+    await host.drain()
+    const settled = (await store.load()).tasks[0]
+    expect(calls).toHaveLength(1)
+    expect(settled.executions[0]).toMatchObject({ result: outcome, sessionId: 'provider-session', finishedAt: completedAt })
+    expect(settled.runs?.[0]).toMatchObject({ sessionId: 'provider-session', finishedAt: completedAt })
+    if (outcome === 'failed') expect(settled.schedule?.lastFailure).toMatchObject({ message: 'actual provider failure', at: completedAt })
+    else expect(settled.schedule?.lastFailure).toBeUndefined()
+  })
+
+  it('publishes the original receipt after a real SQLite revision conflict and an intervening rule edit', async () => {
+    const now = at(10, 0, 10)
+    const root = await mkdtemp(join(tmpdir(), 'dsh-scheduled-receipt-retry-'))
+    roots.push(root)
+    const options = { path: join(root, 'tasks-v3.json'), storage: 'sqlite' as const, now: () => now }
+    const store = new HostTaskStoreV3(options)
+    const peer = new HostTaskStoreV3(options)
+    try {
+      await store.save([scheduledTask()])
+      let finish!: (result: HostScheduledRunResult) => void
+      const result = new Promise<HostScheduledRunResult>(resolve => { finish = resolve })
+      let launches = 0
+      const host = new HostDurableScheduler({
+        store, ownerId: 'host-sqlite', now: () => now,
+        runner: { ...runner([]), run: async () => { launches++; return result } },
+      })
+      await host.tick()
+      const mutate = store.mutate.bind(store)
+      vi.spyOn(store, 'mutate').mockImplementationOnce(operation => mutate(async document => {
+        const outcome = await operation(document)
+        await peer.mutate(latest => {
+          const task = { ...latest.tasks[0], title: 'Edited on another Host' }
+          latest.tasks[0] = withSchedule(task, { enabled: false, lastRunId: undefined, lastScheduledAt: undefined }, now)
+          return { result: undefined }
+        })
+        return outcome
+      }))
+      const evidence = collectEvidence({
+        evidenceId: 'sqlite-provider-evidence', runId: scheduledExecutionKey('task-1', at(10, 0)),
+        workspaceId: 'scheduled', sessionId: 'sqlite-provider-session', startedAt: now, finishedAt: now,
+        resultStatus: 'awaiting-review',
+      })
+      finish({ kind: 'settled', outcome: 'succeeded', sessionId: 'sqlite-provider-session', evidence })
+      await host.drain()
+      const pending = (await peer.load()).tasks[0]
+      expect(pending.title).toBe('Edited on another Host')
+      expect(pending.executions[0].result).toBeUndefined()
+      await host.tick()
+      const saved = await peer.load()
+      const settled = saved.tasks[0]
+      expect(launches).toBe(1)
+      expect(settled.title).toBe('Edited on another Host')
+      expect(settled.schedule).toEqual(pending.schedule)
+      expect(settled.executions[0]).toMatchObject({ result: 'succeeded', sessionId: 'sqlite-provider-session' })
+      expect(settled.runs?.[0].evidenceId).toBe(evidence.evidenceId)
+      expect(saved.evidences).toEqual([expect.objectContaining({ evidenceId: evidence.evidenceId, runId: evidence.runId })])
+    } finally {
+      await store.close()
+      await peer.close()
+    }
+  })
+
+  it.each(['already pending', 'returned after stop'])('flushes a stopped scheduler receipt that was %s', async phase => {
+    const now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    let finish!: (result: HostScheduledRunResult) => void
+    const result = new Promise<HostScheduledRunResult>(resolve => { finish = resolve })
+    const host = new HostDurableScheduler({
+      store, ownerId: 'host-stopped', now: () => now,
+      runner: { ...runner([]), run: async () => result },
+    })
+    await host.tick()
+    vi.spyOn(store, 'mutate').mockRejectedValueOnce(new Error('temporary ledger write error'))
+    if (phase === 'returned after stop') await host.dispose()
+    finish({ kind: 'settled', outcome: 'succeeded', sessionId: 'session-at-stop' })
+    await host.drain()
+    if (phase === 'already pending') await host.dispose()
+    expect((await store.load()).tasks[0].executions[0]).toMatchObject({ result: 'succeeded', sessionId: 'session-at-stop' })
+  })
+
+  it('discards a queued receipt if a new Host settled the same slot during the outage', async () => {
+    let now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    let finish!: (result: HostScheduledRunResult) => void
+    const result = new Promise<HostScheduledRunResult>(resolve => { finish = resolve })
+    const oldHost = new HostDurableScheduler({
+      store, ownerId: 'old', now: () => now, tickMs: 1, leaseMs: 1_000,
+      runner: { ...runner([]), run: async () => result },
+    })
+    await oldHost.tick()
+    vi.spyOn(store, 'mutate').mockRejectedValueOnce(new Error('temporary ledger write error'))
+    finish({ kind: 'settled', outcome: 'failed', error: 'superseded outcome' })
+    await oldHost.drain()
+    now += 1_001
+    const calls: HostScheduledRunInput[] = []
+    const newHost = new HostDurableScheduler({ store, ownerId: 'new', now: () => now, tickMs: 1, leaseMs: 1_000, runner: runner(calls) })
+    await newHost.tick()
+    await newHost.drain()
+    expect(calls).toHaveLength(1)
+    const before = await store.load()
+    expect(before.tasks[0].executions[0].result).toBe('succeeded')
+    await oldHost.dispose()
+    expect(await store.load()).toEqual(before)
+  })
+
+  it('waits for an already returned receipt before finishing disposal', async () => {
+    const now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    let finish!: (result: HostScheduledRunResult) => void
+    const result = new Promise<HostScheduledRunResult>(resolve => { finish = resolve })
+    const host = new HostDurableScheduler({
+      store, ownerId: 'host-closing-store', now: () => now,
+      runner: { ...runner([]), run: async () => result },
+    })
+    await host.tick()
+    let writeStarted!: () => void
+    const writing = new Promise<void>(resolve => { writeStarted = resolve })
+    let allowFailure!: () => void
+    const failure = new Promise<void>(resolve => { allowFailure = resolve })
+    vi.spyOn(store, 'mutate').mockImplementationOnce(async () => {
+      writeStarted()
+      await failure
+      throw new Error('temporary ledger write error')
+    })
+    finish({ kind: 'settled', outcome: 'succeeded' })
+    await writing
+    let disposed = false
+    const stopping = host.dispose().then(() => { disposed = true })
+    await Promise.resolve()
+    const closedEarly = disposed
+    allowFailure()
+    await stopping
+    await host.drain()
+    expect(closedEarly).toBe(false)
+    expect((await store.load()).tasks[0].executions[0].result).toBe('succeeded')
+  })
+
+  it('completes an already admitted dispatch if the scheduler stops during the commit', async () => {
+    const now = at(10, 0, 10)
+    const store = await makeStore([scheduledTask()], () => now)
+    const calls: HostScheduledRunInput[] = []
+    const host = new HostDurableScheduler({ store, ownerId: 'stopping-host', now: () => now, runner: runner(calls) })
+    const unsubscribe = store.subscribe(document => {
+      if (document.tasks[0].executions.length > 0) void host.dispose()
+    })
+    try {
+      await host.tick()
+      await host.drain()
+      expect(calls).toHaveLength(1)
+      expect((await store.load()).tasks[0].executions[0].result).toBe('succeeded')
+    } finally { unsubscribe() }
   })
 
   it('uses fake timers and exposes explicit Host/client ownership status', async () => {

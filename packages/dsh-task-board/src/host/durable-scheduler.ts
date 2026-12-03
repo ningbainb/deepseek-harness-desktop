@@ -108,9 +108,22 @@ export interface HostDurableSchedulerOptions {
   defaultTimeZone?: string
 }
 
+type AdmittedRun = HostScheduledRunInput & { execution: ExecutionRecord & { hostDispatchId: string } }
+
+/** Minimal receipt context retained while a ledger write is pending. */
+interface ScheduledRunReceipt {
+  taskId: string
+  executionKey: string
+  scheduledAt: number
+  dispatchId: string
+  workspaceId: string
+  receivedAt: number
+  result: HostScheduledRunResult
+}
+
 type Claim =
   | { kind: 'none' }
-  | { kind: 'dispatch'; input: HostScheduledRunInput }
+  | { kind: 'dispatch'; input: AdmittedRun }
 
 const DEFAULT_TICK_MS = 60_000
 const DEFAULT_LEASE_MS = 90_000
@@ -143,6 +156,10 @@ export class HostDurableScheduler {
   private ownershipReady = false
   private ownedTaskIds = new Set<string>()
   private readonly dispatches = new Set<Promise<void>>()
+  private readonly pendingReceipts = new Map<string, ScheduledRunReceipt>()
+  private readonly receiptWrites = new Set<Promise<void>>()
+  private receiptFlush: Promise<void> | undefined
+  private disposal: Promise<void> | undefined
 
   constructor(private readonly options: HostDurableSchedulerOptions) {
     if (options.ownerId.trim() === '' || options.ownerId.length > 128) throw new TypeError('scheduler ownerId is required')
@@ -187,28 +204,36 @@ export class HostDurableScheduler {
 
   start(): void {
     if (this.disposed || this.timer !== undefined || this.eligibleRunner() === undefined) return
-    void this.tick()
-    this.timer = this.timers.setInterval(() => { void this.tick() }, this.tickMs)
+    const tick = () => {
+      void this.tick().catch(() => { console.warn('[dsh-task-board] scheduled ledger tick failed; will retry') })
+    }
+    tick()
+    this.timer = this.timers.setInterval(tick, this.tickMs)
   }
 
   stop(): void {
-    this.dispose()
+    void this.dispose()
   }
 
-  dispose(): void {
-    if (this.disposed) return
+  dispose(): Promise<void> {
+    if (this.disposal !== undefined) return this.disposal
     this.disposed = true
     if (this.timer !== undefined) {
       this.timers.clearInterval(this.timer)
       this.timer = undefined
     }
+    // Wait for results already returned by providers, not for ongoing agent work.
+    this.disposal = Promise.all(this.receiptWrites).then(() => this.retryPendingReceipts())
+    return this.disposal
   }
 
   /** Drive one deterministic admission pass. It intentionally does not wait for agent work. */
   async tick(): Promise<void> {
-    if (this.disposed || this.ticking || this.eligibleRunner() === undefined) return
+    if (this.disposed || this.ticking) return
     this.ticking = true
     try {
+      await this.retryPendingReceipts()
+      if (this.disposed || this.eligibleRunner() === undefined) return
       for (let attempt = 0; attempt < 2; attempt++) {
         const snapshot = await this.options.store.load()
         await this.refreshOwnership(snapshot)
@@ -219,7 +244,7 @@ export class HostDurableScheduler {
           // write queue and admit only against the revision they validated.
           if (document.revision !== snapshot.revision) return { result: undefined, changed: false }
           const now = this.now()
-          const admitted: HostScheduledRunInput[] = []
+          const admitted: AdmittedRun[] = []
           let changed = false
           for (const taskId of this.ownedTaskIds) {
             const claim = this.claim(document, taskId, now)
@@ -229,6 +254,7 @@ export class HostDurableScheduler {
           return { result: admitted, changed }
         })
         if (dispatches !== undefined) {
+          // An admission can commit while the scheduler is stopping.
           for (const input of dispatches) this.launch(input)
           return
         }
@@ -285,21 +311,68 @@ export class HostDurableScheduler {
     }
   }
 
-  private launch(input: HostScheduledRunInput): void {
+  private launch(input: AdmittedRun): void {
     const dispatched = this.dispatch(input)
     this.dispatches.add(dispatched)
     void dispatched.finally(() => { this.dispatches.delete(dispatched) })
   }
 
-  private async dispatch(input: HostScheduledRunInput): Promise<void> {
-    try {
-      const result = await this.options.runner!.run(input)
-      await this.options.store.mutate(document => this.applyRunnerResult(document, input, result, this.now()))
-    } catch (error) {
-      const message = boundedError(error)
-      const result: HostScheduledRunResult = { kind: 'settled', outcome: 'failed', error: message }
-      await this.options.store.mutate(document => this.applyRunnerResult(document, input, result, this.now()))
+  private async dispatch(input: AdmittedRun): Promise<void> {
+    const identity = {
+      taskId: input.task.id,
+      executionKey: input.executionKey,
+      scheduledAt: input.scheduledAt,
+      dispatchId: input.execution.hostDispatchId,
+      workspaceId: input.run.workspaceId,
     }
+    let result: HostScheduledRunResult
+    try {
+      result = structuredClone(await this.options.runner!.run(input))
+    } catch (error) {
+      result = { kind: 'settled', outcome: 'failed', error: boundedError(error) }
+    }
+    const receipt: ScheduledRunReceipt = { ...identity, result, receivedAt: this.now() }
+    const write = this.writeReceipt(receipt)
+    this.receiptWrites.add(write)
+    try { await write } finally { this.receiptWrites.delete(write) }
+  }
+
+  private async writeReceipt(receipt: ScheduledRunReceipt): Promise<void> {
+    try {
+      await this.publishReceipts([receipt])
+    } catch {
+      if (this.pendingReceipts.size === 0) console.warn('[dsh-task-board] scheduled result could not be saved')
+      this.pendingReceipts.set(receipt.dispatchId, receipt)
+      if (this.disposed) await this.retryPendingReceipts()
+    }
+  }
+
+  private async retryPendingReceipts(): Promise<void> {
+    while (this.receiptFlush !== undefined) await this.receiptFlush
+    if (this.pendingReceipts.size === 0) return
+    const receipts = [...this.pendingReceipts.values()]
+    const flush = this.publishReceipts(receipts).then(() => {
+      for (const receipt of receipts) this.pendingReceipts.delete(receipt.dispatchId)
+    }, () => {
+      // Keep the original results. Healthy ledger writes can still renew leases.
+    })
+    this.receiptFlush = flush
+    try {
+      await flush
+    } finally {
+      this.receiptFlush = undefined
+    }
+  }
+
+  private async publishReceipts(receipts: readonly ScheduledRunReceipt[]): Promise<void> {
+    await this.options.store.mutate(document => {
+      const now = this.now()
+      let changed = false
+      for (const receipt of receipts) {
+        if (this.applyRunnerResult(document, receipt, now)) changed = true
+      }
+      return { result: undefined, changed }
+    })
   }
 
   private claim(document: TaskLedgerDocumentV3, taskId: string, now: number): { result: Claim; changed: boolean } {
@@ -411,7 +484,7 @@ export class HostDurableScheduler {
     const project = task.projectId === undefined ? undefined : document.projects.find(candidate => candidate.id === task.projectId)
     const workspaceId = project?.workspaceId ?? 'scheduled'
     const opened = startExecution(task, now, executionKey)
-    const execution: ExecutionRecord = { ...opened.execution, workspaceId, hostDispatchId: randomUUID() }
+    const execution = { ...opened.execution, workspaceId, hostDispatchId: randomUUID() }
     const startedTask: TaskRecord = {
       ...opened.task,
       executions: opened.task.executions.map(candidate => candidate.id === execution.id ? execution : candidate),
@@ -463,7 +536,7 @@ export class HostDurableScheduler {
     if (execution === undefined || run === undefined || execution.sessionId !== undefined || run.sessionId !== undefined) return undefined
     const project = task.projectId === undefined ? undefined : document.projects.find(candidate => candidate.id === task.projectId)
     const workspaceId = execution.workspaceId ?? run.workspaceId ?? project?.workspaceId ?? 'scheduled'
-    const recoveredExecution: ExecutionRecord = { ...execution, workspaceId, hostDispatchId: randomUUID() }
+    const recoveredExecution = { ...execution, workspaceId, hostDispatchId: randomUUID() }
     const recoveredRun = run.workspaceId === workspaceId ? run : { ...run, workspaceId }
     const recoveredTask = withSchedule({
       ...task,
@@ -489,29 +562,27 @@ export class HostDurableScheduler {
 
   private applyRunnerResult(
     document: TaskLedgerDocumentV3,
-    input: HostScheduledRunInput,
-    result: HostScheduledRunResult,
+    receipt: ScheduledRunReceipt,
     now: number,
-  ): { result: undefined; changed: boolean } {
-    const index = document.tasks.findIndex(task => task.id === input.task.id)
-    if (index === -1) return { result: undefined, changed: false }
+  ): boolean {
+    const { taskId, executionKey, scheduledAt, dispatchId, receivedAt, result } = receipt
+    const index = document.tasks.findIndex(task => task.id === taskId)
+    if (index === -1) return false
     const task = document.tasks[index]
-    const execution = openScheduledExecution(task, input.executionKey)
+    const execution = openScheduledExecution(task, executionKey)
     // Reclaiming an unstarted slot supersedes the old provider invocation,
     // even though both invocations use the same provider idempotency key.
-    if (!execution || execution.hostDispatchId === undefined || execution.hostDispatchId !== input.execution.hostDispatchId) {
-      return { result: undefined, changed: false }
-    }
-    const previousRun = task.runs?.find(run => run.runId === input.executionKey)
-    const workspaceId = result.workspaceId ?? result.run?.workspaceId ?? execution.workspaceId ?? previousRun?.workspaceId ?? input.run.workspaceId
+    if (!execution || execution.hostDispatchId !== dispatchId) return false
+    const previousRun = task.runs?.find(run => run.runId === executionKey)
+    const workspaceId = result.workspaceId ?? result.run?.workspaceId ?? execution.workspaceId ?? previousRun?.workspaceId ?? receipt.workspaceId
     const sessionId = result.sessionId ?? result.run?.sessionId ?? execution.sessionId ?? previousRun?.sessionId
     const error = result.kind === 'settled' ? boundedError(result.error) : undefined
-    let next = attachScheduledStart(task, execution.id, input.executionKey, workspaceId, sessionId, now, result.run)
+    let next = attachScheduledStart(task, execution.id, executionKey, workspaceId, sessionId, now, result.run)
     if (result.kind === 'settled') {
-      next = settleScheduledRun(next, execution.id, input.executionKey, result.outcome, error, now, result.run)
-      if (task.schedule?.lastRunId === input.executionKey && task.schedule.lastScheduledAt === input.scheduledAt) {
+      next = settleScheduledRun(next, execution.id, executionKey, result.outcome, error, receivedAt, result.run)
+      if (task.schedule?.lastRunId === executionKey && task.schedule.lastScheduledAt === scheduledAt) {
         const failure: ScheduleFailure | undefined = result.outcome === 'failed'
-          ? { at: now, executionKey: input.executionKey, message: error ?? 'scheduled runner failed' }
+          ? { at: receivedAt, executionKey, message: error ?? 'scheduled runner failed' }
           : undefined
         next = withSchedule(next, { lastFailure: failure }, now)
       }
@@ -519,20 +590,20 @@ export class HostDurableScheduler {
     // Evidence is accepted only for this deterministic TaskRun. A provider
     // cannot accidentally attach another task's derived record while it is
     // completing an asynchronously observed session.
-    if (result.evidence?.runId === input.executionKey) {
+    if (result.evidence?.runId === executionKey) {
       document.evidences = [
         ...document.evidences.filter(evidence => evidence.evidenceId !== result.evidence!.evidenceId),
         structuredClone(result.evidence),
       ]
       next = {
         ...next,
-        runs: (next.runs ?? []).map(run => run.runId === input.executionKey
+        runs: (next.runs ?? []).map(run => run.runId === executionKey
           ? { ...run, evidenceId: result.evidence!.evidenceId }
           : run),
       }
     }
-    document.tasks[index] = next
-    return { result: undefined, changed: true }
+    document.tasks[index] = { ...next, updatedAt: now }
+    return true
   }
 }
 

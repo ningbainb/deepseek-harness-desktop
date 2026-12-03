@@ -122,13 +122,16 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     v2Path: resolveTaskBoardStatePath(dshHome, profileName),
     storage: 'sqlite',
   })
-  ctx.effect(() => () => v3Store.close(), 'task-board: v3 ledger database')
+  let hostScheduler: HostDurableScheduler | undefined
+  ctx.effect(() => async () => {
+    await hostScheduler?.dispose()
+    await v3Store.close()
+  }, 'task-board: v3 ledger database')
   ctx.effect(() => {
     const board = boardActivity(v3Store, sessionId => ctx.emit('workbench/task-changed', sessionId))
     const dispose = ctx.provide('workbenchBoard', board.source)
     return () => { dispose(); board.dispose() }
   })
-  let hostScheduler: HostDurableScheduler | undefined
   const schedulerStatus = {
     status: () => hostScheduler?.status() ?? {
       available: false,
@@ -164,8 +167,9 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       : undefined
     return () => {
       disposeRoutines?.()
-      scheduler.dispose()
-      if (hostScheduler === scheduler) hostScheduler = undefined
+      return scheduler.dispose().finally(() => {
+        if (hostScheduler === scheduler) hostScheduler = undefined
+      })
     }
   })
 
