@@ -40,12 +40,13 @@ describe('memory store', () => {
     expect((await store.load(principalA)).items.map(value => value.id).sort()).toEqual(['one', 'two'])
   })
 
-  it('migrates an owner snapshot to the Worker database and preserves the legacy file bytes', async () => {
+  it.each(['', '\uFEFF'])('migrates an owner snapshot with UTF-8 prefix %j and preserves the legacy file bytes', async prefix => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-memory-sqlite-'))
     const legacy = new MemoryStore({ rootDir: root })
     const filename = legacy.filenameForPrincipal(principalA)
     await legacy.save(principalA, { version: 1, items: [item('legacy', 'legacy')] })
-    const before = await readFile(filename, 'utf8')
+    const before = prefix + await readFile(filename, 'utf8')
+    if (prefix) await writeFile(filename, before, 'utf8')
     const writer = new MemoryStore({ rootDir: root, storage: 'sqlite' })
     const sibling = new MemoryStore({ rootDir: root, storage: 'sqlite' })
     try {

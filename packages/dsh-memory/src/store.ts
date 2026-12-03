@@ -144,7 +144,7 @@ export class MemoryStore {
     if (raw === undefined) return { snapshot: emptyMemorySnapshot() }
     let value: unknown
     try {
-      value = JSON.parse(raw) as unknown
+      value = JSON.parse(raw.replace(/^\uFEFF/u, '')) as unknown
     } catch {
       await this.backupCorruptFile(filename, raw)
       throw new MemoryStoreError('memory snapshot is corrupt', 'corrupt', filename)
