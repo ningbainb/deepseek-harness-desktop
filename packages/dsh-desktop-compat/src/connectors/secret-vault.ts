@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
-import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { access, mkdir, readFile } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
 
 interface EncryptedBlob {
   iv: string
@@ -8,9 +10,11 @@ interface EncryptedBlob {
   data: string
 }
 
+type VaultEntries = Record<string, EncryptedBlob>
+
 interface SecretVaultFile {
   version: 1
-  entries: Record<string, EncryptedBlob>
+  entries: VaultEntries
 }
 
 export interface SecretCipherAdapter {
@@ -18,28 +22,12 @@ export interface SecretCipherAdapter {
   decrypt(blob: EncryptedBlob): string
 }
 
-async function atomicWriteSecure(filePath: string, content: string): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true })
-  const temp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  const backup = `${filePath}.bak-${process.pid}-${Date.now()}`
-  await writeFile(temp, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-  let moved = false
+async function readIfPresent(path: string, label: string): Promise<string | undefined> {
   try {
-    try {
-      await rename(filePath, backup)
-      moved = true
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
-    }
-    await rename(temp, filePath)
-    if (moved) await rm(backup, { force: true })
+    return await readFile(path, 'utf8')
   } catch (error) {
-    await rm(temp, { force: true })
-    if (moved) {
-      await rm(filePath, { force: true })
-      await rename(backup, filePath)
-    }
-    throw error
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
+    throw new Error(`${label} could not be read`)
   }
 }
 
@@ -47,40 +35,44 @@ function makeRecordKey(connectorId: string, profileId: string, fieldKey: string)
   return `${connectorId}/${profileId || 'default'}/${fieldKey}`
 }
 
+function isEncryptedBlob(value: unknown): value is EncryptedBlob {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false
+  const { iv, tag, data } = value as Partial<EncryptedBlob>
+  return typeof iv === 'string' && typeof tag === 'string' && typeof data === 'string'
+}
+
 export class ConnectorSecretVault {
   private readonly vaultPath: string
   private readonly keyPath: string
-  private key?: Buffer
-  private entries: Record<string, EncryptedBlob> = {}
-  private loaded = false
 
   constructor(
     homeDir: string,
     private readonly customCipher?: SecretCipherAdapter,
   ) {
-    this.vaultPath = join(homeDir, 'connectors', 'secrets.enc.json')
-    this.keyPath = join(homeDir, 'connectors', '.vault.key')
+    this.vaultPath = resolve(homeDir, 'connectors', 'secrets.enc.json')
+    this.keyPath = resolve(homeDir, 'connectors', '.vault.key')
   }
 
-  private async ensureKey(): Promise<Buffer> {
-    if (this.key) return this.key
-    const raw = await readFile(this.keyPath, 'utf8').catch(() => undefined)
-    if (raw) {
-      const parsed = Buffer.from(raw.trim(), 'hex')
-      if (parsed.length === 32) {
-        this.key = parsed
-        return parsed
-      }
-    }
+  private async readKey(): Promise<Buffer | undefined> {
+    const raw = await readIfPresent(this.keyPath, 'Connector credential key')
+    if (raw === undefined) return undefined
+    const key = raw.trim()
+    if (!/^[a-f0-9]{64}$/iu.test(key)) throw new Error('Connector credential key is invalid')
+    return Buffer.from(key, 'hex')
+  }
+
+  private async keyForWrite(entries: VaultEntries): Promise<Buffer> {
+    const key = await this.readKey()
+    if (key) return key
+    if (Object.keys(entries).length > 0) throw new Error('Connector credential key is missing')
     const generated = randomBytes(32)
-    await atomicWriteSecure(this.keyPath, `${generated.toString('hex')}\n`)
-    this.key = generated
+    await writeFileAtomic(this.keyPath, `${generated.toString('hex')}\n`, { mode: 0o600 })
     return generated
   }
 
-  private async encryptValue(plaintext: string): Promise<EncryptedBlob> {
+  private async encryptValue(plaintext: string, entries: VaultEntries): Promise<EncryptedBlob> {
     if (this.customCipher) return this.customCipher.encrypt(plaintext)
-    const key = await this.ensureKey()
+    const key = await this.keyForWrite(entries)
     const iv = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', key, iv)
     const encrypted = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
@@ -91,10 +83,11 @@ export class ConnectorSecretVault {
     }
   }
 
-  private async decryptValue(blob: EncryptedBlob): Promise<string | undefined> {
+  private async decryptValue(blob: EncryptedBlob, readKey = () => this.readKey()): Promise<string | undefined> {
     if (this.customCipher) return this.customCipher.decrypt(blob)
-    const key = await this.ensureKey()
     try {
+      const key = await readKey()
+      if (!key) return undefined
       const decipher = createDecipheriv('aes-256-gcm', key, Buffer.from(blob.iv, 'base64'))
       decipher.setAuthTag(Buffer.from(blob.tag, 'base64'))
       const decrypted = Buffer.concat([
@@ -107,76 +100,88 @@ export class ConnectorSecretVault {
     }
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    const raw = await readFile(this.vaultPath, 'utf8').catch(() => undefined)
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as Partial<SecretVaultFile>
-        if (parsed.version === 1 && parsed.entries && typeof parsed.entries === 'object') {
-          this.entries = { ...parsed.entries }
-        }
-      } catch {
-        this.entries = {}
+  private async readEntries({ forMutation = false } = {}): Promise<VaultEntries> {
+    const raw = await readIfPresent(this.vaultPath, 'Connector credential file')
+    if (raw === undefined) return {}
+    try {
+      const parsed = JSON.parse(raw) as Partial<SecretVaultFile> | null
+      if (parsed?.version === 1 && parsed.entries && typeof parsed.entries === 'object' && !Array.isArray(parsed.entries)) {
+        const entries = Object.entries(parsed.entries)
+        const readable = entries.filter(([, blob]) => isEncryptedBlob(blob))
+        if (entries.length === readable.length) return parsed.entries
+        if (!forMutation) return Object.fromEntries(readable)
       }
-    }
-    this.loaded = true
+    } catch { /* Never include parse excerpts from the credential file. */ }
+    throw new Error('Connector credential file is invalid')
   }
 
-  private async save(): Promise<void> {
-    await atomicWriteSecure(this.vaultPath, `${JSON.stringify({ version: 1, entries: this.entries }, null, 2)}\n`)
+  private async readableEntries(): Promise<VaultEntries> {
+    return this.readEntries().catch(() => ({}))
+  }
+
+  private updateEntries(prepare: (entries: VaultEntries) => boolean | Promise<boolean>, { create = true } = {}): Promise<void> {
+    return runOrderedFileOperation(this.vaultPath, async path => {
+      if (create) await mkdir(dirname(path), { recursive: true })
+      else {
+        try { await access(path) } catch (error) {
+          if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return
+          throw new Error('Connector credential file could not be read')
+        }
+      }
+      await withFileLock(path, async () => {
+        const entries = await this.readEntries({ forMutation: true })
+        if (!await prepare(entries)) return
+        const next: SecretVaultFile = { version: 1, entries }
+        await writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
+      })
+    })
   }
 
   async setSecret(connectorId: string, profileId: string, fieldKey: string, value: string): Promise<void> {
-    await this.ensureLoaded()
-    const key = makeRecordKey(connectorId, profileId, fieldKey)
     const trimmed = value.trim()
     if (!trimmed) return
-    this.entries[key] = await this.encryptValue(trimmed)
-    await this.save()
+    const key = makeRecordKey(connectorId, profileId, fieldKey)
+    await this.updateEntries(async entries => {
+      entries[key] = await this.encryptValue(trimmed, entries)
+      return true
+    })
   }
 
   async hasSecret(connectorId: string, profileId: string, fieldKey: string): Promise<boolean> {
-    await this.ensureLoaded()
-    return Boolean(this.entries[makeRecordKey(connectorId, profileId, fieldKey)])
+    return Boolean((await this.readableEntries())[makeRecordKey(connectorId, profileId, fieldKey)])
   }
 
   async secretRevision(connectorId: string, profileId: string, fieldKey: string): Promise<string | undefined> {
-    await this.ensureLoaded()
-    const blob = this.entries[makeRecordKey(connectorId, profileId, fieldKey)]
+    const blob = (await this.readableEntries())[makeRecordKey(connectorId, profileId, fieldKey)]
     return blob && createHash('sha256').update(JSON.stringify(blob)).digest('hex')
   }
 
   async getSecret(connectorId: string, profileId: string, fieldKey: string): Promise<string | undefined> {
-    await this.ensureLoaded()
-    const blob = this.entries[makeRecordKey(connectorId, profileId, fieldKey)]
+    const blob = (await this.readableEntries())[makeRecordKey(connectorId, profileId, fieldKey)]
     if (!blob) return undefined
     return this.decryptValue(blob)
   }
 
   async listPresentKeys(connectorId: string, profileId: string): Promise<Record<string, boolean>> {
-    await this.ensureLoaded()
-    const prefix = `${connectorId}/${profileId || 'default'}/`
-    const result: Record<string, boolean> = {}
-    for (const fullKey of Object.keys(this.entries)) {
-      if (fullKey.startsWith(prefix)) {
-        result[fullKey.slice(prefix.length)] = true
-      }
-    }
-    return result
+    const [presence] = await this.listPresentKeysFor([{ connectorId, profileId }])
+    return presence
+  }
+
+  async listPresentKeysFor(profiles: readonly { connectorId: string; profileId: string }[]): Promise<Record<string, boolean>[]> {
+    const keys = Object.keys(await this.readableEntries())
+    return profiles.map(({ connectorId, profileId }) => {
+      const prefix = `${connectorId}/${profileId || 'default'}/`
+      return Object.fromEntries(keys.filter(key => key.startsWith(prefix)).map(key => [key.slice(prefix.length), true]))
+    })
   }
 
   async deleteConnectorSecrets(connectorId: string): Promise<void> {
-    await this.ensureLoaded()
     const prefix = `${connectorId}/`
-    let changed = false
-    for (const fullKey of Object.keys(this.entries)) {
-      if (fullKey.startsWith(prefix)) {
-        delete this.entries[fullKey]
-        changed = true
-      }
-    }
-    if (changed) await this.save()
+    await this.updateEntries(entries => {
+      const matches = Object.keys(entries).filter(key => key.startsWith(prefix))
+      for (const key of matches) delete entries[key]
+      return matches.length > 0
+    }, { create: false })
   }
 
   async resolveTemplates(
@@ -185,7 +190,9 @@ export class ConnectorSecretVault {
     profileId: string,
     nonSecretFields?: Record<string, string>,
   ): Promise<Record<string, string>> {
-    await this.ensureLoaded()
+    const entries = await this.readableEntries()
+    let key: Promise<Buffer | undefined> | undefined
+    const readKey = () => key ??= this.readKey()
     const resolved: Record<string, string> = {}
     const placeholder = /\$\{credential:connector\/([^/]+)\/([^/]+)\/([^}]+)\}/gu
 
@@ -198,11 +205,8 @@ export class ConnectorSecretVault {
         const index = match.index ?? 0
         parts.push(rawPattern.slice(lastIndex, index))
         const [, targetConn, targetProfile, fieldKey] = match
-        const secretVal = await this.getSecret(
-          targetConn || connectorId,
-          targetProfile || profileId,
-          fieldKey,
-        )
+        const blob = entries[makeRecordKey(targetConn || connectorId, targetProfile || profileId, fieldKey)]
+        const secretVal = blob && await this.decryptValue(blob, readKey)
         const fallbackNonSecret = nonSecretFields?.[fieldKey]
         const value = secretVal ?? fallbackNonSecret
         if (!value) missing = true

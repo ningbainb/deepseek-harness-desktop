@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "desktopVersion": "6.1.0",
   "upstreamVersion": "0.2.3-alpha.2",
-  "lockfileSha256": "161619f6839cebe0cec54e31515f8e46dbc084602edbf345417f3b59043df90c",
+  "lockfileSha256": "d7e7113a751689dd3f2e25ca702227f212d5d68549b1cbeb8d95eac8e73a9dda",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -1801,6 +1801,15 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-atomic-write",
+      "line": 9,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/connectors/connector-routes.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
@@ -1832,6 +1841,15 @@
       "kind": "dynamic-import",
       "specifier": "@deepseek-ai/dsh-mcp-client",
       "line": 70,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
+      "path": "packages/dsh-desktop-compat/src/connectors/secret-vault.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-atomic-write",
+      "line": 4,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true
@@ -17093,7 +17111,7 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts",
-      "line": 89,
+      "line": 91,
       "operation": "DSH_HOME"
     },
     {

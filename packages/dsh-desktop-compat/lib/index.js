@@ -18,6 +18,7 @@ import { Service } from "@deepseek-ai/cordis";
 import { spawn } from "node:child_process";
 import { ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
 import { fileURLToPath } from "node:url";
+import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { createInterface } from "node:readline";
 //#region src/task-scheduler-contract.ts
 /** The task execution fields and decision shared by Host and browser scheduling. */
@@ -7236,6 +7237,28 @@ function installVisualPreview(ctx) {
 	});
 }
 //#endregion
+//#region src/ordered-file-operation.mjs
+/** @type {Map<string, Promise<unknown>>} */
+const pendingWrites = /* @__PURE__ */ new Map();
+/**
+* Serialize operations on one absolute path. An operation may write directly under its own lock.
+* @template T
+* @param {string} path
+* @param {(absolute: string) => T | Promise<T>} perform
+* @returns {Promise<T>}
+*/
+async function runOrderedFileOperation(path, perform) {
+	const absolute = resolve(path);
+	const key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
+	const operation = (pendingWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(() => perform(absolute));
+	pendingWrites.set(key, operation);
+	try {
+		return await operation;
+	} finally {
+		if (pendingWrites.get(key) === operation) pendingWrites.delete(key);
+	}
+}
+//#endregion
 //#region src/connectors/builtin-catalog.ts
 const EMBEDDED_FALLBACK_CATALOG = {
 	schemaVersion: 1,
@@ -7929,67 +7952,49 @@ function loadBuiltinCatalog() {
 }
 //#endregion
 //#region src/connectors/secret-vault.ts
-async function atomicWriteSecure(filePath, content) {
-	await mkdir(dirname(filePath), { recursive: true });
-	const temp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-	const backup = `${filePath}.bak-${process.pid}-${Date.now()}`;
-	await writeFile(temp, content, {
-		encoding: "utf8",
-		mode: 384,
-		flag: "wx"
-	});
-	let moved = false;
+async function readIfPresent(path, label) {
 	try {
-		try {
-			await rename(filePath, backup);
-			moved = true;
-		} catch (error) {
-			if (error?.code !== "ENOENT") throw error;
-		}
-		await rename(temp, filePath);
-		if (moved) await rm(backup, { force: true });
+		return await readFile(path, "utf8");
 	} catch (error) {
-		await rm(temp, { force: true });
-		if (moved) {
-			await rm(filePath, { force: true });
-			await rename(backup, filePath);
-		}
-		throw error;
+		if (error?.code === "ENOENT") return void 0;
+		throw new Error(`${label} could not be read`);
 	}
 }
 function makeRecordKey(connectorId, profileId, fieldKey) {
 	return `${connectorId}/${profileId || "default"}/${fieldKey}`;
 }
+function isEncryptedBlob(value) {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const { iv, tag, data } = value;
+	return typeof iv === "string" && typeof tag === "string" && typeof data === "string";
+}
 var ConnectorSecretVault = class {
 	customCipher;
 	vaultPath;
 	keyPath;
-	key;
-	entries = {};
-	loaded = false;
 	constructor(homeDir, customCipher) {
 		this.customCipher = customCipher;
-		this.vaultPath = join(homeDir, "connectors", "secrets.enc.json");
-		this.keyPath = join(homeDir, "connectors", ".vault.key");
+		this.vaultPath = resolve(homeDir, "connectors", "secrets.enc.json");
+		this.keyPath = resolve(homeDir, "connectors", ".vault.key");
 	}
-	async ensureKey() {
-		if (this.key) return this.key;
-		const raw = await readFile(this.keyPath, "utf8").catch(() => void 0);
-		if (raw) {
-			const parsed = Buffer.from(raw.trim(), "hex");
-			if (parsed.length === 32) {
-				this.key = parsed;
-				return parsed;
-			}
-		}
+	async readKey() {
+		const raw = await readIfPresent(this.keyPath, "Connector credential key");
+		if (raw === void 0) return void 0;
+		const key = raw.trim();
+		if (!/^[a-f0-9]{64}$/iu.test(key)) throw new Error("Connector credential key is invalid");
+		return Buffer.from(key, "hex");
+	}
+	async keyForWrite(entries) {
+		const key = await this.readKey();
+		if (key) return key;
+		if (Object.keys(entries).length > 0) throw new Error("Connector credential key is missing");
 		const generated = randomBytes(32);
-		await atomicWriteSecure(this.keyPath, `${generated.toString("hex")}\n`);
-		this.key = generated;
+		await writeFileAtomic(this.keyPath, `${generated.toString("hex")}\n`, { mode: 384 });
 		return generated;
 	}
-	async encryptValue(plaintext) {
+	async encryptValue(plaintext, entries) {
 		if (this.customCipher) return this.customCipher.encrypt(plaintext);
-		const key = await this.ensureKey();
+		const key = await this.keyForWrite(entries);
 		const iv = randomBytes(12);
 		const cipher = createCipheriv("aes-256-gcm", key, iv);
 		const encrypted = Buffer.concat([cipher.update(plaintext, "utf8"), cipher.final()]);
@@ -7999,10 +8004,11 @@ var ConnectorSecretVault = class {
 			data: encrypted.toString("base64")
 		};
 	}
-	async decryptValue(blob) {
+	async decryptValue(blob, readKey = () => this.readKey()) {
 		if (this.customCipher) return this.customCipher.decrypt(blob);
-		const key = await this.ensureKey();
 		try {
+			const key = await readKey();
+			if (!key) return void 0;
 			const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(blob.iv, "base64"));
 			decipher.setAuthTag(Buffer.from(blob.tag, "base64"));
 			return Buffer.concat([decipher.update(Buffer.from(blob.data, "base64")), decipher.final()]).toString("utf8");
@@ -8010,65 +8016,89 @@ var ConnectorSecretVault = class {
 			return;
 		}
 	}
-	async ensureLoaded() {
-		if (this.loaded) return;
-		const raw = await readFile(this.vaultPath, "utf8").catch(() => void 0);
-		if (raw) try {
+	async readEntries({ forMutation = false } = {}) {
+		const raw = await readIfPresent(this.vaultPath, "Connector credential file");
+		if (raw === void 0) return {};
+		try {
 			const parsed = JSON.parse(raw);
-			if (parsed.version === 1 && parsed.entries && typeof parsed.entries === "object") this.entries = { ...parsed.entries };
-		} catch {
-			this.entries = {};
-		}
-		this.loaded = true;
+			if (parsed?.version === 1 && parsed.entries && typeof parsed.entries === "object" && !Array.isArray(parsed.entries)) {
+				const entries = Object.entries(parsed.entries);
+				const readable = entries.filter(([, blob]) => isEncryptedBlob(blob));
+				if (entries.length === readable.length) return parsed.entries;
+				if (!forMutation) return Object.fromEntries(readable);
+			}
+		} catch {}
+		throw new Error("Connector credential file is invalid");
 	}
-	async save() {
-		await atomicWriteSecure(this.vaultPath, `${JSON.stringify({
-			version: 1,
-			entries: this.entries
-		}, null, 2)}\n`);
+	async readableEntries() {
+		return this.readEntries().catch(() => ({}));
+	}
+	updateEntries(prepare, { create = true } = {}) {
+		return runOrderedFileOperation(this.vaultPath, async (path) => {
+			if (create) await mkdir(dirname(path), { recursive: true });
+			else try {
+				await access(path);
+			} catch (error) {
+				if (error?.code === "ENOENT") return;
+				throw new Error("Connector credential file could not be read");
+			}
+			await withFileLock(path, async () => {
+				const entries = await this.readEntries({ forMutation: true });
+				if (!await prepare(entries)) return;
+				await writeFileAtomic(path, `${JSON.stringify({
+					version: 1,
+					entries
+				}, null, 2)}\n`, { mode: 384 });
+			});
+		});
 	}
 	async setSecret(connectorId, profileId, fieldKey, value) {
-		await this.ensureLoaded();
-		const key = makeRecordKey(connectorId, profileId, fieldKey);
 		const trimmed = value.trim();
 		if (!trimmed) return;
-		this.entries[key] = await this.encryptValue(trimmed);
-		await this.save();
+		const key = makeRecordKey(connectorId, profileId, fieldKey);
+		await this.updateEntries(async (entries) => {
+			entries[key] = await this.encryptValue(trimmed, entries);
+			return true;
+		});
 	}
 	async hasSecret(connectorId, profileId, fieldKey) {
-		await this.ensureLoaded();
-		return Boolean(this.entries[makeRecordKey(connectorId, profileId, fieldKey)]);
+		return Boolean((await this.readableEntries())[makeRecordKey(connectorId, profileId, fieldKey)]);
 	}
 	async secretRevision(connectorId, profileId, fieldKey) {
-		await this.ensureLoaded();
-		const blob = this.entries[makeRecordKey(connectorId, profileId, fieldKey)];
+		const blob = (await this.readableEntries())[makeRecordKey(connectorId, profileId, fieldKey)];
 		return blob && createHash("sha256").update(JSON.stringify(blob)).digest("hex");
 	}
 	async getSecret(connectorId, profileId, fieldKey) {
-		await this.ensureLoaded();
-		const blob = this.entries[makeRecordKey(connectorId, profileId, fieldKey)];
+		const blob = (await this.readableEntries())[makeRecordKey(connectorId, profileId, fieldKey)];
 		if (!blob) return void 0;
 		return this.decryptValue(blob);
 	}
 	async listPresentKeys(connectorId, profileId) {
-		await this.ensureLoaded();
-		const prefix = `${connectorId}/${profileId || "default"}/`;
-		const result = {};
-		for (const fullKey of Object.keys(this.entries)) if (fullKey.startsWith(prefix)) result[fullKey.slice(prefix.length)] = true;
-		return result;
+		const [presence] = await this.listPresentKeysFor([{
+			connectorId,
+			profileId
+		}]);
+		return presence;
+	}
+	async listPresentKeysFor(profiles) {
+		const keys = Object.keys(await this.readableEntries());
+		return profiles.map(({ connectorId, profileId }) => {
+			const prefix = `${connectorId}/${profileId || "default"}/`;
+			return Object.fromEntries(keys.filter((key) => key.startsWith(prefix)).map((key) => [key.slice(prefix.length), true]));
+		});
 	}
 	async deleteConnectorSecrets(connectorId) {
-		await this.ensureLoaded();
 		const prefix = `${connectorId}/`;
-		let changed = false;
-		for (const fullKey of Object.keys(this.entries)) if (fullKey.startsWith(prefix)) {
-			delete this.entries[fullKey];
-			changed = true;
-		}
-		if (changed) await this.save();
+		await this.updateEntries((entries) => {
+			const matches = Object.keys(entries).filter((key) => key.startsWith(prefix));
+			for (const key of matches) delete entries[key];
+			return matches.length > 0;
+		}, { create: false });
 	}
 	async resolveTemplates(template, connectorId, profileId, nonSecretFields) {
-		await this.ensureLoaded();
+		const entries = await this.readableEntries();
+		let key;
+		const readKey = () => key ??= this.readKey();
 		const resolved = {};
 		const placeholder = /\$\{credential:connector\/([^/]+)\/([^/]+)\/([^}]+)\}/gu;
 		for (const [headerOrEnv, rawPattern] of Object.entries(template)) {
@@ -8080,7 +8110,8 @@ var ConnectorSecretVault = class {
 				const index = match.index ?? 0;
 				parts.push(rawPattern.slice(lastIndex, index));
 				const [, targetConn, targetProfile, fieldKey] = match;
-				const secretVal = await this.getSecret(targetConn || connectorId, targetProfile || profileId, fieldKey);
+				const blob = entries[makeRecordKey(targetConn || connectorId, targetProfile || profileId, fieldKey)];
+				const secretVal = blob && await this.decryptValue(blob, readKey);
 				const fallbackNonSecret = nonSecretFields?.[fieldKey];
 				const value = secretVal ?? fallbackNonSecret;
 				if (!value) missing = true;
@@ -8116,32 +8147,7 @@ function defaultUserConfig(entry) {
 	};
 }
 async function atomicWriteUtf8(filePath, content) {
-	await mkdir(dirname(filePath), { recursive: true });
-	const temp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`;
-	const backup = `${filePath}.bak-${process.pid}-${Date.now()}`;
-	await writeFile(temp, content, {
-		encoding: "utf8",
-		mode: 384,
-		flag: "wx"
-	});
-	let moved = false;
-	try {
-		try {
-			await rename(filePath, backup);
-			moved = true;
-		} catch (error) {
-			if (error?.code !== "ENOENT") throw error;
-		}
-		await rename(temp, filePath);
-		if (moved) await rm(backup, { force: true });
-	} catch (error) {
-		await rm(temp, { force: true });
-		if (moved) {
-			await rm(filePath, { force: true });
-			await rename(backup, filePath);
-		}
-		throw error;
-	}
+	return runOrderedFileOperation(filePath, (path) => writeFileAtomic(path, content, { mode: 384 }));
 }
 function isExecutableFile(target, platform) {
 	if (!isAbsolute(target) || !existsSync(target)) return false;
@@ -8941,24 +8947,29 @@ var ConnectorRegistryService = class {
 	}
 	async snapshot() {
 		await this.ensureLoaded();
-		const items = await Promise.all(this.catalog.connectors.map(async (entry) => {
+		const items = this.catalog.connectors.map((entry) => {
 			const config = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry);
 			const status = this.statuses.get(entry.id) ?? "not_installed";
-			const hasSecrets = await this.secretVault.listPresentKeys(entry.id, config.activeProfileId || "default");
 			return {
 				entry,
 				config: structuredClone(config),
 				status,
 				activeDriver: this.activeDriverFor(entry, config),
-				diagnostic: this.diagnostics.get(entry.id),
-				hasSecrets
+				diagnostic: this.diagnostics.get(entry.id)
 			};
-		}));
+		});
+		const present = await this.secretVault.listPresentKeysFor(items.map(({ entry, config }) => ({
+			connectorId: entry.id,
+			profileId: config.activeProfileId
+		})));
 		return {
 			catalogVersion: this.catalog.catalogVersion,
 			workOfficePresetId: WORK_OFFICE_PRESET_ID,
 			connectedCount: items.filter((item) => item.config.enabled && item.status === "connected").length,
-			items
+			items: items.map((item, index) => ({
+				...item,
+				hasSecrets: present[index]
+			}))
 		};
 	}
 	async detectEnvironment(connectorId) {

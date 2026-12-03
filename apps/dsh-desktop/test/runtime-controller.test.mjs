@@ -536,7 +536,7 @@ test('Windows packaged controller preserves the private graceful shutdown channe
       await mkdir(sdkScope, { recursive: true })
       await symlink(dirname(desktopRequire.resolve('@deepseek-ai/dsh-atomic-write/package.json')), join(sdkScope, 'dsh-atomic-write'), 'junction')
       await mkdir(join(sourceRoot, 'connectors'))
-      for (const name of ['runtime-controller.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'log-redaction.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs', 'connectors/runtime-credential-storage.mjs', 'read-file-if-present.mjs']) {
+      for (const name of ['runtime-controller.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'ordered-file-operation.mjs', 'log-redaction.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs', 'connectors/runtime-credential-storage.mjs', 'read-file-if-present.mjs']) {
         await copyFile(new URL(`../src/${name}`, import.meta.url), join(sourceRoot, name))
       }
       const packaged = await import(pathToFileURL(join(sourceRoot, 'runtime-controller.mjs')).href)

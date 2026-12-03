@@ -54,6 +54,8 @@
 | Electron 更新偏好与存储层各自的写入队列 | 偏好存储在一条队列内按文件锁提交通道与下载线路，原生确认读当前快照。Electron 用提交后的同一份快照更新界面和下载器。 |
 | 主窗口几何快照与 Desktop 文件写入队列 | window-state.mjs 迁入 atomic-write-adapter.mjs 的目标路径队列。窗口单独持有关闭与失败后的恢复状态。更新偏好在等待原生确认时允许别的实例提交下载线路，保留实例级队列。 |
 | Runtime 端口、插件清单与诊断文件的临时替换 | Desktop 各入口共用 atomic-write-adapter.mjs。端口与诊断读者保留旧快照直到一次替换发布。插件事务的清单和锁文件快照还原由插件管理器协调。 |
+| Desktop 状态文件与办公连接器的写入队列 | shared/host/ordered-file-operation.mjs 持有按绝对路径排序的实现。Desktop 和 Runtime 兼容包各使用受管副本，办公凭据库还通过 SDK 文件锁协调不同进程。 |
+| Runtime 办公连接器注册表与凭据库的原子替换 | 两处使用同一个 SDK 原子文件写入器。配置和技能沿用各自的文件及权限，凭据库负责加锁读改写。Desktop 测试中的同名凭据存储使用不同密文与密钥契约。 |
 | Desktop 与 Runtime 的 Agent WSL 模式解析 | shared/host/agent-shell-permission-contract.mjs 持有持久化契约，两个生成副本按发布目标同步。Runtime 的声明类型从同一模式列表生成，取消了按字符串转换判断非法值的另一套实现。 |
 | 官网和桌面的 GitHub 与镜像发布路径 | shared/desktop/release-downloads.mjs 提供同一发布仓库、资产路径和内置 CDN。Pages 与安装包使用受管副本，各自决定是否适合展示镜像直链或探测下载。 |
 | 发布工作流、安装包验收和运行时的匿名统计配置 | 移除六份工作流内联写入和安装包验收的独立端点解析。telemetry-config.mjs 持有资源字段、端点与运行时启用条件。工作流测试核对同一个写入命令在依赖安装后及打包前执行。 |

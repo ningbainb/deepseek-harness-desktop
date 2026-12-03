@@ -900,6 +900,7 @@
         "optional-tools-collapse-without-moving-native-react-nodes",
         "persistent-accessible-tools-toggle-keeps-workspaces-and-session-actions-visible",
         "office-mode-switch-and-connector-management-keep-native-conversation",
+        "office-connector-credentials-preserve-concurrent-writes-and-masked-settings-snapshots",
         "connector-desktop-version-floors-follow-semver-precedence",
         "owner-can-confirm-on-demand-activation-of-the-pinned-tencent-docs-connector",
         "skin-rail-footer-grows-to-retain-every-action-and-account-menu",

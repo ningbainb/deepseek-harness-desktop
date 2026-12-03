@@ -13,4 +13,5 @@ DeepSeek Harness Desktop (DSH) provides a built-in **Work Mode** sidebar entry a
 - **Risk-Tiered Approval (`L0` - `L3`)**: Extended in [control-tool-approval.ts](../packages/dsh-desktop-compat/src/control-tool-approval.ts) so read/search actions pass smoothly while mutating, bulk, delete, and external send/share actions prompt for user confirmation via `ctx.approval`.
 - **Credential & Package Isolation**:
   - The host stores connector secrets separately from `config.json` in a local encrypted vault under `<DSH_HOME>/connectors/`. Protect this directory and its local key together when backing up or moving a profile.
+  - Credential changes commit under a file lock, and settings read the last complete snapshot. Restore the original `.vault.key` alongside `secrets.enc.json` if the key is missing from a Home with saved credentials.
   - Supported connector packages install under `<DSH_HOME>/connectors/packages/`, where the host discovers them without changing the system PATH. Provider sessions and authorization are handled by their corresponding connectors.

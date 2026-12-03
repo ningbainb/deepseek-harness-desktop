@@ -1,11 +1,13 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { accessSync, constants, existsSync } from 'node:fs'
-import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
 import { loadBuiltinCatalog } from './builtin-catalog.ts'
 import { isConversationTencentDocs, TENCENT_DOCS_CAPABILITY, type ConversationConnector } from './conversation-connector.ts'
 import { ConnectorSecretVault } from './secret-vault.ts'
@@ -102,28 +104,7 @@ function defaultUserConfig(entry: ConnectorCatalogEntry): ConnectorUserConfig {
 }
 
 async function atomicWriteUtf8(filePath: string, content: string): Promise<void> {
-  await mkdir(dirname(filePath), { recursive: true })
-  const temp = `${filePath}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`
-  const backup = `${filePath}.bak-${process.pid}-${Date.now()}`
-  await writeFile(temp, content, { encoding: 'utf8', mode: 0o600, flag: 'wx' })
-  let moved = false
-  try {
-    try {
-      await rename(filePath, backup)
-      moved = true
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException)?.code !== 'ENOENT') throw error
-    }
-    await rename(temp, filePath)
-    if (moved) await rm(backup, { force: true })
-  } catch (error) {
-    await rm(temp, { force: true })
-    if (moved) {
-      await rm(filePath, { force: true })
-      await rename(backup, filePath)
-    }
-    throw error
-  }
+  return runOrderedFileOperation(filePath, path => writeFileAtomic(path, content, { mode: 0o600 }))
 }
 
 function isExecutableFile(target: string, platform: NodeJS.Platform): boolean {
@@ -969,24 +950,25 @@ export class ConnectorRegistryService {
 
   async snapshot(): Promise<ConnectorStateSnapshot> {
     await this.ensureLoaded()
-    const items: ConnectorRuntimeItem[] = await Promise.all(this.catalog.connectors.map(async (entry) => {
+    const items: ConnectorRuntimeItem[] = this.catalog.connectors.map(entry => {
       const config = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
       const status = this.statuses.get(entry.id) ?? 'not_installed'
-      const hasSecrets = await this.secretVault.listPresentKeys(entry.id, config.activeProfileId || 'default')
       return {
         entry,
         config: structuredClone(config),
         status,
         activeDriver: this.activeDriverFor(entry, config),
         diagnostic: this.diagnostics.get(entry.id),
-        hasSecrets,
       }
-    }))
+    })
+    const present = await this.secretVault.listPresentKeysFor(items.map(({ entry, config }) => ({
+      connectorId: entry.id, profileId: config.activeProfileId,
+    })))
     return {
       catalogVersion: this.catalog.catalogVersion,
       workOfficePresetId: WORK_OFFICE_PRESET_ID,
       connectedCount: items.filter(item => item.config.enabled && item.status === 'connected').length,
-      items,
+      items: items.map((item, index) => ({ ...item, hasSecrets: present[index] })),
     }
   }
 

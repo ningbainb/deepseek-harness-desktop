@@ -151,6 +151,14 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'ordered-file-operation.mjs',
+    source: 'shared/host/ordered-file-operation.mjs',
+    targets: [
+      'apps/dsh-desktop/src/ordered-file-operation.mjs',
+      'packages/dsh-desktop-compat/src/ordered-file-operation.mjs',
+    ],
+  },
+  {
     file: 'repair-path.mjs',
     source: 'shared/host/repair-path.mjs',
     targets: ['apps/dsh-desktop/src/repair-path.mjs', 'packages/dsh-desktop-repair/src/repair-path.mjs'],

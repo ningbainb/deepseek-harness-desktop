@@ -1,13 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { addAbortListener } from 'node:events'
 import { mkdir, rename, rm } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { runOrderedFileOperation } from './ordered-file-operation.mjs'
 
-export { withFileLock, writeFileAtomic }
-
-const pendingWrites = new Map()
+export { runOrderedFileOperation, withFileLock, writeFileAtomic }
 
 async function replaceFile(path, content, options) {
   // The SDK adds 17 ASCII bytes to the basename. A 255-byte filesystem
@@ -21,20 +20,6 @@ async function replaceFile(path, content, options) {
   } catch (error) {
     await rm(staging, { force: true }).catch(() => {})
     throw error
-  }
-}
-
-/** Serialize operations on one absolute path. An operation may write directly under its own lock. */
-export async function runOrderedFileOperation(path, perform) {
-  const absolute = resolve(path)
-  const key = process.platform === 'win32' ? absolute.toLowerCase() : absolute
-  const previous = pendingWrites.get(key) ?? Promise.resolve()
-  const operation = previous.catch(() => {}).then(() => perform(absolute))
-  pendingWrites.set(key, operation)
-  try {
-    return await operation
-  } finally {
-    if (pendingWrites.get(key) === operation) pendingWrites.delete(key)
   }
 }
 

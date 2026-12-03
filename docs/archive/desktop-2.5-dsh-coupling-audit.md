@@ -4,7 +4,7 @@ Authoritative Desktop version: 6.1.0.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
-Lockfile SHA-256: `161619f6839cebe0cec54e31515f8e46dbc084602edbf345417f3b59043df90c`.
+Lockfile SHA-256: `d7e7113a751689dd3f2e25ca702227f212d5d68549b1cbeb8d95eac8e73a9dda`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -14,7 +14,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | --- | ---: |
 | public-stable | 494 |
 | public-experimental | 229 |
-| compatibility-patch | 85 |
+| compatibility-patch | 87 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -216,10 +216,12 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 18 | static-import | @deepseek-ai/dsh-session-query | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 19 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/capability-request.ts | 2 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 9 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/connector-routes.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/scoped-tencent-docs.ts | 2 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/scoped-tencent-docs.ts | 3 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/scoped-tencent-docs.ts | 70 | dynamic-import | @deepseek-ai/dsh-mcp-client | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/connectors/secret-vault.ts | 4 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/control-tool-approval.ts | 2 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 7 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/conversation-import-route.ts | 8 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
@@ -2462,7 +2464,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 17 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 89 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 91 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 21 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 23 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/mcp-sync/transaction.ts | 127 | DSH_HOME |
