@@ -166,6 +166,34 @@ test('indexes the latest title from the same log, including renames after the fi
   }
 })
 
+test('overlapping chunks of one message do not repeat a history result or consume its limit', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-overlap-'))
+  const scope = { principalId: 'alpha', source: 'desktop' } as AccessScope
+  // Both chunks contain the full excerpt around this match. The older message
+  // has the same excerpt but a different sequence number.
+  const tail = 'a'.repeat(99) + ' needle ' + 'b'.repeat(500)
+  const events = [tail, 'a'.repeat(8000) + tail].map((text, seq) => ({
+    type: 'user/message', seq, time: seq ? Date.now() : 1,
+    data: { source: { kind: 'user' }, content: [{ type: 'text', text }] },
+  }))
+  const service = new LocalSearchService(root, {
+    desktopScope: () => scope, ready: async () => {}, canAccess: () => ({ allowed: true }),
+    snapshot: () => ({ sessions: [{ sessionId: 'one', createdByPrincipalId: 'alpha' }] }),
+  } as never, {
+    listSessions: async () => [{ header: { id: 'one' } }],
+    readSession: async () => ({ session: { id: 'one' }, events }),
+  } as never, { list: () => [] } as never)
+  try {
+    await service.updateSession(scope, 'one' as never)
+    const { hits } = await service.searchSessions(scope, { query: 'needle', limit: 2 })
+    expect(hits.map(hit => hit.seq)).toEqual([1, 0])
+    expect(hits[0]?.excerpt).toBe(hits[1]?.excerpt)
+  } finally {
+    await service.dispose()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('missing and unreadable optional titles keep the empty display fallback', () => {
   expect(indexSessionTitle([])).toBe('')
   expect(indexSessionTitle([{ type: 'session/title', data: { title: 'Damaged metadata' } }] as never)).toBe('')

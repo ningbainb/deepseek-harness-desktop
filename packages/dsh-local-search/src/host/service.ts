@@ -290,15 +290,24 @@ export class LocalSearchService {
     const rows = await state.index.search(request.query, { ...request, namespace: 'sessions', vector, limit: 50 })
     if (!this.admitted(scope)) throw new SearchAccessError()
     if (request.workspaceId !== undefined) this.workspace(scope, request.workspaceId)
+    const seen = new Set<string>()
     const hits = rows
       .filter(row => row.sessionId !== undefined && this.ownsSession(scope, row.sessionId)
         && row.workspaceId === this.sessionWorkspace(row.sessionId)
         && (!row.workspaceId || this.authority.canAccess(scope, { kind: 'workspace', workspaceId: row.workspaceId as WorkspaceId }).allowed))
-      .slice(0, request.limit ?? 20).map(row => ({
+      .map(row => ({
         sessionId: row.sessionId!, workspaceId: row.workspaceId, seq: row.seq ?? 0, turn: row.turn ?? 0,
         title: row.title, excerpt: excerpt(row.text, request.query), timestamp: row.updatedAt,
         reasons: row.reasons, score: row.score,
       }))
+      .filter(hit => {
+        // Overlapping chunks can produce the same visible result. Keep the highest-ranked copy.
+        const key = JSON.stringify([hit.sessionId, hit.seq, hit.excerpt])
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .slice(0, request.limit ?? 20)
     return { hits, indexing: Boolean(state.sessionRefresh) }
   }
 
