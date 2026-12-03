@@ -1029,8 +1029,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-profile-migration.mjs | 245 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/verify-proxy-routing.mjs | 91 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-region-screenshot.mjs | 66 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 294 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 338 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 295 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-release-installer.mjs | 339 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 12 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 161 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-release-plugins.mjs | 409 | DSH_HOME |
@@ -2774,7 +2774,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | packages/dsh-web-ui-settings/tests/relay-connect.spec.ts | 77 | start |
 | session | apps/dsh-desktop/scripts/release-plugins-host-fixture.mjs | 108 | create |
 | session | apps/dsh-desktop/scripts/verify-describe-image-adaptation.mjs | 65 | create |
-| session | apps/dsh-desktop/scripts/verify-release-installer.mjs | 75 | get |
+| session | apps/dsh-desktop/scripts/verify-release-installer.mjs | 76 | get |
 | session | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 231 | create |
 | session | apps/dsh-desktop/src/conversation-import/session-bridge.mjs | 233 | get |
 | session | apps/dsh-desktop/test/conversation-import/batch-service.test.mjs | 50 | get |
@@ -2941,7 +2941,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | workspace | packages/dsh-checkpoints/src/host/service.ts | 100 | list |
 | workspace | packages/dsh-local-search/src/host/service.ts | 103 | list |
 | workspace | packages/dsh-local-search/src/host/service.ts | 112 | list |
-| workspace | packages/dsh-local-search/src/host/service.ts | 314 | list |
+| workspace | packages/dsh-local-search/src/host/service.ts | 323 | list |
 | workspace | packages/dsh-remote-web-ui/src/mobile-api-secure.ts | 382 | list |
 | workspace | packages/dsh-remote-web-ui/src/mobile/views/WorkspaceView.tsx | 4 | list |
 | workspace | packages/dsh-remote-web-ui/tests/mobile-gateway-peer.spec.ts | 22 | list |

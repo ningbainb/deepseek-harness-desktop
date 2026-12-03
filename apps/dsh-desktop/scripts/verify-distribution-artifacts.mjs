@@ -6,6 +6,7 @@ import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { defaultReleaseChannel } from '../src/release-manifest.mjs'
+import { desktopDistributionLayout, isDesktopDistributionArchive } from './desktop-distribution-layout.mjs'
 
 async function fileDigests(path) {
   const info = await lstat(path)
@@ -24,12 +25,9 @@ export async function verifyDistributionArtifacts({ directory, platform, version
   assert.ok(['darwin', 'linux'].includes(platform), 'distribution platform must be darwin or linux')
   assert.match(version, /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u, 'distribution version must be exact SemVer')
   assert.ok(['latest', 'stable', 'beta'].includes(channel), 'distribution channel must be stable/latest or beta')
-  const installer = platform === 'linux'
-    ? `DeepSeek-Harness-Desktop-${version}-amd64.deb`
-    : `DeepSeek-Harness-Desktop-${version}-arm64.dmg`
-  const updaterFile = platform === 'linux' ? installer : `DeepSeek-Harness-Desktop-${version}-arm64.zip`
+  const { arch, installer, updater: updaterFile } = desktopDistributionLayout(version)[platform]
   const expected = new Set([installer, updaterFile])
-  const candidates = (await readdir(directory)).filter(name => /^DeepSeek-Harness-Desktop-.*\.(?:deb|AppImage|dmg|zip)$/u.test(name))
+  const candidates = (await readdir(directory)).filter(isDesktopDistributionArchive)
   assert.deepEqual(candidates.toSorted(), [...expected].toSorted(), 'distribution must contain exactly one user installer and its required internal archive')
   if (platform === 'linux') {
     assert.equal((await readFile(join(directory, 'linux-unpacked', 'resources', 'package-type'), 'utf8')).trim(), 'deb', 'package-type must select DebUpdater')
@@ -54,7 +52,7 @@ export async function verifyDistributionArtifacts({ directory, platform, version
   assert.ok(seen.has(updaterFile), 'updater metadata must contain the selected archive')
   assert.equal(metadata.path, updaterFile, 'updater update path must select the platform payload')
   assert.equal(metadata.sha512, files.find(file => file.file === updaterFile).sha512, 'legacy updater checksum mismatch')
-  return { schemaVersion: 1, platform, arch: platform === 'linux' ? 'x64' : 'arm64', version, updaterFile, metadataFile, files }
+  return { schemaVersion: 1, platform, arch, version, updaterFile, metadataFile, files }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -64,7 +62,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   const directory = resolve(process.argv[3] ?? join(appDirectory, 'dist'))
   const channel = defaultReleaseChannel({ version: manifest.version, configuredChannel: process.env.DSH_DESKTOP_UPDATE_CHANNEL })
   const result = await verifyDistributionArtifacts({ directory, platform, version: manifest.version, channel: channel === 'beta' ? 'beta' : 'latest' })
-  const receipt = platform === 'linux' ? 'distribution-artifacts-linux-x64.json' : 'distribution-artifacts-macos-arm64.json'
+  const { receipt } = desktopDistributionLayout(manifest.version)[platform]
   await writeFile(join(directory, receipt), JSON.stringify({ ...result, sourceCommit: process.env.GITHUB_SHA ?? null }, null, 2) + '\n')
   console.log(`Verified one ${platform} user installer and matching updater payload at ${manifest.version}`)
 }

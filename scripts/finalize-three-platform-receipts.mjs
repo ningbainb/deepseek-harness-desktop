@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
+import { desktopDistributionLayout } from '../apps/dsh-desktop/scripts/desktop-distribution-layout.mjs'
 import { classifyDesktopReleaseMetadata } from './desktop-release-metadata.mjs'
 
 export const nativePlatforms = Object.freeze(['windows', 'macos', 'linux'])
@@ -11,23 +12,19 @@ export const preflightFile = 'preflight-receipt.json'
 const manifestFile = 'release-manifest.json'
 
 function releaseInventory(version, legacyAppImage = false) {
-  const setup = `DeepSeek-Harness-Desktop-Setup-${version}-x64.exe`
-  const base = `DeepSeek-Harness-Desktop-${version}`
-  const dmg = `${base}-arm64.dmg`
-  const zip = `${base}-arm64.zip`
-  const deb = `${base}-amd64.deb`
+  const { win32, darwin, linux } = desktopDistributionLayout(version)
   const groups = [
-    { files: [setup], sourceChecksum: combinedChecksumFile, receipt: 'SHA256SUMS-windows.txt' },
-    { files: [dmg, zip], sourceChecksum: 'SHA256SUMS-macos.txt', receipt: 'SHA256SUMS-macos.txt',
-      distribution: 'distribution-artifacts-macos-arm64.json' },
-    { files: [...(legacyAppImage ? [`${base}-x86_64.AppImage`] : []), deb],
-      sourceChecksum: 'SHA256SUMS-linux.txt', receipt: 'SHA256SUMS-linux.txt', distribution: 'distribution-artifacts-linux-x64.json' },
+    { files: [win32.installer], sourceChecksum: combinedChecksumFile, receipt: 'SHA256SUMS-windows.txt' },
+    { files: [darwin.installer, darwin.updater], sourceChecksum: 'SHA256SUMS-macos.txt', receipt: 'SHA256SUMS-macos.txt',
+      distribution: darwin.receipt },
+    { files: [...(legacyAppImage ? [linux.legacyInstaller] : []), linux.installer],
+      sourceChecksum: 'SHA256SUMS-linux.txt', receipt: 'SHA256SUMS-linux.txt', distribution: linux.receipt },
   ]
   const files = groups.flatMap(group => group.files)
   return {
     groups, files, windowsReceipt: groups[0].receipt,
-    userInstallers: files.filter(file => file !== zip), internalUpdaterFiles: [zip],
-    nativeArtifacts: [...files, `${setup}.blockmap`, 'latest.yml', manifestFile,
+    userInstallers: files.filter(file => file !== darwin.updater), internalUpdaterFiles: [darwin.updater],
+    nativeArtifacts: [...files, `${win32.installer}.blockmap`, 'latest.yml', manifestFile,
       ...groups.flatMap(group => group.distribution ? [group.sourceChecksum, group.distribution] : [group.sourceChecksum])],
   }
 }

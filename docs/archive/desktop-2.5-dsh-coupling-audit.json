@@ -8491,13 +8491,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-release-installer.mjs",
-      "line": 294,
+      "line": 295,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-release-installer.mjs",
-      "line": 338,
+      "line": 339,
       "operation": "DSH_HOME"
     },
     {
@@ -18961,7 +18961,7 @@
     {
       "category": "session",
       "path": "apps/dsh-desktop/scripts/verify-release-installer.mjs",
-      "line": 75,
+      "line": 76,
       "operation": "get"
     },
     {
@@ -19963,7 +19963,7 @@
     {
       "category": "workspace",
       "path": "packages/dsh-local-search/src/host/service.ts",
-      "line": 314,
+      "line": 323,
       "operation": "list"
     },
     {

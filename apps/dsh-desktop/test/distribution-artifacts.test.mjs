@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import test from 'node:test'
-import { stringify } from 'yaml'
+import { parse, stringify } from 'yaml'
+import { desktopDistributionLayout } from '../scripts/desktop-distribution-layout.mjs'
 import { verifyDistributionArtifacts } from '../scripts/verify-distribution-artifacts.mjs'
+import { resolvePlatformDownloads } from '../../../website/release-stats.mjs'
 
 const version = '5.3.0-rc.1'
 const digest = (bytes, algorithm = 'sha512', encoding = 'base64') => createHash(algorithm).update(bytes).digest(encoding)
@@ -47,10 +49,11 @@ test('macOS exposes only DMG as installer while the verified ZIP is an internal 
   assert.equal(result.updaterFile, state.names[1])
 })
 
-for (const mutation of ['duplicate-user-installer', 'wrong-package-type', 'wrong-version', 'wrong-hash', 'duplicate-metadata', 'wrong-update-path']) {
+for (const mutation of ['duplicate-user-installer', 'stale-archive', 'wrong-package-type', 'wrong-version', 'wrong-hash', 'duplicate-metadata', 'wrong-update-path']) {
   test(`distribution verification rejects ${mutation}`, async t => {
     const state = await fixture(t, 'linux')
     if (mutation === 'duplicate-user-installer') await writeFile(join(state.directory, `DeepSeek-Harness-Desktop-${version}-x86_64.AppImage`), 'obsolete archive')
+    if (mutation === 'stale-archive') await writeFile(join(state.directory, 'DeepSeek-Harness-Desktop-5.2.0-amd64.deb'), 'older archive')
     if (mutation === 'wrong-package-type') await writeFile(join(state.directory, 'linux-unpacked', 'resources', 'package-type'), 'AppImage')
     if (mutation === 'wrong-version') state.metadata.version = '5.2.0'
     if (mutation === 'wrong-hash') await writeFile(join(state.directory, state.names[0]), 'tampered')
@@ -65,4 +68,45 @@ test('missing macOS updater ZIP does not pass as a complete single-installer dis
   const state = await fixture(t, 'darwin')
   await rm(join(state.directory, state.names[1]))
   await assert.rejects(verifyDistributionArtifacts(state), /missing|ENOENT|archive/u)
+})
+
+test('the release layout matches native artifact names and exposes only user installers to the website', async () => {
+  const config = parse(await readFile(new URL('../electron-builder.yml', import.meta.url), 'utf8'))
+  const layout = desktopDistributionLayout('6.0.0')
+  const expand = (template, arch, ext) => template.replaceAll('${version}', '6.0.0').replaceAll('${arch}', arch).replaceAll('${ext}', ext)
+  assert.equal(layout.win32.installer, expand(config.nsis.artifactName, 'x64', 'exe'))
+  assert.equal(layout.darwin.installer, expand(config.dmg.artifactName, 'arm64', 'dmg'))
+  assert.equal(layout.darwin.updater, expand(config.mac.artifactName, 'arm64', 'zip'))
+  assert.equal(layout.linux.installer, expand(config.deb.artifactName, 'x64', 'deb'))
+  assert.equal(layout.linux.legacyInstaller, expand(config.appImage.artifactName, 'x64', 'AppImage'))
+  assert.equal(layout.win32.updater, layout.win32.installer)
+  assert.equal(layout.linux.updater, layout.linux.installer)
+  const href = name => 'https://example.test/' + name
+  const assets = [layout.win32.installer, layout.darwin.updater, layout.darwin.installer,
+    layout.linux.legacyInstaller, layout.linux.installer].map(name => ({ name, browser_download_url: href(name) }))
+  const release = { tag_name: 'desktop-v6.0.0', html_url: 'https://example.test/release', assets }
+  assert.deepEqual(resolvePlatformDownloads(release), {
+    'windows-x64': href(layout.win32.installer), 'macos-arm64': href(layout.darwin.installer), 'linux-x64': href(layout.linux.installer),
+  })
+  assert.equal(resolvePlatformDownloads({ ...release, assets: assets.filter(asset => asset.name !== layout.linux.installer) })['linux-x64'],
+    href(layout.linux.legacyInstaller))
+})
+
+test('each native upload includes the configured public assets and their receipts', async () => {
+  const { jobs } = parse(await readFile(new URL('../../../.github/workflows/desktop-three-platform-release.yml', import.meta.url), 'utf8'))
+  const { win32, darwin, linux } = desktopDistributionLayout('6.0.0')
+  const filesByJob = {
+    windows: [win32.installer, `${win32.installer}.blockmap`, 'latest.yml', 'SHA256SUMS.txt', 'release-manifest.json'],
+    macos: [darwin.installer, darwin.updater, darwin.receipt, 'SHA256SUMS-macos.txt'],
+    linux: [linux.installer, linux.receipt, 'SHA256SUMS-linux.txt'],
+  }
+  for (const [job, files] of Object.entries(filesByJob)) {
+    const upload = jobs[job].steps.find(step => step.uses === 'actions/upload-artifact@v4')
+    assert.ok(upload, `${job} must upload native artifacts`)
+    const patterns = upload.with.path.trim().split(/\r?\n/u).map(path => posix.basename(path))
+    for (const file of files) {
+      assert.ok(patterns.some(pattern => posix.matchesGlob(file, pattern)), `${job} upload must include ${file}`)
+    }
+    assert.ok(patterns.every(pattern => files.some(file => posix.matchesGlob(file, pattern))), `${job} uploads must match the expected cohort`)
+  }
 })

@@ -1,6 +1,7 @@
 import { access, readFile } from 'node:fs/promises'
 import path from 'node:path'
 import process from 'node:process'
+import { desktopDistributionLayout, stableWindowsInstallerVersions } from '../apps/dsh-desktop/scripts/desktop-distribution-layout.mjs'
 import { resolveMirroredDownload } from '../website/release-stats.mjs'
 
 const root = path.resolve(import.meta.dirname, '..')
@@ -115,10 +116,9 @@ export async function collectWebsiteErrors(html, expectedVersion) {
     }
   }
 
+  const expectedArtifact = desktopDistributionLayout(expectedVersion).win32.installer
   if (expectedVersion) {
-    const expectedArtifact = `DeepSeek-Harness-Desktop-Setup-${expectedVersion}-x64.exe`
-    const artifactVersions = [...html.matchAll(/DeepSeek-Harness-Desktop-Setup-(\d+\.\d+\.\d+)-x64\.exe/g)]
-      .map(match => match[1])
+    const artifactVersions = stableWindowsInstallerVersions(html)
     if (!html.includes(expectedArtifact)) errors.push(`website fallback installer must target ${expectedArtifact}`)
     for (const version of new Set(artifactVersions)) {
       if (version !== expectedVersion) errors.push(`website contains stale installer version ${version}; expected ${expectedVersion}`)
@@ -146,7 +146,7 @@ export async function collectWebsiteErrors(html, expectedVersion) {
     if (!/\balt=["'][^"']*["']/i.test(image[0])) errors.push(`image is missing alt text: ${image[0]}`)
   }
 
-  const officialInstaller = `https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v${expectedVersion}/DeepSeek-Harness-Desktop-Setup-${expectedVersion}-x64.exe`
+  const officialInstaller = `https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v${expectedVersion}/${expectedArtifact}`
   const mirrorInstaller = resolveMirroredDownload(officialInstaller)
   for (const match of html.matchAll(/<a\b[^>]*\bdata-download-source=["'][^"']+["'][^>]*>/gi)) {
     const [href] = collectAttributeValues(match[0], 'href')

@@ -32,7 +32,7 @@
 | 权限与身份 | 主 runtime 权限、renderer 权限、OS 凭据、远程配对和插件资源所有权分别在各自信任边界执行 | transport 中的 authPrincipal、远程 gate 和 isolation 测试 |
 | 名称与目录 | npm name 是包标识，目录和安装位置由 pnpm 提供；新插件和宿主/客户端半区遵循 packages/AGENTS.md | 导出的 packages 图、包级类型检查、dsh-imports:check |
 | 公共基础设施 | shared/tsdown.client.ts 管构建预设，family-package-manifests.mjs 管插件家族清单发现 | 发布、文档、链接、质量和运行时图测试 |
-| 三端正式版资产 | finalize-three-platform-receipts.mjs 管公开安装包、更新资源、平台校验凭据及公开清单。GitHub 工作流和转发布脚本调用该入口 | 三端工作流、发布凭据及转发布测试 |
+| 三端正式版资产 | desktop-distribution-layout.mjs 定义安装包、更新资源和原生分发凭据名称。finalize-three-platform-receipts.mjs 负责正式资产集合及公开清单 | 三端工作流、分发凭据、转发布及官网契约测试 |
 | 测试与交付 | 插件构建与单测、结构门禁、源码 Electron E2E、原生平台打包分层执行。发布验收以原生作业为准 | 根 verify、desktop:regression:e2e、三端 release 工作流 |
 
 状态模式、标识映射及回滚范围见[状态所有权清单](data-ownership.json)。传输与原生依赖另有[接口清单](transport-inventory.json)及[原生能力清单](native-dependency-inventory.json)。官方 runtime 与桌面壳的历史边界见[Runtime 决策](desktop-4-runtime-boundary.md)。
@@ -64,6 +64,7 @@
 21. nbfast 写入的工作区由当前会话确定。工具在等待文件队列和检查点后，重新核对会话、目录、设备、Host 沙箱与取消状态。只读预览沿用原接口，旧 Host 的权限查询继续由同一入口适配。
 22. 聚合来源拥有各自 Cordis 行的完整内容。生成器保留配置、顺序与禁用标志。功能基线使用 SDK 的 YAML 方言和补丁合成器判定有效挂载，另行检查插入 ID 重复及来源目录归属。Win Control 设置文件持有用户偏好，Profile 中的受管块提供桥接配置，运行时的显式会话授权属于 WinControlGate。独立安装器消费调用方提供的设置，Host 安装器在发布前读取当前值。偏好已保存而桥同步失败时，Host 返回含已保存值的部分成功回执，界面用同一入口重试。
 23. 三端发布预检、标签发布及转发布使用同一模块读取原生作业上传的资产和凭据。模块以原始平台校验记录和逐文件 SHA-256 生成公开清单。转发布叠加现有标签、运行次数和预检凭据校验，在修改下载目录前逐项核对证据。平台打包器负责原生格式、签名与更新器元数据。历史 AppImage 校验由旧清单接口显式启用。
+24. 原生分发检查、Windows 安装验收、发布汇总及官网静态检查共享安装载体命名和角色。测试展开 electron-builder 的文件名模板，核对 CI 上传规则及网站实际选择的下载项。独立发布的网站还能使用历史 AppImage，macOS ZIP 由更新器使用。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

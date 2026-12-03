@@ -10,6 +10,7 @@ import { promisify } from 'node:util'
 import { zstdCompressSync } from 'node:zlib'
 import { parseDocument } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
+import { desktopDistributionLayout } from './desktop-distribution-layout.mjs'
 import { runPackagedDesktop } from './packaged-smoke-runner.mjs'
 import { readSessionLogText } from './session-log-fixture.mjs'
 import { createInstalledUpgradeFixture } from './installed-upgrade-state-fixture.mjs'
@@ -271,10 +272,10 @@ async function main() {
   const previousVersion = previousInstallerVersion(process.env)
   const appDirectory = resolve(import.meta.dirname, '..')
   const version = JSON.parse(await readFile(join(appDirectory, 'package.json'), 'utf8')).version
-  const previousName = `DeepSeek-Harness-Desktop-Setup-${previousVersion}-x64.exe`
+  const previousName = desktopDistributionLayout(previousVersion).win32.installer
   const previousInstaller = join(previousDirectory, previousName)
   const previousDigest = installerChecksum(await readFile(previousInstaller), await readFile(join(previousDirectory, 'SHA256SUMS.txt'), 'utf8'), previousName)
-  const currentInstaller = join(appDirectory, 'dist', `DeepSeek-Harness-Desktop-Setup-${version}-x64.exe`)
+  const currentInstaller = join(appDirectory, 'dist', desktopDistributionLayout(version).win32.installer)
   const root = await mkdtemp(join(resolve(process.env.RUNNER_TEMP), 'dsh-real-setup-'))
   const evidence = { version, previousVersion, previousDigest, root, installations: [], results: [] }
   const execute = promisify(execFile)
