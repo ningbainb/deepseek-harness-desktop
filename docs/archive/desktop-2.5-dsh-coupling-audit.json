@@ -1801,10 +1801,19 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/connectors/connector-config-store.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-atomic-write",
+      "line": 4,
+      "typeOnly": false,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-atomic-write",
-      "line": 9,
+      "line": 10,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true
@@ -17111,7 +17120,7 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts",
-      "line": 91,
+      "line": 100,
       "operation": "DSH_HOME"
     },
     {
@@ -17207,7 +17216,7 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/connector-registry.spec.ts",
-      "line": 254,
+      "line": 412,
       "operation": "DSH_HOME"
     },
     {

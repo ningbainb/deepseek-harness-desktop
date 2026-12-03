@@ -14,7 +14,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | --- | ---: |
 | public-stable | 494 |
 | public-experimental | 229 |
-| compatibility-patch | 87 |
+| compatibility-patch | 88 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -216,7 +216,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 18 | static-import | @deepseek-ai/dsh-session-query | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/background-scheduler-runner.ts | 19 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/capability-request.ts | 2 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 9 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/connectors/connector-config-store.ts | 4 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 10 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/connector-routes.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/scoped-tencent-docs.ts | 2 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/connectors/scoped-tencent-docs.ts | 3 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | yes |
@@ -2464,7 +2465,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 17 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 91 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 100 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 21 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 23 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/mcp-sync/transaction.ts | 127 | DSH_HOME |
@@ -2480,7 +2481,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-desktop-compat/src/skin-state.ts | 166 | profileDir |
 | profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 45 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 48 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/tests/connector-registry.spec.ts | 254 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/tests/connector-registry.spec.ts | 412 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 39 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 40 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 20 | profileDir |

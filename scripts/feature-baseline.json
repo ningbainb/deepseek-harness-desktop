@@ -901,6 +901,7 @@
         "persistent-accessible-tools-toggle-keeps-workspaces-and-session-actions-visible",
         "office-mode-switch-and-connector-management-keep-native-conversation",
         "office-connector-credentials-preserve-concurrent-writes-and-masked-settings-snapshots",
+        "office-connector-config-merges-concurrent-profiles-and-rejects-stale-health-results",
         "connector-desktop-version-floors-follow-semver-precedence",
         "owner-can-confirm-on-demand-activation-of-the-pinned-tencent-docs-connector",
         "skin-rail-footer-grows-to-retain-every-action-and-account-menu",

@@ -5,10 +5,12 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
 import { loadBuiltinCatalog } from './builtin-catalog.ts'
+import { ConnectorConfigStore, type ConnectorConfigSnapshot } from './connector-config-store.ts'
 import { isConversationTencentDocs, TENCENT_DOCS_CAPABILITY, type ConversationConnector } from './conversation-connector.ts'
 import { ConnectorSecretVault } from './secret-vault.ts'
 import {
@@ -50,6 +52,13 @@ interface SkillRegistryLike {
     discover(): Promise<{ candidates: Array<Record<string, unknown>>; complete: boolean }>
     get(locator: unknown): Promise<Record<string, unknown> | undefined>
   }): () => void
+}
+
+interface VerificationTarget {
+  config: ConnectorUserConfig
+  configRevision?: string
+  credentials: string
+  request: symbol
 }
 
 interface SystemPromptLike {
@@ -101,6 +110,14 @@ function defaultUserConfig(entry: ConnectorCatalogEntry): ConnectorUserConfig {
     profiles: { default: { id: 'default' } },
     consentAccepted: false,
   }
+}
+
+function sameConnectionSettings(left: ConnectorUserConfig, right: ConnectorUserConfig): boolean {
+  return left.enabled === right.enabled && left.selectedDriverId === right.selectedDriverId &&
+    left.customBinaryPath === right.customBinaryPath && left.activeProfileId === right.activeProfileId &&
+    Boolean(left.consentAccepted) === Boolean(right.consentAccepted) && isDeepStrictEqual(
+      left.profiles[left.activeProfileId]?.nonSecretFields ?? {}, right.profiles[right.activeProfileId]?.nonSecretFields ?? {},
+    )
 }
 
 async function atomicWriteUtf8(filePath: string, content: string): Promise<void> {
@@ -715,26 +732,30 @@ export function classifyConnectorFailure(
 
 export class ConnectorRegistryService {
   private readonly homeDir: string
-  private readonly configPath: string
+  private readonly configStore: ConnectorConfigStore
   private readonly platform: NodeJS.Platform
   private readonly probeCli: NonNullable<ConnectorRegistryDeps['probeCli']>
   private readonly installRunner?: ConnectorRegistryDeps['installRunner']
   private readonly loginLauncher: NonNullable<ConnectorRegistryDeps['loginLauncher']>
   private readonly secretVault: ConnectorSecretVault
   private readonly catalog: ConnectorCatalogDocument
-  private persisted: ConnectorPersistedConfigFile = { version: 1, connectors: {} }
+  private configs: ConnectorPersistedConfigFile['connectors'] = {}
+  private configRevisions: Record<string, string> = {}
+  private configReadVersion = 0
+  private appliedConfigVersion = 0
   private statuses = new Map<string, ConnectorStatus>()
   private diagnostics = new Map<string, ConnectorDiagnosticResult>()
   private mcpDisposers = new Map<string, () => void>()
+  private pendingMcpMounts = new Map<string, symbol>()
+  private pendingVerifications = new Map<string, symbol>()
   private conversationConnectorVersion = 0
   private loginSessions = new Map<string, ConnectorLoginSession>()
   private loginChildren = new Map<string, LoginChildProcessLike>()
   private skillControl?: { invalidate(): void }
-  private loaded = false
 
   constructor(private readonly ctx: Context, deps: ConnectorRegistryDeps = {}) {
     this.homeDir = resolveConnectorsHome(deps.dshHome)
-    this.configPath = join(this.homeDir, 'connectors', 'config.json')
+    this.configStore = new ConnectorConfigStore(this.homeDir)
     this.platform = deps.platform ?? process.platform
     this.probeCli = deps.probeCli ?? defaultProbeCli
     this.installRunner = deps.installRunner
@@ -744,7 +765,7 @@ export class ConnectorRegistryService {
   }
 
   async init(): Promise<void> {
-    await this.ensureLoaded()
+    await this.refreshConfig()
     this.installSkillProvider()
     this.installPromptSection()
     await this.reconcileActiveConnectors()
@@ -759,55 +780,47 @@ export class ConnectorRegistryService {
       try { dispose() } catch {}
     }
     this.mcpDisposers.clear()
+    this.pendingMcpMounts.clear()
+    this.pendingVerifications.clear()
   }
 
-  private async ensureLoaded(): Promise<void> {
-    if (this.loaded) return
-    const raw = await readFile(this.configPath, 'utf8').catch((error) => {
-      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return undefined
-      return undefined
-    })
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as Partial<ConnectorPersistedConfigFile>
-        if (parsed.version === 1 && parsed.connectors && typeof parsed.connectors === 'object') {
-          this.persisted = { version: 1, connectors: parsed.connectors }
-        }
-      } catch {
-        this.persisted = { version: 1, connectors: {} }
-      }
-    }
+  private applyConfig(snapshot: ConnectorConfigSnapshot, version: number, updatedHere?: string): void {
+    if (version < this.appliedConfigVersion) return
+    const previous = this.configs
+    this.configs = snapshot.connectors
+    this.configRevisions = snapshot.revisions ?? {}
+    this.appliedConfigVersion = version
     for (const entry of this.catalog.connectors) {
-      const cfg = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
-      this.persisted.connectors[entry.id] = cfg
-      this.statuses.set(entry.id, cfg.enabled ? 'installed_unauthenticated' : 'not_installed')
+      const cfg = this.currentConfig(entry)
+      if (!this.statuses.has(entry.id)) {
+        this.statuses.set(entry.id, cfg.enabled ? 'installed_unauthenticated' : 'not_installed')
+        continue
+      }
+      if (entry.id === updatedHere || sameConnectionSettings(previous[entry.id] ?? defaultUserConfig(entry), cfg)) continue
+      this.statuses.set(entry.id, cfg.enabled ? 'installed_unauthenticated' : 'disabled')
+      this.diagnostics.delete(entry.id)
+      this.unmountMcp(entry.id)
+      this.skillControl?.invalidate()
     }
-    this.loaded = true
   }
 
-  private async saveConfig(): Promise<void> {
-    const sanitized: ConnectorPersistedConfigFile = { version: 1, connectors: {} }
-    for (const [id, cfg] of Object.entries(this.persisted.connectors)) {
-      const profiles: ConnectorUserConfig['profiles'] = {}
-      for (const [pid, profile] of Object.entries(cfg.profiles ?? {})) {
-        profiles[pid] = {
-          id: pid,
-          ...(profile.label ? { label: profile.label } : {}),
-          ...(profile.accountLabel ? { accountLabel: profile.accountLabel } : {}),
-          ...(profile.nonSecretFields ? { nonSecretFields: { ...profile.nonSecretFields } } : {}),
-        }
-      }
-      sanitized.connectors[id] = {
-        enabled: Boolean(cfg.enabled),
-        selectedDriverId: cfg.selectedDriverId,
-        customBinaryPath: cfg.customBinaryPath,
-        activeProfileId: cfg.activeProfileId || 'default',
-        profiles,
-        consentAccepted: Boolean(cfg.consentAccepted),
-        ...(cfg.pinnedVersion ? { pinnedVersion: cfg.pinnedVersion } : {}),
-      }
-    }
-    await atomicWriteUtf8(this.configPath, `${JSON.stringify(sanitized, null, 2)}\n`)
+  private async refreshConfig({ afterWrites = false } = {}): Promise<boolean> {
+    const version = ++this.configReadVersion
+    const snapshot = await this.configStore.snapshot({ afterWrites })
+    if (!snapshot) return false
+    // An ordered read can wait behind a commit while ordinary reads see older bytes.
+    this.applyConfig(snapshot, afterWrites ? ++this.configReadVersion : version)
+    return true
+  }
+
+  private currentConfig(entry: ConnectorCatalogEntry): ConnectorUserConfig {
+    return this.configs[entry.id] ?? defaultUserConfig(entry)
+  }
+
+  private async updateConfig(entry: ConnectorCatalogEntry, change: (current: ConnectorUserConfig) => ConnectorUserConfig | Promise<ConnectorUserConfig>): Promise<ConnectorUserConfig> {
+    const snapshot = await this.configStore.update(entry.id, current => change(current ?? defaultUserConfig(entry)))
+    this.applyConfig(snapshot, ++this.configReadVersion, entry.id)
+    return snapshot.connectors[entry.id]
   }
 
   private activeDriverFor(entry: ConnectorCatalogEntry, config: ConnectorUserConfig): ConnectorDriverSpec {
@@ -827,20 +840,24 @@ export class ConnectorRegistryService {
       this.skillControl = control
       return {
         name: 'desktop-connectors',
-        discover: async () => ({
-          complete: true,
-          candidates: this.connectedEntries().map((item) => ({
-            name: `connector-${item.entry.id}`,
-            description: `${item.entry.name.zh} (${item.entry.name.en}): ${item.entry.summary.zh}`,
-            whenToUse: item.entry.examples.map(ex => ex.prompt.zh).join(' / '),
-            invocation: { modelInvocable: true, userInvocable: true },
-            source: 'bundled',
-            provider: 'desktop-connectors',
-            rank: 550,
-            locator: item.entry.id,
-          })),
-        }),
+        discover: async () => {
+          await this.refreshConfig()
+          return {
+            complete: true,
+            candidates: this.connectedEntries().map(item => ({
+              name: `connector-${item.entry.id}`,
+              description: `${item.entry.name.zh} (${item.entry.name.en}): ${item.entry.summary.zh}`,
+              whenToUse: item.entry.examples.map(ex => ex.prompt.zh).join(' / '),
+              invocation: { modelInvocable: true, userInvocable: true },
+              source: 'bundled',
+              provider: 'desktop-connectors',
+              rank: 550,
+              locator: item.entry.id,
+            })),
+          }
+        },
         get: async (locator) => {
+          await this.refreshConfig()
           const item = this.connectedEntries().find(candidate => candidate.entry.id === locator)
           if (!item) return undefined
           const guide = item.entry.auth.guideSteps.zh.join('\n')
@@ -878,7 +895,7 @@ export class ConnectorRegistryService {
 
   private async reconcileActiveConnectors(): Promise<void> {
     for (const entry of this.catalog.connectors) {
-      const cfg = this.persisted.connectors[entry.id]
+      const cfg = this.currentConfig(entry)
       if (!cfg?.enabled) {
         this.unmountMcp(entry.id)
         continue
@@ -890,42 +907,51 @@ export class ConnectorRegistryService {
     this.skillControl?.invalidate()
   }
 
-  private async mountMcpIfApplicable(entry: ConnectorCatalogEntry, cfg: ConnectorUserConfig): Promise<void> {
+  private async connectionIsCurrent(entry: ConnectorCatalogEntry, config: ConnectorUserConfig, verification?: VerificationTarget): Promise<boolean> {
+    if (verification && await this.secretVault.profileRevision(entry.id, config.activeProfileId) !== verification.credentials) return false
+    return await this.refreshConfig() && sameConnectionSettings(config, this.currentConfig(entry)) &&
+      (!verification || (this.configRevisions[entry.id] === verification.configRevision &&
+        this.pendingVerifications.get(entry.id) === verification.request))
+  }
+
+  private async mountMcpIfApplicable(entry: ConnectorCatalogEntry, cfg: ConnectorUserConfig, verification?: VerificationTarget): Promise<boolean> {
     const driver = this.activeDriverFor(entry, cfg)
     const mcpManager = (this.ctx as { get?: (key: string) => unknown }).get?.('mcpManager') as McpManagerLike | undefined
-    if (!mcpManager?.register) return
-    this.unmountMcp(entry.id)
+    if (!mcpManager?.register) return true
+    if (driver.kind !== 'mcp-remote' && driver.kind !== 'mcp-stdio') {
+      if (!await this.connectionIsCurrent(entry, cfg, verification)) return false
+      this.unmountMcp(entry.id)
+      return true
+    }
+    const request = Symbol()
+    this.pendingMcpMounts.set(entry.id, request)
     const serverName = `connector_${entry.id}`
     const profileId = cfg.activeProfileId || 'default'
     const nonSecretFields = cfg.profiles?.[profileId]?.nonSecretFields
-    if (driver.kind === 'mcp-remote') {
-      const headers = await this.secretVault.resolveTemplates(driver.headersTemplate ?? {}, entry.id, profileId, nonSecretFields)
-      const dispose = mcpManager.register(serverName, {
-        transport: 'streamable-http',
-        url: driver.url,
-        headers,
-        toolLoading: driver.toolLoading ?? 'on-demand',
-        startupTimeoutMs: entry.healthCheck.timeoutMs ?? 15000,
-      })
-      this.mcpDisposers.set(entry.id, dispose)
-    } else if (driver.kind === 'mcp-stdio') {
-      const resolvedEnv = await this.secretVault.resolveTemplates(driver.envTemplate ?? {}, entry.id, profileId, nonSecretFields)
-      const binDir = await ensureManagedNodeShim(this.homeDir, this.platform).catch(() => join(this.homeDir, 'connectors', 'bin'))
-      const env = { ...withManagedBinPath(process.env, binDir, this.platform), ...resolvedEnv } as Record<string, string>
-      const managedCommand = findManagedBinary(this.homeDir, entry.id, driver.command, this.platform)
-      const dispose = mcpManager.register(serverName, {
-        transport: 'stdio',
-        command: managedCommand ?? driver.command,
-        args: driver.args,
-        env,
-        toolLoading: driver.toolLoading ?? 'on-demand',
-        startupTimeoutMs: entry.healthCheck.timeoutMs ?? 15000,
-      })
-      this.mcpDisposers.set(entry.id, dispose)
+    const options = { toolLoading: driver.toolLoading ?? 'on-demand', startupTimeoutMs: entry.healthCheck.timeoutMs ?? 15_000 } as const
+    try {
+      let registration: Parameters<NonNullable<McpManagerLike['register']>>[1]
+      if (driver.kind === 'mcp-remote') {
+        const headers = await this.secretVault.resolveTemplates(driver.headersTemplate ?? {}, entry.id, profileId, nonSecretFields)
+        registration = { ...options, transport: 'streamable-http', url: driver.url, headers }
+      } else {
+        const resolvedEnv = await this.secretVault.resolveTemplates(driver.envTemplate ?? {}, entry.id, profileId, nonSecretFields)
+        const binDir = await ensureManagedNodeShim(this.homeDir, this.platform).catch(() => join(this.homeDir, 'connectors', 'bin'))
+        const env = { ...withManagedBinPath(process.env, binDir, this.platform), ...resolvedEnv } as Record<string, string>
+        const managedCommand = findManagedBinary(this.homeDir, entry.id, driver.command, this.platform)
+        registration = { ...options, transport: 'stdio', command: managedCommand ?? driver.command, args: driver.args, env }
+      }
+      if (!await this.connectionIsCurrent(entry, cfg, verification) || this.pendingMcpMounts.get(entry.id) !== request) return false
+      this.unmountMcp(entry.id)
+      this.mcpDisposers.set(entry.id, mcpManager.register(serverName, registration))
+      return true
+    } finally {
+      if (this.pendingMcpMounts.get(entry.id) === request) this.pendingMcpMounts.delete(entry.id)
     }
   }
 
   private unmountMcp(connectorId: string): void {
+    this.pendingMcpMounts.delete(connectorId)
     const existing = this.mcpDisposers.get(connectorId)
     if (!existing) return
     this.mcpDisposers.delete(connectorId)
@@ -935,7 +961,7 @@ export class ConnectorRegistryService {
   private connectedEntries(): ConnectorRuntimeItem[] {
     return this.catalog.connectors
       .map((entry) => {
-        const config = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
+        const config = this.currentConfig(entry)
         const status = this.statuses.get(entry.id) ?? (config.enabled ? 'installed_unauthenticated' : 'not_installed')
         return {
           entry,
@@ -949,9 +975,9 @@ export class ConnectorRegistryService {
   }
 
   async snapshot(): Promise<ConnectorStateSnapshot> {
-    await this.ensureLoaded()
+    await this.refreshConfig()
     const items: ConnectorRuntimeItem[] = this.catalog.connectors.map(entry => {
-      const config = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
+      const config = this.currentConfig(entry)
       const status = this.statuses.get(entry.id) ?? 'not_installed'
       return {
         entry,
@@ -973,9 +999,12 @@ export class ConnectorRegistryService {
   }
 
   async detectEnvironment(connectorId: string): Promise<ConnectorEnvironmentDiagnostic> {
-    await this.ensureLoaded()
+    await this.refreshConfig()
     const entry = this.getEntryOrThrow(connectorId)
-    const cfg = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
+    return this.detectEnvironmentFor(entry, this.currentConfig(entry))
+  }
+
+  private async detectEnvironmentFor(entry: ConnectorCatalogEntry, cfg: ConnectorUserConfig): Promise<ConnectorEnvironmentDiagnostic> {
     const driver = this.activeDriverFor(entry, cfg)
 
     if (driver.kind === 'mcp-remote') {
@@ -1022,9 +1051,9 @@ export class ConnectorRegistryService {
   }
 
   async installConnector(connectorId: string): Promise<ConnectorInstallResult> {
-    await this.ensureLoaded()
+    await this.refreshConfig()
     const entry = this.getEntryOrThrow(connectorId)
-    const cfg = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
+    const cfg = this.currentConfig(entry)
     const driver = this.activeDriverFor(entry, cfg)
 
     if (driver.kind === 'mcp-remote') {
@@ -1049,23 +1078,19 @@ export class ConnectorRegistryService {
         ].join('\n')
         await atomicWriteUtf8(skillMdPath, skillDoc)
       }
-      cfg.enabled = true
-      this.persisted.connectors[entry.id] = cfg
+      await this.updateConfig(entry, current => ({ ...current, enabled: true }))
       if (this.statuses.get(entry.id) === 'not_installed' || this.statuses.get(entry.id) === 'disabled') {
         this.statuses.set(entry.id, 'installed_unauthenticated')
       }
-      await this.saveConfig()
       return { ok: true, installed: true, sourceUsed: 'managed-skill' }
     }
 
-    const existingEnv = await this.detectEnvironment(entry.id)
+    const existingEnv = await this.detectEnvironmentFor(entry, cfg)
     if (existingEnv.installed) {
-      cfg.enabled = true
-      this.persisted.connectors[entry.id] = cfg
+      await this.updateConfig(entry, current => ({ ...current, enabled: true }))
       if (this.statuses.get(entry.id) === 'not_installed' || this.statuses.get(entry.id) === 'disabled') {
         this.statuses.set(entry.id, 'installed_unauthenticated')
       }
-      await this.saveConfig()
       return {
         ok: true,
         installed: true,
@@ -1115,17 +1140,15 @@ export class ConnectorRegistryService {
       }
     }
 
-    const afterEnv = await this.detectEnvironment(entry.id)
+    const afterEnv = await this.detectEnvironmentFor(entry, cfg)
     const binaryPath = afterEnv.binaryPath ?? runResult.binaryPath
     const installed = afterEnv.installed || Boolean(binaryPath)
     if (installed) {
-      cfg.enabled = true
-      this.persisted.connectors[entry.id] = cfg
+      await this.updateConfig(entry, current => ({ ...current, enabled: true }))
       if (this.statuses.get(entry.id) !== 'connected') {
         this.statuses.set(entry.id, 'installed_unauthenticated')
       }
       this.diagnostics.delete(entry.id)
-      await this.saveConfig()
     }
     return {
       ok: installed,
@@ -1156,48 +1179,45 @@ export class ConnectorRegistryService {
       consentAccepted?: boolean
     },
   ): Promise<ConnectorStateSnapshot> {
-    await this.ensureLoaded()
     const entry = this.getEntryOrThrow(connectorId)
-    const current = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
-    const nextDriver = patch.selectedDriverId && entry.drivers.some(d => d.id === patch.selectedDriverId)
-      ? patch.selectedDriverId
-      : current.selectedDriverId ?? entry.drivers[0].id
-    const profileId = patch.activeProfileId?.trim() || current.activeProfileId || 'default'
-    const existingProfile = current.profiles[profileId] ?? { id: profileId }
-    const mergedFields = { ...existingProfile.nonSecretFields }
-    if (patch.nonSecretFields) {
-      const allowedNonSecret = new Set((entry.auth.fields ?? []).filter(f => !f.secret).map(f => f.key))
-      for (const [key, val] of Object.entries(patch.nonSecretFields)) {
-        if (allowedNonSecret.has(key) && typeof val === 'string') {
-          mergedFields[key] = val
+    const nextConfig = await this.updateConfig(entry, async current => {
+      const nextDriver = patch.selectedDriverId && entry.drivers.some(d => d.id === patch.selectedDriverId)
+        ? patch.selectedDriverId
+        : current.selectedDriverId ?? entry.drivers[0].id
+      const profileId = patch.activeProfileId?.trim() || current.activeProfileId || 'default'
+      const existingProfile = current.profiles[profileId] ?? { id: profileId }
+      const mergedFields = { ...existingProfile.nonSecretFields }
+      if (patch.nonSecretFields) {
+        const allowedNonSecret = new Set((entry.auth.fields ?? []).filter(f => !f.secret).map(f => f.key))
+        for (const [key, val] of Object.entries(patch.nonSecretFields)) {
+          if (allowedNonSecret.has(key) && typeof val === 'string') mergedFields[key] = val
         }
       }
-    }
-    if (patch.secretFields) {
-      const allowedSecrets = new Set((entry.auth.fields ?? []).filter(f => f.secret).map(f => f.key))
-      for (const [key, val] of Object.entries(patch.secretFields)) {
-        if (allowedSecrets.has(key) && typeof val === 'string' && val.trim().length > 0) {
-          await this.secretVault.setSecret(entry.id, profileId, key, val)
+      if (patch.secretFields) {
+        const allowedSecrets = new Set((entry.auth.fields ?? []).filter(f => f.secret).map(f => f.key))
+        for (const [key, val] of Object.entries(patch.secretFields)) {
+          if (allowedSecrets.has(key) && typeof val === 'string' && val.trim().length > 0) {
+            await this.secretVault.setSecret(entry.id, profileId, key, val)
+          }
         }
       }
-    }
-    const nextConfig: ConnectorUserConfig = {
-      ...current,
-      ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
-      selectedDriverId: nextDriver,
-      ...(patch.customBinaryPath !== undefined ? { customBinaryPath: patch.customBinaryPath.trim() } : {}),
-      activeProfileId: profileId,
-      ...(patch.consentAccepted !== undefined ? { consentAccepted: Boolean(patch.consentAccepted) } : {}),
-      profiles: {
-        ...current.profiles,
-        [profileId]: {
-          ...existingProfile,
-          ...(patch.accountLabel !== undefined ? { accountLabel: patch.accountLabel } : {}),
-          nonSecretFields: mergedFields,
+      return {
+        ...current,
+        ...(patch.enabled !== undefined ? { enabled: Boolean(patch.enabled) } : {}),
+        selectedDriverId: nextDriver,
+        ...(patch.customBinaryPath !== undefined ? { customBinaryPath: patch.customBinaryPath.trim() } : {}),
+        activeProfileId: profileId,
+        ...(patch.consentAccepted !== undefined ? { consentAccepted: Boolean(patch.consentAccepted) } : {}),
+        profiles: {
+          ...current.profiles,
+          [profileId]: {
+            ...existingProfile,
+            ...(patch.accountLabel !== undefined ? { accountLabel: patch.accountLabel } : {}),
+            nonSecretFields: mergedFields,
+          },
         },
-      },
-    }
-    this.persisted.connectors[entry.id] = nextConfig
+      }
+    })
     if (entry.id === TENCENT_DOCS_CAPABILITY) this.conversationConnectorVersion++
     if (!nextConfig.enabled) {
       this.statuses.set(entry.id, 'disabled')
@@ -1205,7 +1225,6 @@ export class ConnectorRegistryService {
     } else if (this.statuses.get(entry.id) === 'disabled' || this.statuses.get(entry.id) === 'not_installed') {
       this.statuses.set(entry.id, 'installed_unauthenticated')
     }
-    await this.saveConfig()
     if (nextConfig.enabled && this.statuses.get(entry.id) === 'connected') {
       await this.mountMcpIfApplicable(entry, nextConfig)
     }
@@ -1214,9 +1233,9 @@ export class ConnectorRegistryService {
   }
 
   async startLogin(connectorId: string): Promise<ConnectorLoginSession> {
-    await this.ensureLoaded()
+    await this.refreshConfig()
     const entry = this.getEntryOrThrow(connectorId)
-    const cfg = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
+    const cfg = this.currentConfig(entry)
     const driver = this.activeDriverFor(entry, cfg)
 
     if (driver.kind === 'mcp-remote' || entry.auth.mode !== 'cli-native' || !entry.auth.cliLoginCommand?.length) {
@@ -1235,7 +1254,7 @@ export class ConnectorRegistryService {
       return { ...session }
     }
 
-    const env = await this.detectEnvironment(entry.id)
+    const env = await this.detectEnvironmentFor(entry, cfg)
     if (!env.installed || !env.binaryPath) {
       const failed: ConnectorLoginSession = {
         connectorId: entry.id,
@@ -1372,7 +1391,7 @@ export class ConnectorRegistryService {
   }
 
   async getLoginStatus(connectorId: string): Promise<ConnectorLoginSession> {
-    await this.ensureLoaded()
+    await this.refreshConfig()
     const entry = this.getEntryOrThrow(connectorId)
     const existing = this.loginSessions.get(entry.id)
     if (existing) return { ...existing }
@@ -1388,17 +1407,36 @@ export class ConnectorRegistryService {
     connectorId: string,
     opts: { simulateOutcome?: 'ok' | string } = {},
   ): Promise<ConnectorDiagnosticResult> {
-    await this.ensureLoaded()
     const entry = this.getEntryOrThrow(connectorId)
-    const cfg = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
-    cfg.enabled = true
-    this.persisted.connectors[entry.id] = cfg
+    const request = Symbol()
+    this.pendingVerifications.set(entry.id, request)
+    try {
+      return await this.verifyConnectionFor(entry, opts, request)
+    } finally {
+      if (this.pendingVerifications.get(entry.id) === request) this.pendingVerifications.delete(entry.id)
+    }
+  }
+
+  private async verifyConnectionFor(
+    entry: ConnectorCatalogEntry, opts: { simulateOutcome?: 'ok' | string }, request: symbol,
+  ): Promise<ConnectorDiagnosticResult> {
+    await this.refreshConfig({ afterWrites: true })
+    const cfg = this.currentConfig(entry)
+    const verification: VerificationTarget = {
+      config: cfg,
+      configRevision: this.configRevisions[entry.id],
+      credentials: await this.secretVault.profileRevision(entry.id, cfg.activeProfileId),
+      request,
+    }
     const checkedAt = new Date().toISOString()
-    const env = await this.detectEnvironment(connectorId)
+    if (this.pendingVerifications.get(entry.id) !== request) return this.currentDiagnostic(entry, checkedAt)
+    const env = await this.detectEnvironmentFor(entry, cfg)
     const profileId = cfg.activeProfileId || 'default'
 
     let ok = true
     let rawError = ''
+    let mountedForProbe = false
+    let testedMount: (() => void) | undefined
     if (opts.simulateOutcome && opts.simulateOutcome !== 'ok') {
       ok = false
       rawError = opts.simulateOutcome
@@ -1427,10 +1465,7 @@ export class ConnectorRegistryService {
           },
           environment: env,
         }
-        this.statuses.set(entry.id, 'installed_unauthenticated')
-        this.diagnostics.set(entry.id, result)
-        await this.saveConfig()
-        return result
+        return this.publishDiagnostic(entry, verification, result)
       }
 
       if (entry.healthCheck.kind === 'cli-command') {
@@ -1450,10 +1485,16 @@ export class ConnectorRegistryService {
           if (!probe.ok) rawError = probe.stderr || probe.stdout || 'CLI health check failed'
         }
       } else if (entry.healthCheck.kind === 'mcp-probe') {
-        await this.mountMcpIfApplicable(entry, cfg)
+        mountedForProbe = await this.mountMcpIfApplicable(entry, cfg, verification)
+        if (!mountedForProbe) return this.currentDiagnostic(entry, checkedAt)
+        testedMount = this.mcpDisposers.get(entry.id)
         const mcpManager = (this.ctx as { get?: (key: string) => unknown }).get?.('mcpManager') as McpManagerLike | undefined
         if (mcpManager?.probe) {
-          const res = await mcpManager.probe(`connector_${entry.id}`)
+          let res: Awaited<ReturnType<NonNullable<McpManagerLike['probe']>>>
+          try { res = await mcpManager.probe(`connector_${entry.id}`) } catch (error) {
+            if (!cfg.enabled) this.unmountTestedMcp(entry.id, testedMount)
+            throw error
+          }
           if (res && res.ok === false) {
             ok = false
             rawError = res.error ?? 'MCP probe failed'
@@ -1463,16 +1504,14 @@ export class ConnectorRegistryService {
     }
 
     if (ok) {
-      await this.mountMcpIfApplicable(entry, cfg)
-      this.statuses.set(entry.id, 'connected')
       const result: ConnectorDiagnosticResult = { status: 'connected', checkedAt, environment: env }
-      this.diagnostics.set(entry.id, result)
-      await this.saveConfig()
-      this.skillControl?.invalidate()
-      return result
+      if (!mountedForProbe) {
+        if (!await this.mountMcpIfApplicable(entry, cfg, verification)) return this.currentDiagnostic(entry, checkedAt)
+        testedMount = this.mcpDisposers.get(entry.id)
+      }
+      return this.publishDiagnostic(entry, verification, result, testedMount)
     }
 
-    this.unmountMcp(entry.id)
     const classified = env.installed === false && !opts.simulateOutcome
       ? {
           status: 'not_installed' as const,
@@ -1480,7 +1519,6 @@ export class ConnectorRegistryService {
           friendlyFix: { zh: '请在向导中安装官方 CLI，或在高级配置中填写绝对路径。', en: 'Install the official CLI or set its absolute executable path in Advanced settings.' },
         }
       : classifyConnectorFailure(entry, rawError)
-    this.statuses.set(entry.id, classified.status)
     const result: ConnectorDiagnosticResult = {
       status: classified.status,
       checkedAt,
@@ -1489,17 +1527,49 @@ export class ConnectorRegistryService {
       rawError: rawError.slice(0, 1000),
       environment: env,
     }
+    return this.publishDiagnostic(entry, verification, result, testedMount)
+  }
+
+  private currentDiagnostic(entry: ConnectorCatalogEntry, checkedAt: string): ConnectorDiagnosticResult {
+    return this.diagnostics.get(entry.id) ?? { status: this.statuses.get(entry.id) ?? 'not_installed', checkedAt }
+  }
+
+  private unmountTestedMcp(id: string, tested: (() => void) | undefined): void {
+    if (tested && this.mcpDisposers.get(id) === tested) this.unmountMcp(id)
+  }
+
+  private async publishDiagnostic(entry: ConnectorCatalogEntry, verification: VerificationTarget, result: ConnectorDiagnosticResult, tested?: () => void): Promise<ConnectorDiagnosticResult> {
+    let accepted = false
+    try {
+      const snapshot = await this.configStore.update(entry.id, async (stored, revision) => {
+        const current = stored ?? defaultUserConfig(entry)
+        if (revision !== verification.configRevision || !sameConnectionSettings(verification.config, current) ||
+            await this.secretVault.profileRevision(entry.id, current.activeProfileId) !== verification.credentials ||
+            this.pendingVerifications.get(entry.id) !== verification.request) return undefined
+        accepted = true
+        return { ...current, enabled: true }
+      })
+      this.applyConfig(snapshot, ++this.configReadVersion, accepted ? entry.id : undefined)
+    } catch (error) {
+      this.unmountTestedMcp(entry.id, tested)
+      throw error
+    }
+    if (!accepted || this.pendingVerifications.get(entry.id) !== verification.request) {
+      this.unmountTestedMcp(entry.id, tested)
+      return this.currentDiagnostic(entry, result.checkedAt)
+    }
+    if (result.status !== 'connected') this.unmountMcp(entry.id)
+    this.statuses.set(entry.id, result.status)
     this.diagnostics.set(entry.id, result)
-    await this.saveConfig()
     this.skillControl?.invalidate()
     return result
   }
 
   async conversationConnector(): Promise<ConversationConnector> {
-    await this.ensureLoaded()
+    if (!await this.refreshConfig()) return { state: 'unavailable' }
     const entry = this.catalog.connectors.find(item => item.id === TENCENT_DOCS_CAPABILITY)
     if (!entry || !entry.platforms.includes(this.platform as 'win32' | 'darwin' | 'linux')) return { state: 'unavailable' }
-    const config = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
+    const config = this.currentConfig(entry)
     if (!isConversationTencentDocs({ entry, config, activeDriver: this.activeDriverFor(entry, config) })) return { state: 'unavailable' }
     const credential = await this.secretVault.secretRevision(entry.id, 'default', 'token')
     const status = this.statuses.get(entry.id)
@@ -1519,15 +1589,12 @@ export class ConnectorRegistryService {
   }
 
   async disconnect(connectorId: string): Promise<ConnectorStateSnapshot> {
-    await this.ensureLoaded()
     const entry = this.getEntryOrThrow(connectorId)
-    const current = this.persisted.connectors[entry.id] ?? defaultUserConfig(entry)
-    this.persisted.connectors[entry.id] = { ...current, enabled: false }
+    await this.updateConfig(entry, current => ({ ...current, enabled: false }))
     if (entry.id === TENCENT_DOCS_CAPABILITY) this.conversationConnectorVersion++
     this.statuses.set(entry.id, 'disabled')
     this.unmountMcp(entry.id)
     this.diagnostics.delete(entry.id)
-    await this.saveConfig()
     this.skillControl?.invalidate()
     return this.snapshot()
   }

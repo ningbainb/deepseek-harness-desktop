@@ -29,6 +29,164 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
     }
   })
 
+  it('preserves edits to different connectors across two live registries', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-shared-config-'))
+    dirs.push(dir)
+    const first = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    const second = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    await Promise.all([first.init(), second.init()])
+    await first.configure('tencent-docs', { accountLabel: '腾讯团队', consentAccepted: true })
+    await second.configure('yuque', { accountLabel: '语雀团队' })
+    const reopened = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    for (const service of [first, second, reopened]) {
+      const { items } = await service.snapshot()
+      expect(items.find(item => item.entry.id === 'tencent-docs')?.config.profiles.default.accountLabel).toBe('腾讯团队')
+      expect(items.find(item => item.entry.id === 'yuque')?.config.profiles.default.accountLabel).toBe('语雀团队')
+    }
+  })
+
+  it('merges profile edits and keeps each secret with its requested profile', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-shared-profiles-'))
+    dirs.push(dir)
+    const first = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    const second = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    await Promise.all([first.init(), second.init()])
+    await Promise.all([
+      first.configure('tencent-docs', { activeProfileId: 'a', accountLabel: '甲组', secretFields: { token: 'fixture-value-a' } }),
+      second.configure('tencent-docs', { activeProfileId: 'b', accountLabel: '乙组', secretFields: { token: 'fixture-value-b' } }),
+    ])
+    const { items } = await first.snapshot()
+    const config = items.find(item => item.entry.id === 'tencent-docs')?.config
+    expect(config?.profiles.a?.accountLabel).toBe('甲组')
+    expect(config?.profiles.b?.accountLabel).toBe('乙组')
+    const vault = new ConnectorSecretVault(dir)
+    expect(await vault.getSecret('tencent-docs', 'a', 'token')).toBe('fixture-value-a')
+    expect(await vault.getSecret('tencent-docs', 'b', 'token')).toBe('fixture-value-b')
+  })
+
+  it.each([
+    { change: 'disconnect', enabled: false, status: 'disabled' },
+    { change: 'rotate credential', enabled: true, status: 'installed_unauthenticated' },
+  ])('does not accept an obsolete health check after another registry invokes $change', async ({ change, enabled, status }) => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-stale-probe-'))
+    dirs.push(dir)
+    const ctx = new Context()
+    const probeStarted = Promise.withResolvers<void>()
+    const releaseProbe = Promise.withResolvers<{ ok: boolean }>()
+    const dispose = vi.fn()
+    const mcpManager = {
+      register: vi.fn(() => dispose),
+      probe: vi.fn(async () => { probeStarted.resolve(); return releaseProbe.promise }),
+    }
+    ctx.provide('mcpManager' as never, mcpManager as never)
+    ;(ctx as unknown as { mcpManager: unknown }).mcpManager = mcpManager
+    const first = new ConnectorRegistryService(ctx, { dshHome: dir })
+    const second = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    await first.configure('tencent-docs', { enabled: true, secretFields: { token: 'fixture-probe-token' } })
+    const verifying = first.verifyConnection('tencent-docs')
+    try {
+      await Promise.race([probeStarted.promise, verifying.then(() => { throw new Error('Verification did not reach MCP probe') })])
+      if (change === 'disconnect') await second.disconnect('tencent-docs')
+      else await second.configure('tencent-docs', { secretFields: { token: 'rotated-fixture-probe-token' } })
+      releaseProbe.resolve({ ok: true })
+      expect((await verifying).status).toBe(status)
+      const item = (await first.snapshot()).items.find(row => row.entry.id === 'tencent-docs')
+      expect(item?.config.enabled).toBe(enabled)
+      expect(item?.status).toBe(status)
+      expect(mcpManager.register).toHaveBeenCalledTimes(1)
+      expect(dispose).toHaveBeenCalledTimes(1)
+    } finally {
+      releaseProbe.resolve({ ok: true })
+      await Promise.allSettled([verifying])
+    }
+  })
+
+  it('disposes the current MCP registration when switching to a CLI driver', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-switch-driver-'))
+    dirs.push(dir)
+    const ctx = new Context()
+    const dispose = vi.fn()
+    const mcpManager = { register: vi.fn(() => dispose) }
+    ctx.provide('mcpManager' as never, mcpManager as never)
+    ;(ctx as unknown as { mcpManager: unknown }).mcpManager = mcpManager
+    const service = new ConnectorRegistryService(ctx, { dshHome: dir })
+    await service.configure('feishu', { enabled: true, selectedDriverId: 'feishu-openapi-mcp' })
+    await service.verifyConnection('feishu', { simulateOutcome: 'ok' })
+    expect(mcpManager.register).toHaveBeenCalledOnce()
+    await service.configure('feishu', { selectedDriverId: 'feishu-cli' })
+    expect(dispose).toHaveBeenCalledOnce()
+    expect(mcpManager.register).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the newer MCP registration when an older concurrent probe finishes first', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-overlap-probes-'))
+    dirs.push(dir)
+    const ctx = new Context()
+    const probes = [Promise.withResolvers<{ ok: boolean }>(), Promise.withResolvers<{ ok: boolean }>()]
+    const entered = [Promise.withResolvers<void>(), Promise.withResolvers<void>()]
+    const disposed = [vi.fn(), vi.fn()]
+    let registrations = 0
+    let probing = 0
+    const mcpManager = {
+      register: vi.fn(() => disposed[registrations++]),
+      probe: vi.fn(async () => {
+        const index = probing++
+        entered[index].resolve()
+        return probes[index].promise
+      }),
+    }
+    ctx.provide('mcpManager' as never, mcpManager as never)
+    ;(ctx as unknown as { mcpManager: unknown }).mcpManager = mcpManager
+    const service = new ConnectorRegistryService(ctx, { dshHome: dir })
+    await service.configure('tencent-docs', { enabled: true, secretFields: { token: 'fixture-overlap-probes' } })
+    const pending = [service.verifyConnection('tencent-docs')]
+    try {
+      await Promise.race([entered[0].promise, pending[0].then(() => { throw new Error('First probe was not reached') })])
+      pending.push(service.verifyConnection('tencent-docs'))
+      await Promise.race([entered[1].promise, pending[1].then(() => { throw new Error('Second probe was not reached') })])
+      probes[0].resolve({ ok: true })
+      expect((await pending[0]).status).toBe('installed_unauthenticated')
+      probes[1].resolve({ ok: true })
+      expect((await pending[1]).status).toBe('connected')
+      expect(disposed[0]).toHaveBeenCalledOnce()
+      expect(disposed[1]).not.toHaveBeenCalled()
+    } finally {
+      for (const probe of probes) probe.resolve({ ok: true })
+      await Promise.allSettled(pending)
+    }
+  })
+
+  it('keeps a disabled connector disabled when its health probe throws', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-probe-failure-'))
+    dirs.push(dir)
+    const ctx = new Context()
+    const dispose = vi.fn()
+    const mcpManager = { register: vi.fn(() => dispose), probe: vi.fn(async () => { throw new Error('fixture probe failed') }) }
+    ctx.provide('mcpManager' as never, mcpManager as never)
+    ;(ctx as unknown as { mcpManager: unknown }).mcpManager = mcpManager
+    const service = new ConnectorRegistryService(ctx, { dshHome: dir })
+    await service.configure('tencent-docs', { enabled: false, secretFields: { token: 'fixture-probe-failure' } })
+    await expect(service.verifyConnection('tencent-docs')).rejects.toThrow('fixture probe failed')
+    expect(dispose).toHaveBeenCalledOnce()
+    const reopened = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    const item = (await reopened.snapshot()).items.find(row => row.entry.id === 'tencent-docs')
+    expect(item?.config.enabled).toBe(false)
+  })
+
+  it('keeps the last committed settings readable and refuses to replace a malformed file', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-damaged-config-'))
+    dirs.push(dir)
+    const service = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    await service.configure('yuque', { accountLabel: '已保存' })
+    const path = join(dir, 'connectors', 'config.json')
+    const malformed = '{"fixture":"unfinished"'
+    await writeFile(path, malformed)
+    await expect(service.configure('yuque', { accountLabel: '编辑中' })).rejects.toThrow(/^Connector configuration is invalid$/u)
+    expect(await readFile(path, 'utf8')).toBe(malformed)
+    const item = (await service.snapshot()).items.find(row => row.entry.id === 'yuque')
+    expect(item?.config.profiles.default?.accountLabel).toBe('已保存')
+  })
+
   it('registers on-demand MCP, dynamic skills, compact index, and cleans up immediately on disconnect', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-reg-'))
     dirs.push(dir)

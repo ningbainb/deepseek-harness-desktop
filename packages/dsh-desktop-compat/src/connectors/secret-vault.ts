@@ -156,6 +156,12 @@ export class ConnectorSecretVault {
     return blob && createHash('sha256').update(JSON.stringify(blob)).digest('hex')
   }
 
+  async profileRevision(connectorId: string, profileId: string): Promise<string> {
+    const prefix = makeRecordKey(connectorId, profileId, '')
+    const entries = Object.entries(await this.readableEntries()).filter(([key]) => key.startsWith(prefix))
+    return createHash('sha256').update(JSON.stringify(entries)).digest('hex')
+  }
+
   async getSecret(connectorId: string, profileId: string, fieldKey: string): Promise<string | undefined> {
     const blob = (await this.readableEntries())[makeRecordKey(connectorId, profileId, fieldKey)]
     if (!blob) return undefined

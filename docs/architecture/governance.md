@@ -154,6 +154,8 @@
 
 103. 办公连接器凭据由 Runtime 的 ConnectorSecretVault 持有。同一路径先按请求排队，再用 SDK 文件锁协调独立进程。读者获取已提交的密文快照。注册表按活动配置一次投影所有存在标记，模板在一次调用中使用同一份快照。已有密文缺少可用密钥、记录损坏或读取失败时，写入会停止并保留文件。
 
+104. 办公连接器的持久配置归 ConnectorConfigStore。各入口在锁内按连接器合并最新配置，校验和发布共用同一文件。注册表保留同步提示使用的配置快照和独立的连接状态。慢速验证在锁外执行，提交前再确认配置修订和活动凭据均有效。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。
