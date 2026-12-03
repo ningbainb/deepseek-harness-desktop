@@ -53,17 +53,19 @@
  */
 
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { familyPackageManifests } from './family-package-manifests.mjs'
 import { join } from 'node:path'
 import { pathToFileURL, fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
+const { parse } = createRequire(new URL('../apps/dsh-desktop/package.json', import.meta.url))('yaml')
 
 /**
- * A `packages:` entry key: two-space indent, quoted `name@version`, trailing colon.
+ * A parsed `packages:` entry key is `name@version`.
  * The version may carry a pnpm peer-resolution suffix such as `(react@18.3.1)`.
  */
-const PACKAGE_ENTRY = /^ {2}'((?:@[^'/]+\/)?[^'@]+)@([^']+)':\s*$/gm
+const PACKAGE_ENTRY = /^((?:@[^/@]+\/)?[^@]+)@(.+)$/u
 
 const PROBLEM = Object.freeze({
   MULTIPLE_VERSIONS: 'multiple-versions',
@@ -77,6 +79,15 @@ export function baseVersion(version) {
   return index === -1 ? String(version) : String(version).slice(0, index)
 }
 
+function readLockfile(text) {
+  if (typeof text !== 'string' || !text) return undefined
+  try {
+    return parse(text, { schema: 'failsafe' })
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Parse `packages:` entries into name -> Set(resolved versions).
  *
@@ -87,16 +98,16 @@ export function baseVersion(version) {
  * @returns {Map<string, Set<string>>}
  */
 export function parseLockfileResolutions(lockfileText) {
+  return lockfileResolutions(readLockfile(lockfileText)?.packages)
+}
+
+function lockfileResolutions(packages) {
   const resolutions = new Map()
-  if (typeof lockfileText !== 'string' || lockfileText.length === 0) return resolutions
-  // Scope the scan to the `packages:` section; ignores `importers:` and
-  // `snapshots:` which repeat the same names in a different shape.
-  const header = /^packages:[ \t]*(?:#.*)?\r?$/m.exec(lockfileText)
-  if (!header) return resolutions
-  const body = lockfileText.slice(header.index + header[0].length)
-  const nextSection = body.search(/^[^\s#]/m)
-  const section = nextSection === -1 ? body : body.slice(0, nextSection)
-  for (const match of section.matchAll(PACKAGE_ENTRY)) {
+  // Only packages carries resolution records. Snapshots carry dependency edges.
+  for (const [key, entry] of Object.entries(packages ?? {})) {
+    const match = PACKAGE_ENTRY.exec(key)
+    if (!match || !entry?.resolution || typeof entry.resolution !== 'object'
+        || Array.isArray(entry.resolution) || !Object.keys(entry.resolution).length) continue
     const [, name, version] = match
     if (!resolutions.has(name)) resolutions.set(name, new Set())
     resolutions.get(name).add(baseVersion(version))
@@ -105,56 +116,27 @@ export function parseLockfileResolutions(lockfileText) {
 }
 
 /**
- * Parse `importers:` into importer -> Map(depName -> { specifier, section }).
+ * Parse `importers:` into importer -> Map(depName -> { specifier, section, version }).
  *
  * Used only for diagnostics: when the invariant breaks, say who asked for the
  * conflicting versions. Best effort - a format change must not turn into a
  * false failure, it only degrades the error message.
  *
  * @param {string} lockfileText
- * @returns {Map<string, Map<string, { specifier: string, section: string }>>}
+ * @returns {Map<string, Map<string, { specifier: string, section: string, version?: string }>>}
  */
 export function parseLockfileImporters(lockfileText) {
   const importers = new Map()
-  if (typeof lockfileText !== 'string' || lockfileText.length === 0) return importers
-  const lines = lockfileText.split('\n')
-  let inImporters = false
-  let current = null
-  let section = 'dependencies'
-  let pending = null
-  for (const line of lines) {
-    if (/^importers:\s*$/.test(line)) {
-      inImporters = true
-      continue
+  for (const [name, importer] of Object.entries(readLockfile(lockfileText)?.importers ?? {})) {
+    const deps = new Map()
+    for (const section of ['dependencies', 'devDependencies', 'optionalDependencies']) {
+      for (const [dependency, entry] of Object.entries(importer?.[section] ?? {})) {
+        if (typeof entry?.specifier !== 'string') continue
+        const { specifier, version } = entry
+        deps.set(dependency, { specifier, section, ...(typeof version === 'string' ? { version } : {}) })
+      }
     }
-    if (!inImporters) continue
-    // Any non-indented line ends the importers block.
-    if (line.length > 0 && !/^\s/.test(line)) break
-    const importer = /^ {2}([^ :][^:]*):\s*$/.exec(line)
-    if (importer) {
-      current = importer[1]
-      importers.set(current, new Map())
-      section = 'dependencies'
-      pending = null
-      continue
-    }
-    const depSection = /^ {4}(dependencies|devDependencies):\s*$/.exec(line)
-    if (depSection) {
-      section = depSection[1]
-      pending = null
-      continue
-    }
-    if (current === null) continue
-    const depName = /^ {6}'?([^':]+)'?:\s*$/.exec(line)
-    if (depName) {
-      pending = depName[1]
-      continue
-    }
-    const specifier = /^ {8}specifier:\s*(.+?)\s*$/.exec(line)
-    if (specifier && pending) {
-      importers.get(current).set(pending, { specifier: specifier[1], section })
-      pending = null
-    }
+    importers.set(name, deps)
   }
   return importers
 }
@@ -196,7 +178,11 @@ export function checkRuntimeIdentityGraph({ lockfileText, identityPackages = [] 
       message: 'lockfile is empty or unreadable; the runtime identity invariant is unverified',
     }]
   }
-  const resolutions = parseLockfileResolutions(lockfileText)
+  const lockfile = readLockfile(lockfileText)
+  if (!lockfile || typeof lockfile !== 'object' || Array.isArray(lockfile)) {
+    return [{ kind: PROBLEM.UNANALYZABLE, message: 'lockfile is invalid YAML; the runtime identity invariant is unverified' }]
+  }
+  const resolutions = lockfileResolutions(lockfile.packages)
   if (resolutions.size === 0) {
     return [{
       kind: PROBLEM.UNANALYZABLE,
@@ -253,7 +239,8 @@ if (isCli) {
     const found = []
     for (const [importer, deps] of importers) {
       const dep = deps.get(name)
-      if (dep) found.push(`- ${importer} (${dep.section}) declares "${dep.specifier}"`)
+      if (dep) found.push(`- ${importer} (${dep.section}) declares "${dep.specifier}"`
+        + (dep.version ? `, resolved "${dep.version}"` : ''))
     }
     return found
   }

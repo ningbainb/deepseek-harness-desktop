@@ -13,10 +13,7 @@ import {
   parseLockfileResolutions,
 } from './runtime-graph-check.mjs'
 
-/**
- * Fixtures are trimmed pnpm-lock.yaml v9 fragments. Indentation matters: the
- * parser keys off two-space `packages:` entries exactly as pnpm writes them.
- */
+/** Fixtures are trimmed pnpm-lock.yaml v9 documents. */
 const header = (body) => `lockfileVersion: '9.0'\n\npackages:\n\n${body}`
 
 const entry = (name, version) => `  '${name}@${version}':\n    resolution: {integrity: sha512-fixture}\n`
@@ -36,6 +33,16 @@ describe('baseVersion', () => {
 })
 
 describe('parseLockfileResolutions', () => {
+  test('reads YAML keys independently of single quotes and explicit mapping syntax', () => {
+    const lockfile = header([
+      '  "@deepseek-ai/dsh-tools@0.1.1": {resolution: {integrity: sha512-first}}',
+      '  ? "@deepseek-ai/dsh-tools@0.1.2"',
+      '  : resolution: {integrity: sha512-second}',
+      '  yaml@2.9.0: {resolution: {integrity: sha512-third}}',
+    ].join('\n'))
+    assert.deepEqual([...parseLockfileResolutions(lockfile).get('@deepseek-ai/dsh-tools')], ['0.1.1', '0.1.2'])
+    assert.deepEqual([...parseLockfileResolutions(lockfile).get('yaml')], ['2.9.0'])
+  })
   test('collects distinct versions per package', () => {
     const resolutions = parseLockfileResolutions(header(
       entry('@deepseek-ai/dsh-tools', '0.1.1-rc.1')
@@ -59,6 +66,17 @@ describe('parseLockfileResolutions', () => {
 })
 
 describe('parseLockfileImporters', () => {
+  test('retains actual versions, quoted importer paths and optional dependency sections', () => {
+    const lockfile = [
+      'importers:',
+      '  "packages/with spaces":',
+      '    optionalDependencies:',
+      '      "@deepseek-ai/dsh-tools": {specifier: "^0.1.1", version: "0.1.2(peer@1)"}',
+    ].join('\n')
+    assert.deepEqual(parseLockfileImporters(lockfile).get('packages/with spaces')?.get('@deepseek-ai/dsh-tools'), {
+      specifier: '^0.1.1', section: 'optionalDependencies', version: '0.1.2(peer@1)',
+    })
+  })
   test('records the declared specifier and which section asked for it', () => {
     const lockfile = [
       "lockfileVersion: '9.0'",
@@ -108,6 +126,20 @@ describe('collectIdentityPackages', () => {
 })
 
 describe('checkRuntimeIdentityGraph', () => {
+  test('malformed YAML fails closed even when it contains a valid-looking package version', () => {
+    for (const suffix of ['\ninvalid: [', '\npackages: {}']) {
+      const lockfileText = header(entry('@deepseek-ai/dsh-tools', '0.1.2')) + suffix
+      const problems = checkRuntimeIdentityGraph({ lockfileText, identityPackages: ['@deepseek-ai/dsh-tools'] })
+      assert.equal(problems[0]?.kind, 'unanalyzable')
+    }
+  })
+
+  test('a package key without resolution data cannot verify identity', () => {
+    const lockfileText = header(entry('@deepseek-ai/dsh-session', '0.1.2') + "  '@deepseek-ai/dsh-tools@0.1.2':\n    engines: {node: '>=22'}\n")
+    assert.deepEqual(checkRuntimeIdentityGraph({ lockfileText, identityPackages: ['@deepseek-ai/dsh-tools'] }), [
+      { kind: 'missing-resolution', name: '@deepseek-ai/dsh-tools', versions: [] },
+    ])
+  })
   // Case 1: one version -> pass.
   test('case 1 - a single resolved version passes', () => {
     const problems = checkRuntimeIdentityGraph({

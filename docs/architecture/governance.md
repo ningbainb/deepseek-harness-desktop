@@ -8,7 +8,7 @@
 
 架构门禁另检查显式 `workspace:` 运行时依赖的包级环，覆盖必选及可选依赖。开发依赖和 peer 声明继续出现在报告中。对注册表版本的身份校验仍由运行时依赖门禁负责。
 
-`runtime-graph:check` 以锁文件 `packages` 段为运行时身份包的解析证据。`snapshots` 段描述已解析包的依赖关系，无法为缺失的包解析记录提供证据。
+`runtime-graph:check` 用 YAML 解析器读取锁文件，以 `packages` 段的非空 `resolution` 为运行时身份包的解析证据。`snapshots` 段描述已解析包的依赖关系，无法为缺失的包解析记录提供证据。冲突诊断从 `importers` 读取依赖章节、声明范围和已解析版本。
 
 `runtime-deps:check` 将 Git 跟踪的 `lib` JavaScript 归到对应的插件清单，通过与架构图共用的语法树读取值导入。它检查静态、动态和字面量 CommonJS 引用，认可已声明的运行时依赖、可选依赖和 peer。两阶段构建的 `lib/types` 中间文件由运行时入口及相对导入决定是否计入检查。
 
