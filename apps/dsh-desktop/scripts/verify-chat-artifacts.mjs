@@ -662,6 +662,12 @@ async function verifyFileOrganization() {
     assert.equal(prompt.defaultId, 0)
     assert.equal(prompt.cancelId, 0)
     assert.deepEqual(prompt.detail.split('\n'), pending.map(({ name, folder }) => `${folder}/${name} → ${name}`))
+    if (response === 1) {
+      const journalId = await card.getAttribute('data-file-organization-undo')
+      await page.evaluate(({ sessionId, journalId }) => {
+        window.__artifactRepeatedUndo = window.dshDesktop.undoFileOrganization(sessionId, journalId)
+      }, { sessionId, journalId })
+    }
     await assertPendingFiles(pending)
     await app.evaluate((_, response) => {
       const fixture = globalThis.__artifactUndoFixture
@@ -669,6 +675,10 @@ async function verifyFileOrganization() {
       fixture.finish = undefined
       finish({ response, checkboxChecked: false })
     }, response)
+    if (response === 1) {
+      assert.deepEqual(await page.evaluate(() => window.__artifactRepeatedUndo), { status: 'restored', restored: pending.length })
+      assert.equal(await app.evaluate(() => globalThis.__artifactUndoFixture.prompts.length), expectedCount)
+    }
   }
 
   try {

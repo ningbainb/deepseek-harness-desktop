@@ -138,6 +138,11 @@ describe('document tool scope', () => {
     await expect(tools.get('fs_undo_organize')?.execute(args, toolRun)).resolves.toEqual({ id: args.id, restored: 1 })
     await expect(native.inspect(session, args.id, toolRun.signal)).resolves.toEqual([])
     await expect(readFile(join(workspace, 'notes.pdf'), 'utf8')).resolves.toBe('local report')
+
+    approval.mockClear()
+    approval.mockResolvedValue('denied')
+    await expect(tools.get('fs_undo_organize')?.execute(args, toolRun)).resolves.toEqual({ id: args.id, restored: 0 })
+    expect(approval).not.toHaveBeenCalled()
   })
 
   it('sends the rendered pages only on one-time approval and returns redacted text', async () => {

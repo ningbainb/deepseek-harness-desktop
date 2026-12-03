@@ -434,6 +434,7 @@ const CORE_SUITES = [
       'test/conversation-import/ledger-idempotency-resumption.test.mjs',
       'test/conversation-import/batch-service.test.mjs',
       'test/conversation-import/service.test.mjs',
+      'test/file-organization-undo.test.mjs',
       'test/extensions-renderer-actions.test.mjs',
       'test/panel-layout-menu.test.mjs',
       'test/desktop-ingress.test.mjs',

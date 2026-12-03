@@ -244,6 +244,10 @@ function previewTrees({ folder, moves }: Pick<Journal, 'folder' | 'moves'>) {
   return { beforeTree: beforeTree.join('\n'), afterTree: afterTree.join('\n') }
 }
 
+function publicPreview(journal: Journal) {
+  return { moves: publicMoveList(journal), ...previewTrees(journal) }
+}
+
 function isDirectoryIdentity(value: unknown): value is string {
   return typeof value === 'string' && /^\d+:\d+:-?\d+$/u.test(value)
 }
@@ -328,7 +332,7 @@ export class FileOrganizer {
     await verifyDirectory(base)
     signal?.throwIfAborted()
     journal.moves.sort((a, b) => a.name.localeCompare(b.name))
-    const result = { moves: publicMoveList(journal), ...previewTrees(journal), skipped, limited, untrustedFileNames: true }
+    const result = { ...publicPreview(journal), skipped, limited, untrustedFileNames: true }
     if (!journal.moves.length) return result
     const now = Date.now()
     for (const [id, plan] of this.plans) {
@@ -344,6 +348,10 @@ export class FileOrganizer {
       throw new Error('This file organization preview is unavailable. Create a new preview.')
     }
     return plan
+  }
+
+  approvalPreview(scope: OrganizeScope, id: string) {
+    return publicPreview(this.preview(scope, id).journal)
   }
 
   previewMoves(scope: OrganizeScope, id: string) {

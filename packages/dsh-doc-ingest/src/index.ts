@@ -223,16 +223,17 @@ function organizerTools(ctx: Context): ToolDefinition[] {
       const check = () => requireOrganizerWrite(ctx, session, exec.signal, scope)
       check()
       const undo = name === 'fs_undo_organize'
-      const moves = undo ? await organizer.undoMoves(scope, id) : organizer.previewMoves(scope, id)
-      const trees = undo ? undefined : organizer.previewTrees(scope, id)
-      const restorePreview = undo ? moves.map(move => `${move.to} → ${move.from}`).join('\n') : ''
-      const en = trees
-        ? `Move ${moves.length} workspace files?\n\nBefore\n${trees.beforeTree}\n\nAfter\n${trees.afterTree}`
-        : `Restore ${moves.length} workspace files?\n${restorePreview}`
-      const zh = trees
-        ? `整理并移动 ${moves.length} 个工作区文件？\n\n整理前\n${trees.beforeTree}\n\n整理后\n${trees.afterTree}`
-        : `撤回移动并恢复 ${moves.length} 个工作区文件？\n${restorePreview}`
+      const preview = undo ? undefined : organizer.approvalPreview(scope, id)
+      const moves = preview?.moves ?? await organizer.pendingUndoMoves(scope, id, exec.signal)
       check()
+      if (undo && moves.length === 0) return { id, restored: 0 }
+      const restorePreview = undo ? moves.map(move => `${move.to} → ${move.from}`).join('\n') : ''
+      const en = preview
+        ? `Move ${moves.length} workspace files?\n\nBefore\n${preview.beforeTree}\n\nAfter\n${preview.afterTree}`
+        : `Restore ${moves.length} workspace files?\n${restorePreview}`
+      const zh = preview
+        ? `整理并移动 ${moves.length} 个工作区文件？\n\n整理前\n${preview.beforeTree}\n\n整理后\n${preview.afterTree}`
+        : `撤回移动并恢复 ${moves.length} 个工作区文件？\n${restorePreview}`
       const allowed = await ctx.approval.request({
         agent: scopedAgent(exec), toolName: name, callId: exec.callId, signal: exec.signal,
         reason: en, displayReason: { en, zh, 'zh-CN': zh },

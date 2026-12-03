@@ -453,7 +453,8 @@
         "approved-document-indexing-in-current-workspace",
         "selected-pdf-pages-rasterize-with-bounded-vision-input-and-one-time-approval",
         "scoped-file-organization-previews-approved-moves-and-restores-from-a-durable-journal",
-        "native-file-organization-undo-revalidates-journal-and-workspace-write-admission"
+        "native-file-organization-undo-revalidates-journal-and-workspace-write-admission",
+        "file-organization-undo-skips-confirmation-when-no-moves-remain"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -1782,6 +1783,7 @@
         "editable-docx-download-and-conversation-replay",
         "file-organization-undo-card-restores-with-native-confirmation-without-a-model-turn",
         "file-organization-undo-cancel-preserves-moved-files-and-confirm-restores-original-contents",
+        "overlapping-file-organization-undo-shares-one-native-confirmation-for-the-same-frame",
         "editable-xlsx-download-and-conversation-replay-with-native-formulas-and-dropdown-validation",
         "xlsx-literal-identifiers-and-dropdown-values-retain-their-text"
       ]
