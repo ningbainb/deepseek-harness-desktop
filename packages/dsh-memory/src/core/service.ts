@@ -192,6 +192,7 @@ export class MemoryService {
   private readonly generations = new Map<PrincipalId, number>()
   private readonly recalls = new Map<string, { owner: PrincipalId; loadedAt: number; matches: MemoryRecallMatch[] }>()
   private readonly pending = new Map<PrincipalId, Map<string, MemoryItem>>()
+  private readonly confirming = new WeakSet<MemoryItem>()
   // Process-local UI state contains identifiers/reasons, never query or prompt text.
   private readonly activity = new Map<string, { context: MemoryRequestContext; status: MemoryActivity['status']; preparedAt: number; matches: ActivityMatch[] }>()
   private readonly ignored = new Map<string, Set<string>>()
@@ -788,26 +789,38 @@ export class MemoryService {
     // token, and confirmation must not become an existence oracle after a
     // device revoke or scope transition.
     if (!this.authorizedContext(context)) throw new MemoryAccessError('access-denied')
-    const pending = this.pending.get(context.scope.principalId)?.get(id)
+    const pending = this.pendingDecision(context.scope.principalId, id)
     if (pending === undefined) throw new MemoryNotFoundError()
-    const saved = await this.save(context, {
-      id: replacement?.id ?? pending.id,
-      ...(replacement ? { expectedUpdatedAt: replacement.updatedAt } : {}),
-      scope: pending.scope,
-      ...(pending.workspaceId === undefined ? {} : { workspaceId: pending.workspaceId }),
-      ...(pending.sessionId === undefined ? {} : { sessionId: pending.sessionId }),
-      content: pending.content,
-      tags: pending.tags,
-      pinned: pending.pinned,
-      ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt }),
-    }, 'confirmed-suggestion')
-    this.pending.get(context.scope.principalId)?.delete(id)
-    return saved
+    this.confirming.add(pending)
+    try {
+      const saved = await this.save(context, {
+        id: replacement?.id ?? pending.id,
+        ...(replacement ? { expectedUpdatedAt: replacement.updatedAt } : {}),
+        scope: pending.scope,
+        ...(pending.workspaceId === undefined ? {} : { workspaceId: pending.workspaceId }),
+        ...(pending.sessionId === undefined ? {} : { sessionId: pending.sessionId }),
+        content: pending.content,
+        tags: pending.tags,
+        pinned: pending.pinned,
+        ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt }),
+      }, 'confirmed-suggestion')
+      this.pending.get(context.scope.principalId)?.delete(id)
+      return saved
+    } finally {
+      this.confirming.delete(pending)
+    }
   }
 
   cancel(context: MemoryRequestContext, id: string): boolean {
     if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false
-    return this.pending.get(context.scope.principalId)?.delete(id) ?? false
+    const owner = context.scope.principalId
+    return this.pendingDecision(owner, id) !== undefined && this.pending.get(owner)!.delete(id)
+  }
+
+  private pendingDecision(owner: PrincipalId, id: string): MemoryItem | undefined {
+    const item = this.pending.get(owner)?.get(id)
+    if (item && this.confirming.has(item)) throw new MemoryValidationError('memory suggestion confirmation in progress', 'conflict')
+    return item
   }
 
   toPublic(items: readonly MemoryItem[]): MemoryPublicItem[] {

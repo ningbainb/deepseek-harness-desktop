@@ -149,6 +149,21 @@ describe('memory reliability and visible controls', () => {
     await expect(service.save(context, { scope: 'global', content: 'Prefer TypeScript' })).rejects.toMatchObject({ code: 'duplicate' })
   })
 
+  it('accepts only one decision while a suggestion is being confirmed', async () => {
+    const { service, context, store } = await fixture()
+    const pending = service.suggest(context, { scope: 'global', content: 'Use release notes' })
+    const [first, second, cancellation] = await Promise.allSettled([
+      service.confirm(context, pending.id),
+      service.confirm(context, pending.id),
+      Promise.resolve().then(() => service.cancel(context, pending.id)),
+    ])
+    expect(first.status).toBe('fulfilled')
+    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'conflict' } })
+    expect(cancellation).toMatchObject({ status: 'rejected', reason: { code: 'conflict' } })
+    expect((await store.load(owner)).items).toEqual([expect.objectContaining({ id: pending.id, updatedAt: pending.createdAt })])
+    expect(service.listPending(context)).toEqual([])
+  })
+
   it('checks a suggested replacement against the reviewed record in live storage', async () => {
     const { service, context, store } = await fixture()
     await service.preload(context)
@@ -164,6 +179,7 @@ describe('memory reliability and visible controls', () => {
     await expect(service.confirm(context, pending.id, moved)).rejects.toMatchObject({ code: 'invalid-target' })
     expect((await other.load(owner)).items).toEqual([moved])
     expect(service.listPending(context)).toHaveLength(1)
+    expect(await service.confirm(context, pending.id)).toMatchObject({ content: 'next note' })
   })
 
   it('explains prepared context and ignores only the selected session without deleting data', async () => {

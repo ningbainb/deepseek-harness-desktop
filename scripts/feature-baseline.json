@@ -316,6 +316,7 @@
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",
         "memory-sqlite-migration-preserves-legacy-owner-snapshots-with-utf8-bom",
+        "memory-suggestion-confirms-only-once-across-overlapping-windows",
         "memory-l0-l1-l2-disclosure-is-bounded-and-scoped-to-the-current-session",
         "new-profile-memory-defaults-on-with-passive-suggestions-off-and-preserves-explicit-choice"
       ],
