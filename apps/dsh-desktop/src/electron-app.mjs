@@ -1460,13 +1460,13 @@ export async function startElectronApp(metadata) {
     return undefined
   })
   let auditFullProfileIntegrity
-  const ensureProfileForMode = async (mode) => {
+  const ensureProfileForMode = async (mode, { onManifestWrite } = {}) => {
     const profileStartedAt = performance.now()
     try {
       const repair = async () => {
         if (mode === 'full') await desktopMigrations.prepare()
         if (mode === 'builtins') await desktopMigrations.rollback({ resumeOnly: true })
-        const result = await ensureDesktopProfile({ dshHome, packageRoots: runtimePackages, mode })
+        const result = await ensureDesktopProfile({ dshHome, packageRoots: runtimePackages, mode, onManifestWrite })
         if (mode === 'full') {
           await setQqBotProfileEnabled({ profileDir: desktopProfileDir, enabled: Boolean(qqBotCredentials) })
         } else if (mode === 'builtins') {
@@ -1526,7 +1526,7 @@ export async function startElectronApp(metadata) {
       if (mode === 'full') releaseDesktopProfileIngress()
     }
   }
-  const ensureProfile = () => ensureProfileForMode('full')
+  const ensureProfile = options => ensureProfileForMode('full', options)
   const desktopRuntimeEnvironment = () => desktopRuntimeEnvironmentFor({
     credentialEnvironment: legacyCredentialEnvironment,
     proxyEnvironment: {

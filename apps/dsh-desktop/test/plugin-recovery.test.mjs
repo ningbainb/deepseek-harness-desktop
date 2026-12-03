@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { PLUGIN_PACKAGE_MANIFEST_READ_ERROR, PluginManager } from '../src/extensions/plugins.mjs'
+import { ControlCenterStore } from '../src/control-center.mjs'
 import {
   DesktopPluginRecovery,
   PluginRecoveryStore,
@@ -146,6 +147,250 @@ for (const action of ['restore snapshot', 'enable plugin']) {
     assert.equal((await reopened().getState()).safeMode, false)
   })
 }
+
+for (const action of ['startup', 'manual', 'snapshot']) {
+  test(action + ' restoration keeps recovery records published while it was in progress', async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-restore-stale-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const options = { profileDir: join(root, 'profile'), stateDir: join(root, 'recovery') }
+    await mkdir(options.profileDir)
+    await writeFile(join(options.profileDir, 'package.json'), '{"version":"1.0.0"}')
+    const store = new PluginRecoveryStore(options)
+    const other = new PluginRecoveryStore(options)
+    const snapshot = await store.captureSnapshot()
+    await store.recordIncident({ reasonCode: 'fixture-old' })
+    await store.rememberDisabledDependencies({ '@fixture/older': '1.0.0' })
+    await store.setSafeMode(true)
+
+    const lifecycle = []
+    let active = false
+    let newer
+    const updatePlan = async () => {
+      if (newer) return
+      newer = await other.recordIncident({ reasonCode: 'fixture-new' })
+      await other.rememberDisabledDependencies({ '@fixture/newer': '2.0.0' })
+    }
+    const controller = Object.assign(new EventEmitter(), {
+      stop: async () => { lifecycle.push('stop'); active = false },
+      start: async () => { lifecycle.push('start'); active = true; await updatePlan() },
+    })
+    const rollback = () => {
+      assert.equal(active, false, 'profile rollback must follow Runtime stop')
+      lifecycle.push('rollback')
+    }
+    const recovery = new DesktopPluginRecovery({
+      controller,
+      store,
+      automatic: false,
+      pluginManager: {
+        inventory: async () => [],
+        setEnabled: async () => {
+          lifecycle.push('prepare')
+          return { commit: () => lifecycle.push('commit'), rollback: async () => rollback() }
+        },
+        captureSnapshot: async () => ({ manifest: 'previous', lock: undefined }),
+        restoreSnapshot: async (_content, { reason }) => {
+          if (reason === 'restore-rollback') rollback()
+          else lifecycle.push('prepare')
+        },
+      },
+      ensureProfile: async () => {
+        if (action === 'startup') await updatePlan()
+      },
+    })
+    t.after(() => recovery.dispose())
+    const result = action === 'startup' ? recovery.restoreForDirectStartup()
+      : action === 'manual' ? recovery.restoreDisabledAndRestart() : recovery.restoreSnapshotAndRestart(snapshot.id)
+    await assert.rejects(result, /plugin recovery state changed during restore/u)
+    assert.deepEqual(lifecycle, action === 'startup'
+      ? ['prepare', 'rollback']
+      : ['stop', 'prepare', 'start', 'stop', 'rollback', 'start'])
+    const state = await store.getState()
+    assert.equal(state.safeMode, true)
+    assert.equal(state.currentIncident.id, newer.id)
+    assert.equal(state.currentIncident.resolution, undefined)
+    assert.deepEqual(state.disabledPlugins, ['@fixture/newer', '@fixture/older'])
+  })
+}
+
+test('a newer profile edit survives rejection of an earlier startup restore', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-restore-new-profile-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  const manifestPath = join(profileDir, 'package.json')
+  const lockPath = join(profileDir, 'pnpm-lock.yaml')
+  const name = '@fixture/older'
+  const packageDir = join(profileDir, 'node_modules', name)
+  await mkdir(packageDir, { recursive: true })
+  await writeFile(manifestPath, JSON.stringify({ name: 'fixture-profile', dependencies: {}, dsh: { profile: { bundles: [] } } }))
+  await writeFile(join(packageDir, 'package.json'), JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+  const options = { profileDir, stateDir: join(root, 'recovery') }
+  const store = new PluginRecoveryStore(options)
+  const other = new PluginRecoveryStore(options)
+  await store.recordIncident({ reasonCode: 'fixture-earlier' })
+  await store.rememberDisabledDependencies({ [name]: '1.0.0' })
+  await store.setSafeMode(true)
+
+  const recovery = new DesktopPluginRecovery({
+    controller: new EventEmitter(),
+    store,
+    automatic: false,
+    pluginManager: new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {} }),
+    ensureProfile: async () => {
+      const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+      manifest.description = 'newer edit'
+      await writeFile(manifestPath, JSON.stringify(manifest))
+      await writeFile(lockPath, 'lockfileVersion: 9\n')
+      await other.recordIncident({ reasonCode: 'fixture-later' })
+    },
+  })
+  t.after(() => recovery.dispose())
+  await assert.rejects(recovery.restoreForDirectStartup(), /plugin profile changed during restore/u)
+  assert.equal(JSON.parse(await readFile(manifestPath, 'utf8')).description, 'newer edit')
+  assert.equal(await readFile(lockPath, 'utf8'), 'lockfileVersion: 9\n')
+  assert.equal((await store.getState()).currentIncident.reasonCode, 'fixture-later')
+})
+
+test('a failed restore start waits for Runtime cleanup before returning the profile to its previous version', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-failed-restore-start-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  await mkdir(profileDir)
+  await writeFile(join(profileDir, 'package.json'), '{"version":"1.0.0"}')
+  const store = new PluginRecoveryStore({ profileDir, stateDir: join(root, 'recovery') })
+  const snapshot = await store.captureSnapshot()
+  const stopping = Promise.withResolvers()
+  const stopped = Promise.withResolvers()
+  let profile = { manifest: '{"version":"2.0.0"}', lock: undefined }
+  let stops = 0
+  let starts = 0
+  let rolledBack = false
+  const controller = Object.assign(new EventEmitter(), {
+    stop: async () => {
+      if (++stops !== 2) return
+      stopping.resolve()
+      await stopped.promise
+    },
+    start: async () => {
+      if (++starts === 1) throw new Error('fixture readiness failure')
+    },
+  })
+  const recovery = new DesktopPluginRecovery({
+    controller,
+    store,
+    automatic: false,
+    pluginManager: {
+      captureSnapshot: async () => profile,
+      restoreSnapshot: async (next, { reason }) => {
+        if (reason === 'restore-rollback') rolledBack = true
+        profile = next
+      },
+    },
+    ensureProfile: async () => {},
+  })
+  t.after(() => recovery.dispose())
+  const restore = recovery.restoreSnapshotAndRestart(snapshot.id)
+  try {
+    await Promise.race([stopping.promise, restore])
+    assert.equal(rolledBack, false)
+  } finally {
+    stopped.resolve()
+    await Promise.allSettled([restore])
+  }
+  await assert.rejects(restore, /fixture readiness failure/u)
+  assert.equal(rolledBack, true)
+  assert.equal(profile.manifest, '{"version":"2.0.0"}')
+  assert.equal(starts, 2)
+})
+
+test('snapshot rollback accepts a manifest normalized by the Desktop profile owner', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-normalized-restore-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profiles', 'desktop')
+  const manifestPath = join(profileDir, 'package.json')
+  await mkdir(profileDir, { recursive: true })
+  await writeFile(manifestPath, '{"name":"dsh-profile-desktop","description":"snapshot configuration"}')
+  const store = new PluginRecoveryStore({ profileDir, stateDir: join(root, 'recovery') })
+  const snapshot = await store.captureSnapshot()
+  await writeFile(manifestPath, '{"name":"dsh-profile-desktop","description":"working configuration"}')
+  let starts = 0
+  const recovery = new DesktopPluginRecovery({
+    controller: Object.assign(new EventEmitter(), {
+      stop: async () => {},
+      start: async () => {
+        if (++starts === 1) throw new Error('fixture readiness failure')
+      },
+    }),
+    store,
+    automatic: false,
+    pluginManager: new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {} }),
+    ensureProfile: options => ensureDesktopProfile({ dshHome: root, packageRoots: new Map(), ...options }),
+  })
+  t.after(() => recovery.dispose())
+  await assert.rejects(recovery.restoreSnapshotAndRestart(snapshot.id), /fixture readiness failure/u)
+  assert.equal(JSON.parse(await readFile(manifestPath, 'utf8')).description, 'working configuration')
+  assert.equal(starts, 2)
+})
+
+for (const nextFails of [true, false]) {
+  test(`a startup restore preserves an external lockfile when the next plugin ${nextFails ? 'fails' : 'succeeds'}`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-partial-restore-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const profileDir = join(root, 'profile')
+    const manifestPath = join(profileDir, 'package.json')
+    const lockPath = join(profileDir, 'pnpm-lock.yaml')
+    for (const name of ['@fixture/first', '@fixture/second']) {
+      const packageDir = join(profileDir, 'node_modules', name)
+      await mkdir(packageDir, { recursive: true })
+      await writeFile(join(packageDir, 'package.json'), JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    }
+    await writeFile(manifestPath, JSON.stringify({ name: 'fixture-profile', dependencies: {}, dsh: { profile: { bundles: [] } } }))
+    const store = new PluginRecoveryStore({ profileDir, stateDir: join(root, 'recovery') })
+    await store.rememberDisabledDependencies({ '@fixture/first': '1.0.0', '@fixture/second': '1.0.0' })
+    const pluginManager = new PluginManager({
+      profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {},
+      beforeMutation: async ({ name }) => {
+        if (name === '@fixture/second' && nextFails) throw new Error('fixture second plugin failed')
+      },
+    })
+    const setEnabled = pluginManager.setEnabled.bind(pluginManager)
+    t.mock.method(pluginManager, 'setEnabled', async (name, ...args) => {
+      if (name === '@fixture/second') await writeFile(lockPath, 'lockfileVersion: 9\n')
+      return setEnabled(name, ...args)
+    })
+    const recovery = new DesktopPluginRecovery({
+      controller: new EventEmitter(),
+      store,
+      automatic: false,
+      pluginManager,
+      ensureProfile: async () => { throw new Error('fixture profile preparation failed') },
+    })
+    t.after(() => recovery.dispose())
+    await assert.rejects(recovery.restoreForDirectStartup(), /plugin profile changed during restore/u)
+    assert.equal(await readFile(lockPath, 'utf8'), 'lockfileVersion: 9\n')
+    assert.deepEqual((await store.getState()).disabledPlugins, ['@fixture/first', '@fixture/second'])
+  })
+}
+
+test('restore normalization does not publish over a manifest edited since it was read', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-profile-normalization-conflict-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const directory = join(root, 'profiles', 'desktop')
+  const manifestPath = join(directory, 'package.json')
+  await mkdir(directory, { recursive: true })
+  await writeFile(manifestPath, '{"name":"dsh-profile-desktop"}')
+  const normalizeControl = ControlCenterStore.prototype.profileConfiguration
+  t.mock.method(ControlCenterStore.prototype, 'profileConfiguration', async function () {
+    await writeFile(manifestPath, '{"name":"dsh-profile-desktop","description":"latest edit"}')
+    return normalizeControl.call(this)
+  })
+  let published = false
+  await assert.rejects(ensureDesktopProfile({
+    dshHome: root, packageRoots: new Map(), onManifestWrite: () => { published = true },
+  }), /plugin profile changed during restore/u)
+  assert.equal(published, false)
+  assert.equal(JSON.parse(await readFile(manifestPath, 'utf8')).description, 'latest edit')
+})
 
 test('plugin failure classifier identifies a missing dependency through a Unicode Windows path', () => {
   const result = classifyPluginFailure([
@@ -1214,6 +1459,7 @@ test('late legacy restore rolls back its staged changes without clearing a newer
     store,
     pluginManager: {
       inventory: async () => [],
+      captureSnapshot: async () => ({ manifest: '{}', lock: undefined }),
       setEnabled: async () => ({
         commit: () => lifecycle.push('commit'),
         rollback: async () => lifecycle.push('rollback'),

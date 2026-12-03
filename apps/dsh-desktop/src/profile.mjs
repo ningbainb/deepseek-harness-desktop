@@ -1,6 +1,6 @@
-import { writeFileAtomic } from './atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writeFileAtomic } from './atomic-write-adapter.mjs'
 import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
-import { lstatIfPresent, pathExists } from './profile-files.mjs'
+import { lstatIfPresent, pathExists, RestoreProfileConflict } from './profile-files.mjs'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -1138,7 +1138,8 @@ function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options)
 
 async function readDesktopProfileJson(path, label) {
   try {
-    return await readJsonIfPresent(path)
+    const text = await readFileIfPresent(path, 'utf8')
+    return { text, value: text === undefined ? undefined : JSON.parse(text) }
   } catch (error) {
     if (!(error instanceof SyntaxError)) throw error
     const wrapped = new Error(`desktop profile ${label} is invalid`, { cause: error })
@@ -1310,6 +1311,7 @@ export async function ensureDesktopProfile({
   packageRoots,
   profileName,
   mode = 'full',
+  onManifestWrite,
 } = {}) {
   if (typeof dshHome !== 'string' || dshHome.length === 0) {
     throw new TypeError('dshHome must be a non-empty absolute path')
@@ -1334,14 +1336,12 @@ export async function ensureDesktopProfile({
   await mkdir(profileDir, { recursive: true })
   const manifestPath = join(profileDir, 'package.json')
   const recordPath = join(profileDir, '.dsh-desktop-links.json')
-  const storedRecords = await readDesktopProfileJson(recordPath, 'link record')
+  const { value: storedRecords } = await readDesktopProfileJson(recordPath, 'link record')
   const previousRecords = storedRecords === undefined
     ? {}
     : desktopProfileRecord(storedRecords, 'link record')
-  const existing = desktopProfileRecord(
-    await readDesktopProfileJson(manifestPath, 'manifest'),
-    'manifest',
-  )
+  const { value: storedManifest, text: previousManifest } = await readDesktopProfileJson(manifestPath, 'manifest')
+  const existing = desktopProfileRecord(storedManifest, 'manifest')
   const activePackageRoots = packageRoots ? new Map(canonicalPackageEntries(Object.fromEntries(packageRoots))) : resolveRuntimePackages()
   const repairedExisting = preserveUserProfile
     ? await retireMissingPackagedLinks(existing, profileDir, activePackageRoots)
@@ -1430,7 +1430,17 @@ export async function ensureDesktopProfile({
   }
   changed = (await writeIfChanged(patchPath, managedPatch)) || changed
   changed = (await writeIfChanged(join(profileDir, 'pnpm-workspace.yaml'), WORKSPACE_CONFIG)) || changed
-  changed = (await writeIfChanged(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)) || changed
+  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
+  const manifestChanged = onManifestWrite === undefined
+    ? await writeIfChanged(manifestPath, manifestText)
+    : await runOrderedFileTransaction(manifestPath, async path => {
+      const before = await readFileIfPresent(path, 'utf8')
+      if (before !== previousManifest) throw new RestoreProfileConflict('plugin profile changed during restore')
+      if (before !== manifestText) await writeFileAtomic(path, manifestText, { mode: 0o666 })
+      onManifestWrite({ before, after: manifestText })
+      return before !== manifestText
+    })
+  changed = manifestChanged || changed
 
   const legacyProfilePackages = [
     ...Object.keys(existing?.dependencies ?? {}),

@@ -1491,6 +1491,7 @@
         "plugin-update-refresh-outside-mutation-lock",
         "plugin-repair-retry-within-active-operation",
         "plugin-recovery-snapshot-and-state-commit-preserve-recoverable-history",
+        "plugin-restore-settlement-preserves-newer-recovery-state-and-profile-bytes",
         "plugin-diagnostics-use-loaded-inventory",
         "collaboration-deep-link-single-window",
         "collaboration-unified-page",

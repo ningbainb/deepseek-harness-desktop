@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
 import { BUILTIN_BUNDLES, DESKTOP_PLUGIN_COMPAT_PACKAGES } from '../src/profile.mjs'
@@ -1137,6 +1138,56 @@ test('dependency-only legacy plugins can be isolated without deleting files and 
   } finally {
     await rm(profileDir, { recursive: true, force: true })
   }
+})
+
+test('enablement waits for an offline rollback from another manager', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-rollback-queue-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  for (const name of ['@fixture/first', '@fixture/newer']) {
+    const location = join(profileDir, 'node_modules', name)
+    await mkdir(location, { recursive: true })
+    await writeFile(join(location, 'package.json'), JSON.stringify({ name, dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+  }
+  await writeFile(join(profileDir, 'package.json'), '{"name":"dsh-profile-desktop","dependencies":{}}')
+  const entered = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const first = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {
+    entered.resolve()
+    await resume.promise
+  } })
+  const other = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {} })
+  const staged = await first.setEnabled('@fixture/first', true, { dependencySpec: '1.0.0' })
+  const operations = [staged.rollback(staged.profileAfter)]
+  try {
+    await entered.promise
+    operations.push(other.setEnabled('@fixture/newer', true, { dependencySpec: '2.0.0' }))
+    await Promise.race([operations[1], delay(200)])
+    resume.resolve()
+    const [, newer] = await Promise.all(operations)
+    newer.commit()
+    const manifest = JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8'))
+    assert.deepEqual(manifest.dependencies, { '@fixture/newer': '2.0.0' })
+  } finally {
+    resume.resolve()
+    await Promise.allSettled(operations)
+  }
+})
+
+test('guarded rollback preserves an external manifest edit during offline install', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-rollback-external-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const name = '@fixture/addon'
+  const packageDir = join(profileDir, 'node_modules', name)
+  const manifestPath = join(profileDir, 'package.json')
+  await mkdir(packageDir, { recursive: true })
+  await writeFile(join(packageDir, 'package.json'), JSON.stringify({ name, dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+  await writeFile(manifestPath, '{"name":"dsh-profile-desktop","dependencies":{}}')
+  const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {
+    await writeFile(manifestPath, '{"name":"dsh-profile-desktop","description":"new edit"}')
+  } })
+  const staged = await manager.setEnabled(name, true, { dependencySpec: '1.0.0' })
+  await assert.rejects(staged.rollback(staged.profileAfter), /plugin profile changed during restore/u)
+  assert.equal(JSON.parse(await readFile(manifestPath, 'utf8')).description, 'new edit')
 })
 
 test('plugin manager serializes installs and protects built-ins', async () => {

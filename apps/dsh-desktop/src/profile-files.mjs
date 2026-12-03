@@ -2,6 +2,8 @@ import fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname } from 'node:path'
 
+export class RestoreProfileConflict extends Error {}
+
 /** Inspect the entry itself, including links whose targets are missing. */
 export async function lstatIfPresent(path) {
   try {

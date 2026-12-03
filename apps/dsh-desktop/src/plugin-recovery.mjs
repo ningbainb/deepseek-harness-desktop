@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { PLUGIN_PACKAGE_MANIFEST_READ_ERROR } from './extensions/plugins.mjs'
+import { RestoreProfileConflict } from './profile-files.mjs'
 
 const STATE_VERSION = 1
 const RECOVERY_POLICY_VERSION = 4
@@ -218,6 +219,16 @@ function publicRecoveryState(state) {
   })
 }
 
+function recoveryPlan(state) {
+  const incident = state.incidents.find(item => item.id === state.currentIncidentId)
+  return Object.freeze({
+    safeMode: state.safeMode === true,
+    incidentId: state.currentIncidentId,
+    incidentResolution: incident?.resolution,
+    disabledDependencies: Object.freeze({ ...(state.disabledDependencies ?? {}) }),
+  })
+}
+
 class SnapshotIntegrityError extends Error {}
 
 export class PluginRecoveryStore extends EventEmitter {
@@ -321,19 +332,16 @@ export class PluginRecoveryStore extends EventEmitter {
         await save()
         return undefined
       }
-      return Object.freeze({
-        incidentId: incident.id,
-        disabledDependencies: Object.freeze({ ...(state.disabledDependencies ?? {}) }),
-      })
+      return recoveryPlan(state)
     })
   }
 
   completeLegacyAutoSafeModeRepair({ repair, success, restoredPlugins = [], error } = {}) {
     return this.#transaction(async (state, save) => {
       const incident = state.incidents.find((item) => item.id === state.currentIncidentId)
-      if (!repair || incident?.id !== repair.incidentId || incident?.resolution !== 'safe-mode-auto'
+      if (incident?.resolution !== 'safe-mode-auto'
         || state.safeMode !== true || state.policyVersion >= LEGACY_FALSE_POSITIVE_POLICY_VERSION
-        || !isDeepStrictEqual(state.disabledDependencies ?? {}, repair.disabledDependencies)) return false
+        || !isDeepStrictEqual(recoveryPlan(state), repair)) return false
       state.policyVersion = RECOVERY_POLICY_VERSION
       if (success === true) {
         state.safeMode = false
@@ -355,15 +363,21 @@ export class PluginRecoveryStore extends EventEmitter {
     return this.#transaction(state => Object.freeze({ ...(state.disabledDependencies ?? {}) }))
   }
 
-  clearRecoveryMode(resolution = 'restored-by-user') {
+  getRecoveryPlan() {
+    return this.#transaction(recoveryPlan)
+  }
+
+  completeRestore(plan, resolution) {
     return this.#transaction(async (state, save) => {
-      state.policyVersion = RECOVERY_POLICY_VERSION
+      if (!isDeepStrictEqual(recoveryPlan(state), plan)) throw new Error('plugin recovery state changed during restore')
       state.safeMode = false
       state.disabledDependencies = {}
-      const incident = state.incidents.find((item) => item.id === state.currentIncidentId)
-      if (incident) incident.resolution = String(resolution).slice(0, 80)
+      if (resolution !== undefined) {
+        state.policyVersion = RECOVERY_POLICY_VERSION
+        const incident = state.incidents.find(item => item.id === state.currentIncidentId)
+        if (incident) incident.resolution = resolution
+      }
       await save()
-      return true
     })
   }
 
@@ -477,14 +491,6 @@ export class PluginRecoveryStore extends EventEmitter {
     return this.#transaction(async (state, save) => {
       if (!Object.hasOwn(state.disabledDependencies ?? {}, name)) return false
       delete state.disabledDependencies[name]
-      await save()
-      return true
-    })
-  }
-
-  clearDisabledDependencies() {
-    return this.#transaction(async (state, save) => {
-      state.disabledDependencies = {}
       await save()
       return true
     })
@@ -676,20 +682,24 @@ export class DesktopPluginRecovery extends EventEmitter {
         let prepared
         try {
           prepared = await this.#prepareDisabledDependencyRestore(legacyRepair.disabledDependencies)
-          await this.ensureProfile()
+          await this.#ensureRestoreProfile(prepared)
           const completed = await this.store.completeLegacyAutoSafeModeRepair({
             repair: legacyRepair,
             success: true,
             restoredPlugins: prepared.restoredPlugins,
           })
           if (!completed) throw new Error('plugin recovery state changed during legacy restore')
-          for (const transaction of prepared.transactions) transaction.commit()
+          for (const { transaction } of prepared.transactions) transaction.commit()
           await this.#log(`[plugin-recovery] repaired legacy unknown-timeout safe mode; restored=${prepared.restoredPlugins.join(',') || 'none'}`)
         } catch (error) {
-          for (const transaction of [...(prepared?.transactions ?? [])].reverse()) {
-            await transaction.rollback().catch(() => {})
+          if (!(error instanceof RestoreProfileConflict)) {
+            try {
+              await this.#rollbackDisabledPlugins(prepared?.transactions, prepared?.profile, error)
+              await this.ensureProfile().catch(() => {})
+            } catch (conflict) {
+              error = conflict
+            }
           }
-          await this.ensureProfile().catch(() => {})
           await this.store.completeLegacyAutoSafeModeRepair({ repair: legacyRepair, success: false, error })
           await this.#log(`[plugin-recovery] legacy safe-mode repair needs user action: ${asMessage(error instanceof Error ? error.message : error)}`)
         }
@@ -706,6 +716,7 @@ export class DesktopPluginRecovery extends EventEmitter {
     const builtIn = new Set(inventory.filter((item) => item.builtIn).map((item) => item.name))
     const transactions = []
     const restoredPlugins = []
+    let profile
     try {
       for (const [name, dependencySpec] of Object.entries(disabledDependencies ?? {}).toSorted()) {
         if (builtIn.has(name)) {
@@ -713,13 +724,26 @@ export class DesktopPluginRecovery extends EventEmitter {
           continue
         }
         const transaction = await this.pluginManager.setEnabled(name, true, { dependencySpec })
-        transactions.push(transaction)
+        const entry = { transaction, profile: null }
+        transactions.push(entry)
+        profile = null
+        profile = transaction.profileAfter ?? await this.pluginManager.captureSnapshot()
+        entry.profile = profile
         restoredPlugins.push(name)
       }
-      return { transactions, restoredPlugins }
+      return { transactions, restoredPlugins, profile }
     } catch (error) {
-      for (const transaction of [...transactions].reverse()) await transaction.rollback().catch(() => {})
+      await this.#rollbackDisabledPlugins(transactions, profile, error)
       throw error
+    }
+  }
+
+  async #rollbackDisabledPlugins(transactions = [], profile, cause) {
+    let expected = profile
+    for (let index = transactions.length - 1; index >= 0; index -= 1) {
+      await this.#verifyRollbackTarget(expected, cause)
+      await transactions[index].transaction.rollback(expected)
+      expected = transactions[index - 1]?.profile
     }
   }
 
@@ -1064,61 +1088,117 @@ export class DesktopPluginRecovery extends EventEmitter {
     })
   }
 
+  async #verifyRollbackTarget(preparedProfile, cause) {
+    if (preparedProfile === undefined) return
+    let current
+    try {
+      if (preparedProfile !== null) current = await this.pluginManager.captureSnapshot()
+    } catch (error) {
+      throw new RestoreProfileConflict('could not verify the plugin profile before rollback', {
+        cause: new AggregateError([cause, error]),
+      })
+    }
+    if (!isDeepStrictEqual(current, preparedProfile)) throw new RestoreProfileConflict('plugin profile changed during restore', { cause })
+  }
+
+  #ensureRestoreProfile(prepared) {
+    return this.ensureProfile({
+      onManifestWrite: ({ before, after }) => {
+        // Accept profile-owner writes only when they start from the prepared candidate.
+        if (prepared.profile && prepared.profile.manifest === before) {
+          prepared.profile = { ...prepared.profile, manifest: after }
+        }
+      },
+    })
+  }
+
+  async #restoreAndRestart({ prepare, settle, rollback }) {
+    await this.controller.stop()
+    const prepared = {}
+    let startAttempted = false
+    try {
+      await prepare()
+      prepared.profile = null
+      prepared.profile = await this.pluginManager.captureSnapshot()
+      await this.#ensureRestoreProfile(prepared)
+      startAttempted = true
+      await this.controller.start()
+      await settle()
+    } catch (error) {
+      if (startAttempted) {
+        try {
+          await this.controller.stop()
+        } catch (stopError) {
+          throw new AggregateError([error, stopError], 'could not stop the Runtime before plugin restore rollback')
+        }
+      }
+      try {
+        if (error instanceof RestoreProfileConflict) throw error
+        await this.#verifyRollbackTarget(prepared.profile, error)
+        await rollback(prepared.profile, error)
+      } catch (profileError) {
+        if (profileError instanceof RestoreProfileConflict) {
+          // The profile now belongs to a later writer. Start it without applying the older snapshot.
+          await this.controller.start().catch(() => {})
+        }
+        throw profileError
+      }
+      await this.ensureProfile()
+      await this.controller.start().catch(() => {})
+      throw error
+    }
+  }
+
   restoreDisabledAndRestart() {
     return this.#enqueue(async () => {
-      const disabledDependencies = await this.store.getDisabledDependencies()
-      await this.controller.stop()
+      const plan = await this.store.getRecoveryPlan()
       let prepared
       let baselineRestored = false
-      try {
-        if (await this.#baselineQuarantineAvailable()) {
-          baselineRestored = await this.baselineQuarantine.restore()
-        }
-        prepared = await this.#prepareDisabledDependencyRestore(disabledDependencies)
-        await this.ensureProfile()
-        await this.controller.start()
-        for (const transaction of prepared.transactions) transaction.commit()
-        await this.store.clearRecoveryMode('restored-by-user')
-        await this.#log(`[plugin-recovery] user restored disabled plugins: ${prepared.restoredPlugins.join(',') || 'none'}`)
-        return Object.freeze({
-          restored: Object.freeze([...prepared.restoredPlugins]),
-          ...(baselineRestored ? { baselineRestored: true } : {}),
-        })
-      } catch (error) {
-        for (const transaction of [...(prepared?.transactions ?? [])].reverse()) {
-          await transaction.rollback().catch(() => {})
-        }
-        if (baselineRestored) await this.baselineQuarantine.quarantine().catch(() => {})
-        await this.ensureProfile()
-        await this.controller.start().catch(() => {})
-        throw error
-      }
+      await this.#restoreAndRestart({
+        prepare: async () => {
+          if (await this.#baselineQuarantineAvailable()) {
+            baselineRestored = await this.baselineQuarantine.restore()
+          }
+          prepared = await this.#prepareDisabledDependencyRestore(plan.disabledDependencies)
+        },
+        settle: async () => {
+          await this.store.completeRestore(plan, 'restored-by-user')
+          for (const { transaction } of prepared.transactions) transaction.commit()
+        },
+        rollback: async (profile, cause) => {
+          await this.#rollbackDisabledPlugins(prepared?.transactions, profile, cause)
+          if (baselineRestored) await this.baselineQuarantine.quarantine().catch(() => {})
+        },
+      })
+      await this.#log(`[plugin-recovery] user restored disabled plugins: ${prepared.restoredPlugins.join(',') || 'none'}`)
+      return Object.freeze({
+        restored: Object.freeze([...prepared.restoredPlugins]),
+        ...(baselineRestored ? { baselineRestored: true } : {}),
+      })
     })
   }
 
   /** Restore plugins left disabled by an older release before direct startup. */
   restoreForDirectStartup() {
     return this.#enqueue(async () => {
-      const state = await this.store.getState()
-      const disabledDependencies = await this.store.getDisabledDependencies()
-      if (!state.safeMode && Object.keys(disabledDependencies).length === 0) {
+      const plan = await this.store.getRecoveryPlan()
+      if (!plan.safeMode && Object.keys(plan.disabledDependencies).length === 0) {
         return Object.freeze({ restored: Object.freeze([]), changed: false })
       }
       let prepared
       try {
-        prepared = await this.#prepareDisabledDependencyRestore(disabledDependencies)
-        await this.ensureProfile()
-        for (const transaction of prepared.transactions) transaction.commit()
-        await this.store.clearRecoveryMode('restored-by-direct-start')
+        prepared = await this.#prepareDisabledDependencyRestore(plan.disabledDependencies)
+        await this.#ensureRestoreProfile(prepared)
+        await this.store.completeRestore(plan, 'restored-by-direct-start')
+        for (const { transaction } of prepared.transactions) transaction.commit()
         await this.#log(`[plugin-recovery] restored prior disabled plugins for direct startup: ${prepared.restoredPlugins.join(',') || 'none'}`)
         return Object.freeze({
           restored: Object.freeze([...prepared.restoredPlugins]),
           changed: true,
         })
       } catch (error) {
-        for (const transaction of [...(prepared?.transactions ?? [])].reverse()) {
-          await transaction.rollback().catch(() => {})
-        }
+        if (error instanceof RestoreProfileConflict) throw error
+        await this.#rollbackDisabledPlugins(prepared?.transactions, prepared?.profile, error)
         await this.ensureProfile().catch(() => {})
         throw error
       }
@@ -1153,23 +1233,14 @@ export class DesktopPluginRecovery extends EventEmitter {
 
   restoreSnapshotAndRestart(id) {
     return this.#enqueue(async () => {
+      const plan = await this.store.getRecoveryPlan()
       const previous = await this.pluginManager.captureSnapshot()
       const snapshot = await this.store.readSnapshot(id)
-      await this.controller.stop()
-      try {
-        await this.pluginManager.restoreSnapshot(snapshot, { reason: 'recovery-center' })
-        await this.ensureProfile()
-        await this.controller.start()
-      } catch (error) {
-        await this.pluginManager.restoreSnapshot(previous, { reason: 'restore-rollback' })
-        await this.ensureProfile()
-        await this.controller.start().catch(() => {})
-        throw error
-      }
-      // Keep the old profile's recovery metadata until the replacement starts.
-      // A metadata write failure must not swap files under a running Runtime.
-      await this.store.setSafeMode(false)
-      await this.store.clearDisabledDependencies()
+      await this.#restoreAndRestart({
+        prepare: () => this.pluginManager.restoreSnapshot(snapshot, { reason: 'recovery-center', expectedProfile: previous }),
+        settle: () => this.store.completeRestore(plan),
+        rollback: expectedProfile => this.pluginManager.restoreSnapshot(previous, { reason: 'restore-rollback', expectedProfile }),
+      })
       return true
     })
   }

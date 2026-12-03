@@ -6,6 +6,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import semver from 'semver'
 import { parse as parseYaml } from 'yaml'
 
+import { runOrderedFileTransaction, writeFileAtomic } from '../atomic-write-adapter.mjs'
 import {
   AGGREGATED_BUNDLES,
   materializeFilesystemPath,
@@ -13,6 +14,7 @@ import {
 } from '../profile.mjs'
 import { DESKTOP_RUNTIME_PACKAGE_POLICY, PACKAGE_OWNERSHIP } from '../runtime-package-policy.mjs'
 import { LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE } from '../profile-nbfast-migration.mjs'
+import { RestoreProfileConflict } from '../profile-files.mjs'
 import { assertExternalPluginDescriptor } from '../external-plugin-source.mjs'
 import { assessPluginCompatibility } from './plugin-compatibility.mjs'
 import { PluginRegistry } from './plugin-registry.mjs'
@@ -432,6 +434,10 @@ async function captureProfileSnapshot(profileDir) {
   })
 }
 
+function sameProfileSnapshot(left, right) {
+  return left.manifest === right.manifest && left.lock === right.lock
+}
+
 export function resolvePnpmCliPath(anchor = import.meta.url) {
   const require = createRequire(anchor)
   return materializeFilesystemPath(join(dirname(require.resolve('pnpm')), 'bin', 'pnpm.mjs'))
@@ -796,7 +802,7 @@ export class PluginManager {
     return this.#enqueue(() => captureProfileSnapshot(this.profileDir))
   }
 
-  restoreSnapshot(snapshot, { reason = 'manual-restore' } = {}) {
+  restoreSnapshot(snapshot, { reason = 'manual-restore', expectedProfile } = {}) {
     if (
       snapshot === null
       || typeof snapshot !== 'object'
@@ -807,7 +813,7 @@ export class PluginManager {
     }
     return this.#enqueue(async () => {
       await this.beforeMutation({ type: 'restore', reason })
-      await this.#restoreProfileSnapshot(snapshot)
+      await this.#restoreProfileTransaction(snapshot, expectedProfile)
       this.updateStates.clear()
       return true
     })
@@ -1016,20 +1022,38 @@ export class PluginManager {
     })
   }
 
-  async #restoreProfileSnapshot(snapshot) {
+  async #restoreProfileSnapshot(snapshot, { verifyAfterInstall = false } = {}) {
     const manifestPath = join(this.profileDir, 'package.json')
     const lockPath = join(this.profileDir, 'pnpm-lock.yaml')
-    await writeTextFile(manifestPath, snapshot.manifest)
+    await writeFileAtomic(manifestPath, snapshot.manifest, { mode: 0o666 })
     if (snapshot.lock === undefined) await rm(lockPath, { force: true })
-    else await writeTextFile(lockPath, snapshot.lock)
+    else await writeFileAtomic(lockPath, snapshot.lock, { mode: 0o666 })
     await this.#runPnpm(snapshot.lock === undefined
       ? ['install', '--offline', '--lockfile=false']
       : ['install', '--offline', '--frozen-lockfile'])
+    if (verifyAfterInstall) {
+      if (!sameProfileSnapshot(await captureProfileSnapshot(this.profileDir), snapshot)) {
+        throw new RestoreProfileConflict('plugin profile changed during restore')
+      }
+      return
+    }
     // pnpm should leave both inputs unchanged, but restore them once more so
     // a future pnpm release cannot widen the rollback snapshot implicitly.
-    await writeTextFile(manifestPath, snapshot.manifest)
+    await writeFileAtomic(manifestPath, snapshot.manifest, { mode: 0o666 })
     if (snapshot.lock === undefined) await rm(lockPath, { force: true })
-    else await writeTextFile(lockPath, snapshot.lock)
+    else await writeFileAtomic(lockPath, snapshot.lock, { mode: 0o666 })
+  }
+
+  #restoreProfileTransaction(snapshot, expectedProfile) {
+    return runOrderedFileTransaction(join(this.profileDir, 'package.json'), async () => {
+      if (expectedProfile !== undefined) {
+        const current = await captureProfileSnapshot(this.profileDir)
+        if (!sameProfileSnapshot(current, expectedProfile)) {
+          throw new RestoreProfileConflict('plugin profile changed during restore')
+        }
+      }
+      await this.#restoreProfileSnapshot(snapshot, { verifyAfterInstall: expectedProfile !== undefined })
+    })
   }
 
   applyPrepared(prepared) {
@@ -1680,7 +1704,8 @@ export class PluginManager {
       if (!enabled && PROTECTED_PACKAGES.has(name)) {
         throw new Error(`${name} is a built-in desktop plugin and cannot be disabled`)
       }
-      const manifest = await readManifest(this.profileDir)
+      const snapshot = await captureProfileSnapshot(this.profileDir)
+      const manifest = JSON.parse(snapshot.manifest)
       const dependencies = manifest.dependencies ?? {}
       const installedSpec = dependencies[name]
       if (installedSpec === undefined && (!enabled || typeof dependencySpec !== 'string' || dependencySpec.length === 0)) {
@@ -1705,7 +1730,6 @@ export class PluginManager {
         })
       }
       await this.beforeMutation({ type: enabled ? 'enable' : 'disable', name })
-      const snapshot = await captureProfileSnapshot(this.profileDir)
       if (enabled) {
         dependencies[name] = installedSpec ?? dependencySpec
         bundles.add(name)
@@ -1715,10 +1739,18 @@ export class PluginManager {
       }
       manifest.dependencies = dependencies
       manifest.dsh = { ...(manifest.dsh ?? {}), profile: { ...profile, bundles: [...bundles] } }
-      await writeManifest(this.profileDir, manifest)
+      const profileAfter = Object.freeze({ manifest: `${JSON.stringify(manifest, null, 2)}\n`, lock: snapshot.lock })
+      await runOrderedFileTransaction(join(this.profileDir, 'package.json'), async path => {
+        const current = await captureProfileSnapshot(this.profileDir)
+        if (!sameProfileSnapshot(current, snapshot)) {
+          throw new RestoreProfileConflict('plugin profile changed during restore')
+        }
+        await writeFileAtomic(path, profileAfter.manifest, { mode: 0o666 })
+      })
 
       let active = true
       return Object.freeze({
+        profileAfter,
         result: Object.freeze({
           name,
           enabled,
@@ -1731,10 +1763,10 @@ export class PluginManager {
           active = false
           return true
         },
-        rollback: () => this.#enqueue(async () => {
+        rollback: expectedProfile => this.#enqueue(async () => {
           if (!active) return false
+          await this.#restoreProfileTransaction(snapshot, expectedProfile)
           active = false
-          await this.#restoreProfileSnapshot(snapshot)
           return true
         }),
       })
