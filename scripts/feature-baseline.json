@@ -956,6 +956,7 @@
         "bottom-panel-measures-current-frame-in-empty-conversations",
         "tools-menu-has-no-panel-layout-duplicates",
         "atomic-main-window-state-saves-preserve-readable-snapshots",
+        "main-window-state-saves-share-destination-order-across-windows",
         "deferred-modal-reveal-gets-caption-inset",
         "compact-dialog-keeps-own-geometry-and-hit-area"
       ]

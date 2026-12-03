@@ -118,6 +118,37 @@ test('failed final window write restores event ownership without duplicate liste
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+test('two windows persist snapshots targeting the same state file in request order', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-window-shared-state-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'window-state.json')
+  const firstEntered = Promise.withResolvers()
+  const releaseFirst = Promise.withResolvers()
+  const writes = []
+  const attach = (x, block) => {
+    const window = new EventEmitter()
+    window.getNormalBounds = () => ({ x, y: 30, width: 960, height: 700 })
+    window.isMaximized = () => false
+    return attachWindowStatePersistence(window, path, { writeState: async (destination, content) => {
+      writes.push(x)
+      if (block) { firstEntered.resolve(); await releaseFirst.promise }
+      await writeFile(destination, content)
+    } })
+  }
+  const first = attach(20, true).close()
+  await firstEntered.promise
+  const second = attach(40, false).close()
+  try {
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(writes, [20])
+  } finally {
+    releaseFirst.resolve()
+    await Promise.all([first, second])
+  }
+  assert.deepEqual(writes, [20, 40])
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).x, 40)
+})
+
 test('window state readers never observe partial JSON during queued saves', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-window-state-atomic-'))
   const statePath = join(root, 'window-state.json')

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises'
-import { writeFileAtomic } from './atomic-write-adapter.mjs'
+import { runOrderedFileOperation, writeFileAtomic } from './atomic-write-adapter.mjs'
 
 const MIN_WIDTH = 720
 const MIN_HEIGHT = 540
@@ -80,8 +80,7 @@ export function attachWindowStatePersistence(window, path, { restoredBounds, vis
   let accepting = true
   let closePromise
   let restoreSettling = false
-  let writeQueue = Promise.resolve()
-  let latestWrite = writeQueue
+  let latestWrite = Promise.resolve()
   // A restored Windows frame can round outward at fractional DPI, and the
   // current work area may temporarily clamp the saved rectangle. Until a
   // coordinate changes, preserve its logical preference rather than feeding
@@ -111,10 +110,8 @@ export function attachWindowStatePersistence(window, path, { restoredBounds, vis
   }
   const persist = (content) => {
     if (content === undefined) return latestWrite
-    const operation = writeQueue.then(() => writeState(path, content, { mode: 0o600 }))
-    writeQueue = operation.catch(() => {})
-    latestWrite = operation
-    return operation
+    latestWrite = runOrderedFileOperation(path, destination => writeState(destination, content, { mode: 0o600 }))
+    return latestWrite
   }
   const save = () => {
     clearTimeout(timer)

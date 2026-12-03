@@ -148,6 +148,8 @@
 
 100. Desktop 与 Runtime 共用 Agent WSL 权限文件名、版本、三种模式和缺失或损坏的判断。Desktop 写入及确认由扩展坞持有，Runtime 每次读取当前已提交文件。写入、Windows 重试与回读由 Desktop 的目标路径队列协调，普通读取无需等候该队列。
 
+101. 主窗口几何在保存请求发出时捕获，写入由 Desktop 按目标路径排序。同一状态文件的多个实例共享写入顺序。单个窗口仍拥有最后一笔写入的结果、关闭屏障和失败后恢复监听的决定。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。
