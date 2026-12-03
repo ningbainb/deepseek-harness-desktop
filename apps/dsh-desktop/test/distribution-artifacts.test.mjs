@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join, posix } from 'node:path'
 import test from 'node:test'
 import { parse, stringify } from 'yaml'
-import { desktopDistributionLayout } from '../scripts/desktop-distribution-layout.mjs'
+import { desktopDistributionLayout } from '../src/desktop-distribution-layout.mjs'
 import { verifyDistributionArtifacts } from '../scripts/verify-distribution-artifacts.mjs'
 import { resolvePlatformDownloads } from '../../../website/release-stats.mjs'
 
@@ -105,7 +105,7 @@ test('each native upload includes the configured public assets and their receipt
   const { jobs } = parse(await readFile(new URL('../../../.github/workflows/desktop-three-platform-release.yml', import.meta.url), 'utf8'))
   const { win32, darwin, linux } = desktopDistributionLayout('6.0.0')
   const filesByJob = {
-    windows: [win32.installer, `${win32.installer}.blockmap`, 'latest.yml', 'SHA256SUMS.txt', 'release-manifest.json'],
+    windows: [win32.installer, win32.blockmap, 'latest.yml', 'SHA256SUMS.txt', 'release-manifest.json'],
     macos: [darwin.installer, darwin.updater, darwin.receipt, 'SHA256SUMS-macos.txt'],
     linux: [linux.installer, linux.receipt, 'SHA256SUMS-linux.txt'],
   }

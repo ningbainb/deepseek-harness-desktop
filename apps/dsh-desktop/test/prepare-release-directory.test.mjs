@@ -57,3 +57,23 @@ test('release directory preparation removes generated outputs but preserves unre
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('release cleanup preserves unversioned archives beside versioned native outputs', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-archive-cleanup-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const generated = [
+    'DeepSeek-Harness-Desktop-6.0.0-rc.3-arm64.zip.blockmap',
+    'DeepSeek-Harness-Desktop-6.0.0-rc.3-amd64.deb',
+    'DeepSeek-Harness-Desktop-5.0.0-x86_64.AppImage',
+    'distribution-artifacts-linux-x64.json',
+    'distribution-artifacts-macos-arm64.json',
+  ]
+  const unrelated = [
+    'DeepSeek-Harness-Desktop-local-arm64.zip',
+    'DeepSeek-Harness-Desktop-6.0.0-arm64.deb',
+    'distribution-artifacts-local.json',
+  ]
+  for (const file of [...generated, ...unrelated]) await writeFile(join(directory, file), 'fixture')
+  assert.deepEqual((await prepareReleaseDirectory(directory)).toSorted(), generated.toSorted())
+  for (const file of unrelated) assert.equal(await readFile(join(directory, file), 'utf8'), 'fixture')
+})

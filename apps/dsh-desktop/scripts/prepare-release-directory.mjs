@@ -2,6 +2,7 @@ import { readdir, rm } from 'node:fs/promises'
 import { dirname, extname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { UPDATE_CHANNELS, updaterMetadataFileFor } from '../src/release-channel-contract.mjs'
+import { isGeneratedDesktopDistributionArchive, nativeDistributionReceipts } from '../src/desktop-distribution-layout.mjs'
 
 const APP_DIRECTORY = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const DEFAULT_RELEASE_DIRECTORY = join(APP_DIRECTORY, 'dist')
@@ -14,8 +15,7 @@ const GENERATED_RELEASE_FILES = new Set([
   'release-manifest.json',
   'release-notes.md',
   'runtime-prune-report.json',
-  'distribution-artifacts-linux-x64.json',
-  'distribution-artifacts-macos-arm64.json',
+  ...Object.values(nativeDistributionReceipts),
   'builder-effective-config.yaml',
   'builder-debug.yml',
 ])
@@ -23,8 +23,7 @@ const GENERATED_RELEASE_FILES = new Set([
 function isGeneratedReleaseFile(name) {
   return GENERATED_RELEASE_FILES.has(name)
     || /^acceptance-evidence(?:-[0-9a-f]{7,40})?\.json$/u.test(name)
-    || /^DeepSeek-Harness-Desktop-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-arm64\.(?:dmg|zip)(?:\.blockmap)?$/u.test(name)
-    || /^DeepSeek-Harness-Desktop-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-(?:x86_64\.AppImage|amd64\.deb)(?:\.blockmap)?$/u.test(name)
+    || isGeneratedDesktopDistributionArchive(name)
     || extname(name).toLowerCase() === '.exe'
     || name.toLowerCase().endsWith('.exe.blockmap')
 }

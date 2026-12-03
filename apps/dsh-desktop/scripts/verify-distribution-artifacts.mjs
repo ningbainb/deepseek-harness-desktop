@@ -6,7 +6,7 @@ import { basename, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { UPDATE_CHANNELS, defaultReleaseChannel, updaterMetadataFileFor } from '../src/release-channel.mjs'
-import { desktopDistributionLayout, isDesktopDistributionArchive } from './desktop-distribution-layout.mjs'
+import { desktopDistributionLayout, isDesktopDistributionArchive } from '../src/desktop-distribution-layout.mjs'
 
 async function fileDigests(path) {
   const info = await lstat(path)

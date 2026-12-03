@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { createReadStream } from 'node:fs'
 import { lstat, readFile, readdir, writeFile } from 'node:fs/promises'
 import { basename, join, resolve } from 'node:path'
-import { desktopDistributionLayout } from '../apps/dsh-desktop/scripts/desktop-distribution-layout.mjs'
+import { desktopDistributionLayout } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
 import { updaterMetadataFileFor } from '../apps/dsh-desktop/src/release-channel-contract.mjs'
 import { classifyDesktopReleaseMetadata } from './desktop-release-metadata.mjs'
 
@@ -25,7 +25,7 @@ function releaseInventory(version, legacyAppImage = false) {
   return {
     groups, files, windowsReceipt: groups[0].receipt,
     userInstallers: files.filter(file => file !== darwin.updater), internalUpdaterFiles: [darwin.updater],
-    nativeArtifacts: [...files, `${win32.installer}.blockmap`, updaterMetadataFileFor('stable'), manifestFile,
+    nativeArtifacts: [...files, win32.blockmap, updaterMetadataFileFor('stable'), manifestFile,
       ...groups.flatMap(group => group.distribution ? [group.sourceChecksum, group.distribution] : [group.sourceChecksum])],
   }
 }

@@ -8,6 +8,7 @@ import { promisify } from 'node:util'
 import { parseDocument } from 'yaml'
 
 import { DESKTOP_API_VERSION } from './desktop-contract.mjs'
+import { desktopDistributionLayout, isWindowsSetupBlockmap, isWindowsSetupInstaller, windowsSetupBlockmapName } from './desktop-distribution-layout.mjs'
 import { UPDATE_CHANNELS, defaultReleaseChannel, parseUpdateChannel, updaterMetadataFileFor } from './release-channel.mjs'
 import { assertSigningConfiguration } from './release-signing.mjs'
 
@@ -24,8 +25,6 @@ const SHA512_PATTERN = /^sha512-[A-Za-z0-9+/]+=*$/u
 // rather than the SRI-style `sha512-...` runtime-integrity representation.
 const UPDATER_SHA512_PATTERN = /^[A-Za-z0-9+/]{86}==$/u
 const SIGNATURE_STATUSES = new Set(['valid', 'unsigned', 'not-applicable'])
-const WINDOWS_INSTALLER_PATTERN = /^DeepSeek-Harness-Desktop-Setup-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-x64\.exe$/u
-const WINDOWS_INSTALLER_BLOCKMAP_PATTERN = /^DeepSeek-Harness-Desktop-Setup-\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?-x64\.exe\.blockmap$/u
 
 export { RELEASE_MANIFEST_NAME, RELEASE_MANIFEST_SCHEMA_VERSION, defaultReleaseChannel }
 
@@ -126,34 +125,37 @@ export async function verifyWindowsSignature(path, {
   return normalizeWindowsSignature(parsed, { requireTimestamp })
 }
 
-function isReleaseArtifact(name) {
-  return RELEASE_ARTIFACT_NAMES.has(name)
-    || WINDOWS_INSTALLER_PATTERN.test(name)
-    || WINDOWS_INSTALLER_BLOCKMAP_PATTERN.test(name)
-}
-
-export async function collectReleaseArtifactNames(directory) {
-  const entries = await readdir(directory, { withFileTypes: true })
-  const unexpectedExecutables = entries
-    .filter((entry) => entry.isFile() && extname(entry.name).toLowerCase() === '.exe' && !WINDOWS_INSTALLER_PATTERN.test(entry.name))
-    .map((entry) => entry.name)
+function assertWindowsReleaseArtifacts(names, version) {
+  const unexpectedExecutables = names
+    .filter(name => extname(name).toLowerCase() === '.exe' && !isWindowsSetupInstaller(name))
     .toSorted()
   if (unexpectedExecutables.length > 0) {
     throw new Error(`unexpected top-level Windows executable; publish only the Setup installer: ${unexpectedExecutables.join(', ')}`)
   }
-  const installers = entries
-    .filter((entry) => entry.isFile() && WINDOWS_INSTALLER_PATTERN.test(entry.name))
-    .map((entry) => entry.name)
-    .toSorted()
+  const installers = names.filter(isWindowsSetupInstaller).toSorted()
   if (installers.length !== 1) {
     throw new Error(`expected exactly one top-level Setup installer; found ${installers.length === 0 ? 'none' : installers.join(', ')}`)
   }
-  const artifacts = entries
-    .filter((entry) => entry.isFile() && isReleaseArtifact(entry.name))
-    .map((entry) => entry.name)
-    .toSorted()
-  if (artifacts.length === 0) throw new Error(`no release artifacts found in ${directory}`)
-  return artifacts
+  const [installer] = installers
+  if (version !== undefined && installer !== desktopDistributionLayout(version).win32.installer) {
+    throw new Error(`Setup installer does not match release version ${version}: ${installer}`)
+  }
+  const blockmap = windowsSetupBlockmapName(installer)
+  const unexpectedBlockmap = names.find(name => isWindowsSetupBlockmap(name) && name !== blockmap)
+  if (unexpectedBlockmap) throw new Error(`Setup blockmap does not match the installer: ${unexpectedBlockmap}`)
+}
+
+function isWindowsReleaseArtifact(name) {
+  return RELEASE_ARTIFACT_NAMES.has(name) || isWindowsSetupInstaller(name) || isWindowsSetupBlockmap(name)
+}
+
+export async function collectReleaseArtifactNames(directory, { version } = {}) {
+  const entries = await readdir(directory, { withFileTypes: true })
+  const unsuitable = entries.find(entry => !entry.isFile() && isWindowsReleaseArtifact(entry.name))
+  if (unsuitable) throw new Error(`release artifact must be a regular file: ${unsuitable.name}`)
+  const names = entries.filter(entry => entry.isFile()).map(entry => entry.name)
+  assertWindowsReleaseArtifacts(names, version)
+  return names.filter(isWindowsReleaseArtifact).toSorted()
 }
 
 /**
@@ -267,6 +269,7 @@ export function validateReleaseManifest(value) {
       signature: normalizedSignature(entry.signature, { executable }),
     })
   }).toSorted((left, right) => left.file.localeCompare(right.file))
+  assertWindowsReleaseArtifacts([...seen], metadata.version)
   return Object.freeze({ schemaVersion: RELEASE_MANIFEST_SCHEMA_VERSION, ...metadata, files: Object.freeze(files) })
 }
 
@@ -278,7 +281,7 @@ async function signatureForArtifact(path, file, signatureVerifier) {
 export async function createReleaseManifest({ directory, metadata, signatureVerifier = verifyWindowsSignature } = {}) {
   const normalizedDirectory = resolve(nonEmptyText(directory, 'release directory'))
   const normalized = normalizedMetadata(metadata)
-  const names = await collectReleaseArtifactNames(normalizedDirectory)
+  const names = await collectReleaseArtifactNames(normalizedDirectory, { version: normalized.version })
   const files = await Promise.all(names.map(async (file) => {
     const path = resolve(normalizedDirectory, file)
     const insideDirectory = relative(normalizedDirectory, path)
@@ -329,7 +332,8 @@ async function verifyUpdaterMetadata(directory, manifest) {
   if (typeof updater.path !== 'string') {
     throw new Error(`${metadataFile} path must be an installer filename`)
   }
-  const installer = manifest.files.find((entry) => entry.file === updater.path && entry.file.endsWith('.exe'))
+  const { installer: installerName } = desktopDistributionLayout(manifest.version).win32
+  const installer = manifest.files.find(entry => entry.file === installerName && entry.file === updater.path)
   if (!installer) {
     throw new Error(`${metadataFile} path does not match installer artifact`)
   }
@@ -337,8 +341,22 @@ async function verifyUpdaterMetadata(directory, manifest) {
     throw new Error(`${metadataFile} sha512 must be a base64 SHA-512 digest`)
   }
   const installerContent = await readFile(join(directory, installer.file))
-  if (updater.sha512 !== updaterSha512(installerContent)) {
+  const installerHash = updaterSha512(installerContent)
+  if (updater.sha512 !== installerHash) {
     throw new Error(`${metadataFile} sha512 does not match ${installer.file}`)
+  }
+  // The updater prefers a nonempty files list and falls back to path for old metadata.
+  const rows = updater.files
+  if (rows != null && !Array.isArray(rows)) throw new Error(`${metadataFile} files must be an array`)
+  if (rows?.length) {
+    const [row] = rows
+    if (rows.length !== 1 || row?.url !== installerName) {
+      throw new Error(`${metadataFile} files entry does not match the installer`)
+    }
+    if (row.sha512 !== installerHash) throw new Error(`${metadataFile} files entry checksum does not match the installer`)
+    if (row.size !== undefined && row.size !== installerContent.length) {
+      throw new Error(`${metadataFile} files entry size does not match the installer`)
+    }
   }
 }
 
@@ -366,10 +384,10 @@ async function writeTextAtomically(path, content) {
 }
 
 /** Rebuild the publish checksum file from the single installer in the release directory. */
-export async function writeReleaseChecksums(directory) {
+export async function writeReleaseChecksums(directory, { version } = {}) {
   const normalizedDirectory = resolve(nonEmptyText(directory, 'release directory'))
-  const names = await collectReleaseArtifactNames(normalizedDirectory)
-  const installer = names.find((file) => WINDOWS_INSTALLER_PATTERN.test(file))
+  const names = await collectReleaseArtifactNames(normalizedDirectory, { version })
+  const installer = names.find(isWindowsSetupInstaller)
   if (installer === undefined) {
     throw new Error(`no top-level Setup installer found in ${normalizedDirectory}`)
   }
@@ -388,6 +406,11 @@ export async function verifyReleaseManifest({
 } = {}) {
   const normalizedDirectory = resolve(nonEmptyText(directory, 'release directory'))
   const normalized = validateReleaseManifest(manifest)
+  const present = await collectReleaseArtifactNames(normalizedDirectory, { version: normalized.version })
+  const recorded = normalized.files.map(artifact => artifact.file).filter(isWindowsReleaseArtifact).toSorted()
+  if (present.length !== recorded.length || present.some((file, index) => file !== recorded[index])) {
+    throw new Error('release manifest inventory does not match the publishable files')
+  }
   for (const artifact of normalized.files) {
     const path = resolve(normalizedDirectory, artifact.file)
     const insideDirectory = relative(normalizedDirectory, path)
@@ -484,7 +507,7 @@ async function main() {
   }
   if (argumentsList.includes('--write')) {
     const metadata = await defaultReleaseMetadata({ channel: optionValue(argumentsList, '--channel') ?? DEFAULT_CHANNEL_FROM_ENV })
-    const checksumPath = await writeReleaseChecksums(directory)
+    const checksumPath = await writeReleaseChecksums(directory, { version: metadata.version })
     const manifest = await createReleaseManifest({
       directory,
       metadata,

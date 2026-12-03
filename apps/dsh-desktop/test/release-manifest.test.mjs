@@ -446,3 +446,83 @@ test('release signing verification includes the installer and unpacked Windows a
     await rm(directory, { recursive: true, force: true })
   }
 })
+
+test('Windows release manifest rejects a stale Setup even when updater metadata gives the current version', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-stale-setup-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const installer = await writeReleaseFiles(directory, { version: '2.9.0' })
+  await writeFile(join(directory, 'latest.yml'), [
+    'version: ' + metadata.version,
+    'path: ' + installer,
+    'sha512: ' + updaterSha512('installer bytes'),
+    '',
+  ].join('\n'))
+  await writeReleaseChecksums(directory)
+  const historical = await createReleaseManifest({
+    directory, metadata: { ...metadata, version: '2.9.0' }, signatureVerifier: validSignature,
+  })
+  await assert.rejects(
+    createReleaseManifest({ directory, metadata, signatureVerifier: validSignature }),
+    /Setup installer does not match release version/u,
+  )
+  await assert.rejects(
+    verifyReleaseManifest({ directory, manifest: { ...historical, version: metadata.version }, signatureVerifier: validSignature }),
+    /Setup installer does not match release version/u,
+  )
+})
+
+test('Windows release artifact collection rejects a stale Setup blockmap beside the current installer', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-stale-blockmap-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await writeReleaseFiles(directory)
+  await writeFile(join(directory, 'DeepSeek-Harness-Desktop-Setup-2.9.0-x64.exe.blockmap'), 'stale blockmap')
+  await assert.rejects(collectReleaseArtifactNames(directory), /Setup blockmap does not match the installer/u)
+})
+
+test('Windows release verification compares the current publishable directory with the manifest', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-artifact-inventory-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const installer = await writeReleaseFiles(directory)
+  await rm(join(directory, installer + '.blockmap'))
+  await writeReleaseChecksums(directory)
+  const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+  const verify = () => verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
+  await verify()
+
+  await writeFile(join(directory, installer + '.blockmap'), 'late matching blockmap')
+  await assert.rejects(verify(), /does not match the publishable files/u)
+  await rm(join(directory, installer + '.blockmap'))
+
+  const wrongArch = 'DeepSeek-Harness-Desktop-Setup-3.0.0-arm64.exe.blockmap'
+  await writeFile(join(directory, wrongArch), 'wrong architecture blockmap')
+  await assert.rejects(verify(), /Setup blockmap does not match the installer/u)
+  await rm(join(directory, wrongArch))
+
+  await writeFile(join(directory, 'DeepSeek-Harness-Desktop-Setup-2.9.0-x64.exe.blockmap'), 'old version blockmap')
+  await assert.rejects(verify(), /Setup blockmap does not match the installer/u)
+})
+
+test('Windows release verification binds the updater file row to the same Setup as the legacy fields', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-updater-row-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const installer = await writeReleaseFiles(directory)
+  await writeReleaseChecksums(directory)
+  const legacy = await readFile(join(directory, 'latest.yml'), 'utf8')
+  const currentHash = updaterSha512('installer bytes')
+  const currentSize = Buffer.byteLength('installer bytes')
+  const verifyRow = async (url, hash, size) => {
+    await writeFile(join(directory, 'latest.yml'), legacy + [
+      'files:', '  - url: ' + url, '    sha512: ' + hash, '    size: ' + size, '',
+    ].join('\n'))
+    const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+    return verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
+  }
+
+  await verifyRow(installer, currentHash, currentSize)
+  await assert.rejects(
+    verifyRow('DeepSeek-Harness-Desktop-Setup-2.9.0-x64.exe', currentHash, currentSize),
+    /files entry does not match the installer/u,
+  )
+  await assert.rejects(verifyRow(installer, updaterSha512('stale bytes'), currentSize), /files entry checksum/u)
+  await assert.rejects(verifyRow(installer, currentHash, currentSize + 1), /files entry size/u)
+})

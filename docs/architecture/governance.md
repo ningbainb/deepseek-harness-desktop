@@ -76,6 +76,7 @@
 30. 桌面匿名统计资源的字段和端点校验由 telemetry-config.mjs 持有。正式版、Beta 和 Preview 共用一个原子资源写入入口。安装包验收复用运行时规则并对无效资源报错。桌面运行时独立决定当前调用是否允许读取正式端点。
 31. release-signing.mjs 持有 Windows 发布签名凭据的识别与显式策略解析。Beta 作业依凭据是否配置决定自动策略，输出布尔值。签名验证归发布清单命令，直接启动验收仍使用显式无签名的候选产物。
 32. macOS 和 Linux 打包脚本固定各自目标，通过 package-native.mjs 完成主机检查、通道解析、目录准备与构建调用。三端的打包子进程和环境由 package-command.mjs 管理。备用 pnpm 版本取自工作区 packageManager 字段。Windows 安装器保留独立的阶段编排与批处理适配。
+33. 桌面分发命名由 desktop-distribution-layout.mjs 持有。清理使用版本化的已知归档匹配，打包验收另外发现额外归档。Windows 发布清单、磁盘中的待发布文件与更新元数据复用安装包和块图的版本绑定，支持历史 path 更新记录。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
