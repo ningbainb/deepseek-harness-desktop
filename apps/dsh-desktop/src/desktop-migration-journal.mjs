@@ -122,21 +122,35 @@ export class DesktopMigrationJournal {
     return commit()
   }
 
+  #checkRollback(marker, expected, allowFingerprintOnly = false) {
+    if (marker?.state === 'ROLLED_BACK' && expected?.state === 'PREPARED') {
+      const { rolledBackAt, rollbackReason, ...prepared } = marker
+      const original = { ...prepared, state: 'PREPARED' }
+      assertExpectedMarker(original, expected, 'rollback')
+      return original
+    }
+    assertExpectedMarker(marker, expected, 'rollback', allowFingerprintOnly)
+    if (marker?.state !== 'PREPARED' && marker?.state !== 'ROLLED_BACK') {
+      throw new Error(`${this.#name} migration is not prepared`)
+    }
+    return marker
+  }
+
   async prepareRollback(expected) {
     const marker = await this.readMarker()
-    assertExpectedMarker(marker, expected, 'rollback', true)
-    if (marker?.state === 'ROLLED_BACK') return async () => Object.freeze({ ...marker })
-    if (marker?.state !== 'PREPARED') throw new Error(`${this.#name} migration is not prepared`)
-    const contents = await this.readBackup(marker)
+    const prepared = this.#checkRollback(marker, expected, true)
+    const contents = marker.state === 'PREPARED' ? await this.readBackup(marker) : undefined
     return async reason => this.#withJournalLock(async () => {
-      assertExpectedMarker(await this.readMarker(), marker, 'rollback')
+      const current = await this.readMarker()
+      this.#checkRollback(current, prepared)
+      if (current.state === 'ROLLED_BACK') return Object.freeze({ ...current })
       for (const [relativePath, content] of contents) {
         const target = join(this.dshHome, relativePath)
         if (content === undefined) await rm(target, { force: true })
         else await writeFileAtomic(target, content, { mode: 0o600 })
       }
       const rolledBack = {
-        ...marker,
+        ...current,
         state: 'ROLLED_BACK',
         rollbackReason: String(reason).slice(0, 80),
         rolledBackAt: new Date().toISOString(),

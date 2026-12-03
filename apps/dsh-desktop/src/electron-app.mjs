@@ -1452,6 +1452,7 @@ export async function startElectronApp(metadata) {
     try {
       const repair = async () => {
         if (mode === 'full') await desktopMigrations.prepare()
+        if (mode === 'builtins') await desktopMigrations.rollback({ resumeOnly: true })
         const result = await ensureDesktopProfile({ dshHome, packageRoots: runtimePackages, mode })
         if (mode === 'full') {
           await setQqBotProfileEnabled({ profileDir: desktopProfileDir, enabled: Boolean(qqBotCredentials) })

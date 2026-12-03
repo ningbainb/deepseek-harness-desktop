@@ -1066,6 +1066,7 @@
         "startup-migration-snapshots-publish-complete-directories-and-reuse-verified-backups",
         "startup-migration-commit-and-rollback-reject-stale-journal-attempts",
         "startup-migration-health-commit-preflights-all-layers-and-resumes-recorded-attempts",
+        "startup-migration-rollback-resumes-in-reverse-order-before-new-prepare",
         "profile-parent-directory-preparation-shared-only-within-one-reconciliation",
         "silent-legacy-managed-link-drift-repair",
         "post-migration-protected-graph-proof",

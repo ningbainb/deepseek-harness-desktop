@@ -1,10 +1,11 @@
 import { mkdir, rm } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import { withFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
 import { isPlainRecord } from './plain-record.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
 
 const commitRecordName = 'startup-health-commit.json'
+const rollbackRecordName = 'startup-rollback.json'
 
 /** Run overlapping Desktop snapshots in order and unwind the most recent first. */
 export function createDesktopStartupMigrations(migrations, log = () => {}) {
@@ -12,9 +13,12 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
   if (migrations.some(migration => migration.dshHome !== home)) {
     throw new TypeError('Coordinated Desktop migrations must share a data directory')
   }
-  const commitPath = home && join(home, 'community', 'migrations', commitRecordName)
+  const migrationDirectory = home && join(home, 'community', 'migrations')
+  const commitPath = migrationDirectory && join(migrationDirectory, commitRecordName)
+  const rollbackPath = migrationDirectory && join(migrationDirectory, rollbackRecordName)
   const byVersion = new Map(migrations.map(migration => [migration.migrationVersion, migration]))
   if (byVersion.size !== migrations.length) throw new TypeError('Desktop startup migrations must have distinct versions')
+  const reverseVersions = [...byVersion.keys()].reverse()
   const results = new Map()
   let interrupted = false
   // When saving the health decision fails, the current process still knows not to restore older settings.
@@ -24,7 +28,7 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
     if (!commitPath) return operation()
     let operationFailed = false
     try {
-      await mkdir(dirname(commitPath), { recursive: true, mode: 0o700 })
+      await mkdir(migrationDirectory, { recursive: true, mode: 0o700 })
       return await withFileLock(commitPath, async () => {
         try {
           return await operation()
@@ -39,21 +43,45 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
     }
   }
 
-  async function readCommit() {
-    const value = commitPath ? await readJsonIfPresent(commitPath) : undefined
+  async function readRecord(path, action) {
+    const value = path ? await readJsonIfPresent(path) : undefined
     if (value === undefined) return undefined
     if (!isPlainRecord(value) || value.version !== 1 || !Array.isArray(value.markers) || !value.markers.length
       || !value.markers.every(marker => isPlainRecord(marker) && marker.state === 'PREPARED' && byVersion.has(marker.migration))
       || new Set(value.markers.map(marker => marker.migration)).size !== value.markers.length) {
-      throw new Error('Desktop startup health commit record is invalid')
+      throw new Error(`Desktop startup ${action} record is invalid`)
     }
-    return value
+    if (action === 'rollback') {
+      const ranks = value.markers.map(marker => reverseVersions.indexOf(marker.migration))
+      if (ranks.some((rank, index) => index > 0 && rank <= ranks[index - 1])) {
+        throw new Error('Desktop startup rollback record is invalid: incorrect layer order')
+      }
+    }
+    return { action, markers: value.markers }
   }
 
-  async function planCommit(markers) {
+  async function readDecision() {
+    const commit = await readRecord(commitPath, 'health commit')
+    const rollback = await readRecord(rollbackPath, 'rollback')
+    if (commit && rollback) throw new Error('Desktop startup migration decisions conflict')
+    return commit ?? rollback
+  }
+
+  async function plan(markers, prepare) {
     const operations = []
-    for (const marker of markers) operations.push(await byVersion.get(marker.migration).prepareHealthCommit(marker))
+    for (const marker of markers) operations.push(await prepare(byVersion.get(marker.migration), marker))
     return operations
+  }
+
+  async function finishRollback(markers, pending) {
+    // Every layer covers settings.yaml. Validate all remaining backups before writing live files.
+    const restores = await plan(markers, (migration, marker) => migration.prepareRollback(marker))
+    if (!pending) await writePrivateJson(rollbackPath, { version: 1, markers })
+    for (const restore of restores) {
+      const result = await restore('full-runtime-unavailable')
+      results.set(result.migration, result)
+    }
+    await rm(rollbackPath, { force: true })
   }
 
   async function report(message) {
@@ -71,13 +99,15 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
     return false
   }
 
-  const preparedInReverse = () => [...migrations].reverse()
-    .map(migration => results.get(migration.migrationVersion)).filter(marker => marker?.state === 'PREPARED')
+  const preparedInReverse = () => reverseVersions
+    .map(version => results.get(version)).filter(marker => marker?.state === 'PREPARED')
 
   return {
     prepare: () => runLocked(async () => {
       interrupted = true
-      if (!await readCommit()) {
+      const decision = await readDecision()
+      if (decision?.action === 'rollback') await finishRollback(decision.markers, true)
+      if (decision?.action !== 'health commit') {
         for (const migration of migrations) {
           const result = await migration.prepare()
           results.set(result.migration, result)
@@ -89,14 +119,16 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
     }),
     commitHealthy: () => runLocked(async () => {
       if (interrupted) throw new Error('Desktop startup migration is incomplete')
-      const pending = await readCommit()
+      const pending = await readDecision()
+      if (pending?.action === 'rollback') throw new Error('Desktop startup migration rollback is pending')
       const markers = pending?.markers ?? preparedInReverse()
       if (!markers.length) return
       commitRequested = true
-      let operations = pending ? undefined : await planCommit(markers)
+      const prepareCommit = (migration, marker) => migration.prepareHealthCommit(marker)
+      let operations = pending ? undefined : await plan(markers, prepareCommit)
       try {
         if (!pending) await writePrivateJson(commitPath, { version: 1, markers })
-        operations ??= await planCommit(markers)
+        operations ??= await plan(markers, prepareCommit)
         for (const commit of operations) {
           const result = await commit()
           results.set(result.migration, result)
@@ -108,19 +140,16 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
         return deferCommit(error)
       }
     }, deferCommit),
-    async rollback() {
-      if (interrupted || commitRequested) return deferRollback()
+    async rollback({ resumeOnly = false } = {}) {
+      if (commitRequested) return deferRollback()
       try {
         return await runLocked(async () => {
-          if (interrupted || commitRequested || await readCommit()) return deferRollback()
-          // Every layer covers settings.yaml. Validate all backups before the first write.
-          const pending = preparedInReverse()
-          const restores = []
-          for (const marker of pending) restores.push(await byVersion.get(marker.migration).prepareRollback(marker))
-          for (const restore of restores) {
-            const result = await restore('full-runtime-unavailable')
-            results.set(result.migration, result)
-          }
+          const decision = await readDecision()
+          if (resumeOnly && !decision) return true
+          if (decision?.action === 'health commit' || commitRequested || (!decision && interrupted)) return deferRollback()
+          const markers = decision?.markers ?? preparedInReverse()
+          if (markers.length) await finishRollback(markers, Boolean(decision))
+          interrupted = false
           return true
         })
       } catch (error) {

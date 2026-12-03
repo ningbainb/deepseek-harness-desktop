@@ -375,3 +375,122 @@ test('builtins startup reports unresolved migration when the coordinator lock ca
   assert.equal(await startup.rollback(), false)
   assert.equal(await readFile(blocked, 'utf8'), 'preserve conflicting file')
 })
+
+for (const mode of ['full', 'builtins']) {
+  test(`a ${mode} restart completes an interrupted rollback before using partial settings`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-rollback-resume-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const settings = join(root, 'settings.yaml')
+    const original = 'llm-deepseek:\n  baseURL: https://api.deepseek.com\n'
+    await writeFile(settings, original)
+    const layers = () => [DesktopV53Migration, DesktopV41Migration, DesktopV42Migration]
+      .map(Migration => new Migration({ dshHome: root }))
+    const migrations = layers()
+    const startup = createDesktopStartupMigrations(migrations)
+    await startup.prepare()
+    const prepared = await Promise.all(migrations.map(migration => migration.readMarker()))
+    const prepareRollback = migrations[1].prepareRollback.bind(migrations[1])
+    t.mock.method(migrations[1], 'prepareRollback', async (...args) => {
+      await prepareRollback(...args)
+      return async () => { throw new Error('fixture interrupted the second restore') }
+    })
+    assert.equal(await startup.rollback(), false)
+    const partial = await Promise.all(migrations.map(migration => migration.readMarker()))
+    assert.deepEqual(partial.map(marker => marker.state), ['PREPARED', 'PREPARED', 'ROLLED_BACK'])
+    assert.notEqual(await readFile(settings, 'utf8'), original)
+    const decisionPath = join(root, 'community', 'migrations', 'startup-rollback.json')
+    assert.deepEqual(JSON.parse(await readFile(decisionPath, 'utf8')).markers, [...prepared].reverse())
+
+    const next = layers()
+    const restarted = createDesktopStartupMigrations(next)
+    if (mode === 'full') {
+      const prepare = next[0].prepare.bind(next[0])
+      t.mock.method(next[0], 'prepare', async () => {
+        assert.deepEqual((await Promise.all(next.map(migration => migration.readMarker())))
+          .map(marker => marker.state), ['ROLLED_BACK', 'ROLLED_BACK', 'ROLLED_BACK'])
+        assert.equal(await readFile(settings, 'utf8'), original)
+        return prepare()
+      })
+      await restarted.prepare()
+      assert.notEqual((await next[0].readMarker()).attemptId, prepared[0].attemptId)
+    } else {
+      const { migration, backupId } = partial[2]
+      const completedBackup = join(root, 'community', 'backups', migration, backupId, 'settings.yaml')
+      await writeFile(completedBackup, 'unavailable original snapshot')
+      assert.equal(await restarted.rollback({ resumeOnly: true }), true)
+      const restored = await Promise.all(next.map(migration => migration.readMarker()))
+      assert.deepEqual(restored.map(marker => marker.state), ['ROLLED_BACK', 'ROLLED_BACK', 'ROLLED_BACK'])
+      assert.deepEqual(restored.map(marker => marker.attemptId), prepared.map(marker => marker.attemptId))
+      assert.equal(restored[2].rolledBackAt, partial[2].rolledBackAt)
+      assert.equal(await readFile(settings, 'utf8'), original)
+      assert.equal(await restarted.rollback(), true)
+    }
+    await assert.rejects(readFile(decisionPath), { code: 'ENOENT' })
+  })
+}
+
+test('an unfinished layer can retry after its settings were restored but its marker was not written', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-rollback-layer-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const settings = join(root, 'settings.yaml')
+  await writeFile(settings, 'model: original\n')
+  const migration = new DesktopV53Migration({ dshHome: root })
+  const startup = createDesktopStartupMigrations([migration])
+  await startup.prepare()
+  await writeFile(settings, 'model: from-failed-runtime\n')
+  const prepared = await migration.readMarker()
+  const failure = t.mock.method(migration, 'writeMarker', async () => { throw new Error('fixture write failed') })
+  assert.equal(await startup.rollback(), false)
+  assert.equal(await readFile(settings, 'utf8'), 'model: original\n')
+  assert.deepEqual(await migration.readMarker(), prepared)
+
+  failure.mock.restore()
+  assert.equal(await startup.rollback(), true)
+  const restored = await migration.readMarker()
+  assert.equal(restored.state, 'ROLLED_BACK')
+  assert.equal(restored.attemptId, prepared.attemptId)
+})
+
+test('conflicting decisions leave journals and live files untouched', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-rollback-conflict-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const settings = join(root, 'settings.yaml')
+  await writeFile(settings, 'model: original\n')
+  const migration = new DesktopV53Migration({ dshHome: root })
+  const prepared = await migration.prepare()
+  const directory = join(root, 'community', 'migrations')
+  const names = ['startup-rollback.json', 'startup-health-commit.json']
+  const decision = JSON.stringify({ version: 1, markers: [prepared] })
+  for (const name of names) await writeFile(join(directory, name), decision)
+  await writeFile(settings, 'model: preserve-live\n')
+
+  const startup = createDesktopStartupMigrations([migration])
+  assert.equal(await startup.rollback({ resumeOnly: true }), false)
+  await assert.rejects(startup.prepare(), /decisions conflict/u)
+  assert.equal(await readFile(settings, 'utf8'), 'model: preserve-live\n')
+  assert.deepEqual(await migration.readMarker(), prepared)
+  for (const name of names) assert.equal(await readFile(join(directory, name), 'utf8'), decision)
+})
+
+test('a rollback record with the wrong layer order cannot restore newer settings last', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-rollback-order-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const settings = join(root, 'settings.yaml')
+  const original = 'llm-deepseek:\n  baseURL: https://api.deepseek.com\n'
+  await writeFile(settings, original)
+  const migrations = [DesktopV53Migration, DesktopV41Migration, DesktopV42Migration]
+    .map(Migration => new Migration({ dshHome: root }))
+  const startup = createDesktopStartupMigrations(migrations)
+  await startup.prepare()
+  const prepared = await Promise.all(migrations.map(migration => migration.readMarker()))
+  const decision = JSON.stringify({ version: 1, markers: prepared })
+  const path = join(root, 'community', 'migrations', 'startup-rollback.json')
+  await writeFile(path, decision)
+  await writeFile(settings, 'model: preserve-live\n')
+
+  assert.equal(await startup.rollback({ resumeOnly: true }), false)
+  await assert.rejects(startup.prepare(), /rollback record is invalid/u)
+  assert.equal(await readFile(settings, 'utf8'), 'model: preserve-live\n')
+  assert.deepEqual(await Promise.all(migrations.map(migration => migration.readMarker())), prepared)
+  assert.equal(await readFile(path, 'utf8'), decision)
+})
