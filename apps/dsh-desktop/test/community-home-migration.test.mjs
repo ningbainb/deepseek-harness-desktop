@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
@@ -20,7 +20,7 @@ test('legacy classification ignores malformed ownership JSON and still considers
 })
 
 async function fixture(t) {
-  const root = await mkdtemp(join(tmpdir(), 'community-home-migration-'))
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'community-home-migration-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   return {
     root,

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, utimes, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -232,10 +232,14 @@ test('signing configuration permits unsigned development but requires a certific
   )
 })
 
-test('Beta signing selection runs before dependencies are installed and writes only a boolean', async t => {
+test('Beta signing selection runs through a directory alias without dependencies and writes only a boolean', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-signing-policy-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  const cli = join(directory, 'release-signing.mjs')
+  const tools = join(directory, 'tools')
+  const alias = join(directory, 'alias')
+  await mkdir(tools)
+  await symlink(tools, alias, process.platform === 'win32' ? 'junction' : 'dir')
+  const cli = join(alias, 'release-signing.mjs')
   await copyFile(new URL('../src/release-signing.mjs', import.meta.url), cli)
   const githubOutput = join(directory, 'github-output')
   const systemEnv = process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {}

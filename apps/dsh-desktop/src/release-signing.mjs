@@ -1,6 +1,4 @@
 import { appendFile } from 'node:fs/promises'
-import { resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
 
 const CERTIFICATE_SOURCES = ['CSC_LINK', 'WIN_CSC_LINK', 'CSC_NAME']
 
@@ -34,7 +32,7 @@ export function assertSigningConfiguration(environment = process.env) {
   return configuration
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (import.meta.main) {
   const output = process.env.GITHUB_OUTPUT
   if (!output) throw new Error('GITHUB_OUTPUT is required for Desktop signing policy')
   const required = certificateSource(process.env) !== undefined
