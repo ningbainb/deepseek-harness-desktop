@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import type { WebRoute } from '@deepseek-ai/dsh-host-webserver'
-import { CHECKPOINT_API, CHECKPOINT_HEADER, MAX_CHECKPOINT_REQUEST_BYTES, MAX_CHECKPOINT_SELECTION } from '../core/protocol.ts'
+import { CHECKPOINT_API, CHECKPOINT_HEADER, MAX_CHECKPOINT_PATH_LENGTH, MAX_CHECKPOINT_REQUEST_BYTES, MAX_CHECKPOINT_SELECTION } from '../core/protocol.ts'
 import { CheckpointAccessError, type CheckpointHost } from './service.ts'
 
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1'])
@@ -52,7 +52,7 @@ function text(value: unknown, limit: number): string {
 function paths(value: unknown): string[] | undefined {
   if (value === undefined) return undefined
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_CHECKPOINT_SELECTION) throw new TypeError('Invalid file selection')
-  return value.map(path => text(path, 2048))
+  return value.map(path => text(path, MAX_CHECKPOINT_PATH_LENGTH))
 }
 
 let renderer: Promise<Buffer> | undefined
@@ -113,7 +113,7 @@ export function checkpointRoute(host: CheckpointHost | undefined): WebRoute {
         if (path === '/prepare') {
           send(response, 200, { result: await host.prepare(sessionId, checkpointId, paths(args.paths), signal) })
         } else {
-          const file = args.path === undefined ? undefined : text(args.path, 2048)
+          const file = args.path === undefined ? undefined : text(args.path, MAX_CHECKPOINT_PATH_LENGTH)
           const against = args.against
           if (against !== undefined && against !== 'working' && against !== 'parent') throw new TypeError('Invalid diff mode')
           const result = await host.diff(sessionId, checkpointId, { path: file, against }, signal)

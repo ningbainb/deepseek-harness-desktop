@@ -4,10 +4,10 @@ import { lstat, mkdir, open, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import ignore, { type Ignore } from 'ignore'
 import { encodeIgnoredPaths } from './ignored-paths.ts'
+import { MAX_CHECKPOINT_PATH_LENGTH } from './protocol.ts'
 import { writeGitObject } from './git.ts'
 
 export const MAX_WORKSPACE_FILES = 50_000
-const MAX_PATH_LENGTH = 4096
 const FILE_WORKERS = 24
 const MAX_IGNORE_BYTES = 128 * 1024
 const PROTECTED_NAMES = new Set(['.git', '.git_disabled', 'node_modules', '.pnpm-store', '.venv', 'dist', 'target'])
@@ -87,7 +87,7 @@ function validPart(part: string): boolean {
 
 export function assertWorkspacePath(path: string): string[] {
   const parts = path.split('/')
-  if (!path || path.length > MAX_PATH_LENGTH || !parts.every(validPart)) throw new Error('Invalid checkpoint path')
+  if (!path || path.length > MAX_CHECKPOINT_PATH_LENGTH || !parts.every(validPart)) throw new Error('Invalid checkpoint path')
   return parts
 }
 
@@ -170,7 +170,7 @@ export async function collectWorkspace(workspace: string, privateRoots: string |
       const child = join(path, entry.name)
       if (excluded.some(root => isInside(root, child))) continue
       const name = prefix + entry.name
-      if (name.length > MAX_PATH_LENGTH) continue
+      if (name.length > MAX_CHECKPOINT_PATH_LENGTH) continue
       if (!entry.isDirectory() && !entry.isFile()) continue
       if (ruleIgnores(name + (entry.isDirectory() ? '/' : ''), scoped)) {
         ignored.add(pathKey(name))

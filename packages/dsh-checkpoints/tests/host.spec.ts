@@ -49,23 +49,51 @@ async function setup() {
   return { host, denied, capture, restore, previewRestore, proof, setScope: (next: AccessScope) => { scope = next } }
 }
 
+async function withCheckpointRoutes(host: Awaited<ReturnType<typeof setup>>['host'], run: () => Promise<void>) {
+  const { checkpointRoute } = await import('../src/host/routes.ts')
+  const route = checkpointRoute(host)
+  const context = { principal: { kind: 'owner' } } as Parameters<typeof route.handler>[2]
+  const server = createServer((req, res) => void route.handler(req, res, context))
+  const fetch = globalThis.fetch
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  try {
+    const port = (server.address() as { port: number }).port
+    vi.stubGlobal('fetch', (url: string, init: RequestInit) => fetch('http://127.0.0.1:' + port + url, init))
+    await run()
+  } finally {
+    vi.unstubAllGlobals()
+    server.close()
+    await once(server, 'close')
+  }
+}
+
 describe('checkpoint workspace authority', () => {
+  it('accepts per-file diff, restore and undo previews up to the workspace path limit', async () => {
+    const { host, previewRestore } = await setup()
+    const { checkpointDiff, prepareCheckpoint, prepareUndo } = await import('../src/client/api.ts')
+    const path = ('sub'.repeat(42) + '/').repeat(32) + 'a'.repeat(28) + '.txt'
+    expect(path).toHaveLength(4096)
+    const changes = [{ ...files[0]!, path }]
+    previewRestore.mockResolvedValue({ token: 'test-token', checkpointId: first.checkpointId, files: changes })
+    const signal = AbortSignal.timeout(10_000)
+    await withCheckpointRoutes(host, async () => {
+      await expect(checkpointDiff('first', first.checkpointId, 'working', path, signal)).resolves.toHaveProperty('patch')
+      await expect(prepareCheckpoint('first', first.checkpointId, [path])).resolves.toMatchObject({ files: changes })
+      await expect(prepareUndo('first', first.checkpointId, [path])).resolves.toMatchObject({ files: changes })
+      expect(previewRestore).toHaveBeenLastCalledWith(workspace.path, first.checkpointId, [path], expect.anything())
+      await expect(checkpointDiff('first', first.checkpointId, 'working', path + 'x', signal)).rejects.toMatchObject({ code: 'invalid-input' })
+      await expect(prepareCheckpoint('first', first.checkpointId, [path + 'x'])).rejects.toMatchObject({ code: 'invalid-input' })
+    })
+  })
+
   it('previews a large undo without widening explicit selections or including later changes', async () => {
     const { host, previewRestore } = await setup()
-    const { checkpointRoute } = await import('../src/host/routes.ts')
     const { prepareCheckpoint, prepareUndo } = await import('../src/client/api.ts')
     const paths = Array.from({ length: 129 }, (_, i) => i + '.txt')
     const changes = paths.map(path => ({ ...files[0]!, path }))
     previewRestore.mockResolvedValue({ token: 'test-token', checkpointId: first.checkpointId, files: changes })
-    const route = checkpointRoute(host)
-    const context = { principal: { kind: 'owner' } } as Parameters<typeof route.handler>[2]
-    const server = createServer((req, res) => void route.handler(req, res, context))
-    const fetch = globalThis.fetch
-    server.listen(0, '127.0.0.1')
-    await once(server, 'listening')
-    try {
-      const port = (server.address() as { port: number }).port
-      vi.stubGlobal('fetch', (url: string, init: RequestInit) => fetch('http://127.0.0.1:' + port + url, init))
+    await withCheckpointRoutes(host, async () => {
       await expect(prepareCheckpoint('first', first.checkpointId, paths)).rejects.toMatchObject({ code: 'invalid-input' })
       const undo = () => prepareUndo('first', first.checkpointId, paths)
       const preview = await undo()
@@ -77,11 +105,7 @@ describe('checkpoint workspace authority', () => {
       const longChanges = longPaths.map(path => ({ ...files[0]!, path }))
       previewRestore.mockResolvedValue({ token: 'test-token', checkpointId: first.checkpointId, files: longChanges })
       expect((await prepareUndo('first', first.checkpointId, longPaths)).files).toEqual(longChanges)
-    } finally {
-      vi.unstubAllGlobals()
-      server.close()
-      await once(server, 'close')
-    }
+    })
   })
 
   it('scopes checkpoint reads to the owning session, including two sessions on one workspace', async () => {

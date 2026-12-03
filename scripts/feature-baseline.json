@@ -296,6 +296,7 @@
         "checkpoint-history-preserves-turns-that-return-to-an-empty-workspace",
         "checkpoint-git-uses-the-desktop-child-environment",
         "windows-long-private-checkpoint-paths-without-user-git-config-changes",
+        "checkpoint-diff-restore-and-undo-share-the-workspace-path-limit",
         "changed-turn-diff-with-split-and-unified-review",
         "scoped-restore-with-desktop-confirmation-and-undo",
         "shared-watch-fingerprints-and-bounded-git-blob-batches-preserve-restore-validation"
