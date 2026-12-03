@@ -37,6 +37,17 @@ async function serviceFor(local: PrincipalId, root: string, sessions: readonly {
 }
 
 describe('memory service', () => {
+  it('returns fresh stored items to overlapping settings reloads', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-'))
+    const reader = await serviceFor(principalA, root)
+    const writer = await serviceFor(principalA, root)
+    const context = reader.localContext()!
+    expect(await reader.listManaged(context)).toEqual({ ok: true, value: [] })
+    const item = await writer.save(writer.localContext()!, { scope: 'global', content: 'fresh item' })
+    const reloads = await Promise.all(Array.from({ length: 3 }, () => reader.listManaged(context, true)))
+    for (const reload of reloads) expect(reload).toEqual({ ok: true, value: [item] })
+  })
+
   it('keeps each principal in a separate cache and file', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-memory-'))
     const a = await serviceFor(principalA, root)

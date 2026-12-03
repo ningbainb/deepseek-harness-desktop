@@ -651,8 +651,10 @@ export class MemoryService {
   async listManaged(context: MemoryRequestContext, refresh = false): Promise<MemoryReadResult<MemoryItem[]>> {
     if (!this.isLocalManager(context)) return this.denied('access-denied')
     if (refresh) {
-      await this.loading.get(context.scope.principalId)
-      this.invalidate(context.scope.principalId)
+      const owner = context.scope.principalId
+      await this.loading.get(owner)
+      // Another reload may have started a fresh read while we waited.
+      if (!this.loading.has(owner)) this.invalidate(owner)
     }
     const snapshot = await this.loadPrincipal(context.scope.principalId)
     if (!snapshot) return this.denied('store-unavailable')
