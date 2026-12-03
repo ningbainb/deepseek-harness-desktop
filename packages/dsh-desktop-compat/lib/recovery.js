@@ -2,6 +2,11 @@ import { RUN_CODE_NAME } from "@deepseek-ai/dsh-tools";
 //#region src/recovery.ts
 const FRIENDLY_CANCELLED_MESSAGE = "当前执行已停止，排队消息将继续发送。";
 const OBJECT_ABORT_MESSAGE = "code run failed (abort): [object Object]";
+const explicitlyManagedQueues = /* @__PURE__ */ new WeakSet();
+/** The agent owner will validate and recover its own pending turns. */
+function manageQueuedTurnsExplicitly(agent) {
+	explicitlyManagedQueues.add(agent);
+}
 /**
 * Re-arm an idle official agent that retained ordinary turns across a cancel.
 * Removing and re-appending the final item preserves the complete FIFO order,
@@ -24,11 +29,11 @@ function recoverQueuedTurns(agent) {
 function createQueueRecoveryScheduler(enqueue = queueMicrotask, onError = () => void 0) {
 	const pending = /* @__PURE__ */ new WeakSet();
 	return (agent, status) => {
-		if (status !== "idle" || pending.has(agent)) return;
+		if (status !== "idle" || explicitlyManagedQueues.has(agent) || pending.has(agent)) return;
 		pending.add(agent);
 		enqueue(() => {
 			pending.delete(agent);
-			if (agent.status !== "idle") return;
+			if (agent.status !== "idle" || explicitlyManagedQueues.has(agent)) return;
 			try {
 				recoverQueuedTurns(agent);
 			} catch (error) {
@@ -54,4 +59,4 @@ function normalizeCancellationDecision(exec, result, decision) {
 	};
 }
 //#endregion
-export { FRIENDLY_CANCELLED_MESSAGE, createQueueRecoveryScheduler, normalizeCancellationDecision, recoverQueuedTurns };
+export { FRIENDLY_CANCELLED_MESSAGE, createQueueRecoveryScheduler, manageQueuedTurnsExplicitly, normalizeCancellationDecision, recoverQueuedTurns };

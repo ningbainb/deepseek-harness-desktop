@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
 import test from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 
 // These packages export ./src/*. A consumer can import a single module without
@@ -34,6 +34,21 @@ function missingDeclarationSources(root) {
 
 test('tracked declaration maps point to existing package sources', () => {
   assert.deepEqual(missingDeclarationSources(resolve(packages, '..')), [])
+})
+
+test('the checked-in Desktop compat entry resolves its checked-in runtime chunks', async t => {
+  const root = resolve(packages, '..')
+  const lib = 'packages/dsh-desktop-compat/lib/'
+  const output = mkdtempSync(join(packages, 'dsh-desktop-compat', '.checked-in-runtime-'))
+  t.after(() => rmSync(output, { recursive: true, force: true }))
+  // Read the index so a local rebuild cannot hide partially committed output.
+  const files = execFileSync('git', ['ls-files', '-z', '--', lib], { cwd: root, encoding: 'utf8' }).split('\0')
+  for (const file of files.filter(file => file.endsWith('.js'))) {
+    const target = join(output, file.slice(lib.length))
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, execFileSync('git', ['show', `:${file}`], { cwd: root }))
+  }
+  await import(pathToFileURL(join(output, 'index.js')).href)
 })
 
 test('a missing package source is reported only for a tracked declaration map', t => {

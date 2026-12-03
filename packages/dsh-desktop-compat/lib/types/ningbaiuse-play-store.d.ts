@@ -41,6 +41,8 @@ export declare class NingbaiusePlayStore {
     constructor(root?: string);
     private folder;
     read(scope: string, id: string, forSync?: boolean): Promise<Play>;
+    /** Validate existing sync directories while allowing an empty destination. */
+    hasSyncStorage(scope: string): Promise<boolean>;
     exportSync(scope: string): Promise<PlaySyncRecord[]>;
     restoreSync(scope: string, records: unknown, allowed: () => boolean): Promise<{
         added: number;

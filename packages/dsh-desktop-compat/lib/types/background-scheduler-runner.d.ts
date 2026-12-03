@@ -13,14 +13,12 @@ import { type SessionStore } from '@deepseek-ai/dsh-session';
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query';
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace';
-export interface DesktopScheduledTask {
-    prompt: string;
-    personalRoutineOwner?: string;
-    isolationMode?: 'inherit' | 'shared-workspace' | 'git-worktree';
+import { type HostSchedulerTaskOwnership, type ScheduledProject, type TaskExecutionOutcome, type ScheduledTask } from './task-scheduler-contract.ts';
+export interface DesktopScheduledTask extends ScheduledTask {
 }
-export interface DesktopScheduledProject {
-    workspaceId: string;
-    defaultIsolation: 'shared-workspace' | 'git-worktree';
+export interface DesktopScheduledProject extends ScheduledProject {
+}
+export interface DesktopScheduledTaskOwnership extends HostSchedulerTaskOwnership {
 }
 export interface DesktopScheduledRunReference {
     runId: string;
@@ -31,13 +29,6 @@ export interface DesktopScheduledRunReference {
     sessionId?: string;
     finishedAt?: number;
     fallbackReason?: string;
-}
-/** Structural counterpart of Task Board's serialized Host ownership boundary. */
-export interface DesktopScheduledTaskOwnership {
-    requiresProject: boolean;
-    supportsPersonalRoutines?: boolean;
-    requiresPrompt: boolean;
-    supportedIsolationModes: readonly ('shared-workspace' | 'git-worktree')[];
 }
 /** Structural counterpart of dsh-task-board's HostScheduledRunInput. */
 export interface DesktopScheduledRunInput {
@@ -53,7 +44,7 @@ export interface DesktopScheduledTaskEligibilityInput {
 }
 export interface DesktopScheduledRunResult {
     kind: 'settled';
-    outcome: 'succeeded' | 'failed' | 'cancelled';
+    outcome: TaskExecutionOutcome;
     error?: string;
     sessionId?: string;
     workspaceId?: string;

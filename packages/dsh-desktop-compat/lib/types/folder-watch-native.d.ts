@@ -8,7 +8,7 @@ type Spawn = (path: string, options: {
 export declare class WorkspaceWatchRegistry {
     #private;
     private readonly spawn;
-    constructor(spawn?: Spawn);
+    constructor(spawn?: Spawn | undefined);
     subscribe(root: string, change: Change, fault: () => void): (() => void) | undefined;
 }
 export declare const nativeWorkspaceWatch: WorkspaceWatchRegistry;
