@@ -358,7 +358,12 @@ export class ShadowGit {
 
   async #fileChanges(repository: Repository, fromHash: string, toHash: string, before: ReadonlyMap<string, GitEntry>,
     after: ReadonlyMap<string, GitEntry>, allow?: ReadonlySet<string>, signal?: AbortSignal): Promise<CheckpointFile[]> {
-    const stats = await this.#statistics(repository, fromHash, toHash, allow, signal)
+    const stats = await this.#statistics(repository, fromHash, toHash, allow, signal).catch(error => {
+      // A large selection can exceed the OS command line limit. The exact
+      // path filter below still applies when Git compares both complete trees.
+      if (!allow?.size || (error?.code !== 'ENAMETOOLONG' && error?.code !== 'E2BIG')) throw error
+      return this.#statistics(repository, fromHash, toHash, undefined, signal)
+    })
     return Array.from(stats, ([path, numeric]) => {
       const status = before.has(path) ? after.has(path) ? 'modified' as const : 'deleted' as const : 'added' as const
       return { path, status, ...numeric }

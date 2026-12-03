@@ -317,6 +317,22 @@ describe('isolated workspace checkpoints', () => {
     } finally { engine.dispose() }
   })
 
+  it('restores an exact selection whose paths exceed the Windows command line limit together', async () => {
+    const { workspace, engine } = await fixture()
+    const dir = ['a', 'b', 'c'].map(letter => letter.repeat(90)).join('/')
+    await mkdir(join(workspace, dir), { recursive: true })
+    const paths = Array.from({ length: 128 }, (_, i) => dir + '/' + i + '.txt')
+    for (const path of paths) await writeFile(join(workspace, path), 'before')
+    const { checkpointId } = (await engine.capture(workspace, { sessionId, source: 'pre-turn' }))!
+    for (const path of paths) await writeFile(join(workspace, path), 'after')
+    await writeFile(join(workspace, 'extra.txt'), 'keep')
+    const plan = await engine.previewRestore(workspace, checkpointId, paths)
+    expect(plan.files.map(file => file.path)).toEqual(paths.toSorted())
+    await engine.restore(workspace, { sessionId, checkpointId, paths, token: plan.token })
+    for (const path of paths) expect(await readFile(join(workspace, path), 'utf8')).toBe('before')
+    expect(await readFile(join(workspace, 'extra.txt'), 'utf8')).toBe('keep')
+  }, 30_000)
+
   it('fetches several blobs through one isolated cat-file batch before restoring', async () => {
     const { workspace, engine } = await fixture()
     const files = ['a.txt', 'b.txt', 'c.txt', 'd.txt']
