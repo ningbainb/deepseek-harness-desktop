@@ -154,10 +154,12 @@ test('switching channels during a check waits for the old feed and checks the ne
   })
   const stable = Promise.withResolvers()
   const checked = []
+  const oldFeedSettings = []
   updater.checkForUpdates = async () => {
     checked.push(updater.channel)
     if (updater.channel === 'latest') {
       await stable.promise
+      oldFeedSettings.push([updater.channel, updater.allowPrerelease])
       updater.emit('update-not-available')
     } else {
       updater.emit('update-available', { version: '1.1.0-beta.1' })
@@ -169,6 +171,7 @@ test('switching channels during a check waits for the old feed and checks the ne
   await checking
   await tick()
   assert.deepEqual(successes, [])
+  assert.deepEqual(oldFeedSettings, [['latest', false]])
   assert.deepEqual(checked, ['latest', 'beta'])
   assert.equal(controller.getStatus().phase, 'downloading')
   controller.dispose()
@@ -628,6 +631,51 @@ test('terminal update errors persist only their bounded error category for backo
   await tick()
 
   assert.deepEqual(failures, [{ channel: 'stable', errorType: 'network' }])
+})
+
+for (const outcome of ['success', 'failure']) {
+  test(`a Beta download retains its ${outcome} cadence after switching to Stable`, async t => {
+    const calls = []
+    const scheduleStore = {
+      recordAttempt: channel => calls.push(['attempt', channel]),
+      recordSuccess: channel => calls.push(['success', channel]),
+      recordFailure: (channel, category) => calls.push(['failure', channel, category]),
+    }
+    const { updater, controller } = createHarness({ scheduleStore, updateChannel: 'beta' })
+    t.after(() => controller.dispose())
+    await controller.check({ manual: true })
+    updater.emit('update-available', { version: '1.1.0-beta.1' })
+    assert.equal(controller.getStatus().phase, 'downloading')
+    controller.setUpdateChannel('stable')
+    if (outcome === 'success') updater.emit('update-downloaded', { version: '1.1.0-beta.1' })
+    else updater.emit('error', Object.assign(new Error('interrupted transfer'), { code: 'ECONNRESET' }))
+    assert.equal(controller.getStatus().phase, outcome === 'success' ? 'ready' : 'error')
+    assert.equal(controller.getStatus().update.update_channel, 'beta')
+    assert.deepEqual(calls, [
+      ['attempt', 'beta'],
+      outcome === 'success' ? ['success', 'beta'] : ['failure', 'beta', 'network'],
+    ])
+  })
+}
+
+test('install failure uses its original channel and only counts once', async t => {
+  const failures = []
+  const { updater, controller } = createHarness({ updateChannel: 'beta',
+    scheduleStore: { recordFailure: (channel, category) => failures.push([channel, category]) },
+  })
+  t.after(() => controller.dispose())
+  await controller.check({ manual: true })
+  updater.emit('update-available', { version: '1.1.0-beta.1' })
+  updater.emit('update-downloaded', { version: '1.1.0-beta.1' })
+  assert.equal(await controller.install(), true)
+  controller.setUpdateChannel('stable')
+
+  const error = Object.assign(new Error('permission denied'), { code: 'EACCES' })
+  updater.emit('error', error)
+  updater.emit('error', error)
+  assert.equal(controller.getStatus().phase, 'error')
+  assert.equal(controller.getStatus().update.update_channel, 'beta')
+  assert.deepEqual(failures, [['beta', 'permission']])
 })
 
 test('repeated interrupted downloads retain their failure count after restarting the app', async t => {

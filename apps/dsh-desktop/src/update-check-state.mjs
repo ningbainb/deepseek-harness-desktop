@@ -1,5 +1,8 @@
-import { writePrivateJson } from './atomic-write-adapter.mjs'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+
+import { withFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
+import { DEFAULT_UPDATE_CHANNEL, UPDATE_CHANNELS } from './release-channel-contract.mjs'
 
 export const UPDATE_CHECK_SUCCESS_INTERVAL_MS = 6 * 60 * 60 * 1000
 export const UPDATE_CHECK_OFFLINE_RETRY_MS = 60 * 60 * 1000
@@ -17,7 +20,7 @@ const SERVICE_BACKOFF_MS = Object.freeze([
   24 * 60 * 60 * 1000,
 ])
 const LOCAL_BACKOFF_MS = Object.freeze([24 * 60 * 60 * 1000])
-const CHANNELS = new Set(['stable', 'beta'])
+const CHANNELS = new Set(UPDATE_CHANNELS)
 const FAILURE_TYPES = new Set([
   'network',
   'timeout',
@@ -39,41 +42,30 @@ function timestamp(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined
 }
 
-function defaultState(channel) {
-  return Object.freeze({
-    schemaVersion: 1,
-    channel,
-    consecutiveFailures: 0,
-    lastAttemptAt: null,
-    lastSuccessAt: null,
-    nextAutomaticCheckAt: 0,
-    lastFailureType: null,
-    lastDeferralReason: null,
-  })
-}
-
-export function normalizeUpdateCheckState(value, channel = 'stable') {
-  const safeChannel = CHANNELS.has(channel) ? channel : 'stable'
-  if (
-    value === null
-    || typeof value !== 'object'
-    || Array.isArray(value)
-    || value.schemaVersion !== 1
-    || value.channel !== safeChannel
-  ) return defaultState(safeChannel)
-  const failures = Number.isSafeInteger(value.consecutiveFailures)
+function cadenceFields(value) {
+  const failures = Number.isSafeInteger(value?.consecutiveFailures)
     ? Math.max(0, Math.min(100, value.consecutiveFailures))
     : 0
-  const failureType = FAILURE_TYPES.has(value.lastFailureType) ? value.lastFailureType : null
+  return {
+    consecutiveFailures: failures,
+    lastAttemptAt: timestamp(value?.lastAttemptAt) ?? null,
+    lastSuccessAt: timestamp(value?.lastSuccessAt) ?? null,
+    nextAutomaticCheckAt: timestamp(value?.nextAutomaticCheckAt) ?? 0,
+    lastFailureType: FAILURE_TYPES.has(value?.lastFailureType) ? value.lastFailureType : null,
+    lastDeferralReason: value?.lastDeferralReason === 'offline' ? 'offline' : null,
+  }
+}
+
+export function normalizeUpdateCheckState(value, channel = DEFAULT_UPDATE_CHANNEL) {
+  const safeChannel = CHANNELS.has(channel) ? channel : DEFAULT_UPDATE_CHANNEL
+  const record = value?.schemaVersion === 2
+    ? value.channels?.[safeChannel]
+    : value?.schemaVersion === 1 && value.channel === safeChannel ? value : undefined
+  // Keep the existing per-channel view while storing both channels together.
   return Object.freeze({
     schemaVersion: 1,
     channel: safeChannel,
-    consecutiveFailures: failures,
-    lastAttemptAt: timestamp(value.lastAttemptAt) ?? null,
-    lastSuccessAt: timestamp(value.lastSuccessAt) ?? null,
-    nextAutomaticCheckAt: timestamp(value.nextAutomaticCheckAt) ?? 0,
-    lastFailureType: failureType,
-    lastDeferralReason: value.lastDeferralReason === 'offline' ? 'offline' : null,
+    ...cadenceFields(record),
   })
 }
 
@@ -88,7 +80,7 @@ function backoffFor(errorType, consecutiveFailures) {
 
 /**
  * Desktop-owned automatic update cadence. The file contains only bounded
- * timestamps, a release channel and fixed error categories. Manual checks are
+ * timestamps and fixed error categories per release channel. Manual checks are
  * deliberately handled by the controller and never blocked by this store.
  */
 export class DesktopUpdateCheckStore {
@@ -102,20 +94,25 @@ export class DesktopUpdateCheckStore {
     this.writeQueue = Promise.resolve()
   }
 
-  async load(channel = 'stable') {
+  async #read({ tolerateReadErrors = false } = {}) {
     try {
-      return normalizeUpdateCheckState(JSON.parse(await readFile(this.path, 'utf8')), channel)
-    } catch {
-      return normalizeUpdateCheckState(undefined, channel)
+      return JSON.parse(await readFile(this.path, 'utf8'))
+    } catch (error) {
+      if (tolerateReadErrors || error?.code === 'ENOENT' || error instanceof SyntaxError) return undefined
+      throw error
     }
   }
 
-  async shouldCheck(channel = 'stable') {
+  async load(channel = DEFAULT_UPDATE_CHANNEL) {
+    return normalizeUpdateCheckState(await this.#read({ tolerateReadErrors: true }), channel)
+  }
+
+  async shouldCheck(channel = DEFAULT_UPDATE_CHANNEL) {
     const state = await this.load(channel)
     return this.now() >= state.nextAutomaticCheckAt
   }
 
-  recordAttempt(channel = 'stable') {
+  recordAttempt(channel = DEFAULT_UPDATE_CHANNEL) {
     return this.#update(channel, (state, now) => ({
       ...state,
       lastAttemptAt: now,
@@ -124,7 +121,7 @@ export class DesktopUpdateCheckStore {
     }))
   }
 
-  recordSuccess(channel = 'stable') {
+  recordSuccess(channel = DEFAULT_UPDATE_CHANNEL) {
     return this.#update(channel, (state, now) => ({
       ...state,
       consecutiveFailures: 0,
@@ -135,7 +132,7 @@ export class DesktopUpdateCheckStore {
     }))
   }
 
-  recordFailure(channel = 'stable', errorType = 'unknown') {
+  recordFailure(channel = DEFAULT_UPDATE_CHANNEL, errorType = 'unknown') {
     const safeType = FAILURE_TYPES.has(errorType) ? errorType : 'unknown'
     return this.#update(channel, (state, now) => {
       const consecutiveFailures = Math.min(100, state.consecutiveFailures + 1)
@@ -151,7 +148,7 @@ export class DesktopUpdateCheckStore {
     })
   }
 
-  deferOffline(channel = 'stable') {
+  deferOffline(channel = DEFAULT_UPDATE_CHANNEL) {
     return this.#update(channel, (state, now) => ({
       ...state,
       nextAutomaticCheckAt: Math.max(state.nextAutomaticCheckAt, now + UPDATE_CHECK_OFFLINE_RETRY_MS),
@@ -160,12 +157,20 @@ export class DesktopUpdateCheckStore {
   }
 
   #update(channel, transform) {
-    const safeChannel = CHANNELS.has(channel) ? channel : 'stable'
+    const safeChannel = CHANNELS.has(channel) ? channel : DEFAULT_UPDATE_CHANNEL
     const operation = this.writeQueue.then(async () => {
-      const current = await this.load(safeChannel)
-      const next = normalizeUpdateCheckState(transform(current, this.now()), safeChannel)
-      await writePrivateJson(this.path, next)
-      return next
+      await mkdir(dirname(this.path), { recursive: true, mode: 0o700 })
+      return withFileLock(this.path, async () => {
+        const raw = await this.#read()
+        const current = normalizeUpdateCheckState(raw, safeChannel)
+        const next = normalizeUpdateCheckState(transform(current, this.now()), safeChannel)
+        const channels = Object.fromEntries(UPDATE_CHANNELS.map(candidate => [
+          candidate,
+          cadenceFields(candidate === safeChannel ? next : normalizeUpdateCheckState(raw, candidate)),
+        ]))
+        await writePrivateJson(this.path, { schemaVersion: 2, channels })
+        return next
+      })
     })
     this.writeQueue = operation.catch(() => {})
     return operation

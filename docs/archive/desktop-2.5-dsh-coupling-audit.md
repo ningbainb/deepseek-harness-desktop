@@ -2670,7 +2670,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 28 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/background-scheduler-runtime.test.mjs | 79 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/custom-presets-runtime.test.mjs | 145 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/install-recovery.test.mjs | 24 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/install-recovery.test.mjs | 27 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/market-team-runtime.test.mjs | 18 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/packaged-release-browser-readiness.test.mjs | 87 | stop |
 | runtime-lifecycle | apps/dsh-desktop/test/packaged-release-browser-readiness.test.mjs | 94 | start |

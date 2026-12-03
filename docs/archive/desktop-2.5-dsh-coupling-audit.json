@@ -18337,7 +18337,7 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/install-recovery.test.mjs",
-      "line": 24,
+      "line": 27,
       "operation": "start"
     },
     {

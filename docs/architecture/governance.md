@@ -95,6 +95,7 @@
 49. ProductTelemetryClient 持有进程内事件队列、定时发送、在途批次和送达判定。授权撤回与最终退出共用清理入口。更新准备按剩余期限处理批次，超时后保留未发送记录交给常规定时器，客户端继续接受后续诊断。已尝试发送的批次沿用失败后丢弃的契约。
 50. product-telemetry-policy.mjs 持有 Desktop 与 Worker 共用的事件批量和 UTF-8 字节上限。Desktop 在入队时序列化事件，按原始字节、分隔符与信封选择批次，协议由实际入批事件决定。Worker 继续保留 HTTP 请求、历史协议与下载点击的各自校验。
 51. DesktopUpdateChannelStore 持有更新通道与下载线路的联合快照。偏好在同一文件锁内读取、合并和原子替换，Electron 只应用已保存的快照。Stable 转 Beta 时由同一写入队列根据当前通道请求原生确认，打开确认框期间释放文件锁。首次 Beta 初始化仅写入仍然缺失的偏好文件。
+52. DesktopUpdateController 在发起检查时确定该次尝试的通道。下载、安装和冷却记录沿用原尝试的通道。用户选择的通道决定下次检查，底层更新源的配置在在途检查或下载期间保持稳定。DesktopUpdateCheckStore 分别持久化两个通道的冷却，首次保存时迁入历史单通道记录。
 
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 

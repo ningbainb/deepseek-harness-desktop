@@ -200,18 +200,18 @@ export class DesktopUpdateController extends EventEmitter {
       let online = true
       try { online = this.isOnline() !== false } catch { online = true }
       if (!online) {
-        void this.#schedule('deferOffline', this.updateChannel)
+        void this.#schedule('deferOffline', channel)
         this.#appendDiagnostic('[updater] automatic check deferred while system is offline')
         return false
       }
     }
-    // Persistence must not delay an explicit check or the updater's event lifecycle.
-    void this.#schedule('recordAttempt', this.updateChannel)
     this.checking = true
     this.manualCheck = manual
     this.updateAttempt = { attemptId: randomUUID(), sourceVersion: this.currentVersion, channel: this.updateChannel, source: 'github', sourceAttempt: 0 }
     const attempt = this.updateAttempt
     this.updateStage = 'check'
+    this.#configureUpdateChannel(attempt.channel)
+    this.#recordAttemptCadence('recordAttempt')
     this.#publish({ phase: 'checking', visible: manual })
     this.#appendDiagnostic(`[updater] checking from ${this.currentVersion}`)
     try {
@@ -246,18 +246,19 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleAvailable(info) {
-    if (this.downloading || this.#retryChangedChannel()) return
+    if (!this.checking || this.#retryChangedChannel()) return
+    const attempt = this.updateAttempt
     const decision = evaluateUpdateForChannel({
       currentVersion: this.currentVersion,
       candidateVersion: info?.version,
-      channel: this.updateChannel,
+      channel: attempt.channel,
     })
     if (!decision.accepted) {
       const manual = this.manualCheck
       this.checking = false
       this.manualCheck = false
-      void this.#schedule('recordSuccess', this.updateChannel)
-      this.#appendDiagnostic(`[updater] ignored ${info?.version || 'unknown'} on ${this.updateChannel}: ${decision.reason}`)
+      this.#recordAttemptCadence('recordSuccess')
+      this.#appendDiagnostic(`[updater] ignored ${info?.version || 'unknown'} on ${attempt.channel}: ${decision.reason}`)
       this.#publish({ phase: 'current', visible: manual })
       return
     }
@@ -266,9 +267,8 @@ export class DesktopUpdateController extends EventEmitter {
     // An available update is successful only after its download completes.
     this.#appendDiagnostic(`[updater] version ${info?.version || 'unknown'} is available`)
     this.downloading = true
-    const attempt = this.updateAttempt
     this.updateStage = 'download'
-    if (this.updateAttempt) this.updateAttempt.targetVersion = info?.version
+    attempt.targetVersion = info?.version
     this.#publish({
       phase: 'downloading',
       version: info?.version,
@@ -296,11 +296,11 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleNotAvailable() {
-    if (this.#retryChangedChannel()) return
+    if (!this.checking || this.#retryChangedChannel()) return
     const manual = this.manualCheck
     this.checking = false
     this.manualCheck = false
-    void this.#schedule('recordSuccess', this.updateChannel)
+    this.#recordAttemptCadence('recordSuccess')
     this.#appendDiagnostic(`[updater] ${this.currentVersion} is up to date`)
     this.#publish({ phase: 'current', visible: manual })
   }
@@ -315,9 +315,10 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleDownloaded(info) {
+    if (!this.downloading) return
     this.downloading = false
     this.#setProgress(-1)
-    void this.#schedule('recordSuccess', this.updateChannel)
+    this.#recordAttemptCadence('recordSuccess')
     this.#appendDiagnostic(`[updater] version ${info?.version || 'unknown'} downloaded`)
     this.#publish({
       ...this.status,
@@ -411,6 +412,7 @@ export class DesktopUpdateController extends EventEmitter {
       return
     }
     const recoverInstall = this.installing
+    const attemptInProgress = this.checking || this.downloading || recoverInstall
     this.installPreparationAbort?.abort(error)
     this.installPreparationAbort = undefined
     this.installing = false
@@ -420,7 +422,7 @@ export class DesktopUpdateController extends EventEmitter {
     if (this.installPreparationTimer) this.clearTimeoutFn(this.installPreparationTimer)
     this.installPreparationTimer = undefined
     const shouldShow = forceVisible || recoverInstall || this.manualCheck || this.downloading
-    void this.#schedule('recordFailure', this.updateChannel, classifyUpdateError(error).error_type)
+    if (attemptInProgress) this.#recordAttemptCadence('recordFailure', classifyUpdateError(error).error_type)
     this.checking = false
     this.manualCheck = false
     this.downloading = false
@@ -459,12 +461,13 @@ export class DesktopUpdateController extends EventEmitter {
 
   setUpdateChannel(channel) {
     this.updateChannel = normalizeUpdateChannel(channel)
-    if (this.updater) this.#configureUpdateChannel()
+    // The provider may read these mutable settings again after a network await.
+    if (this.updater && !this.checking && !this.pendingCheck && !this.downloading && !this.installing) this.#configureUpdateChannel()
     return updateChannelConfiguration(this.updateChannel)
   }
 
-  #configureUpdateChannel() {
-    const configuration = updateChannelConfiguration(this.updateChannel)
+  #configureUpdateChannel(channel = this.updateChannel) {
+    const configuration = updateChannelConfiguration(channel)
     this.updater.channel = configuration.updaterChannel
     this.updater.allowPrerelease = configuration.allowPrerelease
     this.updater.allowDowngrade = configuration.allowDowngrade
@@ -498,6 +501,11 @@ export class DesktopUpdateController extends EventEmitter {
     } catch {
       // Diagnostics are best-effort and never own update lifecycle progress.
     }
+  }
+
+  #recordAttemptCadence(method, ...argumentsList) {
+    // Cadence writes are best effort and never delay an updater transition.
+    if (this.updateAttempt) void this.#schedule(method, this.updateAttempt.channel, ...argumentsList)
   }
 
   async #schedule(method, ...argumentsList) {

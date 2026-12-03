@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -65,16 +65,19 @@ test('offline deferral does not count as a failed update attempt or expose arbit
     assert.equal(state.lastFailureType, null)
     assert.equal(state.lastDeferralReason, 'offline')
     assert.equal(state.nextAutomaticCheckAt - clock, UPDATE_CHECK_OFFLINE_RETRY_MS)
-    assert.deepEqual(Object.keys(JSON.parse(await readFile(path, 'utf8'))).toSorted(), [
-      'channel',
+    const persisted = JSON.parse(await readFile(path, 'utf8'))
+    assert.deepEqual(Object.keys(persisted).toSorted(), ['channels', 'schemaVersion'])
+    assert.equal(persisted.schemaVersion, 2)
+    assert.deepEqual(Object.keys(persisted.channels).toSorted(), ['beta', 'stable'])
+    assert.deepEqual(Object.keys(persisted.channels.stable).toSorted(), [
       'consecutiveFailures',
       'lastAttemptAt',
       'lastDeferralReason',
       'lastFailureType',
       'lastSuccessAt',
       'nextAutomaticCheckAt',
-      'schemaVersion',
     ])
+    assert.deepEqual(Object.keys(persisted.channels.beta).toSorted(), Object.keys(persisted.channels.stable).toSorted())
   } finally {
     await rm(root, { recursive: true, force: true })
   }
@@ -83,4 +86,42 @@ test('offline deferral does not count as a failed update attempt or expose arbit
 test('invalid and cross-channel state fail open without carrying a stale cooldown', () => {
   assert.equal(normalizeUpdateCheckState({ schemaVersion: 1, channel: 'stable', nextAutomaticCheckAt: Number.MAX_VALUE }, 'beta').nextAutomaticCheckAt, 0)
   assert.equal(normalizeUpdateCheckState({ private: 'value' }, 'stable').nextAutomaticCheckAt, 0)
+})
+
+test('writing another channel preserves the legacy cooldown across restart', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-update-check-channels-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'state.json')
+  const now = 1_750_000_000_000
+  const legacy = {
+    schemaVersion: 1, channel: 'stable', consecutiveFailures: 2, lastFailureType: 'timeout',
+    lastAttemptAt: now - 60_000, nextAutomaticCheckAt: now + 60_000,
+  }
+  await writeFile(path, JSON.stringify(legacy))
+  const store = new DesktopUpdateCheckStore({ path, now: () => now, random: () => 0 })
+  const stable = await store.load('stable')
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), legacy)
+  assert.equal(await store.shouldCheck('beta'), true)
+  const beta = await store.recordSuccess('beta')
+  const restarted = new DesktopUpdateCheckStore({ path, now: () => now, random: () => 0 })
+  assert.deepEqual(await restarted.load('stable'), stable)
+  assert.deepEqual(await restarted.load('beta'), beta)
+  assert.equal(await restarted.shouldCheck('stable'), false)
+})
+
+test('concurrent cooldown stores merge failures within and across channels', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-update-check-concurrent-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'state.json')
+  const options = { path, now: () => 1_750_000_000_000, random: () => 0 }
+  const first = new DesktopUpdateCheckStore(options)
+  const second = new DesktopUpdateCheckStore(options)
+  await Promise.all([
+    first.recordFailure('stable', 'network'),
+    second.recordFailure('stable', 'network'),
+    first.deferOffline('beta'),
+  ])
+  const restarted = new DesktopUpdateCheckStore(options)
+  assert.equal((await restarted.load('stable')).consecutiveFailures, 2)
+  assert.equal((await restarted.load('beta')).lastDeferralReason, 'offline')
 })

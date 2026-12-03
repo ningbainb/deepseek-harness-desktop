@@ -81,7 +81,7 @@ test('Electron binds each renderer window to its dedicated preload', async () =>
   assert.match(source, /DOCK_SETTINGS_PRELOAD_PATH/u)
   assert.match(factory, /DESKTOP_SURFACES\.COMMUNITY/u)
   assert.match(source, /DesktopUpdateChannelStore/u)
-  assert.match(source, /updateChannel,\s*\r?\n\s*scheduleStore:\s*new DesktopUpdateCheckStore/u)
+  assert.match(source, /updateChannel:\s*updatePreferences\.channel,\s*\r?\n\s*scheduleStore:\s*new DesktopUpdateCheckStore/u)
   assert.match(source, /isOnline:\s*\(\)\s*=>\s*electronNet\?\.isOnline/u)
   assert.match(source, /downloadRouter:\s*updateDownloadRouter/u)
 })

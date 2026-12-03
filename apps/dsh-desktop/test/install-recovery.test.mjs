@@ -8,6 +8,9 @@ import { DesktopUpdateController, UPDATE_INSTALL_PREPARATION_TIMEOUT_MS, UPDATE_
 const tick = () => new Promise(resolve => setImmediate(resolve))
 function updateController(f, launch = () => {}) {
   const updater = new EventEmitter()
+  const release = { version: '3.4.0' }
+  updater.checkForUpdates = async () => { updater.emit('update-available', release) }
+  updater.downloadUpdate = async () => { updater.emit('update-downloaded', release) }
   updater.quitAndInstall = launch
   const timers = []
   const controller = new DesktopUpdateController({
@@ -22,8 +25,9 @@ function updateController(f, launch = () => {}) {
     setIntervalFn: () => ({}), clearIntervalFn: () => {},
   })
   controller.start()
-  updater.emit('update-downloaded', { version: '3.4.0' })
-  return { updater, controller, timers }
+  const checkForUpdate = () => controller.check({ manual: true })
+  void checkForUpdate()
+  return { updater, controller, timers, checkForUpdate }
 }
 
 const deferred = () => {
@@ -273,14 +277,14 @@ test('late timed-out preparation cannot cancel the next attempts deadline', asyn
     entered[index].resolve()
     return receipts[index].promise
   } } })
-  const { controller, timers, updater } = updateController(f)
+  const { controller, timers, checkForUpdate } = updateController(f)
   let second
   try {
     const first = controller.install()
     await entered[0].promise
     timers.find(timer => timer.delay === UPDATE_INSTALL_PREPARATION_TIMEOUT_MS).callback()
     assert.equal(await first, false)
-    updater.emit('update-downloaded', { version: '3.4.0' })
+    await checkForUpdate()
     second = controller.install()
     await entered[1].promise
     const deadline = timers.filter(timer => timer.delay === UPDATE_INSTALL_PREPARATION_TIMEOUT_MS).at(-1)
@@ -302,7 +306,7 @@ for (const result of ['resolve', 'reject']) {
     const entered = [deferred(), deferred()]
     let index = 0
     let launches = 0
-    const { controller, updater, timers } = updateController({ hooks: {
+    const { controller, updater, timers, checkForUpdate } = updateController({ hooks: {
       beforeInstall: () => { const current = index++; entered[current].resolve(); return operations[current].promise },
       onInstallFailure: async () => {},
     } }, () => { launches += 1 })
@@ -313,7 +317,7 @@ for (const result of ['resolve', 'reject']) {
       await entered[0].promise
       updater.emit('error', new Error('old install failed'))
       await tick()
-      updater.emit('update-downloaded', { version: '3.4.0' })
+      await checkForUpdate()
       second = controller.install()
       await entered[1].promise
       const deadline = timers.filter(timer => timer.delay === UPDATE_INSTALL_PREPARATION_TIMEOUT_MS).at(-1)

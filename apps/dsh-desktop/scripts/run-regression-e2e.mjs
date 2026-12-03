@@ -366,6 +366,7 @@ const CORE_SUITES = [
       'test/packaged-update-config.test.mjs',
       'test/release-channel.test.mjs',
       'test/update-channel-preferences.test.mjs',
+      'test/update-check-state.test.mjs',
       'test/update-identity.test.mjs',
       'test/update-mirrors.test.mjs',
       'test/updater.test.mjs',
