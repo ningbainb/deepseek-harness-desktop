@@ -21,6 +21,8 @@ const skinMatrix = selectSkinRegression(process.argv)
 const check = name => { report.checks.push(name); console.log('PASS', name) }
 const example = ['sk', 'syntheticfixture'.repeat(2)].join('-')
 const responseText = 'Local privacy fixture completion'
+const environmentReference = 'const token = process.env.FIXTURE_TOKEN;'
+const environmentReferenceAnswer = 'Received the environment reference unchanged.'
 let activeSend
 let protectedRead
 const observations = []
@@ -48,6 +50,8 @@ const server = createServer(async (req, res) => {
   }
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   let delta = {role: 'assistant', content: responseText}
+  if (body.messages.some(message => message.role === 'user' &&
+    JSON.stringify(message.content ?? '').includes(environmentReference))) delta.content = environmentReferenceAnswer
   let finish = 'stop'
   if (protectedRead && body.tools?.length && body.messages.some(message =>
     message.role === 'user' && JSON.stringify(message.content).includes(protectedRead.prompt))) {
@@ -492,6 +496,18 @@ try {
   assert.ok(await conversationTrigger.evaluate(el => el === document.activeElement))
   report.conversationOverview = { placement: 'above', gap: aboveGap }
   check('populated conversation bottom dock opens upwards, expands and collapses activity, and returns focus')
+  const codeSessionId = await createSessionInWorkspace(page, workspaceId)
+  await rpc(page, 'session.selectModel', { sessionId: codeSessionId, provider: 'privacy', model: 'privacy' })
+  const warningPolicy = await page.evaluate(async () => (await fetch('/api/dsh-privacy-shield/config', {
+    method: 'PUT', headers: { 'x-dsh-privacy-shield': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({ dlp: { mode: 'warn-confirm', bypassForLoopbackModels: false } }),
+  })).status)
+  assert.equal(warningPolicy, 200)
+  await input.fill(environmentReference)
+  await send.click()
+  await flow.getByText(environmentReferenceAnswer, { exact: true }).waitFor()
+  assert.equal(await warning.count(), 0)
+  check('ordinary environment reference reaches the provider unchanged without asking for approval')
   assert.deepEqual(report.errors,[])
 } catch (error) {
   report.failure = error.message

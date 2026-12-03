@@ -52,6 +52,22 @@ describe('content privacy', () => {
     expect(scanDlp('Ready on 192.168.1.12', { ...defaultRules, piiAndInternalNet: true })).toHaveLength(1)
     expect(scanDlp('Built 3 files successfully in 24 ms')).toEqual([])
   })
+  it.each([
+    'const token = process.env.FIXTURE_TOKEN',
+    'let apiKey = process.env.FIXTURE_API_KEY;',
+    'const options = { password: process.env.FIXTURE_PASSWORD, retry: true }',
+  ])('allows a JavaScript environment reference in %s', text => {
+    expect(scanDlp(text)).toEqual([])
+  })
+  it.each([
+    'const token = "process.env.FIXTURE_TOKEN"',
+    'const token = process.env.FIXTURE_TOKEN.literal',
+    'token=process.env.FIXTURE_TOKEN',
+    'authentication failed, password: process.env.FIXTURE_PASSWORD, retrying',
+    'const options = { password: "process.env.FIXTURE_PASSWORD" }',
+  ])('continues screening literal values in %s', text => {
+    expect(scanDlp(text)).toMatchObject([{ rule: 'apiKeys' }])
+  })
   it('passes prose that describes an isolated PEM header or footer', () => {
     expect(scanDlp('Explain the literal -----BEGIN PRIVATE KEY----- marker and keep these instructions.')).toEqual([])
     expect(scanDlp('Compare -----BEGIN PRIVATE KEY----- with -----END PRIVATE KEY----- in the manual.')).toEqual([])

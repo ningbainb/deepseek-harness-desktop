@@ -119,6 +119,16 @@ describe('global outbound prompt DLP', () => {
     expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
   })
 
+  it('continues without a privacy prompt when a tool returns code referencing an environment variable', async () => {
+    const text = 'const token = process.env.FIXTURE_TOKEN;\ncontinueWith(token)'
+    const input = request([{ role: 'tool', content: [{ type: 'text', text }] }])
+    const f = fixture('warn-confirm')
+    const chunks = await Array.fromAsync(f.stream(input))
+    expect(f.approve).not.toHaveBeenCalled()
+    expect(f.requests).toEqual([input])
+    expect(chunks.at(-1)).toMatchObject({ reason: { kind: 'stop' } })
+  })
+
   it('keeps local secrets masked when the reply is delivered externally', async () => {
     const f = fixture('reversible-redact', 'rejected', false)
     const output = await Array.fromAsync(f.stream(request([{ role: 'tool', content: [{ type: 'text', text: secret }] }])))
@@ -139,8 +149,8 @@ describe('global outbound prompt DLP', () => {
     expect(f.requests).toEqual([input])
   })
 
-  it('sanitizes tool arguments as valid JSON and recognizes labeled values', () => {
-    const args = '{"password":"weakpassword123456"}'
+  it.each(['weakpassword123456', 'process.env.FIXTURE_PASSWORD'])('sanitizes literal passwords in structured tool arguments', password => {
+    const args = JSON.stringify({ password })
     const projected = projectOutboundPrompt(request([{ role: 'assistant', source: { kind: 'model' },
       content: [{ type: 'tool-call', name: 'fixture', arguments: args }] }]), defaultRules)
     expect(projected.needsApproval).toBe(true)

@@ -159,7 +159,7 @@ const defaultRules = {
 	apiKeys: true,
 	privateKeys: true,
 	connectionStrings: true,
-	highEntropy: true,
+	highEntropy: false,
 	piiAndInternalNet: false
 };
 function entropy(value) {
@@ -176,16 +176,17 @@ function scanDlp(text, rules = defaultRules) {
 	const matches = [];
 	function collect(rule, pattern, accept) {
 		if (!rules[rule]) return;
-		for (const m of text.matchAll(pattern)) if (!accept || accept(m[0])) matches.push({
+		for (const m of text.matchAll(pattern)) if (!accept || accept(m[0], m.index)) matches.push({
 			start: m.index,
 			end: m.index + m[0].length,
 			rule
 		});
 	}
-	collect("privateKeys", /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g);
+	collect("privateKeys", /-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----[ \t]*(?:\r?\n|\\(?:r\\)?n)(?:(?!-----BEGIN )[\s\S])*?(?:\r?\n|\\(?:r\\)?n)[ \t]*-----END \1-----/g);
+	collect("privateKeys", /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[ \t]*(?:\r?\n|\\(?:r\\)?n)[ \t]*[A-Za-z0-9+/]{16,}={0,2}(?:[ \t]*(?:\r?\n|\\(?:r\\)?n)[ \t]*[A-Za-z0-9+/]{16,}={0,2})*/g);
 	collect("connectionStrings", /\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis(?:s)?|amqps?|mssql):\/\/[^\s/@:]+:[^\s/@]+@[^\s"'<>]+/gi);
 	collect("apiKeys", /\b(?:sk-(?:ant-)?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[\w]{24,}|(?:AKIA|ASIA)[A-Z0-9]{16}|xox[baprs]-[\w-]{12,}|eyJ[\w-]{8,}\.[\w-]{8,}\.[\w-]{8,}|mfa\.[\w-]{20,}|[A-Za-z0-9_-]{24,28}\.[\w-]{6}\.[\w-]{25,})\b/g);
-	collect("apiKeys", /(?<=\b(?:api[_-]?key|token|secret|password|authorization|cloudflare_api_token)\s{0,8}[:=]\s{0,8}["']?(?:Bearer )?)[\w.+/=-]{12,}/gi);
+	collect("apiKeys", /(?<=\b(?:api[_-]?key|token|secret|password|authorization|cloudflare_api_token)\s{0,8}[:=]\s{0,8}["']?(?:Bearer )?)[\w.+/=-]{12,}/gi, (value, index) => !isEnvironmentReference(text, index, value));
 	collect("highEntropy", /[A-Za-z0-9_+/=-]{24,}/g, (s) => /[a-zA-Z]/.test(s) && /\d/.test(s) && entropy(s) >= 4.4);
 	collect("piiAndInternalNet", /\b(?:1[3-9]\d{9}|\d{17}[\dXx]|(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))(?:\.\d{1,3}){2})\b/g, (s) => !s.includes(".") || s.split(".").every((n) => Number(n) <= 255));
 	const merged = [];
@@ -195,6 +196,13 @@ function scanDlp(text, rules = defaultRules) {
 		else merged.push(hit);
 	}
 	return merged;
+}
+function isEnvironmentReference(text, index, value) {
+	if (!/^process\.env\.[A-Z_][A-Z0-9_]*$/u.test(value)) return false;
+	const prefix = text.slice(Math.max(0, index - 128), index);
+	if (!/(?:\b(?:const|let|var)[ \t]+\w+[ \t]*=|\{[ \t\r\n]*\w+[ \t]*:)[ \t]*$/u.test(prefix)) return false;
+	const suffix = text.slice(index + value.length);
+	return /^[ \t]*(?:[;,}\r\n]|$)/u.test(suffix);
 }
 function redactDlp(text, findings, mapping = /* @__PURE__ */ new Map()) {
 	let result = "";
@@ -472,44 +480,46 @@ function installGlobalOutboundDlp(ctx, grants, isLoopback, shouldRestore = () =>
 			yield* next();
 			return;
 		}
-		if (policy.mode === "reversible-redact") {
-			if (projected.unprojectable || signal?.aborted) {
-				yield blocked(signal);
-				return;
-			}
-			shield.record("dlp", "scrubbed", "model-request", "outbound-redacted");
+		const confirm = policy.mode === "warn-confirm";
+		let decision = "unavailable";
+		if (confirm && sessionId && !signal?.aborted) {
+			const controller = ctx.get("sessionController", false);
+			const service = ctx.get("approval");
+			try {
+				const agent = (await controller?.resolveAgent(sessionId))?.agent;
+				if (service && agent && String(agent.session.id) === sessionId && !signal?.aborted) {
+					const en = "This model request contains sensitive text in its conversation or tool results. Send the assembled text to the selected model once?";
+					const zh = "本次模型请求的对话或工具结果包含敏感文本。是否允许将本次请求发送给当前模型？";
+					shield.record("dlp", "prompted", "model-request", "outbound-confirmation");
+					const answer = await service.request({
+						agent,
+						toolName: "privacy-outbound-request",
+						signal,
+						reason: en,
+						displayReason: {
+							en,
+							zh,
+							"zh-CN": zh
+						}
+					});
+					if (answer !== "unavailable") decision = answer === "allowed-once" ? "approved" : "declined";
+				}
+			} catch {}
+		}
+		if (decision === "approved" && !signal?.aborted) {
+			projected.replacements.clear();
+			yield* next();
+			return;
+		}
+		if (!projected.unprojectable && !signal?.aborted && decision === "unavailable") {
+			shield.record("dlp", "scrubbed", "model-request", confirm ? "outbound-background-redacted" : "outbound-redacted");
 			redispatched.add(projected.request);
-			if ((ctx.get("userScope")?.currentScope())?.source === "remote" || sessionId && !shouldRestore(sessionId)) projected.replacements.clear();
+			const current = ctx.get("userScope")?.currentScope();
+			if (confirm || current?.source === "remote" || sessionId && !shouldRestore(sessionId)) projected.replacements.clear();
 			yield* restoreOutboundAnswer(this.stream(projected.request), projected.replacements);
 			return;
 		}
 		projected.replacements.clear();
-		const controller = ctx.get("sessionController", false);
-		const service = ctx.get("approval");
-		shield.record("dlp", "prompted", "model-request", "outbound-confirmation");
-		let approved = false;
-		if (sessionId && service && controller && !signal?.aborted) try {
-			const agent = (await controller.resolveAgent(sessionId))?.agent;
-			if (agent && String(agent.session.id) === sessionId && !signal?.aborted) {
-				const en = "This model request contains sensitive text in its conversation or tool results. Send the assembled text to the selected model once?";
-				const zh = "本次模型请求的对话或工具结果包含敏感文本。是否允许将本次请求发送给当前模型？";
-				approved = await service.request({
-					agent,
-					toolName: "privacy-outbound-request",
-					signal,
-					reason: en,
-					displayReason: {
-						en,
-						zh,
-						"zh-CN": zh
-					}
-				}) === "allowed-once";
-			}
-		} catch {}
-		if (approved && !signal?.aborted) {
-			yield* next();
-			return;
-		}
 		shield.record("dlp", "blocked-by-config", "model-request", "outbound-denied");
 		yield blocked(signal);
 	}, { prepend: true });
@@ -587,16 +597,18 @@ function createOutboundPromptDlp(ctx) {
 			}
 			shield.record("dlp", "blocked-by-config", "acp-request", "outbound-denied");
 		},
-		prepare(selection, texts) {
-			const policy = ctx.desktopPrivacyShield.getConfig().dlp;
+		prepare(selection, texts, { unattended = false } = {}) {
+			const shield = ctx.desktopPrivacyShield;
+			const policy = shield.getConfig().dlp;
 			if (policy.mode === "off" || policy.bypassForLoopbackModels && loopback(ctx, selection)) return texts;
 			const findings = texts.map((text) => scanDlp(text, policy.rules));
 			if (findings.every((hits) => hits.length === 0)) return texts;
-			if (policy.mode !== "reversible-redact") return void 0;
+			if (!unattended && policy.mode !== "reversible-redact") return void 0;
 			const replacements = /* @__PURE__ */ new Map();
 			const redacted = texts.map((text, index) => redactDlp(text, findings[index], replacements));
 			for (const mark of replacements.keys()) if (texts.some((text) => text.includes(mark))) replacements.delete(mark);
-			pending.set(redacted, replacements);
+			if (unattended) shield.record("dlp", "scrubbed", "model-request", "outbound-background-redacted");
+			else pending.set(redacted, replacements);
 			return redacted;
 		},
 		restore(parts, answer) {
