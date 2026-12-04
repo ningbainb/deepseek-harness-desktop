@@ -514,7 +514,11 @@
         "browser-scheduler-preserves-rules-edited-during-admission-and-execution",
         "task-ledger-v3-sqlite-updates-changed-rows-with-revision-admission",
         "approved-owner-scoped-personal-cron-runs-without-project-binding",
-        "owner-approved-folder-watch-archives-stable-new-files-without-overwriting"
+        "owner-approved-folder-watch-archives-stable-new-files-without-overwriting",
+        "background-watch-rule-writes-preserve-other-committed-rules",
+        "folder-watch-removal-fences-later-archives",
+        "webpage-watch-late-results-preserve-newer-baselines",
+        "webpage-watch-approval-compares-cordis-provider-identity"
       ],
       "package": "@ningbainb/dsh-client-ui-task-board",
       "path": "packages/dsh-task-board",

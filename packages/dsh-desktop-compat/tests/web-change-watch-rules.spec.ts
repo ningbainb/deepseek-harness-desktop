@@ -27,6 +27,40 @@ async function fixture() {
 }
 
 describe('webpage change watch', () => {
+  it('checks URL uniqueness against the committed rules shared by two instances', async () => {
+    const { rules, open } = await fixture()
+    const second = open()
+    await Promise.all([rules.list('alice'), second.list('alice')])
+    const first = await rules.create('alice', URL, 15, signal(), yes)
+
+    await expect(second.create('alice', URL, 15, signal(), yes)).rejects.toThrow('already watched')
+    const other = await second.create('alice', 'https://other.example.test/', 30, signal(), yes)
+    await expect(rules.list('alice')).resolves.toEqual([first, other])
+  })
+
+  it('keeps a newer baseline and unrelated rule after a slow check in another instance', async () => {
+    const { rules, fetch, open, clock } = await fixture()
+    const first = await rules.create('alice', URL, 15, signal(), yes)
+    const otherWorker = open()
+    const started = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<{ html: string; url: string }>()
+    fetch.mockImplementationOnce(async () => { started.resolve(); return reply.promise })
+    const pending = rules.tick()
+    await started.promise
+    clock.time += 1
+    fetch.mockResolvedValueOnce({ html: '<p>newer baseline</p>', url: URL })
+    await otherWorker.tick()
+    const other = await otherWorker.create('alice', 'https://other.example.test/', 30, signal(), yes)
+    clock.time += INTERVAL
+    reply.resolve({ html: '<p>older response</p>', url: URL })
+    await pending
+
+    await expect(open().list('alice')).resolves.toContainEqual(other)
+    fetch.mockImplementation(async url => ({ html: '<p>following baseline</p>', url }))
+    await open().tick()
+    await expect(open().history('alice', first.id)).resolves.toMatchObject({ changes: [{ removed: 'newer', added: 'following' }] })
+  })
+
   it('requires explicit approval before storage or scheduled requests', async () => {
     const { rules, fetch, owners } = await fixture()
     const approve = vi.fn(async () => false)

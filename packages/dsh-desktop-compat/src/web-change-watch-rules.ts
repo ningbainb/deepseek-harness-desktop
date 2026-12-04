@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
 import {
   diffWatchText, MAX_EXCERPT_LENGTH, MAX_TEXT_BYTES, normalizeWatchPage, publicWatchUrl, watchContentHash,
   type WatchDifference,
 } from './web-change-watch-content.ts'
+import { WatchRuleStore } from './watch-rule-store.ts'
 
 const MAX_RULES = 16
 const MAX_HISTORY = 20
@@ -88,18 +87,26 @@ function summary(rule: WatchRule): RuleSummary {
 }
 
 export class WebChangeWatchRules {
-  private rules?: WatchRule[]
-  private queue: Promise<unknown> = Promise.resolve()
+  private readonly store: WatchRuleStore<WatchRule>
   private work?: Promise<void>
   private active?: { id: string; controller: AbortController }
   private stopped = false
 
   constructor(
-    private readonly file: string,
+    file: string,
     private readonly fetcher: PublicWebWatchFetch,
     private readonly ownerAllowed: (owner: string) => boolean,
     private readonly now = Date.now,
-  ) {}
+  ) {
+    this.store = new WatchRuleStore(file, {
+      decode: value => {
+        const document = value as { version?: unknown; rules?: unknown } | null
+        return document?.version === 1 ? document.rules : undefined
+      },
+      encode: rules => ({ version: 1, rules }), isRule,
+      maxRules: MAX_RULES, maxBytes: MAX_STATE_BYTES, invalidState: 'Webpage watch state is invalid.',
+    })
+  }
 
   stop(): void {
     this.stopped = true
@@ -113,47 +120,40 @@ export class WebChangeWatchRules {
     if (!intervalAllowed(intervalMinutes)) throw new Error('Choose a check interval between 15 and 10080 minutes.')
     signal.throwIfAborted()
     if (!await approve(url, intervalMinutes)) throw new Error('The webpage watch was not approved.')
-    return this.enqueue(async () => {
-      const rules = await this.load()
+    return this.store.update(rules => {
       this.requireOwner(owner)
       signal.throwIfAborted()
       if (rules.length >= MAX_RULES) throw new Error('This profile already has 16 webpage watches.')
       if (rules.some(rule => rule.owner === owner && rule.url === url)) throw new Error('This webpage is already watched.')
       const rule = { id: randomUUID(), owner, url, intervalMinutes, nextCheckAt: this.now(), history: [] }
-      await this.save([...rules, rule])
-      return summary(rule)
+      return { next: [...rules, rule], result: summary(rule) }
     })
   }
 
-  list(owner: string): Promise<RuleSummary[]> {
-    return this.enqueue(async () => {
-      const rules = await this.load()
-      this.requireOwner(owner)
-      return rules.filter(rule => rule.owner === owner).map(summary)
-    })
+  async list(owner: string): Promise<RuleSummary[]> {
+    const rules = await this.store.read()
+    this.requireOwner(owner)
+    return rules.filter(rule => rule.owner === owner).map(summary)
   }
 
-  history(owner: string, id: string): Promise<{ rule: RuleSummary; changes: ChangeRecord[] }> {
-    return this.enqueue(async () => {
-      const rules = await this.load()
-      this.requireOwner(owner)
-      const rule = rules.find(entry => entry.owner === owner && entry.id === id)
-      if (!rule) throw new Error('The webpage watch was not found.')
-      return { rule: summary(rule), changes: rule.history.map(entry => ({ ...entry })).reverse() }
-    })
+  async history(owner: string, id: string): Promise<{ rule: RuleSummary; changes: ChangeRecord[] }> {
+    const rules = await this.store.read()
+    this.requireOwner(owner)
+    const rule = rules.find(entry => entry.owner === owner && entry.id === id)
+    if (!rule) throw new Error('The webpage watch was not found.')
+    return { rule: summary(rule), changes: rule.history.map(entry => ({ ...entry })).reverse() }
   }
 
-  remove(owner: string, id: string, signal: AbortSignal): Promise<boolean> {
-    return this.enqueue(async () => {
-      const rules = await this.load()
+  async remove(owner: string, id: string, signal: AbortSignal): Promise<boolean> {
+    const removed = await this.store.update(rules => {
       this.requireOwner(owner)
       signal.throwIfAborted()
       const next = rules.filter(rule => rule.owner !== owner || rule.id !== id)
-      if (next.length === rules.length) return false
-      if (this.active?.id === id) this.active.controller.abort()
-      await this.save(next)
-      return true
+      if (next.length === rules.length) return { result: false }
+      return { next, result: true }
     })
+    if (removed && this.active?.id === id) this.active.controller.abort()
+    return removed
   }
 
   tick(): Promise<void> {
@@ -162,36 +162,37 @@ export class WebChangeWatchRules {
   }
 
   private async checkDue(): Promise<void> {
-    const ids = await this.enqueue(async () => {
-      const now = this.now()
-      return (await this.load()).filter(rule => rule.nextCheckAt <= now && this.ownerAllowed(rule.owner))
-        .sort((left, right) => left.nextCheckAt - right.nextCheckAt || left.id.localeCompare(right.id, 'en'))
-        .slice(0, MAX_CHECKS_PER_TICK).map(rule => rule.id)
-    })
+    const snapshot = await this.store.read()
+    const now = this.now()
+    const ids = snapshot.filter(rule => rule.nextCheckAt <= now && this.ownerAllowed(rule.owner))
+      .sort((left, right) => left.nextCheckAt - right.nextCheckAt || left.id.localeCompare(right.id, 'en'))
+      .slice(0, MAX_CHECKS_PER_TICK).map(rule => rule.id)
     for (const id of ids) {
       if (this.stopped) return
-      const rule = await this.enqueue(async () => (await this.load()).find(entry => entry.id === id))
-      if (!rule || this.stopped || !this.ownerAllowed(rule.owner)) continue
+      const rule = (await this.store.read()).find(entry => entry.id === id)
+      if (!rule || this.stopped || rule.nextCheckAt > this.now() || !this.ownerAllowed(rule.owner)) continue
       const controller = new AbortController()
       this.active = { id, controller }
       try {
         const result = await this.readPage(rule, controller.signal)
-        await this.enqueue(async () => {
-          const rules = await this.load()
-          if (this.stopped || controller.signal.aborted || !this.ownerAllowed(rule.owner) || !rules.some(entry => entry.id === id)) return
+        await this.store.update(rules => {
+          const current = rules.find(entry => entry.id === id)
+          if (!current || this.stopped || controller.signal.aborted || !this.ownerAllowed(current.owner)
+            || current.owner !== rule.owner || current.url !== rule.url || current.intervalMinutes !== rule.intervalMinutes
+            || current.nextCheckAt !== rule.nextCheckAt || current.lastCheckedAt !== rule.lastCheckedAt) return { result: undefined }
           const at = this.now()
-          const updated = { ...rule, lastCheckedAt: at, nextCheckAt: at + rule.intervalMinutes * MINUTE_MS }
+          const updated = { ...current, lastCheckedAt: at, nextCheckAt: at + current.intervalMinutes * MINUTE_MS }
           if (typeof result === 'string') {
             updated.problem = result
           } else {
             delete updated.problem
             updated.snapshot = result
-            if (rule.snapshot && rule.snapshot.hash !== result.hash) {
-              const change = { at, previousHash: rule.snapshot.hash, currentHash: result.hash, ...diffWatchText(rule.snapshot.text, result.text) }
-              updated.history = [...rule.history, change].slice(-MAX_HISTORY)
+            if (current.snapshot && current.snapshot.hash !== result.hash) {
+              const change = { at, previousHash: current.snapshot.hash, currentHash: result.hash, ...diffWatchText(current.snapshot.text, result.text) }
+              updated.history = [...current.history, change].slice(-MAX_HISTORY)
             }
           }
-          await this.save(rules.map(entry => entry.id === id ? updated : entry))
+          return { next: rules.map(entry => entry === current ? updated : entry), result: undefined }
         })
       } finally {
         this.active = undefined
@@ -221,37 +222,5 @@ export class WebChangeWatchRules {
     if (this.stopped || !ownerPattern.test(owner) || !this.ownerAllowed(owner)) {
       throw new Error('Webpage watches require an authorized Desktop owner.')
     }
-  }
-
-  private async load(): Promise<WatchRule[]> {
-    if (this.rules !== undefined) return this.rules
-    const stats = await lstat(this.file).catch(error => {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      return undefined
-    })
-    if (stats === undefined) return this.rules = []
-    if (!stats.isFile() || stats.size > MAX_STATE_BYTES) throw new Error('Webpage watch state is invalid.')
-    const value = JSON.parse(await readFile(this.file, 'utf8')) as { version?: unknown; rules?: unknown } | null
-    if (value?.version !== 1 || !Array.isArray(value.rules) || value.rules.length > MAX_RULES || !value.rules.every(isRule)
-      || new Set(value.rules.map(rule => rule.id)).size !== value.rules.length) throw new Error('Webpage watch state is invalid.')
-    return this.rules = value.rules
-  }
-
-  private async save(rules: WatchRule[]): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-    const temp = this.file + '.' + randomUUID() + '.tmp'
-    try {
-      await writeFile(temp, JSON.stringify({ version: 1, rules }), { flag: 'wx', mode: 0o600 })
-      await rename(temp, this.file)
-      this.rules = rules
-    } finally {
-      await unlink(temp).catch(() => {})
-    }
-  }
-
-  private enqueue<T>(operation: () => Promise<T>): Promise<T> {
-    const next = this.queue.then(operation, operation)
-    this.queue = next.catch(() => {})
-    return next
   }
 }

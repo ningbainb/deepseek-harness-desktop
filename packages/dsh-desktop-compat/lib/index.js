@@ -10,15 +10,15 @@ import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { homedir } from "node:os";
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { Service, symbols } from "@deepseek-ai/cordis";
 import { BlockList, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
-import { Service } from "@deepseek-ai/cordis";
 import { spawn } from "node:child_process";
 import { ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
 import { fileURLToPath } from "node:url";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { createInterface } from "node:readline";
 //#region src/task-scheduler-contract.ts
 /** The task execution fields and decision shared by Host and browser scheduling. */
@@ -472,6 +472,93 @@ const key = Symbol.for("dsh-workspace-native-watch-v1");
 const host = globalThis;
 const nativeWorkspaceWatch = host[key] ??= new WorkspaceWatchRegistry();
 //#endregion
+//#region src/ordered-file-operation.mjs
+/** @type {Map<string, Promise<unknown>>} */
+const pendingWrites = /* @__PURE__ */ new Map();
+/**
+* Serialize operations on one absolute path. An operation may write directly under its own lock.
+* @template T
+* @param {string} path
+* @param {(absolute: string) => T | Promise<T>} perform
+* @returns {Promise<T>}
+*/
+async function runOrderedFileOperation(path, perform) {
+	const absolute = resolve(path);
+	const key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
+	const operation = (pendingWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(() => perform(absolute));
+	pendingWrites.set(key, operation);
+	try {
+		return await operation;
+	} finally {
+		if (pendingWrites.get(key) === operation) pendingWrites.delete(key);
+	}
+}
+//#endregion
+//#region src/watch-rule-store.ts
+/** Read and publish a profile's approved watch rules without overwriting another writer. */
+var WatchRuleStore = class {
+	file;
+	format;
+	cached;
+	constructor(file, format) {
+		this.file = file;
+		this.format = format;
+	}
+	read() {
+		return runOrderedFileOperation(this.file, (target) => this.readCommitted(target));
+	}
+	update(change) {
+		return runOrderedFileOperation(this.file, async (target) => {
+			await mkdir(dirname(target), {
+				recursive: true,
+				mode: 448
+			});
+			return withFileLock(target, async () => {
+				const current = await this.readCommitted(target);
+				const { next, result } = await change(current);
+				if (next !== void 0 && next !== current) {
+					const content = JSON.stringify(this.format.encode(next));
+					if (Buffer.byteLength(content) > this.format.maxBytes) throw new Error(this.format.invalidState);
+					await writeFileAtomic(target, content, { mode: 384 });
+					this.cached = void 0;
+				}
+				return result;
+			});
+		});
+	}
+	async readCommitted(target) {
+		const stats = await lstat(target, { bigint: true }).catch((error) => {
+			if (error.code !== "ENOENT") throw error;
+		});
+		if (stats === void 0) {
+			this.cached = void 0;
+			return [];
+		}
+		if (!stats.isFile() || stats.size > this.format.maxBytes) throw new Error(this.format.invalidState);
+		const identity = [
+			stats.dev,
+			stats.ino,
+			stats.size,
+			stats.mtimeNs,
+			stats.ctimeNs
+		].join(":");
+		if (this.cached?.identity === identity) return this.cached.rules;
+		const content = await readFile(target, "utf8");
+		let rules;
+		try {
+			rules = this.format.decode(JSON.parse(content));
+		} catch {
+			throw new Error(this.format.invalidState);
+		}
+		if (!Array.isArray(rules) || rules.length > this.format.maxRules || !rules.every(this.format.isRule) || new Set(rules.map((rule) => rule.id)).size !== rules.length) throw new Error(this.format.invalidState);
+		this.cached = {
+			identity,
+			rules
+		};
+		return rules;
+	}
+};
+//#endregion
 //#region src/folder-watch-rules.ts
 const MAX_RULES$1 = 16;
 const MAX_ENTRIES = 1e3;
@@ -553,10 +640,9 @@ function isRule$1(value) {
 	}
 }
 var FolderWatchRules = class {
-	file;
 	resolveWorkspace;
 	watch;
-	rules;
+	store;
 	queue = Promise.resolve();
 	pending = /* @__PURE__ */ new Map();
 	problems = /* @__PURE__ */ new Map();
@@ -566,9 +652,16 @@ var FolderWatchRules = class {
 	started = false;
 	stopped = false;
 	constructor(file, resolveWorkspace, watch) {
-		this.file = file;
 		this.resolveWorkspace = resolveWorkspace;
 		this.watch = watch;
+		this.store = new WatchRuleStore(file, {
+			decode: (value) => value,
+			encode: (rules) => rules,
+			isRule: isRule$1,
+			maxRules: MAX_RULES$1,
+			maxBytes: MAX_STATE_BYTES$1,
+			invalidState: "Folder watch state is invalid."
+		});
 	}
 	start() {
 		if (!this.watch || this.started || this.stopped) return;
@@ -604,53 +697,60 @@ var FolderWatchRules = class {
 			archive: approvedArchive.path
 		})) throw new Error("The folder watch rule was not approved.");
 		return this.enqueue(async () => {
-			const current = await this.load();
-			if (current.length >= MAX_RULES$1) throw new Error("This profile already has 16 folder watch rules.");
-			const root = await this.authorizedRoot(owner, workspaceId);
-			const sourceDirectory = await plainDirectory(root, source);
-			const archiveDirectory = await plainDirectory(root, archive);
-			if (sourceDirectory.identity !== approvedSource.identity || archiveDirectory.identity !== approvedArchive.identity || relative(approvedRoot, root) !== "") throw new Error("The folder selection changed during approval.");
-			if (current.some((rule) => rule.workspaceId === workspaceId && rule.sourceIdentity === sourceDirectory.identity)) throw new Error("The source folder already has an archive rule.");
-			if (current.some((rule) => rule.workspaceId === workspaceId && (rule.sourceIdentity === archiveDirectory.identity || rule.archiveIdentity === sourceDirectory.identity))) throw new Error("Folder rules cannot transfer files into another watched source.");
-			const ignored = [...(await directoryEntries(sourceDirectory.path)).keys()];
-			signal.throwIfAborted();
-			if (this.stopped) throw new Error("Folder watcher is stopping.");
-			const rule = {
-				id: randomUUID(),
-				owner,
-				workspaceId,
-				source,
-				archive,
-				sourceIdentity: sourceDirectory.identity,
-				archiveIdentity: archiveDirectory.identity,
-				ignored
-			};
-			await this.save([...current, rule]);
+			const rule = await this.store.update(async (current) => {
+				if (current.length >= MAX_RULES$1) throw new Error("This profile already has 16 folder watch rules.");
+				const root = await this.authorizedRoot(owner, workspaceId);
+				const sourceDirectory = await plainDirectory(root, source);
+				const archiveDirectory = await plainDirectory(root, archive);
+				if (sourceDirectory.identity !== approvedSource.identity || archiveDirectory.identity !== approvedArchive.identity || relative(approvedRoot, root) !== "") throw new Error("The folder selection changed during approval.");
+				if (current.some((rule) => rule.workspaceId === workspaceId && rule.sourceIdentity === sourceDirectory.identity)) throw new Error("The source folder already has an archive rule.");
+				if (current.some((rule) => rule.workspaceId === workspaceId && (rule.sourceIdentity === archiveDirectory.identity || rule.archiveIdentity === sourceDirectory.identity))) throw new Error("Folder rules cannot transfer files into another watched source.");
+				const ignored = [...(await directoryEntries(sourceDirectory.path)).keys()];
+				signal.throwIfAborted();
+				if (this.stopped) throw new Error("Folder watcher is stopping.");
+				const rule = {
+					id: randomUUID(),
+					owner,
+					workspaceId,
+					source,
+					archive,
+					sourceIdentity: sourceDirectory.identity,
+					archiveIdentity: archiveDirectory.identity,
+					ignored
+				};
+				return {
+					next: [...current, rule],
+					result: rule
+				};
+			});
 			this.schedule(rule, 0);
 			return this.summary(rule);
 		});
 	}
 	list(owner) {
-		return this.enqueue(async () => (await this.load()).filter((rule) => rule.owner === owner).map((rule) => this.summary(rule)));
+		return this.enqueue(async () => (await this.store.read()).filter((rule) => rule.owner === owner).map((rule) => this.summary(rule)));
 	}
 	remove(owner, id, signal) {
 		return this.enqueue(async () => {
-			const current = await this.load();
-			const next = current.filter((rule) => rule.owner !== owner || rule.id !== id);
-			if (next.length === current.length) return false;
-			signal?.throwIfAborted();
-			await this.save(next);
-			this.pending.delete(id);
-			this.problems.delete(id);
-			this.scanOffsets.delete(id);
-			this.dropObservation(id);
-			return true;
+			const removed = await this.store.update((current) => {
+				const next = current.filter((rule) => rule.owner !== owner || rule.id !== id);
+				if (next.length === current.length) return { result: false };
+				signal?.throwIfAborted();
+				return {
+					next,
+					result: true
+				};
+			});
+			if (removed) this.forgetRule(id);
+			return removed;
 		});
 	}
 	scan() {
 		return this.enqueue(async () => {
 			if (this.stopped) return;
-			const rules = await this.load();
+			const rules = await this.store.read();
+			const active = new Set(rules.map((rule) => rule.id));
+			for (const id of this.observations.keys()) if (!active.has(id)) this.forgetRule(id);
 			for (const rule of rules) {
 				if (this.stopped) break;
 				await this.inspect(rule);
@@ -679,8 +779,9 @@ var FolderWatchRules = class {
 			this.enqueue(async () => {
 				observation.queued = false;
 				if (this.stopped || this.observations.get(rule.id) !== observation) return;
-				const current = (await this.load()).find((entry) => entry.id === rule.id);
+				const current = (await this.store.read()).find((entry) => entry.id === rule.id);
 				if (current !== void 0) await this.inspect(current);
+				else this.forgetRule(rule.id);
 			}).catch(() => {
 				this.watch?.onError?.();
 				this.schedule(rule, RECOVERY_MS);
@@ -715,14 +816,24 @@ var FolderWatchRules = class {
 		clearTimeout(observation.timer);
 		observation.dispose?.();
 	}
+	forgetRule(id) {
+		this.pending.delete(id);
+		this.problems.delete(id);
+		this.scanOffsets.delete(id);
+		this.dropObservation(id);
+	}
 	async inspect(rule) {
-		let updated;
+		let clearedIgnored;
 		let nextScan;
 		try {
 			const directories = await this.boundDirectories(rule);
 			this.observe(rule, directories.root);
 			const result = await this.scanRule(rule, directories);
-			updated = result.updated;
+			if (result.revoked) {
+				this.forgetRule(rule.id);
+				return;
+			}
+			clearedIgnored = result.clearedIgnored;
 			nextScan = result.nextScan;
 		} catch (error) {
 			if (this.stopped) return;
@@ -732,11 +843,26 @@ var FolderWatchRules = class {
 		}
 		if (this.observations.get(rule.id)?.dispose === void 0) this.schedule(rule, RECOVERY_MS);
 		else if (nextScan !== void 0) this.schedule(rule, nextScan);
-		if (updated !== void 0) await this.save((await this.load()).map((entry) => entry.id === rule.id ? updated : entry));
+		if (clearedIgnored?.size) {
+			const cleared = clearedIgnored;
+			await this.store.update((rules) => {
+				const current = rules.find((entry) => entry.id === rule.id);
+				if (current === void 0) return { result: void 0 };
+				const ignored = current.ignored.filter((name) => !cleared.has(name));
+				if (ignored.length === current.ignored.length) return { result: void 0 };
+				return {
+					next: rules.map((entry) => entry === current ? {
+						...current,
+						ignored
+					} : entry),
+					result: void 0
+				};
+			});
+		}
 	}
 	async scanRule(rule, directories) {
 		const entries = await directoryEntries(directories.source.path);
-		const ignored = new Set(rule.ignored.filter((name) => entries.has(name)));
+		const ignored = new Set(rule.ignored);
 		const pending = /* @__PURE__ */ new Map();
 		const previous = this.pending.get(rule.id);
 		let problem;
@@ -766,9 +892,14 @@ var FolderWatchRules = class {
 			}
 			moves++;
 			this.scanOffsets.set(rule.id, index + 1);
-			const verified = await this.boundDirectories(rule);
+			const result = await this.store.update(async (rules) => {
+				const current = rules.find((entry) => entry.id === rule.id);
+				if (!current || current.owner !== rule.owner || current.workspaceId !== rule.workspaceId || current.source !== rule.source || current.archive !== rule.archive || current.sourceIdentity !== rule.sourceIdentity || current.archiveIdentity !== rule.archiveIdentity) return { result: "revoked" };
+				const verified = await this.boundDirectories(current);
+				return { result: await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature) };
+			});
+			if (result === "revoked") return { revoked: true };
 			if (this.stopped) break;
-			const result = await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature);
 			if (result === "conflict") problem = "An archive name already exists. The source file was kept.";
 			if (result === "retry") {
 				problem = "A file could not be archived. Both folders must allow moving files on the same volume.";
@@ -779,10 +910,7 @@ var FolderWatchRules = class {
 		if (problem === void 0) this.problems.delete(rule.id);
 		else this.problems.set(rule.id, problem);
 		return {
-			updated: ignored.size === rule.ignored.length ? void 0 : {
-				...rule,
-				ignored: [...ignored]
-			},
+			clearedIgnored: new Set(rule.ignored.filter((name) => !entries.has(name))),
 			nextScan: Number.isFinite(nextScan) ? nextScan : void 0
 		};
 	}
@@ -820,34 +948,6 @@ var FolderWatchRules = class {
 		const root = await realpath(workspace);
 		if (relative(workspace, root) !== "") throw new Error("The workspace root was redirected.");
 		return root;
-	}
-	async load() {
-		if (this.rules !== void 0) return this.rules;
-		const stats = await lstat(this.file).catch((error) => {
-			if (errorCode(error) !== "ENOENT") throw error;
-		});
-		if (stats === void 0) return this.rules = [];
-		if (!stats.isFile() || stats.size > MAX_STATE_BYTES$1) throw new Error("Folder watch state is invalid.");
-		const value = JSON.parse(await readFile(this.file, "utf8"));
-		if (!Array.isArray(value) || value.length > MAX_RULES$1 || !value.every(isRule$1) || new Set(value.map((rule) => rule.id)).size !== value.length) throw new Error("Folder watch state is invalid.");
-		return this.rules = value;
-	}
-	async save(rules) {
-		await mkdir(dirname(this.file), {
-			recursive: true,
-			mode: 448
-		});
-		const temp = this.file + "." + randomUUID() + ".tmp";
-		try {
-			await writeFile(temp, JSON.stringify(rules), {
-				flag: "wx",
-				mode: 384
-			});
-			await rename(temp, this.file);
-			this.rules = rules;
-		} finally {
-			await unlink(temp).catch(() => {});
-		}
 	}
 	enqueue(operation) {
 		const next = this.queue.then(operation, operation);
@@ -1329,20 +1429,31 @@ function summary$1(rule) {
 	};
 }
 var WebChangeWatchRules = class {
-	file;
 	fetcher;
 	ownerAllowed;
 	now;
-	rules;
-	queue = Promise.resolve();
+	store;
 	work;
 	active;
 	stopped = false;
 	constructor(file, fetcher, ownerAllowed, now = Date.now) {
-		this.file = file;
 		this.fetcher = fetcher;
 		this.ownerAllowed = ownerAllowed;
 		this.now = now;
+		this.store = new WatchRuleStore(file, {
+			decode: (value) => {
+				const document = value;
+				return document?.version === 1 ? document.rules : void 0;
+			},
+			encode: (rules) => ({
+				version: 1,
+				rules
+			}),
+			isRule,
+			maxRules: MAX_RULES,
+			maxBytes: MAX_STATE_BYTES,
+			invalidState: "Webpage watch state is invalid."
+		});
 	}
 	stop() {
 		this.stopped = true;
@@ -1354,8 +1465,7 @@ var WebChangeWatchRules = class {
 		if (!intervalAllowed(intervalMinutes)) throw new Error("Choose a check interval between 15 and 10080 minutes.");
 		signal.throwIfAborted();
 		if (!await approve(url, intervalMinutes)) throw new Error("The webpage watch was not approved.");
-		return this.enqueue(async () => {
-			const rules = await this.load();
+		return this.store.update((rules) => {
 			this.requireOwner(owner);
 			signal.throwIfAborted();
 			if (rules.length >= MAX_RULES) throw new Error("This profile already has 16 webpage watches.");
@@ -1368,40 +1478,40 @@ var WebChangeWatchRules = class {
 				nextCheckAt: this.now(),
 				history: []
 			};
-			await this.save([...rules, rule]);
-			return summary$1(rule);
-		});
-	}
-	list(owner) {
-		return this.enqueue(async () => {
-			const rules = await this.load();
-			this.requireOwner(owner);
-			return rules.filter((rule) => rule.owner === owner).map(summary$1);
-		});
-	}
-	history(owner, id) {
-		return this.enqueue(async () => {
-			const rules = await this.load();
-			this.requireOwner(owner);
-			const rule = rules.find((entry) => entry.owner === owner && entry.id === id);
-			if (!rule) throw new Error("The webpage watch was not found.");
 			return {
-				rule: summary$1(rule),
-				changes: rule.history.map((entry) => ({ ...entry })).reverse()
+				next: [...rules, rule],
+				result: summary$1(rule)
 			};
 		});
 	}
-	remove(owner, id, signal) {
-		return this.enqueue(async () => {
-			const rules = await this.load();
+	async list(owner) {
+		const rules = await this.store.read();
+		this.requireOwner(owner);
+		return rules.filter((rule) => rule.owner === owner).map(summary$1);
+	}
+	async history(owner, id) {
+		const rules = await this.store.read();
+		this.requireOwner(owner);
+		const rule = rules.find((entry) => entry.owner === owner && entry.id === id);
+		if (!rule) throw new Error("The webpage watch was not found.");
+		return {
+			rule: summary$1(rule),
+			changes: rule.history.map((entry) => ({ ...entry })).reverse()
+		};
+	}
+	async remove(owner, id, signal) {
+		const removed = await this.store.update((rules) => {
 			this.requireOwner(owner);
 			signal.throwIfAborted();
 			const next = rules.filter((rule) => rule.owner !== owner || rule.id !== id);
-			if (next.length === rules.length) return false;
-			if (this.active?.id === id) this.active.controller.abort();
-			await this.save(next);
-			return true;
+			if (next.length === rules.length) return { result: false };
+			return {
+				next,
+				result: true
+			};
 		});
+		if (removed && this.active?.id === id) this.active.controller.abort();
+		return removed;
 	}
 	tick() {
 		if (this.stopped) return Promise.resolve();
@@ -1410,14 +1520,13 @@ var WebChangeWatchRules = class {
 		});
 	}
 	async checkDue() {
-		const ids = await this.enqueue(async () => {
-			const now = this.now();
-			return (await this.load()).filter((rule) => rule.nextCheckAt <= now && this.ownerAllowed(rule.owner)).sort((left, right) => left.nextCheckAt - right.nextCheckAt || left.id.localeCompare(right.id, "en")).slice(0, MAX_CHECKS_PER_TICK).map((rule) => rule.id);
-		});
+		const snapshot = await this.store.read();
+		const now = this.now();
+		const ids = snapshot.filter((rule) => rule.nextCheckAt <= now && this.ownerAllowed(rule.owner)).sort((left, right) => left.nextCheckAt - right.nextCheckAt || left.id.localeCompare(right.id, "en")).slice(0, MAX_CHECKS_PER_TICK).map((rule) => rule.id);
 		for (const id of ids) {
 			if (this.stopped) return;
-			const rule = await this.enqueue(async () => (await this.load()).find((entry) => entry.id === id));
-			if (!rule || this.stopped || !this.ownerAllowed(rule.owner)) continue;
+			const rule = (await this.store.read()).find((entry) => entry.id === id);
+			if (!rule || this.stopped || rule.nextCheckAt > this.now() || !this.ownerAllowed(rule.owner)) continue;
 			const controller = new AbortController();
 			this.active = {
 				id,
@@ -1425,30 +1534,33 @@ var WebChangeWatchRules = class {
 			};
 			try {
 				const result = await this.readPage(rule, controller.signal);
-				await this.enqueue(async () => {
-					const rules = await this.load();
-					if (this.stopped || controller.signal.aborted || !this.ownerAllowed(rule.owner) || !rules.some((entry) => entry.id === id)) return;
+				await this.store.update((rules) => {
+					const current = rules.find((entry) => entry.id === id);
+					if (!current || this.stopped || controller.signal.aborted || !this.ownerAllowed(current.owner) || current.owner !== rule.owner || current.url !== rule.url || current.intervalMinutes !== rule.intervalMinutes || current.nextCheckAt !== rule.nextCheckAt || current.lastCheckedAt !== rule.lastCheckedAt) return { result: void 0 };
 					const at = this.now();
 					const updated = {
-						...rule,
+						...current,
 						lastCheckedAt: at,
-						nextCheckAt: at + rule.intervalMinutes * MINUTE_MS
+						nextCheckAt: at + current.intervalMinutes * MINUTE_MS
 					};
 					if (typeof result === "string") updated.problem = result;
 					else {
 						delete updated.problem;
 						updated.snapshot = result;
-						if (rule.snapshot && rule.snapshot.hash !== result.hash) {
+						if (current.snapshot && current.snapshot.hash !== result.hash) {
 							const change = {
 								at,
-								previousHash: rule.snapshot.hash,
+								previousHash: current.snapshot.hash,
 								currentHash: result.hash,
-								...diffWatchText(rule.snapshot.text, result.text)
+								...diffWatchText(current.snapshot.text, result.text)
 							};
-							updated.history = [...rule.history, change].slice(-20);
+							updated.history = [...current.history, change].slice(-20);
 						}
 					}
-					await this.save(rules.map((entry) => entry.id === id ? updated : entry));
+					return {
+						next: rules.map((entry) => entry === current ? updated : entry),
+						result: void 0
+					};
 				});
 			} finally {
 				this.active = void 0;
@@ -1476,46 +1588,13 @@ var WebChangeWatchRules = class {
 	requireOwner(owner) {
 		if (this.stopped || !ownerPattern.test(owner) || !this.ownerAllowed(owner)) throw new Error("Webpage watches require an authorized Desktop owner.");
 	}
-	async load() {
-		if (this.rules !== void 0) return this.rules;
-		const stats = await lstat(this.file).catch((error) => {
-			if (error.code !== "ENOENT") throw error;
-		});
-		if (stats === void 0) return this.rules = [];
-		if (!stats.isFile() || stats.size > MAX_STATE_BYTES) throw new Error("Webpage watch state is invalid.");
-		const value = JSON.parse(await readFile(this.file, "utf8"));
-		if (value?.version !== 1 || !Array.isArray(value.rules) || value.rules.length > MAX_RULES || !value.rules.every(isRule) || new Set(value.rules.map((rule) => rule.id)).size !== value.rules.length) throw new Error("Webpage watch state is invalid.");
-		return this.rules = value.rules;
-	}
-	async save(rules) {
-		await mkdir(dirname(this.file), {
-			recursive: true,
-			mode: 448
-		});
-		const temp = this.file + "." + randomUUID() + ".tmp";
-		try {
-			await writeFile(temp, JSON.stringify({
-				version: 1,
-				rules
-			}), {
-				flag: "wx",
-				mode: 384
-			});
-			await rename(temp, this.file);
-			this.rules = rules;
-		} finally {
-			await unlink(temp).catch(() => {});
-		}
-	}
-	enqueue(operation) {
-		const next = this.queue.then(operation, operation);
-		this.queue = next.catch(() => {});
-		return next;
-	}
 };
 //#endregion
 //#region src/web-change-watch-tool.ts
 const WEB_CHANGE_WATCH_TOOL = "watcher_webpage_rule";
+function serviceIdentity(service) {
+	return service && (Reflect.get(service, symbols.original) ?? service);
+}
 const ruleSchema = {
 	type: "object",
 	additionalProperties: false,
@@ -1551,9 +1630,11 @@ function registerWebChangeWatcher(ctx, runtime) {
 	const ticks = runtime?.ticks ?? get("taskBoardHostTicks");
 	const profile = process.env.DSH_PROFILE ?? "desktop";
 	if (!fetcher || !ticks || !get("approval") || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return () => {};
+	const fetcherIdentity = serviceIdentity(fetcher);
+	const ticksIdentity = serviceIdentity(ticks);
 	let active = true;
 	const rules = new WebChangeWatchRules(join(process.env.DSH_HOME ?? join(homedir(), ".dsh"), "profiles", profile, "state", "task-board", "web-change-watch.json"), fetcher, (owner) => {
-		if (!active || !runtime && (get("publicWebWatchFetch") !== fetcher || get("taskBoardHostTicks") !== ticks)) return false;
+		if (!active || !runtime && (serviceIdentity(get("publicWebWatchFetch")) !== fetcherIdentity || serviceIdentity(get("taskBoardHostTicks")) !== ticksIdentity)) return false;
 		const authority = get("userScope");
 		if (authority?.availabilityState() !== "ready" || authority.localPrincipal().id !== owner) return false;
 		const scope = authority.desktopScope();
@@ -1562,6 +1643,7 @@ function registerWebChangeWatcher(ctx, runtime) {
 	const confirm = async (exec, owner, en, zh) => {
 		const approval = get("approval");
 		if (!approval) return false;
+		const approvalIdentity = serviceIdentity(approval);
 		const decision = await approval.request({
 			agent: exec.agent,
 			callId: exec.callId,
@@ -1574,7 +1656,7 @@ function registerWebChangeWatcher(ctx, runtime) {
 				"zh-CN": zh
 			}
 		});
-		return active && decision === "allowed-once" && get("approval") === approval && routineScope(ctx, exec)?.principalId === owner;
+		return active && decision === "allowed-once" && serviceIdentity(get("approval")) === approvalIdentity && routineScope(ctx, exec)?.principalId === owner;
 	};
 	const disposeTool = ctx.tools.register(defineTool({
 		name: WEB_CHANGE_WATCH_TOOL,
@@ -7235,28 +7317,6 @@ function installVisualPreview(ctx) {
 	ctx.on("tools/result", (exec) => {
 		if (capturing.size) capturing.delete(exec.token);
 	});
-}
-//#endregion
-//#region src/ordered-file-operation.mjs
-/** @type {Map<string, Promise<unknown>>} */
-const pendingWrites = /* @__PURE__ */ new Map();
-/**
-* Serialize operations on one absolute path. An operation may write directly under its own lock.
-* @template T
-* @param {string} path
-* @param {(absolute: string) => T | Promise<T>} perform
-* @returns {Promise<T>}
-*/
-async function runOrderedFileOperation(path, perform) {
-	const absolute = resolve(path);
-	const key = process.platform === "win32" ? absolute.toLowerCase() : absolute;
-	const operation = (pendingWrites.get(key) ?? Promise.resolve()).catch(() => {}).then(() => perform(absolute));
-	pendingWrites.set(key, operation);
-	try {
-		return await operation;
-	} finally {
-		if (pendingWrites.get(key) === operation) pendingWrites.delete(key);
-	}
 }
 //#endregion
 //#region src/connectors/builtin-catalog.ts

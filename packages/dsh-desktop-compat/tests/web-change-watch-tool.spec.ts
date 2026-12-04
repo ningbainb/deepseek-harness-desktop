@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { Context, symbols } from '@deepseek-ai/cordis'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { afterEach, expect, it, vi } from 'vitest'
 import { registerWebChangeWatcher, WEB_CHANGE_WATCH_TOOL } from '../src/web-change-watch-tool.ts'
@@ -35,10 +35,13 @@ it.each(['service', 'explicit'])('mounts the %s Host scheduler, binds consent to
     taskBoardHostTicks: { subscribe: (callback: () => void) => { tick = callback; return unsubscribe } },
     approval: { request },
   }
+  const runtime = new Context()
+  const traceable = <T extends object>(service: T) => ({ ...service, [symbols.tracker]: { property: 'ctx' } })
+  for (const [key, service] of Object.entries(services)) runtime.provide(key as never, traceable(service))
   let tool!: ToolDefinition
   const unregister = vi.fn()
   const ctx = {
-    get: (key: keyof typeof services) => services[key],
+    get: (key: keyof typeof services) => runtime.get(key as never, false),
     tools: { register: (definition: ToolDefinition) => { tool = definition; return unregister } },
   } as unknown as Context
   const dispose = registerWebChangeWatcher(ctx, wiring === 'explicit' ? { fetcher: services.publicWebWatchFetch, ticks: services.taskBoardHostTicks } : undefined)
@@ -53,6 +56,12 @@ it.each(['service', 'explicit'])('mounts the %s Host scheduler, binds consent to
   request.mockResolvedValueOnce('allowed-always')
   await expect(tool.execute(create, execution)).rejects.toThrow('not approved')
   expect(fetch).not.toHaveBeenCalled()
+
+  request.mockImplementationOnce(async () => {
+    runtime.set('approval' as never, traceable({ request }))
+    return 'allowed-once'
+  })
+  await expect(tool.execute(create, execution)).rejects.toThrow('not approved')
 
   const { rule } = await tool.execute(create, execution) as { rule: { id: string } }
   expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ toolName: WEB_CHANGE_WATCH_TOOL,

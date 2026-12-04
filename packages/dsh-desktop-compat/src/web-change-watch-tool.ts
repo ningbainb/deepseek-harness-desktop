@@ -1,6 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
+import { symbols, type Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { routineScope } from './personal-routines.ts'
 import { WebChangeWatchRules, type PublicWebWatchFetch } from './web-change-watch-rules.ts'
@@ -25,6 +25,12 @@ interface Approval {
   }): Promise<string>
 }
 
+function serviceIdentity(service: object | undefined): unknown {
+  // Cordis creates a new context-bound proxy at each lookup. The underlying
+  // implementation must still match when a watch or its approval is used.
+  return service && (Reflect.get(service, symbols.original) ?? service)
+}
+
 const ruleSchema = {
   type: 'object', additionalProperties: false, properties: {
     id: { type: 'string', required: true },
@@ -44,10 +50,13 @@ export function registerWebChangeWatcher(ctx: Context, runtime?: { fetcher: Publ
   const ticks = runtime?.ticks ?? get<HostTicks>('taskBoardHostTicks')
   const profile = process.env.DSH_PROFILE ?? 'desktop'
   if (!fetcher || !ticks || !get<Approval>('approval') || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return () => {}
+  const fetcherIdentity = serviceIdentity(fetcher)
+  const ticksIdentity = serviceIdentity(ticks)
   let active = true
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   const rules = new WebChangeWatchRules(join(home, 'profiles', profile, 'state', 'task-board', 'web-change-watch.json'), fetcher, owner => {
-    if (!active || (!runtime && (get<PublicWebWatchFetch>('publicWebWatchFetch') !== fetcher || get<HostTicks>('taskBoardHostTicks') !== ticks))) return false
+    if (!active || (!runtime && (serviceIdentity(get<PublicWebWatchFetch>('publicWebWatchFetch')) !== fetcherIdentity
+      || serviceIdentity(get<HostTicks>('taskBoardHostTicks')) !== ticksIdentity))) return false
     const authority = get<DesktopOwner>('userScope')
     if (authority?.availabilityState() !== 'ready' || authority.localPrincipal().id !== owner) return false
     const scope = authority.desktopScope()
@@ -57,9 +66,11 @@ export function registerWebChangeWatcher(ctx: Context, runtime?: { fetcher: Publ
   const confirm = async (exec: ToolRunContext, owner: string, en: string, zh: string): Promise<boolean> => {
     const approval = get<Approval>('approval')
     if (!approval) return false
+    const approvalIdentity = serviceIdentity(approval)
     const decision = await approval.request({ agent: exec.agent, callId: exec.callId, signal: exec.signal,
       toolName: WEB_CHANGE_WATCH_TOOL, reason: en, displayReason: { en, zh, 'zh-CN': zh } })
-    return active && decision === 'allowed-once' && get<Approval>('approval') === approval && routineScope(ctx, exec)?.principalId === owner
+    return active && decision === 'allowed-once' && serviceIdentity(get<Approval>('approval')) === approvalIdentity
+      && routineScope(ctx, exec)?.principalId === owner
   }
 
   const disposeTool = ctx.tools.register(defineTool({

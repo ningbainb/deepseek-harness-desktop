@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { link, lstat, mkdir, opendir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises'
-import { dirname, join, relative } from 'node:path'
+import { link, lstat, opendir, realpath, unlink } from 'node:fs/promises'
+import { join, relative } from 'node:path'
 import type { WorkspaceWatchRegistry } from './folder-watch-native.ts'
+import { WatchRuleStore } from './watch-rule-store.ts'
 
 const MAX_RULES = 16
 const MAX_ENTRIES = 1000
@@ -131,7 +132,7 @@ function isRule(value: unknown): value is WatchRule {
 }
 
 export class FolderWatchRules {
-  private rules: WatchRule[] | undefined
+  private readonly store: WatchRuleStore<WatchRule>
   private queue: Promise<unknown> = Promise.resolve()
   private readonly pending = new Map<string, Map<string, FileObservation>>()
   private readonly problems = new Map<string, string>()
@@ -141,7 +142,10 @@ export class FolderWatchRules {
   private started = false
   private stopped = false
 
-  constructor(private readonly file: string, private readonly resolveWorkspace: ResolveWorkspace, private readonly watch?: WatchOptions) {}
+  constructor(file: string, private readonly resolveWorkspace: ResolveWorkspace, private readonly watch?: WatchOptions) {
+    this.store = new WatchRuleStore(file, { decode: value => value, encode: rules => rules, isRule,
+      maxRules: MAX_RULES, maxBytes: MAX_STATE_BYTES, invalidState: 'Folder watch state is invalid.' })
+  }
 
   start(): void {
     if (!this.watch || this.started || this.stopped) return
@@ -178,52 +182,53 @@ export class FolderWatchRules {
       throw new Error('The folder watch rule was not approved.')
     }
     return this.enqueue(async () => {
-      const current = await this.load()
-      if (current.length >= MAX_RULES) throw new Error('This profile already has 16 folder watch rules.')
-      const root = await this.authorizedRoot(owner, workspaceId)
-      const sourceDirectory = await plainDirectory(root, source)
-      const archiveDirectory = await plainDirectory(root, archive)
-      if (sourceDirectory.identity !== approvedSource.identity || archiveDirectory.identity !== approvedArchive.identity
-        || relative(approvedRoot, root) !== '') throw new Error('The folder selection changed during approval.')
-      if (current.some(rule => rule.workspaceId === workspaceId && rule.sourceIdentity === sourceDirectory.identity)) {
-        throw new Error('The source folder already has an archive rule.')
-      }
-      if (current.some(rule => rule.workspaceId === workspaceId && (
-        rule.sourceIdentity === archiveDirectory.identity || rule.archiveIdentity === sourceDirectory.identity
-      ))) throw new Error('Folder rules cannot transfer files into another watched source.')
-      const ignored = [...(await directoryEntries(sourceDirectory.path)).keys()]
-      signal.throwIfAborted()
-      if (this.stopped) throw new Error('Folder watcher is stopping.')
-      const rule: WatchRule = { id: randomUUID(), owner, workspaceId, source, archive, sourceIdentity: sourceDirectory.identity, archiveIdentity: archiveDirectory.identity, ignored }
-      await this.save([...current, rule])
+      const rule = await this.store.update(async current => {
+        if (current.length >= MAX_RULES) throw new Error('This profile already has 16 folder watch rules.')
+        const root = await this.authorizedRoot(owner, workspaceId)
+        const sourceDirectory = await plainDirectory(root, source)
+        const archiveDirectory = await plainDirectory(root, archive)
+        if (sourceDirectory.identity !== approvedSource.identity || archiveDirectory.identity !== approvedArchive.identity
+          || relative(approvedRoot, root) !== '') throw new Error('The folder selection changed during approval.')
+        if (current.some(rule => rule.workspaceId === workspaceId && rule.sourceIdentity === sourceDirectory.identity)) {
+          throw new Error('The source folder already has an archive rule.')
+        }
+        if (current.some(rule => rule.workspaceId === workspaceId && (
+          rule.sourceIdentity === archiveDirectory.identity || rule.archiveIdentity === sourceDirectory.identity
+        ))) throw new Error('Folder rules cannot transfer files into another watched source.')
+        const ignored = [...(await directoryEntries(sourceDirectory.path)).keys()]
+        signal.throwIfAborted()
+        if (this.stopped) throw new Error('Folder watcher is stopping.')
+        const rule: WatchRule = { id: randomUUID(), owner, workspaceId, source, archive, sourceIdentity: sourceDirectory.identity, archiveIdentity: archiveDirectory.identity, ignored }
+        return { next: [...current, rule], result: rule }
+      })
       this.schedule(rule, 0)
       return this.summary(rule)
     })
   }
 
   list(owner: string): Promise<RuleSummary[]> {
-    return this.enqueue(async () => (await this.load()).filter(rule => rule.owner === owner).map(rule => this.summary(rule)))
+    return this.enqueue(async () => (await this.store.read()).filter(rule => rule.owner === owner).map(rule => this.summary(rule)))
   }
 
   remove(owner: string, id: string, signal?: AbortSignal): Promise<boolean> {
     return this.enqueue(async () => {
-      const current = await this.load()
-      const next = current.filter(rule => rule.owner !== owner || rule.id !== id)
-      if (next.length === current.length) return false
-      signal?.throwIfAborted()
-      await this.save(next)
-      this.pending.delete(id)
-      this.problems.delete(id)
-      this.scanOffsets.delete(id)
-      this.dropObservation(id)
-      return true
+      const removed = await this.store.update(current => {
+        const next = current.filter(rule => rule.owner !== owner || rule.id !== id)
+        if (next.length === current.length) return { result: false }
+        signal?.throwIfAborted()
+        return { next, result: true }
+      })
+      if (removed) this.forgetRule(id)
+      return removed
     })
   }
 
   scan(): Promise<void> {
     return this.enqueue(async () => {
       if (this.stopped) return
-      const rules = await this.load()
+      const rules = await this.store.read()
+      const active = new Set(rules.map(rule => rule.id))
+      for (const id of this.observations.keys()) if (!active.has(id)) this.forgetRule(id)
       for (const rule of rules) {
         if (this.stopped) break
         await this.inspect(rule)
@@ -254,8 +259,9 @@ export class FolderWatchRules {
       void this.enqueue(async () => {
         observation.queued = false
         if (this.stopped || this.observations.get(rule.id) !== observation) return
-        const current = (await this.load()).find(entry => entry.id === rule.id)
+        const current = (await this.store.read()).find(entry => entry.id === rule.id)
         if (current !== undefined) await this.inspect(current)
+        else this.forgetRule(rule.id)
       }).catch(() => {
         this.watch?.onError?.()
         this.schedule(rule, RECOVERY_MS)
@@ -293,14 +299,25 @@ export class FolderWatchRules {
     observation.dispose?.()
   }
 
+  private forgetRule(id: string): void {
+    this.pending.delete(id)
+    this.problems.delete(id)
+    this.scanOffsets.delete(id)
+    this.dropObservation(id)
+  }
+
   private async inspect(rule: WatchRule): Promise<void> {
-    let updated: WatchRule | undefined
+    let clearedIgnored: ReadonlySet<string> | undefined
     let nextScan: number | undefined
     try {
       const directories = await this.boundDirectories(rule)
       this.observe(rule, directories.root)
       const result = await this.scanRule(rule, directories)
-      updated = result.updated
+      if (result.revoked) {
+        this.forgetRule(rule.id)
+        return
+      }
+      clearedIgnored = result.clearedIgnored
       nextScan = result.nextScan
     } catch (error) {
       if (this.stopped) return
@@ -310,12 +327,23 @@ export class FolderWatchRules {
     }
     if (this.observations.get(rule.id)?.dispose === undefined) this.schedule(rule, RECOVERY_MS)
     else if (nextScan !== undefined) this.schedule(rule, nextScan)
-    if (updated !== undefined) await this.save((await this.load()).map(entry => entry.id === rule.id ? updated : entry))
+    if (clearedIgnored?.size) {
+      const cleared = clearedIgnored
+      await this.store.update(rules => {
+        const current = rules.find(entry => entry.id === rule.id)
+        if (current === undefined) return { result: undefined }
+        const ignored = current.ignored.filter(name => !cleared.has(name))
+        if (ignored.length === current.ignored.length) return { result: undefined }
+        return { next: rules.map(entry => entry === current ? { ...current, ignored } : entry), result: undefined }
+      })
+    }
   }
 
-  private async scanRule(rule: WatchRule, directories: Awaited<ReturnType<FolderWatchRules['boundDirectories']>>): Promise<{ updated?: WatchRule; nextScan?: number }> {
+  private async scanRule(rule: WatchRule, directories: Awaited<ReturnType<FolderWatchRules['boundDirectories']>>): Promise<{
+    clearedIgnored?: ReadonlySet<string>; nextScan?: number; revoked?: boolean
+  }> {
     const entries = await directoryEntries(directories.source.path)
-    const ignored = new Set(rule.ignored.filter(name => entries.has(name)))
+    const ignored = new Set(rule.ignored)
     const pending = new Map<string, FileObservation>()
     const previous = this.pending.get(rule.id)
     let problem: string | undefined
@@ -343,9 +371,16 @@ export class FolderWatchRules {
       }
       moves++
       this.scanOffsets.set(rule.id, index + 1)
-      const verified = await this.boundDirectories(rule)
+      const result = await this.store.update(async rules => {
+        const current = rules.find(entry => entry.id === rule.id)
+        if (!current || current.owner !== rule.owner || current.workspaceId !== rule.workspaceId
+          || current.source !== rule.source || current.archive !== rule.archive
+          || current.sourceIdentity !== rule.sourceIdentity || current.archiveIdentity !== rule.archiveIdentity) return { result: 'revoked' as const }
+        const verified = await this.boundDirectories(current)
+        return { result: await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature) }
+      })
+      if (result === 'revoked') return { revoked: true }
       if (this.stopped) break
-      const result = await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature)
       if (result === 'conflict') problem = 'An archive name already exists. The source file was kept.'
       if (result === 'retry') {
         problem = 'A file could not be archived. Both folders must allow moving files on the same volume.'
@@ -355,8 +390,8 @@ export class FolderWatchRules {
     this.pending.set(rule.id, pending)
     if (problem === undefined) this.problems.delete(rule.id)
     else this.problems.set(rule.id, problem)
-    const updated = ignored.size === rule.ignored.length ? undefined : { ...rule, ignored: [...ignored] }
-    return { updated, nextScan: Number.isFinite(nextScan) ? nextScan : undefined }
+    const clearedIgnored = new Set(rule.ignored.filter(name => !entries.has(name)))
+    return { clearedIgnored, nextScan: Number.isFinite(nextScan) ? nextScan : undefined }
   }
 
   private async moveStableFile(source: string, dest: string, signature: string): Promise<'conflict' | 'retry' | undefined> {
@@ -397,32 +432,6 @@ export class FolderWatchRules {
     const root = await realpath(workspace)
     if (relative(workspace, root) !== '') throw new Error('The workspace root was redirected.')
     return root
-  }
-
-  private async load(): Promise<WatchRule[]> {
-    if (this.rules !== undefined) return this.rules
-    const stats = await lstat(this.file).catch(error => {
-      if (errorCode(error) !== 'ENOENT') throw error
-      return undefined
-    })
-    if (stats === undefined) return this.rules = []
-    if (!stats.isFile() || stats.size > MAX_STATE_BYTES) throw new Error('Folder watch state is invalid.')
-    const value: unknown = JSON.parse(await readFile(this.file, 'utf8'))
-    if (!Array.isArray(value) || value.length > MAX_RULES || !value.every(isRule)
-      || new Set(value.map(rule => rule.id)).size !== value.length) throw new Error('Folder watch state is invalid.')
-    return this.rules = value
-  }
-
-  private async save(rules: WatchRule[]): Promise<void> {
-    await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
-    const temp = this.file + '.' + randomUUID() + '.tmp'
-    try {
-      await writeFile(temp, JSON.stringify(rules), { flag: 'wx', mode: 0o600 })
-      await rename(temp, this.file)
-      this.rules = rules
-    } finally {
-      await unlink(temp).catch(() => {})
-    }
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {

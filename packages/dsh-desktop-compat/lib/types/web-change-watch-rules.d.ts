@@ -22,12 +22,10 @@ interface RuleSummary {
     problem?: string;
 }
 export declare class WebChangeWatchRules {
-    private readonly file;
     private readonly fetcher;
     private readonly ownerAllowed;
     private readonly now;
-    private rules?;
-    private queue;
+    private readonly store;
     private work?;
     private active?;
     private stopped;
@@ -44,8 +42,5 @@ export declare class WebChangeWatchRules {
     private checkDue;
     private readPage;
     private requireOwner;
-    private load;
-    private save;
-    private enqueue;
 }
 export {};

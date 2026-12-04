@@ -34,6 +34,57 @@ async function fixture() {
 }
 
 describe('folder watcher', () => {
+  it('keeps both approved rules when two instances write the same profile', async () => {
+    const { root, file, resolveWorkspace } = await fixture()
+    await mkdir(join(root, 'workspace', 'other-inbox'))
+    const first = new FolderWatchRules(file, resolveWorkspace)
+    const second = new FolderWatchRules(file, resolveWorkspace)
+    watchers.push(first, second)
+    await Promise.all([first.list('alice'), second.list('alice')])
+    const signal = new AbortController().signal
+
+    const [primary, other] = await Promise.all([
+      first.create('alice', 'registered', 'inbox', 'archive', signal),
+      second.create('alice', 'registered', 'other-inbox', 'archive', signal),
+    ])
+
+    const rules = JSON.parse(await readFile(file, 'utf8')) as Array<{ id: string }>
+    expect(rules.map(rule => rule.id).sort()).toEqual([primary.id, other.id].sort())
+    await expect(second.remove('alice', primary.id, signal)).resolves.toBe(true)
+    await expect(first.list('alice')).resolves.toEqual([other])
+  })
+
+  it('leaves a stable file in place when another instance removes its rule before the move', async () => {
+    const { inbox, archive, file, resolveWorkspace } = await fixture()
+    const resolve = vi.fn(resolveWorkspace)
+    const scanning = new FolderWatchRules(file, resolve)
+    const editor = new FolderWatchRules(file, resolveWorkspace)
+    watchers.push(scanning, editor)
+    const signal = new AbortController().signal
+    const rule = await scanning.create('alice', 'registered', 'inbox', 'archive', signal)
+    await writeFile(join(inbox, 'pending.txt'), 'keep this file')
+    await scanning.scan()
+
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    resolve.mockImplementationOnce(async (owner, workspaceId) => {
+      started.resolve()
+      await release.promise
+      return resolveWorkspace(owner, workspaceId)
+    })
+    const pending = scanning.scan()
+    await started.promise
+    try {
+      await expect(editor.remove('alice', rule.id, signal)).resolves.toBe(true)
+    } finally {
+      release.resolve()
+      await pending
+    }
+
+    await expect(readFile(join(inbox, 'pending.txt'), 'utf8')).resolves.toBe('keep this file')
+    await expect(readFile(join(archive, 'pending.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
   it('registers the existing tool through the locked SDK', async () => {
     const { root } = await fixture()
     vi.stubEnv('DSH_HOME', root)

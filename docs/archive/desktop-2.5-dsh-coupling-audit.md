@@ -14,7 +14,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | --- | ---: |
 | public-stable | 497 |
 | public-experimental | 230 |
-| compatibility-patch | 91 |
+| compatibility-patch | 92 |
 | private-high-risk | 1 |
 
 ## Direct imports, dynamic imports, and requires
@@ -273,6 +273,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 2 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/tool-call-normalization.ts | 3 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/transcript-balance.ts | 2 | static-import | @deepseek-ai/dsh-llm | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/watch-rule-store.ts | 3 | static-import | @deepseek-ai/dsh-atomic-write | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 4 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workspace-file-open-route.ts | 6 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/workspace-file-open-route.ts | 7 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
@@ -2486,11 +2487,11 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-desktop-compat/src/skin-state.ts | 142 | profileDir |
 | profile-home | packages/dsh-desktop-compat/src/skin-state.ts | 146 | profileDir |
 | profile-home | packages/dsh-desktop-compat/src/skin-state.ts | 166 | profileDir |
-| profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 45 | DSH_PROFILE |
-| profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 48 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 51 | DSH_PROFILE |
+| profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 56 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/connector-registry.spec.ts | 412 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 39 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 40 | DSH_PROFILE |
+| profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 90 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 91 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 20 | profileDir |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 21 | profileDir |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 22 | profileDir |

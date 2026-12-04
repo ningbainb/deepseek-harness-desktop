@@ -22,10 +22,9 @@ interface WatchOptions {
     onError?: () => void;
 }
 export declare class FolderWatchRules {
-    private readonly file;
     private readonly resolveWorkspace;
     private readonly watch?;
-    private rules;
+    private readonly store;
     private queue;
     private readonly pending;
     private readonly problems;
@@ -44,13 +43,12 @@ export declare class FolderWatchRules {
     private schedule;
     private observe;
     private dropObservation;
+    private forgetRule;
     private inspect;
     private scanRule;
     private moveStableFile;
     private boundDirectories;
     private authorizedRoot;
-    private load;
-    private save;
     private enqueue;
     private summary;
 }
