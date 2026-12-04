@@ -76,7 +76,7 @@ import {
   QqBotBindingService,
   QqBotCredentialStore,
 } from './extensions/qqbot.mjs'
-import { setQqBotProfileEnabled } from './extensions/qqbot-profile-patch.mjs'
+import { applyQqBotProfileEnabled } from './extensions/qqbot-profile-patch.mjs'
 import { publicUpdateStatus, registerDesktopIpc, registerDesktopStartupIpc } from './ipc.mjs'
 import { installDesktopScreenshotSelection } from './screenshot-selection.mjs'
 import { registerDesktopEncryptedSync } from './sync/desktop.mjs'
@@ -1967,7 +1967,7 @@ export async function startElectronApp(metadata) {
     initialCredentials: qqBotCredentials,
     credentialStore: qqBotCredentialStore,
     startQrConnect: startQqBotConnector,
-    setProfileEnabled: (enabled) => setQqBotProfileEnabled({ profileDir: desktopProfileDir, enabled }),
+    applyProfileEnabled: enabled => applyQqBotProfileEnabled({ profileDir: desktopProfileDir, enabled }),
     setRuntimeCredentials: (credentials) => { qqBotCredentials = credentials },
     restartRuntime: () => runtimeProvider.recover(),
     onEventError: (error) => logStore.append(`[qqbot] event delivery failed: ${error instanceof Error ? error.message : String(error)}`),

@@ -1477,6 +1477,7 @@
         "qqbot-and-profile-bootstrap-share-patch-transaction",
         "desktop-credential-files-preserve-v1-format-and-order-committed-changes",
         "qqbot-bind-and-unbind-restore-prior-credentials-before-later-writes",
+        "qqbot-profile-rollback-restores-owned-bytes-and-preserves-later-plugin-edits",
         "home-to-profile-patch-moves-recover-after-process-interruption-and-preserve-conflicting-edits",
         "managed-profile-patch-preserves-yaml-marker-text-and-comments",
         "legacy-and-market-skin-reconciliation-preserves-yaml-block-scalar-values",

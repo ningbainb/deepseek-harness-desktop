@@ -5,9 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { parse } from 'yaml'
 import { withFileLock } from '../src/atomic-write-adapter.mjs'
+import { applyQqBotProfileEnabled } from '../src/extensions/qqbot-profile-patch.mjs'
 
 import {
+  QQBOT_PATCH_END,
   QQBOT_PATCH_START,
   QqBotBindingService,
   QqBotCredentialStore,
@@ -19,7 +22,10 @@ import {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
-function createBindingService(options) {
+function createBindingService({ setProfileEnabled, ...options }) {
+  options.applyProfileEnabled ??= async enabled => {
+    if (await setProfileEnabled(enabled)) return () => setProfileEnabled(!enabled)
+  }
   const store = options.credentialStore
   if (store.runMutation) return new QqBotBindingService(options)
   let stored = options.initialCredentials
@@ -80,6 +86,178 @@ test('QQ Bot waits for another patch writer and merges its committed settings', 
   const patch = await readFile(patchPath, 'utf8')
   assert.equal(readQqBotPatchEnabled(patch), true)
   assert.match(patch, /id: migrated-plugin/u)
+})
+
+async function failingBindingWithProfile(t, original, editDuringRestart) {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-profile-rollback-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  if (original !== undefined) await writeFile(patchPath, original)
+  let connector
+  let restarts = 0
+  const failure = Promise.withResolvers()
+  const service = createBindingService({
+    credentialStore: { save: async () => {}, clear: async () => {} },
+    startQrConnect: value => { connector = value; return () => {} },
+    applyProfileEnabled: enabled => applyQqBotProfileEnabled({ profileDir, enabled }),
+    setRuntimeCredentials: () => {},
+    restartRuntime: async () => {
+      if (++restarts !== 1) return
+      await editDuringRestart?.(patchPath)
+      throw new Error('synthetic runtime restart failed')
+    },
+  })
+  service.on('event', event => { if (event.type === 'error') failure.resolve(event.error) })
+  service.start()
+  connector.onSuccess([{ appId: 'fixture', appSecret: 'synthetic' }])
+  const error = await failure.promise
+  assert.match(error, /synthetic runtime restart failed/u)
+  return { patchPath, error }
+}
+
+test('a failed bind restores the exact existing QQ patch even when it was already enabled', async t => {
+  const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: false # existing enablement',
+    QQBOT_PATCH_END, '- id: community', ''].join('\r\n')
+  const { patchPath } = await failingBindingWithProfile(t, original)
+  assert.equal(await readFile(patchPath, 'utf8'), original)
+})
+
+test('a failed bind removes the QQ patch file it created when there was no previous file', async t => {
+  const { patchPath } = await failingBindingWithProfile(t, undefined)
+  await assert.rejects(readFile(patchPath), { code: 'ENOENT' })
+})
+
+test('QQ patch rollback preserves a concurrent change to an unrelated plugin', async t => {
+  const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true # retain original',
+    QQBOT_PATCH_END, '- id: community', '  config:', '    value: old', ''].join('\n')
+  const originalWithLaterChange = original.replace('value: old', 'value: new')
+  const { patchPath } = await failingBindingWithProfile(t, original, async path => {
+    const current = await readFile(path, 'utf8')
+    await writeFile(path, current.replace('value: old', 'value: new'))
+  })
+  assert.equal(await readFile(patchPath, 'utf8'), originalWithLaterChange)
+})
+
+test('QQ patch rollback accepts the separator its own publication added', async t => {
+  const original = '- id: first-plugin'
+  const { patchPath } = await failingBindingWithProfile(t, original, async path => {
+    const current = await readFile(path, 'utf8')
+    await writeFile(path, current.replace('first-plugin', 'renamed-plugin'))
+  })
+  const saved = await readFile(patchPath, 'utf8')
+  assert.deepEqual(parse(saved), [{ id: 'renamed-plugin' }])
+  assert.equal(readQqBotPatchEnabled(saved), undefined)
+})
+
+test('QQ patch publication leaves shared anchors before existing YAML aliases', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-patch-alias-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true', '  config:',
+    '    attributes: &shared { role: existing }', QQBOT_PATCH_END, '- id: dependent',
+    '  config: *shared', ''].join('\n')
+  await writeFile(patchPath, original)
+  const rollback = await applyQqBotProfileEnabled({ profileDir, enabled: true })
+  const published = await readFile(patchPath, 'utf8')
+  assert.equal(readQqBotPatchEnabled(published), true)
+  assert.deepEqual(parse(published).find(row => row.id === 'dependent').config, { role: 'existing' })
+  await rollback()
+  assert.equal(await readFile(patchPath, 'utf8'), original)
+})
+
+test('QQ patch rollback restores the original BOM without discarding a later edit', async t => {
+  const original = '\uFEFF' + [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true',
+    QQBOT_PATCH_END, '- id: original-plugin', ''].join('\n')
+  const { patchPath } = await failingBindingWithProfile(t, original, async path => {
+    const current = await readFile(path, 'utf8')
+    await writeFile(path, current.replace('original-plugin', 'later-plugin'))
+  })
+  assert.equal(await readFile(patchPath, 'utf8'), original.replace('original-plugin', 'later-plugin'))
+})
+
+test('QQ patch publication preserves an enabled flag shared by an unrelated alias', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-patch-shared-flag-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: &shared true',
+    QQBOT_PATCH_END, '- id: dependent', '  disabled: *shared', ''].join('\n')
+  await writeFile(patchPath, original)
+  await assert.rejects(applyQqBotProfileEnabled({ profileDir, enabled: true }), /flag is shared/u)
+  assert.equal(await readFile(patchPath, 'utf8'), original)
+})
+
+test('QQ patch publication rejects a malformed row outside an anchored QQ section', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-invalid-anchored-patch-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true',
+    '  config: &shared { source: fixture }', QQBOT_PATCH_END, '- id: dependent', '  config: *shared',
+    '- id: broken', '  config: [', ''].join('\n')
+  await writeFile(patchPath, original)
+  await assert.rejects(applyQqBotProfileEnabled({ profileDir, enabled: true }), /valid YAML sequence/u)
+  assert.equal(await readFile(patchPath, 'utf8'), original)
+})
+
+test('QQ patch publication declines to change an alias of the whole QQ row', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-shared-row-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const original = [QQBOT_PATCH_START, '- &shared', '  id: im-qqbot', '  disabled: true',
+    QQBOT_PATCH_END, '- id: dependent', '  config: *shared', ''].join('\n')
+  await writeFile(patchPath, original)
+  await assert.rejects(applyQqBotProfileEnabled({ profileDir, enabled: true }), /flag is shared/u)
+  assert.equal(await readFile(patchPath, 'utf8'), original)
+})
+
+test('QQ patch publication preserves a chained alias of the QQ flag', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-chained-alias-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: &flag true',
+    '  config: &settings', '    enabled: *flag', QQBOT_PATCH_END, '- id: dependent',
+    '  config: *settings', ''].join('\n')
+  await writeFile(patchPath, original)
+  await assert.rejects(applyQqBotProfileEnabled({ profileDir, enabled: true }), /flag is shared/u)
+  assert.equal(await readFile(patchPath, 'utf8'), original)
+})
+
+test('QQ patch rollback refuses to overwrite a newer edit within the owned section', async t => {
+  const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true', QQBOT_PATCH_END,
+    '- id: community', ''].join('\n')
+  let edited
+  const { patchPath, error } = await failingBindingWithProfile(t, original, async path => {
+    const current = await readFile(path, 'utf8')
+    edited = current.replace('  disabled: false\n', '  disabled: false\n  config:\n    keep: later-edit\n')
+    assert.notEqual(edited, current)
+    await writeFile(path, edited)
+  })
+  assert.equal(await readFile(patchPath, 'utf8'), edited)
+  assert.match(error, /QQ Bot profile patch changed after activation/u)
+})
+
+test('QQ patch rollback preserves edits when the former block position is ambiguous', async t => {
+  const original = ['- id: before', QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true',
+    QQBOT_PATCH_END, '- id: after', ''].join('\n')
+  let edited
+  const { patchPath, error } = await failingBindingWithProfile(t, original, async path => {
+    const current = await readFile(path, 'utf8')
+    edited = current.replace('- id: after\n', '- id: inserted\n- id: after\n')
+    await writeFile(path, edited)
+  })
+  assert.equal(await readFile(patchPath, 'utf8'), edited)
+  assert.match(error, /QQ Bot profile patch changed after activation/u)
+})
+
+test('QQ patch rollback preserves a new YAML alias into the published section', async t => {
+  const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true', '  config:',
+    '    attributes: &qq_attributes { label: demo }', QQBOT_PATCH_END, '- id: other', ''].join('\n')
+  let edited
+  const { patchPath, error } = await failingBindingWithProfile(t, original, async path => {
+    edited = await readFile(path, 'utf8') + '- id: later\n  config: *qq_attributes\n'
+    await writeFile(path, edited)
+  })
+  assert.equal(await readFile(patchPath, 'utf8'), edited)
+  assert.match(error, /QQ Bot profile patch changed after activation/u)
 })
 
 test('credential store encrypts the complete payload and never persists plaintext', async () => {
@@ -238,7 +416,7 @@ test('binding cancellation ignores the connector failure callback and unbind cle
     initialCredentials: { appId: 'abcd1234', appSecret: 'secret' },
     credentialStore: service.credentialStore,
     startQrConnect: service.startQrConnect,
-    setProfileEnabled: service.setProfileEnabled,
+    applyProfileEnabled: service.applyProfileEnabled,
     setRuntimeCredentials: service.setRuntimeCredentials,
     restartRuntime: service.restartRuntime,
   })
@@ -641,7 +819,7 @@ test('QQ binding reports the original error when the lock fails to release after
     },
   } })
   let callbacks
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore,
     startQrConnect: value => { callbacks = value; return () => {} },
     setProfileEnabled: async () => { throw new Error('synthetic profile failure') },

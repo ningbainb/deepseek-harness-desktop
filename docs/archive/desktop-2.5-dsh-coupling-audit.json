@@ -10070,31 +10070,31 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
-      "line": 34,
+      "line": 116,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
-      "line": 35,
+      "line": 117,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
-      "line": 35,
+      "line": 117,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
-      "line": 35,
+      "line": 117,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
-      "line": 36,
+      "line": 118,
       "operation": "profileDir"
     },
     {
@@ -16904,55 +16904,199 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 45,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 46,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 49,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
       "line": 51,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 56,
+      "line": 52,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 68,
+      "line": 55,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 69,
+      "line": 57,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 70,
+      "line": 62,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
       "line": 74,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 75,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 76,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 80,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 92,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 93,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 94,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 102,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 153,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 154,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 155,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 160,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 179,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 180,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 181,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 185,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 190,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 191,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 192,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 197,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 202,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 203,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 204,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 208,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 213,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 214,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 215,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 220,
       "operation": "profileDir"
     },
     {

@@ -134,7 +134,7 @@ export class QqBotBindingService extends EventEmitter {
     credentialStore,
     startQrConnect,
     renderQr = createQrDataUrl,
-    setProfileEnabled,
+    applyProfileEnabled,
     setRuntimeCredentials,
     restartRuntime,
     onEventError = () => {},
@@ -148,7 +148,7 @@ export class QqBotBindingService extends EventEmitter {
     this.credentialStore = credentialStore
     this.startQrConnect = startQrConnect
     this.renderQr = renderQr
-    this.setProfileEnabled = setProfileEnabled
+    this.applyProfileEnabled = applyProfileEnabled
     this.setRuntimeCredentials = setRuntimeCredentials
     this.restartRuntime = restartRuntime
     this.onEventError = onEventError
@@ -291,10 +291,10 @@ export class QqBotBindingService extends EventEmitter {
         this.#assertOperationCurrent(generation)
         rollbackSteps.push(await replaceCredentials(next))
         this.#assertOperationCurrent(generation)
-        const profileChanged = await this.setProfileEnabled(Boolean(next))
-        if (profileChanged) {
+        const restoreProfile = await this.applyProfileEnabled(Boolean(next))
+        if (restoreProfile) {
           restartRequired = true
-          rollbackSteps.push(() => this.setProfileEnabled(!next))
+          rollbackSteps.push(restoreProfile)
         }
         this.#assertOperationCurrent(generation)
         this.setRuntimeCredentials(next)

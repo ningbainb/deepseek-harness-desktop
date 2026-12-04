@@ -60,7 +60,7 @@ export function somePatchAliasBinding(source, matches) {
   visit(document, {
     Alias(_key, alias) {
       const target = alias.resolve(document)
-      if (target && matches(alias.range[0], target.range[0])) {
+      if (target && matches(alias.range[0], target.range[0], target.range[1])) {
         found = true
         return visit.BREAK
       }
