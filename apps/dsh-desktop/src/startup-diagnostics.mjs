@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 
 import { writeOrderedFileAtomic } from './atomic-write-adapter.mjs'
+import { runBestEffort } from './best-effort-events.mjs'
 import { sanitizeLogLine } from './log-redaction.mjs'
 import { publicRepairStatus } from './ipc.mjs'
 import { STAGED_PROFILE_CONFLICT } from './profile-files.mjs'
@@ -18,6 +19,7 @@ const MAX_LOG_LENGTH = 160_000
 const MAX_ARRAY_ITEMS = 240
 const MAX_OBJECT_ENTRIES = 240
 const DEFAULT_COLLECTION_TIMEOUT_MS = 3_000
+const COLLECTION_FAILED_SUMMARY = 'collection failed; inspect the local log for details'
 
 const WINDOWS_USER_PATH = /[a-z]:[\\/]+users[\\/]+[^\\/\s"'`]+/giu
 const POSIX_USER_PATH = /(?:\/users|\/home)\/[^/\s"'`]+/giu
@@ -53,11 +55,7 @@ function asErrorMessage(error) {
 }
 
 function appendExportDiagnostic(logStore, line) {
-  try {
-    void Promise.resolve(logStore?.append?.(line)).catch(() => {})
-  } catch {
-    // Local logging must not own the completion of an export.
-  }
+  runBestEffort(() => logStore?.append?.(line))
 }
 
 function boundedText(value, limit = MAX_DIAGNOSTIC_STRING_LENGTH) {
@@ -149,8 +147,11 @@ export function summarizeDiagnosticLog(value, { limit = MAX_LOG_LENGTH } = {}) {
 /** Return a data-free recovery summary; raw incident text never crosses this boundary. */
 export function projectRecoveryDiagnostics(value) {
   const recovery = value?.recovery
-  if (recovery === null || typeof recovery !== 'object' || Array.isArray(recovery)) return undefined
-  const current = recovery.currentIncident
+  const profile = value?.profile
+  const hasRecovery = recovery !== null && typeof recovery === 'object' && !Array.isArray(recovery)
+  const hasProfile = profile !== null && typeof profile === 'object' && !Array.isArray(profile)
+  if (!hasRecovery && !hasProfile) return undefined
+  const current = hasRecovery ? recovery.currentIncident : undefined
   const incident = current !== null && typeof current === 'object' && !Array.isArray(current)
     ? {
         identified: current.identified === true,
@@ -166,21 +167,26 @@ export function projectRecoveryDiagnostics(value) {
         technicalDetailsPresent: typeof current.technicalDetails === 'string' && current.technicalDetails.length > 0,
       }
     : undefined
-  const dependencies = value?.profile?.dependencies
-  const enabledBundles = value?.profile?.enabledBundles
+  const dependencies = profile?.dependencies
+  const enabledBundles = profile?.enabledBundles
   const dependencyNames = dependencies !== null && typeof dependencies === 'object' && !Array.isArray(dependencies)
     ? Object.keys(dependencies).filter((name) => SAFE_PLUGIN_NAME.test(name)).toSorted().slice(0, MAX_ARRAY_ITEMS)
     : []
   const bundleNames = Array.isArray(enabledBundles)
-    ? enabledBundles.filter((name) => SAFE_PLUGIN_NAME.test(name)).toSorted().slice(0, MAX_ARRAY_ITEMS)
+    ? enabledBundles.filter((name) => typeof name === 'string' && SAFE_PLUGIN_NAME.test(name)).toSorted().slice(0, MAX_ARRAY_ITEMS)
     : []
   return Object.freeze({
-    safeMode: recovery.safeMode === true,
-    ...(incident === undefined ? {} : { currentIncident: Object.freeze(incident) }),
-    incidentCount: Array.isArray(recovery.incidents) ? Math.min(recovery.incidents.length, MAX_ARRAY_ITEMS) : 0,
-    snapshotCount: Array.isArray(recovery.snapshots) ? Math.min(recovery.snapshots.length, MAX_ARRAY_ITEMS) : 0,
-    disabledPluginCount: Array.isArray(recovery.disabledPlugins) ? Math.min(recovery.disabledPlugins.length, MAX_ARRAY_ITEMS) : 0,
-    profile: Object.freeze({ dependencyNames: Object.freeze(dependencyNames), enabledBundles: Object.freeze(bundleNames) }),
+    ...(hasRecovery ? {
+      safeMode: recovery.safeMode === true,
+      ...(incident === undefined ? {} : { currentIncident: Object.freeze(incident) }),
+      incidentCount: Array.isArray(recovery.incidents) ? Math.min(recovery.incidents.length, MAX_ARRAY_ITEMS) : 0,
+      snapshotCount: Array.isArray(recovery.snapshots) ? Math.min(recovery.snapshots.length, MAX_ARRAY_ITEMS) : 0,
+      disabledPluginCount: Array.isArray(recovery.disabledPlugins) ? Math.min(recovery.disabledPlugins.length, MAX_ARRAY_ITEMS) : 0,
+    } : {}),
+    ...(hasProfile ? { profile: Object.freeze({
+      dependencyNames: Object.freeze(dependencyNames),
+      enabledBundles: Object.freeze(bundleNames),
+    }) } : {}),
   })
 }
 
@@ -387,26 +393,25 @@ function boundedTimeout(operation, source, {
 }) {
   if (typeof operation !== 'function') return Promise.resolve(undefined)
   const controller = new AbortController()
-  const work = Promise.resolve().then(() => operation(controller.signal))
+  const work = Promise.resolve().then(() => operation(controller.signal)).then(
+    value => ({ status: 'fulfilled', value }),
+    () => ({ status: 'rejected' }),
+  )
   // A collector may remain queued behind recovery work. It must not make the
   // only recovery path (exporting a support file) hang with it.
-  work.catch(() => {})
   let timer
   const timeout = new Promise((resolve) => {
-    timer = schedule(() => resolve({ timedOut: true }), timeoutMs)
+    timer = schedule(() => resolve({ status: 'timed-out' }), timeoutMs)
   })
-  return Promise.race([
-    work.then((value) => ({ value }), (error) => ({ error })),
-    timeout,
-  ]).then((result) => {
+  return Promise.race([work, timeout]).then((result) => {
     cancelSchedule(timer)
-    if (result.timedOut) {
+    if (result.status === 'timed-out') {
       controller.abort()
       issues.push({ source, summary: `collection timed out after ${timeoutMs}ms` })
       return undefined
     }
-    if (result.error !== undefined) {
-      issues.push({ source, summary: 'collection failed; inspect the local log for details' })
+    if (result.status === 'rejected') {
+      issues.push({ source, summary: COLLECTION_FAILED_SUMMARY })
       return undefined
     }
     return result.value
@@ -443,16 +448,23 @@ export async function collectStartupDiagnostics({
     : DEFAULT_COLLECTION_TIMEOUT_MS
   const redactionOptions = { redactionRoots }
   const collectionIssues = []
-  const [recovery, inventory, recentRuntimeLog, repairIncident] = await Promise.all([
+  const [recovery, profile, inventory, recentRuntimeLog, repairIncident] = await Promise.all([
     boundedTimeout(
-      typeof pluginRecovery?.getDiagnostics === 'function'
-        ? () => pluginRecovery.getDiagnostics()
+      typeof pluginRecovery?.readDiagnosticState === 'function'
+        ? signal => pluginRecovery.readDiagnosticState({ signal })
         : undefined,
-      'plugin-recovery',
+      'plugin-recovery-state',
       { timeoutMs, schedule, cancelSchedule, issues: collectionIssues },
     ),
     boundedTimeout(
-      typeof pluginManager?.inventory === 'function' ? () => pluginManager.inventory() : undefined,
+      typeof pluginRecovery?.readDiagnosticProfile === 'function'
+        ? signal => pluginRecovery.readDiagnosticProfile({ signal })
+        : undefined,
+      'plugin-recovery-profile',
+      { timeoutMs, schedule, cancelSchedule, issues: collectionIssues },
+    ),
+    boundedTimeout(
+      typeof pluginManager?.inventory === 'function' ? signal => pluginManager.inventory({ refreshLock: false, signal }) : undefined,
       'plugin-inventory',
       { timeoutMs, schedule, cancelSchedule, issues: collectionIssues },
     ),
@@ -503,7 +515,7 @@ export async function collectStartupDiagnostics({
       // its duration and outcome. Carries no tokens, paths or message text.
       ...(startupPhases === undefined ? {} : { phases: startupPhases }),
     },
-    recovery: projectRecoveryDiagnostics(recovery),
+    recovery: projectRecoveryDiagnostics({ recovery, profile }),
     ...(pluginArchiveRecoverySummary === undefined
       ? {}
       : { pluginArchiveRecovery: pluginArchiveRecoverySummary }),

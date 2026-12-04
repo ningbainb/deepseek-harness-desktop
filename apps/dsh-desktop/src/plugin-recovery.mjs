@@ -253,8 +253,8 @@ export class PluginRecoveryStore extends EventEmitter {
     this.onLockCleanupError = onLockCleanupError
   }
 
-  async #readState(path, { writerLockHeld = false } = {}) {
-    const source = await readFileIfPresent(path, 'utf8')
+  async #readState(path, { writerLockHeld = false, repairCorruption = true, signal } = {}) {
+    const source = await readFileIfPresent(path, { encoding: 'utf8', signal })
     if (source === undefined) return defaultState()
     try {
       const parsed = JSON.parse(source)
@@ -266,7 +266,8 @@ export class PluginRecoveryStore extends EventEmitter {
         ...parsed,
         policyVersion: Number.isInteger(parsed.policyVersion) ? parsed.policyVersion : 1,
       }
-    } catch {
+    } catch (error) {
+      if (!repairCorruption) throw error
       // Recovery changes the directory. Re-read after acquiring the writer lock
       // so we never quarantine a valid replacement committed since this read.
       if (!writerLockHeld) {
@@ -524,19 +525,22 @@ export class PluginRecoveryStore extends EventEmitter {
     })
   }
 
-  diagnostics(extra = {}) {
-    return this.#transaction(async state => {
-      const manifest = JSON.parse(await readFile(join(this.profileDir, 'package.json'), 'utf8'))
-      return {
-        generatedAt: this.now().toISOString(),
-        recovery: publicRecoveryState(state),
-        profile: {
-          dependencies: manifest.dependencies ?? {},
-          enabledBundles: manifest.dsh?.profile?.bundles ?? [],
-        },
-        ...extra,
-      }
-    })
+  async readDiagnosticState({ signal } = {}) {
+    signal?.throwIfAborted()
+    // Read published evidence without waiting for or modifying state writers.
+    return publicRecoveryState(await this.#readState(this.statePath, { repairCorruption: false, signal }))
+  }
+
+  async readDiagnosticProfile({ signal } = {}) {
+    const source = await readFile(join(this.profileDir, 'package.json'), { encoding: 'utf8', signal })
+    const manifest = JSON.parse(source)
+    if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
+      throw new Error('invalid plugin profile manifest')
+    }
+    return {
+      dependencies: manifest.dependencies ?? {},
+      enabledBundles: manifest.dsh?.profile?.bundles ?? [],
+    }
   }
 }
 
@@ -1283,8 +1287,12 @@ export class DesktopPluginRecovery extends EventEmitter {
     })
   }
 
-  getDiagnostics(extra = {}) {
-    return this.store.diagnostics(extra)
+  readDiagnosticState(options) {
+    return this.store.readDiagnosticState(options)
+  }
+
+  readDiagnosticProfile(options) {
+    return this.store.readDiagnosticProfile(options)
   }
 
   #publish() {

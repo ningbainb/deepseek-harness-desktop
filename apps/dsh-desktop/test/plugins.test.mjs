@@ -31,6 +31,46 @@ const hostCompatibility = createHostCompatibility({
   packages: { '@deepseek-ai/cordis': '4.0.1' },
 })
 
+test('cancelled read-only inventory never reads the profile when its queue entry is reached', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-diagnostic-inventory-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const manifest = join(profileDir, 'package.json')
+  await writeFile(manifest, '{"private":true}')
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const manager = new PluginManager({
+    profileDir,
+    pnpmCli: 'pnpm.mjs',
+    registry: { async fetchManifest(name) {
+      entered.resolve()
+      await release.promise
+      return { name, version: '1.0.0' }
+    } },
+  })
+  const previous = manager.inspect('fixture-plugin')
+  await entered.promise
+  const read = fsPromises.readFile
+  let manifestReads = 0
+  const mock = t.mock.method(fsPromises, 'readFile', (path, ...args) => {
+    if (path === manifest) manifestReads += 1
+    return read(path, ...args)
+  })
+  syncBuiltinESMExports()
+  const controller = new AbortController()
+  try {
+    const result = assert.rejects(manager.inventory({ refreshLock: false, signal: controller.signal }), { name: 'AbortError' })
+    controller.abort()
+    release.resolve()
+    await previous
+    await result
+    assert.equal(manifestReads, 0)
+  } finally {
+    release.resolve()
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
 test('plugin spec validation accepts registry packages and rejects command or URL input', () => {
   assert.deepEqual(validatePluginSpec('@community/example@1.2.3'), {
     name: '@community/example',

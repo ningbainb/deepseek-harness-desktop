@@ -300,13 +300,14 @@ function setProfileBundles(manifest, bundles) {
   manifest.dsh = { ...dsh, profile: { ...dsh.profile, bundles: [...bundles] } }
 }
 
-async function readInstalledManifest(profileDir, name) {
+async function readInstalledManifest(profileDir, name, signal) {
   try {
     return JSON.parse(await readFile(
       join(profileDir, 'node_modules', ...packagePathSegments(name), 'package.json'),
-      'utf8',
+      { encoding: 'utf8', signal },
     ))
   } catch (error) {
+    signal?.throwIfAborted()
     if (error?.code === 'ENOENT') return undefined
     const wrapped = new Error(`failed to inspect installed package manifest for ${name}`, { cause: error })
     wrapped.code = PLUGIN_PACKAGE_MANIFEST_READ_ERROR
@@ -699,10 +700,11 @@ export class PluginManager {
     }
   }
 
-  async inventory() {
+  async inventory({ refreshLock = true, signal } = {}) {
     return this.#enqueue(async () => {
-      const { manifest, expectedProfile } = await this.#readCompatibilitySource(true)
-      const inventory = await this.#inventoryNow(manifest)
+      signal?.throwIfAborted()
+      const { manifest, expectedProfile } = await this.#readCompatibilitySource(refreshLock, signal)
+      const inventory = await this.#inventoryNow(manifest, signal)
       if (expectedProfile) {
         try {
           await this.#writeCompatibilityLock(inventory, expectedProfile)
@@ -837,29 +839,31 @@ export class PluginManager {
     })
   }
 
-  async #inventoryNow(manifest) {
-    const evidence = await this.#readCompatibilityEvidence(Object.keys(manifest.dependencies ?? {}), { assessMissing: true })
+  async #inventoryNow(manifest, signal) {
+    const evidence = await this.#readCompatibilityEvidence(Object.keys(manifest.dependencies ?? {}), { assessMissing: true, signal })
     return this.#projectInventory(manifest, evidence)
   }
 
-  async #readCompatibilitySource(refreshLock) {
-    const manifestText = await readFile(join(this.profileDir, 'package.json'), 'utf8')
+  async #readCompatibilitySource(refreshLock, signal) {
+    const manifestText = await readFile(join(this.profileDir, 'package.json'), { encoding: 'utf8', signal })
     const manifest = JSON.parse(manifestText)
     if (!refreshLock) return { manifest }
     try {
-      const lock = await readFileIfPresent(join(this.profileDir, 'pnpm-lock.yaml'), 'utf8')
+      const lock = await readFileIfPresent(join(this.profileDir, 'pnpm-lock.yaml'), { encoding: 'utf8', signal })
       return { manifest, expectedProfile: { manifest: manifestText, lock } }
     } catch (lockReadError) {
+      signal?.throwIfAborted()
       return { manifest, lockReadError }
     }
   }
 
-  async #readCompatibilityEvidence(names, { assessMissing, batchSize = 8 }) {
+  async #readCompatibilityEvidence(names, { assessMissing, batchSize = 8, signal }) {
     const inspect = async name => {
       let installed
       try {
-        installed = await readInstalledManifest(this.profileDir, name)
+        installed = await readInstalledManifest(this.profileDir, name, signal)
       } catch (error) {
+        signal?.throwIfAborted()
         return [name, { problem: 'manifest-unreadable', error }]
       }
       if (PROTECTED_PACKAGES.has(name) || (installed === undefined && !assessMissing)) return [name, { installed }]
@@ -872,8 +876,10 @@ export class PluginManager {
     // Bound open files and host assessments even for unusually large profiles.
     const entries = []
     for (let offset = 0; offset < names.length; offset += batchSize) {
+      signal?.throwIfAborted()
       entries.push(...await Promise.all(names.slice(offset, offset + batchSize).map(inspect)))
     }
+    signal?.throwIfAborted()
     return new Map(entries)
   }
 

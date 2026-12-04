@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 
 import { _electron as electron } from 'playwright'
 
+import { withFileLock } from '../src/atomic-write-adapter.mjs'
 import { createPresetBuffer } from '../src/presets/preset-archive.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
@@ -109,6 +110,32 @@ export async function runPresetDeepLinkE2E({ appDir, executablePath, electronPat
         await readFile(join(profileDir, 'package.json')),
       )
       console.log('verified a source Electron recovery snapshot is readable through Extension Dock')
+
+      const diagnosticPath = join(temporary, 'repair-diagnostics.json')
+      const restoreDialogs = await app.evaluateHandle(({ dialog }, filePath) => {
+        const originalSave = dialog.showSaveDialog
+        const originalConfirm = dialog.showMessageBox
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+        dialog.showMessageBox = async () => ({ response: 1 })
+        return () => {
+          dialog.showSaveDialog = originalSave
+          dialog.showMessageBox = originalConfirm
+        }
+      }, diagnosticPath)
+      try {
+        await withFileLock(join(stateDir, 'state.json'), async () => {
+          const result = await extensionPage.evaluate(() => window.dshDesktop.exportPluginDiagnostics())
+          assert.deepEqual(result, { canceled: false, exported: true })
+          const report = JSON.parse(await readFile(diagnosticPath, 'utf8'))
+          assert.ok(report.diagnostics.recovery.snapshotCount > 0)
+          assert.equal(report.diagnostics.collectionIssues.some(issue => issue.source.startsWith('plugin-')), false)
+          assert.equal(report.manifest.automaticUpload, false)
+        })
+      } finally {
+        await restoreDialogs.evaluate(restore => restore())
+        await restoreDialogs.dispose()
+      }
+      console.log('verified Dock diagnostic export includes committed recovery data while another process holds the writer lock')
 
       await visitDockDestination(extensionPage, 'backup-tab')
       await extensionPage.locator('#presets-tab').click()

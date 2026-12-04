@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -8,6 +9,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 
 import { strFromU8, unzipSync } from 'fflate'
 
+import { withFileLock } from '../src/atomic-write-adapter.mjs'
+import { PluginManager } from '../src/extensions/plugins.mjs'
+import { PluginRecoveryStore, DesktopPluginRecovery } from '../src/plugin-recovery.mjs'
 import {
   collectStartupDiagnostics,
   createDiagnosticBundle,
@@ -51,8 +55,7 @@ test('diagnostic archive excludes user content and carries a local-only manifest
   const diagnostics = await collectStartupDiagnostics({
     controller: { status: { state: 'crashed', error: 'PRIVATE_KEY=private-value' } },
     pluginRecovery: {
-      getDiagnostics: async () => ({
-        recovery: {
+      readDiagnosticState: async () => ({
           currentIncident: {
             technicalDetails: 'tool result: do not export this tool output',
             summary: 'prompt: do not export this prompt',
@@ -60,11 +63,10 @@ test('diagnostic archive excludes user content and carries a local-only manifest
           incidents: [],
           snapshots: [],
           disabledPlugins: [],
-        },
-        profile: {
+      }),
+      readDiagnosticProfile: async () => ({
           dependencies: { '@community/example': 'file:C:\\Users\\Alice\\prompt=do-not-export' },
           enabledBundles: ['@community/example'],
-        },
         sessionHistory: ['do not export this session'],
         nested: { authorization: 'Bearer no-export' },
       }),
@@ -112,14 +114,12 @@ test('startup diagnostic package combines runtime, startup log, recovery, and pl
       },
     },
     pluginRecovery: {
-      getDiagnostics: async () => ({
-        recovery: { safeMode: false },
-        profile: {
+      readDiagnosticState: async () => ({ safeMode: false }),
+      readDiagnosticProfile: async () => ({
           dependencies: {
             '@community/broken': `file:${aliceDshHome}\\plugins\\broken`,
           },
           enabledBundles: ['@community/broken'],
-        },
       }),
     },
     pluginManager: {
@@ -282,8 +282,7 @@ test('diagnostic projections never serialize plugin-recovery raw error, prompt, 
   const diagnostics = await collectStartupDiagnostics({
     controller: { status: { state: 'crashed', error: 'session: RUNTIME_PRIVATE_SESSION' } },
     pluginRecovery: {
-      getDiagnostics: async () => ({
-        recovery: {
+      readDiagnosticState: async () => ({
           safeMode: true,
           currentIncident: {
             identified: true,
@@ -295,11 +294,10 @@ test('diagnostic projections never serialize plugin-recovery raw error, prompt, 
           incidents: [{ technicalDetails: 'RECOVERY_PRIVATE_INCIDENT' }],
           snapshots: [{ id: 'snapshot-private' }],
           disabledPlugins: ['@community/example'],
-        },
-        profile: {
+      }),
+      readDiagnosticProfile: async () => ({
           dependencies: { '@community/example': 'file:C:\\Users\\Alice\\RECOVERY_PRIVATE_PATH' },
           enabledBundles: ['@community/example'],
-        },
       }),
     },
     pluginManager: {
@@ -356,15 +354,112 @@ test('repair diagnostics contain only the persisted bounded status summary', asy
 test('a stalled recovery or inventory collector is recorded instead of blocking startup diagnostic export', async () => {
   const diagnostics = await collectStartupDiagnostics({
     controller: { status: { state: 'starting' } },
-    pluginRecovery: { getDiagnostics: async () => await new Promise(() => {}) },
+    pluginRecovery: { readDiagnosticState: async () => await new Promise(() => {}) },
     pluginManager: { inventory: async () => [{ name: '@community/available' }] },
     logStore: { tail: async () => '[startup] shell-ready=10ms' },
     collectionTimeoutMs: 5,
   })
   assert.equal(diagnostics.runtime.state, 'starting')
   assert.equal(diagnostics.plugins[0].name, '@community/available')
-  assert.ok(diagnostics.collectionIssues.some((item) => item.source === 'plugin-recovery' && /timed out/u.test(item.summary)))
+  assert.ok(diagnostics.collectionIssues.some((item) => item.source === 'plugin-recovery-state' && /timed out/u.test(item.summary)))
 })
+
+test('startup diagnostics read committed recovery data under contention without publishing an inventory lock', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-diagnostic-readonly-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  await mkdir(profileDir)
+  await writeFile(join(profileDir, 'package.json'), '{"private":true,"dependencies":{"@community/example":"1.0.0"}}')
+  const store = new PluginRecoveryStore({ profileDir, stateDir: join(root, 'recovery') })
+  await store.recordIncident({ identified: true, pluginName: '@community/example' })
+  const pluginManager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs' })
+  const pluginRecovery = new DesktopPluginRecovery({
+    store, pluginManager, controller: {}, ensureProfile: async () => {}, automatic: false,
+  })
+  await withFileLock(store.statePath, async () => {
+    const diagnostics = await collectStartupDiagnostics({ pluginRecovery, pluginManager, collectionTimeoutMs: 250 })
+    assert.equal(diagnostics.recovery?.incidentCount, 1)
+    assert.deepEqual(diagnostics.recovery?.profile.dependencyNames, ['@community/example'])
+    assert.deepEqual(diagnostics.collectionIssues, [])
+    assert.equal(diagnostics.plugins[0]?.name, '@community/example')
+    assert.equal(await readFile(store.statePath + '.lock', 'utf8'), String(process.pid) + '\n')
+  })
+  const compatibilityLock = join(profileDir, 'desktop-plugins.lock.json')
+  await assert.rejects(readFile(compatibilityLock), { code: 'ENOENT' })
+  await pluginManager.inventory()
+  assert.ok(JSON.parse(await readFile(compatibilityLock, 'utf8')))
+})
+
+test('available recovery evidence survives a broken profile and diagnostics preserve corrupt state bytes', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-diagnostic-partial-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  await mkdir(profileDir)
+  const manifest = join(profileDir, 'package.json')
+  const store = new PluginRecoveryStore({ profileDir, stateDir: join(root, 'recovery') })
+  const pluginRecovery = new DesktopPluginRecovery({
+    store, pluginManager: {}, controller: {}, ensureProfile: async () => {}, automatic: false,
+  })
+  await store.recordIncident({ identified: true, pluginName: '@community/installed' })
+  await writeFile(manifest, '{broken')
+  const missingProfile = await collectStartupDiagnostics({ pluginRecovery })
+  assert.equal(missingProfile.recovery?.currentIncident?.pluginName, '@community/installed')
+  assert.equal(missingProfile.recovery?.profile, undefined)
+  assert.deepEqual(missingProfile.collectionIssues.map(issue => issue.source), ['plugin-recovery-profile'])
+
+  await writeFile(store.statePath, '{damaged recovery state')
+  await writeFile(manifest, '{"dependencies":{"@community/installed":"1.0.0"}}')
+  const missingState = await collectStartupDiagnostics({ pluginRecovery })
+  assert.deepEqual(missingState.recovery?.profile.dependencyNames, ['@community/installed'])
+  assert.equal(missingState.recovery?.safeMode, undefined)
+  assert.deepEqual(missingState.collectionIssues.map(issue => issue.source), ['plugin-recovery-state'])
+  assert.equal(await readFile(store.statePath, 'utf8'), '{damaged recovery state')
+  assert.deepEqual(await readdir(join(root, 'recovery')), ['state.json'])
+})
+
+test('all kinds of diagnostic collector rejection are reported, including an undefined reason', async () => {
+  const diagnostics = await collectStartupDiagnostics({
+    repairIncidentStore: { latest: () => Promise.reject() },
+  })
+  assert.deepEqual(diagnostics.collectionIssues.map(issue => issue.source), ['repair-incident'])
+})
+
+for (const section of ['state', 'profile']) {
+  test(`a timed-out ${section} read retains the other diagnostic section`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-diagnostic-deadline-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const profileDir = join(root, 'profile')
+    const manifest = join(profileDir, 'package.json')
+    await mkdir(profileDir)
+    await writeFile(manifest, '{"dependencies":{"@community/available":"1.0.0"}}')
+    const store = new PluginRecoveryStore({ profileDir, stateDir: join(root, 'recovery') })
+    await store.setSafeMode(true)
+    const pluginRecovery = new DesktopPluginRecovery({
+      store, pluginManager: {}, controller: {}, ensureProfile: async () => {}, automatic: false,
+    })
+    const blockedPath = section === 'state' ? store.statePath : manifest
+    const read = fsPromises.readFile
+    let blockedSignal
+    const mock = t.mock.method(fsPromises, 'readFile', (path, options) => {
+      if (path !== blockedPath) return read(path, options)
+      blockedSignal = options?.signal
+      return new Promise((_, reject) => {
+        blockedSignal?.addEventListener('abort', () => reject(blockedSignal.reason), { once: true })
+      })
+    })
+    syncBuiltinESMExports()
+    try {
+      const diagnostics = await collectStartupDiagnostics({ pluginRecovery, collectionTimeoutMs: 250 })
+      if (section === 'state') assert.deepEqual(diagnostics.recovery?.profile?.dependencyNames, ['@community/available'])
+      else assert.equal(diagnostics.recovery?.safeMode, true)
+      assert.equal(blockedSignal?.aborted, true)
+      assert.deepEqual(diagnostics.collectionIssues.map(issue => issue.source), [`plugin-recovery-${section}`])
+    } finally {
+      mock.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+}
 
 test('the diagnostic collector cancels a timed-out runtime log read', async () => {
   let readSignal
@@ -396,7 +491,7 @@ test('export asks for a user destination and writes an atomic shareable package 
       getWindow: () => undefined,
       downloadsDirectory: directory,
       controller: { status: { state: 'crashed', error: 'QQBOT_SECRET=not-for-export' } },
-      pluginRecovery: { getDiagnostics: async () => ({ profile: { dependencies: {} } }) },
+      pluginRecovery: { readDiagnosticProfile: async () => ({ dependencies: {} }) },
       pluginManager: { inventory: async () => [] },
       logStore: {
         tail: async () => '[process] exited code=-1',
@@ -452,7 +547,7 @@ test('diagnostic export presents the manifest for confirmation and leaves the se
       },
     },
     controller: { status: { state: 'crashed' } },
-    pluginRecovery: { getDiagnostics: async () => ({}) },
+    pluginRecovery: { readDiagnosticState: async () => ({}) },
     pluginManager: { inventory: async () => [] },
     logStore: { tail: async () => '' },
     writeDiagnostics: async () => { writes += 1 },
@@ -469,7 +564,7 @@ test('canceling the save dialog returns promptly without waiting for unavailable
   const result = await exportStartupDiagnostics({
     dialog: { showSaveDialog: async () => ({ canceled: true }) },
     pluginRecovery: {
-      getDiagnostics: async () => {
+      readDiagnosticState: async () => {
         collected = true
         throw new Error('must not collect after cancellation')
       },
@@ -504,7 +599,7 @@ test('write failures are logged in redacted form and return a stable user-facing
     exportStartupDiagnostics({
       dialog: { showSaveDialog: async () => ({ canceled: false, filePath: 'C:\\Users\\Alice\\Downloads\\report.json' }) },
       controller: { status: { state: 'crashed' } },
-      pluginRecovery: { getDiagnostics: async () => ({ profile: { dependencies: {} } }) },
+      pluginRecovery: { readDiagnosticProfile: async () => ({ dependencies: {} }) },
       pluginManager: { inventory: async () => [] },
       logStore: {
         tail: async () => '',

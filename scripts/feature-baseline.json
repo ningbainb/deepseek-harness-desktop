@@ -1566,6 +1566,7 @@
         "plugin-recovery-snapshot-and-state-commit-preserve-recoverable-history",
         "plugin-recovery-snapshots-read-one-published-profile-and-preserve-committed-receipts",
         "plugin-diagnostic-replacement-keeps-the-last-complete-snapshot-readable",
+        "startup-diagnostics-keep-independent-read-only-recovery-evidence-after-timeout",
         "plugin-restore-settlement-preserves-newer-recovery-state-and-profile-bytes",
         "dock-web-profile-migration-preserves-earlier-config-and-checks-latest-bytes",
         "desktop-preset-checks-exact-candidates-before-prefetch-and-import-preparation-releases-staging",
