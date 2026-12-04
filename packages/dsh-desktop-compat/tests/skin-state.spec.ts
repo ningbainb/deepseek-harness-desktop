@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { replaceMarketSkinState } from '../src/desktop-market-skin-state.mjs'
 import {
   DesktopSkinStateStore,
   SKIN_STATE_END,
@@ -53,6 +54,30 @@ describe('desktop skin state', () => {
     expect(content.split(SKIN_STATE_START)).toHaveLength(2)
     expect(store.disabledNames(['dsh-liquid-glass', 'dsh-solarized'], [])).toEqual(new Set(['dsh-solarized']))
     expect(() => readFileSync(globalPatch, 'utf8')).toThrow()
+  })
+
+  it('removes a complete market section when explicitly cleared', () => {
+    const userPatch = '- id: outside\n  config: {retained: true}\n'
+    const section = [SKIN_STATE_START, '# no managed switches', SKIN_STATE_END, ''].join('\n')
+    expect(replaceMarketSkinState(section + userPatch, new Map())).toBe(userPatch)
+  })
+
+  it('reasserts an explicit activation when a later override disables the theme', () => {
+    const { patch, store } = fixture({ bundles: ['dsh-liquid-glass'] })
+    writeFileSync(patch, [
+      SKIN_STATE_START,
+      '- id: liquid-glass',
+      '  disabled: false',
+      SKIN_STATE_END,
+      '- id: liquid-glass',
+      '  disabled: true',
+      '',
+    ].join('\n'))
+
+    store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])
+
+    const written = readFileSync(patch, 'utf8')
+    expect(written.lastIndexOf('disabled: false')).toBeGreaterThan(written.indexOf('disabled: true'))
   })
 
   it('accepts a market theme wired only through profile dependencies', () => {

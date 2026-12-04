@@ -1476,6 +1476,7 @@
         "legacy-and-market-skin-reconciliation-preserves-yaml-block-scalar-values",
         "legacy-skin-loader-migration-uses-yaml-structure-and-keeps-user-text-and-nested-config",
         "legacy-skin-migration-preserves-home-and-profile-aliases-and-effective-override-order",
+        "startup-preserves-unchanged-market-skin-patch-position-and-later-user-overrides",
         "draft-close-guard",
         "centered-on-open",
         "synchronized-theme",

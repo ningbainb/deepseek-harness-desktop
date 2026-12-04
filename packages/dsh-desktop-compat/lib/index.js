@@ -3522,16 +3522,18 @@ function renderId(id) {
 function renderRows(rows) {
 	return [...rows].filter(([id]) => isMarketSkinId(id)).sort(([left], [right]) => left.localeCompare(right)).map(([id, disabled]) => `- id: ${renderId(id)}\n  disabled: ${disabled ? "true" : "false"}`).join("\n");
 }
-/** @param {string} text @param {ReadonlyMap<string, boolean>} rows @param {{recoverIncomplete?: boolean}} [options] */
-function replaceMarketSkinState(text, rows, { recoverIncomplete = false } = {}) {
+/** @param {string} text @param {ReadonlyMap<string, boolean>} rows @param {{recoverIncomplete?: boolean, preserveUnchanged?: boolean}} [options] */
+function replaceMarketSkinState(text, rows, { recoverIncomplete = false, preserveUnchanged = false } = {}) {
+	const sections = managedSections(text, recoverIncomplete);
+	const content = renderRows(rows);
+	if (preserveUnchanged && sections.length === 1 && sections[0].bodyEnd !== void 0 && renderRows(committedRows(text, sections)) === content) return text;
 	let outside = "";
 	let offset = 0;
-	for (const section of managedSections(text, recoverIncomplete)) {
+	for (const section of sections) {
 		outside += text.slice(offset, section.start);
 		offset = section.end;
 	}
 	outside += text.slice(offset);
-	const content = renderRows(rows);
 	if (!content) return outside;
 	const retained = outside.replace(/^\[\][ \t]*(?:\r?\n|$)/gmu, "");
 	const state = `${MARKET_SKIN_STATE_START}\n${content}\n${MARKET_SKIN_STATE_END}\n`;

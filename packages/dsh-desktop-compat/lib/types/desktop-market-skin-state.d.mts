@@ -8,9 +8,10 @@ export function readMarketSkinRows(source: string): Map<string, boolean>;
 export function readMarketSkinState(text: string, { recoverIncomplete }?: {
     recoverIncomplete?: boolean;
 }): Map<string, boolean>;
-/** @param {string} text @param {ReadonlyMap<string, boolean>} rows @param {{recoverIncomplete?: boolean}} [options] */
-export function replaceMarketSkinState(text: string, rows: ReadonlyMap<string, boolean>, { recoverIncomplete }?: {
+/** @param {string} text @param {ReadonlyMap<string, boolean>} rows @param {{recoverIncomplete?: boolean, preserveUnchanged?: boolean}} [options] */
+export function replaceMarketSkinState(text: string, rows: ReadonlyMap<string, boolean>, { recoverIncomplete, preserveUnchanged }?: {
     recoverIncomplete?: boolean;
+    preserveUnchanged?: boolean;
 }): string;
 /** @param {string} text @param {Iterable<string>} ids */
 export function appendDisabledMarketSkinRows(text: string, ids: Iterable<string>): string;

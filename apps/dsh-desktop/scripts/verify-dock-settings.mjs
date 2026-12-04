@@ -16,7 +16,7 @@ import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { useOriginalPetForTest } from './original-pet-preference-fixture.mjs'
 import { assertAgentTeamProfile } from './agent-team-profile-fixture.mjs'
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
-import { SKIN_PATCH_END, SKIN_PATCH_START } from '../src/profile.mjs'
+import { DESKTOP_SKIN_STATE_END, DESKTOP_SKIN_STATE_START, SKIN_PATCH_END, SKIN_PATCH_START } from '../src/profile.mjs'
 import { mergeQqBotPatch, QQBOT_PATCH_END, QQBOT_PATCH_START, readQqBotPatchEnabled } from '../src/extensions/qqbot-profile-patch.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -181,7 +181,9 @@ try {
     dsh: { profile: { bundles: [], desktopDefaults: 'minimal-v1' } },
   }))
   const profilePatch = resolve(profileDirectory, 'cordis.patch.yml')
-  const seededPatch = mergeQqBotPatch('- id: pet\n  disabled: false\n', true)
+  const petOverride = '- id: pet\n  disabled: false\n'
+  const marketFixture = [DESKTOP_SKIN_STATE_START, '- id: pet', '  disabled: true', DESKTOP_SKIN_STATE_END, ''].join('\n')
+  const seededPatch = mergeQqBotPatch(packaged ? petOverride : marketFixture + petOverride, true)
   const fixtureNote = [QQBOT_PATCH_START, '- id: ui-skin-qq98',
     '  name: "@linxin666/dsh-client-ui-skin-qq98"', '', '', ''].join('\n')
   const fixtureNoteYaml = fixtureNote.trimEnd().split('\n').map(line => '      ' + line).join('\n') + '\n\n\n'
@@ -637,7 +639,10 @@ try {
   const normalizedProfilePatch = await readFile(profilePatch, 'utf8')
   assert.equal(readQqBotPatchEnabled(normalizedProfilePatch), false, 'startup disables a saved QQ Bot mount without credentials')
   if (!packaged) {
-    const qqBotRow = parseYaml(normalizedProfilePatch).find(row => row.id === 'im-qqbot')
+    const profileRows = parseYaml(normalizedProfilePatch)
+    assert.deepEqual(profileRows.filter(row => row.id === 'pet' && typeof row.disabled === 'boolean').slice(-2)
+      .map(row => row.disabled), [true, false], 'startup preserves the later authored override')
+    const qqBotRow = profileRows.find(row => row.id === 'im-qqbot')
     assert.equal(qqBotRow.config.fixtureNote, fixtureNote, 'startup preserves marker text, loader examples and trailing newlines in a YAML value')
     const recoveredHome = await readFile(homePatch, 'utf8')
     assert.ok(!recoveredHome.includes(SKIN_PATCH_START) && !recoveredHome.includes(SKIN_PATCH_END))

@@ -33,7 +33,7 @@ import { canonicalDesktopPackage, canonicalPackageEntries, desktopPackageAliases
 import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
 import { joinPatchFragments, managedPatchBounds, parseManagedPatch, reconcileManagedPatch, renderManagedPatch, somePatchAliasBinding } from './managed-profile-patch.mjs'
 import { collectLegacyMarketSkinRows, isRetiredLegacySkinPackage, legacySkinSelection, patchMayTouchIds, stripLegacySkinLoaderRows } from './profile-legacy-skin-loaders.mjs'
-import { readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
+import { MARKET_SKIN_STATE_START, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
 
 export { MARKET_SKIN_STATE_START as DESKTOP_SKIN_STATE_START, MARKET_SKIN_STATE_END as DESKTOP_SKIN_STATE_END } from './desktop-market-skin-state.mjs'
 
@@ -790,7 +790,7 @@ async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profil
   const home = settleLegacySkinSection(homePatch, homeBounds, profileMarketRows)
   const marketRows = mergeDesktopMarketRows(profileMarketRows, home.rows)
   const nextProfilePatch = replaceMarketSkinState(
-    appendPreservedPatchRows(profile.retained, home.movable), marketRows, { recoverIncomplete: true },
+    appendPreservedPatchRows(profile.retained, home.movable), marketRows, { recoverIncomplete: true, preserveUnchanged: true },
   )
   // Check both layers before publishing any selection or releasing a source row.
   if (nextProfilePatch !== profilePatch) readPatchEmptiness(nextProfilePatch, 'migrated profile patch')
@@ -1138,7 +1138,13 @@ async function prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, mani
   let changed = false
   let existingPatch = await readFileIfPresent(patchPath, 'utf8') ?? ''
   if (!preserveUserProfile) existingPatch = ''
-  if (readPatchEmptiness(existingPatch, 'profile patch')) existingPatch = ''
+  if (readPatchEmptiness(existingPatch, 'profile patch')) {
+    // Comments can accompany the generated YAML sequence. Empty collection
+    // literals such as [] and {} must still be removed before appending it.
+    const marketComments = existingPatch.includes(MARKET_SKIN_STATE_START)
+      && existingPatch.split('\n').every(line => line.trim() === '' || line.trimStart().startsWith('#'))
+    if (!marketComments) existingPatch = ''
+  }
   const homePatchPath = join(dshHome, 'cordis.patch.yml')
   let homePatch = await readFileIfPresent(homePatchPath, 'utf8')
   const originalHomePatchEmpty = readPatchEmptiness(homePatch, 'home patch')

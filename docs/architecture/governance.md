@@ -185,6 +185,8 @@
 
 123. 旧皮肤迁移保留 Profile 原有配置顺序。只有之前没有 Home 操作、且区块与外部不存在 YAML 别名绑定时，Home 的独立行才能提前到 Profile。已有后置覆盖的市场条目留在原位置。受同一 Profile 市场状态影响的 Home 行也留在 Home。YAML 引用检查基于原始解析目标，未提交的迁移结果在写入前按各自层验证。
 
+124. 启动通过共享市场状态写入器保留单个未变化的完整区块及其原始优先级，包括没有主题开关的注释和用户配置。市场页显式激活时重新取得覆盖优先级，显式清空时移除区块。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

@@ -8,8 +8,8 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 import { parse } from 'yaml'
+import { composeEntries } from '../src/skill-market-sdk-adapter.mjs'
 import { runtimeEntryPath } from '../src/runtime-controller.mjs'
 import { desktopFamilyPackage, desktopPackageAliases } from '../src/desktop-package-identity.mjs'
 import { RestoreProfileConflict } from '../src/profile-files.mjs'
@@ -1597,6 +1597,57 @@ test('legacy Home overrides continue to win over Profile market state', async t 
       assert.equal(entry?.disabled, false)
       if (homeConfig) assert.deepEqual(entry.config, { scope: 'home' })
       assert.equal((await ensureDesktopProfile(options)).changed, false)
+    })
+  }
+})
+
+test('startup leaves unchanged market state ahead of later user overrides', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-current-market-order-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const market = [
+    DESKTOP_SKIN_STATE_START,
+    '- id: "sample-market"',
+    '  # an existing note about this theme',
+    '  disabled: true',
+    DESKTOP_SKIN_STATE_END,
+  ].join('\n')
+  await writeFile(patchPath, [
+    '- insert: [{id: sample-market, name: market-plugin}]',
+    market,
+    '- id: sample-market',
+    '  disabled: false',
+    '',
+  ].join('\n'))
+  const options = { dshHome, packageRoots: new Map() }
+  await ensureDesktopProfile(options)
+  const rebuilt = await readFile(patchPath, 'utf8')
+  assert.equal(composeEntries([parse(rebuilt)]).find(row => row.id === 'sample-market')?.disabled, false)
+  assert.ok(rebuilt.includes(market))
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
+test('startup preserves a complete market section with no managed theme switches', async t => {
+  for (const [description, body] of [
+    ['only a comment', '# Keep this theme note'],
+    ['a user configuration', '- id: user-option\n  config: {enabled: true}'],
+  ]) {
+    await t.test(description, async t => {
+      const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-empty-market-'))
+      t.after(() => rm(dshHome, { recursive: true, force: true }))
+      const profileDir = join(dshHome, 'profiles', 'desktop')
+      await mkdir(profileDir, { recursive: true })
+      const patchPath = join(profileDir, 'cordis.patch.yml')
+      const section = [DESKTOP_SKIN_STATE_START, body, DESKTOP_SKIN_STATE_END, ''].join('\n')
+      await writeFile(patchPath, section)
+      const options = { dshHome, packageRoots: new Map() }
+      await ensureDesktopProfile(options)
+      const rebuilt = await readFile(patchPath, 'utf8')
+      assert.ok(rebuilt.includes(section), 'the original market section survives startup')
+      await ensureDesktopProfile(options)
+      assert.equal(await readFile(patchPath, 'utf8'), rebuilt)
     })
   }
 })
