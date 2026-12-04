@@ -519,7 +519,9 @@
         "approved-owner-scoped-personal-cron-runs-without-project-binding",
         "owner-approved-folder-watch-archives-stable-new-files-without-overwriting",
         "background-watch-rule-writes-preserve-other-committed-rules",
+        "background-watch-rule-cache-uses-committed-bytes-and-rechecks-authorization-before-publish",
         "folder-watch-removal-fences-later-archives",
+        "folder-watch-preserves-restored-exclusions-and-follows-rebound-directories",
         "webpage-watch-late-results-preserve-newer-baselines",
         "webpage-watch-approval-compares-cordis-provider-identity"
       ],

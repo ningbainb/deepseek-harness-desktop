@@ -2317,7 +2317,7 @@
       "path": "packages/dsh-desktop-compat/src/watch-rule-store.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-atomic-write",
-      "line": 3,
+      "line": 4,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true
@@ -18830,13 +18830,13 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts",
-      "line": 90,
+      "line": 185,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts",
-      "line": 91,
+      "line": 186,
       "operation": "DSH_PROFILE"
     },
     {

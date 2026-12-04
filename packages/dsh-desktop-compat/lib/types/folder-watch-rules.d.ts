@@ -39,6 +39,7 @@ export declare class FolderWatchRules {
     create(owner: string, workspaceId: string, sourceInput: string, archiveInput: string, signal: AbortSignal, approve?: ApproveRule): Promise<RuleSummary>;
     list(owner: string): Promise<RuleSummary[]>;
     remove(owner: string, id: string, signal?: AbortSignal): Promise<boolean>;
+    private requireActive;
     scan(): Promise<void>;
     private schedule;
     private observe;

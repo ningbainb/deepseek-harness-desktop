@@ -2,6 +2,7 @@ import { constants } from 'node:fs'
 import { link, lstat, mkdir, open, realpath, rename, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, relative } from 'node:path'
+import { readSizedFile } from '../read-sized-file.ts'
 import { McpSyncError } from './formats.ts'
 
 export const MAX_FILE_BYTES = 4 * 1024 * 1024
@@ -74,18 +75,12 @@ export async function readContained(root: string, components: readonly string[])
     if (!safeRegularFile(before) || fileVersion(stat) !== fileVersion(before) || relative(path, await realpath(path)) !== '') {
       throw new McpSyncError('config-changed')
     }
-    const data = Buffer.alloc(Number(before.size) + 1)
-    let length = 0
-    while (length < data.length) {
-      const { bytesRead } = await file.read(data, length, data.length - length, length)
-      if (bytesRead === 0) break
-      length += bytesRead
-    }
+    const bytes = await readSizedFile(file, Number(before.size))
     const current = await fileStat(path)
-    if (BigInt(length) !== before.size || !current || fileVersion(before) !== fileVersion(current)
+    if (!bytes || !current || fileVersion(before) !== fileVersion(current)
       || fileVersion(before) !== fileVersion(await file.stat({ bigint: true }))
       || await containedPath(root, components) !== path) throw new McpSyncError('config-changed')
-    return { path, bytes: data.subarray(0, length), version: fileVersion(before), mode: Number(before.mode & 0o777n) }
+    return { path, bytes, version: fileVersion(before), mode: Number(before.mode & 0o777n) }
   } finally { await file.close() }
 }
 

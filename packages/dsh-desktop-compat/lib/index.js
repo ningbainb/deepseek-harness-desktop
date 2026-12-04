@@ -10,12 +10,12 @@ import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
 import { homedir } from "node:os";
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
+import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { Service, symbols } from "@deepseek-ai/cordis";
 import { BlockList, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
-import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { spawn } from "node:child_process";
 import { ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
 import { fileURLToPath } from "node:url";
@@ -494,7 +494,26 @@ async function runOrderedFileOperation(path, perform) {
 	}
 }
 //#endregion
+//#region src/read-sized-file.ts
+/** Read an already-bounded file only if its observed length still matches. */
+async function readSizedFile(file, size) {
+	const bytes = Buffer.allocUnsafe(size + 1);
+	let length = 0;
+	while (length < bytes.length) {
+		const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+		if (bytesRead === 0) break;
+		length += bytesRead;
+	}
+	return length === size ? bytes.subarray(0, size) : void 0;
+}
+//#endregion
 //#region src/watch-rule-store.ts
+function sameFile$1(left, right) {
+	return right.isFile() && left.dev === right.dev && left.ino === right.ino && left.size === right.size;
+}
+function sameContents(left, right) {
+	return left === void 0 ? right === void 0 : right !== void 0 && left.equals(right);
+}
 /** Read and publish a profile's approved watch rules without overwriting another writer. */
 var WatchRuleStore = class {
 	file;
@@ -505,7 +524,7 @@ var WatchRuleStore = class {
 		this.format = format;
 	}
 	read() {
-		return runOrderedFileOperation(this.file, (target) => this.readCommitted(target));
+		return runOrderedFileOperation(this.file, async (target) => this.decode(await this.readBytes(target)));
 	}
 	update(change) {
 		return runOrderedFileOperation(this.file, async (target) => {
@@ -514,11 +533,15 @@ var WatchRuleStore = class {
 				mode: 448
 			});
 			return withFileLock(target, async () => {
-				const current = await this.readCommitted(target);
-				const { next, result } = await change(current);
+				const bytes = await this.readBytes(target);
+				const current = this.decode(bytes);
+				const isCurrent = async () => sameContents(bytes, await this.readBytes(target));
+				const { next, result, beforePublish } = await change(current, isCurrent);
 				if (next !== void 0 && next !== current) {
 					const content = JSON.stringify(this.format.encode(next));
 					if (Buffer.byteLength(content) > this.format.maxBytes) throw new Error(this.format.invalidState);
+					if (!await isCurrent()) throw new Error("Watch rules changed during the update. Retry the operation.");
+					if (beforePublish?.() === false) return result;
 					await writeFileAtomic(target, content, { mode: 384 });
 					this.cached = void 0;
 				}
@@ -526,33 +549,40 @@ var WatchRuleStore = class {
 			});
 		});
 	}
-	async readCommitted(target) {
+	async readBytes(target) {
 		const stats = await lstat(target, { bigint: true }).catch((error) => {
 			if (error.code !== "ENOENT") throw error;
 		});
-		if (stats === void 0) {
+		if (stats === void 0) return void 0;
+		if (!stats.isFile() || stats.size > this.format.maxBytes) throw new Error(this.format.invalidState);
+		const file = await open(target, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW | constants.O_NONBLOCK));
+		try {
+			const before = await file.stat({ bigint: true });
+			if (!sameFile$1(stats, before)) throw new Error(this.format.invalidState);
+			const bytes = await readSizedFile(file, Number(before.size));
+			const after = await file.stat({ bigint: true });
+			const current = await lstat(target, { bigint: true });
+			if (!bytes || !sameFile$1(before, after) || !sameFile$1(stats, current) || stats.mtimeNs !== current.mtimeNs || stats.ctimeNs !== current.ctimeNs || before.mtimeNs !== after.mtimeNs || before.ctimeNs !== after.ctimeNs) throw new Error(this.format.invalidState);
+			return bytes;
+		} finally {
+			await file.close();
+		}
+	}
+	decode(bytes) {
+		if (bytes === void 0) {
 			this.cached = void 0;
 			return [];
 		}
-		if (!stats.isFile() || stats.size > this.format.maxBytes) throw new Error(this.format.invalidState);
-		const identity = [
-			stats.dev,
-			stats.ino,
-			stats.size,
-			stats.mtimeNs,
-			stats.ctimeNs
-		].join(":");
-		if (this.cached?.identity === identity) return this.cached.rules;
-		const content = await readFile(target, "utf8");
+		if (this.cached?.bytes.equals(bytes)) return this.cached.rules;
 		let rules;
 		try {
-			rules = this.format.decode(JSON.parse(content));
+			rules = this.format.decode(JSON.parse(bytes.toString("utf8")));
 		} catch {
 			throw new Error(this.format.invalidState);
 		}
 		if (!Array.isArray(rules) || rules.length > this.format.maxRules || !rules.every(this.format.isRule) || new Set(rules.map((rule) => rule.id)).size !== rules.length) throw new Error(this.format.invalidState);
 		this.cached = {
-			identity,
+			bytes,
 			rules
 		};
 		return rules;
@@ -639,6 +669,9 @@ function isRule$1(value) {
 		return false;
 	}
 }
+function sameBinding(left, right) {
+	return left.owner === right.owner && left.workspaceId === right.workspaceId && left.source === right.source && left.archive === right.archive && left.sourceIdentity === right.sourceIdentity && left.archiveIdentity === right.archiveIdentity;
+}
 var FolderWatchRules = class {
 	resolveWorkspace;
 	watch;
@@ -683,7 +716,7 @@ var FolderWatchRules = class {
 		for (const id of this.observations.keys()) this.dropObservation(id);
 	}
 	async create(owner, workspaceId, sourceInput, archiveInput, signal, approve) {
-		if (this.stopped) throw new Error("Folder watcher is stopping.");
+		this.requireActive();
 		const source = relativeDirectory(sourceInput);
 		const archive = relativeDirectory(archiveInput);
 		if (!idPattern$1.test(owner) || !idPattern$1.test(workspaceId)) throw new Error("The workspace owner is invalid.");
@@ -706,8 +739,6 @@ var FolderWatchRules = class {
 				if (current.some((rule) => rule.workspaceId === workspaceId && rule.sourceIdentity === sourceDirectory.identity)) throw new Error("The source folder already has an archive rule.");
 				if (current.some((rule) => rule.workspaceId === workspaceId && (rule.sourceIdentity === archiveDirectory.identity || rule.archiveIdentity === sourceDirectory.identity))) throw new Error("Folder rules cannot transfer files into another watched source.");
 				const ignored = [...(await directoryEntries(sourceDirectory.path)).keys()];
-				signal.throwIfAborted();
-				if (this.stopped) throw new Error("Folder watcher is stopping.");
 				const rule = {
 					id: randomUUID(),
 					owner,
@@ -720,7 +751,8 @@ var FolderWatchRules = class {
 				};
 				return {
 					next: [...current, rule],
-					result: rule
+					result: rule,
+					beforePublish: () => this.requireActive(signal)
 				};
 			});
 			this.schedule(rule, 0);
@@ -735,15 +767,19 @@ var FolderWatchRules = class {
 			const removed = await this.store.update((current) => {
 				const next = current.filter((rule) => rule.owner !== owner || rule.id !== id);
 				if (next.length === current.length) return { result: false };
-				signal?.throwIfAborted();
 				return {
 					next,
-					result: true
+					result: true,
+					beforePublish: () => this.requireActive(signal)
 				};
 			});
 			if (removed) this.forgetRule(id);
 			return removed;
 		});
+	}
+	requireActive(signal) {
+		signal?.throwIfAborted();
+		if (this.stopped) throw new Error("Folder watcher is stopping.");
 	}
 	scan() {
 		return this.enqueue(async () => {
@@ -792,6 +828,10 @@ var FolderWatchRules = class {
 	observe(rule, root) {
 		if (!this.started || this.stopped || !this.watch) return;
 		let observation = this.observations.get(rule.id);
+		if (observation?.rule && !sameBinding(observation.rule, rule)) {
+			this.forgetRule(rule.id);
+			observation = void 0;
+		}
 		if (observation?.dispose !== void 0 && observation.root === root) return;
 		if (observation === void 0) {
 			observation = {};
@@ -799,6 +839,7 @@ var FolderWatchRules = class {
 		}
 		observation.dispose?.();
 		observation.root = root;
+		observation.rule = rule;
 		const active = observation;
 		observation.dispose = this.watch.subscribe(root, (event, filename) => {
 			if (this.observations.get(rule.id) === active && relevantEvent(rule, event, filename)) this.schedule(rule, DEBOUNCE_MS, true);
@@ -831,6 +872,7 @@ var FolderWatchRules = class {
 			const result = await this.scanRule(rule, directories);
 			if (result.revoked) {
 				this.forgetRule(rule.id);
+				this.schedule(rule, DEBOUNCE_MS);
 				return;
 			}
 			clearedIgnored = result.clearedIgnored;
@@ -845,19 +887,19 @@ var FolderWatchRules = class {
 		else if (nextScan !== void 0) this.schedule(rule, nextScan);
 		if (clearedIgnored?.size) {
 			const cleared = clearedIgnored;
-			await this.store.update((rules) => {
+			if (await this.store.update((rules) => {
 				const current = rules.find((entry) => entry.id === rule.id);
-				if (current === void 0) return { result: void 0 };
+				if (!current || !isDeepStrictEqual(current, rule)) return { result: true };
 				const ignored = current.ignored.filter((name) => !cleared.has(name));
-				if (ignored.length === current.ignored.length) return { result: void 0 };
 				return {
 					next: rules.map((entry) => entry === current ? {
 						...current,
 						ignored
 					} : entry),
-					result: void 0
+					result: false,
+					beforePublish: () => !this.stopped
 				};
-			});
+			})) this.schedule(rule, DEBOUNCE_MS, true);
 		}
 	}
 	async scanRule(rule, directories) {
@@ -892,14 +934,16 @@ var FolderWatchRules = class {
 			}
 			moves++;
 			this.scanOffsets.set(rule.id, index + 1);
-			const result = await this.store.update(async (rules) => {
+			const result = await this.store.update(async (rules, isCurrent) => {
 				const current = rules.find((entry) => entry.id === rule.id);
-				if (!current || current.owner !== rule.owner || current.workspaceId !== rule.workspaceId || current.source !== rule.source || current.archive !== rule.archive || current.sourceIdentity !== rule.sourceIdentity || current.archiveIdentity !== rule.archiveIdentity) return { result: "revoked" };
+				if (!current || !sameBinding(rule, current)) return { result: "revoked" };
+				if (current.ignored.includes(name)) return { result: "changed" };
 				const verified = await this.boundDirectories(current);
-				return { result: await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature) };
+				return { result: await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature, isCurrent) };
 			});
 			if (result === "revoked") return { revoked: true };
 			if (this.stopped) break;
+			if (result === "changed") return { nextScan: DEBOUNCE_MS };
 			if (result === "conflict") problem = "An archive name already exists. The source file was kept.";
 			if (result === "retry") {
 				problem = "A file could not be archived. Both folders must allow moving files on the same volume.";
@@ -914,13 +958,15 @@ var FolderWatchRules = class {
 			nextScan: Number.isFinite(nextScan) ? nextScan : void 0
 		};
 	}
-	async moveStableFile(source, dest, signature) {
+	async moveStableFile(source, dest, signature, isCurrent) {
 		try {
+			if (!await isCurrent()) return "changed";
 			const before = await lstat(source, { bigint: true });
 			if (!before.isFile() || fileSignature(before) !== signature || this.stopped) return void 0;
 			await link(source, dest).catch((error) => {
 				if (errorCode(error) !== "EEXIST") throw error;
 			});
+			if (!await isCurrent()) return "changed";
 			const archived = await lstat(dest, { bigint: true });
 			const candidate = await lstat(source, { bigint: true });
 			if (!archived.isFile() || !candidate.isFile() || linkIdentity(archived) !== linkIdentity(candidate)) return "conflict";
@@ -1465,9 +1511,12 @@ var WebChangeWatchRules = class {
 		if (!intervalAllowed(intervalMinutes)) throw new Error("Choose a check interval between 15 and 10080 minutes.");
 		signal.throwIfAborted();
 		if (!await approve(url, intervalMinutes)) throw new Error("The webpage watch was not approved.");
-		return this.store.update((rules) => {
+		const beforePublish = () => {
 			this.requireOwner(owner);
 			signal.throwIfAborted();
+		};
+		return this.store.update((rules) => {
+			beforePublish();
 			if (rules.length >= MAX_RULES) throw new Error("This profile already has 16 webpage watches.");
 			if (rules.some((rule) => rule.owner === owner && rule.url === url)) throw new Error("This webpage is already watched.");
 			const rule = {
@@ -1480,7 +1529,8 @@ var WebChangeWatchRules = class {
 			};
 			return {
 				next: [...rules, rule],
-				result: summary$1(rule)
+				result: summary$1(rule),
+				beforePublish
 			};
 		});
 	}
@@ -1500,14 +1550,18 @@ var WebChangeWatchRules = class {
 		};
 	}
 	async remove(owner, id, signal) {
-		const removed = await this.store.update((rules) => {
+		const beforePublish = () => {
 			this.requireOwner(owner);
 			signal.throwIfAborted();
+		};
+		const removed = await this.store.update((rules) => {
+			beforePublish();
 			const next = rules.filter((rule) => rule.owner !== owner || rule.id !== id);
 			if (next.length === rules.length) return { result: false };
 			return {
 				next,
-				result: true
+				result: true,
+				beforePublish
 			};
 		});
 		if (removed && this.active?.id === id) this.active.controller.abort();
@@ -1535,8 +1589,9 @@ var WebChangeWatchRules = class {
 			try {
 				const result = await this.readPage(rule, controller.signal);
 				await this.store.update((rules) => {
+					const beforePublish = () => !this.stopped && !controller.signal.aborted && this.ownerAllowed(rule.owner);
 					const current = rules.find((entry) => entry.id === id);
-					if (!current || this.stopped || controller.signal.aborted || !this.ownerAllowed(current.owner) || current.owner !== rule.owner || current.url !== rule.url || current.intervalMinutes !== rule.intervalMinutes || current.nextCheckAt !== rule.nextCheckAt || current.lastCheckedAt !== rule.lastCheckedAt) return { result: void 0 };
+					if (!current || current.owner !== rule.owner || !beforePublish() || current.url !== rule.url || current.intervalMinutes !== rule.intervalMinutes || current.nextCheckAt !== rule.nextCheckAt || current.lastCheckedAt !== rule.lastCheckedAt || current.snapshot?.hash !== rule.snapshot?.hash) return { result: void 0 };
 					const at = this.now();
 					const updated = {
 						...current,
@@ -1559,7 +1614,8 @@ var WebChangeWatchRules = class {
 					}
 					return {
 						next: rules.map((entry) => entry === current ? updated : entry),
-						result: void 0
+						result: void 0,
+						beforePublish
 					};
 				});
 			} finally {
@@ -2870,18 +2926,12 @@ async function readContained(root, components) {
 	try {
 		const before = await file.stat({ bigint: true });
 		if (!safeRegularFile(before) || fileVersion(stat) !== fileVersion(before) || relative(path, await realpath(path)) !== "") throw new McpSyncError("config-changed");
-		const data = Buffer.alloc(Number(before.size) + 1);
-		let length = 0;
-		while (length < data.length) {
-			const { bytesRead } = await file.read(data, length, data.length - length, length);
-			if (bytesRead === 0) break;
-			length += bytesRead;
-		}
+		const bytes = await readSizedFile(file, Number(before.size));
 		const current = await fileStat(path);
-		if (BigInt(length) !== before.size || !current || fileVersion(before) !== fileVersion(current) || fileVersion(before) !== fileVersion(await file.stat({ bigint: true })) || await containedPath(root, components) !== path) throw new McpSyncError("config-changed");
+		if (!bytes || !current || fileVersion(before) !== fileVersion(current) || fileVersion(before) !== fileVersion(await file.stat({ bigint: true })) || await containedPath(root, components) !== path) throw new McpSyncError("config-changed");
 		return {
 			path,
-			bytes: data.subarray(0, length),
+			bytes,
 			version: fileVersion(before),
 			mode: Number(before.mode & 511n)
 		};

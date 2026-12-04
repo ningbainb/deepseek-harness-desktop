@@ -9,6 +9,8 @@ interface RuleFormat<Rule> {
 interface RuleChange<Rule, Result> {
     result: Result;
     next?: readonly Rule[];
+    /** Throw for a rejected user action, or return false to discard a background result. */
+    beforePublish?: () => boolean | void;
 }
 /** Read and publish a profile's approved watch rules without overwriting another writer. */
 export declare class WatchRuleStore<Rule extends {
@@ -19,7 +21,8 @@ export declare class WatchRuleStore<Rule extends {
     private cached?;
     constructor(file: string, format: RuleFormat<Rule>);
     read(): Promise<readonly Rule[]>;
-    update<Result>(change: (current: readonly Rule[]) => RuleChange<Rule, Result> | Promise<RuleChange<Rule, Result>>): Promise<Result>;
-    private readCommitted;
+    update<Result>(change: (current: readonly Rule[], isCurrent: () => Promise<boolean>) => RuleChange<Rule, Result> | Promise<RuleChange<Rule, Result>>): Promise<Result>;
+    private readBytes;
+    private decode;
 }
 export {};

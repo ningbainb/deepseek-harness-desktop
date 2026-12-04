@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { link, lstat, opendir, realpath, unlink } from 'node:fs/promises'
 import { join, relative } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import type { WorkspaceWatchRegistry } from './folder-watch-native.ts'
 import { WatchRuleStore } from './watch-rule-store.ts'
 
@@ -36,6 +37,7 @@ interface WatchOptions {
 
 interface RuleObservation {
   root?: string
+  rule?: WatchRule
   debounceDeadline?: number
   queued?: boolean
   dispose?: () => void
@@ -131,6 +133,11 @@ function isRule(value: unknown): value is WatchRule {
   }
 }
 
+function sameBinding(left: WatchRule, right: WatchRule): boolean {
+  return left.owner === right.owner && left.workspaceId === right.workspaceId && left.source === right.source
+    && left.archive === right.archive && left.sourceIdentity === right.sourceIdentity && left.archiveIdentity === right.archiveIdentity
+}
+
 export class FolderWatchRules {
   private readonly store: WatchRuleStore<WatchRule>
   private queue: Promise<unknown> = Promise.resolve()
@@ -169,7 +176,7 @@ export class FolderWatchRules {
   }
 
   async create(owner: string, workspaceId: string, sourceInput: string, archiveInput: string, signal: AbortSignal, approve?: ApproveRule): Promise<RuleSummary> {
-    if (this.stopped) throw new Error('Folder watcher is stopping.')
+    this.requireActive()
     const source = relativeDirectory(sourceInput)
     const archive = relativeDirectory(archiveInput)
     if (!idPattern.test(owner) || !idPattern.test(workspaceId)) throw new Error('The workspace owner is invalid.')
@@ -196,10 +203,8 @@ export class FolderWatchRules {
           rule.sourceIdentity === archiveDirectory.identity || rule.archiveIdentity === sourceDirectory.identity
         ))) throw new Error('Folder rules cannot transfer files into another watched source.')
         const ignored = [...(await directoryEntries(sourceDirectory.path)).keys()]
-        signal.throwIfAborted()
-        if (this.stopped) throw new Error('Folder watcher is stopping.')
         const rule: WatchRule = { id: randomUUID(), owner, workspaceId, source, archive, sourceIdentity: sourceDirectory.identity, archiveIdentity: archiveDirectory.identity, ignored }
-        return { next: [...current, rule], result: rule }
+        return { next: [...current, rule], result: rule, beforePublish: () => this.requireActive(signal) }
       })
       this.schedule(rule, 0)
       return this.summary(rule)
@@ -215,12 +220,16 @@ export class FolderWatchRules {
       const removed = await this.store.update(current => {
         const next = current.filter(rule => rule.owner !== owner || rule.id !== id)
         if (next.length === current.length) return { result: false }
-        signal?.throwIfAborted()
-        return { next, result: true }
+        return { next, result: true, beforePublish: () => this.requireActive(signal) }
       })
       if (removed) this.forgetRule(id)
       return removed
     })
+  }
+
+  private requireActive(signal?: AbortSignal): void {
+    signal?.throwIfAborted()
+    if (this.stopped) throw new Error('Folder watcher is stopping.')
   }
 
   scan(): Promise<void> {
@@ -273,6 +282,10 @@ export class FolderWatchRules {
   private observe(rule: WatchRule, root: string): void {
     if (!this.started || this.stopped || !this.watch) return
     let observation = this.observations.get(rule.id)
+    if (observation?.rule && !sameBinding(observation.rule, rule)) {
+      this.forgetRule(rule.id)
+      observation = undefined
+    }
     if (observation?.dispose !== undefined && observation.root === root) return
     if (observation === undefined) {
       observation = {}
@@ -280,6 +293,7 @@ export class FolderWatchRules {
     }
     observation.dispose?.()
     observation.root = root
+    observation.rule = rule
     const active = observation
     observation.dispose = this.watch.subscribe(root, (event, filename) => {
       if (this.observations.get(rule.id) === active && relevantEvent(rule, event, filename)) this.schedule(rule, DEBOUNCE_MS, true)
@@ -315,6 +329,7 @@ export class FolderWatchRules {
       const result = await this.scanRule(rule, directories)
       if (result.revoked) {
         this.forgetRule(rule.id)
+        this.schedule(rule, DEBOUNCE_MS)
         return
       }
       clearedIgnored = result.clearedIgnored
@@ -329,13 +344,14 @@ export class FolderWatchRules {
     else if (nextScan !== undefined) this.schedule(rule, nextScan)
     if (clearedIgnored?.size) {
       const cleared = clearedIgnored
-      await this.store.update(rules => {
+      const refresh = await this.store.update(rules => {
         const current = rules.find(entry => entry.id === rule.id)
-        if (current === undefined) return { result: undefined }
+        if (!current || !isDeepStrictEqual(current, rule)) return { result: true }
         const ignored = current.ignored.filter(name => !cleared.has(name))
-        if (ignored.length === current.ignored.length) return { result: undefined }
-        return { next: rules.map(entry => entry === current ? { ...current, ignored } : entry), result: undefined }
+        return { next: rules.map(entry => entry === current ? { ...current, ignored } : entry), result: false,
+          beforePublish: () => !this.stopped }
       })
+      if (refresh) this.schedule(rule, DEBOUNCE_MS, true)
     }
   }
 
@@ -371,16 +387,16 @@ export class FolderWatchRules {
       }
       moves++
       this.scanOffsets.set(rule.id, index + 1)
-      const result = await this.store.update(async rules => {
+      const result = await this.store.update(async (rules, isCurrent) => {
         const current = rules.find(entry => entry.id === rule.id)
-        if (!current || current.owner !== rule.owner || current.workspaceId !== rule.workspaceId
-          || current.source !== rule.source || current.archive !== rule.archive
-          || current.sourceIdentity !== rule.sourceIdentity || current.archiveIdentity !== rule.archiveIdentity) return { result: 'revoked' as const }
+        if (!current || !sameBinding(rule, current)) return { result: 'revoked' as const }
+        if (current.ignored.includes(name)) return { result: 'changed' as const }
         const verified = await this.boundDirectories(current)
-        return { result: await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature) }
+        return { result: await this.moveStableFile(join(verified.source.path, name), join(verified.archive.path, name), signature, isCurrent) }
       })
       if (result === 'revoked') return { revoked: true }
       if (this.stopped) break
+      if (result === 'changed') return { nextScan: DEBOUNCE_MS }
       if (result === 'conflict') problem = 'An archive name already exists. The source file was kept.'
       if (result === 'retry') {
         problem = 'A file could not be archived. Both folders must allow moving files on the same volume.'
@@ -394,15 +410,18 @@ export class FolderWatchRules {
     return { clearedIgnored, nextScan: Number.isFinite(nextScan) ? nextScan : undefined }
   }
 
-  private async moveStableFile(source: string, dest: string, signature: string): Promise<'conflict' | 'retry' | undefined> {
+  private async moveStableFile(source: string, dest: string, signature: string, isCurrent: () => Promise<boolean>):
+    Promise<'changed' | 'conflict' | 'retry' | undefined> {
     try {
       // An exclusive hard link never overwrites a name. If a previous run
       // stopped after linking, matching file identities allow safe recovery.
+      if (!await isCurrent()) return 'changed'
       const before = await lstat(source, { bigint: true })
       if (!before.isFile() || fileSignature(before) !== signature || this.stopped) return undefined
       await link(source, dest).catch(error => {
         if (errorCode(error) !== 'EEXIST') throw error
       })
+      if (!await isCurrent()) return 'changed'
       const archived = await lstat(dest, { bigint: true })
       const candidate = await lstat(source, { bigint: true })
       if (!archived.isFile() || !candidate.isFile() || linkIdentity(archived) !== linkIdentity(candidate)) {

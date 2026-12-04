@@ -1,8 +1,8 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { diffWatchText, MAX_HTML_BYTES, MAX_TEXT_BYTES, normalizeWatchPage } from '../src/web-change-watch-content.ts'
+import { diffWatchText, MAX_HTML_BYTES, MAX_TEXT_BYTES, normalizeWatchPage, watchContentHash } from '../src/web-change-watch-content.ts'
 import { WebChangeWatchRules } from '../src/web-change-watch-rules.ts'
 
 const URL = 'https://status.example.test/current'
@@ -82,6 +82,41 @@ describe('webpage change watch', () => {
     })).rejects.toThrow('authorized Desktop owner')
     await rules.tick()
     expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('discards a pending response if the stored baseline changed without moving the check cursor', async () => {
+    const { rules, fetch, file } = await fixture()
+    await rules.create('alice', URL, 15, signal(), yes)
+    const started = Promise.withResolvers<void>()
+    const reply = Promise.withResolvers<{ html: string; url: string }>()
+    fetch.mockImplementationOnce(async () => { started.resolve(); return reply.promise })
+    const pending = rules.tick()
+    await started.promise
+    let restored = ''
+    try {
+      const document = JSON.parse(await readFile(file, 'utf8'))
+      const text = 'restored baseline'
+      document.rules[0].snapshot = { text, hash: watchContentHash(text) }
+      restored = JSON.stringify(document)
+      await writeFile(file, restored)
+    } finally {
+      reply.resolve({ html: '<p>older response</p>', url: URL })
+      await pending
+    }
+    await expect(readFile(file, 'utf8')).resolves.toBe(restored)
+  })
+
+  it('discards the response when owner access is withdrawn before the final write', async () => {
+    const { rules, fetch, file, owners } = await fixture()
+    await rules.create('alice', URL, 15, signal(), yes)
+    const before = await readFile(file, 'utf8')
+    fetch.mockImplementationOnce(async url => {
+      vi.spyOn(owners, 'has').mockReturnValueOnce(true).mockReturnValue(false)
+      return { html: '<main>late page</main>', url }
+    })
+    await rules.tick()
+    expect(fetch).toHaveBeenCalledOnce()
+    await expect(readFile(file, 'utf8')).resolves.toBe(before)
   })
 
   it('persists a stable baseline and diff across restarts and ignores markup-only changes', async () => {

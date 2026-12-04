@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -83,6 +83,101 @@ describe('folder watcher', () => {
 
     await expect(readFile(join(inbox, 'pending.txt'), 'utf8')).resolves.toBe('keep this file')
     await expect(readFile(join(archive, 'pending.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('preserves rules when the watcher stops before a queued removal can publish', async () => {
+    const { file, resolveWorkspace } = await fixture()
+    const rules = new FolderWatchRules(file, resolveWorkspace)
+    watchers.push(rules)
+    const signal = new AbortController().signal
+    const rule = await rules.create('alice', 'registered', 'inbox', 'archive', signal)
+    const pending = rules.remove('alice', rule.id, signal)
+    rules.stop()
+    await expect(pending).rejects.toThrow('Folder watcher is stopping')
+    expect(JSON.parse(await readFile(file, 'utf8'))[0].id).toBe(rule.id)
+  })
+
+  it('leaves a file in place when restored rules exclude it during directory validation', async () => {
+    const { inbox, archive, file, resolveWorkspace } = await fixture()
+    const resolve = vi.fn(resolveWorkspace)
+    const scanning = new FolderWatchRules(file, resolve)
+    watchers.push(scanning)
+    await scanning.create('alice', 'registered', 'inbox', 'archive', new AbortController().signal)
+    await writeFile(join(inbox, 'pending.txt'), 'keep this file')
+    await scanning.scan()
+
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    resolve.mockImplementationOnce(resolveWorkspace).mockImplementationOnce(async (owner, workspaceId) => {
+      started.resolve()
+      await release.promise
+      return resolveWorkspace(owner, workspaceId)
+    })
+    const pending = scanning.scan()
+    await started.promise
+    try {
+      const document = JSON.parse(await readFile(file, 'utf8'))
+      document[0].ignored.push('pending.txt')
+      await writeFile(file, JSON.stringify(document))
+    } finally {
+      release.resolve()
+      await pending
+    }
+
+    await expect(readFile(join(inbox, 'pending.txt'), 'utf8')).resolves.toBe('keep this file')
+    await expect(readFile(join(archive, 'pending.txt'))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it('preserves restored exclusions and updates native events when a rule changes folders', async () => {
+    const { root, inbox, archive, file, resolveWorkspace } = await fixture()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const newInbox = join(root, 'workspace', 'new-inbox')
+    await mkdir(newInbox)
+    await writeFile(join(inbox, 'keep.txt'), 'existing file')
+    await writeFile(join(newInbox, 'keep.txt'), 'restored file')
+    let onChange!: (event: string, name: string | null) => void
+    const subscribe = vi.fn((_root, listener: typeof onChange) => {
+      onChange = listener
+      return () => {}
+    })
+    const resolve = vi.fn(resolveWorkspace)
+    const rules = new FolderWatchRules(file, resolve, { subscribe })
+    watchers.push(rules)
+    await rules.create('alice', 'registered', 'inbox', 'archive', new AbortController().signal)
+    rules.start()
+    await rules.list('alice')
+    await rm(join(inbox, 'keep.txt'))
+
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    resolve.mockImplementationOnce(async (owner, workspaceId) => {
+      started.resolve()
+      await release.promise
+      return resolveWorkspace(owner, workspaceId)
+    })
+    const pending = rules.scan()
+    await started.promise
+    try {
+      const document = JSON.parse(await readFile(file, 'utf8'))
+      const { dev, ino } = await lstat(newInbox, { bigint: true })
+      Object.assign(document[0], { source: 'new-inbox', sourceIdentity: `${dev}:${ino}` })
+      await writeFile(file, JSON.stringify(document))
+    } finally {
+      release.resolve()
+      await pending
+    }
+    expect(JSON.parse(await readFile(file, 'utf8'))[0].ignored).toEqual(['keep.txt'])
+    await vi.advanceTimersByTimeAsync(1_000)
+    await rules.list('alice')
+    expect(subscribe).toHaveBeenCalledTimes(2)
+    await writeFile(join(newInbox, 'fresh.txt'), 'ready for archive')
+    onChange('rename', 'new-inbox/fresh.txt')
+    await vi.advanceTimersByTimeAsync(1_000)
+    await rules.list('alice')
+    await vi.advanceTimersByTimeAsync(15_000)
+    await rules.list('alice')
+    await expect(readFile(join(archive, 'fresh.txt'), 'utf8')).resolves.toBe('ready for archive')
+    await expect(readFile(join(newInbox, 'keep.txt'), 'utf8')).resolves.toBe('restored file')
   })
 
   it('registers the existing tool through the locked SDK', async () => {

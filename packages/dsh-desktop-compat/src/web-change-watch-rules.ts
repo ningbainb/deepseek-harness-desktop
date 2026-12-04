@@ -120,13 +120,16 @@ export class WebChangeWatchRules {
     if (!intervalAllowed(intervalMinutes)) throw new Error('Choose a check interval between 15 and 10080 minutes.')
     signal.throwIfAborted()
     if (!await approve(url, intervalMinutes)) throw new Error('The webpage watch was not approved.')
-    return this.store.update(rules => {
+    const beforePublish = () => {
       this.requireOwner(owner)
       signal.throwIfAborted()
+    }
+    return this.store.update(rules => {
+      beforePublish()
       if (rules.length >= MAX_RULES) throw new Error('This profile already has 16 webpage watches.')
       if (rules.some(rule => rule.owner === owner && rule.url === url)) throw new Error('This webpage is already watched.')
       const rule = { id: randomUUID(), owner, url, intervalMinutes, nextCheckAt: this.now(), history: [] }
-      return { next: [...rules, rule], result: summary(rule) }
+      return { next: [...rules, rule], result: summary(rule), beforePublish }
     })
   }
 
@@ -145,12 +148,15 @@ export class WebChangeWatchRules {
   }
 
   async remove(owner: string, id: string, signal: AbortSignal): Promise<boolean> {
-    const removed = await this.store.update(rules => {
+    const beforePublish = () => {
       this.requireOwner(owner)
       signal.throwIfAborted()
+    }
+    const removed = await this.store.update(rules => {
+      beforePublish()
       const next = rules.filter(rule => rule.owner !== owner || rule.id !== id)
       if (next.length === rules.length) return { result: false }
-      return { next, result: true }
+      return { next, result: true, beforePublish }
     })
     if (removed && this.active?.id === id) this.active.controller.abort()
     return removed
@@ -176,10 +182,12 @@ export class WebChangeWatchRules {
       try {
         const result = await this.readPage(rule, controller.signal)
         await this.store.update(rules => {
+          const beforePublish = () => !this.stopped && !controller.signal.aborted && this.ownerAllowed(rule.owner)
           const current = rules.find(entry => entry.id === id)
-          if (!current || this.stopped || controller.signal.aborted || !this.ownerAllowed(current.owner)
-            || current.owner !== rule.owner || current.url !== rule.url || current.intervalMinutes !== rule.intervalMinutes
-            || current.nextCheckAt !== rule.nextCheckAt || current.lastCheckedAt !== rule.lastCheckedAt) return { result: undefined }
+          if (!current || current.owner !== rule.owner || !beforePublish()
+            || current.url !== rule.url || current.intervalMinutes !== rule.intervalMinutes
+            || current.nextCheckAt !== rule.nextCheckAt || current.lastCheckedAt !== rule.lastCheckedAt
+            || current.snapshot?.hash !== rule.snapshot?.hash) return { result: undefined }
           const at = this.now()
           const updated = { ...current, lastCheckedAt: at, nextCheckAt: at + current.intervalMinutes * MINUTE_MS }
           if (typeof result === 'string') {
@@ -192,7 +200,7 @@ export class WebChangeWatchRules {
               updated.history = [...current.history, change].slice(-MAX_HISTORY)
             }
           }
-          return { next: rules.map(entry => entry === current ? updated : entry), result: undefined }
+          return { next: rules.map(entry => entry === current ? updated : entry), result: undefined, beforePublish }
         })
       } finally {
         this.active = undefined
