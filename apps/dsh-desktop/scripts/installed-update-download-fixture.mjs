@@ -85,6 +85,18 @@ export async function verifyInstalledUpdateDownload({ appPath, userData, dshHome
     // Block public update hosts from process start. The fixture redirects before DNS.
     const args = ['--no-proxy-server', '--host-resolver-rules=MAP github.com ~NOTFOUND, MAP *.github.com ~NOTFOUND, MAP *.githubusercontent.com ~NOTFOUND']
     application = await electron.launch({ executablePath: appPath, args, cwd: dirname(appPath), env, timeout: 120_000 })
+    const page = await application.firstWindow({ timeout: 120_000 })
+    await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
+    // The updater installs its own webRequest listener before it registers IPC.
+    // Attach after that listener, once any early, blocked check has settled.
+    await page.waitForFunction(async () => {
+      try {
+        const status = await window.dshDesktop?.getUpdateStatus()
+        return Boolean(status && !['checking', 'downloading', 'installing'].includes(status.phase))
+      } catch {
+        return false
+      }
+    }, undefined, { timeout: 30_000 })
     const actualVersion = await application.evaluate(({ app, session }, { url, releasePrefix }) => {
       const filter = { urls: ['https://github.com/*'] }
       for (const partition of ['electron-updater', 'dsh-network-update-probe']) {
@@ -97,8 +109,6 @@ export async function verifyInstalledUpdateDownload({ appPath, userData, dshHome
       return app.getVersion()
     }, { url: 'http://127.0.0.1:' + server.address().port, releasePrefix: releasesPath })
     assert.equal(actualVersion, previousVersion)
-    const page = await application.firstWindow({ timeout: 120_000 })
-    await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
     await page.evaluate(async () => {
       await window.dshDesktop.setUpdateDownloadRoute('github')
       await window.dshDesktop.checkForUpdates()
