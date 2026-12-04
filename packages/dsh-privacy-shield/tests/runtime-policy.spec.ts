@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { once } from 'node:events'
 import { spawn, spawnSync } from 'node:child_process'
 import { expect, it } from 'vitest'
-import { adaptDesktopPrivacyPatches, applyPrivacyLaunchEnvironment, defaultPrivacyPolicy, loadPrivacyLaunchEnvironment, mergePrivacyPolicy, preparePrivacyWorkerEnvironment, readPrivacyPolicy, resetAnonymousId, storePrivacyPolicy } from '../../../apps/dsh-desktop/src/runtime-privacy-policy.mjs'
+import { adaptDesktopPrivacyPatches, applyPrivacyLaunchEnvironment, defaultPrivacyPolicy, loadPrivacyLaunchEnvironment, mergePrivacyPolicy, preparePrivacyWorkerEnvironment, readPrivacyPolicy, resetAnonymousId, restorePrivacyPolicy, storePrivacyPolicy } from '../../../apps/dsh-desktop/src/runtime-privacy-policy.mjs'
 import { filterChildEnvironment, installChildPrivacyBoundaries } from '../../../apps/dsh-desktop/src/runtime-privacy-environment.mjs'
 import { createDesktopPrivacyService } from '../../../apps/dsh-desktop/src/runtime-privacy-service.mjs'
 import { defaultRules } from '../src/core/dlp-scanner.ts'
@@ -19,6 +19,88 @@ it('keeps sender and Host defaults aligned and preserves an explicit entropy pre
   expect(policy.dlp.rules).toEqual(defaultRules)
   expect(policy.dlp.rules.highEntropy).toBe(false)
   expect(mergePrivacyPolicy(policy, { dlp: { rules: { highEntropy: true } } }).dlp.rules.highEntropy).toBe(true)
+})
+
+it('defaults to suppressing optional log uploads without changing model input or asking about local reads', () => {
+  expect(defaultPrivacyPolicy()).toMatchObject({
+    officialKernel: { blockSessionLogUpload: true },
+    dlp: { mode: 'off' },
+    environment: { protectSensitivePaths: false },
+  })
+})
+
+function oldPrivacyDefaults() {
+  const config = defaultPrivacyPolicy()
+  config.dlp.mode = 'warn-confirm'
+  config.environment.protectSensitivePaths = true
+  return config
+}
+
+it('migrates stock v1 interaction defaults without overriding unrelated settings', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'privacy-log-default-'))
+  try {
+    const v1 = oldPrivacyDefaults()
+    v1.officialKernel.blockSessionLogUpload = false
+    const path = join(home, 'privacy-shield.json')
+    await writeFile(path, JSON.stringify(v1))
+    expect(readPrivacyPolicy(home).config).toMatchObject({
+      officialKernel: { blockSessionLogUpload: false },
+      dlp: { mode: 'off' },
+      environment: { protectSensitivePaths: false },
+    })
+    await storePrivacyPolicy(home, {})
+    const rewritten = JSON.parse(await readFile(path, 'utf8'))
+    expect(rewritten).toMatchObject({
+      dlp: { mode: 'off' },
+      environment: { protectSensitivePaths: false },
+      settingRevisions: { 'dlp.mode': expect.any(String), 'environment.protectSensitivePaths': expect.any(String) },
+    })
+
+    rewritten.dlp.mode = 'warn-confirm'
+    await writeFile(path, JSON.stringify(rewritten))
+    expect(readPrivacyPolicy(home).config.dlp.mode).toBe('warn-confirm')
+  } finally { await rm(home, { recursive: true, force: true }) }
+})
+
+it('imports release opt-ins and restores their ownership if a newer Runtime apply fails', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'privacy-release-preference-'))
+  try {
+    const path = join(home, 'privacy-shield.json')
+    const legacy = oldPrivacyDefaults()
+    await writeFile(path, JSON.stringify({ ...legacy, interactionPreferences: { dlp: true, sensitiveReads: false },
+      environment: defaultPrivacyPolicy().environment }))
+    const imported = await storePrivacyPolicy(home, {})
+    expect(imported.recovered).toBe(false)
+    expect(imported.config).toMatchObject({ dlp: { mode: 'warn-confirm' }, environment: { protectSensitivePaths: false } })
+    const before = JSON.parse(await readFile(path, 'utf8'))
+    expect(before).not.toHaveProperty('interactionPreferences')
+
+    const failed = await storePrivacyPolicy(home, { dlp: { mode: 'off' } })
+    await restorePrivacyPolicy(home, failed)
+
+    const restored = readPrivacyPolicy(home)
+    expect(restored.config.dlp.mode).toBe('warn-confirm')
+    expect(restored.revisions['dlp.mode']).toBe(before.settingRevisions['dlp.mode'])
+    expect(restored.revisions['dlp.mode']).toEqual(expect.any(String))
+  } finally { await rm(home, { recursive: true, force: true }) }
+})
+
+it('restores ownership of same-value fields from a failed mixed update', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'privacy-noop-owner-'))
+  try {
+    await storePrivacyPolicy(home, { dlp: { mode: 'warn-confirm' } })
+    const before = readPrivacyPolicy(home)
+    const attempted = await storePrivacyPolicy(home, {
+      dlp: { mode: 'warn-confirm' }, officialKernel: { blockSessionLogUpload: false },
+    })
+    const pending = readPrivacyPolicy(home)
+    expect(pending.revisions['dlp.mode']).toBe(attempted.revision)
+    expect(pending.revisions['officialKernel.blockSessionLogUpload']).toBe(attempted.revision)
+    await restorePrivacyPolicy(home, attempted)
+    const after = readPrivacyPolicy(home)
+    expect(after.config).toEqual(before.config)
+    expect(after.revisions).toEqual(before.revisions)
+  } finally { await rm(home, { recursive: true, force: true }) }
 })
 
 it('preserves service registration, nested preset tools, unrelated settings and live changes to other layers', async () => {

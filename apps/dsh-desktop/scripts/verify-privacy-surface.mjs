@@ -318,6 +318,14 @@ try {
   const input = page.locator('[data-composer-card] [data-composer-input][contenteditable="true"]').first()
   const send = page.getByRole('button',{name:/^(发送消息|Send message)$/})
   const warning = page.getByRole('dialog',{name:/发送前请核对敏感信息|Review sensitive information before sending/})
+  const confirmationConfigured = await page.evaluate(async () => (await fetch('/api/dsh-privacy-shield/config', {
+    method: 'PUT', headers: { 'x-dsh-privacy-shield': '1', 'content-type': 'application/json' },
+    body: JSON.stringify({
+      dlp: { mode: 'warn-confirm', bypassForLoopbackModels: false },
+      environment: { protectSensitivePaths: true },
+    }),
+  })).ok)
+  assert.ok(confirmationConfigured, 'confirmation and sensitive reads are explicit test opt-ins')
   for (const [action, name] of [['cancel',/返回编辑|Return to editing/],['redact',/占位脱敏后发送|Send with placeholders/],['original',/原样发送|Send original/]]) {
     activeSend = action
     console.log('Checking send decision', action)

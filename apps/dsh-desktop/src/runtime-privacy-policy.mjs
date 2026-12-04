@@ -24,9 +24,9 @@ export function defaultPrivacyPolicy(communityAvailable = false) {
     },
     environment: {
       envFirewallMode: 'core', allowedEnvKeys: [], extraBlockedEnvPatterns: [],
-      protectSensitivePaths: true, foldUserHomeInPrompts: false,
+      protectSensitivePaths: false, foldUserHomeInPrompts: false,
     },
-    dlp: { mode: 'warn-confirm', rules: {
+    dlp: { mode: 'off', rules: {
       apiKeys: true, privateKeys: true, connectionStrings: true, highEntropy: false, piiAndInternalNet: false,
     }, bypassForLoopbackModels: true },
     ui: { showDockBadge: true },
@@ -79,6 +79,30 @@ function* settingFields(policy, prefix = '') {
 }
 
 const revisionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u
+// The nil UUID identifies settings adopted during bootstrap. Runtime changes
+// are written with their own v4 revisions.
+const bootstrapRevision = '00000000-0000-0000-0000-000000000000'
+const bootstrapInteractionRevisions = {
+  'dlp.mode': bootstrapRevision,
+  'environment.protectSensitivePaths': bootstrapRevision,
+}
+
+function migrateInteractionDefaults(config, settings, defaults, revisions, releasePreferences) {
+  const dlpField = 'dlp.mode'
+  const readsField = 'environment.protectSensitivePaths'
+  // The older builds wrote all default fields on startup. Only exact
+  // legacy defaults without a recorded owner are eligible for migration.
+  if (!revisions[dlpField] && typeof releasePreferences?.dlp !== 'boolean'
+    && isDeepStrictEqual(settings.dlp, { ...defaults.dlp, mode: 'warn-confirm' })) {
+    config.dlp.mode = defaults.dlp.mode
+  }
+  if (!revisions[readsField] && typeof releasePreferences?.sensitiveReads !== 'boolean'
+    && isDeepStrictEqual(settings.environment, { ...defaults.environment, protectSensitivePaths: true })) {
+    config.environment.protectSensitivePaths = defaults.environment.protectSensitivePaths
+  }
+  revisions[dlpField] ??= bootstrapRevision
+  revisions[readsField] ??= bootstrapRevision
+}
 
 // Readers in Electron and the controller never rename a file. The owning
 // Runtime quarantines invalid content while holding the same lock as writers.
@@ -87,22 +111,27 @@ export function readPrivacyPolicy(home, communityAvailable = false) {
   let data
   try { data = readFileSync(join(home, policyFilename), 'utf8') }
   catch (error) {
-    if (error.code === 'ENOENT') return { config: defaults, revisions: {}, missing: true, recovered: false }
+    if (error.code === 'ENOENT') {
+      return { config: defaults, revisions: { ...bootstrapInteractionRevisions }, missing: true, recovered: false }
+    }
     throw error
   }
   try {
     const parsed = JSON.parse(data)
     if (parsed.version !== 1) throw new TypeError('Invalid policy version')
-    const { settingRevisions, ...settings } = parsed
+    const { settingRevisions, interactionPreferences, ...settings } = parsed
     const config = mergePrivacyPolicy(defaults, settings)
     const revisions = {}
     for (const field of settingFields(config)) {
       const id = isSettingGroup(settingRevisions) ? settingRevisions[field] : undefined
       if (typeof id === 'string' && revisionId.test(id)) revisions[field] = id
     }
-    return { config, revisions, recovered: false }
+    const needsRewrite = Object.hasOwn(parsed, 'interactionPreferences')
+      || !revisions['dlp.mode'] || !revisions['environment.protectSensitivePaths']
+    migrateInteractionDefaults(config, settings, defaults, revisions, interactionPreferences)
+    return { config, revisions, needsRewrite, recovered: false }
   } catch {
-    return { config: defaultPrivacyPolicy(false), revisions: {}, recovered: true }
+    return { config: defaultPrivacyPolicy(false), revisions: { ...bootstrapInteractionRevisions }, recovered: true }
   }
 }
 
@@ -112,10 +141,11 @@ function updatePrivacyPolicyFile(home, communityAvailable, update) {
     const current = readPrivacyPolicy(home, communityAvailable)
     const { config, revisions, revision } = update(current)
     if (current.recovered) await rename(target, target + '.corrupt.' + Date.now() + '.' + randomUUID())
-    if (current.recovered || current.missing || !isDeepStrictEqual(config, current.config) || !isDeepStrictEqual(revisions, current.revisions)) {
+    if (current.recovered || current.missing || current.needsRewrite
+      || !isDeepStrictEqual(config, current.config) || !isDeepStrictEqual(revisions, current.revisions)) {
       await writePrivateJson(target, Object.keys(revisions).length ? { ...config, settingRevisions: revisions } : config)
     }
-    return { config, previous: current.config, revision, recovered: current.recovered }
+    return { config, previous: current.config, previousRevisions: current.revisions, revision, recovered: current.recovered }
   }, { dirMode: 0o700 })
 }
 
@@ -135,17 +165,18 @@ export function storePrivacyPolicy(home, change, communityAvailable = false) {
   })
 }
 
-function undoUnchangedSettings(current, previous, attempted, revisions, revision, prefix = '') {
+function undoUnchangedSettings(current, previous, attempted, revisions, transaction, prefix = '') {
   const policy = { ...current }
   for (const [key, value] of Object.entries(attempted)) {
     const earlier = previous[key]
-    if (isDeepStrictEqual(earlier, value)) continue
     const field = prefix + key
     if (isSettingGroup(value)) {
-      policy[key] = undoUnchangedSettings(current[key], earlier, value, revisions, revision, field + '.')
-    } else if (revisions[field] === revision && isDeepStrictEqual(current[key], value)) {
+      policy[key] = undoUnchangedSettings(current[key], earlier, value, revisions, transaction, field + '.')
+    } else if (revisions[field] === transaction.revision && isDeepStrictEqual(current[key], value)) {
       policy[key] = earlier
-      delete revisions[field]
+      const owner = transaction.previousRevisions?.[field]
+      if (owner === undefined) delete revisions[field]
+      else revisions[field] = owner
     }
   }
   return policy
@@ -157,7 +188,7 @@ export function restorePrivacyPolicy(home, transaction, communityAvailable = fal
   return updatePrivacyPolicyFile(home, communityAvailable, current => {
     if (!transaction.revision || current.missing || current.recovered) return current
     const revisions = { ...current.revisions }
-    const config = undoUnchangedSettings(current.config, transaction.previous, transaction.config, revisions, transaction.revision)
+    const config = undoUnchangedSettings(current.config, transaction.previous, transaction.config, revisions, transaction)
     return { config, revisions }
   })
 }

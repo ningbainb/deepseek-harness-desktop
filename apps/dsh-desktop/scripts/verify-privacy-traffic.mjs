@@ -19,6 +19,7 @@ const logPath = join(root, 'probe.log')
 const collector = 'dsh-otel-collector.deepseeksvc.com'
 const marker = 'Privacy transport verification complete.'
 const dlpFixture = 'sk-' + 'synthetic_fixture_'.repeat(3)
+const intentionalFixture = 'sk-' + 'intentional_fixture_'.repeat(3)
 const protectedReply = 'Restored local fixture: '
 const requests = []
 let collectorConnections = 0
@@ -33,10 +34,12 @@ const mock = createServer(async (req, res) => {
   for await (const chunk of req) chunks.push(chunk)
   const body = JSON.parse(Buffer.concat(chunks).toString())
   const modelText = JSON.stringify(body.messages)
-  const privateMarker = modelText.match(/\{\{DSH-SECRET-[a-f0-9]{16}\.\d+\}\}/u)?.[0]
+  const currentText = JSON.stringify(body.messages.findLast(message => message.role === 'user') ?? {})
+  const privateMarker = currentText.match(/\{\{DSH-SECRET-[a-f0-9]{16}\.\d+\}\}/u)?.[0]
   requests.push({ log: Object.hasOwn(body, 'dsh_session_log'), packages: Object.hasOwn(body, 'dsh_plugin_packages'),
     official: typeof req.headers['x-deepseek-harness-user-id'] === 'string', stream: body.stream,
-    projected: Boolean(privateMarker), rawFixtureReachedModel: modelText.includes(dlpFixture) })
+    projected: Boolean(privateMarker), rawFixtureReachedModel: modelText.includes(dlpFixture),
+    intentionalFixtureReachedModel: modelText.includes(intentionalFixture) })
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   const send = (type, value) => res.write('event: ' + type + '\ndata: ' + JSON.stringify({ type, ...value }) + '\n\n')
   send('message_start', { message: { id: 'msg_privacy_fixture', model: body.model, type: 'message', role: 'assistant', content: [],
@@ -92,8 +95,20 @@ try {
     const selection = await rpc(page, 'session.selectModel', { sessionId, provider: 'deepseek-official', model: model.id })
     assert.equal(selection.selected.model, model.id)
   }
+  const defaultPolicy = await page.evaluate(async () => {
+    const headers = { 'x-dsh-privacy-shield': '1', 'content-type': 'application/json' }
+    const updated = await fetch('/api/dsh-privacy-shield/config', {
+      method: 'PUT', headers, body: JSON.stringify({ dlp: { bypassForLoopbackModels: false } }),
+    })
+    if (!updated.ok) throw new Error('DLP fixture policy failed: ' + updated.status)
+    const response = await fetch('/api/dsh-privacy-shield/state', { headers })
+    return (await response.json()).effectivePolicy
+  })
+  assert.equal(defaultPolicy.dlp.mode, 'off')
+  assert.equal(defaultPolicy.environment.protectSensitivePaths, false)
+  assert.equal(defaultPolicy.officialKernel.blockSessionLogUpload, true)
   const reply = await rpc(page, 'session.prompt', { sessionId, requestId: crypto.randomUUID(), mode: 'queue',
-    content: [{ type: 'text', text: 'Reply to this local privacy transport test.' }] })
+    content: [{ type: 'text', text: 'Reply to this local privacy transport test using this intended sample: ' + intentionalFixture }] })
   assert.equal(reply.accepted, true)
   let streamed = false
   for (let i = 0; i < 60; i++) {
@@ -102,10 +117,11 @@ try {
     await delay(500)
   }
   assert.ok(streamed, 'official provider must consume the local Messages SSE stream')
+  assert.ok(requests.some(req => req.intentionalFixtureReachedModel), 'default policy preserves data the user intentionally supplied')
   await page.evaluate(async () => {
     const response = await fetch('/api/dsh-privacy-shield/config', {
       method: 'PUT', headers: { 'x-dsh-privacy-shield': '1', 'content-type': 'application/json' },
-      body: JSON.stringify({ dlp: { mode: 'reversible-redact', bypassForLoopbackModels: false } }),
+      body: JSON.stringify({ dlp: { mode: 'reversible-redact' } }),
     })
     if (!response.ok) throw new Error('DLP fixture policy failed: ' + response.status)
   })

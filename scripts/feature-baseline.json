@@ -787,6 +787,8 @@
         "privacy-pem-scan-preserves-surrounding-instructions-and-entropy-is-opt-in",
         "privacy-environment-references-pass-without-outbound-approval",
         "privacy-exact-documentation-placeholders-pass-without-outbound-approval",
+        "privacy-defaults-block-session-logs-without-masking-user-input-or-adding-approvals",
+        "privacy-default-upgrade-and-rollback-preserve-setting-revisions-and-release-opt-ins",
         "privacy-tool-and-history-text-is-masked-without-repeated-approval",
         "privacy-update-rollback-preserves-other-committed-settings",
         "privacy-dock-settings-and-audit",
