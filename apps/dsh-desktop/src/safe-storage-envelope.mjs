@@ -2,20 +2,9 @@ import { runOrderedFileTransaction, writePrivateJson } from './atomic-write-adap
 
 const VERSION = 1
 
-/** Return the committed result even if the SDK cannot remove its lock afterward. */
-export async function runSafeStorageTransaction(path, perform) {
-  let result
-  let committed = false
-  try {
-    return await runOrderedFileTransaction(path, async lockedPath => {
-      result = await perform(lockedPath)
-      committed = true
-      return result
-    }, { dirMode: 0o700 })
-  } catch (error) {
-    if (!committed) throw error
-    return result
-  }
+/** Keep private store results after the callback has completed under the lock. */
+export function runSafeStorageTransaction(path, perform) {
+  return runOrderedFileTransaction(path, perform, { dirMode: 0o700, isCommitted: () => true })
 }
 
 export function decryptSafeStorageEnvelope(safeStorage, content) {

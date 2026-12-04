@@ -1,7 +1,6 @@
-import { mkdir, readFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { readFile } from 'node:fs/promises'
 
-import { withFileLock, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { withWritableFileLock, writeJsonAtomic } from './atomic-write-adapter.mjs'
 import {
   DEFAULT_UPDATE_CHANNEL,
   normalizeUpdateChannel,
@@ -52,7 +51,7 @@ export class DesktopUpdateChannelStore {
   #confirmBeta
   #withLock
 
-  constructor(path, { onCommit, onLockCleanupError, confirmBeta, withLock = withFileLock } = {}) {
+  constructor(path, { onCommit, onLockCleanupError, confirmBeta, withLock } = {}) {
     if (typeof path !== 'string' || path.length === 0) {
       throw new TypeError('update channel preferences path is required')
     }
@@ -68,9 +67,9 @@ export class DesktopUpdateChannelStore {
    * A prerelease installer may seed Beta on a truly fresh install, while every
    * existing or damaged preference stays conservatively on Stable.
    */
-  async #read({ tolerateReadErrors = false } = {}) {
+  async #read({ path = this.path, tolerateReadErrors = false } = {}) {
     try {
-      return { raw: JSON.parse(await readFile(this.path, 'utf8')), exists: true }
+      return { raw: JSON.parse(await readFile(path, 'utf8')), exists: true }
     } catch (error) {
       if (error?.code === 'ENOENT') return { exists: false }
       if (tolerateReadErrors || error instanceof SyntaxError) return { exists: true }
@@ -98,29 +97,24 @@ export class DesktopUpdateChannelStore {
 
   #commit(change, { onlyIfMissing = false } = {}) {
     const operation = this.#writeQueue.then(async () => {
-      await mkdir(dirname(this.path), { recursive: true })
       const requireConfirmation = !onlyIfMissing && change.channel === 'beta' && this.#confirmBeta
-      const write = async (approved) => {
-        let committed
-        try {
-          return await this.#withLock(this.path, async () => {
-            const { raw, exists } = await this.#read()
-            if (onlyIfMissing && exists) return preferencesFrom(raw, exists)
-            const currentChannel = normalizeUpdateChannelPreference(raw).channel
-            if (requireConfirmation && currentChannel === 'stable' && !approved) return undefined
-            const channel = change.channel ?? currentChannel
-            const downloadRoute = change.downloadRoute ?? parseUpdateDownloadRoute(raw?.downloadRoute)
-            const document = { schemaVersion: 1, channel, ...(downloadRoute ? { downloadRoute } : {}) }
-            await writeJsonAtomic(this.path, document, { mode: 0o600 })
-            committed = preferencesFrom(document, true)
-            return committed
-          })
-        } catch (error) {
-          if (!committed) throw error
-          // Lock cleanup can fail after the settings file has been replaced.
-          this.#onLockCleanupError?.(error)
-          return committed
-        }
+      const write = async approved => {
+        const result = await withWritableFileLock(this.path, async path => {
+          const { raw, exists } = await this.#read({ path })
+          if (onlyIfMissing && exists) return { preferences: preferencesFrom(raw, exists) }
+          const currentChannel = normalizeUpdateChannelPreference(raw).channel
+          if (requireConfirmation && currentChannel === 'stable' && !approved) return undefined
+          const channel = change.channel ?? currentChannel
+          const downloadRoute = change.downloadRoute ?? parseUpdateDownloadRoute(raw?.downloadRoute)
+          const document = { schemaVersion: 1, channel, ...(downloadRoute ? { downloadRoute } : {}) }
+          await writeJsonAtomic(path, document, { mode: 0o600 })
+          return { preferences: preferencesFrom(document, true), saved: true }
+        }, {
+          withLock: this.#withLock,
+          isCommitted: result => result?.saved === true,
+          onLockCleanupError: this.#onLockCleanupError,
+        })
+        return result?.preferences
       }
       let next = await write(false)
       if (!next) {

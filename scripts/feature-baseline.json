@@ -1358,6 +1358,7 @@
         "late-updater-errors-preserve-the-downloaded-install-action",
         "desktop-update-cooldown-writes-for-one-path-follow-request-order",
         "update-channel-and-download-route-publish-one-committed-preference-snapshot",
+        "desktop-file-lock-cleanup-preserves-committed-results-and-original-operation-errors",
         "beta-transition-confirmation-uses-the-current-committed-channel",
         "offline-update-check-deferred-without-failure",
         "update-diagnostics-instance-first-summary"

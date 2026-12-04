@@ -116,37 +116,31 @@ function restoreQqBotSection(original, published, current) {
 export async function applyQqBotProfileEnabled({ profileDir, enabled }) {
   if (typeof profileDir !== 'string' || profileDir.length === 0) throw new TypeError('profileDir is required')
   const target = join(profileDir, 'cordis.patch.yml')
-  let rollback
-  try {
-    return await runOrderedFileTransaction(target, async patchPath => {
-      const previous = await readFileIfPresent(patchPath)
-      const original = previous?.toString('utf8') ?? ''
-      const published = mergeQqBotPatch(original, Boolean(enabled))
-      if (published === original) return undefined
-      const publishedBytes = Buffer.from(published)
-      await writeFileAtomic(patchPath, publishedBytes, { mode: 0o600 })
-      rollback = () => runOrderedFileTransaction(target, async lockedPath => {
-        const current = await readFileIfPresent(lockedPath)
-        if (current === undefined ? previous === undefined : previous?.equals(current)) return
-        if (current?.equals(publishedBytes)) {
-          if (previous === undefined) await rm(lockedPath)
-          else await writeFileAtomic(lockedPath, previous, { mode: 0o600 })
-          return
-        }
+  return runOrderedFileTransaction(target, async patchPath => {
+    const previous = await readFileIfPresent(patchPath)
+    const original = previous?.toString('utf8') ?? ''
+    const published = mergeQqBotPatch(original, Boolean(enabled))
+    if (published === original) return undefined
+    const publishedBytes = Buffer.from(published)
+    await writeFileAtomic(patchPath, publishedBytes, { mode: 0o600 })
+
+    return () => runOrderedFileTransaction(target, async lockedPath => {
+      const current = await readFileIfPresent(lockedPath)
+      if (current === undefined ? previous === undefined : previous?.equals(current)) return false
+      if (current?.equals(publishedBytes)) {
+        if (previous === undefined) await rm(lockedPath)
+        else await writeFileAtomic(lockedPath, previous, { mode: 0o600 })
+      } else {
         const text = current?.toString('utf8')
         if (text === undefined || !current.equals(Buffer.from(text)) || previous && !previous.equals(Buffer.from(original))) {
           throw new RestoreProfileConflict('QQ Bot profile patch changed after activation')
         }
         const restored = restoreQqBotSection(original, published, text)
         await writeFileAtomic(lockedPath, restored, { mode: 0o600 })
-      })
-      return rollback
-    })
-  } catch (error) {
-    // The SDK can report a lock-cleanup error after the patch was published.
-    if (!rollback) throw error
-    return rollback
-  }
+      }
+      return true
+    }, { isCommitted: Boolean })
+  }, { isCommitted: Boolean })
 }
 
 export async function setQqBotProfileEnabled(options) {

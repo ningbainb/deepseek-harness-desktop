@@ -4,6 +4,7 @@ import { mkdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { runBestEffort } from './best-effort-events.mjs'
 import { runOrderedFileOperation } from './ordered-file-operation.mjs'
 
 export { runOrderedFileOperation, withFileLock, writeFileAtomic }
@@ -23,16 +24,40 @@ async function replaceFile(path, content, options) {
   }
 }
 
-/** Prepare the parent before locking a writable file. */
-export async function withWritableFileLock(path, perform, { dirMode, signal } = {}) {
+/** Keep the operation error, or a caller-acknowledged result, if SDK cleanup fails. */
+export async function withWritableFileLock(path, perform, {
+  dirMode, signal, withLock = withFileLock, isCommitted, onLockCleanupError,
+} = {}) {
   signal?.throwIfAborted()
   await mkdir(dirname(path), { recursive: true, mode: dirMode })
-  return withFileLock(path, () => perform(path), { signal })
+  let outcome
+  try {
+    return await withLock(path, async () => {
+      try {
+        const value = await perform(path)
+        outcome = { ok: true, value }
+        return value
+      } catch (error) {
+        outcome = { ok: false, error }
+        throw error
+      }
+    }, { signal })
+  } catch (error) {
+    if (!outcome) throw error
+    if (outcome.ok || !Object.is(error, outcome.error)) {
+      runBestEffort(() => onLockCleanupError?.(error))
+    }
+    if (!outcome.ok) throw outcome.error
+    if (isCommitted?.(outcome.value)) return outcome.value
+    throw error
+  }
 }
 
 /** Run a state transition in request order under the same lock across processes. */
-export async function runOrderedFileTransaction(path, perform, { dirMode, signal } = {}) {
-  const locked = absolute => withWritableFileLock(absolute, perform, { dirMode, signal })
+export async function runOrderedFileTransaction(path, perform, options) {
+  const lockOptions = { ...options }
+  const { signal } = lockOptions
+  const locked = absolute => withWritableFileLock(absolute, perform, lockOptions)
   if (!signal) return runOrderedFileOperation(path, locked)
   if (signal.aborted) throw signal.reason
 

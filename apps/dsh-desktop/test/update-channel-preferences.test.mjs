@@ -145,6 +145,44 @@ test('a lock cleanup error cannot hide an already committed preference', async t
   assert.equal(published[0].downloadRoute, 'cdn')
 })
 
+test('an update preference cleanup reporter cannot turn a saved setting into an error', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-update-preference-cleanup-reporter-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const path = join(directory, 'update-channel-preferences.json')
+  const committed = []
+  const store = new DesktopUpdateChannelStore(path, {
+    async withLock(file, write) {
+      await withFileLock(file, write)
+      throw new Error('cleanup failed')
+    },
+    onLockCleanupError() { throw new Error('reporter failed') },
+    onCommit: next => committed.push(next),
+  })
+
+  assert.equal(await store.saveDownloadRoute('cdn'), 'cdn')
+  assert.equal(await store.loadDownloadRoute(), 'cdn')
+  assert.deepEqual(committed, [await store.loadPreferences()])
+})
+
+test('Beta confirmation is not shown if its preliminary lock cannot be cleaned up', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-update-preference-confirm-cleanup-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const path = join(directory, 'update-channel-preferences.json')
+  const cleanupError = new Error('cleanup failed')
+  let prompts = 0
+  const store = new DesktopUpdateChannelStore(path, {
+    async withLock(file, write) {
+      await withFileLock(file, write)
+      throw cleanupError
+    },
+    confirmBeta: () => { prompts += 1; return true },
+  })
+
+  await assert.rejects(store.save('beta'), error => error === cleanupError)
+  assert.equal(prompts, 0)
+  assert.equal(await store.load(), 'stable')
+})
+
 test('the queued Beta choice confirms the current saved channel and preserves changes during the dialog', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-update-preference-confirm-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
