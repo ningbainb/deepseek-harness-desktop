@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash, randomBytes } from 'node:crypto'
-import { EventEmitter } from 'node:events'
+import { EventEmitter, getEventListeners } from 'node:events'
 import { copyFile, mkdtemp, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import * as nativeFs from 'node:fs/promises'
-import { basename, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
@@ -302,6 +302,44 @@ test('managed Git installs only after staged archive and post-extract version ve
   }
 })
 
+test('managed Git leaves no close listeners on the staged archive after extracting many entries', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-many-entries-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const files = Object.fromEntries(Array.from({ length: 20 }, (_, index) => [
+    `PortableGit/doc/${index}.txt`,
+    [strToU8(`entry ${index}`), { level: index % 2 === 0 ? 0 : 6 }],
+  ]))
+  const archive = portableGitZip(files)
+  const archivePath = join(root, 'portable-git.zip')
+  await writeFile(archivePath, archive)
+  let closeListeners
+  const installed = await installManagedGitArchive({
+    userDataDirectory: join(root, 'user-data'),
+    archivePath,
+    release: releaseFor(archive),
+    fs: {
+      ...nativeFs,
+      async open(path, flags, ...args) {
+        const handle = await nativeFs.open(path, flags, ...args)
+        if (basename(path) === 'archive.zip' && flags === 'r') {
+          const close = handle.close
+          handle.close = () => {
+            closeListeners = getEventListeners(handle, 'close').length
+            return close.call(handle)
+          }
+        }
+        return handle
+      },
+    },
+    spawn: successfulGitSpawn(VERSION),
+  })
+  assert.equal(closeListeners, 0)
+  const docDirectory = join(dirname(dirname(installed.executablePath)), 'doc')
+  for (const index of [0, 1, 18, 19]) {
+    assert.equal(await readFile(join(docDirectory, `${index}.txt`), 'utf8'), `entry ${index}`)
+  }
+})
+
 test('managed Git refuses to activate staged ZIP contents modified after verification', async t => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-changing-zip-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -340,6 +378,42 @@ test('managed Git refuses to activate staged ZIP contents modified after verific
   assert.equal(replaced, true)
   assert.equal(await readFile(join(paths.installDirectory, 'legacy.txt'), 'utf8'), 'existing installation')
   assert.equal((await readdir(paths.rootDirectory)).some(entry => entry.startsWith('.stage-')), false)
+})
+
+test('managed Git rejects extra archive bytes after opening and before extracting entries', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-growing-zip-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const userDataDirectory = join(root, 'user-data')
+  const archive = portableGitZip()
+  const archivePath = join(root, 'portable-git.zip')
+  await writeFile(archivePath, archive)
+  let grew = false
+  await assert.rejects(installManagedGitArchive({
+    userDataDirectory,
+    archivePath,
+    release: releaseFor(archive),
+    fs: {
+      ...nativeFs,
+      async open(path, flags, ...args) {
+        assert.notEqual(flags, 'wx', 'an oversized archive must be rejected before extracting files')
+        const handle = await nativeFs.open(path, flags, ...args)
+        if (basename(path) === 'archive.zip' && flags === 'r') {
+          const originalStat = handle.stat.bind(handle)
+          handle.stat = async (...options) => {
+            const result = await originalStat(...options)
+            if (!grew) {
+              await nativeFs.appendFile(path, 'unexpected trailing byte')
+              grew = true
+            }
+            return result
+          }
+        }
+        return handle
+      },
+    },
+    spawn: () => assert.fail('an oversized archive must never run'),
+  }), { code: 'MANAGED_GIT_ARCHIVE_SIZE_MISMATCH' })
+  assert.equal(grew, true)
 })
 
 test('managed Git leaves current absent when post-extract Git identity verification fails', async () => {

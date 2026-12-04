@@ -3,7 +3,7 @@ import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { inspectManagedGitZip } from '../src/managed-git.mjs'
 import { inspectPresetZip } from '../src/presets/preset-archive.mjs'
-import { readZipCentralEntries, zipCentralEntries } from '../src/zip-central-directory.mjs'
+import { readZipCentralEntries, readZipChunks, zipCentralEntries } from '../src/zip-central-directory.mjs'
 
 const testFormat = {
   label: 'fixture ZIP', missingDirectory: 'missing fixture directory',
@@ -50,6 +50,34 @@ test('managed releases accept explicit directory records while presets require f
     { name: 'docs/readme.txt', directory: false },
   ])
   assert.throws(() => inspectPresetZip(archive), { name: 'TypeError', message: 'preset archive path traversal is not allowed: docs/' })
+})
+
+test('payload chunks continue from short reads without passing the end of the requested range', async () => {
+  const bytes = Buffer.from('prefix payload suffix')
+  const reads = []
+  const handle = {
+    async read(buffer, offset, length, position) {
+      reads.push([position, length])
+      return { bytesRead: bytes.copy(buffer, offset, position, position + Math.min(2, length)) }
+    },
+  }
+  const chunks = []
+  for await (const chunk of readZipChunks(handle, { start: 7, length: 7, chunkBytes: 3 })) chunks.push(chunk)
+  assert.equal(Buffer.concat(chunks).toString(), 'payload')
+  assert.deepEqual(reads, [[7, 3], [9, 3], [11, 3], [13, 1]])
+})
+
+test('payload chunks do not yield bytes after cancellation during a pending file read', async () => {
+  const controller = new AbortController()
+  const reason = new Error('fixture cancelled')
+  const handle = {
+    async read() {
+      controller.abort(reason)
+      return { bytesRead: 1 }
+    },
+  }
+  const chunks = readZipChunks(handle, { length: 2, signal: controller.signal })
+  await assert.rejects(chunks.next(), reason)
 })
 
 test('an incomplete archive reports the error of the selected reader', () => {

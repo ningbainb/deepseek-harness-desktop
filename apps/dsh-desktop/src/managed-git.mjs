@@ -1,4 +1,4 @@
-import { readZipCentralEntries, readZipRegion, zipCentralEntries } from './zip-central-directory.mjs'
+import { readZipCentralEntries, readZipChunks, readZipRegion, zipCentralEntries } from './zip-central-directory.mjs'
 import { isPlainRecord } from './plain-record.mjs'
 import { writeFileChunk } from './write-file-chunk.mjs'
 import { spawn as nodeSpawn } from 'node:child_process'
@@ -808,8 +808,8 @@ async function extractManagedGitEntry(archiveHandle, entry, destination, fs) {
   let written = 0
   try {
     if (entry.compressedSize > 0) {
-      const input = archiveHandle.createReadStream({
-        start: entry.dataStart, end: entry.dataStart + entry.compressedSize - 1, autoClose: false,
+      const input = readZipChunks(archiveHandle, {
+        start: entry.dataStart, length: entry.compressedSize,
       })
       const consume = async chunks => {
         for await (const chunk of chunks) {
@@ -951,7 +951,8 @@ export async function installManagedGitArchive({
         archivePath: stagedArchive,
         expectedSha256: normalizedRelease.archive.sha256,
         expectedBytes: normalizedRelease.archive.bytes,
-        createReadStream: () => archiveHandle.createReadStream({ start: 0, autoClose: false }),
+        // Probe one byte past the expected end to detect growth after stat.
+        createReadStream: () => readZipChunks(archiveHandle, { length: normalizedRelease.archive.bytes + 1 }),
       })
       const entries = await readManagedGitZip(archiveHandle, normalizedRelease.archive.bytes)
       await extractManagedGitZip({ archiveHandle, entries, release: normalizedRelease, destinationDirectory: stagedInstallDirectory, fs })

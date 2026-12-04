@@ -60,6 +60,20 @@ export function* zipCentralEntries(buffer, maxEntries, format) {
   yield* parseZipDirectory(buffer.subarray(info.centralOffset, info.centralOffset + info.centralSize), info, format)
 }
 
+/** Read a payload range from a borrowed handle without attaching stream listeners or closing it. */
+export async function* readZipChunks(handle, { start = 0, length, chunkBytes = 64 * 1024, signal }) {
+  const end = start + length
+  for (let position = start; position < end;) {
+    signal?.throwIfAborted()
+    const buffer = Buffer.allocUnsafe(Math.min(chunkBytes, end - position))
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
+    signal?.throwIfAborted()
+    if (bytesRead === 0) return
+    position += bytesRead
+    yield buffer.subarray(0, bytesRead)
+  }
+}
+
 export async function readZipRegion(handle, start, length, format, signal) {
   signal?.throwIfAborted()
   const buffer = Buffer.allocUnsafe(length)

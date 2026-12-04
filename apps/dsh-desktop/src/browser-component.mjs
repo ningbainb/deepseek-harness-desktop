@@ -7,7 +7,7 @@ import { Unzip, UnzipInflate } from 'fflate'
 
 import { boundedResponseChunks, discardResponseBody, fetchResponseUntilAbort, ResponseBodyLimitError } from './bounded-response-body.mjs'
 import { writeFileChunk } from './write-file-chunk.mjs'
-import { readZipCentralEntries } from './zip-central-directory.mjs'
+import { readZipCentralEntries, readZipChunks } from './zip-central-directory.mjs'
 
 // Component .asar resources are opaque payload files, including while incomplete
 // or damaged. Electron's documented original-fs bypasses its virtual archive
@@ -130,10 +130,9 @@ async function extractBrowserZipEntries(handle, original, archiveSize, entries, 
   const archiveHash = expectedArchive && createHash('sha256')
   try {
     let receivedBytes = 0
-    for await (const chunk of handle.createReadStream({
-      start: 0, end: archiveSize - 1, autoClose: false, highWaterMark: ZIP_CHUNK_BYTES, signal,
+    for await (const chunk of readZipChunks(handle, {
+      length: archiveSize, chunkBytes: ZIP_CHUNK_BYTES, signal,
     })) {
-      signal?.throwIfAborted()
       archiveHash?.update(chunk)
       receivedBytes += chunk.byteLength
       unzip.push(chunk, receivedBytes === archiveSize)
