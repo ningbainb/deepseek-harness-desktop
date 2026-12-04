@@ -80,14 +80,15 @@ export async function verifyInstalledUpdateDownload({ appPath, userData, dshHome
   try {
     const env = { ...setupEnvironment, DSH_HOME: dshHome, DSH_DESKTOP_USER_DATA: userData,
       DSH_DESKTOP_DISABLE_UPDATES: '0', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1',
-      DSH_TELEMETRY_DISABLED: '1' }
-    application = await electron.launch({ executablePath: appPath, cwd: dirname(appPath), env, timeout: 120_000 })
-    const page = await application.firstWindow({ timeout: 120_000 })
-    await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
+      DSH_DESKTOP_UPDATE_MIRRORS: 'off', DSH_TELEMETRY_DISABLED: '1' }
+    // An installed build can start its automatic check before the renderer is ready.
+    // Block public update hosts from process start. The fixture redirects before DNS.
+    const args = ['--no-proxy-server', '--host-resolver-rules=MAP github.com ~NOTFOUND, MAP *.github.com ~NOTFOUND, MAP *.githubusercontent.com ~NOTFOUND']
+    application = await electron.launch({ executablePath: appPath, args, cwd: dirname(appPath), env, timeout: 120_000 })
     const actualVersion = await application.evaluate(({ app, session }, { url, releasePrefix }) => {
       const filter = { urls: ['https://github.com/*'] }
       for (const partition of ['electron-updater', 'dsh-network-update-probe']) {
-        session.fromPartition(partition).webRequest.onBeforeRequest(filter, (details, reply) => {
+        session.fromPartition(partition, { cache: false }).webRequest.onBeforeRequest(filter, (details, reply) => {
           const target = new URL(details.url)
           if (!target.pathname.startsWith(releasePrefix)) return reply({ cancel: true })
           reply({ redirectURL: url + target.pathname })
@@ -96,6 +97,8 @@ export async function verifyInstalledUpdateDownload({ appPath, userData, dshHome
       return app.getVersion()
     }, { url: 'http://127.0.0.1:' + server.address().port, releasePrefix: releasesPath })
     assert.equal(actualVersion, previousVersion)
+    const page = await application.firstWindow({ timeout: 120_000 })
+    await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
     await page.evaluate(async () => {
       await window.dshDesktop.setUpdateDownloadRoute('github')
       await window.dshDesktop.checkForUpdates()
