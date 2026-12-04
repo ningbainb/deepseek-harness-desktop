@@ -7096,7 +7096,7 @@
       "path": "packages/dsh-web-ui-settings/tests/compat-scope.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 11,
+      "line": 12,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -7105,7 +7105,7 @@
       "path": "packages/dsh-web-ui-settings/tests/compat-scope.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-client-store",
-      "line": 47,
+      "line": 49,
       "typeOnly": false,
       "classification": "public-stable",
       "controlled": false

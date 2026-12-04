@@ -106,6 +106,7 @@
       "features": [
         "session-bound-aside-and-native-composer-delivery-actions",
         "latest-settings-write-wins-with-revision-fence",
+        "settings-bridge-reactivation-loads-current-host-entry-and-cancels-retired-work",
         "rc2-profile-settings-legacy-alias-read-write-without-scope-expansion",
         "chatgpt-login-polls-until-terminal-state",
         "cancelled-login-response-isolation",

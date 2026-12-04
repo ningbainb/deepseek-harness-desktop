@@ -113,6 +113,22 @@ export function resolveNamespaceEntry(entry: string): string | undefined {
   return undefined
 }
 
+/** Translate a settings alias to the entry used by the official form directory. */
+export function resolveSettingsProfileEntry(namespace: string): string {
+  const resolved = resolveNamespaceEntry(namespace) ?? namespace
+  return Object.hasOwn(PROFILE_SETTINGS_NAMESPACE_ALIASES, resolved) ? PROFILE_SETTINGS_NAMESPACE_ALIASES[resolved]! : resolved
+}
+
+function exposedNamespaceNames(namespace: string): string[] {
+  return namespace === 'community-plugins' ? [namespace, 'ui-community-plugins'] : [namespace]
+}
+
+/** Match a bridge view in caller, allowlist, then official profile order. */
+export function resolveSettingsNamespaceCandidates(namespace: string): string[] {
+  const canonical = resolveNamespaceEntry(namespace) ?? namespace
+  return [...new Set([namespace, ...exposedNamespaceNames(canonical), resolveSettingsProfileEntry(namespace)])]
+}
+
 /**
  * Compose the effective bridge allowlist.
  * @param userEntries - normalized web_settings_namespaces entries; the empty
@@ -127,10 +143,9 @@ export function composeAllowlist(userEntries: readonly string[], registered: rea
   const resolved = new Set<string>()
   for (const entry of requested) {
     const ns = resolveNamespaceEntry(entry)
-    if (ns !== undefined) resolved.add(ns)
+    if (ns !== undefined) for (const name of exposedNamespaceNames(ns)) resolved.add(name)
   }
   const registeredSet = new Set(registered)
-  if (resolved.has('community-plugins')) resolved.add('ui-community-plugins')
   return [...resolved].filter(ns => registeredSet.has(ns)).sort()
 }
 

@@ -8,10 +8,12 @@
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
 import type { ConfigForm as SettingsScope } from '@deepseek-ai/dsh-client-ui-settings/client'
 import type { SettingsScopeSnapshot } from '../src/client/compat-settings-scope.ts'
-import { createCompatScope, isLoopbackHostname } from '../src/client/compat-settings-scope.ts'
+import { createCompatScope, isLoopbackHostname, WebUiSettingsBinder } from '../src/client/compat-settings-scope.ts'
 import { WEB_UI_SETTINGS_BRIDGE_PREFIX } from '../src/protocol.ts'
+import { makeBridgeHandlers } from '../src/bridge.ts'
 
 // The rc.6 runtime client bundle registers itself through the GUI module
 // loader, so importing its value under vitest yields no exports. Provide a
@@ -82,6 +84,12 @@ function fakeFetch(handler: (url: string, init: RequestInit) => Promise<unknown>
     return { ok: true, status: 200, json: async () => payload } as unknown as Response
   }) as unknown as typeof fetch
   return { fetchFn, handler: spy }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>(accept => { resolve = accept })
+  return { promise, resolve }
 }
 
 const ready = <T>(value: T, revision = 1): SettingsScopeSnapshot<T> => ({
@@ -163,6 +171,68 @@ describe('createCompatScope', () => {
     expect(primary.sets).toEqual([['enabled', false]])
   })
 
+  it('keeps a loading official scope authoritative and skips unnecessary bridge refreshes', async () => {
+    const primary = fakePrimary<{ enabled: boolean }>({ ...unavailable(), status: 'loading' })
+    const { fetchFn, handler } = fakeFetch(async () => describeResult([]))
+    const scope = createCompatScope({ namespace: 'task-board', primary: primary.scope, fetchFn })
+    await scope.load()
+    expect(await scope.set('enabled', false)).toBe(true)
+    primary.update({ status: 'ready', writable: true, value: { enabled: false } })
+    await scope.load()
+    expect(primary.sets).toEqual([['enabled', false]])
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it('loads a fresh bridge snapshot when the official scope becomes unavailable again', async () => {
+    const primary = fakePrimary<{ enabled: boolean }>(unavailable())
+    const pending = deferred<unknown>()
+    let reads = 0
+    const { fetchFn, handler } = fakeFetch(async url => {
+      if (!url.endsWith('/describe')) throw new Error('Unexpected bridge write while resuming')
+      if (++reads === 1) return describeResult([bridgeView('task-board', { enabled: true }, 3)])
+      return pending.promise
+    })
+    const scope = createCompatScope({ namespace: 'task-board', primary: primary.scope, fetchFn })
+    await vi.waitFor(() => expect(scope.getSnapshot().revision).toBe(3))
+    primary.update(ready({ enabled: false }, 4))
+    primary.update(unavailable())
+
+    expect(scope.getSnapshot()).toMatchObject({ status: 'loading', writable: false })
+    expect(await scope.set('enabled', false)).toBe(false)
+    pending.resolve(describeResult([bridgeView('task-board', { enabled: false }, 8)]))
+    await vi.waitFor(() => expect(scope.getSnapshot().revision).toBe(8))
+    expect(handler).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops queued bridge edits on handoff and reports a write the host already accepted', async () => {
+    const primary = fakePrimary<{ enabled: boolean }>(unavailable())
+    const started = deferred<void>()
+    const finish = deferred<void>()
+    let writes = 0
+    const { fetchFn } = fakeFetch(async url => {
+      if (url.endsWith('/describe')) return describeResult([bridgeView('task-board', { enabled: true }, 3)])
+      writes++
+      started.resolve()
+      await finish.promise
+      return { ok: true, value: bridgeView('task-board', { enabled: false }, 4) }
+    })
+    const scope = createCompatScope({ namespace: 'task-board', primary: primary.scope, fetchFn })
+    await vi.waitFor(() => expect(scope.getSnapshot().revision).toBe(3))
+    const sent = scope.set('enabled', false)
+    await started.promise
+    const queued = scope.set('enabled', true)
+    primary.update(ready({ enabled: true }, 12))
+    finish.resolve()
+
+    expect(await Promise.all([sent, queued])).toEqual([true, false])
+    expect(writes).toBe(1)
+    expect(scope.getSnapshot()).toEqual(primary.scope.getSnapshot())
+    await scope.dispose()
+    primary.update(ready({ enabled: false }, 13))
+    expect(scope.getSnapshot().revision).toBe(12)
+    expect(await scope.set('enabled', false)).toBe(false)
+  })
+
   it('routes writes through the bridge when it took over', async () => {
     const primary = fakePrimary<{ enabled: boolean }>(unavailable())
     const mutateCalls: Array<{ url: string; body: Record<string, unknown> }> = []
@@ -212,6 +282,28 @@ describe('createCompatScope', () => {
     expect(scope.getSnapshot().value).toEqual({ enabled: false, nested: {} })
   })
 
+  it('does not retarget a queued edit if a different bridge namespace appears at the same revision', async () => {
+    const primary = fakePrimary<{ enabled: boolean }>(unavailable())
+    const refreshing = deferred<void>()
+    const finish = deferred<unknown>()
+    let reads = 0
+    const { fetchFn, handler } = fakeFetch(url => {
+      if (!url.endsWith('/describe')) throw new Error('Queued edit reached a different namespace')
+      if (++reads === 1) return describeResult([bridgeView('task-board', { enabled: true }, 1)])
+      refreshing.resolve()
+      return finish.promise
+    })
+    const scope = createCompatScope({ namespace: 'task-board', primary: primary.scope, fetchFn })
+    await vi.waitFor(() => expect(scope.getSnapshot().revision).toBe(1))
+    const refresh = scope.load()
+    await refreshing.promise
+    const save = scope.mutate([{ op: 'set', path: ['enabled'], value: false }], 1)
+    finish.resolve(describeResult([bridgeView('ui-task-board', { enabled: true }, 1)]))
+    await refresh
+    expect(await save).toBe(false)
+    expect(handler).toHaveBeenCalledTimes(2)
+  })
+
   it('does not publish superseded writes over a newer slider value and carries the revision forward', async () => {
     const primary = fakePrimary<{ blur: number }>(unavailable())
     let releaseFirst!: () => void
@@ -236,6 +328,33 @@ describe('createCompatScope', () => {
     expect(revisions).toEqual([1, 2])
     expect(published).toEqual([0])
     expect(scope.getSnapshot().revision).toBe(3)
+  })
+
+  it('takes ownership of nested settings operations before they enter the bridge queue', async () => {
+    const primary = fakePrimary<{ filter: { labels: string[] } }>(unavailable())
+    const firstEntered = deferred<void>()
+    const finishFirst = deferred<void>()
+    const writes: Array<{ ops: unknown[] }> = []
+    const { fetchFn } = fakeFetch(async (url, init) => {
+      if (url.endsWith('/describe')) return describeResult([bridgeView('task-board', { filter: { labels: [] } }, 1)])
+      const request = JSON.parse(String(init.body))
+      writes.push(request)
+      if (writes.length === 1) {
+        firstEntered.resolve()
+        await finishFirst.promise
+      }
+      return { ok: true, value: bridgeView('task-board', {}, writes.length + 1) }
+    })
+    const scope = createCompatScope({ namespace: 'task-board', primary: primary.scope, fetchFn })
+    await vi.waitFor(() => expect(scope.getSnapshot().status).toBe('ready'))
+    const first = scope.set('other', true)
+    await firstEntered.promise
+    const value = { labels: ['original'] }
+    const second = scope.mutate([{ op: 'set', path: ['filter'], value }])
+    value.labels[0] = 'edited later'
+    finishFirst.resolve()
+    await Promise.all([first, second])
+    expect(writes[1]?.ops).toEqual([{ op: 'set', path: ['filter'], value: { labels: ['original'] } }])
   })
 
   it('fences a refresh that began before a newer local edit', async () => {
@@ -302,6 +421,109 @@ describe('createCompatScope', () => {
     await vi.waitFor(() => { expect(scope.getSnapshot().status).toBe('unavailable') })
     expect(scope.getSnapshot().status).toBe('unavailable')
   })
+
+  it('cancels a pending bridge read when the official scope takes over', async () => {
+    const primary = fakePrimary<{ enabled: boolean }>(unavailable())
+    const entered = deferred<void>()
+    let oldSignal: AbortSignal | null | undefined
+    let reads = 0
+    const { fetchFn } = fakeFetch((_url, init) => {
+      if (++reads > 1) return describeResult([bridgeView('task-board', { enabled: false }, 15)])
+      oldSignal = init.signal
+      entered.resolve()
+      return new Promise((_, reject) => oldSignal?.addEventListener('abort', () => reject(oldSignal?.reason), { once: true }))
+    })
+    const scope = createCompatScope({ namespace: 'task-board', primary: primary.scope, fetchFn })
+    await entered.promise
+    primary.update(ready({ enabled: true }, 12))
+    expect(oldSignal?.aborted).toBe(true)
+    primary.update(unavailable())
+    await vi.waitFor(() => expect(scope.getSnapshot().revision).toBe(15))
+    await scope.dispose()
+  })
+
+  it('recovers from malformed successful bridge responses without authorizing a write', async () => {
+    const primary = fakePrimary<{ enabled: boolean }>(unavailable())
+    let payload: unknown = { ok: true, value: { namespaces: {}, writable: true } }
+    const { fetchFn } = fakeFetch(() => payload)
+    const scope = createCompatScope({ namespace: 'task-board', primary: primary.scope, fetchFn })
+    await scope.load()
+    expect(scope.getSnapshot()).toMatchObject({ status: 'unavailable', writable: false })
+    expect(await scope.set('enabled', true)).toBe(false)
+    payload = describeResult([bridgeView('task-board', { enabled: true }, 4)])
+    await scope.load()
+    expect(scope.getSnapshot().revision).toBe(4)
+  })
+
+  it('keeps undecodable bridge state unavailable until a fresh view passes the decoder', async () => {
+    const primary = fakePrimary<{ enabled: boolean }>(unavailable())
+    let section: unknown = { enabled: 'invalid' }
+    const { fetchFn } = fakeFetch(() => describeResult([bridgeView('task-board', section, 3)]))
+    const scope = createCompatScope({ namespace: 'task-board', primary: primary.scope, fetchFn,
+      decode(value) {
+        if (typeof (value as { enabled: unknown }).enabled !== 'boolean') throw new Error('Bad field')
+        return value as { enabled: boolean }
+      },
+    })
+    await scope.load()
+    expect(scope.getSnapshot()).toMatchObject({ status: 'unavailable', writable: false })
+    section = { enabled: true }
+    await scope.load()
+    expect(scope.getSnapshot().value).toEqual(section)
+  })
+})
+
+it.each([
+  ['model-preferences', 'ui-model-preferences', 'ui-model-preferences'],
+  ['community-plugins', 'web-ui-community-plugins', 'ui-community-plugins'],
+])('serves and refreshes the actual Host entry for %s before disposing both subscriptions', async (namespace, directoryId, hostId) => {
+  const ctx = new Context()
+  const primary = fakePrimary<{ enabled: boolean }>(unavailable())
+  const get = vi.fn(() => primary.scope)
+  let notify: ((entry?: string) => void) | undefined
+  ctx.provide('configForms', { get } as never)
+  ctx.provide('connection', { isLoopback: true } as never)
+  ctx.provide('remote', {
+    $on(_event: string, callback: (entry?: string) => void) {
+      notify = callback
+      return () => { notify = undefined }
+    },
+  } as never)
+  let revision = 1
+  let enabled = true
+  const mutate = vi.fn(async (_ns: string, ops: Array<{ value: boolean }>, expectedRevision?: number) => {
+    expect(expectedRevision).toBe(revision)
+    enabled = ops[0]?.value ?? enabled
+    revision++
+  })
+  const bridge = makeBridgeHandlers({ readSettingsYaml: () => '', settings: {
+    describe: () => [bridgeView(hostId, { enabled }, revision)],
+    mutate,
+    writable: true,
+  } as never })
+  const { fetchFn, handler } = fakeFetch((url, init) => url.endsWith('/describe')
+    ? bridge.describe()
+    : bridge.mutate(JSON.parse(String(init.body))))
+  vi.stubGlobal('fetch', fetchFn)
+  try {
+    const scope = new WebUiSettingsBinder(ctx).bind<{ enabled: boolean }>({ namespace })
+    await vi.waitFor(() => expect(scope.getSnapshot().revision).toBe(1))
+    expect(get).toHaveBeenCalledWith(directoryId)
+    revision = 2
+    notify?.(hostId)
+    await vi.waitFor(() => expect(scope.getSnapshot().revision).toBe(2))
+    expect(await scope.set('enabled', false)).toBe(true)
+    expect(mutate).toHaveBeenCalledExactlyOnceWith(hostId, [{ op: 'set', path: ['enabled'], value: false }], 2)
+    expect(handler).toHaveBeenCalledTimes(3)
+
+    await ctx.fiber.dispose()
+    expect(notify).toBeUndefined()
+    primary.update(ready({ enabled: false }, 10))
+    expect(scope.getSnapshot().revision).toBe(3)
+  } finally {
+    await ctx.fiber.dispose()
+    vi.unstubAllGlobals()
+  }
 })
 
 describe('isLoopbackHostname', () => {
