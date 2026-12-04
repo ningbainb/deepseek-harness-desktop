@@ -1277,9 +1277,11 @@ async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manife
 
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
   if (beforeManifestWrite) await beforeManifestWrite({ before: previousManifest, after: manifestText })
-  let changed = await writeIfChanged(join(profileDir, 'cordis.yml'), ROOT_CONFIG)
-  changed = (await updateDesktopPatchFiles({ dshHome, profileDir, includeHome: preserveUserProfile }, current =>
-    planDesktopProfilePatch({ dshHome, profileDir, current, manifest, existing, previousRecords, mode, resolveQqBotEnabled }))) || changed
+  let changed = await updateDesktopPatchFiles({ dshHome, profileDir, includeHome: preserveUserProfile }, async current => {
+    const rootChanged = await writeIfChanged(join(profileDir, 'cordis.yml'), ROOT_CONFIG)
+    const plan = await planDesktopProfilePatch({ dshHome, profileDir, current, manifest, existing, previousRecords, mode, resolveQqBotEnabled })
+    return { ...plan, changed: rootChanged || plan.changed }
+  })
   changed = (await writeIfChanged(join(profileDir, 'pnpm-workspace.yaml'), WORKSPACE_CONFIG)) || changed
   const before = await readFileIfPresent(manifestPath, 'utf8')
   if (before !== previousManifest) {

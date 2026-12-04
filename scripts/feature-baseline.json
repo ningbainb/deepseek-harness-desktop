@@ -1509,6 +1509,7 @@
         "qqbot-profile-mutations-resume-pending-home-patch-publication",
         "plugin-profile-publication-retains-rollback-handles-after-lock-cleanup-failure",
         "home-to-profile-patch-moves-recover-after-process-interruption-and-preserve-conflicting-edits",
+        "malformed-home-publication-records-preserve-profile-and-enter-settings-review",
         "managed-profile-patch-preserves-yaml-marker-text-and-comments",
         "legacy-and-market-skin-reconciliation-preserves-yaml-block-scalar-values",
         "legacy-skin-loader-migration-uses-yaml-structure-and-keeps-user-text-and-nested-config",

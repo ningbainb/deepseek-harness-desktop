@@ -8871,7 +8871,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
       "operation": "ensureDesktopProfile",
-      "count": 13
+      "count": 16
     },
     {
       "category": "profile-home",

@@ -4,8 +4,8 @@ import { basename, join } from 'node:path'
 import { runOrderedFileTransaction, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
 import { HOME_PATCH_PUBLICATION_FILENAME as journalFilename, PROFILE_PATCH_FILENAME as patchFilename } from './desktop-profile-patch-contract.mjs'
 import { isPlainRecord } from './plain-record.mjs'
-import { RestoreProfileConflict, runProfileManifestPublication } from './profile-files.mjs'
-import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
+import { InvalidProfileFile, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication } from './profile-files.mjs'
+import { readFileIfPresent } from './read-file-if-present.mjs'
 
 const digestFormat = /^[a-f0-9]{64}$/u
 
@@ -21,20 +21,29 @@ function isDigest(value) {
   return value === null || typeof value === 'string' && digestFormat.test(value)
 }
 
+class InvalidPatchPublication extends RestoreProfileConflict {
+  code = 'PROFILE_PATCH_PUBLICATION_INVALID'
+
+  constructor(cause) {
+    super('Desktop patch publication record is invalid', { cause })
+  }
+}
+
 async function readPublication(path) {
   let publication
   try {
-    publication = await readJsonIfPresent(path)
+    const bytes = await readRegularProfileFile(path, 'Expected a regular Home patch publication record', true)
+    if (bytes === undefined) return undefined
+    publication = JSON.parse(bytes.toString('utf8'))
   } catch (error) {
-    if (error instanceof SyntaxError) throw new RestoreProfileConflict('Desktop patch publication record is invalid', { cause: error })
+    if (error instanceof SyntaxError || error instanceof InvalidProfileFile) throw new InvalidPatchPublication(error)
     throw error
   }
-  if (publication === undefined) return undefined
   if (!isPlainRecord(publication) || publication.version !== 1 || !isDesktopProfileName(publication.profile)
     || !isDigest(publication.profileBefore) || !isDigest(publication.homeBefore)
     || typeof publication.profileAfter !== 'string' || typeof publication.homeAfter !== 'string'
     || publication.homeBefore === digest(publication.homeAfter)) {
-    throw new RestoreProfileConflict('Desktop patch publication record is invalid')
+    throw new InvalidPatchPublication()
   }
   return publication
 }

@@ -68,6 +68,7 @@ test('fallback reasons drive the startup window and notifications from the same 
     assert.ok(presentation.message)
     assert.ok(presentation.guidance)
     assert.equal(presentation.skipRepair, ['missing-credentials', 'no-model', 'unsupported-tools'].includes(reason))
+    assert.equal(presentation.notifyInForeground, reason === 'settings-recovery-required')
   }
   const incomplete = directStartupPresentation('ready-builtins', 'rollback-failed')
   assert.equal(incomplete.heading, '插件回滚未完成')

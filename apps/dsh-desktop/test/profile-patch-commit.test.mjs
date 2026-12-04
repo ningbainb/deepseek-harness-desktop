@@ -11,6 +11,7 @@ import { promisify } from 'node:util'
 import test from 'node:test'
 import { parse } from 'yaml'
 import { withFileLock } from '../src/atomic-write-adapter.mjs'
+import { HOME_PATCH_PUBLICATION_FILENAME } from '../src/desktop-profile-patch-contract.mjs'
 import { applyQqBotProfileEnabled, readQqBotPatchEnabled } from '../src/extensions/qqbot-profile-patch.mjs'
 import { createDesktopStartupMigrations } from '../src/desktop-startup-migrations.mjs'
 import { DesktopV53Migration } from '../src/desktop-v42-migration.mjs'
@@ -141,6 +142,68 @@ function profileMoves(text) {
   return parse(text).flatMap(row => row.insert ?? []).filter(row => row.id === 'move-once')
 }
 
+for (const kind of ['dangling link', 'directory', 'damaged JSON', 'invalid schema']) {
+  test(`a ${kind} Home publication record blocks Profile configuration writes and preserves recovery evidence`, async t => {
+    const fixture = await migrationFixture(t)
+    const home = fixture.options.dshHome
+    const profile = join(home, 'profiles', 'desktop')
+    const journal = join(home, HOME_PATCH_PUBLICATION_FILENAME)
+    const damaged = kind === 'invalid schema' ? '{"version":1,"profile":"../elsewhere"}' : '{"version":'
+    const linkTarget = join(home, 'missing-journal-target')
+    const rootConfig = join(profile, 'cordis.yml')
+    const previousRootConfig = '# Preserve the saved root configuration while recovery is unresolved\n[]\n'
+    await writeFile(rootConfig, previousRootConfig)
+    if (kind === 'dangling link') {
+      await fs.mkdir(linkTarget)
+      await fs.symlink(linkTarget, journal, process.platform === 'win32' ? 'junction' : 'dir')
+      await fs.rmdir(linkTarget)
+    } else if (kind === 'directory') {
+      await fs.mkdir(journal)
+    } else {
+      await writeFile(journal, damaged)
+    }
+
+    const isInvalidPublication = error => isDesktopProfileWriteConflict(error)
+      && error.code === 'PROFILE_PATCH_PUBLICATION_INVALID'
+    await assert.rejects(resumeDesktopPatchPublication(home), isInvalidPublication)
+    await assert.rejects(ensureDesktopProfile(fixture.options), isInvalidPublication)
+    await assert.rejects(withDesktopProfilePatchWriter(home, profile, () => assert.fail('writer must not run')),
+      isInvalidPublication)
+    assert.equal(await readFile(fixture.profilePath, 'utf8'), fixture.profileBefore)
+    assert.equal(await readFile(fixture.homePath, 'utf8'), fixture.homeBefore)
+    assert.equal(await readFile(rootConfig, 'utf8'), previousRootConfig)
+    if (kind === 'dangling link') assert.equal(await fs.readlink(journal), linkTarget)
+    if (kind === 'directory') assert.ok((await fs.lstat(journal)).isDirectory())
+    if (kind === 'damaged JSON' || kind === 'invalid schema') assert.equal(await readFile(journal, 'utf8'), damaged)
+
+    await fs.rename(journal, `${journal}.preserved`)
+    await ensureDesktopProfile(fixture.options)
+    assert.equal(profileMoves(await readFile(fixture.profilePath, 'utf8')).length, 1)
+    assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+  })
+}
+
+test('Home publication I/O failures retain the original filesystem diagnostic', async t => {
+  const fixture = await migrationFixture(t)
+  const home = fixture.options.dshHome
+  const journal = join(home, HOME_PATCH_PUBLICATION_FILENAME)
+  const blocked = Object.assign(new Error('fixture denied access to a regular record'), { code: 'EACCES' })
+  await writeFile(journal, '{}')
+  const read = fs.readFile
+  const reader = t.mock.method(fs, 'readFile', (path, options) => {
+    if (path === journal) return Promise.reject(blocked)
+    return read(path, options)
+  })
+  try {
+    await assert.rejects(resumeDesktopPatchPublication(home), error => error === blocked)
+  } finally {
+    reader.mock.restore()
+  }
+  assert.equal(await readFile(journal, 'utf8'), '{}')
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), fixture.profileBefore)
+  assert.equal(await readFile(fixture.homePath, 'utf8'), fixture.homeBefore)
+})
+
 async function terminateDuringPublication(t, fixture, target, operation = 'rename') {
   const source = `
     import fs from 'node:fs/promises'
@@ -192,6 +255,16 @@ test('Home rows stay in place when planning the destination Profile fails', asyn
     ...fixture.options,
     resolveQqBotEnabled() { throw new Error('fixture cannot prepare profile') },
   }), error => error.cause?.message === 'fixture cannot prepare profile')
+  assert.equal(await readFile(fixture.homePath, 'utf8'), fixture.homeBefore)
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), fixture.profileBefore)
+})
+
+test('Home rows stay in place when the Profile root configuration cannot be written', async t => {
+  const fixture = await migrationFixture(t)
+  const rootConfig = join(fixture.options.dshHome, 'profiles', 'desktop', 'cordis.yml')
+  await rm(rootConfig)
+  await fs.mkdir(rootConfig)
+  await assert.rejects(ensureDesktopProfile(fixture.options), { code: 'EISDIR' })
   assert.equal(await readFile(fixture.homePath, 'utf8'), fixture.homeBefore)
   assert.equal(await readFile(fixture.profilePath, 'utf8'), fixture.profileBefore)
 })

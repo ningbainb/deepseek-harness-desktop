@@ -5,6 +5,7 @@ import { runOrderedFileTransaction } from './atomic-write-adapter.mjs'
 import { readFileIfPresent } from './read-file-if-present.mjs'
 
 export class RestoreProfileConflict extends Error {}
+export class InvalidProfileFile extends Error {}
 export const STAGED_PROFILE_CONFLICT = 'PLUGIN_STAGED_CONFIGURATION_CHANGED'
 
 export function hasStagedProfileConflict(error) {
@@ -67,7 +68,7 @@ export async function pathExists(path) {
 export async function readRegularProfileFile(path, invalidFileMessage, optional = false) {
   try {
     const entry = await fs.lstat(path)
-    if (!entry.isFile() || entry.isSymbolicLink()) throw new Error(invalidFileMessage)
+    if (!entry.isFile() || entry.isSymbolicLink()) throw new InvalidProfileFile(invalidFileMessage)
     return await fs.readFile(path)
   } catch (error) {
     if (optional && error.code === 'ENOENT') return undefined

@@ -115,7 +115,7 @@ import {
   AutomaticRepairRunner,
   discoverAutomaticRepairCommands,
 } from './automatic-repair-runner.mjs'
-import { projectDirectStartupState } from './repair-state.mjs'
+import { directStartupFallbackCopy, projectDirectStartupState } from './repair-state.mjs'
 import {
   AGENT_TEAM_PROFILE_BUNDLE,
   AGENT_TEAM_VERSION,
@@ -3214,6 +3214,7 @@ export async function startElectronApp(metadata) {
         const latestRepair = await repairIncidentStore.latest().catch(() => undefined)
         await notificationService.show(
           builtinsFallbackNotification(latestRepair?.fingerprint, fallbackReason),
+          { force: directStartupFallbackCopy(fallbackReason).notifyInForeground },
         ).catch(() => {})
       }
     },

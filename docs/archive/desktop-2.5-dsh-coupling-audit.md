@@ -1098,7 +1098,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/plugins.test.mjs | 217 | profileDir |
 | profile-home | apps/dsh-desktop/test/preset-service.test.mjs | 2 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/preset-service.test.mjs | 12 | profileDir |
-| profile-home | apps/dsh-desktop/test/profile-patch-commit.test.mjs | 13 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/test/profile-patch-commit.test.mjs | 16 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/profile-patch-commit.test.mjs | 11 | profileDir |
 | profile-home | apps/dsh-desktop/test/profile.test.mjs | 5 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/profile.test.mjs | 81 | ensureDesktopProfile |

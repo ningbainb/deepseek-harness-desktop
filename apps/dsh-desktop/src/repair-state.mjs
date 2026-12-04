@@ -14,8 +14,9 @@ const startupStates = Object.freeze({
   'system-startup-failed': stateCopy('启动未能完成', '启动未能完成', '完整模式和内置模式都无法启动；请查看日志或导出诊断'),
 })
 
-const reasonCopy = (heading, message, guidance, { notificationBody = message, skipRepair = false } = {}) =>
-  Object.freeze({ heading, message, guidance, notificationBody, skipRepair })
+const reasonCopy = (heading, message, guidance, {
+  notificationBody = message, skipRepair = false, notifyInForeground = false,
+} = {}) => Object.freeze({ heading, message, guidance, notificationBody, skipRepair, notifyInForeground })
 
 const rollbackFailedMessage = '部分插件文件未能完全复原。应用已使用内置插件启动。'
 const fallbackReasons = Object.freeze({
@@ -56,7 +57,7 @@ const fallbackReasons = Object.freeze({
   'settings-recovery-required': reasonCopy('设置需要检查',
     '应用已使用内置插件启动，无法确认设置已完整恢复。',
     '请保留现有配置及备份，在设置页导出诊断后再重试。',
-    { notificationBody: '应用已使用内置插件启动。无法确认设置已完整恢复，请保留现有配置及备份，在设置页导出诊断后再重试。' }),
+    { notificationBody: '应用已使用内置插件启动。无法确认设置已完整恢复，请保留现有配置及备份，在设置页导出诊断后再重试。', notifyInForeground: true }),
   'rollback-failed': reasonCopy('插件回滚未完成', rollbackFailedMessage,
     '可在设置页导出脱敏诊断了解详情，必要时手动恢复插件目录。',
     { notificationBody: `${rollbackFailedMessage}可在设置页导出脱敏诊断了解详情。` }),
