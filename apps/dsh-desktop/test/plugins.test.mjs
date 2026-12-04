@@ -1096,6 +1096,40 @@ for (const operation of ['reconcileCompatibility', 'enterSafeMode']) {
   })
 }
 
+test('safe mode publication and rollback acknowledge manifest changes completed before lock cleanup fails', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-cleanup-outcome-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const manifestPath = join(profileDir, 'package.json')
+  const lockPath = manifestPath + '.lock'
+  const dependency = '@community/example'
+  const original = JSON.stringify({ dependencies: { [dependency]: '1.0.0' }, dsh: { profile: { bundles: [dependency] } } })
+  await writeFile(manifestPath, original)
+  const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {} })
+  const remove = fsPromises.rm
+  let cleanupFailures = 0
+  const fault = t.mock.method(fsPromises, 'rm', async (path, options) => {
+    if (path !== lockPath) return remove(path, options)
+    // Represent an error returned by the lock helper after native removal.
+    await remove(path, options)
+    cleanupFailures += 1
+    throw new Error('synthetic manifest lock cleanup failure')
+  })
+  syncBuiltinESMExports()
+
+  try {
+    const transaction = await manager.enterSafeMode()
+    assert.equal(transaction.result.changed, true)
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')).dependencies, {})
+    assert.equal(await transaction.rollback(), true)
+    assert.equal(await transaction.rollback(), false)
+    assert.equal(await readFile(manifestPath, 'utf8'), original)
+    assert.equal(cleanupFailures, 2)
+  } finally {
+    fault.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
 test('safe mode rollback preserves a newer profile preference', async t => {
   const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-safe-mode-rollback-'))
   t.after(() => rm(profileDir, { recursive: true, force: true }))

@@ -1,8 +1,17 @@
 import fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
-import { dirname } from 'node:path'
+import { dirname, join } from 'node:path'
+import { runOrderedFileTransaction } from './atomic-write-adapter.mjs'
 
 export class RestoreProfileConflict extends Error {}
+
+/** Serialize profile publications and keep the result once the writer has finished. */
+export function runProfileManifestPublication(profileDir, publish, onLockCleanupError) {
+  return runOrderedFileTransaction(join(profileDir, 'package.json'), publish, {
+    isCommitted: () => true,
+    onLockCleanupError,
+  })
+}
 
 /** Inspect the entry itself, including links whose targets are missing. */
 export async function lstatIfPresent(path) {

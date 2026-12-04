@@ -201,6 +201,8 @@
 
 131. Desktop 原子写入适配器负责区分锁内操作结果与清理故障。业务异常保留原值，业务所有者根据完成结果确认是否已经提交。更新偏好的原生确认继续在文件锁外等待，下载线路读取锁内最新版本。
 
+132. 插件事务通过 Profile 清单发布入口保全已写入的结果和回滚句柄。暂存事务以 COMMITTED 或 ROLLED_BACK 日志作为完成依据。清理前将活动标记原子改名到事务目录外，目录部分删除不会丢失启动重试依据。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

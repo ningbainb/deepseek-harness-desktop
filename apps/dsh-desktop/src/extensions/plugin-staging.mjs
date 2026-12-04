@@ -18,8 +18,8 @@ import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:p
 import { isScalar, parseDocument, visit } from 'yaml'
 
 import { UserPluginArchive } from '../user-plugin-archive.mjs'
-import { runOrderedFileTransaction, writeFileAtomic } from '../atomic-write-adapter.mjs'
-import { lstatIfPresent, pathExists, readRegularProfileFile, RestoreProfileConflict, syncDirectory, writeDurableJournal } from '../profile-files.mjs'
+import { writeFileAtomic } from '../atomic-write-adapter.mjs'
+import { lstatIfPresent, pathExists, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication, syncDirectory, writeDurableJournal } from '../profile-files.mjs'
 
 export const PLUGIN_TRANSACTION_SCHEMA_VERSION = 1
 
@@ -63,6 +63,8 @@ const LINEAR_PHASES = Object.freeze([
 const LINEAR_NEXT = new Map(LINEAR_PHASES.slice(0, -1).map((phase, index) => [phase, LINEAR_PHASES[index + 1]]))
 const ID_PATTERN = /^tx-[a-f0-9-]{36}$/u
 const ACTIVE_FILE = 'active.json'
+const CLEANUP_FILE_PREFIX = '.cleanup-'
+const TERMINAL_PHASES = new Set(['COMMITTED', 'ROLLED_BACK', 'FAILED'])
 const JOURNAL_FILE = 'plugin-transaction.json'
 const STAGE_DIRECTORY = 'stage'
 const BACKUP_DIRECTORY = 'backup'
@@ -285,7 +287,7 @@ export class StagedPluginTransaction {
 }
 
 export class PluginStagingManager {
-  constructor({ profileDir, transactionRoot, onPhase = () => {} } = {}) {
+  constructor({ profileDir, transactionRoot, onPhase = () => {}, onLockCleanupError } = {}) {
     if (typeof profileDir !== 'string' || profileDir.length === 0) throw new TypeError('profileDir is required')
     this.profileDir = resolve(profileDir)
     this.transactionRoot = resolve(transactionRoot ?? join(dirname(this.profileDir), '.plugin-transactions'))
@@ -298,6 +300,7 @@ export class PluginStagingManager {
     if (typeof onPhase !== 'function') throw new TypeError('onPhase must be a function')
     this.activePath = join(this.transactionRoot, ACTIVE_FILE)
     this.onPhase = onPhase
+    this.onLockCleanupError = onLockCleanupError
     this.queue = Promise.resolve()
   }
 
@@ -357,17 +360,22 @@ export class PluginStagingManager {
     }
   }
 
-  async #readActive() {
-    const status = await lstatIfPresent(this.activePath)
+  async #readTransactionMarker(path) {
+    const status = await lstatIfPresent(path)
     if (status === undefined) return undefined
     if (!status.isFile() || status.isSymbolicLink()) throw new Error('plugin transaction lock is invalid')
     let marker
     try {
-      marker = JSON.parse(await readFile(this.activePath, 'utf8'))
+      marker = JSON.parse(await readFile(path, 'utf8'))
     } catch (error) {
       throw new Error('plugin transaction lock is unreadable', { cause: error })
     }
-    return this.#readJournal(assertTransactionId(marker?.transactionId))
+    return assertTransactionId(marker?.transactionId)
+  }
+
+  async #readActive() {
+    const transactionId = await this.#readTransactionMarker(this.activePath)
+    return transactionId === undefined ? undefined : this.#readJournal(transactionId)
   }
 
   async #clearActive(transactionId) {
@@ -378,12 +386,47 @@ export class PluginStagingManager {
     await syncDirectory(this.transactionRoot)
   }
 
+  #cleanupMarkerPath(transactionId) {
+    return join(this.transactionRoot, CLEANUP_FILE_PREFIX + assertTransactionId(transactionId) + '.json')
+  }
+
+  async #finishRetiredCleanup(transactionId) {
+    const markerPath = this.#cleanupMarkerPath(transactionId)
+    const markedId = await this.#readTransactionMarker(markerPath)
+    if (markedId === undefined) return
+    if (markedId !== transactionId) throw new Error('plugin cleanup marker does not match its transaction')
+    await rm(this.transactionDirectory(transactionId), { recursive: true, force: true })
+    await rm(markerPath, { force: true })
+    await syncDirectory(this.transactionRoot)
+  }
+
+  async #discardTransactionFiles(transactionId) {
+    const active = await this.#readActive()
+    if (active?.transactionId !== transactionId || !TERMINAL_PHASES.has(active.phase)) {
+      throw new Error('plugin transaction must own a terminal journal before cleanup')
+    }
+    // Keep the cleanup marker outside the directory being removed, so even a
+    // partial recursive deletion cannot erase the only record needed to retry.
+    await rename(this.activePath, this.#cleanupMarkerPath(transactionId))
+    await syncDirectory(this.transactionRoot)
+    await this.#finishRetiredCleanup(transactionId)
+  }
+
+  async #resumeRetiredCleanup(activeId) {
+    for (const name of await readdir(this.transactionRoot)) {
+      if (!name.startsWith(CLEANUP_FILE_PREFIX) || !name.endsWith('.json')) continue
+      const transactionId = name.slice(CLEANUP_FILE_PREFIX.length, -'.json'.length)
+      if (transactionId === activeId || !ID_PATTERN.test(transactionId)) continue
+      await this.#finishRetiredCleanup(transactionId).catch(() => {})
+    }
+  }
+
   async #advance(transactionId, phase, activationBaseline) {
     if (!PHASES.has(phase)) throw new TypeError('plugin transaction phase is invalid')
     const journal = await this.#readJournal(transactionId)
     const expected = LINEAR_NEXT.get(journal.phase)
     const rollback = phase === 'ROLLING_BACK'
-      && !['COMMITTED', 'ROLLED_BACK', 'FAILED'].includes(journal.phase)
+      && !TERMINAL_PHASES.has(journal.phase)
     const rolledBack = phase === 'ROLLED_BACK' && journal.phase === 'ROLLING_BACK'
     const failedBeforeActivation = phase === 'FAILED'
       && LINEAR_PHASES.indexOf(journal.phase) <= LINEAR_PHASES.indexOf('RUNTIME_STOPPING')
@@ -476,8 +519,7 @@ export class PluginStagingManager {
       throw new Error('an activated plugin transaction must be rolled back through its profile archive')
     }
     await this.#advance(transactionId, 'FAILED')
-    await this.#clearActive(transactionId)
-    await rm(this.transactionDirectory(transactionId), { recursive: true, force: true })
+    await this.#discardTransactionFiles(transactionId)
     return true
   }
 
@@ -549,8 +591,8 @@ export class PluginStagingManager {
     try {
       // pnpm can write fresh relative references using the stage as its base.
       await normalizeLocalDependencyPaths(stageDir, stageDir)
-      archiveTransaction = await runOrderedFileTransaction(join(this.profileDir, 'package.json'), () =>
-        this.#publishStagedProfile(journal, stageDir))
+      archiveTransaction = await runProfileManifestPublication(this.profileDir,
+        () => this.#publishStagedProfile(journal, stageDir), this.onLockCleanupError)
     } catch (error) {
       try {
         const active = await this.#readActive()
@@ -596,11 +638,9 @@ export class PluginStagingManager {
         active = false
         try {
           await archiveTransaction.commit()
-          await manager.#clearActive(transactionId)
-          await rm(manager.transactionDirectory(transactionId), { recursive: true, force: true })
+          await manager.#discardTransactionFiles(transactionId)
         } catch {
-          // The durable COMMITTED journal and active marker intentionally stay
-          // behind. recover() will finish this idempotent cleanup next boot.
+          // Startup can resume the terminal journal or the retired cleanup marker.
         }
         return true
       },
@@ -609,9 +649,9 @@ export class PluginStagingManager {
         await manager.advance(transactionId, 'ROLLING_BACK')
         await archiveTransaction.rollback()
         await manager.advance(transactionId, 'ROLLED_BACK')
-        await manager.#clearActive(transactionId)
-        await rm(manager.transactionDirectory(transactionId), { recursive: true, force: true })
         active = false
+        // Cleanup may be retried, but the live environment is already restored.
+        await manager.#discardTransactionFiles(transactionId).catch(() => {})
         return true
       },
     })
@@ -625,6 +665,7 @@ export class PluginStagingManager {
     return this.#enqueue(async () => {
       await mkdir(this.transactionRoot, { recursive: true })
       const active = await this.#readActive()
+      await this.#resumeRetiredCleanup(active?.transactionId)
       if (active === undefined) return Object.freeze({ recovered: false })
       const transactionArchive = new UserPluginArchive({
         profileDir: this.profileDir,
@@ -654,7 +695,7 @@ export class PluginStagingManager {
       if (legacyArchiveState.active !== undefined) {
         throw new Error('profile archive recovery must finish before plugin staging recovery')
       }
-      if (!['COMMITTED', 'ROLLED_BACK', 'FAILED'].includes(active.phase)) {
+      if (!TERMINAL_PHASES.has(active.phase)) {
         if (completedHealthy) {
           await this.#advance(active.transactionId, 'COMMITTED')
         } else {
@@ -662,8 +703,7 @@ export class PluginStagingManager {
           await this.#advance(active.transactionId, 'ROLLED_BACK')
         }
       }
-      await this.#clearActive(active.transactionId)
-      await rm(this.transactionDirectory(active.transactionId), { recursive: true, force: true })
+      await this.#discardTransactionFiles(active.transactionId)
       return Object.freeze({
         recovered: true,
         transactionId: active.transactionId,

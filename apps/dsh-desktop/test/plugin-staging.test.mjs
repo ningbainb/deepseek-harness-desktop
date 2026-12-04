@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { mkdirSync, rmSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import fsPromises from 'node:fs/promises'
 import { lstat, mkdir, mkdtemp, readFile, readlink, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -11,7 +14,7 @@ import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
 import { setAgentTeamProfileEnabled } from '../src/profile.mjs'
 import { USER_PLUGIN_ARCHIVE_RECOVERY_CODES, UserPluginArchive } from '../src/user-plugin-archive.mjs'
 
-async function fixture({ onPhase } = {}) {
+async function fixture({ onPhase, onLockCleanupError } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-staging-'))
   const profileDir = join(root, 'profiles', 'desktop')
   const transactionRoot = join(root, 'profiles', '.plugin-transactions')
@@ -28,7 +31,7 @@ async function fixture({ onPhase } = {}) {
     version: '1.0.0',
   }))
   const profileArchive = new UserPluginArchive({ profileDir, archiveDir })
-  const manager = new PluginStagingManager({ profileDir, transactionRoot, onPhase })
+  const manager = new PluginStagingManager({ profileDir, transactionRoot, onPhase, onLockCleanupError })
   return { root, profileDir, transactionRoot, archiveDir, profileArchive, manager }
 }
 
@@ -167,6 +170,37 @@ snapshots:
   }
 })
 
+test('staged activation retains the rollback handle if the manifest lock cannot be removed', async t => {
+  let cleanupFaultInstalled = false
+  const cleanupErrors = []
+  const value = await fixture({
+    onLockCleanupError: error => cleanupErrors.push(error),
+    onPhase(event) {
+      if (event.phase !== 'NEW_ENV_ACTIVATED') return
+      const lockPath = join(value.profileDir, 'package.json.lock')
+      rmSync(lockPath)
+      mkdirSync(lockPath)
+      cleanupFaultInstalled = true
+    },
+  })
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const manifestPath = join(value.profileDir, 'package.json')
+  const previousManifest = await readFile(manifestPath)
+  const staged = await prepareChangedStage(value)
+  const transaction = await staged.activate()
+
+  assert.equal(cleanupFaultInstalled, true)
+  assert.deepEqual(cleanupErrors.map(error => error.code), ['ERR_FS_EISDIR'])
+  assert.equal((await value.manager.list())[0].phase, 'NEW_ENV_ACTIVATED')
+  assert.equal(JSON.parse(await readFile(manifestPath, 'utf8')).dependencies['community-plugin'], '2.0.0')
+  await rm(join(value.profileDir, 'package.json.lock'), { recursive: true })
+
+  assert.equal(await transaction.rollback(), true)
+  assert.deepEqual(await readFile(manifestPath), previousManifest)
+  assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
+  assert.deepEqual(await value.manager.list(), [])
+})
+
 test('staged activation commits only after post-activation validation and health', async () => {
   const value = await fixture()
   try {
@@ -192,6 +226,75 @@ test('staged activation commits only after post-activation validation and health
   } finally {
     await rm(value.root, { recursive: true, force: true })
   }
+})
+
+test('a durable staged rollback survives cleanup failure and startup resumes that cleanup', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const manifestPath = join(value.profileDir, 'package.json')
+  const previous = await readFile(manifestPath)
+  const staged = await prepareChangedStage(value)
+  const transaction = await staged.activate()
+  const rename = fsPromises.rename
+  const fault = t.mock.method(fsPromises, 'rename', async (source, target) => {
+    if (source === value.manager.activePath) throw new Error('synthetic active marker cleanup failure')
+    return rename(source, target)
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.equal(await transaction.rollback(), true)
+    assert.equal(await transaction.rollback(), false)
+    assert.equal(await transaction.commit(), false)
+    assert.equal((await value.manager.list())[0].phase, 'ROLLED_BACK')
+    assert.deepEqual(await readFile(manifestPath), previous)
+  } finally {
+    fault.mock.restore()
+    syncBuiltinESMExports()
+  }
+
+  const reopened = new PluginStagingManager({ profileDir: value.profileDir, transactionRoot: value.transactionRoot })
+  assert.deepEqual(await reopened.recover(), {
+    recovered: true, transactionId: transaction.transactionId, previousPhase: 'ROLLED_BACK', outcome: 'rolled-back',
+  })
+  assert.deepEqual(await reopened.list(), [])
+  assert.deepEqual(await reopened.recover(), { recovered: false })
+  assert.deepEqual(await readFile(manifestPath), previous)
+})
+
+test('startup retries retired plugin cleanup after partially removing the transaction directory', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const manifestPath = join(value.profileDir, 'package.json')
+  const original = await readFile(manifestPath)
+  const staged = await prepareChangedStage(value)
+  const transaction = await staged.activate()
+  const retained = value.manager.transactionDirectory(transaction.transactionId)
+  const remove = fsPromises.rm
+  const fault = t.mock.method(fsPromises, 'rm', async (path, options) => {
+    if (path === retained) {
+      await remove(value.manager.journalPath(transaction.transactionId))
+      throw new Error('synthetic partial transaction directory removal')
+    }
+    return remove(path, options)
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.equal(await transaction.rollback(), true)
+    await assert.rejects(lstat(value.manager.activePath), { code: 'ENOENT' })
+    await assert.doesNotReject(lstat(retained))
+    assert.deepEqual(await readFile(manifestPath), original)
+  } finally {
+    fault.mock.restore()
+    syncBuiltinESMExports()
+  }
+
+  const userEdit = Buffer.concat([original, Buffer.from('\n')])
+  await writeFile(manifestPath, userEdit)
+  const reopened = new PluginStagingManager({ profileDir: value.profileDir, transactionRoot: value.transactionRoot })
+  assert.deepEqual(await reopened.recover(), { recovered: false })
+  await assert.rejects(lstat(retained), { code: 'ENOENT' })
+  assert.deepEqual(await reopened.list(), [])
+  assert.deepEqual(await readFile(manifestPath), userEdit)
 })
 
 test('activation rollback restores the exact manifest, lockfile, and dependency tree', async () => {

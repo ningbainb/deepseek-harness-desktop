@@ -6,7 +6,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import semver from 'semver'
 import { parse as parseYaml } from 'yaml'
 
-import { runOrderedFileTransaction, writeFileAtomic, writeJsonAtomic, writeOrderedJsonAtomic } from '../atomic-write-adapter.mjs'
+import { writeFileAtomic, writeJsonAtomic, writeOrderedJsonAtomic } from '../atomic-write-adapter.mjs'
 import {
   AGGREGATED_BUNDLES,
   materializeFilesystemPath,
@@ -14,7 +14,7 @@ import {
 } from '../profile.mjs'
 import { DESKTOP_RUNTIME_PACKAGE_POLICY, PACKAGE_OWNERSHIP } from '../runtime-package-policy.mjs'
 import { LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE } from '../profile-nbfast-migration.mjs'
-import { RestoreProfileConflict } from '../profile-files.mjs'
+import { RestoreProfileConflict, runProfileManifestPublication } from '../profile-files.mjs'
 import { assertExternalPluginDescriptor, externalPluginInstallIdentity } from '../external-plugin-source.mjs'
 import { assessPluginCompatibility } from './plugin-compatibility.mjs'
 import { PluginRegistry } from './plugin-registry.mjs'
@@ -584,6 +584,7 @@ export class PluginManager {
     pathEntries = [],
     environment = undefined,
     beforeMutation = async () => {},
+    onLockCleanupError,
     profileArchive,
     stagingManager,
     runtimeGraphValidator,
@@ -601,6 +602,7 @@ export class PluginManager {
     this.environment = environment === undefined ? undefined : { ...environment }
     if (typeof beforeMutation !== 'function') throw new TypeError('beforeMutation must be a function')
     this.beforeMutation = beforeMutation
+    this.onLockCleanupError = onLockCleanupError
     if (profileArchive !== undefined && typeof profileArchive.begin !== 'function') {
       throw new TypeError('profileArchive must provide begin()')
     }
@@ -902,12 +904,12 @@ export class PluginManager {
 
   async #writeCompatibilityLock(inventory, expectedProfile) {
     const lock = createDesktopPluginsLock(inventory)
-    await runOrderedFileTransaction(join(this.profileDir, 'package.json'), async () => {
+    await runProfileManifestPublication(this.profileDir, async () => {
       if (!sameProfileSnapshot(await captureProfileSnapshot(this.profileDir), expectedProfile)) {
         throw new RestoreProfileConflict('plugin profile changed during compatibility inspection')
       }
       await writeOrderedJsonAtomic(join(this.profileDir, 'desktop-plugins.lock.json'), lock)
-    })
+    }, this.onLockCleanupError)
     return lock
   }
 
@@ -1116,7 +1118,7 @@ export class PluginManager {
   }
 
   #restoreProfileTransaction(snapshot, expectedProfile, onProfileWrite) {
-    return runOrderedFileTransaction(join(this.profileDir, 'package.json'), async () => {
+    return runProfileManifestPublication(this.profileDir, async () => {
       let previousLock
       if (expectedProfile !== undefined || onProfileWrite !== undefined) {
         const current = await captureProfileSnapshot(this.profileDir)
@@ -1126,16 +1128,16 @@ export class PluginManager {
         previousLock = current.lock
       }
       await this.#restoreProfileSnapshot(snapshot, { verifyAfterInstall: expectedProfile !== undefined, previousLock, onProfileWrite })
-    })
+    }, this.onLockCleanupError)
   }
 
   async #publishProfileChange(snapshot, manifest, operation) {
     const profileAfter = Object.freeze({ manifest: `${JSON.stringify(manifest, null, 2)}\n`, lock: snapshot.lock })
-    await runOrderedFileTransaction(join(this.profileDir, 'package.json'), async path => {
+    await runProfileManifestPublication(this.profileDir, async path => {
       const current = await captureProfileSnapshot(this.profileDir)
       if (!sameProfileSnapshot(current, snapshot)) throw new RestoreProfileConflict(`plugin profile changed during ${operation}`)
       await writeFileAtomic(path, profileAfter.manifest, { mode: 0o666 })
-    })
+    }, this.onLockCleanupError)
     return profileAfter
   }
 

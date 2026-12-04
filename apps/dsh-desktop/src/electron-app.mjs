@@ -1662,8 +1662,12 @@ export async function startElectronApp(metadata) {
   await logStore.append(
     `[runtime] immutable baseline ready packages=${Object.keys(runtimeBaseline.packages).length} fingerprint=${runtimeBaseline.fingerprint.slice(0, 12)}`,
   )
+  const reportPluginProfileLockCleanup = error => logStore.append(
+    `[plugins] profile write lock cleanup failed: ${error instanceof Error ? error.name : 'unknown'}`,
+  )
   const pluginStagingManager = new PluginStagingManager({
     profileDir: desktopProfileDir,
+    onLockCleanupError: reportPluginProfileLockCleanup,
     onPhase: ({ transactionId, operation, phase }) => logStore.append(
       `[plugin-tx:${transactionId.slice(3)}] operation=${operation} phase=${phase}`,
     ),
@@ -1768,6 +1772,7 @@ export async function startElectronApp(metadata) {
     profileArchive: userPluginArchive,
     stagingManager: pluginStagingManager,
     runtimeGraphValidator: validateDesktopPluginGraph,
+    onLockCleanupError: reportPluginProfileLockCleanup,
     beforeMutation: (event) => pluginRecoveryStore.captureSnapshot({
       kind: 'before-mutation',
       label: event?.name ? `${event.type}: ${event.name}` : event?.type ?? '插件变更前',
