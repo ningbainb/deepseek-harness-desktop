@@ -54,12 +54,21 @@ function ownSftpChannel(sftp: SFTPWrapper): SftpSession & { end: () => void } {
         reject(failure)
         return
       }
-      const finish: SftpCallback<T> = (error, value) => {
+      const settle: SftpCallback<T> = (error, value) => {
         if (!pending.delete(cancel)) return
         if (error == null) resolve(value as T)
         else reject(error)
       }
-      const cancel = (error: Error): void => finish(error)
+      const finish: SftpCallback<T> = (error, value) => {
+        if (error?.message === 'No response from server' && !('code' in error)) {
+          // ssh2 clears pending requests before emitting the channel EOF in
+          // the same call. A remote SFTP STATUS error always has a code.
+          queueMicrotask(() => settle(error))
+          return
+        }
+        settle(error, value)
+      }
+      const cancel = (error: Error): void => settle(error)
       pending.add(cancel)
       try {
         start(sftp, finish)

@@ -1,4 +1,4 @@
-import { link, lstat, mkdtemp, open, readFile, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdtemp, open, readFile, realpath, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -34,7 +34,7 @@ let destination: string
 let alias: string
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'dsh-ssh-staged-test-'))
+  directory = await realpath(await mkdtemp(join(tmpdir(), 'dsh-ssh-staged-test-')))
   destination = join(directory, 'destination')
   alias = join(directory, 'alias')
 })

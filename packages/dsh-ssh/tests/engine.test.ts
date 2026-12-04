@@ -455,6 +455,30 @@ describe('sftp transfers over the SSH connection', () => {
 
 describe('sftp channel release', () => {
   it.each([
+    [new Error('No response from server'), 'SFTP channel ended before the request completed'],
+    [Object.assign(new Error('No response from server'), { code: 4 }), 'No response from server'],
+  ])('distinguishes ssh2 EOF request cleanup from an explicit SFTP status error', async (error, message) => {
+    const wrapper = new FakeSftp({ statMode: 'file' })
+    wrapper.read = (_handle, _buffer, _offset, _length, _position, finish) => {
+      finish(error)
+      wrapper.emit('end')
+    }
+    const client = { sftp: (callback: (error: undefined, channel: FakeSftp) => void) => callback(undefined, wrapper) } as unknown as Client
+    const engine2 = new SshEngine(store)
+    try {
+      seedPooledSftp(engine2, 'download-channel-eof', client)
+      const directory = mkdtempSync(join(dir, 'download-channel-eof-'))
+      await expect(engine2.download('download-channel-eof', '/remote/file.bin', join(directory, 'file.bin')))
+        .rejects.toThrow(message)
+      expect(readdirSync(directory)).toEqual([])
+      expect(wrapper.endCalls).toBe(1)
+    } finally {
+      engine2.dispose()
+    }
+  })
+
+
+  it.each([
     [new Error('remote read interrupted'), /interrupted/u],
     [undefined, /before the reported file size/u],
   ])('keeps the old file after an incomplete SFTP download', async (readError, message) => {
