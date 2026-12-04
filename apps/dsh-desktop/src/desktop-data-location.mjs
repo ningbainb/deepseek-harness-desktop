@@ -1,6 +1,6 @@
-import { lstat, stat, mkdir, readFile, readdir } from 'node:fs/promises'
+import { lstat, stat, readFile, readdir, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
-import { writePrivateJson } from './atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writeFileAtomic } from './atomic-write-adapter.mjs'
 import { classifyLegacyHome } from './community-home-migration.mjs'
 import { DESKTOP_DATA_LOCATION_FILE, DESKTOP_DATA_LOCATION_OWNER, isHomePathString, parseDesktopDataLocation } from './desktop-data-location-schema.mjs'
 import { lstatIfPresent, pathExists } from './profile-files.mjs'
@@ -49,15 +49,45 @@ export async function checkDesktopDataOwnership(home, { selected = false } = {})
 }
 
 export async function readDesktopDataLocation(userData) {
-  const selectionPath = join(userData, DESKTOP_DATA_LOCATION_FILE)
-  const entry = await lstatIfPresent(selectionPath)
-  if (!entry) return undefined
-  if (!entry.isFile() || entry.isSymbolicLink()) throw Error('Invalid persisted Desktop data location metadata')
-  return parseDesktopDataLocation(await readFile(selectionPath, 'utf8'))
+  const snapshot = await readDesktopDataLocationSnapshot(userData)
+  return snapshot === null ? undefined : parseDesktopDataLocation(snapshot)
 }
 
-export function writeDesktopDataLocation(userData, home, migration) {
-  return writePrivateJson(join(userData, DESKTOP_DATA_LOCATION_FILE), { schemaVersion: 1, owner: DESKTOP_DATA_LOCATION_OWNER, home, migration })
+async function readSelection(path) {
+  const entry = await lstatIfPresent(path)
+  if (!entry) return null
+  if (!entry.isFile() || entry.isSymbolicLink()) throw Error('Invalid persisted Desktop data location metadata')
+  return readFile(path)
+}
+
+export function readDesktopDataLocationSnapshot(userData) {
+  return readSelection(join(userData, DESKTOP_DATA_LOCATION_FILE))
+}
+
+export function sameDesktopDataLocationSnapshot(left, right) {
+  return left === null || right === null ? left === right : left.equals(right)
+}
+
+/** Select the next exact bytes under the location lock. Null removes the file and undefined leaves it unchanged. */
+export function transactDesktopDataLocation(userData, change) {
+  return runOrderedFileTransaction(join(userData, DESKTOP_DATA_LOCATION_FILE), async path => {
+    const current = await readSelection(path)
+    const next = await change(current)
+    if (next === undefined) return false
+    if (!sameDesktopDataLocationSnapshot(current, await readSelection(path))) return false
+    if (next === null) await rm(path, { force: true })
+    else await writeFileAtomic(path, next, { mode: 0o600, dirMode: 0o700 })
+    return true
+  }, { dirMode: 0o700, isCommitted: result => result })
+}
+
+export function encodeDesktopDataLocation(home, migration) {
+  return Buffer.from(`${JSON.stringify({ schemaVersion: 1, owner: DESKTOP_DATA_LOCATION_OWNER, home, migration }, null, 2)}\n`)
+}
+
+export function writeDesktopDataLocation(userData, home, migration, { onlyIfAbsent = false } = {}) {
+  return transactDesktopDataLocation(userData, current =>
+    onlyIfAbsent && current !== null ? undefined : encodeDesktopDataLocation(home, migration))
 }
 
 /** The startup recovery hook applies only to an existing launch location, before its ownership check. */
@@ -70,13 +100,14 @@ export async function resolveDesktopDataLocation({ env = process.env, userData, 
     return result(await existingLaunchPath(env.DSH_HOME), 'environment')
   }
   userData = await existingLaunchPath(userData)
-  const saved = await readDesktopDataLocation(userData)
-  if (saved) {
+  const fromSaved = async saved => {
     const home = await existingLaunchPath(saved.home)
     await recoverExistingHome?.(home)
     await checkDesktopDataOwnership(home)
     return result(home, 'persisted', typeof saved.migration?.id === 'string')
   }
+  const saved = await readDesktopDataLocation(userData)
+  if (saved) return fromSaved(saved)
   const existingDefault = await existingLaunchPath(defaultHome)
   if (await pathExists(existingDefault)) {
     await recoverExistingHome?.(existingDefault)
@@ -97,7 +128,10 @@ export async function resolveDesktopDataLocation({ env = process.env, userData, 
   }
   const chosen = await validateDesktopDataPath(selected, forbidden)
   if (await pathExists(chosen)) await checkDesktopDataOwnership(chosen, { selected: true })
-  await mkdir(userData, { recursive: true })
-  await writeDesktopDataLocation(userData, chosen)
+  if (!await writeDesktopDataLocation(userData, chosen, undefined, { onlyIfAbsent: true })) {
+    const latest = await readDesktopDataLocation(userData)
+    if (latest) return fromSaved(latest)
+    throw Error('The saved Desktop data location changed while choosing a directory')
+  }
   return result(chosen, 'selected')
 }

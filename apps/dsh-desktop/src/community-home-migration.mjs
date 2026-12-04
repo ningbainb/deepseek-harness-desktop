@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { withFileLock, writeFileAtomic, writeJsonAtomic } from './atomic-write-adapter.mjs'
-import { lstatIfPresent, readRegularProfileFile } from './profile-files.mjs'
+import { directoryIdentity, lstatIfPresent, readRegularProfileFile } from './profile-files.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
 import { isValidJsonObjectBytes, recoverAtomicWriteBackup } from './startup-crash-recovery.mjs'
 
@@ -39,12 +39,6 @@ async function readJson(path) {
     if (error instanceof SyntaxError) return undefined
     throw error
   }
-}
-
-async function directoryIdentity(path) {
-  const info = await lstat(path, { bigint: true })
-  if (!info.isDirectory() || info.ino === 0n) return undefined
-  return `${info.dev}:${info.ino}:${info.birthtimeNs}`
 }
 
 function isHealthyHomeTransaction(transaction, source, target) {

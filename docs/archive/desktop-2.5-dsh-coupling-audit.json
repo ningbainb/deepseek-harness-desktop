@@ -8767,12 +8767,6 @@
     },
     {
       "category": "profile-home",
-      "path": "apps/dsh-desktop/scripts/verify-settings-migration-restart.mjs",
-      "line": 33,
-      "operation": "DSH_HOME"
-    },
-    {
-      "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-settings-window.mjs",
       "line": 71,
       "operation": "DSH_HOME"
@@ -9026,37 +9020,37 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
-      "line": 67,
+      "line": 97,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
-      "line": 67,
+      "line": 97,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-location.mjs",
-      "line": 70,
+      "line": 100,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-migration.mjs",
-      "line": 181,
+      "line": 256,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-migration.mjs",
-      "line": 201,
+      "line": 276,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/desktop-data-migration.mjs",
-      "line": 236,
+      "line": 312,
       "operation": "DSH_HOME"
     },
     {
@@ -11312,25 +11306,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/desktop-data-location.test.mjs",
-      "line": 136,
+      "line": 152,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/desktop-data-location.test.mjs",
-      "line": 149,
+      "line": 165,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/desktop-data-location.test.mjs",
-      "line": 163,
+      "line": 179,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/desktop-data-migration.test.mjs",
-      "line": 138,
+      "line": 297,
       "operation": "DSH_HOME"
     },
     {

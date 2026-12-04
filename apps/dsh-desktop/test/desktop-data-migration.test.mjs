@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import fs, { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, parse } from 'node:path'
 import test from 'node:test'
@@ -83,6 +84,164 @@ test('an interrupted verification is rolled back at the next launch', async t =>
   assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), true)
   assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), false)
   assert.equal((await f.resolve()).home, f.home)
+})
+
+for (const [phase, damaged] of [['ready-to-boot', false], ['ready-to-boot', true], ['copying', true]]) {
+  test(`a historical ${phase} journal restores the previous selection when the published file was ${damaged ? 'truncated' : 'lost'}`, async t => {
+    const f = await fixture(t)
+    const metadata = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
+    const previous = JSON.stringify({ schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: f.home }) + '\r\n'
+    await writeFile(metadata, previous)
+    await f.execute(createDesktopDataMigration(f.options))
+    const journal = join(f.options.userData, 'desktop-data-migration.json')
+    const record = JSON.parse(await readFile(journal))
+    delete record.copyIdentity
+    record.phase = phase
+    await writeFile(journal, JSON.stringify(record))
+    const invalid = '{"schemaVersion":'
+    if (damaged) await writeFile(metadata, invalid)
+    else await rm(metadata)
+
+    const startup = createDesktopDataMigration(f.options)
+    assert.equal(await startup.prepareBoot({}), false)
+    assert.equal(await readFile(metadata, 'utf8'), previous)
+    assert.deepEqual(await readFile(join(f.home, 'cache', 'session')), f.payload)
+    await assert.rejects(readFile(join(f.target, 'cache', 'session')), { code: 'ENOENT' })
+    if (damaged) {
+      const backups = (await fs.readdir(f.options.userData)).filter(name => name.startsWith(DESKTOP_DATA_LOCATION_FILE + '.corrupt-'))
+      assert.equal(backups.length, 1)
+      assert.equal(await readFile(join(f.options.userData, backups[0]), 'utf8'), invalid)
+    }
+  })
+}
+
+test('rollback keeps a newer selection of the copied Home and its data', async t => {
+  const f = await fixture(t)
+  await f.execute(createDesktopDataMigration(f.options))
+  assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), true)
+  const metadata = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
+  const selection = JSON.stringify({ schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: f.target })
+  await writeFile(metadata, selection)
+
+  const startup = createDesktopDataMigration(f.options)
+  assert.equal(await startup.prepareBoot({}), false)
+  assert.equal(await readFile(metadata, 'utf8'), selection)
+  assert.equal((await f.resolve()).home, f.target)
+  assert.deepEqual(await readFile(join(f.target, 'cache', 'session')), f.payload)
+  assert.equal((await startup.status(f.location)).cleanupIncomplete, true)
+})
+
+test('rollback returns a parked Home if it is reselected before cleanup', async t => {
+  const f = await fixture(t)
+  await f.execute(createDesktopDataMigration(f.options))
+  assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), true)
+  const metadata = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
+  const selection = JSON.stringify({ schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: f.target })
+  const move = fs.rename
+  t.mock.method(fs, 'rename', async (source, target) => {
+    await move(source, target)
+    if (source === f.target && target.startsWith(join(f.root, '.dsh-rollback-'))) await writeFile(metadata, selection)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+
+  const startup = createDesktopDataMigration(f.options)
+  assert.equal(await startup.prepareBoot({}), false)
+  assert.equal(await readFile(metadata, 'utf8'), selection)
+  assert.deepEqual(await readFile(join(f.target, 'cache', 'session')), f.payload)
+})
+
+test('rollback leaves the parked path in place if it is the newly selected Home', async t => {
+  const f = await fixture(t)
+  await f.execute(createDesktopDataMigration(f.options))
+  assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), true)
+  const { id } = JSON.parse(await readFile(join(f.options.userData, 'desktop-data-migration.json')))
+  const parked = join(f.root, '.dsh-rollback-' + id)
+  await rename(f.target, parked)
+  const metadata = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
+  const selection = JSON.stringify({ schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: parked })
+  await writeFile(metadata, selection)
+
+  const startup = createDesktopDataMigration(f.options)
+  assert.equal(await startup.prepareBoot({}), false)
+  assert.equal((await f.resolve()).home, parked)
+  assert.equal(await readFile(metadata, 'utf8'), selection)
+  assert.deepEqual(await readFile(join(parked, 'cache', 'session')), f.payload)
+  await assert.rejects(fs.stat(f.target), { code: 'ENOENT' })
+})
+
+test('rollback leaves an unmarked directory at the old staging path intact', async t => {
+  const f = await fixture(t)
+  await f.execute(createDesktopDataMigration(f.options))
+  assert.equal(await createDesktopDataMigration(f.options).prepareBoot({}), true)
+  const record = JSON.parse(await readFile(join(f.options.userData, 'desktop-data-migration.json')))
+  const stage = join(f.root, '.dsh-migration-' + record.id)
+  await mkdir(stage)
+  const file = join(stage, 'independent-session')
+  await writeFile(file, 'keep this file')
+
+  const startup = createDesktopDataMigration(f.options)
+  assert.equal(await startup.prepareBoot({}), false)
+  assert.equal((await f.resolve()).home, f.home)
+  assert.equal(await readFile(file, 'utf8'), 'keep this file')
+  assert.equal((await startup.status(f.location)).cleanupIncomplete, true)
+})
+
+test('migration refuses to publish when the persisted selection changes during the copy', async t => {
+  const f = await fixture(t)
+  const metadata = join(f.options.userData, DESKTOP_DATA_LOCATION_FILE)
+  const newerHome = join(f.root, 'another-home')
+  await mkdir(newerHome)
+  const selection = JSON.stringify({ schemaVersion: 1, owner: 'deepseek-harness-community-desktop', home: newerHome })
+  const copyFile = fs.copyFile
+  t.mock.method(fs, 'copyFile', async (...args) => {
+    await copyFile(...args)
+    await writeFile(metadata, selection)
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+
+  await assert.rejects(f.execute(createDesktopDataMigration(f.options)), /data location changed/u)
+  assert.equal(await readFile(metadata, 'utf8'), selection)
+  assert.equal((await f.resolve()).home, newerHome)
+  assert.deepEqual(await readFile(join(f.home, 'cache', 'session')), f.payload)
+  await assert.rejects(readFile(join(f.target, 'cache', 'session')), { code: 'ENOENT' })
+  const record = JSON.parse(await readFile(join(f.options.userData, 'desktop-data-migration.json')))
+  await assert.rejects(fs.stat(join(f.root, '.dsh-migration-' + record.id)), { code: 'ENOENT' })
+})
+
+test('migration detects an equal-length source edit before selecting the copy', async t => {
+  const f = await fixture(t)
+  const copyFile = fs.copyFile
+  const statfs = fs.statfs
+  const file = join(f.home, 'cache', 'session')
+  const latest = Buffer.from([3, 2, 1, 0])
+  let copied = false
+  t.mock.method(fs, 'copyFile', async (...args) => {
+    await copyFile(...args)
+    copied = true
+  })
+  t.mock.method(fs, 'statfs', async (...args) => {
+    const result = await statfs(...args)
+    if (copied) await writeFile(file, latest)
+    return result
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+
+  await assert.rejects(f.execute(createDesktopDataMigration(f.options)), /source or target changed/u)
+  assert.equal((await f.resolve()).home, f.home)
+  assert.deepEqual(await readFile(file), latest)
+  await assert.rejects(readFile(join(f.target, 'cache', 'session')), { code: 'ENOENT' })
 })
 
 for (const change of ['edited session', 'new file']) {

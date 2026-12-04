@@ -44,6 +44,22 @@ test('fresh packaged selection persists outside program resources and survives r
   assert.equal(relaunched.source, 'persisted')
 })
 
+test('a packaged directory chooser adopts a selection committed while its dialog was open', async t => {
+  const { resolveDesktopDataLocation, writeDesktopDataLocation } = await import(moduleUrl)
+  const f = await fixture(t)
+  const concurrentHome = join(f.root, 'already-selected')
+  const result = await resolveDesktopDataLocation({
+    ...f,
+    chooseDirectory: async () => {
+      await writeDesktopDataLocation(f.userData, concurrentHome)
+      return join(f.root, 'old-dialog-result')
+    },
+  })
+  assert.equal(result.home, concurrentHome)
+  assert.equal(result.source, 'persisted')
+  assert.equal((await resolveDesktopDataLocation(f)).home, concurrentHome)
+})
+
 test('existing default Home is retained without a dialog', async t => {
   const { resolveDesktopDataLocation } = await import(moduleUrl)
   const f = await fixture(t)

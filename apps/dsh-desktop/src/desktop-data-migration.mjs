@@ -1,9 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, constants } from 'node:fs'
-import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, rmdir, readlink, stat, statfs, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, readlink, stat, statfs, symlink, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { writeFileAtomic } from './atomic-write-adapter.mjs'
-import { checkDesktopDataOwnership, DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation, readDesktopDataLocation, validateDesktopDataPath, writeDesktopDataLocation } from './desktop-data-location.mjs'
+import {
+  checkDesktopDataOwnership, encodeDesktopDataLocation, parseDesktopDataLocation, readDesktopDataLocation,
+  readDesktopDataLocationSnapshot, sameDesktopDataLocationSnapshot, transactDesktopDataLocation, validateDesktopDataPath,
+} from './desktop-data-location.mjs'
+import { DESKTOP_DATA_LOCATION_FILE, isDesktopMigrationLocation, isMalformedDesktopDataLocation } from './desktop-data-location-schema.mjs'
+import { directoryIdentity, lstatIfPresent } from './profile-files.mjs'
 
 const journalName = 'desktop-data-migration.json'
 
@@ -14,6 +19,10 @@ async function optional(operation) {
 function contains(parent, child) {
   const rel = relative(parent, child)
   return rel === '' || (rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel))
+}
+
+function overlap(left, right) {
+  return contains(left, right) || contains(right, left)
 }
 
 async function hash(path) {
@@ -63,8 +72,7 @@ async function scan(home, destination, roots) {
   return bytes
 }
 
-// The ownership marker identifies the copy, but the new Home may already have
-// been used. Keep the whole target if the original cannot reproduce it.
+// A matching byte count does not establish that both trees have the same contents.
 async function unchangedCopy(source, target, roots, markerName) {
   const names = new Set(await readdir(source))
   for (const name of await readdir(target)) {
@@ -90,8 +98,9 @@ function isMigrationRecord(record) {
   if (!record || typeof record !== 'object' || typeof record.id !== 'string'
     || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(record.id)
     || !['copying', 'ready-to-boot', 'booting', 'complete', 'rolled-back'].includes(record.phase)
+    || (record.copyIdentity !== undefined && (typeof record.copyIdentity !== 'string' || !/^\d+:\d+:-?\d+$/u.test(record.copyIdentity)))
     || !absolutePath(record.source) || !absolutePath(record.target) || typeof record.existed !== 'boolean'
-    || contains(record.source, record.target) || contains(record.target, record.source)) return false
+    || overlap(record.source, record.target)) return false
   if (record.previous === null) return true
   if (typeof record.previous !== 'string') return false
   const bytes = Buffer.from(record.previous, 'base64')
@@ -104,7 +113,6 @@ function isMigrationRecord(record) {
 
 export function createDesktopDataMigration({ userData, forbidden = [], choose, confirm, stop, restart, relaunch, available = () => true, requiredReadiness = () => 'ready-full' }) {
   const journalPath = join(userData, journalName)
-  const metadata = join(userData, DESKTOP_DATA_LOCATION_FILE)
   const excluded = [userData, ...forbidden]
   let chosen
   let approved
@@ -137,42 +145,109 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
     return record
   }
   const staging = record => join(dirname(record.target), '.dsh-migration-' + record.id)
+  const parking = record => join(dirname(record.target), '.dsh-rollback-' + record.id)
   const marker = (record, home = record.target) => join(home, '.dsh-migration-' + record.id)
   const checked = path => validateDesktopDataPath(path, excluded)
+  const checkedCopy = (record, path) => validateDesktopDataPath(path, [...excluded, record.source])
 
-  async function cleanPublishedCopy(record, target) {
-    const parked = await validateDesktopDataPath(join(dirname(target), '.dsh-rollback-' + record.id), [...excluded, record.source])
+  async function ownsCopy(record, directory) {
+    const matchesDirectory = async () => (await lstatIfPresent(directory))?.isDirectory()
+      && (!record.copyIdentity || await directoryIdentity(directory) === record.copyIdentity)
+    try {
+      if (!await matchesDirectory()) return false
+      const path = marker(record, directory)
+      return (await lstatIfPresent(path))?.isFile()
+        && await optional(() => readFile(path, 'utf8')) === record.id
+        && await matchesDirectory()
+    } catch {
+      return false
+    }
+  }
+
+  async function restoreParkedCopy(record, target, parked) {
+    if (!await ownsCopy(record, parked) || await lstatIfPresent(target)) return
+    const selection = await readDesktopDataLocationSnapshot(userData)
+    if (await selectedOverlaps(parked, selection).catch(() => true)) return
+    if (sameDesktopDataLocationSnapshot(await readDesktopDataLocationSnapshot(userData), selection)) await rename(parked, target)
+  }
+
+  async function selectedOverlaps(path, selection) {
+    if (selection === null) return false
+    const home = parseDesktopDataLocation(selection).home
+    return overlap(path, home) || overlap(path, await optional(() => realpath(home)) ?? home)
+  }
+
+  async function cleanStagingCopy(record, stage, isCurrent) {
+    if (!stage) return false
+    if (!await lstatIfPresent(stage)) return true
+    if (!await ownsCopy(record, stage) || !await isCurrent()) return false
+    await rm(stage, { recursive: true })
+    return true
+  }
+
+  async function cleanPublishedCopy(record, target, isCurrent) {
+    const parked = await checkedCopy(record, parking(record))
     // Detach the copy before verifying it so a writer using the selected path
     // cannot add files to the directory about to be removed. After a crash
     // the same journal can resume verification of the parked directory.
-    if (!await optional(() => lstat(parked))) {
-      if (await optional(() => readFile(marker(record), 'utf8')) !== record.id) return true
+    if (!await lstatIfPresent(parked)) {
+      if (!await lstatIfPresent(target)) return true
+      if (!await ownsCopy(record, target)) return record.existed && (await readdir(target)).length === 0
+      if (!await isCurrent()) return false
       await rename(target, parked)
     }
-    if (await optional(() => readFile(marker(record, parked), 'utf8')) !== record.id) return false
+    if (!await ownsCopy(record, parked)) return false
     const duplicate = await validateDesktopDataPath(record.source, forbidden)
       .then(source => unchangedCopy(source, parked, record, '.dsh-migration-' + record.id))
       .catch(() => false)
-    if (duplicate) {
+    if (duplicate && await ownsCopy(record, parked) && await isCurrent()) {
       await rm(parked, { recursive: true })
       return true
     }
-    if (!await optional(() => lstat(target))) await rename(parked, target)
+    await restoreParkedCopy(record, target, parked)
     return false
   }
 
   async function rollback(record) {
-    const previous = record.previous
-    if (previous === null) await rm(metadata, { force: true })
-    else await writeFileAtomic(metadata, Buffer.from(previous, 'base64'), { mode: 0o600, dirMode: 0o700 })
-    const target = await checked(record.target).catch(() => undefined)
-    const stage = await checked(staging(record)).catch(() => undefined)
-    cleanupIncomplete = !target || !stage
-    try {
-      if (target && !await cleanPublishedCopy(record, target)) cleanupIncomplete = true
-      if (target && record.existed && !await optional(() => lstat(target))) await mkdir(target)
-      if (stage) await rm(stage, { recursive: true, force: true })
-    } catch { cleanupIncomplete = true }
+    const previous = record.previous === null ? null : Buffer.from(record.previous, 'base64')
+    await transactDesktopDataLocation(userData, async current => {
+      if (sameDesktopDataLocationSnapshot(current, previous)) return undefined
+      if (isDesktopMigrationLocation(current, record.target, record.id)) return previous
+      if (current === null || isMalformedDesktopDataLocation(current)) {
+        // Interrupted writes can lose or truncate the selection. The remaining
+        // published copy proves ownership even if the phase write did not land.
+        for (const path of [record.target, parking(record)]) {
+          const copy = await checkedCopy(record, path).catch(() => undefined)
+          if (copy && await ownsCopy(record, copy)) {
+            if (current !== null) {
+              const archive = join(userData, `${DESKTOP_DATA_LOCATION_FILE}.corrupt-${randomUUID()}`)
+              await writeFile(archive, current, { flag: 'wx', mode: 0o600 })
+            }
+            return previous
+          }
+        }
+      }
+      return undefined
+    })
+    await transactDesktopDataLocation(userData, async current => {
+      const target = await checkedCopy(record, record.target).catch(() => undefined)
+      const stage = await checkedCopy(record, staging(record)).catch(() => undefined)
+      const isCurrent = async () => sameDesktopDataLocationSnapshot(await readDesktopDataLocationSnapshot(userData), current)
+      try {
+        if (!sameDesktopDataLocationSnapshot(current, previous)) {
+          const parked = await checkedCopy(record, parking(record)).catch(() => undefined)
+          if (target && parked) await restoreParkedCopy(record, target, parked)
+          const hasPublishedCopy = !target || !parked || await ownsCopy(record, target) || await lstatIfPresent(parked)
+          const safeStage = stage && !await selectedOverlaps(stage, current)
+          const stageCleaned = safeStage && await cleanStagingCopy(record, stage, isCurrent)
+          cleanupIncomplete = Boolean(hasPublishedCopy) || !stageCleaned
+          return
+        }
+        cleanupIncomplete = !target || !await cleanPublishedCopy(record, target, isCurrent)
+        if (target && record.existed && !await lstatIfPresent(target) && await isCurrent()) await mkdir(target)
+        if (!await cleanStagingCopy(record, stage, isCurrent)) cleanupIncomplete = true
+      } catch { cleanupIncomplete = true }
+    })
     phase = 'rolled-back'
     await persist({ ...record, phase, cleanupIncomplete })
   }
@@ -182,7 +257,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
     if (location.source === 'legacy-migration' && !await optional(() => lstat(location.home))) throw Error('The initial data migration has not completed')
     const source = await validateDesktopDataPath(location.home, forbidden)
     target = await checked(target)
-    if (contains(source, target) || contains(target, source)) throw Error('Data directories cannot overlap')
+    if (overlap(source, target)) throw Error('Data directories cannot overlap')
     const existed = Boolean(await optional(() => lstat(target)))
     if (existed) {
       await checkDesktopDataOwnership(target, { selected: true })
@@ -208,7 +283,7 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
       const target = await checked(record.target).catch(() => undefined)
       const selected = await readDesktopDataLocation(userData).catch(() => undefined)
       if (!target || selected?.home !== target || selected.migration?.id !== record.id
-        || await readFile(marker(record), 'utf8').catch(() => undefined) !== record.id) {
+        || !await ownsCopy(record, target)) {
         await rollback(record)
         return false
       }
@@ -227,7 +302,8 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
       }
       phase = 'complete'
       await persist({ ...record, phase })
-      await rm(marker(record), { force: true })
+      const target = await checkedCopy(record, record.target).catch(() => undefined)
+      if (target && await ownsCopy(record, target)) await rm(marker(record, target), { force: true })
     },
     async status(location) {
       const readOnly = location.source === 'environment'
@@ -256,6 +332,11 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
       let stopped = false
       try {
         const plan = await preflight(location, approved)
+        const previous = await readDesktopDataLocationSnapshot(userData)
+        if ((previous && relative(parseDesktopDataLocation(previous).home, plan.source) !== '')
+          || (!previous && location.source === 'persisted')) {
+          throw Error('The saved Desktop data location changed before migration')
+        }
         if (!await confirm(plan)) return { accepted: false }
         approved = undefined
         const required = requiredReadiness()
@@ -264,23 +345,32 @@ export function createDesktopDataMigration({ userData, forbidden = [], choose, c
         cleanupIncomplete = false
         await stop()
         const verified = await preflight(location, plan.target)
-        const previous = await optional(() => readFile(metadata))
-        record = { id: randomUUID(), phase: 'copying', source: verified.source, target: verified.target,
+        const transaction = { id: randomUUID(), phase: 'copying', source: verified.source, target: verified.target,
           existed: verified.existed, previous: previous?.toString('base64') ?? null, requiredReadiness: required }
-        await persist(record)
+        await persist(transaction)
+        record = transaction
         phase = 'copying'
         const stage = staging(record)
         await mkdir(stage, { mode: 0o700 })
-        await writeFile(join(stage, '.dsh-migration-' + record.id), record.id, { flag: 'wx', mode: 0o600 })
+        await writeFile(marker(record, stage), record.id, { flag: 'wx', mode: 0o600 })
+        record.copyIdentity = await directoryIdentity(stage)
+        await persist(record)
         const copiedBytes = await scan(verified.source, stage, verified)
-        const finalCheck = await preflight(location, verified.target, { copied: true })
-        if (copiedBytes !== verified.bytes || finalCheck.bytes !== verified.bytes || finalCheck.existed !== verified.existed) {
-          throw Error('The source or target changed during migration')
-        }
-        if (verified.existed) await rmdir(verified.target)
-        await rename(stage, verified.target)
+        const locationChanged = () => Error('The saved Desktop data location changed during migration')
+        const published = await transactDesktopDataLocation(userData, async current => {
+          if (!sameDesktopDataLocationSnapshot(current, previous)) throw locationChanged()
+          const finalCheck = await preflight(location, verified.target, { copied: true })
+          if (copiedBytes !== verified.bytes || finalCheck.bytes !== verified.bytes || finalCheck.existed !== verified.existed
+            || !await ownsCopy(record, stage) || !await unchangedCopy(verified.source, stage, record, '.dsh-migration-' + record.id)) {
+            throw Error('The source or target changed during migration')
+          }
+          if (!sameDesktopDataLocationSnapshot(await readDesktopDataLocationSnapshot(userData), previous)) throw locationChanged()
+          if (verified.existed) await rmdir(verified.target)
+          await rename(stage, verified.target)
+          return encodeDesktopDataLocation(verified.target, { previousHome: verified.source, id: record.id })
+        })
+        if (!published) throw locationChanged()
         phase = 'ready-to-boot'
-        await writeDesktopDataLocation(userData, verified.target, { previousHome: verified.source, id: record.id })
         await persist({ ...record, phase })
         await relaunch()
         return { accepted: true }

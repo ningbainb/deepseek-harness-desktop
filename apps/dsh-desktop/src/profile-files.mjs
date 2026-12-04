@@ -29,13 +29,19 @@ export function runProfileManifestPublication(profileDir, publish, onLockCleanup
 }
 
 /** Inspect the entry itself, including links whose targets are missing. */
-export async function lstatIfPresent(path) {
+export async function lstatIfPresent(path, options) {
   try {
-    return await fs.lstat(path)
+    return await fs.lstat(path, options)
   } catch (error) {
     if (error?.code === 'ENOENT') return undefined
     throw error
   }
+}
+
+export async function directoryIdentity(path) {
+  const info = await lstatIfPresent(path, { bigint: true })
+  if (!info?.isDirectory() || info.ino === 0n) return undefined
+  return `${info.dev}:${info.ino}:${info.birthtimeNs}`
 }
 
 /** Count the directory entry even when its link target is missing. */
