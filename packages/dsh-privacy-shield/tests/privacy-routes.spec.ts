@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { privacyRoute } from '../src/core/types.ts'
 
 function fixture(current: string | undefined = 'desktop', port = 0) {
-  const service = { state: vi.fn(() => ({ effectivePolicy: { ui: { showDockBadge: true } } })), update: vi.fn(), record: vi.fn() }
+  const service = { state: vi.fn(() => ({ effectivePolicy: { ui: { showDockBadge: true } } })), update: vi.fn(), repairApplication: vi.fn(), record: vi.fn() }
   const register = vi.fn()
   const host = {
     desktopPrivacyShield: service, provide: vi.fn(), on: vi.fn(), inject: vi.fn(),
@@ -38,6 +38,16 @@ describe('desktop privacy bridge', () => {
       expect((await f.request('PUT','config',body)).status).toBe(400)
     }
     expect(f.service.update).not.toHaveBeenCalled()
+  })
+  it('limits repair to the authenticated desktop owner and returns the resulting state', async () => {
+    for (const [source, header, kind] of [['remote','1','owner'],['','1','owner'],['desktop','','owner'],['desktop','1','guest']]) {
+      const f = fixture(source)
+      expect((await f.request('POST', 'repair-application', undefined, header, kind)).status).toBe(403)
+      expect(f.service.repairApplication).not.toHaveBeenCalled()
+    }
+    const f = fixture()
+    expect((await f.request('POST', 'repair-application')).body).toEqual(f.service.state())
+    expect(f.service.repairApplication).toHaveBeenCalledOnce()
   })
   it('returns committed state and admits only enumerated DLP audit decisions', async () => {
     const f = fixture()

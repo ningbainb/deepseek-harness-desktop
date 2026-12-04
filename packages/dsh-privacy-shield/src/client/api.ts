@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from 'react'
-import { privacyRoute, type PolicyPatch, type PrivacyState, type SelfCheck } from '../core/types.ts'
+import { privacyRoute, type PolicyPatch, type PrivacyMutation, type PrivacyState, type SelfCheck } from '../core/types.ts'
 
 const listeners = new Set<() => void>()
 let state: PrivacyState | undefined
@@ -55,7 +55,7 @@ export function usePrivacyState() {
 }
 
 let writeTail = Promise.resolve()
-export function changePrivacy(action: 'config' | 'reset-anonymous-id' | 'clear-audit', patch?: PolicyPatch): Promise<void> {
+export function changePrivacy(action: PrivacyMutation, patch?: PolicyPatch): Promise<void> {
   const pending = writeTail.then(async () => {
     revision++
     try {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { fork } from 'node:child_process'
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
@@ -261,10 +261,31 @@ try {
       strictOffline: state.effectivePolicy?.network.strictOfflineMode, uploadBlocked: state.officialChecks?.sessionLogUploadDisabled }
   })
   assert.deepEqual(recovery, { status: 200, recoveryRequired: true, strictOffline: true, uploadBlocked: true })
-  await recoveryPage.locator('[data-dsh-privacy-settings]').getByRole('status')
-    .filter({ hasText: /恢复记录损坏|privacy recovery record is damaged/u }).waitFor({ timeout: 45000 })
+  const privacySettings = recoveryPage.locator('[data-dsh-privacy-settings]')
+  await privacySettings.getByRole('status').filter({ hasText: /恢复记录损坏|privacy recovery record is damaged/u }).waitFor({ timeout: 45000 })
   assert.equal(await readFile(savedPolicyPath, 'utf8'), savedPolicy)
   assert.equal(await readFile(pendingPolicyPath, 'utf8'), '{incomplete')
+  const repair = privacySettings.getByRole('button', { name: /^(修复隐私设置|Repair privacy settings)$/u })
+  await repair.focus()
+  const [repairResponse] = await Promise.all([
+    recoveryPage.waitForResponse(res => new URL(res.url()).pathname === '/api/dsh-privacy-shield/repair-application'),
+    recoveryPage.keyboard.press('Enter'),
+  ])
+  assert.equal(repairResponse.status(), 200)
+  const repaired = await repairResponse.json()
+  assert.equal(repaired.applicationRecoveryRequired, false)
+  assert.equal(repaired.effectivePolicy.network.strictOfflineMode, true)
+  assert.equal(repaired.officialChecks.sessionLogUploadDisabled, true)
+  await repair.waitFor({ state: 'hidden' })
+  await assert.rejects(lstat(pendingPolicyPath), { code: 'ENOENT' })
+  const backups = await readdir(home)
+  const policyBackup = backups.find(file => file.startsWith('privacy-shield.json.before-recovery.'))
+  const recordBackup = backups.find(file => file.startsWith('privacy-shield.json.apply.json.corrupt.'))
+  assert.ok(policyBackup && recordBackup)
+  assert.equal(await readFile(join(home, policyBackup), 'utf8'), savedPolicy)
+  assert.equal(await readFile(join(home, recordBackup), 'utf8'), '{incomplete')
+  assert.deepEqual(await setStrictOfflineMode(recoveryPage, false), { status: 200, offline: false })
+  assert.equal(await requestRendererProbe(privacyProbe, '/check'), 502)
   await closeIsolatedElectron(app)
   app = undefined
   const observations = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
@@ -276,7 +297,8 @@ try {
   await rm(root, { recursive: true, force: true })
   console.log(JSON.stringify({ modelRequests: requests.length, collectorConnections, feedbackRecorded: true,
     hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, immediatePolicy,
-    interruptedPolicyRecovered: true, providerHostSwitchVerified: true, damagedRecordPolicy, damagedRecordStartupVerified: true, streamed, restored }))
+    interruptedPolicyRecovered: true, providerHostSwitchVerified: true, damagedRecordPolicy, damagedRecordStartupVerified: true,
+    damagedRecordRepaired: true, streamed, restored }))
 } catch (error) {
   console.error('Isolated privacy test home:', root)
   throw error

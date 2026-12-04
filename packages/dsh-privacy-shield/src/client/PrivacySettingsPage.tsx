@@ -1,11 +1,14 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
-import type { PolicyPatch, PrivacyState } from '../core/types.ts'
+import type { PolicyPatch, PrivacyMutation, PrivacyState } from '../core/types.ts'
 import { changePrivacy, refresh, usePrivacyState } from './api.ts'
 import { auditLabel, auditTarget, type LocaleKey, type Translate } from './locales.ts'
 import { SelfCheckButton } from './PrivacyStatus.tsx'
 import css from './privacy.module.css'
 
 const desktopTransportKey = /^(?:DSH_DESKTOP_(?:PIPE_.+|SHUTDOWN_CONTROL|WORKSPACE_FILE_OPEN_TOKEN|PRIVACY_(?:MCP_ENV|LAUNCH_ENV))|DSH_WEB_CONTROL_TOKEN)$/iu
+const completedNotice: Record<PrivacyMutation, LocaleKey> = {
+  config: 'saved', 'repair-application': 'applicationRepaired', 'clear-audit': 'cleared', 'reset-anonymous-id': 'idReset',
+}
 
 function Flag({ label, value, change, disabled }: { label: string; value: boolean; change(v: boolean): void; disabled?: boolean }) {
   return <label className={css.row}><span>{label}</span><input type="checkbox" role="switch" checked={value}
@@ -77,12 +80,12 @@ export function PrivacySettingsPage({ t }: { t: Translate }) {
   const {state, unavailable} = usePrivacyState()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<LocaleKey>()
-  async function act(action: 'config' | 'reset-anonymous-id' | 'clear-audit', patch?: PolicyPatch) {
+  async function act(action: PrivacyMutation, patch?: PolicyPatch) {
     if (busy) return false
     setBusy(true); setNotice(undefined)
     try {
       await changePrivacy(action, patch)
-      setNotice(action === 'config' ? 'saved' : action === 'clear-audit' ? 'cleared' : 'idReset')
+      setNotice(completedNotice[action])
       return true
     } catch { setNotice('error'); return false } finally { setBusy(false) }
   }
@@ -92,7 +95,11 @@ export function PrivacySettingsPage({ t }: { t: Translate }) {
   const { officialKernel, communityTelemetry, environment, network, dlp, ui } = state.effectivePolicy
   return <div className={css.page} data-dsh-privacy-settings="">
     {state.applicationRecoveryRequired
-      ? <p role="status">{t('applicationRecoveryRequired')}</p>
+      ? <div className={css.card}>
+        <p role="status">{t('applicationRecoveryRequired')}</p>
+        <p>{t('repairApplicationHelp')}</p>
+        <button type="button" disabled={busy} onClick={() => void act('repair-application')}>{t('repairApplication')}</button>
+      </div>
       : state.recovered && <p role="status">{t('recovered')}</p>}
     <fieldset aria-busy={busy} aria-label={t('title')}>
       <Section title={t('kernel')}>

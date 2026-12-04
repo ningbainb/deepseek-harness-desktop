@@ -57,6 +57,10 @@ export function apply(ctx: Context) {
         case 'PUT config':
           await service.update(await readObject(req) as PolicyPatch)
           break
+        case 'POST repair-application':
+          if (!service.repairApplication) { send(404, { error: 'not-found' }); return }
+          await service.repairApplication()
+          break
         case 'POST reset-anonymous-id': await service.resetAnonymousId(); break
         case 'POST clear-audit': await service.clearAudit(); break
         case 'POST self-check': send(200, await service.selfCheck()); return

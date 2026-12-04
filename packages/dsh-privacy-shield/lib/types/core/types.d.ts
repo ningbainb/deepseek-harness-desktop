@@ -50,6 +50,7 @@ export type PolicyPatch = {
         rules?: Partial<PrivacyPolicy['dlp']['rules']>;
     };
 };
+export type PrivacyMutation = 'config' | 'repair-application' | 'reset-anonymous-id' | 'clear-audit';
 export interface PrivacyState {
     effectivePolicy: PrivacyPolicy;
     recovered: boolean;
@@ -101,6 +102,7 @@ export interface DesktopPrivacyService {
     getConfig(): PrivacyPolicy;
     state(): PrivacyState;
     update(config: PolicyPatch): Promise<unknown>;
+    repairApplication?(): Promise<unknown>;
     resetAnonymousId(): Promise<unknown>;
     clearAudit(): unknown;
     selfCheck(): SelfCheck | Promise<SelfCheck>;

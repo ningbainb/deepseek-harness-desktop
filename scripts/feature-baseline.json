@@ -804,6 +804,7 @@
         "electron-privacy-readback-waits-for-runtime-apply-and-confirms-network-policy",
         "interrupted-privacy-applications-restore-only-fields-still-owned-by-the-attempt",
         "damaged-privacy-application-record-applies-protective-egress-without-altering-saved-policy",
+        "desktop-owner-can-archive-and-repair-a-damaged-privacy-application-record",
         "strict-offline-model-exceptions-track-active-provider-addresses-over-the-private-pipe",
         "privacy-dock-settings-and-audit",
         "test-data-path-guard-stays-within-managed-data-roots",

@@ -114,9 +114,9 @@ export function installElectronPrivacyGuard(sessions, { getConfig, getProviderHo
     attach,
     async mergeResponse(request, response) {
       const path = new URL(request.url).pathname
-      if (!response.ok || !/^\/api\/dsh-privacy-shield\/(?:state|config|clear-audit|reset-anonymous-id)$/u.test(path)) return response
+      if (!response.ok || !/^\/api\/dsh-privacy-shield\/(?:state|config|repair-application|clear-audit|reset-anonymous-id)$/u.test(path)) return response
       if (path.endsWith('/clear-audit')) audit.clear()
-      if (path.endsWith('/config') && await reloadPolicy?.() === false) {
+      if ((path.endsWith('/config') || path.endsWith('/repair-application')) && await reloadPolicy?.() === false) {
         await response.body?.cancel().catch(() => {})
         return Response.json({ error: 'policy-reload-pending' }, { status: 503, headers: { 'cache-control': 'no-store' } })
       }

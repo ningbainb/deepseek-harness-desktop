@@ -4,12 +4,11 @@ import { Duplex } from 'node:stream'
 import { randomUUID } from 'node:crypto'
 import { syncBuiltinESMExports, createRequire } from 'node:module'
 import { urlToHttpOptions } from 'node:url'
+import { TELEMETRY_HOSTS } from './runtime-privacy-policy.mjs'
 
 const require = createRequire(import.meta.url)
 const MAX_ENTRIES = 500
-export const TELEMETRY_HOSTS = [
-  'dsh-otel-collector.deepseeksvc.com', '*.sentry.io', '*.posthog.com', '*.mixpanel.com', '*.amplitude.com',
-]
+export { TELEMETRY_HOSTS }
 
 function normalizeHost(host) {
   return String(host ?? '').toLowerCase()

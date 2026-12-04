@@ -38,6 +38,9 @@ export declare const zh: {
     saved: string;
     recovered: string;
     applicationRecoveryRequired: string;
+    repairApplication: string;
+    repairApplicationHelp: string;
+    applicationRepaired: string;
     kernel: string;
     impact: string;
     blockProductAnalytics: string;

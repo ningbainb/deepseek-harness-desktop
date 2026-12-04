@@ -53,6 +53,13 @@ export function apply(ctx) {
                 case 'PUT config':
                     await service.update(await readObject(req));
                     break;
+                case 'POST repair-application':
+                    if (!service.repairApplication) {
+                        send(404, { error: 'not-found' });
+                        return;
+                    }
+                    await service.repairApplication();
+                    break;
                 case 'POST reset-anonymous-id':
                     await service.resetAnonymousId();
                     break;

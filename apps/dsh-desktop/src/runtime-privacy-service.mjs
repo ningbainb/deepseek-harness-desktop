@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import http from 'node:http'
-import { applyPrivacyLaunchEnvironment, applyRuntimePrivacyPolicy, resetAnonymousId } from './runtime-privacy-policy.mjs'
+import { applyPrivacyLaunchEnvironment, applyRuntimePrivacyPolicy, privacyApplicationRecoveryCode, repairRuntimePrivacyApplication, resetAnonymousId } from './runtime-privacy-policy.mjs'
 import { filterChildEnvironment } from './runtime-privacy-environment.mjs'
 import { createPrivacyAudit, decisionForPrivacyHost, installNodePrivacyGuard } from './runtime-privacy-egress-guard.mjs'
 import { createSubprocessPrivacyProxy } from './runtime-privacy-subprocess-proxy.mjs'
@@ -84,7 +84,17 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
   const api = {
     state, record, getConfig, childEnvironment,
     async update(change) {
-      await applyRuntimePrivacyPolicy(home, change, communityTelemetryAvailable, apply, rollback)
+      try {
+        await applyRuntimePrivacyPolicy(home, change, communityTelemetryAvailable, apply, rollback)
+        applicationRecoveryRequired = false
+      } catch (error) {
+        if (error?.code === privacyApplicationRecoveryCode) applicationRecoveryRequired = true
+        throw error
+      }
+    },
+    async repairApplication() {
+      const repaired = await repairRuntimePrivacyApplication(home, communityTelemetryAvailable, getConfig, apply)
+      if (!repaired && applicationRecoveryRequired) throw new Error('Privacy recovery record is no longer available.')
       applicationRecoveryRequired = false
     },
     async resetAnonymousId() { anonymousId = await resetAnonymousId(home) },

@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { rename, rm } from 'node:fs/promises'
+import { readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { runOrderedFileTransaction, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
 
 const policyFilename = 'privacy-shield.json'
+export const TELEMETRY_HOSTS = Object.freeze([
+  'dsh-otel-collector.deepseeksvc.com', '*.sentry.io', '*.posthog.com', '*.mixpanel.com', '*.amplitude.com',
+])
 
 export function defaultPrivacyPolicy(communityAvailable = false) {
   return {
@@ -18,7 +21,7 @@ export function defaultPrivacyPolicy(communityAvailable = false) {
     communityTelemetry: { enabled: communityAvailable },
     network: {
       egressGuardEnabled: true, strictOfflineMode: false,
-      blockedHosts: ['dsh-otel-collector.deepseeksvc.com', '*.sentry.io', '*.posthog.com', '*.mixpanel.com', '*.amplitude.com'],
+      blockedHosts: [...TELEMETRY_HOSTS],
       allowedHosts: [], subprocessProxyEnabled: false,
       subprocessAllowedHosts: ['registry.npmjs.org', 'registry.npmmirror.com', 'pypi.org', 'github.com'],
     },
@@ -50,7 +53,10 @@ const hostName = /^(?:\*\.)?(?:(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-
 const envGlob = /^[A-Za-z0-9_.*?()-]{1,128}$/u
 function validList(key, entries) {
   const pattern = key === 'allowedEnvKeys' ? keyName : key === 'extraBlockedEnvPatterns' ? envGlob : hostName
-  return Array.isArray(entries) && entries.length <= 256
+  // A recovered blocklist can include all built-in rules plus the saved custom rules.
+  const builtIn = key === 'blockedHosts' ? TELEMETRY_HOSTS : []
+  return Array.isArray(entries) && entries.length <= 256 + builtIn.length
+    && (entries.length <= 256 || entries.length <= 256 + builtIn.filter(host => entries.includes(host)).length)
     && entries.every(item => typeof item === 'string' && item.length <= 253 && pattern.test(item)
       && (key !== 'allowedEnvKeys' || !privateDesktopEnvKey.test(item)))
 }
@@ -141,7 +147,11 @@ export function readPrivacyPolicy(home, communityAvailable = false) {
   }
 }
 
-function updatePrivacyPolicyFile(home, communityAvailable, update, { prepare, createParent = true } = {}) {
+function privacyBackupPath(path, reason) {
+  return `${path}.${reason}.${Date.now()}.${randomUUID()}`
+}
+
+function updatePrivacyPolicyFile(home, communityAvailable, update, { prepare, backup = false, createParent = true } = {}) {
   const path = join(home, policyFilename)
   return runOrderedFileTransaction(path, async target => {
     const current = readPrivacyPolicy(home, communityAvailable)
@@ -150,7 +160,10 @@ function updatePrivacyPolicyFile(home, communityAvailable, update, { prepare, cr
     if (current.recovered || current.missing || current.needsRewrite
       || !isDeepStrictEqual(config, current.config) || !isDeepStrictEqual(revisions, current.revisions)) {
       await prepare?.(transaction)
-      if (current.recovered) await rename(target, target + '.corrupt.' + Date.now() + '.' + randomUUID())
+      if (current.recovered) await rename(target, privacyBackupPath(target, 'corrupt'))
+      else if (backup && !current.missing) {
+        await writeFileAtomic(privacyBackupPath(target, 'before-recovery'), await readFile(target), { mode: 0o600 })
+      }
       await writePrivateJson(target, Object.keys(revisions).length ? { ...config, settingRevisions: revisions } : config)
     }
     return transaction
@@ -169,35 +182,35 @@ export function privacyPolicyWatchPaths(home) {
   return [join(home, policyFilename), pendingPrivacyApplicationPath(home)]
 }
 
-const invalidApplication = Symbol('invalid privacy application record')
+export const privacyApplicationRecoveryCode = 'PRIVACY_APPLICATION_RECOVERY_REQUIRED'
 
 function readPendingPrivacyApplication(home) {
   let raw
-  try { raw = readFileSync(pendingPrivacyApplicationPath(home), 'utf8') }
+  try { raw = readFileSync(pendingPrivacyApplicationPath(home)) }
   catch (error) {
     if (error.code === 'ENOENT') return undefined
     throw error
   }
+  const invalid = () => ({ invalid: true, bytes: raw })
   try {
-    const { version, revision, previous, previousRevisions, config } = JSON.parse(raw)
+    const { version, revision, previous, previousRevisions, config } = JSON.parse(raw.toString('utf8'))
     if (version !== 1 || typeof revision !== 'string' || revision === bootstrapRevision || !revisionId.test(revision)
-      || !isSettingGroup(previousRevisions)) return invalidApplication
+      || !isSettingGroup(previousRevisions)) return invalid()
     for (const policy of [previous, config]) {
-      if (!isDeepStrictEqual(mergePrivacyPolicy(defaultPrivacyPolicy(), policy), policy)) return invalidApplication
+      if (!isDeepStrictEqual(mergePrivacyPolicy(defaultPrivacyPolicy(), policy), policy)) return invalid()
     }
     const fields = new Set(settingFields(previous))
     for (const [field, id] of Object.entries(previousRevisions)) {
-      if (!fields.has(field) || typeof id !== 'string' || !revisionId.test(id)) return invalidApplication
+      if (!fields.has(field) || typeof id !== 'string' || !revisionId.test(id)) return invalid()
     }
     return { revision, previous, previousRevisions, config }
   } catch {
-    return invalidApplication
+    return invalid()
   }
 }
 
-function unverifiedPolicySnapshot(current) {
+function unverifiedPolicySnapshot(saved) {
   const config = unverifiedPrivacyPolicy()
-  const saved = current.config
   config.network.blockedHosts = [...new Set([...config.network.blockedHosts, ...saved.network.blockedHosts])]
   config.network.subprocessProxyEnabled = saved.network.subprocessProxyEnabled
   config.network.subprocessAllowedHosts = []
@@ -212,8 +225,8 @@ function unverifiedPolicySnapshot(current) {
 }
 
 function projectPrivacyApplication(current, pending) {
-  if (pending === invalidApplication) {
-    return { ...unverifiedPolicySnapshot(current), missing: current.missing === true, applicationRecoveryRequired: true }
+  if (pending?.invalid) {
+    return { ...unverifiedPolicySnapshot(current.config), missing: current.missing === true, applicationRecoveryRequired: true }
   }
   return pending ? restoreOwnedPrivacyFields(current, pending) : current
 }
@@ -228,13 +241,13 @@ export function readProjectedPrivacyPolicy(home, communityAvailable = false) {
     if (isDeepStrictEqual(current, confirmed)) return projectPrivacyApplication(confirmed, pending)
     current = confirmed
   }
-  return unverifiedPolicySnapshot(current)
+  return unverifiedPolicySnapshot(current.config)
 }
 
 // Serialize applications while keeping the underlying file available for
 // independent preference writes and field-aware rollback.
-export function runPrivacyPolicyApply(home, operation, { createParent = false } = {}) {
-  return runOrderedFileTransaction(privacyPolicyApplyPath(home), operation, { dirMode: 0o700, createParent })
+export function runPrivacyPolicyApply(home, operation, { createParent = false, isCommitted } = {}) {
+  return runOrderedFileTransaction(privacyPolicyApplyPath(home), operation, { dirMode: 0o700, createParent, isCommitted })
 }
 
 // Electron publishes an applied policy only after an in-flight Runtime
@@ -292,7 +305,7 @@ export function restorePrivacyPolicy(home, transaction, communityAvailable = fal
 
 async function recoverPendingPrivacyApplication(home, communityAvailable, applyRecovered) {
   const pending = readPendingPrivacyApplication(home)
-  if (!pending || pending === invalidApplication) return pending
+  if (!pending || pending.invalid) return pending
   const restored = await restorePrivacyPolicy(home, pending, communityAvailable)
   await applyRecovered?.(restored)
   await rm(pendingPrivacyApplicationPath(home), { force: true })
@@ -302,7 +315,7 @@ async function recoverPendingPrivacyApplication(home, communityAvailable, applyR
 export function initializeRuntimePrivacyPolicy(home, communityAvailable = false) {
   return runPrivacyPolicyApply(home, async () => {
     const restored = await recoverPendingPrivacyApplication(home, communityAvailable)
-    if (restored === invalidApplication) return projectPrivacyApplication(readPrivacyPolicy(home, communityAvailable), restored)
+    if (restored?.invalid) return projectPrivacyApplication(readPrivacyPolicy(home, communityAvailable), restored)
     return restored ?? storePrivacyPolicy(home, {}, communityAvailable)
   }, { createParent: true })
 }
@@ -310,7 +323,9 @@ export function initializeRuntimePrivacyPolicy(home, communityAvailable = false)
 export function applyRuntimePrivacyPolicy(home, change, communityAvailable, apply, rollback) {
   return runPrivacyPolicyApply(home, async () => {
     const restored = await recoverPendingPrivacyApplication(home, communityAvailable, rollback)
-    if (restored === invalidApplication) throw new Error('Privacy application recovery record is invalid.')
+    if (restored?.invalid) {
+      throw Object.assign(new Error('Privacy application recovery record is invalid.'), { code: privacyApplicationRecoveryCode })
+    }
     const pending = pendingPrivacyApplicationPath(home)
     const attempt = await writePrivacyPolicyChange(home, change, communityAvailable, {
       createParent: false,
@@ -326,6 +341,36 @@ export function applyRuntimePrivacyPolicy(home, change, communityAvailable, appl
       throw error
     }
   })
+}
+
+export function repairRuntimePrivacyApplication(home, communityAvailable, getAppliedConfig, apply) {
+  return runPrivacyPolicyApply(home, async () => {
+    const pending = readPendingPrivacyApplication(home)
+    if (!pending) return false
+    if (!pending.invalid) throw new Error('Privacy application has a valid recovery record.')
+
+    const { config } = unverifiedPolicySnapshot(getAppliedConfig())
+    const attempt = await updatePrivacyPolicyFile(home, communityAvailable, current => {
+      if (isDeepStrictEqual(current.config, config)) return current
+      const revision = randomUUID()
+      const revisions = Object.fromEntries(Array.from(settingFields(config), field => [field, revision]))
+      return { config, revisions, revision }
+    }, { backup: true, createParent: false })
+
+    // The old record continues to force protection through any reload failure or crash.
+    await apply(attempt)
+    return runOrderedFileTransaction(join(home, policyFilename), async () => {
+      const saved = readPrivacyPolicy(home, communityAvailable)
+      const record = readPendingPrivacyApplication(home)
+      if (saved.missing || saved.recovered || !isDeepStrictEqual(saved.config, attempt.config)
+        || !record?.invalid || !record.bytes.equals(pending.bytes)) {
+        throw new Error('Privacy settings changed during repair.')
+      }
+      const path = pendingPrivacyApplicationPath(home)
+      await rename(path, privacyBackupPath(path, 'corrupt'))
+      return true
+    }, { createParent: false, isCommitted: result => result === true })
+  }, { isCommitted: result => result === true })
 }
 
 export async function resetAnonymousId(home) {

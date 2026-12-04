@@ -115,16 +115,18 @@ test('cold startup holds the protective policy while the applied snapshot is una
   }
 })
 
-test('a failed Electron policy readback cannot acknowledge a config change as active', async () => {
-  const guard = installElectronPrivacyGuard([], { reloadPolicy: async () => false })
-  const cancel = Promise.withResolvers()
-  const body = new ReadableStream({ cancel: () => { cancel.resolve() } })
-  const response = await guard.mergeResponse(new Request('https://local.invalid/api/dsh-privacy-shield/config', { method: 'PUT' }),
-    new Response(body, { headers: { 'content-type': 'application/json' } }))
-  assert.equal(response.status, 503)
-  assert.deepEqual(await response.json(), { error: 'policy-reload-pending' })
-  await cancel.promise
-})
+for (const [action, method] of [['config', 'PUT'], ['repair-application', 'POST']]) {
+  test(`a failed Electron policy readback cannot acknowledge ${action}`, async () => {
+    const guard = installElectronPrivacyGuard([], { reloadPolicy: async () => false })
+    const cancel = Promise.withResolvers()
+    const body = new ReadableStream({ cancel: () => { cancel.resolve() } })
+    const response = await guard.mergeResponse(new Request('https://local.invalid/api/dsh-privacy-shield/' + action, { method }),
+      new Response(body, { headers: { 'content-type': 'application/json' } }))
+    assert.equal(response.status, 503)
+    assert.deepEqual(await response.json(), { error: 'policy-reload-pending' })
+    await cancel.promise
+  })
+}
 
 test('Electron observes a damaged application record and adopts the protective projection', { timeout: 8_000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-electron-privacy-damaged-apply-'))
