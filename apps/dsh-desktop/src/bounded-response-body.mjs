@@ -11,6 +11,28 @@ export function discardResponseBody(response) {
   runBestEffort(() => response?.body?.cancel())
 }
 
+export async function fetchResponseUntilAbort(fetchResponse, signal) {
+  if (!signal) return fetchResponse()
+  signal.throwIfAborted()
+  const pending = Promise.withResolvers()
+  const subscription = addAbortListener(signal, () => pending.reject(signal.reason))
+  const request = Promise.resolve().then(() => {
+    signal.throwIfAborted()
+    return fetchResponse()
+  }).then(response => {
+    if (signal.aborted) {
+      discardResponseBody(response)
+      signal.throwIfAborted()
+    }
+    return response
+  })
+  try {
+    return await Promise.race([request, pending.promise])
+  } finally {
+    subscription[Symbol.dispose]()
+  }
+}
+
 export async function* boundedResponseChunks(response, { maxBytes, signal }) {
   if (!Number.isSafeInteger(maxBytes) || maxBytes < 0) throw new TypeError('response size limit is invalid')
   if (signal?.aborted) {

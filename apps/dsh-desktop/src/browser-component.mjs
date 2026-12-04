@@ -5,18 +5,23 @@ import { dirname, join, resolve, relative, isAbsolute, sep } from 'node:path'
 import { setTimeout as delay, setImmediate as nextTurn } from 'node:timers/promises'
 import { Unzip, UnzipInflate } from 'fflate'
 
+import { boundedResponseChunks, discardResponseBody, fetchResponseUntilAbort, ResponseBodyLimitError } from './bounded-response-body.mjs'
+import { writeFileChunk } from './write-file-chunk.mjs'
+
 // Component .asar resources are opaque payload files, including while incomplete
 // or damaged. Electron's documented original-fs bypasses its virtual archive
 // filesystem for every component operation without changing process.noAsar.
 const componentFs = createRequire(import.meta.url)(process.versions.electron ? 'original-fs' : 'node:fs')
-const { openSync, writeSync, closeSync, mkdirSync, chmodSync, createReadStream } = componentFs
-const { mkdir, readFile, writeFile, rename, rm, stat, lstat, readlink, symlink } = componentFs.promises
+const { openSync, writeFileSync, closeSync, mkdirSync, chmodSync, createReadStream } = componentFs
+const { open, mkdir, readFile, writeFile, rename, rm, stat, lstat, readlink, symlink } = componentFs.promises
 
 // Keep the application's own support manifest ASAR-aware when this module is
 // imported from the packaged app archive.
 export const browserComponentManifest = JSON.parse(readBundledManifest(new URL('../runtime-support/browser-component.json', import.meta.url), 'utf8'))
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const receiptName = '.desktop-component.json'
+const DOWNLOAD_IDLE_TIMEOUT_MS = 20_000
+const PRIMARY_WITH_MIRROR_TIMEOUT_MS = 8_000
 
 function childPath(root, name) {
   if (typeof name !== 'string' || !name || name.includes('\\') || name.includes(':') || name.includes('\0') || name.split('/').includes('..') || isAbsolute(name)) throw Error('unsafe browser component path')
@@ -92,7 +97,7 @@ export async function extractBrowserComponentArchive(archivePath, destination, {
         if (size > info.size) { failure = Error('browser component ZIP size mismatch'); file.terminate(); return }
         hash.update(chunk)
         if (isLink) chunks.push(Buffer.from(chunk))
-        else writeSync(fd, chunk)
+        else writeFileSync(fd, chunk)
         if (final) {
           if (size !== info.size) { failure = Error('browser component ZIP size mismatch'); return }
           if (fd !== undefined) { closeSync(fd); descriptors.delete(fd); if (process.platform !== 'win32') chmodSync(path, info.mode & 0o777 || 0o644) }
@@ -203,17 +208,18 @@ export function createBrowserComponentManager({ componentRoot, cacheRoot, manife
   async function verifyArchive(body, archive, write, signal) {
     let receivedBytes = 0
     const hash = createHash('sha256')
-    const fd = write ? openSync(archive, 'wx') : undefined
+    const handle = write ? await open(archive, 'wx') : undefined
     try {
       for await (const chunk of body) {
         signal.throwIfAborted()
         receivedBytes += chunk.length
         if (receivedBytes > artifact.size) throw Error('browser component archive size mismatch')
+        if (handle) await writeFileChunk(handle, chunk, signal)
         hash.update(chunk)
-        if (fd !== undefined) writeSync(fd, chunk)
         publish({ phase: 'downloading', receivedBytes })
       }
-    } finally { if (fd !== undefined) closeSync(fd) }
+    } finally { await handle?.close() }
+    signal.throwIfAborted()
     if (receivedBytes !== artifact.size) {
       if (write) throw new BrowserDownloadError('browser component download ended early')
       throw Error('browser component archive size mismatch')
@@ -225,34 +231,39 @@ export function createBrowserComponentManager({ componentRoot, cacheRoot, manife
     const stalled = new AbortController()
     const downloadSignal = AbortSignal.any([signal, stalled.signal])
     let timer
-    const setBudget = milliseconds => {
+    let response
+    const setBudget = (milliseconds = DOWNLOAD_IDLE_TIMEOUT_MS) => {
       clearTimeout(timer)
       timer = setTimeout(() => stalled.abort(Error('browser component download timed out')), milliseconds)
       timer.unref()
     }
-    async function* chunks(body) {
+    async function* downloadChunks() {
       try {
-        for await (const chunk of body) {
-          setBudget(20000)
+        setBudget()
+        for await (const chunk of boundedResponseChunks(response, { maxBytes: artifact.size, signal: downloadSignal })) {
+          clearTimeout(timer)
           yield chunk
+          setBudget()
         }
       } catch (error) {
-        throw new BrowserDownloadError(error.message, { cause: error })
+        if (error instanceof ResponseBodyLimitError) throw Error('browser component archive size mismatch', { cause: error })
+        throw new BrowserDownloadError(String(error?.message ?? error), { cause: error })
+      } finally {
+        clearTimeout(timer)
       }
     }
     try {
-      setBudget(artifact.mirrorUrl && url === artifact.url ? 8000 : 20000)
-      let response
-      try { response = await fetchArchive(url, { signal: downloadSignal, redirect: 'follow' }) }
-      catch (error) { throw new BrowserDownloadError(error.message, { cause: error }) }
+      setBudget(artifact.mirrorUrl && url === artifact.url ? PRIMARY_WITH_MIRROR_TIMEOUT_MS : DOWNLOAD_IDLE_TIMEOUT_MS)
+      try { response = await fetchResponseUntilAbort(() => fetchArchive(url, { signal: downloadSignal, redirect: 'follow' }), downloadSignal) }
+      catch (error) { throw new BrowserDownloadError(String(error?.message ?? error), { cause: error }) }
+      clearTimeout(timer)
       if (!response.ok || !response.body) {
-        await response.body?.cancel()
         throw new BrowserDownloadError(`browser component download failed: HTTP ${response.status}`)
       }
-      setBudget(20000)
-      await verifyArchive(chunks(response.body), archive, true, downloadSignal)
+      await verifyArchive(downloadChunks(), archive, true, downloadSignal)
     } finally {
       clearTimeout(timer)
+      discardResponseBody(response)
       stalled.abort()
     }
   }

@@ -2074,6 +2074,7 @@
         "setup-and-in-app-update-do-not-prepare-optional-browser",
         "installer-preserves-redirected-home-and-rejects-program-data-overlap",
         "windows-download-falls-back-to-the-pinned-mirror-on-transport-failure",
+        "browser-download-cancels-stalled-reads-without-retrying-integrity-errors",
         "complete-core-nsis-archive-without-nested-electron",
         "electron-original-fs-preserves-component-asar-as-ordinary-files"
       ],

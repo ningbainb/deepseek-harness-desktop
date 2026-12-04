@@ -3,7 +3,7 @@ import * as nodeFs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
-import { boundedResponseChunks, discardResponseBody, ResponseBodyLimitError } from './bounded-response-body.mjs'
+import { boundedResponseChunks, discardResponseBody, fetchResponseUntilAbort, ResponseBodyLimitError } from './bounded-response-body.mjs'
 import {
   MANAGED_GIT_ALLOWED_HOSTS,
   MANAGED_GIT_MANIFEST_SCHEMA_VERSION,
@@ -16,6 +16,7 @@ import {
   verifyManagedGitInstall,
 } from './managed-git.mjs'
 import { MANAGED_GIT_MANIFEST } from './managed-git-manifest.mjs'
+import { writeFileChunk } from './write-file-chunk.mjs'
 
 const REDIRECT_STATUS_CODES = new Set([301, 302, 303, 307, 308])
 const MAX_MANAGED_GIT_REDIRECTS = 4
@@ -140,7 +141,7 @@ async function fetchPinnedManagedGitArchive({
     assertNotAborted(signal)
     let response
     try {
-      response = await fetchImpl(currentUrl, {
+      response = await fetchResponseUntilAbort(() => fetchImpl(currentUrl, {
         method: 'GET',
         redirect: 'manual',
         credentials: 'omit',
@@ -150,7 +151,7 @@ async function fetchPinnedManagedGitArchive({
           'accept-encoding': 'identity',
           'user-agent': 'DeepSeek-Harness-Desktop-Managed-Git/1',
         },
-      })
+      }), signal)
     } catch (cause) {
       if (signal?.aborted === true) {
         throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_CANCELLED', 'managed Git download was cancelled', cause)
@@ -200,16 +201,8 @@ function assertContentLength(response, expectedBytes) {
 }
 
 async function writeArchiveChunk(handle, chunk, signal) {
-  let offset = 0
   try {
-    while (offset < chunk.byteLength) {
-      assertNotAborted(signal)
-      const { bytesWritten } = await handle.write(chunk.subarray(offset))
-      if (!Number.isInteger(bytesWritten) || bytesWritten < 1 || bytesWritten > chunk.byteLength - offset) {
-        throw new Error('archive write did not make valid progress')
-      }
-      offset += bytesWritten
-    }
+    await writeFileChunk(handle, chunk, signal)
   } catch (cause) {
     assertNotAborted(signal)
     throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_WRITE_FAILED', 'managed Git temporary archive could not be written', cause)

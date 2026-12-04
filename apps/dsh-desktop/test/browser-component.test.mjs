@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import { execFile } from 'node:child_process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { zipSync } from 'fflate'
 
@@ -55,17 +56,18 @@ test('preparation requested from a progress callback joins the operation already
   assert.equal(joinedPhases.filter(phase => phase === 'checking').length, 1)
   assert.equal(f.downloads(), 1)
 })
-test('checksum mismatch never activates and explicit retry succeeds', async t => {
+const mirrorUrl = 'https://registry.npmmirror.com/-/binary/electron/v44.7.0/test.zip'
+
+test('checksum mismatch never activates or changes sources and explicit retry succeeds', async t => {
   let corrupt = true
-  const f = await fixture(t, { fetch: bytes => new Response(corrupt ? Buffer.alloc(bytes.length) : bytes) })
+  const f = await fixture(t, { artifact: { mirrorUrl }, fetch: bytes => new Response(corrupt ? Buffer.alloc(bytes.length) : bytes) })
   await assert.rejects(f.manager.prepare(), /SHA256/)
   assert.equal(f.manager.status().phase, 'error')
+  assert.equal(f.downloads(), 1)
   corrupt = false
   await f.manager.prepare()
   assert.equal(f.downloads(), 2)
 })
-const mirrorUrl = 'https://registry.npmmirror.com/-/binary/electron/v44.7.0/test.zip'
-
 test('failure to fetch GitHub tries the pinned mirror and activates verified bytes', async t => {
   const urls = []
   const f = await fixture(t, { artifact: { mirrorUrl }, fetch: (bytes, url) => {
@@ -83,6 +85,85 @@ test('a broken primary response is discarded before fetching the mirror', async 
   await f.manager.prepare()
   assert.equal(f.downloads(), 2)
   assert.equal(f.manager.status().phase, 'ready')
+})
+
+test('the mirror starts while cancellation of the failed primary response is pending', async t => {
+  const cleanup = Promise.withResolvers()
+  const deadline = new AbortController()
+  let discarded = false
+  const f = await fixture(t, {
+    artifact: { mirrorUrl },
+    fetch: (bytes, url) => url === mirrorUrl ? new Response(bytes) : new Response(new ReadableStream({
+      cancel() { discarded = true; return cleanup.promise },
+    }), { status: 503 }),
+  })
+  const preparation = f.manager.prepare()
+  try {
+    const ready = await Promise.race([preparation, delay(2_000, undefined, { signal: deadline.signal })])
+    assert.ok(ready)
+    assert.equal(discarded, true)
+    assert.equal(f.downloads(), 2)
+    assert.deepEqual(await readdir(join(f.root, 'cache')), [])
+  } finally {
+    deadline.abort()
+    cleanup.resolve()
+    await preparation
+  }
+})
+
+test('cancelling before headers returns promptly and discards a late browser response', async t => {
+  const started = Promise.withResolvers()
+  const lateResponse = Promise.withResolvers()
+  const discarded = Promise.withResolvers()
+  const deadline = new AbortController()
+  let failure
+  const f = await fixture(t, {
+    artifact: { mirrorUrl },
+    fetch() { started.resolve(); return lateResponse.promise },
+  })
+  const preparation = f.manager.prepare().catch(error => { failure = error })
+  const late = new Response(new ReadableStream({ cancel() { discarded.resolve(true) } }))
+  try {
+    await started.promise
+    f.manager.cancel()
+    assert.equal(await Promise.race([preparation.then(() => true), delay(2_000, false, { signal: deadline.signal })]), true)
+    assert.match(failure?.message ?? '', /cancel/i)
+    assert.equal(f.downloads(), 1)
+    assert.deepEqual(await readdir(join(f.root, 'cache')), [])
+    lateResponse.resolve(late)
+    assert.equal(await Promise.race([discarded.promise, delay(2_000, false, { signal: deadline.signal })]), true)
+  } finally {
+    lateResponse.resolve(new Response(null, { status: 503 }))
+    deadline.abort()
+    await preparation
+  }
+})
+
+test('an oversized browser archive ends promptly and never tries the mirror', async t => {
+  const cleanup = Promise.withResolvers()
+  const deadline = new AbortController()
+  let discarded = false
+  let failure
+  const f = await fixture(t, {
+    artifact: { mirrorUrl },
+    fetch: bytes => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(bytes.byteLength + 1)) },
+      cancel() { discarded = true; return cleanup.promise },
+    })),
+  })
+  const preparation = f.manager.prepare().catch(error => { failure = error })
+  try {
+    assert.equal(await Promise.race([preparation.then(() => true), delay(2_000, false, { signal: deadline.signal })]), true)
+    assert.match(failure?.message ?? '', /archive size mismatch/u)
+    assert.equal(discarded, true)
+    assert.equal(f.downloads(), 1)
+    assert.deepEqual(await readdir(join(f.root, 'cache')), [])
+    assert.deepEqual(await readdir(join(f.root, 'components')), [])
+  } finally {
+    cleanup.resolve()
+    deadline.abort()
+    await preparation
+  }
 })
 test('a corrupted mirror cannot activate or leave a partial component', async t => {
   const f = await fixture(t, { artifact: { mirrorUrl }, fetch: (bytes, url) =>
