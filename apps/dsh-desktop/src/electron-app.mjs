@@ -1950,13 +1950,13 @@ export async function startElectronApp(metadata) {
     if (compatibilityInspection !== undefined) return compatibilityInspection
     compatibilityInspection = (async () => {
       const startedAt = performance.now()
-      const diagnostic = await pluginManager.inspectCompatibility()
+      const diagnostic = await pluginManager.inspectCompatibility({ refreshLock: true })
       await logStore.append(
-        `[plugins] compatibility diagnostic ready=${Math.round(performance.now() - startedAt)}ms incompatible=${diagnostic.incompatible.length} unknown=${diagnostic.unknown.length} unavailable=${diagnostic.unavailable.length}`,
+        `[plugins] compatibility diagnostic ready=${Math.round(performance.now() - startedAt)}ms incompatible=${diagnostic.incompatible.length} unknown=${diagnostic.unknown.length} unavailable=${diagnostic.unavailable.length} lock=${diagnostic.lockError === undefined ? 'published' : 'skipped'}`,
       )
-      await pluginManager.writeCompatibilityLock().catch(async (error) => {
-        await logStore.append(`[plugins] compatibility lock refresh skipped: ${error instanceof Error ? error.name : 'unknown'}`)
-      })
+      if (diagnostic.lockError !== undefined) {
+        await logStore.append(`[plugins] compatibility lock refresh skipped: ${diagnostic.lockError}`)
+      }
       return diagnostic
     })().catch(async (error) => {
       await logStore.append(`[plugins] compatibility inspection skipped: ${error instanceof Error ? error.name : 'unknown'}`).catch(() => {})

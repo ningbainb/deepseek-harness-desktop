@@ -728,6 +728,13 @@ try {
   assert.equal(await main.locator('[data-dsh-pet-root] [role="button"]').isVisible(), true, 'reopening Dock does not disable the main companion')
   assert.deepEqual(errors, [])
   assert.equal(await main.locator('[data-memory-activity]').count(), 0, 'main conversation has no memory entry')
+  if (!packaged) {
+    const runtimeLog = await readFile(resolve(temporary, 'user-data/logs/runtime.log'), 'utf8')
+    assert.match(runtimeLog, /\[plugins\] compatibility diagnostic ready=[^\r\n]+\block=published/u)
+    const diagnosticLock = JSON.parse(await readFile(resolve(profileDirectory, 'desktop-plugins.lock.json'), 'utf8'))
+    assert.equal(diagnosticLock.schemaVersion, 1)
+    assert.ok(diagnosticLock.plugins.some(plugin => plugin.managedByDesktop && plugin.enabled), 'startup compatibility lock describes installed Desktop bundles')
+  }
   console.log(`Dock settings: seven working pages, preserved management entry, centered bounds; screenshots ${process.env.DSH_DESKTOP_DOCK_SCREENSHOTS ? `saved to ${output}` : 'validated'}`)
 } catch (error) {
   failure = error

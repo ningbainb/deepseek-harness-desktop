@@ -1147,6 +1147,8 @@
         "plugin-bundle-changes-preserve-adjacent-profile-settings",
         "plugin-toggle-and-safe-mode-rollback-preserve-newer-profile-edits",
         "plugin-archive-restore-guards-rollback-after-offline-install-failure",
+        "plugin-startup-diagnostic-and-lock-reuse-installed-evidence",
+        "plugin-diagnostic-lock-publication-preserves-newer-profile-evidence",
         "plugin-staging-resolves-profile-local-file-and-directory-dependencies",
         "pnpm-absolute-and-transitive-links-rebased-before-plugin-activation-commit",
         "durable-content-addressed-local-plugin-source",

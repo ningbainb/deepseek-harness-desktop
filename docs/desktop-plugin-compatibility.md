@@ -37,3 +37,5 @@ Desktop 4.3.0 Stable 精确使用 DSH `0.1.6-alpha.2`。上游 `dsh-web` alpha 0
 安装或更新时，Extension Dock 显示 Desktop、Runtime、Desktop API、能力、Surface 与证据。范围或必需能力不匹配时操作被阻止；没有足够声明时状态是“未知”，只能由用户在扩展坞明确确认后继续，不能显示为“已适配”。启动对账也会停用已安装但不兼容的社区 bundle。
 
 Desktop 在安装、更新、清单读取和启动对账后，将最终评估原子写入 `~/.dsh/profiles/desktop/desktop-plugins.lock.json`。它记录 schema 版本、包名、请求与已安装版本、Desktop 管理/内置状态、启用状态和兼容诊断。该文件是派生的诊断快照，不是包管理器 lockfile，不是可编辑的授权清单，也不能用来升级或信任未验证版本。
+
+启动检查和诊断锁复用同一份已安装包清单与兼容性结果。损坏的包清单会记录为不可用。遇到读取失败，或发布前发现活动清单、依赖锁已经修改，Desktop 保留上一份完整诊断锁。

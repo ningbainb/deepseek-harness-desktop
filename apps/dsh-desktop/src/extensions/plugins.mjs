@@ -681,8 +681,16 @@ export class PluginManager {
 
   async inventory() {
     return this.#enqueue(async () => {
-      const inventory = await this.#inventoryNow()
-      await this.#writeCompatibilityLock(inventory)
+      const { manifest, expectedProfile } = await this.#readCompatibilitySource(true)
+      const inventory = await this.#inventoryNow(manifest)
+      if (expectedProfile) {
+        try {
+          await this.#writeCompatibilityLock(inventory, expectedProfile)
+        } catch (error) {
+          // The UI can still display its inventory when the diagnostic lock cannot be refreshed.
+          if (!(error instanceof RestoreProfileConflict) && error?.code !== 'FILE_LOCK_TIMEOUT') throw error
+        }
+      }
       return inventory
     })
   }
@@ -698,10 +706,9 @@ export class PluginManager {
 
   writeCompatibilityLock() {
     return this.#enqueue(async () => {
-      const inventory = await this.#inventoryNow()
-      const lock = createDesktopPluginsLock(inventory)
-      await this.#writeCompatibilityLock(inventory, lock)
-      return lock
+      const { manifest, expectedProfile, lockReadError } = await this.#readCompatibilitySource(true)
+      if (!expectedProfile) throw lockReadError
+      return this.#writeCompatibilityLock(await this.#inventoryNow(manifest), expectedProfile)
     })
   }
 
@@ -710,13 +717,18 @@ export class PluginManager {
    * Missing, malformed, or unreadable third-party manifests become bounded
    * diagnostic rows so the Runtime still gets the first real load attempt.
    */
-  inspectCompatibility() {
+  inspectCompatibility({ refreshLock = false } = {}) {
     return this.#enqueue(async () => {
-      const manifest = await readManifest(this.profileDir)
-      const enabledBundles = new Set(manifest.dsh?.profile?.bundles ?? [])
-      const communityNames = Object.keys(manifest.dependencies ?? {})
+      const { manifest, expectedProfile, lockReadError } = await this.#readCompatibilitySource(refreshLock)
+      const names = Object.keys(manifest.dependencies ?? {})
+      const enabledBundles = new Set(getProfileBundles(manifest))
+      const communityNames = names
         .filter((name) => !PROTECTED_PACKAGES.has(name) && enabledBundles.has(name))
         .toSorted()
+      const evidence = await this.#readCompatibilityEvidence(communityNames, {
+        assessMissing: expectedProfile !== undefined,
+        batchSize: 1,
+      })
       const diagnostic = {
         changed: false,
         compatible: [],
@@ -725,28 +737,30 @@ export class PluginManager {
         unavailable: [],
       }
       for (const name of communityNames) {
-        let installed
-        try {
-          installed = await readInstalledManifest(this.profileDir, name)
-        } catch {
-          diagnostic.unavailable.push(Object.freeze({ name, reason: 'manifest-unreadable' }))
-          continue
-        }
-        if (installed === undefined) {
-          diagnostic.unavailable.push(Object.freeze({ name, reason: 'manifest-missing' }))
-          continue
-        }
-        let compatibility
-        try {
-          compatibility = await this.#assess(installed)
-        } catch {
-          diagnostic.unavailable.push(Object.freeze({ name, reason: 'assessment-unavailable' }))
+        const { installed, compatibility, problem } = evidence.get(name)
+        const reason = problem === 'manifest-unreadable' ? problem : installed === undefined ? 'manifest-missing' : problem
+        if (reason !== undefined) {
+          diagnostic.unavailable.push(Object.freeze({ name, reason }))
           continue
         }
         diagnostic[compatibility.status].push(Object.freeze({
           name,
           reasons: compatibility.reasons,
         }))
+      }
+      if (refreshLock) {
+        try {
+          if (!expectedProfile) throw lockReadError
+          const enabledEvidenceNames = new Set(communityNames)
+          const remainingEvidence = await this.#readCompatibilityEvidence(names.filter(name => !enabledEvidenceNames.has(name)), {
+            assessMissing: true,
+          })
+          for (const [name, record] of remainingEvidence) evidence.set(name, record)
+          await this.#writeCompatibilityLock(this.#projectInventory(manifest, evidence), expectedProfile)
+        } catch (error) {
+          diagnostic.lockError = error instanceof RestoreProfileConflict ? 'plugin-profile-changed'
+            : error instanceof Error ? error.name : 'unknown'
+        }
       }
       return Object.freeze(Object.fromEntries(Object.entries(diagnostic).map(([key, value]) => [
         key,
@@ -800,13 +814,56 @@ export class PluginManager {
     })
   }
 
-  async #inventoryNow(manifest = undefined) {
-    const profileManifest = manifest ?? await readManifest(this.profileDir)
-    const names = Object.keys(profileManifest.dependencies ?? {})
-    const installedManifests = await readInstalledManifests(this.profileDir, names)
-    const compatibilityByName = new Map(await Promise.all(names
-      .filter((name) => !PROTECTED_PACKAGES.has(name))
-      .map(async (name) => [name, await this.#assess(installedManifests.get(name))])))
+  async #inventoryNow(manifest) {
+    const evidence = await this.#readCompatibilityEvidence(Object.keys(manifest.dependencies ?? {}), { assessMissing: true })
+    return this.#projectInventory(manifest, evidence)
+  }
+
+  async #readCompatibilitySource(refreshLock) {
+    const manifestText = await readFile(join(this.profileDir, 'package.json'), 'utf8')
+    const manifest = JSON.parse(manifestText)
+    if (!refreshLock) return { manifest }
+    try {
+      const lock = await readFileIfPresent(join(this.profileDir, 'pnpm-lock.yaml'), 'utf8')
+      return { manifest, expectedProfile: { manifest: manifestText, lock } }
+    } catch (lockReadError) {
+      return { manifest, lockReadError }
+    }
+  }
+
+  async #readCompatibilityEvidence(names, { assessMissing, batchSize = 8 }) {
+    const inspect = async name => {
+      let installed
+      try {
+        installed = await readInstalledManifest(this.profileDir, name)
+      } catch (error) {
+        return [name, { problem: 'manifest-unreadable', error }]
+      }
+      if (PROTECTED_PACKAGES.has(name) || (installed === undefined && !assessMissing)) return [name, { installed }]
+      try {
+        return [name, { installed, compatibility: await this.#assess(installed) }]
+      } catch (error) {
+        return [name, { installed, problem: 'assessment-unavailable', error }]
+      }
+    }
+    // Bound open files and host assessments even for unusually large profiles.
+    const entries = []
+    for (let offset = 0; offset < names.length; offset += batchSize) {
+      entries.push(...await Promise.all(names.slice(offset, offset + batchSize).map(inspect)))
+    }
+    return new Map(entries)
+  }
+
+  #projectInventory(profileManifest, evidence) {
+    const failure = evidence.values().find(item => item.problem === 'manifest-unreadable')
+      ?? evidence.values().find(item => item.problem === 'assessment-unavailable')
+    if (failure !== undefined) throw failure.error
+    const installedManifests = new Map()
+    const compatibilityByName = new Map()
+    for (const [name, { installed, compatibility }] of evidence) {
+      installedManifests.set(name, installed)
+      if (compatibility !== undefined) compatibilityByName.set(name, compatibility)
+    }
     return createPluginInventory(profileManifest, {
       installedManifests,
       hostCompatibility: this.hostCompatibility,
@@ -815,8 +872,14 @@ export class PluginManager {
     })
   }
 
-  async #writeCompatibilityLock(inventory, lock = createDesktopPluginsLock(inventory)) {
-    await writeOrderedJsonAtomic(join(this.profileDir, 'desktop-plugins.lock.json'), lock)
+  async #writeCompatibilityLock(inventory, expectedProfile) {
+    const lock = createDesktopPluginsLock(inventory)
+    await runOrderedFileTransaction(join(this.profileDir, 'package.json'), async () => {
+      if (!sameProfileSnapshot(await captureProfileSnapshot(this.profileDir), expectedProfile)) {
+        throw new RestoreProfileConflict('plugin profile changed during compatibility inspection')
+      }
+      await writeOrderedJsonAtomic(join(this.profileDir, 'desktop-plugins.lock.json'), lock)
+    })
     return lock
   }
 

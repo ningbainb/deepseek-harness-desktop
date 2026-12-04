@@ -8,6 +8,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
+import { withFileLock } from '../src/atomic-write-adapter.mjs'
 import { BUILTIN_BUNDLES, DESKTOP_PLUGIN_COMPAT_PACKAGES, setAgentTeamProfileEnabled } from '../src/profile.mjs'
 import { createHostCompatibility } from '../src/extensions/plugin-compatibility.mjs'
 import {
@@ -292,6 +293,147 @@ test('plugin manager writes the derived desktop plugin diagnostic inside the pro
   } finally {
     await rm(profileDir, { recursive: true, force: true })
   }
+})
+
+test('startup compatibility and its diagnostic lock use one installed evidence scan', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-compat-scan-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const enabled = '@community/enabled'
+  const extraEnabled = '@community/extra'
+  const disabled = '@community/disabled'
+  const builtIn = BUILTIN_BUNDLES[0]
+  const manifestPath = join(profileDir, 'package.json')
+  const lockPath = join(profileDir, 'desktop-plugins.lock.json')
+  const manifests = new Map()
+  for (const name of [enabled, extraEnabled, disabled, builtIn]) {
+    const packageDir = join(profileDir, 'node_modules', name)
+    await mkdir(packageDir, { recursive: true })
+    const path = join(packageDir, 'package.json')
+    await writeFile(path, JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    manifests.set(path, name)
+  }
+  const profile = {
+    dependencies: Object.fromEntries([...manifests.values()].map(name => [name, '1.0.0'])),
+    dsh: { profile: { bundles: [enabled, extraEnabled, builtIn] } },
+  }
+  await writeFile(manifestPath, JSON.stringify(profile))
+
+  const reads = []
+  let activeEnabledReads = 0
+  let peakEnabledReads = 0
+  const realReadFile = fsPromises.readFile
+  const observe = t.mock.method(fsPromises, 'readFile', async (path, ...args) => {
+    const name = manifests.get(path)
+    if (name) reads.push(name)
+    if (name !== enabled && name !== extraEnabled) return realReadFile(path, ...args)
+    activeEnabledReads += 1
+    peakEnabledReads = Math.max(peakEnabledReads, activeEnabledReads)
+    try {
+      await delay(10)
+      return await realReadFile(path, ...args)
+    } finally {
+      activeEnabledReads -= 1
+    }
+  })
+  syncBuiltinESMExports()
+  try {
+    const assessments = []
+    const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', hostCompatibility: manifest => {
+      assessments.push(manifest.name)
+      return hostCompatibility
+    } })
+    const diagnostic = await manager.inspectCompatibility({ refreshLock: true })
+
+    assert.equal(diagnostic.lockError, undefined)
+    assert.deepEqual(diagnostic.unknown.map(item => item.name), [enabled, extraEnabled])
+    assert.deepEqual(reads.toSorted(), [enabled, extraEnabled, disabled, builtIn].toSorted())
+    assert.deepEqual(assessments.toSorted(), [enabled, extraEnabled, disabled].toSorted())
+    assert.equal(peakEnabledReads, 1)
+    const lock = JSON.parse(await readFile(lockPath, 'utf8'))
+    assert.deepEqual(new Map(lock.plugins.map(item => [item.name, item.enabled])), new Map([[enabled, true], [extraEnabled, true], [disabled, false], [builtIn, true]]))
+    assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')), profile)
+  } finally {
+    observe.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
+test('startup compatibility retains the earlier diagnostic lock if profile inputs change during assessment', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-compat-stale-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const name = '@community/plugin'
+  const path = join(profileDir, 'desktop-plugins.lock.json')
+  const dependenciesLock = join(profileDir, 'pnpm-lock.yaml')
+  const previous = '{"schemaVersion":1,"plugins":[]}\n'
+  await writeFile(path, previous)
+  await writeFile(dependenciesLock, 'lockfileVersion: 9\n')
+  await writeFile(join(profileDir, 'package.json'), JSON.stringify({ dependencies: { [name]: '1.0.0' }, dsh: { profile: { bundles: [name] } } }))
+  const packageDir = join(profileDir, 'node_modules', name)
+  await mkdir(packageDir, { recursive: true })
+  await writeFile(join(packageDir, 'package.json'), JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+  const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', hostCompatibility: async () => {
+    await writeFile(dependenciesLock, 'lockfileVersion: 9\nsettings: {}\n')
+    return hostCompatibility
+  } })
+
+  const diagnostic = await manager.inspectCompatibility({ refreshLock: true })
+  assert.deepEqual(diagnostic.unknown.map(item => item.name), [name])
+  assert.equal(diagnostic.lockError, 'plugin-profile-changed')
+  assert.equal(await readFile(path, 'utf8'), previous)
+})
+
+for (const operation of ['inventory', 'writeCompatibilityLock']) {
+  test(`${operation} cannot replace a newer manager's diagnostic lock`, async t => {
+    const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-compat-publisher-'))
+    t.after(() => rm(profileDir, { recursive: true, force: true }))
+    const name = '@community/plugin'
+    const manifestPath = join(profileDir, 'package.json')
+    const lockPath = join(profileDir, 'desktop-plugins.lock.json')
+    const manifest = version => ({ dependencies: { [name]: version }, dsh: { profile: { bundles: [name] } } })
+    await writeFile(manifestPath, JSON.stringify(manifest('1.0.0')))
+    const packageDir = join(profileDir, 'node_modules', name)
+    await mkdir(packageDir, { recursive: true })
+    await writeFile(join(packageDir, 'package.json'), JSON.stringify({ name, version: '1.0.0', dsh: { bundle: { patch: './cordis.patch.yml' } } }))
+    const entered = Promise.withResolvers()
+    const resume = Promise.withResolvers()
+    const slow = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', hostCompatibility: async () => {
+      entered.resolve()
+      await resume.promise
+      return hostCompatibility
+    } })
+    const fresh = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', hostCompatibility })
+    const old = slow[operation]()
+    // Observe a rejection even if the prerequisite assertions fail.
+    old.catch(() => {})
+    try {
+      await Promise.race([entered.promise, old.then(() => { throw new Error('The old inventory skipped assessment') })])
+      await writeFile(manifestPath, JSON.stringify(manifest('2.0.0')))
+      assert.equal((await fresh.inspectCompatibility({ refreshLock: true })).lockError, undefined)
+      resume.resolve()
+      if (operation === 'inventory') assert.equal((await old).find(plugin => plugin.name === name).requested, '1.0.0')
+      else await assert.rejects(old, /profile changed during compatibility inspection/u)
+      assert.equal(JSON.parse(await readFile(lockPath, 'utf8')).plugins.find(plugin => plugin.name === name).requested, '2.0.0')
+    } finally {
+      resume.resolve()
+      await Promise.allSettled([old])
+    }
+  })
+}
+
+test('inventory remains available when a profile writer prevents diagnostic publication', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-compat-locked-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const manifestPath = join(profileDir, 'package.json')
+  const lockPath = join(profileDir, 'desktop-plugins.lock.json')
+  const previous = '{"schemaVersion":1,"plugins":[]}\n'
+  await writeFile(manifestPath, '{"dependencies":{}}\n')
+  await writeFile(lockPath, previous)
+  const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', hostCompatibility })
+
+  await withFileLock(manifestPath, async () => {
+    assert.deepEqual(await manager.inventory(), [])
+    assert.equal(await readFile(lockPath, 'utf8'), previous)
+  })
 })
 
 test('plugin diagnostic readers can see the last complete lock while its replacement is pending', async t => {
@@ -997,6 +1139,12 @@ test('startup compatibility inspection never changes enabled bundles and tolerat
     assert.deepEqual(diagnostic.incompatible.map((item) => item.name), [incompatible])
     assert.deepEqual(diagnostic.unavailable.map((item) => item.name), [unreadable])
     assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')), original)
+    const lockPath = join(profileDir, 'desktop-plugins.lock.json')
+    const previous = '{"schemaVersion":1,"plugins":[]}\n'
+    await writeFile(lockPath, previous)
+    const refresh = await manager.inspectCompatibility({ refreshLock: true })
+    assert.deepEqual(refresh, { ...diagnostic, lockError: 'Error' })
+    assert.equal(await readFile(lockPath, 'utf8'), previous)
   } finally {
     await rm(profileDir, { recursive: true, force: true })
   }
