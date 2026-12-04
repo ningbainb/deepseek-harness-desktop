@@ -1,4 +1,15 @@
 import z from "@deepseek-ai/schemastery";
+//#region src/core/model-selection.ts
+/** Retain the current effort for the same route. A new route starts at the catalog default. */
+function selectionForModel(option, current, reasoningEffort) {
+	const effort = reasoningEffort ?? (current?.provider === option.provider && current.model === option.model.id ? current.reasoningEffort : option.model.reasoning?.defaultEffort);
+	return {
+		provider: option.provider,
+		model: option.model.id,
+		...effort === void 0 ? {} : { reasoningEffort: effort }
+	};
+}
+//#endregion
 //#region src/core/config.ts
 /** Settings namespace registered by the Host half. */
 const MODEL_PREFERENCES_SETTINGS_NAMESPACE = "model-preferences";
@@ -192,15 +203,6 @@ function sortModelCatalog(snapshot, config, options = {}) {
 /** Flatten a projection in the same order used by both UI entry points. */
 function flattenModelOptions(catalog) {
 	return [...catalog.pinned, ...catalog.groups.flatMap((group) => group.models)];
-}
-/** Build the complete Host selection, retaining the current effort only for the same route. */
-function selectionForModel(option, current, reasoningEffort) {
-	const effort = reasoningEffort ?? (current?.provider === option.provider && current.model === option.model.id ? current.reasoningEffort : option.model.reasoning?.defaultEffort);
-	return {
-		provider: option.provider,
-		model: option.model.id,
-		...effort === void 0 ? {} : { reasoningEffort: effort }
-	};
 }
 /** Return all catalog providers in effective settings order, including disabled rows. */
 function providerIdsInOrder(groups, config) {

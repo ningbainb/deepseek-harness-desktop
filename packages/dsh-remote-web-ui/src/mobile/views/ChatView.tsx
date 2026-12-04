@@ -18,6 +18,7 @@ import { errorText, formatTime, staleHostHint, type SessionView } from './presen
 import { fetchMobilePreferences, loadHistory, prompt, models, selectModel, sendCommand } from '../api.ts'
 import { foldEvents, type RenderMessage, type ToolCallInfo, type WireEvent } from '../messages.ts'
 import { MuxClient } from '../mux.ts'
+import { projectModelReasoning, selectionForModel } from '../model-selection.ts'
 import { ThemeToggle } from '../theme-toggle.tsx'
 import { selectPluginPresentation } from '../plugin-presentation.ts'
 import { DeliveryControls, type DeliveryMode } from './DeliveryControls.tsx'
@@ -715,23 +716,8 @@ function ModelSheet({ sessionId, readModels, current, onCurrent, onClose }: {
 
   const { data } = state
   const selected = current ?? data.current
-  const choices = data.groups.flatMap(group => group.models.map(model => ({ group, model })))
-  const currentChoice = choices.find(choice => choice.group.id === selected.provider && choice.model.id === selected.model)
-  const reasoning = currentChoice?.model.reasoning
-  const effectiveEffort = selected.reasoningEffort ?? reasoning?.defaultEffort
-  const effortChoices = reasoning === undefined
-    ? []
-    : [
-      ...(reasoning.defaultEffort === undefined
-        ? [{ key: 'provider-default', effort: undefined as string | undefined, label: t.modelDefault }]
-        : []),
-      ...reasoning.efforts.map(effort => ({
-        key: `effort:${effort.id}`,
-        effort: effort.id as string | undefined,
-        label: effort.name,
-        description: effort.description,
-      })),
-    ]
+  const currentModel = data.groups.find(group => group.id === selected.provider)?.models.find(model => model.id === selected.model)
+  const { effectiveEffort, choices: effortChoices } = projectModelReasoning(currentModel?.reasoning, selected.reasoningEffort, t.modelDefault)
 
   return (
     <Sheet title={t.modelSheet} onClose={onClose}>
@@ -740,7 +726,7 @@ function ModelSheet({ sessionId, readModels, current, onCurrent, onClose }: {
       {data.failures.map(failure => (
         <p className="sheet-error" key={failure.id}>{failure.name}: {failure.message}</p>
       ))}
-      {data.groups.length === 0 && choices.length === 0 && (
+      {data.groups.length === 0 && (
         <div className="sheet-status">{t.noModels}</div>
       )}
       {data.groups.map(group => (
@@ -754,13 +740,7 @@ function ModelSheet({ sessionId, readModels, current, onCurrent, onClose }: {
                 key={model.id}
                 className={`sheet-option${isSelected ? ' sheet-option-selected' : ''}`}
                 disabled={busy}
-                onClick={() => {
-                  apply({
-                    provider: group.id,
-                    model: model.id,
-                    ...(model.reasoning?.defaultEffort === undefined ? {} : { reasoningEffort: model.reasoning.defaultEffort }),
-                  })
-                }}
+                onClick={() => apply(selectionForModel({ provider: group.id, model }, selected))}
               >
                 <span className="sheet-option-copy">
                   <span className="sheet-option-title">{model.name}</span>

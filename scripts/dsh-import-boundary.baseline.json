@@ -357,6 +357,7 @@
     "packages/dsh-model-preferences/src/client/ModelSelect.tsx\u0000static-import\u0000@deepseek-ai/dsh-client-ui-slots": 1,
     "packages/dsh-model-preferences/src/core/config.ts\u0000static-import\u0000@deepseek-ai/dsh-api-remotes/client": 1,
     "packages/dsh-model-preferences/src/core/config.ts\u0000static-import\u0000@deepseek-ai/dsh-api-session-controller/types": 1,
+    "packages/dsh-model-preferences/src/core/model-selection.ts\u0000static-import\u0000@deepseek-ai/dsh-api-session-controller/types": 1,
     "packages/dsh-model-preferences/tests/composer-bai-policy.spec.tsx\u0000static-import\u0000@deepseek-ai/dsh-client-ui-model-selection/client": 1,
     "packages/dsh-model-preferences/tests/projection.spec.ts\u0000static-import\u0000@deepseek-ai/dsh-client-ui-model-selection/client": 1,
     "packages/dsh-particle-theme/src/client/controller.ts\u0000static-import\u0000@deepseek-ai/dsh-client-ui-settings/client": 1,
@@ -460,6 +461,7 @@
     "packages/dsh-remote-web-ui/src/mobile-gateway.ts\u0000static-import\u0000@deepseek-ai/dsh-api-workspace-controller/types": 1,
     "packages/dsh-remote-web-ui/src/mobile-gateway.ts\u0000static-import\u0000@deepseek-ai/dsh-llm": 1,
     "packages/dsh-remote-web-ui/src/mobile-routes.ts\u0000static-import\u0000@deepseek-ai/dsh-host-webserver": 1,
+    "packages/dsh-remote-web-ui/src/mobile/model-selection.ts\u0000static-import\u0000@deepseek-ai/dsh-api-session-controller/types": 1,
     "packages/dsh-remote-web-ui/src/register-routes.ts\u0000static-import\u0000@deepseek-ai/dsh-host-webserver": 1,
     "packages/dsh-remote-web-ui/src/routes.ts\u0000static-import\u0000@deepseek-ai/dsh-host-webserver": 1,
     "packages/dsh-remote-web-ui/src/startup.ts\u0000static-import\u0000@deepseek-ai/dsh-cmdline": 1,
@@ -646,6 +648,7 @@
     "packages/skins/ths/src/client/index.ts\u0000static-import\u0000@deepseek-ai/dsh-client-connection/client": 1,
     "packages/skins/trading/src/client/index.ts\u0000static-import\u0000@deepseek-ai/dsh-client-connection/client": 1,
     "packages/skins/trading/src/client/quotes.ts\u0000static-import\u0000@deepseek-ai/dsh-client-connection/client": 1,
+    "shared/client/model-selection.ts\u0000static-import\u0000@deepseek-ai/dsh-api-session-controller/types": 1,
     "shared/client/settings/settings-form.ts\u0000static-import\u0000@deepseek-ai/dsh-client-store": 1,
     "shared/client/settings/settings-form.ts\u0000static-import\u0000@deepseek-ai/dsh-client-ui-settings/client": 1,
     "shared/tests/settings-form.spec.ts\u0000static-import\u0000@deepseek-ai/dsh-client-ui-settings/client": 1

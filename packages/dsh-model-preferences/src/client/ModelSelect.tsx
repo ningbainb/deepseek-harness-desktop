@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type JSX } from 'react'
 import type { ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelSelectInjected } from '@deepseek-ai/dsh-client-ui-model-selection/client'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { PRIMARY_PROVIDER_ID } from '../core/config.ts'
+import { projectModelReasoning, type ModelReasoningChoice } from '../core/model-selection.ts'
 import {
   catalogFromDirectory,
   modelDisplayName,
@@ -43,13 +44,6 @@ function sortAcpModels(models: AcpCatalogModel[]): AcpCatalogModel[] {
 
 type Pane = 'root' | 'model' | 'effort' | 'detail'
 
-interface EffortChoice {
-  key: string
-  effort?: string
-  label: string
-  description?: string
-}
-
 function errorText(reason: unknown, fallback: string): string {
   return reason instanceof Error && reason.message.trim() ? reason.message.trim() : fallback
 }
@@ -59,7 +53,7 @@ function errorText(reason: unknown, fallback: string): string {
  * plugin, while its geometry and interaction model follow the official
  * model-selection seat so the desktop composer keeps its native appearance.
  */
-export function ModelSelect(props: ModelSelectProps) {
+export function ModelSelect(props: ModelSelectProps): JSX.Element | null {
   // Keep pending selections, errors, and refresh notifications in their originating session.
   return <SessionModelSelect key={props.modelSessionId} {...props} />
 }
@@ -115,28 +109,13 @@ function SessionModelSelect(props: ModelSelectProps) {
   const currentOption = options.find(option => option.current)
   const reasoning = activeAcp ? undefined : currentOption?.model.reasoning
   const thoughtOptions = activeAcp?.thoughtOption?.options
-  const effectiveEffort = activeAcp?.thoughtOption?.currentValue ?? state.current?.reasoningEffort ?? reasoning?.defaultEffort
+  const providerEffort = projectModelReasoning(reasoning, state.current?.reasoningEffort, t('effort.default'))
+  const effectiveEffort = activeAcp?.thoughtOption?.currentValue ?? providerEffort.effectiveEffort
   const effortLabel = thoughtOptions?.length ? thoughtOptions.find(level => level.value === effectiveEffort)?.name ?? effectiveEffort
-    : reasoning === undefined
-    ? undefined
-    : effectiveEffort === undefined
-      ? t('effort.default')
-      : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort
-  const effortChoices = useMemo<EffortChoice[]>(() => {
-    if (thoughtOptions?.length) return thoughtOptions.map(option => ({ key: option.value, label: option.name ?? option.value, effort: option.value }))
-    if (reasoning === undefined) return []
-    return [
-      ...(reasoning.defaultEffort === undefined
-        ? [{ key: 'provider-default', effort: undefined, label: t('effort.default') }]
-        : []),
-      ...reasoning.efforts.map(effort => ({
-        key: `effort:${effort.id}`,
-        effort: effort.id,
-        label: effort.name,
-        ...(effort.description === undefined ? {} : { description: effort.description }),
-      })),
-    ]
-  }, [reasoning, t, thoughtOptions])
+    : providerEffort.currentLabel
+  const effortChoices: ModelReasoningChoice[] = thoughtOptions?.length
+    ? thoughtOptions.map(option => ({ key: option.value, label: option.name ?? option.value, effort: option.value }))
+    : providerEffort.choices
   const busy = state.status === 'selecting' || selecting
   const currentName = activeAcp ? acpModels.find(model => model.id === activeAcp.modelId)?.name ?? activeAcp.modelId
     : state.current?.provider === 'project-relay' && state.current.model === '__bai_login_required__'

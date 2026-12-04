@@ -1,3 +1,4 @@
+export { selectionForModel } from "./model-selection.js";
 /** Settings namespace registered by the Host half. */
 export const MODEL_PREFERENCES_SETTINGS_NAMESPACE = 'model-preferences';
 /** The built-in bai route stays first on every projected model surface. */
@@ -223,18 +224,6 @@ export function flattenModelOptions(catalog) {
         ...catalog.pinned,
         ...catalog.groups.flatMap(group => group.models),
     ];
-}
-/** Build the complete Host selection, retaining the current effort only for the same route. */
-export function selectionForModel(option, current, reasoningEffort) {
-    const effort = reasoningEffort
-        ?? (current?.provider === option.provider && current.model === option.model.id
-            ? current.reasoningEffort
-            : option.model.reasoning?.defaultEffort);
-    return {
-        provider: option.provider,
-        model: option.model.id,
-        ...(effort === undefined ? {} : { reasoningEffort: effort }),
-    };
 }
 /** Return all catalog providers in effective settings order, including disabled rows. */
 export function providerIdsInOrder(groups, config) {

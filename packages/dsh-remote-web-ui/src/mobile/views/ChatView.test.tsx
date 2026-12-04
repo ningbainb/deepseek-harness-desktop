@@ -353,6 +353,27 @@ describe('ChatView model sheet', () => {
     })
   })
 
+  it.each(['high', undefined])('retains the current effort %s when reselecting the same model', async currentEffort => {
+    loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
+    const selection = { provider: 'fx', model: 'fx-2', ...(currentEffort === undefined ? {} : { reasoningEffort: currentEffort }) }
+    modelsMock.mockResolvedValue({
+      current: selection,
+      routable: true,
+      groups: [{ id: 'fx', name: 'FX', models: [{
+        id: 'fx-2', name: 'FX 深度', reasoning: {
+          efforts: [{ id: 'medium', name: '中' }, { id: 'high', name: '高' }], defaultEffort: 'medium',
+        },
+      }] }],
+      failures: [],
+    } satisfies SessionModels)
+    selectModelMock.mockResolvedValue({ selected: selection })
+    render(<ChatView session={session} onBack={() => {}} />)
+
+    fireEvent.click(await screen.findByRole('button', { name: /模型/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /FX 深度/ }))
+    await waitFor(() => expect(selectModelMock).toHaveBeenCalledWith('s-1', selection))
+  })
+
   it('offers effort choices for the current model and submits the picked effort', async () => {
     loadHistoryMock.mockResolvedValue(historyPage(turnEvents()))
     // The current model already is the effort-capable one.

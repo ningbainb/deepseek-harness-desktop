@@ -4018,7 +4018,7 @@
       "path": "packages/dsh-model-preferences/src/client/ModelSelect.tsx",
       "kind": "dynamic-import",
       "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
-      "line": 25,
+      "line": 26,
       "typeOnly": true,
       "classification": "public-experimental",
       "controlled": false
@@ -4190,6 +4190,15 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-api-session-controller/types",
       "line": 6,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-model-preferences/src/core/model-selection.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-api-session-controller/types",
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -5324,6 +5333,15 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-host-webserver",
       "line": 15,
+      "typeOnly": true,
+      "classification": "public-stable",
+      "controlled": false
+    },
+    {
+      "path": "packages/dsh-remote-web-ui/src/mobile/model-selection.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-api-session-controller/types",
+      "line": 2,
       "typeOnly": true,
       "classification": "public-stable",
       "controlled": false
@@ -7342,6 +7360,15 @@
       "line": 22,
       "typeOnly": true,
       "classification": "public-experimental",
+      "controlled": false
+    },
+    {
+      "path": "shared/client/model-selection.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-api-session-controller/types",
+      "line": 1,
+      "typeOnly": true,
+      "classification": "public-stable",
       "controlled": false
     },
     {

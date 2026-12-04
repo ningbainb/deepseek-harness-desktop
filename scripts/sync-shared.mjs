@@ -180,6 +180,10 @@ const MANIFEST = [
     targets: ['dsh-web-ui-settings', 'dsh-aionui-panel'].map(pkg => `packages/${pkg}/src/client/feature-telemetry.ts`),
   },
   {
+    file: 'model-selection.ts', source: 'shared/client/model-selection.ts',
+    targets: ['packages/dsh-model-preferences/src/core/model-selection.ts', 'packages/dsh-remote-web-ui/src/mobile/model-selection.ts'],
+  },
+  {
     file: 'plugin-presentation.ts',
     source: 'shared/client/plugin-presentation.ts',
     targets: [

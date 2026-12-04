@@ -603,6 +603,7 @@
         "mobile-activity-navigation-disposes-superseded-workspace-lookups",
         "mobile-history-fallback-is-bounded-and-isolated-per-active-subscription",
         "mobile-controls-follow-ordered-browser-locales",
+        "same-model-selection-preserves-reasoning-effort-across-desktop-and-mobile",
         "pending-send-preserves-new-draft",
         "ime-composition-enter-guard",
         "desktop-owned-exact-interface-lan-gateway",

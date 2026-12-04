@@ -4,6 +4,7 @@ import type {
   ModelSelection,
 } from '@deepseek-ai/dsh-api-remotes/client'
 import type { ModelCatalogModel } from '@deepseek-ai/dsh-api-session-controller/types'
+export { selectionForModel } from './model-selection.ts'
 
 /** Settings namespace registered by the Host half. */
 export const MODEL_PREFERENCES_SETTINGS_NAMESPACE = 'model-preferences'
@@ -285,23 +286,6 @@ export function flattenModelOptions(catalog: SortedModelCatalog): SortedModelOpt
     ...catalog.pinned,
     ...catalog.groups.flatMap(group => group.models),
   ]
-}
-
-/** Build the complete Host selection, retaining the current effort only for the same route. */
-export function selectionForModel(
-  option: Pick<SortedModelOption, 'provider' | 'model'>,
-  current: ModelSelection | null,
-  reasoningEffort?: string,
-): ModelSelection {
-  const effort = reasoningEffort
-    ?? (current?.provider === option.provider && current.model === option.model.id
-      ? current.reasoningEffort
-      : option.model.reasoning?.defaultEffort)
-  return {
-    provider: option.provider,
-    model: option.model.id,
-    ...(effort === undefined ? {} : { reasoningEffort: effort }),
-  }
 }
 
 /** Return all catalog providers in effective settings order, including disabled rows. */

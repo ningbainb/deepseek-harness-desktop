@@ -1,6 +1,7 @@
 import { jsx as _jsx, jsxs as _jsxs, Fragment as _Fragment } from "react/jsx-runtime";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { PRIMARY_PROVIDER_ID } from "../core/config.js";
+import { projectModelReasoning } from "../core/model-selection.js";
 import { catalogFromDirectory, modelDisplayName, selectionForModel, sortModelCatalog, } from "./model-projection.js";
 import styles from './model-preferences.module.css';
 import { installModelRefreshBridge } from "./model-refresh.js";
@@ -17,6 +18,10 @@ function errorText(reason, fallback) {
  * model-selection seat so the desktop composer keeps its native appearance.
  */
 export function ModelSelect(props) {
+    // Keep pending selections, errors, and refresh notifications in their originating session.
+    return _jsx(SessionModelSelect, { ...props }, props.modelSessionId);
+}
+function SessionModelSelect(props) {
     const { locked, available, directory, load, modelSessionId, sessionCwd, getSessionCwd, select, settingsScope, t } = props;
     const [open, setOpen] = useState(false);
     const [pane, setPane] = useState('root');
@@ -49,30 +54,13 @@ export function ModelSelect(props) {
     const currentOption = options.find(option => option.current);
     const reasoning = activeAcp ? undefined : currentOption?.model.reasoning;
     const thoughtOptions = activeAcp?.thoughtOption?.options;
-    const effectiveEffort = activeAcp?.thoughtOption?.currentValue ?? state.current?.reasoningEffort ?? reasoning?.defaultEffort;
+    const providerEffort = projectModelReasoning(reasoning, state.current?.reasoningEffort, t('effort.default'));
+    const effectiveEffort = activeAcp?.thoughtOption?.currentValue ?? providerEffort.effectiveEffort;
     const effortLabel = thoughtOptions?.length ? thoughtOptions.find(level => level.value === effectiveEffort)?.name ?? effectiveEffort
-        : reasoning === undefined
-            ? undefined
-            : effectiveEffort === undefined
-                ? t('effort.default')
-                : reasoning.efforts.find(level => level.id === effectiveEffort)?.name ?? effectiveEffort;
-    const effortChoices = useMemo(() => {
-        if (thoughtOptions?.length)
-            return thoughtOptions.map(option => ({ key: option.value, label: option.name ?? option.value, effort: option.value }));
-        if (reasoning === undefined)
-            return [];
-        return [
-            ...(reasoning.defaultEffort === undefined
-                ? [{ key: 'provider-default', effort: undefined, label: t('effort.default') }]
-                : []),
-            ...reasoning.efforts.map(effort => ({
-                key: `effort:${effort.id}`,
-                effort: effort.id,
-                label: effort.name,
-                ...(effort.description === undefined ? {} : { description: effort.description }),
-            })),
-        ];
-    }, [reasoning, t, thoughtOptions]);
+        : providerEffort.currentLabel;
+    const effortChoices = thoughtOptions?.length
+        ? thoughtOptions.map(option => ({ key: option.value, label: option.name ?? option.value, effort: option.value }))
+        : providerEffort.choices;
     const busy = state.status === 'selecting' || selecting;
     const currentName = activeAcp ? acpModels.find(model => model.id === activeAcp.modelId)?.name ?? activeAcp.modelId
         : state.current?.provider === 'project-relay' && state.current.model === '__bai_login_required__'

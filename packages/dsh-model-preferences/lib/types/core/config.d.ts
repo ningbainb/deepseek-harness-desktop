@@ -1,5 +1,6 @@
 import type { ModelCatalogFailure, ModelProviderGroup, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client';
 import type { ModelCatalogModel } from '@deepseek-ai/dsh-api-session-controller/types';
+export { selectionForModel } from './model-selection.ts';
 /** Settings namespace registered by the Host half. */
 export declare const MODEL_PREFERENCES_SETTINGS_NAMESPACE = "model-preferences";
 /** The built-in bai route stays first on every projected model surface. */
@@ -72,8 +73,6 @@ export declare function sortModelCatalog(snapshot: ModelCatalogSnapshot, config:
 }): SortedModelCatalog;
 /** Flatten a projection in the same order used by both UI entry points. */
 export declare function flattenModelOptions(catalog: SortedModelCatalog): SortedModelOption[];
-/** Build the complete Host selection, retaining the current effort only for the same route. */
-export declare function selectionForModel(option: Pick<SortedModelOption, 'provider' | 'model'>, current: ModelSelection | null, reasoningEffort?: string): ModelSelection;
 /** Return all catalog providers in effective settings order, including disabled rows. */
 export declare function providerIdsInOrder(groups: readonly ModelProviderGroup[], config: ModelPreferencesConfig): string[];
 /** Move one provider in the effective order while preserving unknown providers. */
