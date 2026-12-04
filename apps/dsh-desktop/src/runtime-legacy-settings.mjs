@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { link, lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises'
+import { link, lstat, mkdir, open, readFile, rm } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
@@ -8,6 +8,7 @@ import { isVolatile } from '@deepseek-ai/cosmokit'
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 import { PUBLIC_BASE_URL } from '@deepseek-ai/dsh-llm-deepseek'
 import SettingsForms from '@deepseek-ai/dsh-settings'
+import { publishProfileFile, readRegularProfileFile } from './profile-files.mjs'
 
 const SDK_SETTINGS = '@deepseek-ai/dsh-settings'
 const ADAPTER_SETTINGS = import.meta.url
@@ -91,15 +92,8 @@ function parseYaml(bytes, kind) {
   return document.toJS()
 }
 
-async function bytesAt(path) {
-  try {
-    const stat = await lstat(path)
-    if (!stat.isFile() || stat.isSymbolicLink()) throw new Error('Legacy settings paths must be regular files')
-    return await readFile(path)
-  } catch (error) {
-    if (error.code === 'ENOENT') return undefined
-    throw error
-  }
+function bytesAt(path) {
+  return readRegularProfileFile(path, 'Legacy settings paths must be regular files', true)
 }
 
 async function writeSynced(path, bytes) {
@@ -112,18 +106,8 @@ async function writeSynced(path, bytes) {
   }
 }
 
-async function atomicRestore(path, bytes) {
-  if (bytes === undefined) {
-    await rm(path, { force: true })
-    return
-  }
-  const temporary = `${path}.${randomUUID()}.tmp`
-  try {
-    await writeSynced(temporary, bytes)
-    await rename(temporary, path)
-  } finally {
-    await rm(temporary, { force: true })
-  }
+function atomicRestore(path, bytes) {
+  return bytes === undefined ? rm(path, { force: true }) : publishProfileFile(path, bytes, { mode: 0o600 })
 }
 
 function within(home, path) {

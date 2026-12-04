@@ -3,7 +3,7 @@ import { rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { runOrderedFileTransaction, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
 import { isPlainRecord } from './plain-record.mjs'
-import { RestoreProfileConflict } from './profile-files.mjs'
+import { RestoreProfileConflict, runProfileManifestPublication } from './profile-files.mjs'
 import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
 
 const patchFilename = 'cordis.patch.yml'
@@ -88,13 +88,13 @@ async function recoverPublication(dshHome, home, journal) {
   })
 }
 
-function withHomePatchPublication(dshHome, perform) {
+function withHomePatchPublication(dshHome, perform, options) {
   const homePath = join(dshHome, patchFilename)
   return runOrderedFileTransaction(homePath, async home => {
     const journal = join(dshHome, journalFilename)
     const recovered = await recoverPublication(dshHome, home, journal)
     return perform({ home, journal, recovered })
-  })
+  }, options)
 }
 
 export function resumeDesktopPatchPublication(dshHome) {
@@ -103,8 +103,10 @@ export function resumeDesktopPatchPublication(dshHome) {
 
 /** Coordinate optional Profile mutations with interrupted Home publication. */
 export function withDesktopProfilePatchWriter(dshHome, profileDir, perform) {
-  return runOrderedFileTransaction(join(profileDir, 'package.json'), () =>
-    withHomePatchPublication(dshHome, () => runOrderedFileTransaction(join(profileDir, patchFilename), perform)))
+  const onLockCleanupError = () => process.emitWarning('Profile write lock cleanup failed.', { code: 'DSH_PROFILE_LOCK_CLEANUP' })
+  const options = { isCommitted: () => true, onLockCleanupError }
+  return runProfileManifestPublication(profileDir, () => withHomePatchPublication(dshHome, () =>
+    runOrderedFileTransaction(join(profileDir, patchFilename), perform, options), options), onLockCleanupError)
 }
 
 /** Publish an already planned patch pair under the Home then Profile locks. */

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import fs from 'node:fs/promises'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -10,6 +12,42 @@ import { parse } from 'yaml'
 import { createDesktopStartupMigrations } from '../src/desktop-startup-migrations.mjs'
 import { DesktopV53Migration } from '../src/desktop-v42-migration.mjs'
 import { ensureDesktopProfile, isDesktopProfileWriteConflict, SKIN_PATCH_END, SKIN_PATCH_START } from '../src/profile.mjs'
+import { withDesktopProfilePatchWriter } from '../src/profile-patch-commit.mjs'
+
+test('a Profile mutation receives its rollback handle despite errors releasing all three locks', async t => {
+  const fixture = await migrationFixture(t)
+  const dshHome = fixture.options.dshHome
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  const locks = [fixture.profilePath + '.lock', fixture.homePath + '.lock', join(profileDir, 'package.json.lock')]
+  const attemptedReleases = []
+  const reportedCleanupErrors = t.mock.method(process, 'emitWarning', () => {})
+  const cleanupFailure = Object.assign(new Error('fixture unlock failure'), { code: 'EACCES' })
+  const remove = fs.rm
+  const cleanup = t.mock.method(fs, 'rm', async (path, options) => {
+    await remove(path, options)
+    if (!locks.includes(path)) return
+    attemptedReleases.push(path)
+    throw cleanupFailure
+  })
+  syncBuiltinESMExports()
+  const transaction = { rollback: () => writeFile(fixture.profilePath, fixture.profileBefore) }
+  let receipt
+  try {
+    receipt = await withDesktopProfilePatchWriter(dshHome, profileDir, async () => {
+      await writeFile(fixture.profilePath, fixture.profileBefore + '# published\n')
+      return transaction
+    })
+  } finally {
+    cleanup.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(receipt, transaction)
+  assert.deepEqual(attemptedReleases, locks)
+  assert.deepEqual(reportedCleanupErrors.mock.calls.map(call => call.arguments[1].code), Array(3).fill('DSH_PROFILE_LOCK_CLEANUP'))
+  assert.match(await readFile(fixture.profilePath, 'utf8'), /# published/u)
+  await receipt.rollback()
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), fixture.profileBefore)
+})
 
 test('direct builtins startup cannot resume a version rollback over a conflicted patch publication', async t => {
   const fixture = await migrationFixture(t)

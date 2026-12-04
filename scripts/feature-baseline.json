@@ -1556,6 +1556,7 @@
         "search-results-replace-navigation",
         "search-hides-primary-and-secondary-navigation-and-restores-only-the-current-group",
         "advanced-p2-explicit-switch-uses-owner-checked-serialized-backed-up-profile-mutations-and-runtime-health",
+        "optional-profile-mutations-retain-their-rollback-receipt-after-publication",
         "p2-disable-preserves-sqlite-p1-and-m2-with-one-native-prompt-editor",
         "dedicated-settings-form-default-expanded",
         "thirteen-sidebar-destinations-fit-default-window",

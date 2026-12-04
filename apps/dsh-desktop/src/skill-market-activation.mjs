@@ -1,21 +1,22 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { composeEntries, defaultAgentsHome, expandHomePath } from './skill-market-sdk-adapter.mjs'
 import { withDesktopProfilePatchWriter } from './profile-patch-commit.mjs'
 import { isSeq, parseDocument } from 'yaml'
 import { DESKTOP_PATCH_END, DESKTOP_PATCH_START, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
-import { readRegularProfileFile } from './profile-files.mjs'
+import { readRegularProfileFile, writeCheckedProfileFile } from './profile-files.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
 import { managedPatchBounds } from './managed-profile-patch.mjs'
 
 const MARKET = 'dsh-agent-plugins-market'
 const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).dependencies[MARKET]
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+const invalidFileMessage = 'market activation requires regular configuration files'
 
 function regularBytes(path, optional) {
-  return readRegularProfileFile(path, 'market activation requires regular configuration files', optional)
+  return readRegularProfileFile(path, invalidFileMessage, optional)
 }
 
 function documentOf(bytes) {
@@ -66,19 +67,10 @@ function reconciledPatch(bytes, profile = {}) {
   return Buffer.from(patch)
 }
 
-async function replaceChecked(path, bytes, expected) {
-  const temporary = `${path}.${randomUUID()}.tmp`
-  try {
-    const handle = await open(temporary, 'wx', 0o600)
-    try { await handle.writeFile(bytes); await handle.sync() } finally { await handle.close() }
-    const current = await regularBytes(path, true)
-    if ((current === undefined) !== (expected === undefined) || (current && !current.equals(expected))) {
-      throw new Error('market configuration changed while writing; reload and confirm again')
-    }
-    await rename(temporary, path)
-  } finally {
-    await rm(temporary, { force: true })
-  }
+function replaceChecked(path, bytes, expected) {
+  return writeCheckedProfileFile(path, bytes, expected, {
+    invalidFileMessage, conflictMessage: 'market configuration changed while writing; reload and confirm again',
+  })
 }
 
 export function createSkillMarketActivation({ dshHome, profileDir = join(dshHome, 'profiles', 'desktop'), agentsHome,

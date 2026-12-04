@@ -1,19 +1,20 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { composeEntries } from './skill-market-sdk-adapter.mjs'
 import { withDesktopProfilePatchWriter } from './profile-patch-commit.mjs'
 import { DESKTOP_PATCH_START, DESKTOP_PATCH_END, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
-import { readRegularProfileFile } from './profile-files.mjs'
+import { readRegularProfileFile, writeCheckedProfileFile } from './profile-files.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
 import { managedPatchBounds } from './managed-profile-patch.mjs'
 import { parseDocument } from 'yaml'
 
 const PACKAGE = 'dsh-prompt-customizer'
 const ROW = 'prompt-customizer'
+const invalidFileMessage = 'P2 configuration must be a regular file'
 
 function bytes(path, optional) {
-  return readRegularProfileFile(path, 'P2 configuration must be a regular file', optional)
+  return readRegularProfileFile(path, invalidFileMessage, optional)
 }
 
 function patches(source) {
@@ -62,14 +63,10 @@ function toggleManagedPatch(patch, enabled) {
   return Buffer.from(source.slice(0, bodyStart + disabled.range[0]) + String(!enabled) + source.slice(bodyStart + disabled.range[1]))
 }
 
-async function replaceChecked(path, next, expected) {
-  if (!(await bytes(path)).equals(expected)) throw new Error('P2 configuration changed; reload before retrying')
-  const temporary = `${path}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, next, { flag: 'wx', mode: 0o600 })
-    if (!(await bytes(path)).equals(expected)) throw new Error('P2 configuration changed while saving')
-    await rename(temporary, path)
-  } finally { await rm(temporary, { force: true }) }
+function replaceChecked(path, next, expected) {
+  return writeCheckedProfileFile(path, next, expected, {
+    invalidFileMessage, conflictMessage: 'P2 configuration changed; reload before retrying',
+  })
 }
 
 /** Fixed-package opt-in policy. Prompt content and SQLite remain owned by P2. */

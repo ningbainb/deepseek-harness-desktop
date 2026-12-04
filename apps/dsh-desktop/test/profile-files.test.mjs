@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import test from 'node:test'
-import { lstatIfPresent, pathExists, readRegularProfileFile, syncDirectory } from '../src/profile-files.mjs'
+import { lstatIfPresent, pathExists, publishProfileFile, readRegularProfileFile, syncDirectory, writeCheckedProfileFile } from '../src/profile-files.mjs'
 
 test('profile operations inspect a directory entry, including dangling links, and propagate errors', async t => {
   const root = await fs.mkdtemp(join(tmpdir(), 'profile-files-'))
@@ -82,4 +82,49 @@ test('directory flush tolerates unsupported operations, closes handles and surfa
       assert.equal(close.mock.callCount(), phase === 'sync' ? 1 : 0)
     }
   }
+})
+
+test('a checked publish preserves files created or changed after its replacement is flushed', async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'profile-checked-publish-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const open = fs.open
+  const conflictMessage = 'profile was edited during staging'
+  for (const name of ['existing.json', 'absent.json']) {
+    const target = join(root, name)
+    const expected = name === 'existing.json' ? Buffer.from('previous') : undefined
+    if (expected) await fs.writeFile(target, expected)
+    const mock = t.mock.method(fs, 'open', async (...args) => {
+      const handle = await open(...args)
+      if (basename(args[0]).startsWith(name + '.tmp-')) {
+        const sync = handle.sync.bind(handle)
+        handle.sync = async () => {
+          await sync()
+          await fs.writeFile(target, 'newer edit')
+        }
+      }
+      return handle
+    })
+    try {
+      await assert.rejects(writeCheckedProfileFile(target, Buffer.from('candidate'), expected, {
+        conflictMessage, invalidFileMessage: 'not a regular profile file',
+      }), { message: conflictMessage })
+    } finally { mock.mock.restore() }
+    assert.equal(await fs.readFile(target, 'utf8'), 'newer edit')
+    assert.equal((await fs.readdir(root)).some(file => file.startsWith(name + '.tmp-')), false)
+  }
+})
+
+test('a failed profile publication preserves its primary error through temporary cleanup', async t => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'profile-failed-publish-'))
+  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  const target = join(root, 'target.json')
+  await fs.writeFile(target, 'previous contents')
+  const primary = new Error('replacement failed')
+  t.mock.method(fs, 'rename', async () => { throw primary })
+  const cleanup = t.mock.method(fs, 'rm', async () => { throw new Error('temporary cleanup failed') })
+  try {
+    await assert.rejects(publishProfileFile(target, 'candidate', { mode: 0o600 }), error => error === primary)
+    assert.equal(cleanup.mock.callCount(), 1)
+    assert.equal(await fs.readFile(target, 'utf8'), 'previous contents')
+  } finally { cleanup.mock.restore() }
 })

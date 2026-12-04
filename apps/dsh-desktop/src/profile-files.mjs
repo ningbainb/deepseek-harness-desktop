@@ -88,22 +88,41 @@ export async function syncDirectory(path) {
   }
 }
 
-/** Replace a regular file with durable bytes without first displacing the old entry. */
-export async function writeDurableProfileFile(path, content, mode) {
+/** Flush a replacement, optionally recheck the target, then publish it with a single rename. */
+export async function publishProfileFile(path, content, { mode, exactMode = false, check } = {}) {
   const temporary = path + '.tmp-' + randomUUID()
   const handle = await fs.open(temporary, 'wx', mode)
   try {
     try {
       await handle.writeFile(content)
-      if (mode !== undefined) await handle.chmod(mode)
+      if (exactMode && mode !== undefined) await handle.chmod(mode)
       await handle.sync()
-    } finally {
-      await handle.close()
+    } catch (error) {
+      await handle.close().catch(() => {})
+      throw error
     }
+    await handle.close()
+    await check?.()
     await fs.rename(temporary, path)
-    await syncDirectory(dirname(path))
   } catch (error) {
     await fs.rm(temporary, { force: true }).catch(() => {})
     throw error
   }
+}
+
+/** Under the caller's profile lock, refuse to replace bytes that changed while staging. */
+export async function writeCheckedProfileFile(path, content, expected, { invalidFileMessage, conflictMessage }) {
+  async function check() {
+    const current = await readRegularProfileFile(path, invalidFileMessage, true)
+    const unchanged = current === undefined ? expected === undefined : expected !== undefined && current.equals(expected)
+    if (!unchanged) throw new Error(conflictMessage)
+  }
+  await check()
+  await publishProfileFile(path, content, { mode: 0o600, check })
+}
+
+/** Replace a regular file and flush its directory for transaction recovery. */
+export async function writeDurableProfileFile(path, content, mode) {
+  await publishProfileFile(path, content, { mode, exactMode: true })
+  await syncDirectory(dirname(path))
 }

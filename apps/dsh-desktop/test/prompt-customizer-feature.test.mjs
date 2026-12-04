@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
+import fs from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -59,6 +61,26 @@ test('P2 explicit enable persists only its opt-in flag and disable retains priva
   assert.equal(await readFile(databasePath, 'utf8'), 'existing-private-prompt-database-fixture')
   assert.equal((await feature.status()).enabled, false)
   assert.ok((await readdir(join(home, 'profiles', 'desktop', '.desktop-prompt-customizer-backups', 'v1'))).length >= 2)
+}))
+
+test('P2 completes a published manifest without depending on temporary-file cleanup', async t => fixture(async ({ feature, manifestPath }) => {
+  const remove = fs.rm
+  const injected = Object.assign(new Error('the temporary file cannot be inspected'), { code: 'EACCES' })
+  const mock = t.mock.method(fs, 'rm', async (path, ...options) => {
+    if (typeof path === 'string' && path.startsWith(manifestPath + '.')
+      && (path.endsWith('.tmp') || path.startsWith(manifestPath + '.tmp-'))) throw injected
+    return remove(path, ...options)
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.equal((await feature.setEnabled(true)).enabled, true)
+    assert.equal((await feature.status()).enabled, true)
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    assert.equal(manifest.dsh.profile.desktopOptionalPlugins['dsh-prompt-customizer'], true)
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
 }))
 
 test('P2 unhealthy activation restores original profile, retains versioned backup and never reports enabled', async () => fixture(async ({ feature, profileDir, manifestPath, original, events, databasePath }) => {
