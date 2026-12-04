@@ -2774,7 +2774,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-chat-artifacts/src/host/utility-download-route.ts | 173 | DSH_HOME |
 | profile-home | packages/dsh-data-location/src/client/Panel.tsx | 22 | DSH_HOME |
 | profile-home | packages/dsh-data-location/src/client/Panel.tsx | 37 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/src/acp/acp-agent-manager.ts | 90 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/src/acp/acp-agent-manager.ts | 91 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 17 | DSH_HOME |
@@ -3197,9 +3197,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | session | packages/dsh-desktop-compat/src/session-title-checkpoint.ts | 18 | get |
 | session | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 82 | get |
 | session | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 161 | get |
-| session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 129 | get |
-| session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 146 | get |
-| session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 155 | get |
+| session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 132 | get |
+| session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 149 | get |
+| session | packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs | 158 | get |
 | session | packages/dsh-doc-ingest/src/host/media-tools.ts | 273 | get |
 | session | packages/dsh-live-stats/tests/projection.spec.ts | 33 | create |
 | session | packages/dsh-memory/src/index.ts | 247 | list |

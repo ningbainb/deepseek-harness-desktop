@@ -20,6 +20,8 @@ export declare class AcpAgentManager {
     private readonly launchResolver;
     private readonly transcripts;
     private readonly probes;
+    private readonly probeLifetime;
+    private readonly probeSnapshots;
     private activeSessions;
     private readonly startingSessions;
     constructor(ctx: Context, deps?: AcpAgentManagerDeps);
@@ -33,6 +35,8 @@ export declare class AcpAgentManager {
     listActiveSessions(): AcpSessionInfo[];
     getSessionInfo(sessionId: string): AcpSessionInfo | undefined;
     private resolveLaunch;
+    private invalidateProbe;
+    private withProbeSnapshot;
     probeAllAgents(opts?: {
         deep?: boolean;
         cwd?: string;

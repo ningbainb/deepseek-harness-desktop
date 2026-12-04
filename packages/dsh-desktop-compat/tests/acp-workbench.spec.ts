@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { expect, it, vi } from 'vitest'
 import { AcpAgentManager } from '../src/acp/acp-agent-manager.ts'
+import { AcpStartupProbes } from '../src/acp/acp-startup-probes.ts'
 import { AcpStateStore } from '../src/acp/acp-state-store.ts'
 import { AcpTranscriptStore, scopedAcpSessionKey } from '../src/acp/acp-transcript.ts'
 import { BUILTIN_ACP_PRESETS, resolveAcpLaunch } from '../src/acp/builtin-presets.ts'
@@ -195,6 +196,140 @@ it('returns bounded terminal states for ready, missing, signed-out, and stalled 
     expect(children.every(child => child.pid === undefined || child.exitCode !== null || child.signalCode !== null)).toBe(true)
   } finally {
     await manager.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('coalesces simultaneous forced checks of the same ACP launch', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-duplicate-probe-'))
+  const launch = vi.fn<typeof spawn>((...args) => spawn(...args))
+  const manager = new AcpAgentManager(new Context(), { dshHome: home, launch })
+  try {
+    await manager.upsertCustomAgent({ id: 'ready', name: 'Ready', command: process.execPath,
+      args: [mockServer, '--probe-overlap'], authMode: 'custom' })
+    const options = { cwd: home, force: true }
+    const results = await Promise.all(Array.from({ length: 6 }, () => manager.probeAgent('ready', options)))
+    expect(results.map(result => result.state)).toEqual(Array(6).fill('ready'))
+    expect(launch).toHaveBeenCalledTimes(1)
+    expect(await manager.probeAgent('ready', options)).toMatchObject({ state: 'ready' })
+    expect(launch).toHaveBeenCalledTimes(2)
+  } finally {
+    await manager.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('limits deep probe subprocesses and drains them when the manager is disposed', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-probe-dispose-'))
+  const children: ChildProcess[] = []
+  const launch = vi.fn<typeof spawn>((...args) => {
+    const child = spawn(...args)
+    children.push(child)
+    return child
+  })
+  const manager = new AcpAgentManager(new Context(), { dshHome: home, launch })
+  const probes = []
+  try {
+    for (let index = 0; index < 8; index++) {
+      await manager.upsertCustomAgent({ id: `stall-${index}`, name: `Stall ${index}`, command: process.execPath,
+        args: [mockServer, '--probe-timeout'], authMode: 'custom' })
+    }
+    for (let index = 0; index < 8; index++) probes.push(manager.probeAgent(`stall-${index}`, { cwd: home }))
+    await vi.waitFor(() => expect(children.length).toBeGreaterThanOrEqual(4))
+    expect(children).toHaveLength(4)
+    await manager.dispose()
+    expect(children.every(child => child.exitCode !== null || child.signalCode !== null)).toBe(true)
+    expect((await Promise.all(probes)).map(result => result.error)).toEqual(Array(8).fill('PROBE_CANCELLED'))
+    expect(launch).toHaveBeenCalledTimes(4)
+  } finally {
+    await manager.dispose()
+    await Promise.allSettled(probes)
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('cancels a stalled probe when its saved launch configuration changes', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-edited-probe-'))
+  const children: ChildProcess[] = []
+  const launch = vi.fn<typeof spawn>((...args) => {
+    const child = spawn(...args)
+    children.push(child)
+    return child
+  })
+  const manager = new AcpAgentManager(new Context(), { dshHome: home, launch })
+  try {
+    const agent = { id: 'editable', name: 'Editable', command: process.execPath, authMode: 'custom' } as const
+    await manager.upsertCustomAgent({ ...agent, args: [mockServer, '--probe-timeout'] })
+    const obsolete = manager.probeAgent(agent.id, { cwd: home })
+    await vi.waitFor(() => expect(children).toHaveLength(1))
+    await manager.upsertCustomAgent({ ...agent, args: [mockServer, '--probe-ready'] })
+    const replacement = manager.probeAgent(agent.id, { cwd: home })
+    expect(await obsolete).toEqual({ agentId: agent.id, state: 'error', error: 'PROBE_CANCELLED' })
+    expect(children[0].exitCode !== null || children[0].signalCode !== null).toBe(true)
+    expect(await replacement).toMatchObject({ state: 'ready' })
+    expect(launch).toHaveBeenCalledTimes(2)
+  } finally {
+    await manager.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
+
+it('keeps separate deadlines for a queued probe and a waiter sharing an active probe', async () => {
+  vi.useFakeTimers()
+  const scheduler = new AcpStartupProbes()
+  const active = vi.fn((signal: AbortSignal) => new Promise<{ agentId: string; state: 'ready' }>(resolve => {
+    signal.addEventListener('abort', () => resolve({ agentId: 'owner', state: 'ready' }), { once: true })
+  }))
+  const unexpected = vi.fn(async () => ({ agentId: 'unexpected', state: 'ready' as const }))
+  try {
+    const now = Date.now()
+    const owners = Array.from({ length: 4 }, (_, index) => scheduler.request({
+      key: String(index), agentId: String(index), deadline: now + 1_000, negotiate: active,
+    }))
+    const shared = scheduler.request({ key: '0', agentId: '0', deadline: now + 20, force: true, negotiate: unexpected })
+    const queued = scheduler.request({ key: 'queued', agentId: 'queued', deadline: now + 30, negotiate: unexpected })
+    await vi.advanceTimersByTimeAsync(35)
+    expect(await shared).toEqual({ agentId: '0', state: 'error', error: 'REQUEST_TIMEOUT' })
+    expect(await queued).toEqual({ agentId: 'queued', state: 'error', error: 'REQUEST_TIMEOUT' })
+    expect(active).toHaveBeenCalledTimes(4)
+    expect(active.mock.calls.every(([signal]) => !signal.aborted)).toBe(true)
+    await scheduler.close()
+    expect((await Promise.all(owners)).every(result => result.error === 'PROBE_CANCELLED')).toBe(true)
+    expect(unexpected).not.toHaveBeenCalled()
+  } finally {
+    await scheduler.close()
+    vi.useRealTimers()
+  }
+})
+
+it('an unrelated edit leaves discovery running and disposal cancels a held resolver', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-acp-overlap-discovery-'))
+  let finishLookup: (() => void) | undefined
+  const lookup = vi.fn<typeof resolveAcpLaunch>((agent, options) => new Promise(resolve => {
+    finishLookup = () => resolve(resolveAcpLaunch(agent, options))
+  }))
+  const launch = vi.fn<typeof spawn>((...args) => spawn(...args))
+  const manager = new AcpAgentManager(new Context(), { dshHome: home, launch, resolveLaunch: lookup })
+  try {
+    const command = { command: process.execPath, args: [mockServer, '--probe-ready'], authMode: 'custom' } as const
+    await manager.upsertCustomAgent({ ...command, args: [...command.args], id: 'one', name: 'One' })
+    const other = manager.probeAgent('one', { cwd: home, force: true })
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(1))
+    await manager.upsertCustomAgent({ ...command, args: [...command.args], id: 'two', name: 'Two' })
+    finishLookup?.()
+    expect(await other).toMatchObject({ state: 'ready' })
+
+    const interrupted = manager.probeAgent('one', { cwd: home, force: true })
+    await vi.waitFor(() => expect(lookup).toHaveBeenCalledTimes(2))
+    const signal = lookup.mock.calls[1][1]?.signal
+    await manager.dispose()
+    expect(signal?.aborted).toBe(true)
+    expect(await interrupted).toEqual({ agentId: 'one', state: 'error', error: 'PROBE_CANCELLED' })
+    expect(await manager.probeAgent('antigravity')).toMatchObject({ state: 'error', error: 'PROBE_CANCELLED' })
+    expect(launch).toHaveBeenCalledTimes(1)
+  } finally {
+    await manager.dispose()
+    finishLookup?.()
     await rm(home, { recursive: true, force: true })
   }
 })

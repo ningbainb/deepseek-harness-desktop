@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { setTimeout as delay } from 'node:timers/promises'
 
-const probeFixture = process.argv[2]
+const [probeFixture, launchesFile] = process.argv.slice(2)
+if (launchesFile) appendFileSync(launchesFile, 'start\n')
 const stateFile = join(
   tmpdir(),
   `dsh-mock-acp-${createHash('sha1').update(process.cwd()).digest('hex')}.json`,
@@ -65,6 +67,7 @@ rl.on('line', async (line) => {
   switch (msg.method) {
     case 'initialize':
       if (probeFixture === '--probe-timeout') break
+      if (probeFixture === '--probe-overlap') await delay(300)
       send({
         jsonrpc: '2.0',
         id: msg.id,

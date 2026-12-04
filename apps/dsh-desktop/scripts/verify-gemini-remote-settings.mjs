@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -95,6 +95,29 @@ try {
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 600_000 })
   const modelTriggerSelector = 'button[data-dsh-relay-model-entry="true"][aria-haspopup="menu"]'
   await page.locator('[data-conversation-session][data-conversation-region="chat"] [data-composer-card]').locator(modelTriggerSelector).waitFor({ timeout })
+
+  const probeStarts = join(temporary, 'acp-probe-starts.txt')
+  const probeServer = fileURLToPath(new URL('../../../packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs', import.meta.url))
+  const forcedProbes = await page.evaluate(async ({ command, probeServer, probeStarts, cwd }) => {
+    const id = 'desktop-probe-fixture'
+    const headers = { 'x-dsh-acp': '1', 'content-type': 'application/json' }
+    const request = async (path, method, data) => {
+      const response = await fetch(`/api/dsh-acp${path}`, { method, headers, body: JSON.stringify(data) })
+      if (!response.ok) throw new Error(`ACP fixture ${path} returned HTTP ${response.status}`)
+      return response.json()
+    }
+    await request('/agents/custom', 'POST', {
+      id, name: 'Local probe fixture', command, args: [probeServer, '--probe-overlap', probeStarts],
+    })
+    try {
+      return await Promise.all(Array.from({ length: 6 }, () => request('/probe', 'POST', { agentId: id, cwd, force: true })))
+    } finally {
+      await request('/agents/custom', 'DELETE', { id })
+    }
+  }, { command: process.execPath, probeServer, probeStarts, cwd: workspacePath })
+  assert.deepEqual(forcedProbes.map(result => result.state), Array(6).fill('ready'))
+  assert.equal(await readFile(probeStarts, 'utf8'), 'start\n')
+  console.log('PASS forced ACP route checks share one local probe subprocess')
 
   const workspace = await rpc(page, 'workspace.create', { path: workspacePath })
   const project = workspace.workspace ?? workspace

@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { AcpClient, AcpClientError } from './acp-client.ts'
 import { AcpStateStore, SAFE_AGENT_ID } from './acp-state-store.ts'
+import { AcpStartupProbes, probeError } from './acp-startup-probes.ts'
 import { AcpTranscriptStore, scopedAcpSessionKey } from './acp-transcript.ts'
 import { ANTIGRAVITY_ACP_AGENT, BUILTIN_ACP_PRESETS, getAcpAuthHint, getAcpPreset, isWindowsNetworkPath, resolveAcpLaunch } from './builtin-presets.ts'
 import type {
@@ -23,39 +24,39 @@ import type {
 // Reserve the rest of the three-second probe window for child teardown on Windows.
 const ACP_PROBE_BUDGET_MS = 2200
 const ACP_QUICK_PROBE_BUDGET_MS = 150
-const ACP_PROBE_CACHE_MS = 5 * 60_000
 
 interface WorkspaceCheckpointService {
   beginWorkspaceMutation(input: { sessionId: string; workspacePath: string; signal?: AbortSignal }): Promise<(() => Promise<void>) | undefined>
 }
 
-async function withinProbeBudget<T>(deadline: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+async function withinProbeBudget<T>(deadline: number, work: (signal: AbortSignal) => Promise<T>, lifetime: AbortSignal): Promise<T> {
+  lifetime.throwIfAborted()
   const remaining = deadline - Date.now()
   const timeout = new AcpClientError('REQUEST_TIMEOUT', 'ACP executable discovery timed out')
   if (remaining <= 0) throw timeout
   const controller = new AbortController()
-  let timer: ReturnType<typeof setTimeout> | undefined
+  const signal = AbortSignal.any([controller.signal, lifetime])
+  const timer = setTimeout(() => controller.abort(timeout), remaining)
+  let onAbort: (() => void) | undefined
   try {
     return await Promise.race([
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          controller.abort(timeout)
-          reject(timeout)
-        }, remaining)
+        onAbort = () => reject(signal.reason)
+        signal.addEventListener('abort', onAbort, { once: true })
       }),
-      work(controller.signal),
+      work(signal),
     ])
   } finally {
     clearTimeout(timer)
+    if (onAbort) signal.removeEventListener('abort', onAbort)
   }
 }
 
-function probeTimeout(agentId: string): AcpProbeResult {
-  return { agentId, state: 'error', error: 'REQUEST_TIMEOUT' }
-}
-
-function isProbeTimeout(error: unknown): boolean {
-  return error instanceof AcpClientError && error.code === 'REQUEST_TIMEOUT'
+function probeFailure(agentId: string, error: unknown): AcpProbeResult {
+  if (error instanceof AcpClientError && (error.code === 'REQUEST_TIMEOUT' || error.code === 'PROBE_CANCELLED')) {
+    return probeError(agentId, error.code)
+  }
+  throw error
 }
 
 export class AcpComplianceError extends Error {
@@ -128,7 +129,9 @@ export class AcpAgentManager {
   private readonly launch?: typeof spawn
   private readonly launchResolver: typeof resolveAcpLaunch
   private readonly transcripts: AcpTranscriptStore
-  private readonly probes = new Map<string, { fingerprint: string; expiresAt: number; result: Promise<AcpProbeResult> }>()
+  private readonly probes = new AcpStartupProbes()
+  private readonly probeLifetime = new AbortController()
+  private readonly probeSnapshots = new Set<Set<string>>()
   private activeSessions = new Map<string, ActiveSessionRecord>()
   private readonly startingSessions = new Set<string>()
 
@@ -190,13 +193,13 @@ export class AcpAgentManager {
       ...(agent.timeoutMs ? { timeoutMs: agent.timeoutMs } : {}),
     }
     await this.state.setAgent(normalized)
-    this.probes.delete(normalized.id)
+    this.invalidateProbe(normalized.id)
     return normalized
   }
 
   async removeCustomAgent(agentId: string): Promise<boolean> {
     if (!await this.state.removeAgent(agentId)) return false
-    this.probes.delete(agentId)
+    this.invalidateProbe(agentId)
     return true
   }
 
@@ -213,77 +216,85 @@ export class AcpAgentManager {
     return this.launchResolver(agent, { cwd, commandOverride, signal, managedPrefix: join(this.acpDir, 'packages') })
   }
 
+  private invalidateProbe(agentId: string): void {
+    for (const snapshot of this.probeSnapshots) snapshot.add(agentId)
+    this.probes.invalidateAgent(agentId)
+  }
+
+  private async withProbeSnapshot<T>(read: (changed: Set<string>) => Promise<T>): Promise<T> {
+    const changed = new Set<string>()
+    this.probeSnapshots.add(changed)
+    try { return await read(changed) } finally { this.probeSnapshots.delete(changed) }
+  }
+
   async probeAllAgents(opts: { deep?: boolean; cwd?: string } = {}): Promise<AcpProbeResult[]> {
     if (opts.deep) this.principalId()
     const deadline = Date.now() + (opts.deep ? ACP_PROBE_BUDGET_MS : ACP_QUICK_PROBE_BUDGET_MS)
-    let agents: AcpAgentDefinition[]
-    try {
-      agents = await withinProbeBudget(deadline, () => this.listAgents())
-    } catch (error) {
-      if (!isProbeTimeout(error)) throw error
-      return BUILTIN_ACP_PRESETS.map(agent => probeTimeout(agent.id))
-    }
-    return Promise.all(agents.map(async agent => {
-      if (opts.deep) return this.probeResolvedAgent(agent, deadline, { cwd: opts.cwd })
+    const lifetime = this.probeLifetime.signal
+    return this.withProbeSnapshot(async changed => {
+      let agents: AcpAgentDefinition[]
       try {
-        const [launch, authHint] = await withinProbeBudget(deadline, signal => Promise.all([
-          this.resolveLaunch(agent, opts.cwd, undefined, signal), getAcpAuthHint(agent.id),
-        ]))
-        return { agentId: agent.id, state: launch ? 'installed' : 'not-installed', ...(authHint ? { authHint } : {}) }
+        agents = await withinProbeBudget(deadline, () => this.listAgents(), lifetime)
       } catch (error) {
-        if (!isProbeTimeout(error)) throw error
-        return probeTimeout(agent.id)
+        return BUILTIN_ACP_PRESETS.map(agent => probeFailure(agent.id, error))
       }
-    }))
+      const results = await Promise.allSettled(agents.map(async (agent): Promise<AcpProbeResult> => {
+        try {
+          if (opts.deep) return await this.probeResolvedAgent(agent, deadline, changed, { cwd: opts.cwd })
+          const [launch, authHint] = await withinProbeBudget(deadline, signal => Promise.all([
+            this.resolveLaunch(agent, opts.cwd, undefined, signal), getAcpAuthHint(agent.id),
+          ]), lifetime)
+          return { agentId: agent.id, state: launch ? 'installed' : 'not-installed', ...(authHint ? { authHint } : {}) }
+        } catch (error) {
+          return probeFailure(agent.id, error)
+        }
+      }))
+      return results.map(result => {
+        if (result.status === 'rejected') throw result.reason
+        return result.value
+      })
+    })
   }
 
   async probeAgent(agentId: string, opts: { cwd?: string; commandOverride?: string; force?: boolean } = {}): Promise<AcpProbeResult> {
     const deadline = Date.now() + ACP_PROBE_BUDGET_MS
     this.principalId()
-    try {
-      const base = await withinProbeBudget(deadline, () => this.getAgent(agentId))
-      return await this.probeResolvedAgent(base, deadline, opts)
-    } catch (error) {
-      if (!isProbeTimeout(error)) throw error
-      return probeTimeout(agentId)
-    }
+    return this.withProbeSnapshot(async changed => {
+      try {
+        const base = await withinProbeBudget(deadline, () => this.getAgent(agentId), this.probeLifetime.signal)
+        return await this.probeResolvedAgent(base, deadline, changed, opts)
+      } catch (error) {
+        return probeFailure(agentId, error)
+      }
+    })
   }
 
   private async probeResolvedAgent(
     base: AcpAgentDefinition,
     deadline: number,
+    changed: Set<string>,
     opts: { cwd?: string; commandOverride?: string; force?: boolean },
   ): Promise<AcpProbeResult> {
     const agentId = base.id
+    const lifetime = this.probeLifetime.signal
+    if (changed.has(agentId) || lifetime.aborted) return probeError(agentId, 'PROBE_CANCELLED')
     if (opts.cwd && isWindowsNetworkPath(opts.cwd)) return { agentId, state: 'error', error: 'NETWORK_PATH_UNSUPPORTED' }
-    let launch
-    try {
-      launch = await withinProbeBudget(deadline, signal => this.resolveLaunch(base, opts.cwd, opts.commandOverride, signal))
-    } catch (error) {
-      if (!isProbeTimeout(error)) throw error
-      return probeTimeout(agentId)
-    }
+    const launch = await withinProbeBudget(deadline, signal => this.resolveLaunch(base, opts.cwd, opts.commandOverride, signal), lifetime)
     const requested = opts.commandOverride?.trim() || base.command
     const resolved = launch?.command ?? requested
+    if (changed.has(agentId) || lifetime.aborted) return probeError(agentId, 'PROBE_CANCELLED')
     if (requiresInteractiveAcp({ ...base, command: requested }) || requiresInteractiveAcp({ ...base, command: resolved })) {
       return { agentId, state: launch ? 'installed' : 'not-installed' }
     }
     if (!launch && !this.launch) return { agentId, state: 'not-installed' }
     const args = launch?.args ?? base.args
-    const fingerprint = createHash('sha256').update(JSON.stringify([launch?.fingerprint ?? resolved, args, base.env, opts.cwd])).digest('hex')
-    const previous = this.probes.get(agentId)
-    if (!opts.force && previous?.fingerprint === fingerprint && previous.expiresAt > Date.now()) return previous.result
-    const result = this.runProbe({
-      ...base,
-      command: resolved,
-      args,
-    }, opts.cwd, deadline)
-    this.probes.set(agentId, { fingerprint, expiresAt: Date.now() + ACP_PROBE_CACHE_MS, result })
-    if ((await result).state !== 'ready' && this.probes.get(agentId)?.result === result) this.probes.delete(agentId)
-    return result
+    const key = createHash('sha256').update(JSON.stringify([agentId, launch?.fingerprint ?? resolved, args, base.env, opts.cwd])).digest('hex')
+    return this.probes.request({ agentId, key, deadline, force: opts.force,
+      negotiate: signal => this.runProbe({ ...base, command: resolved, args }, opts.cwd, deadline, signal),
+    })
   }
 
-  private async runProbe(base: AcpAgentDefinition, cwd: string | undefined, deadline: number): Promise<AcpProbeResult> {
+  private async runProbe(base: AcpAgentDefinition, cwd: string | undefined, deadline: number, signal: AbortSignal): Promise<AcpProbeResult> {
     const client = new AcpClient({
       command: base.command,
       args: base.args,
@@ -292,10 +303,13 @@ export class AcpAgentManager {
       prepareEnvironment: this.childPrivacyPolicy()?.childEnvironment,
       launch: this.launch,
     })
+    const abort = () => { void client.close() }
+    signal.addEventListener('abort', abort, { once: true })
     try {
       if (isWindowsNetworkPath(cwd || this.acpDir)) throw new AcpClientError('NETWORK_PATH_UNSUPPORTED', 'ACP probe workspace must be local')
-      if (!cwd) await withinProbeBudget(deadline, () => mkdir(this.acpDir, { recursive: true }))
+      if (!cwd) await withinProbeBudget(deadline, () => mkdir(this.acpDir, { recursive: true }), signal)
       const remaining = () => {
+        signal.throwIfAborted()
         const available = deadline - Date.now()
         if (available <= 0) throw new AcpClientError('REQUEST_TIMEOUT', 'ACP negotiation timed out')
         return available
@@ -311,6 +325,7 @@ export class AcpAgentManager {
           : 'error'
       return { agentId: base.id, state, ...(error instanceof AcpClientError ? { error: error.code } : {}) }
     } finally {
+      signal.removeEventListener('abort', abort)
       await client.close()
     }
   }
@@ -569,11 +584,13 @@ export class AcpAgentManager {
   }
 
   async dispose(): Promise<void> {
+    this.probeLifetime.abort(new AcpClientError('PROBE_CANCELLED', 'ACP agent manager has closed'))
+    const closingProbes = this.probes.close()
     const closing = [...this.activeSessions.values()].map(record => {
       record.preparingPrompt?.abort()
       return record.client.close()
     })
     this.activeSessions.clear()
-    await Promise.allSettled(closing)
+    await Promise.allSettled([closingProbes, ...closing])
   }
 }

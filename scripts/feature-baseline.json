@@ -1897,6 +1897,7 @@
       "e2eScript": "scripts/verify-gemini-remote-settings.mjs",
       "features": [
         "acp-start-in-current-workspace",
+        "acp-identical-startup-probes-share-a-bounded-subprocess",
         "acp-confirm-model-switch-on-existing-session",
         "gemini-native-composer-reopens-during-connection-and-streaming",
         "office-apps-entry-is-visible-only-in-office-mode",

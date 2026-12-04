@@ -18998,7 +18998,7 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/src/acp/acp-agent-manager.ts",
-      "line": 90,
+      "line": 91,
       "operation": "DSH_HOME"
     },
     {
@@ -21536,19 +21536,19 @@
     {
       "category": "session",
       "path": "packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs",
-      "line": 129,
+      "line": 132,
       "operation": "get"
     },
     {
       "category": "session",
       "path": "packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs",
-      "line": 146,
+      "line": 149,
       "operation": "get"
     },
     {
       "category": "session",
       "path": "packages/dsh-desktop-compat/tests/fixtures/mock-acp-server.mjs",
-      "line": 155,
+      "line": 158,
       "operation": "get"
     },
     {
