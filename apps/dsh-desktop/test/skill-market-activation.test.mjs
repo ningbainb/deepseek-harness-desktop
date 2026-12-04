@@ -64,21 +64,23 @@ test('describing and cancelling activation never changes the profile or starts a
   assert.deepEqual(events, [])
 }))
 
-test('activation honors the SDK profile writer lock before reading or replacing provider configuration', async () => fixture(async ({ service, patchPath, profileDir }) => {
-  const status = await service.describe()
-  let pending
-  let observed
-  await withFileLock(join(profileDir, 'package.json'), async () => {
-    pending = service.activate({ confirmed: true, expectedRevision: status.revision }).then(value => ({ value }), error => ({ error }))
-    await delay(100)
-    observed = await readFile(patchPath, 'utf8')
-    await writeFile(patchPath, `${originalPatch}\n# SDK provider save\n`)
-  })
-  const outcome = await pending
-  assert.equal(observed, originalPatch)
-  assert.match(outcome.error?.message ?? '', /changed|stale/iu)
-  assert.match(await readFile(patchPath, 'utf8'), /SDK provider save/u)
-}))
+for (const lock of ['package.json', 'cordis.patch.yml']) {
+  test(`activation honors the ${lock} lock before replacing provider configuration`, async () => fixture(async ({ service, patchPath, profileDir }) => {
+    const status = await service.describe()
+    let pending
+    let observed
+    await withFileLock(join(profileDir, lock), async () => {
+      pending = service.activate({ confirmed: true, expectedRevision: status.revision }).then(value => ({ value }), error => ({ error }))
+      await delay(100)
+      observed = await readFile(patchPath, 'utf8')
+      await writeFile(patchPath, `${originalPatch}\n# SDK provider save\n`)
+    })
+    const outcome = await pending
+    assert.equal(observed, originalPatch)
+    assert.match(outcome.error?.message ?? '', /changed|stale/iu)
+    assert.match(await readFile(patchPath, 'utf8'), /SDK provider save/u)
+  }))
+}
 
 test('post-start receipt failure quiesces the runtime before rollback and preserves its last provider save', async () => {
   const foreign = `${originalPatch}\n# provider saved while quiescing failed activation\n`

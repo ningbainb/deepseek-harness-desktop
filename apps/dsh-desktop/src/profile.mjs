@@ -21,6 +21,7 @@ import { isMap, parse } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
+import { isDesktopProfileName, updateDesktopPatchFiles } from './profile-patch-commit.mjs'
 import {
   LEGACY_MINIMAL_DEFAULTS,
   MINIMAL_PET_OVERRIDES,
@@ -1114,7 +1115,7 @@ export async function ensureDesktopProfile({
     repair: 'desktop-repair',
   }[mode]
   const selectedProfileName = profileName ?? managedProfileName
-  if (typeof selectedProfileName !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(selectedProfileName)) {
+  if (!isDesktopProfileName(selectedProfileName)) {
     throw new TypeError('desktop profile name is invalid')
   }
   if (mode !== 'full' && profileName !== undefined && profileName !== managedProfileName) {
@@ -1133,10 +1134,10 @@ async function settleProfileWrites(operations) {
   })
 }
 
-async function prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, manifest, existing, previousRecords, mode, resolveQqBotEnabled }) {
+async function planDesktopProfilePatch({ dshHome, profileDir, current, manifest, existing, previousRecords, mode, resolveQqBotEnabled }) {
   const preserveUserProfile = mode === 'full'
   let changed = false
-  let existingPatch = await readFileIfPresent(patchPath, 'utf8') ?? ''
+  let existingPatch = current.profile ?? ''
   if (!preserveUserProfile) existingPatch = ''
   if (readPatchEmptiness(existingPatch, 'profile patch')) {
     // Comments can accompany the generated YAML sequence. Empty collection
@@ -1145,8 +1146,7 @@ async function prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, mani
       && existingPatch.split('\n').every(line => line.trim() === '' || line.trimStart().startsWith('#'))
     if (!marketComments) existingPatch = ''
   }
-  const homePatchPath = join(dshHome, 'cordis.patch.yml')
-  let homePatch = await readFileIfPresent(homePatchPath, 'utf8')
+  let homePatch = current.home
   const originalHomePatchEmpty = readPatchEmptiness(homePatch, 'home patch')
   const originalHomePatch = homePatch
   if (preserveUserProfile) {
@@ -1176,9 +1176,6 @@ async function prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, mani
     && (homePatch === originalHomePatch ? originalHomePatchEmpty : isSemanticallyEmptyPatch(homePatch))) {
     homePatch = ROOT_CONFIG
   }
-  if (preserveUserProfile && homePatch !== originalHomePatch) {
-    changed = (await writeIfChanged(homePatchPath, homePatch)) || changed
-  }
   let managedPatch = ROOT_CONFIG
   if (mode !== 'repair') {
     try {
@@ -1201,7 +1198,7 @@ async function prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, mani
       throw profileBootstrapError('desktop profile patch is invalid', error)
     }
   }
-  return (await writeIfChanged(patchPath, managedPatch, { mode: 0o600 })) || changed
+  return { profile: managedPatch, home: homePatch, changed }
 }
 
 async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite, resolveQqBotEnabled }) {
@@ -1238,8 +1235,8 @@ async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manife
   manifest.dependencies = sortedDependencies
 
   let changed = await writeIfChanged(join(profileDir, 'cordis.yml'), ROOT_CONFIG)
-  changed = (await runOrderedFileTransaction(join(profileDir, 'cordis.patch.yml'), patchPath =>
-    prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, manifest, existing, previousRecords, mode, resolveQqBotEnabled }))) || changed
+  changed = (await updateDesktopPatchFiles({ dshHome, profileDir, includeHome: preserveUserProfile }, current =>
+    planDesktopProfilePatch({ dshHome, profileDir, current, manifest, existing, previousRecords, mode, resolveQqBotEnabled }))) || changed
   changed = (await writeIfChanged(join(profileDir, 'pnpm-workspace.yaml'), WORKSPACE_CONFIG)) || changed
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
   const before = await readFileIfPresent(manifestPath, 'utf8')

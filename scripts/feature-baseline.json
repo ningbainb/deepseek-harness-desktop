@@ -1475,6 +1475,7 @@
         "backup-subtabs",
         "qqbot-page",
         "qqbot-and-profile-bootstrap-share-patch-transaction",
+        "home-to-profile-patch-moves-recover-after-process-interruption-and-preserve-conflicting-edits",
         "managed-profile-patch-preserves-yaml-marker-text-and-comments",
         "legacy-and-market-skin-reconciliation-preserves-yaml-block-scalar-values",
         "legacy-skin-loader-migration-uses-yaml-structure-and-keeps-user-text-and-nested-config",

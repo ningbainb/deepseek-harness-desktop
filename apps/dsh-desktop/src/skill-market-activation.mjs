@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { mkdir, open, rename, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve } from 'node:path'
 import { composeEntries, defaultAgentsHome, expandHomePath } from './skill-market-sdk-adapter.mjs'
-import { withFileLock } from './atomic-write-adapter.mjs'
+import { withDesktopProfilePatchWriter } from './profile-patch-commit.mjs'
 import { isSeq, parseDocument } from 'yaml'
 import { DESKTOP_PATCH_END, DESKTOP_PATCH_START, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
 import { readRegularProfileFile } from './profile-files.mjs'
@@ -124,7 +124,7 @@ export function createSkillMarketActivation({ dshHome, profileDir = join(dshHome
     return runMutation({
       label: 'skill market activation',
       prepare: () => check(request.expectedRevision),
-      apply: async () => withFileLock(writerPath, async () => {
+      apply: async () => withDesktopProfilePatchWriter(home, profile, async () => {
         const state = await check(request.expectedRevision)
         const next = enablePatch(state.patch)
         // Match the same persisted profile policy used by ensureDesktopProfile.
@@ -154,7 +154,7 @@ export function createSkillMarketActivation({ dshHome, profileDir = join(dshHome
             await verifyHealth()
           },
           async commit() {
-            await withFileLock(writerPath, async () => {
+            await withDesktopProfilePatchWriter(home, profile, async () => {
               await transaction.validateActivated()
               const current = await readState()
               await replaceChecked(receiptPath, Buffer.from(JSON.stringify({ packageVersion: PACKAGE_VERSION, revision: current.revision, activatedAt: new Date().toISOString() })), previousReceipt)
@@ -165,7 +165,7 @@ export function createSkillMarketActivation({ dshHome, profileDir = join(dshHome
             if (committed) return
             try {
               await stopRuntime()
-              await withFileLock(writerPath, async () => {
+              await withDesktopProfilePatchWriter(home, profile, async () => {
                 const current = await regularBytes(patchPath)
                 if (current.equals(state.patch)) return
                 if (!ownedPatch(current)) throw new Error('market recovery refuses to overwrite a foreign edit')

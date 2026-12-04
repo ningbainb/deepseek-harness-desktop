@@ -9122,25 +9122,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1520,
+      "line": 1521,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1577,
+      "line": 1578,
       "operation": "resolveDshCliPath"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1665,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1700,
+      "line": 1666,
       "operation": "profileDir"
     },
     {
@@ -9152,67 +9146,73 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1707,
+      "line": 1702,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1755,
+      "line": 1708,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1760,
+      "line": 1756,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1969,
+      "line": 1761,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1977,
+      "line": 1970,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1980,
+      "line": 1978,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2759,
+      "line": 1981,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/electron-app.mjs",
+      "line": 2760,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2813,
+      "line": 2814,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2845,
+      "line": 2846,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2909,
+      "line": 2910,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2915,
+      "line": 2916,
       "operation": "profileDir"
     },
     {
@@ -10291,26 +10291,50 @@
     },
     {
       "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 575,
+      "path": "apps/dsh-desktop/src/profile-patch-commit.mjs",
+      "line": 105,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile-patch-commit.mjs",
+      "line": 106,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile-patch-commit.mjs",
+      "line": 107,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile-patch-commit.mjs",
+      "line": 111,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile-patch-commit.mjs",
+      "line": 113,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile-patch-commit.mjs",
+      "line": 130,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 593,
+      "line": 576,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 617,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 618,
+      "line": 594,
       "operation": "profileDir"
     },
     {
@@ -10328,19 +10352,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 621,
+      "line": 619,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 625,
+      "line": 620,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 626,
+      "line": 622,
       "operation": "profileDir"
     },
     {
@@ -10358,56 +10382,62 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 630,
+      "line": 627,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 774,
+      "line": 628,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 816,
+      "line": 631,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1001,
+      "line": 775,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1008,
+      "line": 817,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1070,
+      "line": 1002,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1072,
+      "line": 1009,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1097,
+      "line": 1071,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1073,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1098,
       "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1123,
-      "operation": "profileDir"
     },
     {
       "category": "profile-home",
@@ -10424,7 +10454,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1136,
+      "line": 1126,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1137,
       "operation": "profileDir"
     },
     {
@@ -10436,25 +10472,43 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1207,
+      "line": 1204,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1209,
+      "line": 1206,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1216,
+      "line": 1213,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1218,
+      "line": 1215,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1237,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1238,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile.mjs",
+      "line": 1239,
       "operation": "profileDir"
     },
     {
@@ -10466,49 +10520,31 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1241,
+      "line": 1276,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1242,
+      "line": 1289,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1243,
+      "line": 1304,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1279,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1292,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1307,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1359,
+      "line": 1356,
       "operation": "resolveRuntimePackages"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile.mjs",
-      "line": 1433,
+      "line": 1430,
       "operation": "resolveDshCliPath"
     },
     {
@@ -10532,7 +10568,19 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/prompt-customizer-feature.mjs",
+      "line": 117,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/prompt-customizer-feature.mjs",
       "line": 119,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/prompt-customizer-feature.mjs",
+      "line": 147,
       "operation": "profileDir"
     },
     {
@@ -11283,6 +11331,24 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/desktop-v42-migration.test.mjs",
       "line": 106,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/desktop-v53-migration.test.mjs",
+      "line": 12,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/desktop-v53-migration.test.mjs",
+      "line": 13,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/desktop-v53-migration.test.mjs",
+      "line": 14,
       "operation": "profileDir"
     },
     {
@@ -15193,6 +15259,90 @@
     },
     {
       "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 12,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 39,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 39,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 40,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 74,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 75,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 106,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 120,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 121,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 124,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 133,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 146,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 159,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 164,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "line": 43,
       "operation": "ensureDesktopProfile"
@@ -17540,55 +17690,49 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 67,
+      "line": 68,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 71,
+      "line": 72,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 90,
+      "line": 92,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 90,
+      "line": 92,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 91,
+      "line": 93,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 91,
+      "line": 93,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 95,
+      "line": 97,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 98,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 101,
+      "line": 100,
       "operation": "profileDir"
     },
     {
@@ -17600,103 +17744,97 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 104,
+      "line": 105,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 138,
+      "line": 106,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 139,
+      "line": 140,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 147,
+      "line": 141,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 148,
+      "line": 149,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 155,
+      "line": 150,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 159,
+      "line": 157,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 160,
+      "line": 161,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 165,
+      "line": 162,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 169,
+      "line": 167,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 170,
+      "line": 171,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 173,
+      "line": 172,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 177,
+      "line": 175,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 185,
+      "line": 179,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 191,
+      "line": 187,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 199,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 200,
+      "line": 193,
       "operation": "profileDir"
     },
     {
@@ -17708,31 +17846,37 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 225,
+      "line": 202,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 233,
+      "line": 203,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 237,
+      "line": 227,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 253,
+      "line": 235,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 258,
+      "line": 239,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
+      "line": 255,
       "operation": "profileDir"
     },
     {
@@ -17744,19 +17888,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 268,
+      "line": 262,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
-      "line": 272,
+      "line": 270,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
       "line": 274,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/skill-market-activation.test.mjs",
+      "line": 276,
       "operation": "profileDir"
     },
     {
@@ -19418,43 +19568,43 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 1971,
+      "line": 1972,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2422,
+      "line": 2423,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2743,
+      "line": 2744,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2745,
+      "line": 2746,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 2760,
+      "line": 2761,
       "operation": "recover"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 3241,
+      "line": 3242,
       "operation": "stop"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
-      "line": 3247,
+      "line": 3248,
       "operation": "start"
     },
     {

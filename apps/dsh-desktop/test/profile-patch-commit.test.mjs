@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createInterface } from 'node:readline'
+import test from 'node:test'
+import { parse } from 'yaml'
+import { createDesktopStartupMigrations } from '../src/desktop-startup-migrations.mjs'
+import { DesktopV53Migration } from '../src/desktop-v42-migration.mjs'
+import { ensureDesktopProfile, isDesktopProfileWriteConflict, SKIN_PATCH_END, SKIN_PATCH_START } from '../src/profile.mjs'
+
+test('direct builtins startup cannot resume a version rollback over a conflicted patch publication', async t => {
+  const fixture = await migrationFixture(t)
+  const { dshHome } = fixture.options
+  const marker = await new DesktopV53Migration({ dshHome }).prepare()
+  const rollbackPath = join(dshHome, 'community', 'migrations', 'startup-rollback.json')
+  const rollback = JSON.stringify({ version: 1, markers: [marker] })
+  await writeFile(rollbackPath, rollback)
+  const atFailure = await terminateDuringPublication(t, fixture, fixture.homePath)
+  const edit = fixture.homeBefore + '- id: newer-home-edit\n'
+  await writeFile(fixture.homePath, edit)
+
+  const startup = createDesktopStartupMigrations([new DesktopV53Migration({ dshHome })])
+  assert.equal(await startup.rollback({ resumeOnly: true }), false)
+  assert.equal(await startup.rollback(), false)
+  assert.equal(await readFile(fixture.homePath, 'utf8'), edit)
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), atFailure.profile)
+  assert.equal(await readFile(rollbackPath, 'utf8'), rollback)
+})
+
+const profileUrl = new URL('../src/profile.mjs', import.meta.url).href
+
+async function migrationFixture(t) {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-patch-move-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const options = { dshHome, packageRoots: new Map() }
+  const { profileDir } = await ensureDesktopProfile(options)
+  const profilePath = join(profileDir, 'cordis.patch.yml')
+  const homePath = join(dshHome, 'cordis.patch.yml')
+  const homeBefore = [
+    SKIN_PATCH_START,
+    '- insert:',
+    '    - id: move-once',
+    "      name: '@community/move-once'",
+    SKIN_PATCH_END,
+    '- id: keep-at-home',
+    '',
+  ].join('\n')
+  await writeFile(homePath, homeBefore)
+  return { options, profilePath, homePath, homeBefore, profileBefore: await readFile(profilePath, 'utf8') }
+}
+
+function profileMoves(text) {
+  return parse(text).flatMap(row => row.insert ?? []).filter(row => row.id === 'move-once')
+}
+
+async function terminateDuringPublication(t, fixture, target, operation = 'rename') {
+  const source = `
+    import fs from 'node:fs/promises'
+    import { syncBuiltinESMExports } from 'node:module'
+    const [home, profileUrl, pausedPath, operation] = process.argv.slice(1)
+    const original = fs[operation]
+    fs[operation] = async (...args) => {
+      const target = operation === 'rename' ? args[1] : args[0]
+      if (target === pausedPath) {
+        process.stdout.write('publication ready\\n')
+        await new Promise(() => setInterval(() => {}, 1_000))
+      }
+      return original(...args)
+    }
+    syncBuiltinESMExports()
+    const { ensureDesktopProfile } = await import(profileUrl)
+    await ensureDesktopProfile({ dshHome: home, packageRoots: new Map() })
+  `
+  const child = spawn(process.execPath, ['--input-type=module', '-e', source, fixture.options.dshHome, profileUrl, target, operation], {
+    stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true,
+  })
+  const exited = once(child, 'close')
+  const lines = createInterface({ input: child.stdout })
+  let diagnostic = ''
+  child.stderr.on('data', chunk => { diagnostic += chunk })
+  t.after(async () => {
+    lines.close()
+    if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    await exited
+  })
+  const signal = AbortSignal.timeout(10_000)
+  const observed = await Promise.race([
+    once(lines, 'line', { signal }).then(([line]) => line),
+    exited.then(([code]) => 'child exited ' + code + '\n' + diagnostic),
+  ])
+  assert.equal(observed, 'publication ready')
+  const snapshots = {
+    profile: await readFile(fixture.profilePath, 'utf8'),
+    home: await readFile(fixture.homePath, 'utf8'),
+  }
+  child.kill('SIGKILL')
+  await exited
+  return snapshots
+}
+
+test('Home rows stay in place when planning the destination Profile fails', async t => {
+  const fixture = await migrationFixture(t)
+  await assert.rejects(ensureDesktopProfile({
+    ...fixture.options,
+    resolveQqBotEnabled() { throw new Error('fixture cannot prepare profile') },
+  }), error => error.cause?.message === 'fixture cannot prepare profile')
+  assert.equal(await readFile(fixture.homePath, 'utf8'), fixture.homeBefore)
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), fixture.profileBefore)
+})
+
+test('a different Profile can resume an interrupted Home publication without duplicating moved rows', async t => {
+  const fixture = await migrationFixture(t)
+  const atFailure = await terminateDuringPublication(t, fixture, fixture.homePath)
+  assert.equal(atFailure.home, fixture.homeBefore)
+  assert.equal(profileMoves(atFailure.profile).length, 1)
+
+  const other = await ensureDesktopProfile({ ...fixture.options, profileName: 'second' })
+  assert.equal(profileMoves(await readFile(join(other.profileDir, 'cordis.patch.yml'), 'utf8')).length, 0)
+  assert.equal(profileMoves(await readFile(fixture.profilePath, 'utf8')).length, 1)
+  assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+  assert.equal((await ensureDesktopProfile(fixture.options)).changed, false)
+})
+
+test('an interruption before Profile publication leaves the move available to retry', async t => {
+  const fixture = await migrationFixture(t)
+  const atFailure = await terminateDuringPublication(t, fixture, fixture.profilePath)
+  assert.equal(atFailure.home, fixture.homeBefore)
+  assert.equal(atFailure.profile, fixture.profileBefore)
+
+  await ensureDesktopProfile(fixture.options)
+  assert.equal(profileMoves(await readFile(fixture.profilePath, 'utf8')).length, 1)
+  assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+})
+
+test('a record left after both writes can recover an exact Profile rollback', async t => {
+  const fixture = await migrationFixture(t)
+  const journal = join(fixture.options.dshHome, '.dsh-desktop-patch-publication.json')
+  const atFailure = await terminateDuringPublication(t, fixture, journal, 'rm')
+  assert.deepEqual(parse(atFailure.home), [{ id: 'keep-at-home' }])
+  assert.equal(profileMoves(atFailure.profile).length, 1)
+
+  await writeFile(fixture.profilePath, fixture.profileBefore)
+  await ensureDesktopProfile(fixture.options)
+
+  assert.equal(profileMoves(await readFile(fixture.profilePath, 'utf8')).length, 1)
+  assert.equal(await readFile(fixture.homePath, 'utf8'), atFailure.home)
+  await assert.rejects(readFile(journal), { code: 'ENOENT' })
+})
+
+test('a newer Home edit survives an interrupted migration and can be resolved before retry', async t => {
+  const fixture = await migrationFixture(t)
+  const atFailure = await terminateDuringPublication(t, fixture, fixture.homePath)
+  const edit = fixture.homeBefore + '- id: later-user-edit\n'
+  await writeFile(fixture.homePath, edit)
+
+  await assert.rejects(ensureDesktopProfile(fixture.options), isDesktopProfileWriteConflict)
+  assert.equal(await readFile(fixture.homePath, 'utf8'), edit)
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), atFailure.profile)
+
+  await writeFile(fixture.homePath, fixture.homeBefore)
+  await ensureDesktopProfile(fixture.options)
+  assert.equal(profileMoves(await readFile(fixture.profilePath, 'utf8')).length, 1)
+  assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+})

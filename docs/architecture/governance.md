@@ -191,6 +191,8 @@
 
 126. ACP 路由只为通过交互凭证核验的请求提供一次审批回调。隐私 Host 用此契约限制结果还原。后台请求只传脱敏副本，两种脱敏模式的结果都继续使用占位符。
 
+127. `profile-patch-commit.mjs` 持有跨层补丁的发布顺序、私有恢复记录与原始字节核对。Desktop 写入方按清单、Home、目标补丁取得锁。启动回退在补丁冲突时延后版本快照恢复，保留活动配置供诊断。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

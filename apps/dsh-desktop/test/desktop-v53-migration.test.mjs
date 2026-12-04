@@ -4,6 +4,24 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import test from 'node:test'
 import { DesktopV53Migration } from '../src/desktop-v42-migration.mjs'
+import { createDesktopStartupMigrations } from '../src/desktop-startup-migrations.mjs'
+
+test('fallback leaves newer patches intact when full startup finds a publication conflict', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'desktop-v53-patch-conflict-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const profileDir = join(home, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const paths = [join(home, 'cordis.patch.yml'), join(profileDir, 'cordis.patch.yml')]
+  for (const path of paths) await writeFile(path, '# before startup\n[]\n')
+  const migrations = createDesktopStartupMigrations([new DesktopV53Migration({ dshHome: home })])
+  await migrations.prepare()
+  const newer = '# user edit after startup snapshot\n[]\n'
+  for (const path of paths) await writeFile(path, newer)
+  migrations.deferRollbackForProfileConflict()
+  assert.equal(await migrations.rollback({ resumeOnly: true }), false)
+  assert.equal(await migrations.rollback(), false)
+  for (const path of paths) assert.equal(await readFile(path, 'utf8'), newer)
+})
 
 test('5.3 reuses versioned migration backups, resumes interrupted work and preserves later session data', async t => {
   const home = await mkdtemp(join(tmpdir(), 'desktop-v53-'))

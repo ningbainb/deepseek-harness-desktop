@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { composeEntries } from './skill-market-sdk-adapter.mjs'
-import { withFileLock } from './atomic-write-adapter.mjs'
+import { withDesktopProfilePatchWriter } from './profile-patch-commit.mjs'
 import { DESKTOP_PATCH_START, DESKTOP_PATCH_END, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
 import { readRegularProfileFile } from './profile-files.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
@@ -114,7 +114,7 @@ export function createPromptCustomizerFeature({ dshHome, runMutation, verifyHeal
     if (effective(checked.patch, checked.homePatch) === enabled) return status()
     return runMutation({
       label: 'P2 advanced prompt setting change', prepare: check, onRuntimeEvent,
-      apply: () => withFileLock(manifestPath, async () => {
+      apply: () => withDesktopProfilePatchWriter(dshHome, profileDir, async () => {
         const state = await check()
         const backup = join(profileDir, '.desktop-prompt-customizer-backups', 'v1', randomUUID())
         await mkdir(backup, { recursive: true, mode: 0o700 })
@@ -144,7 +144,7 @@ export function createPromptCustomizerFeature({ dshHome, runMutation, verifyHeal
           rollback: async () => {
             if (committed) return
             await stopRuntime()
-            await withFileLock(manifestPath, async () => {
+            await withDesktopProfilePatchWriter(dshHome, profileDir, async () => {
               const [current, patch] = await Promise.all([bytes(manifestPath), bytes(patchPath)])
               if ((!current.equals(state.manifestBytes) && !current.equals(nextBytes)) || (!patch.equals(state.patch) && !ownedPatch(patch))) {
                 throw new Error(`P2 recovery refuses a foreign profile edit; backup retained at ${backup}`)

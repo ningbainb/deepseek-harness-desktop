@@ -1507,6 +1507,7 @@ export async function startElectronApp(metadata) {
       return result
     } catch (error) {
       if (mode === 'full') {
+        if (isDesktopProfileWriteConflict(error)) desktopMigrations.deferRollbackForProfileConflict()
         const reason = typeof error?.audit?.reasonCode === 'string' ? error.audit.reasonCode : 'unknown'
         const cause = typeof error?.cause?.code === 'string' ? error.cause.code : 'unknown'
         await logStore.append(`[startup] full profile init failed code=${error?.code ?? 'unknown'} reason=${reason} cause=${cause}`).catch(() => {})

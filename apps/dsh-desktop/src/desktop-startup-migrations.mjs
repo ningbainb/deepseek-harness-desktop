@@ -2,6 +2,7 @@ import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withWritableFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
 import { isPlainRecord } from './plain-record.mjs'
+import { resumeDesktopPatchPublication, withDesktopProfilePatchWriter } from './profile-patch-commit.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
 
 const commitRecordName = 'startup-health-commit.json'
@@ -21,6 +22,7 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
   const reverseVersions = [...byVersion.keys()].reverse()
   const results = new Map()
   let interrupted = false
+  let profileConflict = false
   // When saving the health decision fails, the current process still knows not to restore older settings.
   let commitRequested = false
 
@@ -73,14 +75,16 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
   }
 
   async function finishRollback(markers, pending) {
-    // Every layer covers settings.yaml. Validate all remaining backups before writing live files.
-    const restores = await plan(markers, (migration, marker) => migration.prepareRollback(marker))
-    if (!pending) await writePrivateJson(rollbackPath, { version: 1, markers })
-    for (const restore of restores) {
-      const result = await restore('full-runtime-unavailable')
-      results.set(result.migration, result)
-    }
-    await rm(rollbackPath, { force: true })
+    await withDesktopProfilePatchWriter(home, join(home, 'profiles', 'desktop'), async () => {
+      // Every layer covers settings.yaml. Validate all remaining backups before writing live files.
+      const restores = await plan(markers, (migration, marker) => migration.prepareRollback(marker))
+      if (!pending) await writePrivateJson(rollbackPath, { version: 1, markers })
+      for (const restore of restores) {
+        const result = await restore('full-runtime-unavailable')
+        results.set(result.migration, result)
+      }
+      await rm(rollbackPath, { force: true })
+    })
   }
 
   async function report(message) {
@@ -102,10 +106,12 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
     .map(version => results.get(version)).filter(marker => marker?.state === 'PREPARED')
 
   return {
+    deferRollbackForProfileConflict() { profileConflict = true },
     prepare: () => runLocked(async () => {
       interrupted = true
       const decision = await readDecision()
       if (decision?.action === 'rollback') await finishRollback(decision.markers, true)
+      else if (home) await resumeDesktopPatchPublication(home)
       if (decision?.action !== 'health commit') {
         for (const migration of migrations) {
           const result = await migration.prepare()
@@ -115,6 +121,7 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
         }
       }
       interrupted = false
+      profileConflict = false
     }),
     commitHealthy: () => runLocked(async () => {
       if (interrupted) throw new Error('Desktop startup migration is incomplete')
@@ -140,9 +147,10 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
       }
     }, deferCommit),
     async rollback({ resumeOnly = false } = {}) {
-      if (commitRequested) return deferRollback()
+      if (profileConflict || commitRequested) return deferRollback()
       try {
         return await runLocked(async () => {
+          if (profileConflict) return deferRollback()
           const decision = await readDecision()
           if (resumeOnly && !decision) return true
           if (decision?.action === 'health commit' || commitRequested || (!decision && interrupted)) return deferRollback()
