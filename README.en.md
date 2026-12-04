@@ -6,7 +6,13 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 6.1.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-Setup-6.1.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.1.0/DeepSeek-Harness-Desktop-6.1.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 6.2.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-Setup-6.2.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+
+## 6.2.0 Stable Release
+
+This release reduces privacy interruptions and improves in-app updates, model preferences, plugin installation and recovery. Extra session-log upload is off by default, and explicit preferences remain in effect. The official DSH runtime stays at `0.2.3-alpha.2`.
+
+[Release notes](docs/launch/release-notes.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47390671345)
 
 ## 6.1.0 Stable Release
 

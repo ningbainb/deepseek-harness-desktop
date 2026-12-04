@@ -1,5 +1,11 @@
 # DeepSeek Harness Desktop three-platform release workflow
 
+## 6.2.0 release record
+
+The exact Desktop 6.2.0 commit 5ec7b28c07b334a36d551d2b2c08b01780b13f2a passed native Windows x64, macOS arm64 and Linux x64 verification. The public release reused the verified preflight artifacts. All 13 asset sizes and SHA-256 digests were checked. The Windows updater metadata matched the installer SHA-512. [Native preflight](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47390671345) · [Promotion](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47399705660) · [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0)
+
+The website screenshots came from an isolated Windows source build. [Screenshot provenance](../../website/assets/desktop-6.2.0-preview-provenance.json) The mirror matched all public asset bytes and passed HEAD and Range checks. [Mirror checksums](https://download.1521003.xyz/releases/desktop-v6.2.0/SHA256SUMS.txt) Mainland China probes verified the Windows installer range. [Probe results](https://api.globalping.io/v1/measurements/2gE6M1oH6VQdixaiM00021cns)
+
 ## 6.1.0 release record
 
 The exact Desktop 6.1.0 commit 678838d375a01941b9df3b66a4083210dfa100fa passed native Windows x64, macOS arm64 and Linux x64 verification. The stable GitHub release reused the preflight artifacts and published them on 2026-12-03 21:20:16 UTC. The Windows matrix verified in-app download from the published 6.0.0 with the complete candidate installer, and the production Setup then verified overlay installation, restart, and data retention. Published sizes and SHA-256 values were checked for all 13 assets. The Windows updater metadata also matched the actual installer size and SHA-512. [Native preflight](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622) · [Promotion](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47205097875) · [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0)

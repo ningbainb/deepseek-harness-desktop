@@ -65,11 +65,12 @@
 
 #### SSH、连接器和后台任务
 
-- SSH 下载先核对传输内容再写入目标，回执只结算一次。SFTP 阶段失败时保留已有本地文件，并由当前请求关闭句柄。
+- SSH 下载先核对传输内容再写入目标，回执只结算一次。SFTP 阶段失败时保留已有本地文件，并由当前请求关闭句柄。连接关闭与服务器返回的文件错误分别报告。
 - QQ 绑定凭据和 Profile 配置按同一事务恢复。绑定失败或发布中断时按记录还原，保留其他入口后来写入的配置。
 - 办公连接器的配置和凭据配套生效。配置提交前退出仍使用原凭据，提交后即使清理中断也可继续使用新凭据。
 - 文件夹监视和后台规则使用同一份已提交规则。校验失败保留原规则，恢复规则目录后重新挂起监听。
 - 底层文件操作统一处理同路径排序、取消和锁释放。已提交结果与操作失败分别按真实结果返回。
+- 全局搜索用 SQLite 索引筛选精确匹配的标题和标签，保留原有排序及工作区、来源限制。
 
 ### 验证
 
@@ -79,7 +80,7 @@ Runtime 支持矩阵的 `verifiedAt` 沿用锁定的上游 Runtime 和 SDK 的�
 
 ### 下载与校验
 
-6.2.0 的正式 GitHub 和国内镜像地址在安装包发布并完成校验后提供。当前正式下载入口仍以已发布版本为准。发布后 Windows 可在软件内检查更新，也可运行对应版本的安装包覆盖升级，并从发布页核对 SHA256SUMS.txt。
+Windows 可在软件内检查更新，也可运行 6.2.0 安装包覆盖升级。 [三端安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [SHA-256](https://download.1521003.xyz/releases/desktop-v6.2.0/SHA256SUMS.txt)
 
 ### 说明
 
@@ -201,8 +202,9 @@ Desktop 6.2.0 focuses on reliability since the published 6.1.0 release. It revis
 - **Plugins and presets** Registry concurrency, response sizes and cache usage are bounded across plugin operations. Preset candidates match exact versions and integrity before staging. Abandoned stages release their resources while published changes keep rollback archives.
 - **Recovery and diagnostics** Recovery snapshots read the manifest and lockfile as one published pair. Export reads already committed records without a writer lock, preserves available evidence on partial failures, and never refreshes a compatibility lock. Dock progress and system notification delivery cannot abort a transaction.
 - **Updates and downloads** Update results belong to the selected channel and the SDK operation that produced them. Only recoverable mirror failures retry. Browser components and managed Git are downloaded and extracted with bounded streams and integrity checks.
-- **SSH and connectors** SSH and SFTP validate downloads before publishing them. Office credentials take effect with their matching configuration and remain recoverable after an interrupted save. QQ Bot binding recovers pending Home configuration changes before writing.
+- **SSH and connectors** SSH and SFTP validate downloads before publishing them. SFTP reports channel closure separately from explicit server status errors. Office credentials take effect with their matching configuration and remain recoverable after an interrupted save. QQ Bot binding recovers pending Home configuration changes before writing.
 - **Startup, migration and schedules** Startup verifies recovery ownership before publishing changes. Web imports recover pending Home migration and reject stale configuration. Legacy skin migration and explicit theme activation preserve custom patches. Folder monitoring refreshes after rules return.
+- **Local search** SQLite indexes narrow exact title and tag matches while preserving ranking and source scope.
 - **Settings recovery** Agent Team and Smart Control preserve newer choices after a failed restart. Computer Use also restores its prior suspension and failure count.
 
 ### Verification
@@ -213,7 +215,7 @@ The Runtime support matrix retains the `verifiedAt` date of the existing pinned 
 
 ### Download and verification
 
-6.2.0 installer and regional mirror links will be available after publication and verification. Current stable download links continue to point to the published release. After 6.2.0 is published, Windows users can use in-app updates or run the matching installer and verify it against SHA256SUMS.txt.
+On Windows, use in-app updates or run the 6.2.0 installer over your current installation. [Cross-platform downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [SHA-256](https://download.1521003.xyz/releases/desktop-v6.2.0/SHA256SUMS.txt)
 
 ### Notice
 
