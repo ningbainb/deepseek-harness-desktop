@@ -12,7 +12,7 @@ DeepSeek Harness Desktop is a community-maintained, open-source workspace built 
 
 This release improves in-app updates, Community Home recovery, plugin installation, model catalog restoration, image uploads, conversation import, search, and scheduled work. Privacy Shield keeps safe requests moving and masks sensitive content when it can continue safely.
 
-[Release notes](docs/launch/release-notes.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
+[Release notes](docs/launch/release-notes-6.1.0.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
 
 ## 6.0.0 Stable Release
 

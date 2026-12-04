@@ -12,7 +12,7 @@ DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，�
 
 本次集中修复自动更新、Community Home 迁移恢复、插件市场安装、模型目录与图片发送，并优化会话导入、全局搜索、检查点与定时任务。隐私守护自动处理可安全脱敏的请求，让正常任务继续运行。
 
-[发行说明](docs/launch/release-notes.md) · [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
+[发行说明](docs/launch/release-notes-6.1.0.md) · [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
 
 ## 6.0.0 正式版
 

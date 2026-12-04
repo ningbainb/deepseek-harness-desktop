@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "desktopVersion": "6.1.0",
+  "desktopVersion": "6.2.0",
   "upstreamVersion": "0.2.3-alpha.2",
   "lockfileSha256": "1d0e5043c3f6fd5f0ef274dbe4d178c60895ea2cc8f949b5a3889e74a0e301c8",
   "policy": {

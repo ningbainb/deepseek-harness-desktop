@@ -11,7 +11,7 @@ import {
 export const RELEASE_GUIDE_VERSION = DESKTOP_MANIFEST_VERSION
 export const RELEASE_GUIDE_SURFACE_ID = 'dsh-desktop-release-guide'
 
-export const RELEASE_GUIDES = Object.freeze({
+const HISTORICAL_RELEASE_GUIDES = Object.freeze({
   '6.0.0': Object.freeze({
     zh: Object.freeze({
       badge: '全量功能指南',
@@ -476,7 +476,67 @@ export const RELEASE_GUIDES = Object.freeze({
   }),
 })
 
-const LATEST_CUMULATIVE_GUIDE = RELEASE_GUIDES['6.0.0']
+const LATEST_CUMULATIVE_GUIDE = HISTORICAL_RELEASE_GUIDES['6.0.0']
+
+function guideWithReleaseHighlights(previous, { title, subtitle, topic, allUpdates, topicsSummary, items }) {
+  const entries = Object.freeze(items.map(({ id, title, description }) => Object.freeze({ id, title, description })))
+  const group = Object.freeze({ id: 'desktop-6-2', title: topic, entries })
+  return Object.freeze({
+    ...previous,
+    title, subtitle, allUpdates, topicsSummary,
+    items: Object.freeze(items.map(Object.freeze)),
+    groups: Object.freeze([group, ...previous.groups]),
+  })
+}
+
+export const RELEASE_GUIDES = Object.freeze({
+  ...HISTORICAL_RELEASE_GUIDES,
+  '6.1.0': LATEST_CUMULATIVE_GUIDE,
+  '6.2.0': Object.freeze({
+    zh: guideWithReleaseHighlights(LATEST_CUMULATIVE_GUIDE.zh, {
+      title: 'DeepSeek Harness Desktop 6.2.0',
+      subtitle: '本次重点改善模型使用、插件安装与恢复、内置升级和默认隐私策略。',
+      topic: '6.2.0 修复与改进',
+      allUpdates: '功能与更新（{count}）',
+      topicsSummary: '{topics} 个功能与更新主题',
+      items: [
+        { id: 'model-preferences', icon: 'sparkles', title: '模型设置更稳定',
+          description: '只保存改过的模型设置，保留随后写入的选择，并统一桌面与手机上的模型选择规则。',
+          tags: ['模型偏好', '手机同步', '本机助手'], actionLabel: '查看模型设置', actionKind: 'models' },
+        { id: 'extension-recovery', icon: 'layout', title: '插件安装与恢复更可靠',
+          description: '预设先核对插件版本和完整性再准备安装。失败可以清理暂存后重试，诊断仍可读取已保存的恢复记录。',
+          tags: ['市场安装', '预设导入', '诊断恢复'], actionLabel: '打开拓展坞', actionKind: 'dock' },
+        { id: 'desktop-updates', icon: 'terminal', title: '升级与组件下载更稳',
+          description: '切换更新频道后只采用当前频道的结果。下载会核对安装包，取消和本地文件错误不会触发不必要的重复下载。',
+          tags: ['内置升级', '镜像线路', '组件下载'], actionLabel: '打开拓展坞', actionKind: 'dock' },
+        { id: 'privacy-defaults', icon: 'shield', title: '减少隐私确认打扰',
+          description: '默认关闭额外会话日志上传、对话 DLP 和敏感路径读取确认。发送给所选模型的内容按正常流程处理。',
+          tags: ['默认少打扰', '会话日志', '按需保护'], actionLabel: '查看隐私与安全', actionKind: 'privacy' },
+      ],
+    }),
+    en: guideWithReleaseHighlights(LATEST_CUMULATIVE_GUIDE.en, {
+      title: 'DeepSeek Harness Desktop 6.2.0',
+      subtitle: 'This release improves model settings, plugin recovery, in-app updates, and the default privacy experience.',
+      topic: '6.2.0 fixes and improvements',
+      allUpdates: 'Features and changes ({count})',
+      topicsSummary: '{topics} feature and update topics',
+      items: [
+        { id: 'model-preferences', icon: 'sparkles', title: 'Reliable Model Settings',
+          description: 'Save only edited model preferences, preserve later selections, and use the same model selection rules on Desktop and mobile.',
+          tags: ['Model preferences', 'Mobile', 'Local assistants'], actionLabel: 'Open Model Settings', actionKind: 'models' },
+        { id: 'extension-recovery', icon: 'layout', title: 'Safer Plugin Installs and Recovery',
+          description: 'Preset imports verify plugin versions and integrity before staging. Failed installs can be retried after cleanup, and diagnostics can still read committed recovery records.',
+          tags: ['Marketplace', 'Preset import', 'Diagnostics'], actionLabel: 'Open Extension Dock', actionKind: 'dock' },
+        { id: 'desktop-updates', icon: 'terminal', title: 'Reliable Updates and Component Downloads',
+          description: 'After a channel switch, only the current channel can supply the update. Downloads verify installer integrity and avoid unnecessary retries after cancellation or local file errors.',
+          tags: ['In-app updates', 'Mirrors', 'Components'], actionLabel: 'Open Extension Dock', actionKind: 'dock' },
+        { id: 'privacy-defaults', icon: 'shield', title: 'Less Intrusive Privacy Defaults',
+          description: 'Extra session-log uploads, conversation DLP, and sensitive-path confirmations are off by default. Content sent to your selected model follows the normal request flow.',
+          tags: ['Fewer prompts', 'Session logs', 'Opt-in protection'], actionLabel: 'Open Privacy and Security', actionKind: 'privacy' },
+      ],
+    }),
+  }),
+})
 
 export function getReleaseGuide(version = RELEASE_GUIDE_VERSION) {
   if (typeof version !== 'string') return undefined

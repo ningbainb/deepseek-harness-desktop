@@ -1,5 +1,15 @@
 # Changelog
 
+## 6.2.0 - Release candidate
+
+- 会话日志上传、对话 DLP 和敏感路径读取确认默认关闭。发给所选模型的内容按正常请求流程处理，保留用户显式设置。
+- 修复模型设置、手机端选择规则、ACP 回合取消及后台规则恢复。
+- 把插件清单请求、预设预检、暂存清理、恢复快照及诊断导出接入一致的验证和恢复路径。
+- 修复更新频道切换、镜像回退、组件下载短写及流式解压，并保留迁移和回滚中的更新数据。
+- Validate SSH downloads before publication. Preserve QQ Bot and Office connector settings across failed or overlapping changes.
+
+[完整更新与提交索引 / Full release notes](docs/launch/release-notes.md)
+
 ## 6.1.0 - 2026-12-04
 
 - 修复内置更新的版本发现、更新代理与下载完成后的状态。
@@ -7,7 +17,7 @@
 - 隐私守护降低误拦截，在可安全脱敏时让任务继续。
 - Stabilize search, checkpoints, encrypted sync, automation replay, scheduled work, and Office outputs.
 
-[发行说明 / Release notes](docs/launch/release-notes.md) · [三端安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
+[发行说明 / Release notes](docs/launch/release-notes-6.1.0.md) · [三端安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.1.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47191861622)
 
 ## 6.0.0 - 2026-12-03
 
