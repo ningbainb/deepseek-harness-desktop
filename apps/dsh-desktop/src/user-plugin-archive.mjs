@@ -1,4 +1,5 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
+import { runOrderedFileOperation, withWritableFileLock } from './atomic-write-adapter.mjs'
 import { lstatIfPresent, pathExists, syncDirectory, writeDurableProfileFile } from './profile-files.mjs'
 import { immutableSnapshot } from './immutable-snapshot.mjs'
 import { createHash, randomUUID } from 'node:crypto'
@@ -32,6 +33,7 @@ export const USER_PLUGIN_ARCHIVE_RECOVERY_CODES = Object.freeze({
   INVENTORY_MISMATCH: 'PLUGIN_ARCHIVE_INVENTORY_MISMATCH',
   NODE_MODULES_MISSING: 'PLUGIN_ARCHIVE_NODE_MODULES_MISSING',
   NODE_MODULES_UNEXPECTED: 'PLUGIN_ARCHIVE_NODE_MODULES_UNEXPECTED',
+  NODE_MODULES_CHANGED_DURING_RESTORE: 'PLUGIN_ARCHIVE_NODE_MODULES_CHANGED_DURING_RESTORE',
   PROFILE_ARTIFACT_MISMATCH: 'PLUGIN_ARCHIVE_PROFILE_ARTIFACT_MISMATCH',
   RECOVERY_FAILED: 'PLUGIN_ARCHIVE_RECOVERY_FAILED',
   SNAPSHOT_INCOMPLETE: 'PLUGIN_ARCHIVE_SNAPSHOT_INCOMPLETE',
@@ -612,6 +614,15 @@ function assertJournal(value) {
       candidateSha256: entry.candidateSha256,
     }
   })
+  const restore = value.nodeModulesRestore
+  if (restore !== undefined && (
+    !restore || typeof restore !== 'object' || Array.isArray(restore)
+    || typeof restore.hadTarget !== 'boolean' || typeof restore.ready !== 'boolean' || typeof restore.undoComplete !== 'boolean'
+    || !['archive', 'profile'].includes(restore.workspace)
+    || typeof restore.sourceSnapshotId !== 'string' || !ID_PATTERN.test(restore.sourceSnapshotId)
+  )) {
+    throw new Error('user plugin archive dependency restore metadata is invalid')
+  }
   return immutableSnapshot({
     schemaVersion: value.schemaVersion,
     transactionId: value.transactionId,
@@ -621,6 +632,13 @@ function assertJournal(value) {
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
     affectedExternalFiles: normalizedExternalFiles,
+    ...(restore === undefined ? {} : { nodeModulesRestore: {
+      hadTarget: restore.hadTarget,
+      ready: restore.ready,
+      undoComplete: restore.undoComplete,
+      workspace: restore.workspace,
+      sourceSnapshotId: restore.sourceSnapshotId,
+    } }),
   })
 }
 
@@ -683,13 +701,14 @@ export class UserPluginArchive {
     this.snapshotsDir = join(this.archiveDir, SNAPSHOTS_DIRECTORY)
     this.journalDir = join(this.archiveDir, JOURNAL_DIRECTORY)
     this.activeJournalPath = join(this.journalDir, ACTIVE_JOURNAL_FILE)
-    this.queue = Promise.resolve()
   }
 
   #enqueue(operation) {
-    const result = this.queue.then(operation, operation)
-    this.queue = result.catch(() => {})
-    return result
+    // Validate the archive location before creating the cross-process lock.
+    return runOrderedFileOperation(this.activeJournalPath, async path => {
+      await this.#ensureArchiveLayout()
+      return withWritableFileLock(path, operation, { isCommitted: () => true })
+    })
   }
 
   #snapshotDir(snapshotId) {
@@ -938,7 +957,7 @@ export class UserPluginArchive {
     if (TERMINAL_PHASES.has(phase)) {
       // The terminal journal already records the outcome. Startup or the next
       // mutation can retry releasing its marker without replaying the write.
-      await this.#clearActiveJournal(written.transactionId).catch(() => {})
+      await this.#finishTerminalJournal(written).catch(() => {})
     }
     return written
   }
@@ -948,13 +967,12 @@ export class UserPluginArchive {
     if (!['auto', 'move', 'copy'].includes(nodeModulesTransfer)) {
       throw new TypeError('nodeModulesTransfer must be auto, move, or copy')
     }
-    await this.#ensureArchiveLayout()
     const active = await this.#readActiveJournal()
     if (active !== undefined) {
       if (!TERMINAL_PHASES.has(active.phase)) {
         throw new Error(`user plugin archive transaction is already active: ${active.transactionId}`)
       }
-      await this.#clearActiveJournal(active.transactionId)
+      await this.#finishTerminalJournal(active)
     }
 
     const transactionId = makeTransactionId()
@@ -991,60 +1009,121 @@ export class UserPluginArchive {
     }
   }
 
-  async #replaceNodeModules(snapshot, transactionId) {
+  #swapWorkspace(journal) {
+    const root = journal.nodeModulesRestore.workspace === 'archive' ? this.archiveDir : this.profileDir
+    return join(root, '.dsh-desktop-user-plugin-swap-' + assertSafeId(journal.transactionId, 'transactionId'))
+  }
+
+  #swapConflict() {
+    return new UserPluginArchiveRecoveryBlockedError(
+      USER_PLUGIN_ARCHIVE_RECOVERY_CODES.NODE_MODULES_CHANGED_DURING_RESTORE,
+      'user plugin dependency tree changed during restore; recovery files were retained',
+    )
+  }
+
+  async #readSwapWorkspace(journal) {
+    const workspace = this.#swapWorkspace(journal)
+    const entry = await lstatIfPresent(workspace)
+    if (entry === undefined) return undefined
+    if (!entry.isDirectory() || entry.isSymbolicLink()) throw this.#swapConflict()
+    return workspace
+  }
+
+  async #discardSwapWorkspace(journal) {
+    if (!journal.nodeModulesRestore) return
+    const workspace = await this.#readSwapWorkspace(journal)
+    if (workspace === undefined) return
+    await rm(workspace, { recursive: true, force: true })
+    await syncDirectory(dirname(workspace))
+  }
+
+  async #finishTerminalJournal(journal) {
+    await this.#discardSwapWorkspace(journal)
+    await this.#clearActiveJournal(journal.transactionId)
+  }
+
+  async #recordNodeModulesRestore(snapshot, journal) {
+    const [profile, archive] = await Promise.all([lstat(this.profileDir), lstat(this.archiveDir)])
+    const pending = {
+      ...journal,
+      nodeModulesRestore: {
+        sourceSnapshotId: snapshot.metadata.snapshotId,
+        hadTarget: await pathExists(this.nodeModulesPath),
+        ready: false,
+        undoComplete: false,
+        workspace: profile.dev === archive.dev ? 'archive' : 'profile',
+      },
+    }
+    if (await pathExists(this.#swapWorkspace(pending))) throw this.#swapConflict()
+    return this.#writeJournal(pending)
+  }
+
+  async #moveSwapEntry(from, to) {
+    await rename(from, to)
+    await syncDirectory(dirname(from))
+    await syncDirectory(dirname(to))
+  }
+
+  async #replaceNodeModules(snapshot, journal) {
+    const workspace = this.#swapWorkspace(journal)
+    const staged = join(workspace, 'incoming')
+    const displaced = join(workspace, 'displaced')
+    await mkdir(workspace, { mode: 0o700 })
+    await syncDirectory(dirname(workspace))
+    if (snapshot.inventory.present) {
+      await copyTreeWithoutFollowingLinks(join(snapshot.directory, NODE_MODULES_DIRECTORY), staged)
+      if (!inventoriesEqual(await inventoryUserPluginTree(staged), snapshot.inventory)) {
+        throw new UserPluginArchiveRecoveryBlockedError(
+          USER_PLUGIN_ARCHIVE_RECOVERY_CODES.INVENTORY_MISMATCH,
+          'staged user plugin archive restore integrity check failed',
+        )
+      }
+    }
+    const ready = await this.#writeJournal({
+      ...journal, nodeModulesRestore: { ...journal.nodeModulesRestore, ready: true },
+    })
     const target = this.nodeModulesPath
-    const staged = temporaryPath(join(this.profileDir, '.dsh-desktop-user-plugin-restore'), transactionId)
-    const displaced = temporaryPath(join(this.profileDir, '.dsh-desktop-user-plugin-displaced'), transactionId)
-    const archived = join(snapshot.directory, NODE_MODULES_DIRECTORY)
-    let targetMoved = false
-    let stagedMoved = false
-    try {
-      if (snapshot.inventory.present) {
-        await copyTreeWithoutFollowingLinks(archived, staged)
-        const stagedInventory = await inventoryUserPluginTree(staged)
-        if (!inventoriesEqual(stagedInventory, snapshot.inventory)) {
-          throw new UserPluginArchiveRecoveryBlockedError(
-            USER_PLUGIN_ARCHIVE_RECOVERY_CODES.INVENTORY_MISMATCH,
-            'staged user plugin archive restore integrity check failed',
-          )
-        }
-      }
-      if (await pathExists(target)) {
-        await rename(target, displaced)
-        targetMoved = true
-      }
-      if (snapshot.inventory.present) {
-        await rename(staged, target)
-        stagedMoved = true
-      }
-      return Object.freeze({ target, staged, displaced, targetMoved, stagedMoved })
-    } catch (error) {
-      await rm(staged, { recursive: true, force: true }).catch(() => {})
-      if (targetMoved) {
-        if (stagedMoved && await pathExists(target)) {
-          await rm(target, { recursive: true, force: true }).catch(() => {})
-        }
-        await rename(displaced, target).catch(() => {})
-      }
-      throw error
-    }
+    const { hadTarget } = ready.nodeModulesRestore
+    if (await pathExists(target) !== hadTarget) throw this.#swapConflict()
+    if (hadTarget) await this.#moveSwapEntry(target, displaced)
+    if (snapshot.inventory.present) await this.#moveSwapEntry(staged, target)
+    return ready
   }
 
-  async #undoNodeModulesReplacement(result) {
-    if (result.stagedMoved && await pathExists(result.target)) {
-      await rm(result.target, { recursive: true, force: true })
-    }
-    if (result.targetMoved && await pathExists(result.displaced)) {
-      await rename(result.displaced, result.target)
-    }
-    await rm(result.staged, { recursive: true, force: true }).catch(() => {})
-  }
+  async #undoInterruptedSwap(journal, snapshot) {
+    const { hadTarget, ready, undoComplete, sourceSnapshotId } = journal.nodeModulesRestore
+    if (!undoComplete) {
+      const workspace = await this.#readSwapWorkspace(journal)
+      const staged = workspace && join(workspace, 'incoming')
+      const displaced = workspace && join(workspace, 'displaced')
+      const target = this.nodeModulesPath
+      const targetPresent = await pathExists(target)
+      const displacedPresent = displaced !== undefined && await pathExists(displaced)
 
-  async #finalizeNodeModulesReplacement(result) {
-    if (result.targetMoved && await pathExists(result.displaced)) {
-      await rm(result.displaced, { recursive: true, force: true })
+      if ((!ready && (displacedPresent || targetPresent !== hadTarget))
+        || (ready && workspace === undefined)
+        || (!hadTarget && displacedPresent) || (hadTarget && !displacedPresent && !targetPresent)) {
+        throw this.#swapConflict()
+      }
+      if (ready && (!hadTarget || displacedPresent)) {
+        const source = snapshot.metadata.snapshotId === sourceSnapshotId ? snapshot : await this.#readSnapshot(sourceSnapshotId)
+        const incomingPresent = await pathExists(staged)
+        if (targetPresent) {
+          // A later edit is not owned by this restore.
+          if (incomingPresent || !source.inventory.present
+            || !inventoriesEqual(await inventoryUserPluginTree(target), source.inventory)) throw this.#swapConflict()
+          await this.#moveSwapEntry(target, staged)
+        } else if (source.inventory.present && !incomingPresent) {
+          // It was published and subsequently removed. Do not recreate it.
+          throw this.#swapConflict()
+        }
+      }
+      if (displacedPresent) await this.#moveSwapEntry(displaced, target)
+      // A crash during cleanup must not look like an external deletion.
+      journal = await this.#writeJournal({ ...journal, nodeModulesRestore: { ...journal.nodeModulesRestore, undoComplete: true } })
     }
-    await rm(result.staged, { recursive: true, force: true }).catch(() => {})
+    await this.#discardSwapWorkspace(journal)
+    return this.#writeJournal({ ...journal, nodeModulesRestore: undefined })
   }
 
   #writeRestoredFile(path, bytes, mode) {
@@ -1090,25 +1169,38 @@ export class UserPluginArchive {
     }
   }
 
-  async #restoreSnapshot(snapshot, transactionId) {
+  async #restoreSnapshot(snapshot, journal) {
     await this.#verifySnapshot(snapshot)
+    if (journal.nodeModulesRestore) journal = await this.#undoInterruptedSwap(journal, snapshot)
     const entries = snapshot.metadata.profileArtifacts.filter(entry =>
       this.#restoreProfilePaths === undefined || this.#restoreProfilePaths.has(entry.relativePath))
     const before = await captureCurrentProfileArtifacts(this.profileDir, entries)
-    let nodes
+    const pending = await this.#recordNodeModulesRestore(snapshot, journal)
+    let writingProfile = false
     try {
-      nodes = await this.#replaceNodeModules(snapshot, transactionId)
+      const ready = await this.#replaceNodeModules(snapshot, pending)
+      writingProfile = true
       await this.#restoreProfileArtifacts(snapshot, entries)
-      await this.#finalizeNodeModulesReplacement(nodes)
+      return ready
     } catch (error) {
-      if (nodes !== undefined) await this.#undoNodeModulesReplacement(nodes).catch(() => {})
-      await this.#restoreCapturedProfileArtifacts(before).catch(() => {})
+      const recoveryErrors = []
+      try {
+        await this.#undoInterruptedSwap(await this.#readJournal(pending.transactionId), snapshot)
+      } catch (undoError) {
+        recoveryErrors.push(undoError)
+      }
+      if (writingProfile) {
+        try { await this.#restoreCapturedProfileArtifacts(before) } catch (undoError) { recoveryErrors.push(undoError) }
+      }
+      if (recoveryErrors.length) throw new Error('plugin archive restore failed and its previous state could not be restored', {
+        cause: new AggregateError([error, ...recoveryErrors]),
+      })
       throw error
     }
   }
 
   async #rollback(transactionId) {
-    const journal = await this.#readActiveJournal()
+    let journal = await this.#readActiveJournal()
     if (journal === undefined || journal.transactionId !== transactionId) {
       throw new Error('user plugin archive transaction is not active')
     }
@@ -1119,18 +1211,17 @@ export class UserPluginArchive {
       await this.#restoreIntentNodeModules(journal)
     } else {
       const snapshot = await this.#readSnapshot(journal.snapshotId)
-      await this.#restoreSnapshot(snapshot, journal.transactionId)
+      journal = await this.#restoreSnapshot(snapshot, journal)
     }
     await this.#writePhase(journal, 'rolled-back')
     return immutableSnapshot({ transactionId: journal.transactionId, snapshotId: journal.snapshotId, phase: 'rolled-back' })
   }
 
   async #recover() {
-    await this.#ensureArchiveLayout()
     const journal = await this.#readActiveJournal()
     if (journal === undefined) return immutableSnapshot({ recovered: false })
     if (TERMINAL_PHASES.has(journal.phase)) {
-      await this.#clearActiveJournal(journal.transactionId)
+      await this.#finishTerminalJournal(journal)
       return immutableSnapshot({ recovered: false, transactionId: journal.transactionId, phase: journal.phase })
     }
     try {
@@ -1163,7 +1254,6 @@ export class UserPluginArchive {
   /** Return whether an interrupted archive transaction needs recovery. */
   getState() {
     return this.#enqueue(async () => {
-      await this.#ensureArchiveLayout()
       const active = await this.#readActiveJournal()
       return immutableSnapshot({
         active: active === undefined ? undefined : {
@@ -1189,7 +1279,6 @@ export class UserPluginArchive {
    */
   quarantineBlockedRecovery() {
     return this.#enqueue(async () => {
-      await this.#ensureArchiveLayout()
       const status = await lstatIfPresent(this.activeJournalPath)
       if (status === undefined) return immutableSnapshot({ quarantined: false })
       const quarantinePath = join(
@@ -1210,14 +1299,13 @@ export class UserPluginArchive {
   restore(snapshotId) {
     return this.#enqueue(async () => {
       assertSafeId(snapshotId, 'snapshotId')
-      await this.#ensureArchiveLayout()
       const source = await this.#readSnapshot(snapshotId)
       await this.#verifySnapshot(source)
       const transaction = await this.#begin({ operation: `restore-${snapshotId}` })
       try {
-        await this.#restoreSnapshot(source, transaction.transactionId)
-        await this.#writePhase(await this.#readActiveJournal(), 'applied')
-        const committed = await this.#writePhase(await this.#readJournal(transaction.transactionId), 'committed')
+        const restored = await this.#restoreSnapshot(source, await this.#readActiveJournal())
+        const applied = await this.#writePhase(restored, 'applied')
+        const committed = await this.#writePhase(applied, 'committed')
         return immutableSnapshot({
           transactionId: committed.transactionId,
           snapshotId,
@@ -1233,7 +1321,6 @@ export class UserPluginArchive {
   /** Read private metadata for a specific snapshot without parsing plugin code. */
   inspect(snapshotId) {
     return this.#enqueue(async () => {
-      await this.#ensureArchiveLayout()
       const snapshot = await this.#readSnapshot(snapshotId)
       return immutableSnapshot({
         snapshotId: snapshot.metadata.snapshotId,
@@ -1250,7 +1337,6 @@ export class UserPluginArchive {
   /** List retained snapshots without exposing their archived content. */
   listSnapshots() {
     return this.#enqueue(async () => {
-      await this.#ensureArchiveLayout()
       const directories = (await readdir(this.snapshotsDir, { withFileTypes: true }))
         .filter((entry) => entry.isDirectory() && ID_PATTERN.test(entry.name))
         .map((entry) => entry.name)

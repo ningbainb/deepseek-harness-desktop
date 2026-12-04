@@ -8,6 +8,7 @@ import { sanitizeLogLine } from './log-redaction.mjs'
 import { publicRepairStatus } from './ipc.mjs'
 import { STAGED_PROFILE_CONFLICT } from './profile-files.mjs'
 import { isStartupPhase } from './startup-phase.mjs'
+import { USER_PLUGIN_ARCHIVE_RECOVERY_CODES } from './user-plugin-archive.mjs'
 
 export const STARTUP_DIAGNOSTICS_SCHEMA_VERSION = 1
 export const DIAGNOSTIC_BUNDLE_SCHEMA_VERSION = 1
@@ -36,14 +37,7 @@ const STARTUP_FAILURE_CATEGORIES = new Set([
   'UNKNOWN_FATAL',
 ])
 const PLUGIN_ARCHIVE_RECOVERY_CODES = new Set([
-  'PLUGIN_ARCHIVE_INVENTORY_INVALID',
-  'PLUGIN_ARCHIVE_INVENTORY_MISMATCH',
-  'PLUGIN_ARCHIVE_NODE_MODULES_MISSING',
-  'PLUGIN_ARCHIVE_NODE_MODULES_UNEXPECTED',
-  'PLUGIN_ARCHIVE_PROFILE_ARTIFACT_MISMATCH',
-  'PLUGIN_ARCHIVE_RECOVERY_FAILED',
-  'PLUGIN_ARCHIVE_SNAPSHOT_INCOMPLETE',
-  'PLUGIN_ARCHIVE_SNAPSHOT_METADATA_INVALID',
+  ...Object.values(USER_PLUGIN_ARCHIVE_RECOVERY_CODES),
   STAGED_PROFILE_CONFLICT,
 ])
 const PLUGIN_ARCHIVE_RECOVERY_PHASES = new Set(['intent', 'archived', 'applied'])

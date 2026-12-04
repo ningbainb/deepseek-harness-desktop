@@ -1148,6 +1148,7 @@
         "same-volume-plugin-staging-profile",
         "plugin-activation-preserves-newer-profile-manifest-and-lockfile",
         "plugin-rollback-preserves-unowned-profile-edits-and-retains-conflicting-archives",
+        "plugin-archive-resumes-interrupted-dependency-swaps-and-preserves-later-edits",
         "plugin-bundle-changes-preserve-adjacent-profile-settings",
         "plugin-toggle-and-safe-mode-rollback-preserve-newer-profile-edits",
         "plugin-archive-restore-guards-rollback-after-offline-install-failure",

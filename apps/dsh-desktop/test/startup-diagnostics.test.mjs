@@ -216,6 +216,20 @@ test('startup diagnostics preserve safe boot and direct-attempt correlation sepa
   })
 })
 
+test('dependency swap conflicts appear in the sanitized recovery diagnosis', async () => {
+  const diagnostics = await collectStartupDiagnostics({
+    pluginArchiveRecovery: {
+      blocked: true, code: 'PLUGIN_ARCHIVE_NODE_MODULES_CHANGED_DURING_RESTORE',
+      phase: 'applied', source: 'staged-plugin-transaction', path: 'private location',
+    },
+  })
+  assert.deepEqual(diagnostics.pluginArchiveRecovery, {
+    status: 'blocked', stage: 'plugin-archive-recovery',
+    code: 'PLUGIN_ARCHIVE_NODE_MODULES_CHANGED_DURING_RESTORE',
+    transactionPhase: 'applied', source: 'staged-plugin-transaction', userDataPreserved: true,
+  })
+})
+
 test('staged manifest conflicts appear in the sanitized recovery diagnosis', async () => {
   const diagnostics = await collectStartupDiagnostics({
     pluginArchiveRecovery: {

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import {
   lstat,
   mkdtemp,
@@ -193,6 +195,139 @@ test('recover uses the durable archived journal after an interrupted profile mut
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+function exitDuringNodeModulesSwap(kind, point, archive, transactionId) {
+  const fixture = fileURLToPath(new URL('./fixtures/plugin-journal-interruption.mjs', import.meta.url))
+  const child = spawnSync(process.execPath, [fixture, kind, archive.profileDir, archive.archiveDir, transactionId, point], {
+    encoding: 'utf8', windowsHide: true, timeout: 15_000,
+  })
+  assert.equal(child.status, 73, child.stderr || child.error?.message)
+}
+
+async function abandonedSwapFiles(fixture, archive) {
+  const names = [...await readdir(fixture.profileDir), ...await readdir(archive.archiveDir)]
+  return names.filter(name => /^\.dsh-desktop-user-plugin-(restore|displaced|swap)[.-]/u.test(name))
+}
+
+for (const point of ['displaced', 'published']) {
+  test(`a fresh archive recovers the dependency tree after a process exits at ${point}`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-user-plugin-swap-interruption-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const fixture = await createProfileFixture(root)
+    const archive = new UserPluginArchive({ profileDir: fixture.profileDir })
+    const transaction = await archive.begin({ operation: 'interrupted-tree-rollback' })
+    await mkdir(join(fixture.nodeModules, 'temporary-plugin'), { recursive: true })
+    await writeFile(join(fixture.nodeModules, 'temporary-plugin', 'note.txt'), 'synthetic displaced tree')
+    await transaction.markApplied()
+
+    exitDuringNodeModulesSwap('nodes', point, archive, transaction.transactionId)
+    if (point === 'published') exitDuringNodeModulesSwap('nodes', 'displaced', archive, transaction.transactionId)
+    const restarted = new UserPluginArchive({ profileDir: fixture.profileDir })
+    assert.equal((await restarted.recover()).recovered, true)
+    assert.deepEqual(await readFile(fixture.pluginFile), fixture.pluginSource)
+    assert.deepEqual(await abandonedSwapFiles(fixture, archive), [])
+    assert.deepEqual(await restarted.recover(), { recovered: false })
+  })
+}
+
+test('startup can retry after partially cleaning an already-undone dependency swap', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-user-plugin-repeated-cleanup-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const fixture = await createProfileFixture(root)
+  const archive = new UserPluginArchive({ profileDir: fixture.profileDir })
+  const transaction = await archive.begin({ operation: 'interrupted-tree-cleanup' })
+  await transaction.markApplied()
+
+  exitDuringNodeModulesSwap('nodes', 'published', archive, transaction.transactionId)
+  exitDuringNodeModulesSwap('nodes', 'cleanup', archive, transaction.transactionId)
+  await assert.rejects(lstat(fixture.nodeModules), { code: 'ENOENT' })
+
+  assert.equal((await new UserPluginArchive({ profileDir: fixture.profileDir }).recover()).recovered, true)
+  assert.deepEqual(await readFile(fixture.pluginFile), fixture.pluginSource)
+  assert.deepEqual(await abandonedSwapFiles(fixture, archive), [])
+})
+
+test('an interrupted dependency rollback preserves changes to its published destination', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-user-plugin-swap-conflict-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const fixture = await createProfileFixture(root)
+  const archive = new UserPluginArchive({ profileDir: fixture.profileDir })
+  const transaction = await archive.begin({ operation: 'interrupted-tree-with-edit' })
+  await mkdir(fixture.nodeModules, { recursive: true })
+  await writeFile(join(fixture.nodeModules, 'displaced-file'), 'retain in recovery workspace')
+  await transaction.markApplied()
+
+  exitDuringNodeModulesSwap('nodes', 'published', archive, transaction.transactionId)
+  const newer = Buffer.from('user edit after resume point\n')
+  await writeFile(fixture.pluginFile, newer)
+  const restarted = new UserPluginArchive({ profileDir: fixture.profileDir })
+  const result = await restarted.recover()
+  assert.equal(result.blocked, true)
+  assert.equal(result.code, 'PLUGIN_ARCHIVE_NODE_MODULES_CHANGED_DURING_RESTORE')
+  assert.deepEqual(await readFile(fixture.pluginFile), newer)
+  assert.equal((await restarted.getState()).active.transactionId, transaction.transactionId)
+  assert.ok((await abandonedSwapFiles(fixture, archive)).length > 0)
+})
+
+for (const hadTarget of [true, false]) {
+  test('an interrupted published dependency tree remains deleted when a user removes it ' + (hadTarget ? 'with' : 'without') + ' a displaced tree', async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-user-plugin-deleted-tree-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const fixture = await createProfileFixture(root)
+    const archive = new UserPluginArchive({ profileDir: fixture.profileDir })
+    const transaction = await archive.begin({ operation: 'interrupted-tree-deletion' })
+    if (hadTarget) {
+      await mkdir(fixture.nodeModules, { recursive: true })
+      await writeFile(join(fixture.nodeModules, 'displaced-file'), 'synthetic prior contents')
+    }
+    await transaction.markApplied()
+    exitDuringNodeModulesSwap('nodes', 'published', archive, transaction.transactionId)
+
+    await rm(fixture.nodeModules, { recursive: true })
+    const restarted = new UserPluginArchive({ profileDir: fixture.profileDir })
+    assert.equal((await restarted.recover()).code, 'PLUGIN_ARCHIVE_NODE_MODULES_CHANGED_DURING_RESTORE')
+    await assert.rejects(lstat(fixture.nodeModules), { code: 'ENOENT' })
+    assert.equal((await restarted.getState()).active.transactionId, transaction.transactionId)
+  })
+}
+
+test('independent archive instances serialize recovery of the same workspace', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-user-plugin-concurrent-swap-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const fixture = await createProfileFixture(root)
+  const first = new UserPluginArchive({ profileDir: fixture.profileDir })
+  const second = new UserPluginArchive({ profileDir: fixture.profileDir })
+  const transaction = await first.begin({ operation: 'recover-from-two-instances' })
+  await mkdir(fixture.nodeModules, { recursive: true })
+  await writeFile(join(fixture.nodeModules, 'displaced-file'), 'synthetic prior contents')
+  await transaction.markApplied()
+
+  const outcomes = await Promise.all([first.recover(), second.recover()])
+  assert.deepEqual(outcomes.map(outcome => outcome.recovered), [true, false])
+  assert.deepEqual(await readFile(fixture.pluginFile), fixture.pluginSource)
+  assert.deepEqual(await abandonedSwapFiles(fixture, first), [])
+})
+
+test('interrupted historical restore recovers pre-restore dependencies instead of committing the requested snapshot', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-user-plugin-historical-swap-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const fixture = await createProfileFixture(root)
+  const archive = new UserPluginArchive({ profileDir: fixture.profileDir })
+  const historical = await archive.begin({ operation: 'historical-tree' })
+  await historical.markApplied()
+  await historical.commit()
+  const current = Buffer.from('newer dependency tree before historical restore')
+  await mkdir(join(fixture.nodeModules, '@community', 'hand-edited-plugin'), { recursive: true })
+  await writeFile(fixture.pluginFile, current)
+
+  exitDuringNodeModulesSwap('snapshot-restore', 'published', archive, historical.snapshotId)
+  assert.deepEqual(await readFile(fixture.pluginFile), fixture.pluginSource)
+
+  const restarted = new UserPluginArchive({ profileDir: fixture.profileDir })
+  assert.equal((await restarted.recover()).recovered, true)
+  assert.deepEqual(await readFile(fixture.pluginFile), current)
+  assert.deepEqual(await abandonedSwapFiles(fixture, archive), [])
 })
 
 test('a committed snapshot can later restore the exact original profile through a new journal', async () => {
