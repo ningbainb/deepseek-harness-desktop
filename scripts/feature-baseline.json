@@ -239,6 +239,7 @@
         "desktop-antigravity-cli-inherits-privacy-policy-and-only-active-authentication-inputs",
         "stream-json-and-acp",
         "acp-event-stream-preserves-complete-frames-and-cancels-pending-reads",
+        "acp-turn-cancellation-retains-session-ownership-until-host-drain",
         "antigravity-reuses-bounded-acp-processes-with-isolated-sessions-and-idle-disposal",
         "dsh-owned-tool-execution",
         "cli-diagnostics-settings-and-dock-shortcuts",

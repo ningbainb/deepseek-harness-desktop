@@ -78,6 +78,13 @@ export interface AcpStoreState {
   error?: string
 }
 
+interface AcpTurn {
+  assistantId: string
+  controller: AbortController
+  sessionId?: string
+  stopPending?: boolean
+}
+
 export const STATUS_UPDATED_EVENT = 'dsh-antigravity-status-updated'
 export const ACP_OPEN_EVENT = 'dsh-antigravity-acp-open'
 const ACP_SELECTION_EVENT = 'dsh-antigravity-acp-selection'
@@ -112,6 +119,22 @@ async function readApiError(response: Response, fallback: string): Promise<strin
   return `${fallback} (HTTP ${response.status})`
 }
 
+function closeSession(sessionId: string) {
+  return fetch('/api/dsh-acp/session/close', {
+    method: 'POST', headers: ACP_HEADERS, body: JSON.stringify({ sessionId }),
+  }).catch(() => {})
+}
+
+function endAssistantMessage(message: AcpChatMessage, error?: string): AcpChatMessage {
+  return {
+    ...message,
+    streaming: false,
+    pendingPermission: undefined,
+    queuedPermissions: undefined,
+    ...(error === undefined ? {} : { error }),
+  }
+}
+
 function normalizeModels(
   sessionModels?: Array<{ id: string; name?: string }>,
   diagModels?: CliModel[],
@@ -132,7 +155,7 @@ export class AntigravityAcpStore {
     starting: false,
   }
   private listeners = new Set<() => void>()
-  private abortController: AbortController | null = null
+  private activeTurn: AcpTurn | null = null
   private diagPromise: Promise<Diagnostic | null> | null = null
   private startPromise: Promise<string | undefined> | null = null
   private readonly engineSessions = new Map<string, Pick<AcpStoreState, 'dshSessionId' | 'messages' | 'selectedModelId'>>()
@@ -148,6 +171,15 @@ export class AntigravityAcpStore {
     this.ensureWindowListeners()
     this.listeners.add(listener)
     return () => { this.listeners.delete(listener) }
+  }
+
+  private invalidateSession(): number {
+    this.startPromise = null
+    return ++this.sessionSeq
+  }
+
+  private ownsSession(sequence: number): boolean {
+    return !this.disconnected && sequence === this.sessionSeq
   }
 
   private emit(patch: Partial<AcpStoreState>): void {
@@ -250,7 +282,9 @@ export class AntigravityAcpStore {
       return this.state.dshSessionId
     }
     if (this.startPromise) {
+      const sequence = this.sessionSeq
       await this.startPromise
+      if (!this.ownsSession(sequence)) return undefined
       if (this.state.dshSessionId && this.state.acpSessionId && desiredCwd === this.state.cwd) {
         if (targetModelId && targetModelId !== this.state.selectedModelId) {
           await this.switchModel(targetModelId)
@@ -264,28 +298,32 @@ export class AntigravityAcpStore {
       ? this.state.dshSessionId
       : newId('antigravity-acp')
     const modelToUse = targetModelId ?? this.state.selectedModelId
+    const { agentId, conversationId, diagnostic } = this.state
+    const body = JSON.stringify({
+      agentId,
+      dshSessionId: sessionKey,
+      cwd: desiredCwd,
+      modelId: modelToUse,
+      conversationId,
+      commandOverride: agentId === 'antigravity' ? diagnostic?.path : undefined,
+      ...(conversationId || agentId !== 'antigravity' ? { resume: true } : {}),
+    })
     this.emit({
       starting: true,
       error: undefined,
       dshSessionId: sessionKey,
       cwd: desiredCwd,
     })
+    if (!this.ownsSession(seq)) return undefined
 
     let promise!: Promise<string | undefined>
     promise = (async () => {
       try {
-        const body = JSON.stringify({
-          agentId: this.state.agentId,
-          dshSessionId: sessionKey,
-          cwd: desiredCwd,
-          modelId: modelToUse,
-          conversationId: this.state.conversationId,
-          commandOverride: this.state.agentId === 'antigravity' ? this.state.diagnostic?.path : undefined,
-          ...(this.state.conversationId || this.state.agentId !== 'antigravity' ? { resume: true } : {}),
-        })
+        const headers = await acpInteractionHeaders('start', body)
+        if (!this.ownsSession(seq)) return undefined
         const res = await fetch('/api/dsh-acp/session/start', {
           method: 'POST',
-          headers: await acpInteractionHeaders('start', body),
+          headers,
           body,
         })
         if (!res.ok) {
@@ -302,10 +340,8 @@ export class AntigravityAcpStore {
             transcript?: AcpChatMessage[]
           }
         }
-        if (seq !== this.sessionSeq || this.disconnected) {
-          await fetch('/api/dsh-acp/session/close', {
-            method: 'POST', headers: ACP_HEADERS, body: JSON.stringify({ sessionId: data.session.sessionId }),
-          }).catch(() => {})
+        if (!this.ownsSession(seq)) {
+          if (this.disconnected || data.session.sessionId !== this.state.dshSessionId) await closeSession(data.session.sessionId)
           return undefined
         }
         const models = normalizeModels(data.session.availableModels,
@@ -323,7 +359,7 @@ export class AntigravityAcpStore {
         })
         return data.session.sessionId
       } catch (err) {
-        if (seq === this.sessionSeq) {
+        if (this.ownsSession(seq)) {
           this.emit({
             starting: false,
             acpSessionId: undefined,
@@ -350,7 +386,7 @@ export class AntigravityAcpStore {
     const nextCwd = cwd ?? this.state.cwd
     const sameConversation = agentId === this.state.agentId
       && conversationId === this.state.conversationId && nextCwd === this.state.cwd
-    if (this.state.busy || this.state.starting) {
+    if (this.activeTurn || this.state.starting) {
       if (sameConversation && !this.state.active) {
         this.announceActivePanel()
         this.emit({ active: true })
@@ -358,6 +394,7 @@ export class AntigravityAcpStore {
       return
     }
     this.announceActivePanel()
+    const sequence = sameConversation ? this.sessionSeq : this.invalidateSession()
     const targetKey = this.engineKey(agentId, conversationId)
     const saved = this.engineSessions.get(targetKey)
     const chosenModel = modelId ?? (sameConversation
@@ -369,11 +406,8 @@ export class AntigravityAcpStore {
         dshSessionId: previousSessionId, messages: this.state.messages, selectedModelId: this.state.selectedModelId,
       })
       this.emit({ active: true, starting: true, agentId, conversationId, messages: [], configOptions: [], selectedModelId: chosenModel, error: undefined })
-      await fetch('/api/dsh-acp/session/close', {
-        method: 'POST',
-        headers: ACP_HEADERS,
-        body: JSON.stringify({ sessionId: previousSessionId }),
-      }).catch(() => {})
+      await closeSession(previousSessionId)
+      if (!this.ownsSession(sequence)) return
       this.emit({ acpSessionId: undefined, dshSessionId: undefined, messages: [] })
     } else {
       this.emit({ active: true, agentId, conversationId, ...(this.state.acpSessionId ? {} : { selectedModelId: chosenModel }) })
@@ -381,9 +415,10 @@ export class AntigravityAcpStore {
     if (!sameConversation && (conversationId || agentId !== 'antigravity')) {
       this.emit({ starting: true })
       const sessionKey = saved?.dshSessionId ?? await this.engineSessionId(agentId, conversationId)
+      if (!this.ownsSession(sequence)) return
       this.emit({ dshSessionId: sessionKey, cwd: nextCwd, messages: saved?.messages ?? [], availableModels: [], configOptions: [] })
     }
-    await this.ensureStarted(chosenModel, nextCwd)
+    if (this.ownsSession(sequence)) await this.ensureStarted(chosenModel, nextCwd)
   }
 
   private engineKey(agentId: string, conversationId: string | undefined): string {
@@ -398,38 +433,43 @@ export class AntigravityAcpStore {
   }
 
   async switchModel(modelId: string): Promise<void> {
-    if (this.state.starting) return
+    if (this.disconnected || this.state.starting) return
     if (!this.state.dshSessionId || !this.state.acpSessionId) {
       await this.ensureStarted(modelId, this.state.cwd)
       return
     }
     if (modelId === this.state.selectedModelId) return
+    const sequence = this.sessionSeq
+    const sessionId = this.state.dshSessionId
     this.emit({ starting: true, error: undefined })
     try {
+      if (!this.ownsSession(sequence)) return
       const res = await fetch('/api/dsh-acp/session/model', {
         method: 'POST',
         headers: ACP_HEADERS,
-        body: JSON.stringify({ sessionId: this.state.dshSessionId, modelId }),
+        body: JSON.stringify({ sessionId, modelId }),
       })
       if (!res.ok) {
         throw new Error(await readApiError(res, 'ACP model selection failed'))
       }
       const data = await res.json() as { modelId?: string; configOptions?: AcpConfigOption[] }
+      if (!this.ownsSession(sequence)) return
       this.emit({
         selectedModelId: data.modelId ?? modelId,
         ...(data.configOptions ? { configOptions: data.configOptions } : {}),
       })
     } catch (err) {
-      this.emit({
+      if (this.ownsSession(sequence)) this.emit({
         error: err instanceof Error ? err.message : String(err),
       })
     } finally {
-      this.emit({ starting: false })
+      if (this.ownsSession(sequence)) this.emit({ starting: false })
     }
   }
 
   async setConfigOption(configId: string, value: string): Promise<void> {
-    if (!this.state.dshSessionId || !this.state.acpSessionId) return
+    if (this.disconnected || this.state.starting || !this.state.dshSessionId || !this.state.acpSessionId) return
+    const sequence = this.sessionSeq
     try {
       const res = await fetch('/api/dsh-acp/session/config', {
         method: 'POST',
@@ -438,10 +478,11 @@ export class AntigravityAcpStore {
       })
       if (!res.ok) throw new Error(await readApiError(res, 'ACP option selection failed'))
       const data = await res.json() as { configOptions?: AcpConfigOption[] }
+      if (!this.ownsSession(sequence)) return
       this.applyConfigOptions(data.configOptions ?? this.state.configOptions.map(opt =>
         opt.id === configId ? { ...opt, currentValue: value } : opt))
     } catch (err) {
-      this.emit({ error: err instanceof Error ? err.message : String(err) })
+      if (this.ownsSession(sequence)) this.emit({ error: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -451,14 +492,33 @@ export class AntigravityAcpStore {
     })
   }
 
+  private finishTurn(turn: AcpTurn, error?: string): void {
+    if (this.activeTurn !== turn) return
+    this.activeTurn = null
+    this.emit({
+      busy: false,
+      messages: this.state.messages.map(message => message.id === turn.assistantId ? endAssistantMessage(message, error) : message),
+    })
+  }
+
+  private stopTurnForSessionClose(): void {
+    const turn = this.activeTurn
+    if (!turn) return
+    turn.controller.abort()
+    this.finishTurn(turn)
+  }
+
   async sendPrompt(rawText: string): Promise<void> {
     if (this.disconnected) return
     const text = rawText.trim()
-    if (!text || this.state.busy || this.state.starting) return
+    if (!text || this.activeTurn || this.state.starting) return
 
     const userId = newId('user')
     const assistantId = newId('assistant')
     const currentModel = this.state.selectedModelId
+    const turn: AcpTurn = { assistantId, controller: new AbortController() }
+    const { signal } = turn.controller
+    this.activeTurn = turn
     this.emit({
       busy: true,
       error: undefined,
@@ -469,31 +529,30 @@ export class AntigravityAcpStore {
       ],
     })
 
-    const starting = this.ensureStarted(currentModel, this.state.cwd)
-    const candidateId = this.state.dshSessionId
-    const candidateBody = candidateId ? JSON.stringify({ sessionId: candidateId, text }) : undefined
-    const candidateHeaders = candidateBody ? acpInteractionHeaders('prompt', candidateBody) : undefined
-    const sessionId = await starting
-    if (!sessionId) {
-      this.updateAssistant(assistantId, msg => ({
-        ...msg,
-        streaming: false,
-        error: this.state.error ?? '会话未就绪，请检查本机 Antigravity CLI 登录状态。',
-      }))
-      this.emit({ busy: false })
-      return
-    }
-
-    const controller = new AbortController()
-    this.abortController = controller
     try {
+      signal.throwIfAborted()
+      const starting = this.ensureStarted(currentModel, this.state.cwd)
+      const candidateId = this.state.dshSessionId
+      const candidateBody = candidateId ? JSON.stringify({ sessionId: candidateId, text }) : undefined
+      const candidateHeaders = candidateBody ? acpInteractionHeaders('prompt', candidateBody) : undefined
+      const sessionId = await starting
+      signal.throwIfAborted()
+      if (!sessionId) throw new Error(this.state.error ?? '会话未就绪，请检查本机 Antigravity CLI 登录状态。')
+
       const body = JSON.stringify({ sessionId, text })
+      const headers = await (body === candidateBody && candidateHeaders ? candidateHeaders : acpInteractionHeaders('prompt', body))
+      signal.throwIfAborted()
+      turn.sessionId = sessionId
       const res = await fetch('/api/dsh-acp/session/prompt', {
         method: 'POST',
-        headers: body === candidateBody && candidateHeaders ? await candidateHeaders : await acpInteractionHeaders('prompt', body),
+        headers,
         body,
-        signal: controller.signal,
+        signal,
       })
+      if (signal.aborted) {
+        void res.body?.cancel().catch(() => {})
+        return
+      }
       if (!res.ok || !res.body) {
         throw new Error(await readApiError(res, '发送消息失败'))
       }
@@ -508,26 +567,11 @@ export class AntigravityAcpStore {
         if (event !== null && typeof event === 'object' && !Array.isArray(event)) {
           this.applyStreamEvent(assistantId, event as Record<string, unknown>)
         }
-      }, { signal: controller.signal })
-
-      this.updateAssistant(assistantId, msg => ({
-        ...msg,
-        streaming: false,
-        pendingPermission: undefined,
-        queuedPermissions: undefined,
-      }))
+      }, { signal })
+      if (!signal.aborted) this.finishTurn(turn)
     } catch (err) {
-      const isAbort = (err as Error)?.name === 'AbortError'
-      this.updateAssistant(assistantId, msg => ({
-        ...msg,
-        streaming: false,
-        pendingPermission: undefined,
-        queuedPermissions: undefined,
-        ...(isAbort ? {} : { error: err instanceof Error ? err.message : String(err) }),
-      }))
-    } finally {
-      if (this.abortController === controller) this.abortController = null
-      this.emit({ busy: false })
+      if (!signal.aborted) this.finishTurn(turn, (err as Error)?.name === 'AbortError'
+        ? undefined : err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -605,38 +649,38 @@ export class AntigravityAcpStore {
           : { pendingPermission: permission }),
       }))
     } else if (type === 'turn_finished') {
-      this.updateAssistant(assistantId, msg => ({ ...msg, streaming: false, pendingPermission: undefined, queuedPermissions: undefined }))
+      this.updateAssistant(assistantId, endAssistantMessage)
     } else if (type === 'error') {
       if (['PROCESS_EXITED', 'CLIENT_CLOSED', 'STDIN_CLOSED', 'SESSION_NOT_FOUND', 'REMOTE_SESSION_NOT_FOUND'].includes(String(event.code))) {
         this.emit({ acpSessionId: undefined })
       }
-      this.updateAssistant(assistantId, msg => ({
-        ...msg,
-        streaming: false,
-        pendingPermission: undefined,
-        queuedPermissions: undefined,
-        error: typeof event.message === 'string' ? event.message : '请求失败',
-      }))
+      this.updateAssistant(assistantId, msg => endAssistantMessage(msg, typeof event.message === 'string' ? event.message : '请求失败'))
     }
   }
 
   async resolvePermission(assistantMessageId: string, permissionId: string, optionId?: string, cancel = false): Promise<void> {
+    const turn = this.activeTurn
+    if (!turn || turn.assistantId !== assistantMessageId || turn.controller.signal.aborted
+      || !this.state.messages.some(message => message.id === assistantMessageId && message.pendingPermission?.permissionId === permissionId)) return
     this.updateAssistant(assistantMessageId, msg => (msg.pendingPermission?.permissionId === permissionId
       ? { ...msg, pendingPermission: { ...msg.pendingPermission, resolving: true } }
       : msg))
     try {
+      turn.controller.signal.throwIfAborted()
       const response = await fetch('/api/dsh-acp/session/permission', {
         method: 'POST',
         headers: ACP_HEADERS,
         body: JSON.stringify({ permissionId, optionId, cancel }),
       })
       if (!response.ok) throw new Error(String(response.status))
+      if (turn.controller.signal.aborted) return
       this.updateAssistant(assistantMessageId, msg => {
         if (msg.pendingPermission?.permissionId !== permissionId) return msg
         const [next, ...queue] = msg.queuedPermissions ?? []
         return { ...msg, pendingPermission: next, queuedPermissions: queue }
       })
     } catch {
+      if (turn.controller.signal.aborted) return
       this.updateAssistant(assistantMessageId, msg => msg.pendingPermission?.permissionId === permissionId
         ? { ...msg, pendingPermission: { ...msg.pendingPermission, resolving: false } }
         : msg)
@@ -644,31 +688,48 @@ export class AntigravityAcpStore {
   }
 
   cancelTurn(): void {
-    this.abortController?.abort()
-    if (this.state.dshSessionId) {
-      void fetch('/api/dsh-acp/session/cancel', {
-        method: 'POST',
-        headers: ACP_HEADERS,
-        body: JSON.stringify({ sessionId: this.state.dshSessionId }),
-      }).catch(() => {})
+    const turn = this.activeTurn
+    if (!turn || turn.stopPending) return
+    turn.stopPending = true
+    turn.controller.abort()
+    if (!turn.sessionId) {
+      this.finishTurn(turn)
+      return
+    }
+    this.updateAssistant(turn.assistantId, endAssistantMessage)
+    if (this.activeTurn !== turn) return
+    if (this.state.error !== undefined) this.emit({ error: undefined })
+    if (this.activeTurn === turn) void this.requestStop(turn, turn.sessionId)
+  }
+
+  private async requestStop(turn: AcpTurn, sessionId: string): Promise<void> {
+    try {
+      // Stop is session-scoped on the Host. Wait for it before admitting another prompt.
+      const response = await fetch('/api/dsh-acp/session/cancel', {
+        method: 'POST', headers: ACP_HEADERS, body: JSON.stringify({ sessionId }),
+      })
+      if (!response.ok) throw new Error(await readApiError(response, '停止 ACP 回合失败，请重试'))
+      this.finishTurn(turn)
+    } catch (error) {
+      if (this.activeTurn !== turn) return
+      turn.stopPending = false
+      this.emit({ error: error instanceof Error ? error.message : String(error) })
     }
   }
 
   async newConversation(): Promise<void> {
-    this.cancelTurn()
-    if (this.state.dshSessionId) {
-      await fetch('/api/dsh-acp/session/close', {
-        method: 'POST',
-        headers: ACP_HEADERS,
-        body: JSON.stringify({ sessionId: this.state.dshSessionId }),
-      }).catch(() => {})
-    }
+    if (this.disconnected) return
+    const previous = this.state.dshSessionId
+    const sequence = this.invalidateSession()
+    this.emit({ starting: true })
+    this.stopTurnForSessionClose()
+    if (previous) await closeSession(previous)
+    if (!this.ownsSession(sequence)) return
     this.emit({
       dshSessionId: undefined,
       acpSessionId: undefined,
       messages: [],
       error: undefined,
-      busy: false,
     })
     await this.ensureStarted(this.state.selectedModelId, this.state.cwd)
   }
@@ -680,20 +741,16 @@ export class AntigravityAcpStore {
   async disconnect(): Promise<void> {
     this.disconnected = true
     const sessionId = this.state.dshSessionId
-    this.cancelTurn()
-    this.sessionSeq++
-    if (!sessionId) return
-    await fetch('/api/dsh-acp/session/close', {
-      method: 'POST', headers: ACP_HEADERS, body: JSON.stringify({ sessionId }),
-    }).catch(() => {})
+    this.invalidateSession()
+    this.stopTurnForSessionClose()
+    if (sessionId) await closeSession(sessionId)
   }
 
   resetForTests(): void {
-    this.abortController?.abort()
-    this.abortController = null
+    this.activeTurn?.controller.abort()
+    this.activeTurn = null
     this.diagPromise = null
-    this.startPromise = null
-    this.sessionSeq = 0
+    this.invalidateSession()
     this.disconnected = false
     this.engineSessions.clear()
     this.state = {

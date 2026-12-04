@@ -139,10 +139,265 @@ describe('Antigravity interactive ACP store and plugin registration', () => {
     expect(reply.error).toBeUndefined()
   })
 
+  it('never posts a cancelled prompt whose native interaction proof is still pending', async () => {
+    const store = new AntigravityAcpStore(false)
+    const proof = Promise.withResolvers<string>()
+    const proofStarted = Promise.withResolvers<void>()
+    const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'dshDesktop')
+    Object.defineProperty(globalThis, 'dshDesktop', { configurable: true, value: {
+      createAcpInteractionProof(operation: string) {
+        if (operation !== 'prompt') return Promise.resolve('start-proof')
+        proofStarted.resolve()
+        return proof.promise
+      },
+    } })
+    const onPrompt = vi.fn()
+    servePrompt(new Response('data: {"type":"message_delta","text":"late"}\n\n'), onPrompt)
+    try {
+      await store.openWithModel('gemini-test', 'D:\\work')
+      const sending = store.sendPrompt('Cancel before sending')
+      await proofStarted.promise
+      store.cancelTurn()
+      proof.resolve('prompt-proof')
+      await sending
+
+      expect(onPrompt).not.toHaveBeenCalled()
+      expect(store.getSnapshot()).toMatchObject({ busy: false })
+      expect(store.getSnapshot().messages[1]).toMatchObject({ text: '', streaming: false })
+    } finally {
+      if (descriptor) Object.defineProperty(globalThis, 'dshDesktop', descriptor)
+      else Reflect.deleteProperty(globalThis, 'dshDesktop')
+    }
+  })
+
+  it('admits the next prompt only after the Host accepts the session-scoped stop', async () => {
+    const store = new AntigravityAcpStore(false)
+    const cancelled = Promise.withResolvers<Response>()
+    const oldReply = Promise.withResolvers<Response>()
+    const oldPrompt = Promise.withResolvers<void>()
+    const prompts: string[] = []
+    const stops: string[] = []
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body))
+      if (url.endsWith('/start')) return Response.json({ session: {
+        sessionId: request.dshSessionId, acpSessionId: 'fixture', cwd: request.cwd,
+      } })
+      if (url.endsWith('/cancel')) {
+        stops.push(request.sessionId)
+        return cancelled.promise
+      }
+      if (url.endsWith('/prompt')) {
+        prompts.push(request.text)
+        if (prompts.length === 1) {
+          oldPrompt.resolve()
+          return oldReply.promise
+        }
+        return new Response('data: {"type":"message_delta","text":"next reply"}\n\n')
+      }
+      return Response.json({})
+    }) as typeof fetch
+    await store.openWithModel('gemini-test', 'D:\\work')
+    const sending = store.sendPrompt('old prompt')
+    await oldPrompt.promise
+    store.cancelTurn()
+    store.cancelTurn()
+    await store.sendPrompt('too soon')
+    expect(prompts).toEqual(['old prompt'])
+    expect(stops).toEqual([store.getSnapshot().dshSessionId])
+
+    cancelled.resolve(Response.json({ cancelled: true }))
+    await new Promise<void>(resolve => setImmediate(resolve))
+    await store.sendPrompt('next prompt')
+    oldReply.resolve(new Response('data: {"type":"message_delta","text":"late reply"}\n\n'))
+    await sending
+
+    expect(prompts).toEqual(['old prompt', 'next prompt'])
+    expect(store.getSnapshot().messages.map(message => message.text)).toEqual(['old prompt', '', 'next prompt', 'next reply'])
+  })
+
+  it('clears a stopped turn permission and rejects its callback before the Host replies', async () => {
+    const store = new AntigravityAcpStore(false)
+    const stop = Promise.withResolvers<Response>()
+    const permissionSeen = Promise.withResolvers<string>()
+    const approval = vi.fn()
+    const unsub = store.subscribe(() => {
+      const assistant = store.getSnapshot().messages[1]
+      if (assistant?.pendingPermission) permissionSeen.resolve(assistant.id)
+    })
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/start')) {
+        const request = JSON.parse(String(init?.body))
+        return Response.json({ session: { sessionId: request.dshSessionId, acpSessionId: 'fixture', cwd: request.cwd } })
+      }
+      if (url.endsWith('/prompt')) return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+        controller.enqueue(new TextEncoder().encode('data: {"type":"permission_request","permissionId":"old-permission","options":[]}\n\n'))
+      } }))
+      if (url.endsWith('/cancel')) return stop.promise
+      if (url.endsWith('/permission')) approval()
+      return Response.json({})
+    }) as typeof fetch
+
+    try {
+      await store.openWithModel('gemini-test', 'D:\\work')
+      const sending = store.sendPrompt('stop before approving')
+      const assistantId = await permissionSeen.promise
+      store.cancelTurn()
+      const waitingForStop = store.getSnapshot()
+      await store.resolvePermission(assistantId, 'old-permission', 'allow')
+      stop.resolve(Response.json({ cancelled: true }))
+      await sending
+
+      expect(waitingForStop.busy).toBe(true)
+      expect(waitingForStop.messages[1].pendingPermission).toBeUndefined()
+      expect(approval).not.toHaveBeenCalled()
+    } finally { unsub() }
+  })
+
+  it('keeps a failed stop retryable without sending the next prompt too early', async () => {
+    const store = new AntigravityAcpStore(false)
+    const promptStarted = Promise.withResolvers<void>()
+    const oldReply = Promise.withResolvers<Response>()
+    let stops = 0
+    let prompts = 0
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body))
+      if (url.endsWith('/start')) return Response.json({ session: {
+        sessionId: request.dshSessionId, acpSessionId: 'fixture', cwd: request.cwd,
+      } })
+      if (url.endsWith('/prompt')) {
+        prompts++
+        if (prompts === 1) {
+          promptStarted.resolve()
+          return oldReply.promise
+        }
+        return new Response('data: {"type":"message_delta","text":"ready"}\n\n')
+      }
+      if (url.endsWith('/cancel')) {
+        stops++
+        return stops === 1 ? Response.json({ error: 'Runtime unavailable' }, { status: 503 }) : Response.json({ cancelled: true })
+      }
+      return Response.json({})
+    }) as typeof fetch
+    await store.openWithModel('gemini-test', 'D:\\work')
+    const sending = store.sendPrompt('old prompt')
+    await promptStarted.promise
+    store.cancelTurn()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    const failed = store.getSnapshot()
+    await store.sendPrompt('too soon')
+    const promptsBeforeRetry = prompts
+    store.cancelTurn()
+    await new Promise<void>(resolve => setImmediate(resolve))
+    await store.sendPrompt('new prompt')
+    oldReply.resolve(new Response())
+    await sending
+
+    expect(failed).toMatchObject({ busy: true, error: 'Runtime unavailable' })
+    expect(promptsBeforeRetry).toBe(1)
+    expect(stops).toBe(2)
+    expect(prompts).toBe(2)
+    expect(store.getSnapshot()).toMatchObject({ busy: false, error: undefined })
+  })
+
+  it('keeps the new conversation busy when the discarded fetch finally responds', async () => {
+    const store = new AntigravityAcpStore(false)
+    const oldResponse = Promise.withResolvers<Response>()
+    const oldPrompt = Promise.withResolvers<void>()
+    const newResponse = Promise.withResolvers<Response>()
+    const newPrompt = Promise.withResolvers<void>()
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body))
+      if (url.endsWith('/start')) return Response.json({ session: {
+        sessionId: request.dshSessionId, acpSessionId: request.dshSessionId, cwd: request.cwd,
+      } })
+      if (url.endsWith('/prompt')) {
+        if (request.text === 'old turn') {
+          oldPrompt.resolve()
+          return oldResponse.promise
+        }
+        newPrompt.resolve()
+        return newResponse.promise
+      }
+      return Response.json({})
+    }) as typeof fetch
+    await store.openWithModel('gemini-test', 'D:\\work')
+    const oldTurn = store.sendPrompt('old turn')
+    await oldPrompt.promise
+    await store.newConversation()
+    const newTurn = store.sendPrompt('new turn')
+    await newPrompt.promise
+    oldResponse.resolve(new Response('data: {"type":"message_delta","text":"old reply"}\n\n'))
+    await oldTurn
+    const busyAfterOldReply = store.getSnapshot().busy
+    newResponse.resolve(new Response('data: {"type":"message_delta","text":"new reply"}\n\n'))
+    await newTurn
+
+    expect(busyAfterOldReply).toBe(true)
+    expect(store.getSnapshot().messages.map(message => message.text)).toEqual(['new turn', 'new reply'])
+  })
+
+  it('ignores a late configuration response from a previously selected conversation', async () => {
+    const store = new AntigravityAcpStore(false)
+    const config = Promise.withResolvers<Response>()
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body))
+      if (url.endsWith('/start')) return Response.json({ session: {
+        sessionId: request.dshSessionId, acpSessionId: request.dshSessionId, cwd: request.cwd,
+        configOptions: [{ id: 'model', category: 'model', currentValue: request.conversationId }],
+      } })
+      if (url.endsWith('/config')) return config.promise
+      return Response.json({})
+    }) as typeof fetch
+
+    await store.openWithModel('first', 'D:\\work', 'chat-one')
+    const changing = store.setConfigOption('model', 'old-model')
+    await store.openWithModel('second', 'D:\\work', 'chat-two')
+    config.resolve(Response.json({ configOptions: [{ id: 'model', category: 'model', currentValue: 'old-model' }] }))
+    await changing
+
+    expect(store.getSnapshot()).toMatchObject({ conversationId: 'chat-two', selectedModelId: 'second' })
+    expect(store.getSnapshot().configOptions[0].currentValue).toBe('chat-two')
+  })
+
+  it('starts a fresh session without inheriting a discarded startup promise', async () => {
+    const store = new AntigravityAcpStore(false)
+    const oldStart = Promise.withResolvers<Response>()
+    const oldRequested = Promise.withResolvers<void>()
+    const requestedIds: string[] = []
+    const closedIds: string[] = []
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body))
+      if (url.endsWith('/start')) {
+        requestedIds.push(request.dshSessionId)
+        if (requestedIds.length === 1) {
+          oldRequested.resolve()
+          return oldStart.promise
+        }
+        return Response.json({ session: { sessionId: request.dshSessionId, acpSessionId: 'fresh', cwd: request.cwd } })
+      }
+      if (url.endsWith('/close')) closedIds.push(request.sessionId)
+      return Response.json({})
+    }) as typeof fetch
+
+    const connecting = store.openWithModel('gemini-test', 'D:\\work')
+    await oldRequested.promise
+    await store.newConversation()
+    const [oldId, newId] = requestedIds
+    oldStart.resolve(Response.json({ session: { sessionId: oldId, acpSessionId: 'old', cwd: 'D:\\work' } }))
+    await connecting
+
+    expect(requestedIds).toHaveLength(2)
+    expect(newId).not.toBe(oldId)
+    expect(closedIds).toContain(oldId)
+    expect(closedIds).not.toContain(newId)
+    expect(store.getSnapshot()).toMatchObject({ acpSessionId: 'fresh', dshSessionId: newId, starting: false })
+  })
+
   it('refreshes diagnostic, opens session, switches model, streams split SSE chunks, and resolves permissions', async () => {
     const store = new AntigravityAcpStore()
     const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = []
     const encoder = new TextEncoder()
+    let finishPrompt!: () => void
 
     globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
@@ -198,8 +453,11 @@ describe('Antigravity interactive ACP store and plugin registration', () => {
         ]
         const stream = new ReadableStream<Uint8Array>({
           start(controller) {
-            for (const c of chunks) controller.enqueue(encoder.encode(c))
-            controller.close()
+            for (const chunk of chunks.slice(0, 2)) controller.enqueue(encoder.encode(chunk))
+            finishPrompt = () => {
+              for (const chunk of chunks.slice(2)) controller.enqueue(encoder.encode(chunk))
+              controller.close()
+            }
           },
         })
         return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } })
@@ -226,7 +484,17 @@ describe('Antigravity interactive ACP store and plugin registration', () => {
     expect(store.getSnapshot().selectedModelId).toBe('gemini-3.8-flash-low')
     expect(calls.some(c => c.url === '/api/dsh-acp/session/model' && c.body?.modelId === 'gemini-3.8-flash-low')).toBe(true)
 
-    await store.sendPrompt('hi gemini')
+    const permissionSeen = Promise.withResolvers<string>()
+    const unsubscribe = store.subscribe(() => {
+      const assistant = store.getSnapshot().messages[1]
+      if (assistant?.pendingPermission?.permissionId === 'perm-1') permissionSeen.resolve(assistant.id)
+    })
+    const sending = store.sendPrompt('hi gemini')
+    await store.resolvePermission(await permissionSeen.promise, 'perm-1', 'allow')
+    unsubscribe()
+    expect(calls.some(c => c.url === '/api/dsh-acp/session/permission' && c.body?.permissionId === 'perm-1')).toBe(true)
+    finishPrompt()
+    await sending
     const msgs = store.getSnapshot().messages
     expect(msgs).toHaveLength(2)
     expect(msgs[1]).toMatchObject({
@@ -235,9 +503,6 @@ describe('Antigravity interactive ACP store and plugin registration', () => {
       text: 'Hello from Gemini',
       streaming: false,
     })
-
-    await store.resolvePermission(msgs[1].id, 'perm-1', 'allow')
-    expect(calls.some(c => c.url === '/api/dsh-acp/session/permission' && c.body?.permissionId === 'perm-1')).toBe(true)
 
     store.closeToNormalChat()
     expect(store.getSnapshot().active).toBe(false)

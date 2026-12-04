@@ -11562,7 +11562,11 @@ function registerAcpRoutes(ctx, manager) {
 	const publicKey = process.env[ACP_GESTURE_PUBLIC_KEY_ENV];
 	const verifyInteraction = publicKey === void 0 ? void 0 : createAcpInteractionVerifier(publicKey);
 	const invocationSource = (operation, request, raw) => !verifyInteraction || verifyInteraction(operation, raw, request.headers["x-dsh-acp-interaction"]) ? "human-interactive" : "background";
-	const activeStreamWriters = /* @__PURE__ */ new Map();
+	const activePrompts = /* @__PURE__ */ new Map();
+	const approvalWriter = (sessionKey) => {
+		const prompt = activePrompts.get(sessionKey);
+		return prompt?.controller.signal.aborted ? void 0 : prompt?.write;
+	};
 	const pendingPermissions = /* @__PURE__ */ new Map();
 	const pendingHostApprovals = /* @__PURE__ */ new Map();
 	const cancelSessionPermissions = (sessionId) => {
@@ -11580,7 +11584,7 @@ function registerAcpRoutes(ctx, manager) {
 		}
 	};
 	const requestHostApproval = (sessionKey, title, kind, label) => {
-		const writer = activeStreamWriters.get(sessionKey);
+		const writer = approvalWriter(sessionKey);
 		if (!writer) return Promise.resolve(false);
 		const permissionId = randomUUID();
 		return new Promise((resolve) => {
@@ -11669,7 +11673,7 @@ function registerAcpRoutes(ctx, manager) {
 				const requestedSessionId = typeof body.dshSessionId === "string" && body.dshSessionId.trim() ? body.dshSessionId.trim() : randomUUID();
 				const sessionKey = manager.sessionKey(requestedSessionId);
 				const ownerKey = manager.sessionKey("permissions");
-				if (activeStreamWriters.has(sessionKey)) {
+				if (activePrompts.has(sessionKey)) {
 					sendJson(response, 409, { error: "an ACP prompt is already running for this session" });
 					return;
 				}
@@ -11681,7 +11685,7 @@ function registerAcpRoutes(ctx, manager) {
 					return current === session && isFullAccessUnattendedForSession(ctx, current);
 				};
 				const onPermissionRequest = (req) => {
-					const writer = activeStreamWriters.get(sessionKey);
+					const writer = approvalWriter(sessionKey);
 					if (!writer) return Promise.resolve({ outcome: { outcome: "cancelled" } });
 					const allowOnce = req.options.find((option) => option.kind === "allow_once");
 					const requestIdentity = allowOnce && req.toolCall?.rawInput !== void 0 ? JSON.stringify(req.toolCall) : void 0;
@@ -11830,7 +11834,7 @@ function registerAcpRoutes(ctx, manager) {
 				const source = invocationSource("prompt", request, raw);
 				manager.assertPromptAllowed(sessionId, source);
 				const sessionKey = manager.sessionKey(sessionId);
-				if (activeStreamWriters.has(sessionKey)) {
+				if (activePrompts.has(sessionKey)) {
 					sendJson(response, 409, { error: "an ACP prompt is already running for this session" });
 					return;
 				}
@@ -11852,10 +11856,18 @@ function registerAcpRoutes(ctx, manager) {
 					if (response.writableEnded) return;
 					response.write(`data: ${JSON.stringify(event)}\n\n`);
 				};
-				activeStreamWriters.set(sessionKey, writeEvent);
-				const privacy = ctx.get?.("outboundPromptDlp", false);
+				let markDrained;
+				const prompt = {
+					write: writeEvent,
+					controller,
+					drained: new Promise((resolve) => {
+						markDrained = resolve;
+					})
+				};
+				activePrompts.set(sessionKey, prompt);
 				let decoder;
 				try {
+					const privacy = ctx.get?.("outboundPromptDlp", false);
 					let protectedPrompt = { text };
 					if (privacy) {
 						const approve = source === "human-interactive" ? () => controller.signal.aborted ? Promise.resolve(false) : requestHostApproval(sessionKey, "本次请求包含敏感内容。是否发送给当前 ACP 模型？", "prompt_privacy", "仅本次发送") : void 0;
@@ -11911,24 +11923,29 @@ function registerAcpRoutes(ctx, manager) {
 						...error instanceof AcpClientError ? { code: error.code } : {}
 					});
 				} finally {
-					decoder?.clear();
-					response.off?.("close", onResponseClose);
-					if (activeStreamWriters.get(sessionKey) === writeEvent) activeStreamWriters.delete(sessionKey);
-					cancelSessionPermissions(sessionKey);
-					if (!response.writableEnded) response.end();
+					try {
+						decoder?.clear();
+						response.off?.("close", onResponseClose);
+					} finally {
+						if (activePrompts.get(sessionKey) === prompt) {
+							activePrompts.delete(sessionKey);
+							cancelSessionPermissions(sessionKey);
+						}
+						markDrained();
+						if (!response.writableEnded) response.end();
+					}
 				}
 				return;
 			}
-			if (action === "/session/cancel") {
+			if (action === "/session/cancel" || action === "/session/close") {
 				const sessionId = String(body.sessionId ?? "").trim();
-				cancelSessionPermissions(manager.sessionKey(sessionId));
-				sendJson(response, 200, { cancelled: manager.cancelSession(sessionId) });
-				return;
-			}
-			if (action === "/session/close") {
-				const sessionId = String(body.sessionId ?? "").trim();
-				cancelSessionPermissions(manager.sessionKey(sessionId));
-				sendJson(response, 200, { closed: await manager.closeSession(sessionId) });
+				const sessionKey = manager.sessionKey(sessionId);
+				const prompt = activePrompts.get(sessionKey);
+				prompt?.controller.abort();
+				cancelSessionPermissions(sessionKey);
+				const result = action === "/session/cancel" ? { cancelled: Boolean(prompt) || manager.cancelSession(sessionId) } : { closed: await manager.closeSession(sessionId) };
+				if (prompt) await prompt.drained;
+				sendJson(response, 200, result);
 				return;
 			}
 			response.writeHead(404).end();
@@ -11944,7 +11961,8 @@ function registerAcpRoutes(ctx, manager) {
 	});
 	return () => {
 		for (const sessionId of [.../* @__PURE__ */ new Set([...[...pendingPermissions.values()].map((e) => e.sessionId), ...[...pendingHostApprovals.values()].map((e) => e.sessionId)])]) cancelSessionPermissions(sessionId);
-		activeStreamWriters.clear();
+		for (const prompt of activePrompts.values()) prompt.controller.abort();
+		activePrompts.clear();
 		unregister();
 	};
 }

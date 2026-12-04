@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { driveRoute } from '../../../shared/tests/host-route-fixture.ts'
 import { ACP_GESTURE_PUBLIC_KEY_ENV } from '../src/acp/interaction-proof.ts'
 import {
   ANTIGRAVITY_ACP_AGENT,
@@ -28,6 +29,55 @@ describe('Generic ACP v1 Adapter and Antigravity compliance', () => {
     for (const dir of dirs.splice(0)) {
       await rm(dir, { recursive: true, force: true })
     }
+  })
+
+  it.each(['cancel', 'close'])('acknowledges ACP %s only after the old route has released the session', async action => {
+    const ctx = new Context()
+    type Route = { handler(request: unknown, response: unknown, peer: { principal: { kind: 'owner' } }): Promise<void> }
+    let route!: Route
+    const webServer = { register(value: Route) { route = value; return () => {} } }
+    ctx.provide('webServer' as never, webServer as never)
+    const manager = new AcpAgentManager(ctx)
+    activeManagers.push(manager)
+    const running = Promise.withResolvers<AbortSignal>()
+    const finishPrompt = Promise.withResolvers<void>()
+    const send = vi.spyOn(manager, 'sendPrompt').mockImplementationOnce(async ({ signal }) => {
+      running.resolve(signal!)
+      await finishPrompt.promise
+      return { stopReason: 'cancelled' }
+    }).mockResolvedValue({ stopReason: 'end_turn' })
+    vi.spyOn(manager, 'cancelSession').mockReturnValue(true)
+    vi.spyOn(manager, 'closeSession').mockResolvedValue(true)
+    registerAcpRoutes(ctx, manager)
+
+    function invoke(action: string, body: Record<string, string>) {
+      const req = Object.assign(new PassThrough(), {
+        method: 'POST', url: '/api/dsh-acp/session/' + action,
+        headers: { 'x-dsh-acp': '1' }, socket: { remoteAddress: '127.0.0.1' },
+      })
+      const result = driveRoute((request, response) => route.handler(request, response, { principal: { kind: 'owner' } }), req)
+      req.end(JSON.stringify(body))
+      return result
+    }
+
+    const sessionId = 'stop-fixture'
+    const original = invoke('prompt', { sessionId, text: 'first' })
+    const signal = await running.promise
+    let acknowledged = false
+    const stop = invoke(action, { sessionId }).then(result => { acknowledged = true; return result })
+    const overlapping = await invoke('prompt', { sessionId, text: 'too soon' })
+    const acknowledgedBeforeCleanup = acknowledged
+    finishPrompt.resolve()
+    await original
+    const stopped = await stop
+    const next = await invoke('prompt', { sessionId, text: 'next' })
+
+    expect(signal.aborted).toBe(true)
+    expect(acknowledgedBeforeCleanup).toBe(false)
+    expect(overlapping.status).toBe(409)
+    expect(JSON.parse(stopped.body)).toEqual(action === 'cancel' ? { cancelled: true } : { closed: true })
+    expect(next.status).toBe(200)
+    expect(send).toHaveBeenCalledTimes(2)
   })
 
   it('negotiates capabilities, streams events, bridges approvals, enforces workspace fs bounds, and cancels cleanly', async () => {
