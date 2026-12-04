@@ -84,12 +84,22 @@ async function updateFixtureProvider(page, hostname) {
   assert.equal(result?.ok, true, method + ' should save the fixture provider')
 }
 
-function requestProviderProbe(hostname) {
-  return app.evaluate(async ({ session }, host) => {
-    const response = await session.defaultSession.fetch(`http://${host}/privacy-host-probe`)
+function requestRendererProbe(hostname, path = '/privacy-host-probe') {
+  return app.evaluate(async ({ session }, { host, path }) => {
+    const response = await session.defaultSession.fetch(`http://${host}${path}`)
     await response.text()
     return response.status
-  }, hostname)
+  }, { host: hostname, path })
+}
+
+function setStrictOfflineMode(page, strictOfflineMode) {
+  return page.evaluate(async strictOfflineMode => {
+    const headers = { 'x-dsh-privacy-shield': '1', 'content-type': 'application/json' }
+    const response = await fetch('/api/dsh-privacy-shield/config', {
+      method: 'PUT', headers, body: JSON.stringify({ network: { strictOfflineMode } }),
+    })
+    return { status: response.status, offline: (await response.json()).effectivePolicy.network.strictOfflineMode }
+  }, strictOfflineMode)
 }
 async function interruptPrivacyApplication() {
   await storePrivacyPolicy(home, { communityTelemetry: { enabled: false } })
@@ -119,7 +129,7 @@ try {
   } }))
   await seedPrimaryRuntimePermissionForTest({ userData })
   const proxy = 'http://127.0.0.1:' + network.address().port
-  app = await electron.launch({ executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir,
+  const launchOptions = { executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir,
     timeout: 120000,
     env: { ...process.env, NODE_ENV: 'test', DSH_HOME: home, DSH_AGENTS_HOME: join(root, 'agents'),
       DSH_DESKTOP_USER_DATA: userData, DSH_PRIVACY_FIXTURE_KEY: 'synthetic-offline-fixture',
@@ -128,7 +138,8 @@ try {
       DSH_DESKTOP_PROXY_MODE: 'fixed_servers', DSH_DESKTOP_PROXY_RULES: proxy,
       DSH_DESKTOP_NO_PROXY: 'localhost,127.0.0.1,::1',
     },
-  })
+  }
+  app = await electron.launch(launchOptions)
   // Playwright clears NODE_OPTIONS from its own Electron launch. Set the
   // observer on the newly launched app before it creates the isolated Runtime.
   await app.evaluate((_electron, observer) => { process.env.NODE_OPTIONS = '--require="' + observer + '"' },
@@ -208,29 +219,52 @@ try {
   })
   assert.ok(state.recentAudit.some(entry => entry.layer === 'electron-webrequest'
     && entry.target === collector && entry.action === 'blocked-by-egress'))
-  const policyUpdate = await page.evaluate(async () => {
-    const headers = { 'x-dsh-privacy-shield': '1', 'content-type': 'application/json' }
-    const response = await fetch('/api/dsh-privacy-shield/config', {
-      method: 'PUT', headers, body: JSON.stringify({ network: { strictOfflineMode: true } }),
-    })
-    return { status: response.status, offline: (await response.json()).effectivePolicy.network.strictOfflineMode }
-  })
+  const policyUpdate = await setStrictOfflineMode(page, true)
   assert.deepEqual(policyUpdate, { status: 200, offline: true })
-  const immediatePolicy = await app.evaluate(async ({ session }, host) => {
-    const response = await session.defaultSession.fetch('http://' + host + '/check')
-    return response.status
-  }, privacyProbe)
+  const immediatePolicy = await requestRendererProbe(privacyProbe, '/check')
   assert.equal(immediatePolicy, 204, 'Electron applies the network policy before acknowledging the settings response')
   await assert.rejects(lstat(pendingPolicyPath), { code: 'ENOENT' })
   const [oldProvider, newProvider] = providerProbeHosts
   await updateFixtureProvider(page, oldProvider)
-  assert.equal(await requestProviderProbe(oldProvider), 502, 'the registered model can reach the isolated fixture proxy')
+  assert.equal(await requestRendererProbe(oldProvider), 502, 'the registered model can reach the isolated fixture proxy')
   await updateFixtureProvider(page, newProvider)
-  assert.equal(await requestProviderProbe(oldProvider), 204, 'the previous provider address lost its exception')
-  assert.equal(await requestProviderProbe(newProvider), 502, 'the current provider address reaches the isolated fixture proxy')
+  assert.equal(await requestRendererProbe(oldProvider), 204, 'the previous provider address lost its exception')
+  assert.equal(await requestRendererProbe(newProvider), 502, 'the current provider address reaches the isolated fixture proxy')
   await updateFixtureProvider(page)
-  assert.equal(await requestProviderProbe(newProvider), 204, 'removing the provider also removes its exception')
+  assert.equal(await requestRendererProbe(newProvider), 204, 'removing the provider also removes its exception')
   assert.deepEqual(providerProbes, providerProbeHosts)
+  assert.deepEqual(await setStrictOfflineMode(page, false), { status: 200, offline: false })
+  assert.equal(await requestRendererProbe(privacyProbe, '/check'), 502)
+  const savedPolicyPath = join(home, 'privacy-shield.json')
+  const savedPolicy = await readFile(savedPolicyPath, 'utf8')
+  await writeFile(pendingPolicyPath, '{incomplete')
+  let damagedRecordPolicy
+  for (let attempt = 0; attempt < 25; attempt++) {
+    damagedRecordPolicy = await requestRendererProbe(privacyProbe, '/check')
+    if (damagedRecordPolicy === 204) break
+    await delay(200)
+  }
+  assert.equal(damagedRecordPolicy, 204, 'Electron applies the protective policy when only the recovery record changes')
+  assert.equal(await readFile(savedPolicyPath, 'utf8'), savedPolicy)
+  assert.equal(await readFile(pendingPolicyPath, 'utf8'), '{incomplete')
+  await closeIsolatedElectron(app)
+
+  app = await electron.launch(launchOptions)
+  const recoveryPage = await app.firstWindow({ timeout: 120000 })
+  await recoveryPage.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 180000 })
+  await recoveryPage.waitForSelector('[data-dsh-frame]', { timeout: 60000 })
+  const recovery = await recoveryPage.evaluate(async () => {
+    const res = await fetch('/api/dsh-privacy-shield/state', { headers: { 'x-dsh-privacy-shield': '1' } })
+    const state = await res.json()
+    window.dispatchEvent(new Event('dsh-privacy-shield:open-settings'))
+    return { status: res.status, recoveryRequired: state.applicationRecoveryRequired,
+      strictOffline: state.effectivePolicy?.network.strictOfflineMode, uploadBlocked: state.officialChecks?.sessionLogUploadDisabled }
+  })
+  assert.deepEqual(recovery, { status: 200, recoveryRequired: true, strictOffline: true, uploadBlocked: true })
+  await recoveryPage.locator('[data-dsh-privacy-settings]').getByRole('status')
+    .filter({ hasText: /恢复记录损坏|privacy recovery record is damaged/u }).waitFor({ timeout: 45000 })
+  assert.equal(await readFile(savedPolicyPath, 'utf8'), savedPolicy)
+  assert.equal(await readFile(pendingPolicyPath, 'utf8'), '{incomplete')
   await closeIsolatedElectron(app)
   app = undefined
   const observations = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
@@ -242,7 +276,7 @@ try {
   await rm(root, { recursive: true, force: true })
   console.log(JSON.stringify({ modelRequests: requests.length, collectorConnections, feedbackRecorded: true,
     hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, immediatePolicy,
-    interruptedPolicyRecovered: true, providerHostSwitchVerified: true, streamed, restored }))
+    interruptedPolicyRecovered: true, providerHostSwitchVerified: true, damagedRecordPolicy, damagedRecordStartupVerified: true, streamed, restored }))
 } catch (error) {
   console.error('Isolated privacy test home:', root)
   throw error

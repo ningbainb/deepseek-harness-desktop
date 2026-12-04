@@ -1,6 +1,5 @@
 import { watchFile, unwatchFile } from 'node:fs'
-import { join } from 'node:path'
-import { readAppliedPrivacyPolicy, unverifiedPrivacyPolicy } from './runtime-privacy-policy.mjs'
+import { privacyPolicyWatchPaths, readAppliedPrivacyPolicy, unverifiedPrivacyPolicy } from './runtime-privacy-policy.mjs'
 import { createPrivacyAudit, decisionForPrivacyHost, mergePrivacyAudit, privacyNetworkStatus } from './runtime-privacy-egress-guard.mjs'
 
 const POLICY_RETRY_MS = 1000
@@ -12,8 +11,9 @@ export async function watchDesktopNetworkPolicy(home, communityAvailable = false
   let dirty = false
   let ready = false
   let hasPolicyFile = false
+  let lastAppliedBlockedHosts = config.network.blockedHosts
   let retryTimer
-  const policyFile = join(home, 'privacy-shield.json')
+  const policyFiles = privacyPolicyWatchPaths(home)
   const publish = next => {
     const changed = config.communityTelemetry.enabled !== next.communityTelemetry.enabled
     config = next
@@ -33,15 +33,25 @@ export async function watchDesktopNetworkPolicy(home, communityAvailable = false
     clearTimeout(retryTimer)
     pending ??= (async () => {
       try {
+        let verified = false
         while (dirty && !lifetime.signal.aborted) {
           dirty = false
           const next = await readAppliedPrivacyPolicy(home, communityAvailable, lifetime.signal)
           if (lifetime.signal.aborted) return false
-          if (next.recovered || (next.missing && hasPolicyFile)) return retry()
           hasPolicyFile ||= !next.missing
+          if (dirty) continue
+          if (next.applicationRecoveryRequired) {
+            const blockedHosts = [...new Set([...lastAppliedBlockedHosts, ...next.config.network.blockedHosts])]
+            publish({ ...next.config, network: { ...next.config.network, blockedHosts } })
+            verified = false
+            continue
+          }
+          if (next.recovered || (next.missing && hasPolicyFile)) return retry()
+          lastAppliedBlockedHosts = next.config.network.blockedHosts
           publish(next.config)
+          verified = true
         }
-        return !lifetime.signal.aborted
+        return verified && !lifetime.signal.aborted
       } catch {
         return retry()
       } finally {
@@ -50,7 +60,7 @@ export async function watchDesktopNetworkPolicy(home, communityAvailable = false
     })()
     return pending
   }
-  watchFile(policyFile, { persistent: false, interval: POLICY_RETRY_MS }, reloadPolicy)
+  for (const path of policyFiles) watchFile(path, { persistent: false, interval: POLICY_RETRY_MS }, reloadPolicy)
   await reloadPolicy()
   ready = true
   return {
@@ -58,7 +68,7 @@ export async function watchDesktopNetworkPolicy(home, communityAvailable = false
     close() {
       lifetime.abort()
       clearTimeout(retryTimer)
-      unwatchFile(policyFile, reloadPolicy)
+      for (const path of policyFiles) unwatchFile(path, reloadPolicy)
     },
   }
 }

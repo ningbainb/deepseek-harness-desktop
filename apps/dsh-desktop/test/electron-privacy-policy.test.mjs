@@ -126,6 +126,55 @@ test('a failed Electron policy readback cannot acknowledge a config change as ac
   await cancel.promise
 })
 
+test('Electron observes a damaged application record and adopts the protective projection', { timeout: 8_000 }, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-electron-privacy-damaged-apply-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  await storePrivacyPolicy(home, {
+    network: { blockedHosts: ['last-verified-collector.invalid'], egressGuardEnabled: false },
+    communityTelemetry: { enabled: true },
+  }, true)
+  const consentChanged = Promise.withResolvers()
+  const watcher = await watchDesktopNetworkPolicy(home, true, () => consentChanged.resolve())
+  t.after(() => watcher.close())
+  assert.equal(watcher.getConfig().network.egressGuardEnabled, false)
+  assert.equal(watcher.getConfig().communityTelemetry.enabled, true)
+
+  const journal = join(home, 'privacy-shield.json.apply.json')
+  await writeFile(journal, '{incomplete')
+  const deadline = setTimeout(() => consentChanged.reject(new Error('Electron missed the application record change')), 4_000)
+  try { await consentChanged.promise } finally { clearTimeout(deadline) }
+  const guarded = watcher.getConfig()
+  assert.equal(guarded.communityTelemetry.enabled, false)
+  assert.equal(guarded.network.egressGuardEnabled, true)
+  assert.equal(guarded.network.strictOfflineMode, true)
+  assert.ok(guarded.network.blockedHosts.includes('last-verified-collector.invalid'))
+  await storePrivacyPolicy(home, { network: { blockedHosts: ['candidate-collector.invalid'] } }, true)
+  assert.equal(await watcher.reloadPolicy(), false)
+  assert.ok(watcher.getConfig().network.blockedHosts.includes('last-verified-collector.invalid'))
+
+  await rm(journal)
+  assert.equal(await watcher.reloadPolicy(), true)
+  assert.equal(watcher.getConfig().communityTelemetry.enabled, true)
+  assert.equal(watcher.getConfig().network.egressGuardEnabled, false)
+})
+
+test('Electron does not use fresh-install defaults if an existing policy disappears during recovery', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-electron-privacy-missing-after-apply-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  await storePrivacyPolicy(home, { communityTelemetry: { enabled: false } }, true)
+  const journal = join(home, 'privacy-shield.json.apply.json')
+  await writeFile(journal, '{incomplete')
+  const watcher = await watchDesktopNetworkPolicy(home, true)
+  t.after(() => watcher.close())
+  assert.equal(watcher.getConfig().network.strictOfflineMode, true)
+
+  await rm(join(home, 'privacy-shield.json'))
+  await rm(journal)
+  assert.equal(await watcher.reloadPolicy(), false)
+  assert.equal(watcher.getConfig().communityTelemetry.enabled, false)
+  assert.equal(watcher.getConfig().network.strictOfflineMode, true)
+})
+
 for (const unavailable of ['missing file', 'damaged file', 'missing Home']) {
   test(`Electron keeps its last network policy when the applied policy has a ${unavailable}`, async t => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-electron-privacy-recovery-'))

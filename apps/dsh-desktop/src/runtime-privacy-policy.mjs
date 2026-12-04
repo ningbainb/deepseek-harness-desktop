@@ -165,6 +165,10 @@ function pendingPrivacyApplicationPath(home) {
   return privacyPolicyApplyPath(home) + '.json'
 }
 
+export function privacyPolicyWatchPaths(home) {
+  return [join(home, policyFilename), pendingPrivacyApplicationPath(home)]
+}
+
 const invalidApplication = Symbol('invalid privacy application record')
 
 function readPendingPrivacyApplication(home) {
@@ -208,7 +212,9 @@ function unverifiedPolicySnapshot(current) {
 }
 
 function projectPrivacyApplication(current, pending) {
-  if (pending === invalidApplication) return unverifiedPolicySnapshot(current)
+  if (pending === invalidApplication) {
+    return { ...unverifiedPolicySnapshot(current), missing: current.missing === true, applicationRecoveryRequired: true }
+  }
   return pending ? restoreOwnedPrivacyFields(current, pending) : current
 }
 
@@ -296,7 +302,7 @@ async function recoverPendingPrivacyApplication(home, communityAvailable, applyR
 export function initializeRuntimePrivacyPolicy(home, communityAvailable = false) {
   return runPrivacyPolicyApply(home, async () => {
     const restored = await recoverPendingPrivacyApplication(home, communityAvailable)
-    if (restored === invalidApplication) return unverifiedPolicySnapshot(readPrivacyPolicy(home, communityAvailable))
+    if (restored === invalidApplication) return projectPrivacyApplication(readPrivacyPolicy(home, communityAvailable), restored)
     return restored ?? storePrivacyPolicy(home, {}, communityAvailable)
   }, { createParent: true })
 }

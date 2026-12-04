@@ -37,6 +37,7 @@ export declare const zh: {
     error: string;
     saved: string;
     recovered: string;
+    applicationRecoveryRequired: string;
     kernel: string;
     impact: string;
     blockProductAnalytics: string;

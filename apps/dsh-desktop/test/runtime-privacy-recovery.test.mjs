@@ -83,6 +83,7 @@ test('an unreadable application record leaves the saved policy intact and uses a
   await writeFile(journal, '{truncated')
   const opened = await initializeRuntimePrivacyPolicy(home, true)
   assert.equal(opened.recovered, true)
+  assert.equal(opened.applicationRecoveryRequired, true)
   assert.equal(opened.config.network.strictOfflineMode, true)
   assert.equal(opened.config.communityTelemetry.enabled, false)
   assert.equal(opened.config.officialKernel.blockSessionLogUpload, true)
@@ -90,6 +91,7 @@ test('an unreadable application record leaves the saved policy intact and uses a
   assert.equal(opened.config.environment.protectSensitivePaths, true)
   assert.equal(opened.config.environment.envFirewallMode, 'strict')
   assert.deepEqual(await readAppliedPrivacyPolicy(home, true), opened)
+  assert.deepEqual(readProjectedPrivacyPolicy(home, true), opened)
   await assert.rejects(applyRuntimePrivacyPolicy(home, {}, true, () => assert.fail('apply'), () => assert.fail('rollback')), /invalid/u)
   assert.equal(await readFile(policy, 'utf8'), before)
   assert.equal(await readFile(journal, 'utf8'), '{truncated')
@@ -116,6 +118,29 @@ test('a read-only startup can use defaults before Home is created', async t => {
   assert.equal(projected.missing, true)
   assert.equal(projected.config.officialKernel.blockSessionLogUpload, true)
   await assert.rejects(lstat(home), { code: 'ENOENT' })
+})
+
+test('Runtime clears the damaged-application notice on the next confirmed settings update', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'privacy-repaired-record-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  await storePrivacyPolicy(home, {})
+  const journal = join(home, applicationName)
+  await writeFile(journal, '{incomplete')
+  const initial = await initializeRuntimePrivacyPolicy(home)
+  const savedEnv = process.env
+  process.env = { ...savedEnv }
+  const service = await createDesktopPrivacyService(home, initial, false, {}, () => undefined)
+  t.after(async () => { try { await service.close() } finally { process.env = savedEnv } })
+  assert.equal(service.api.state().recovered, true)
+  assert.equal(service.api.state().applicationRecoveryRequired, true)
+
+  // Simulate the owner repairing the file pair using the current safe policy.
+  await storePrivacyPolicy(home, initial.config)
+  await rm(journal)
+  await service.api.update({ network: { strictOfflineMode: true } })
+  assert.deepEqual(service.getConfig(), initial.config)
+  assert.equal(service.api.state().recovered, false)
+  assert.equal(service.api.state().applicationRecoveryRequired, false)
 })
 
 test('Runtime retries a failed live rollback before accepting an unrelated preference', async t => {

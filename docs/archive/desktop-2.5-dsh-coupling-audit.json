@@ -8552,7 +8552,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-privacy-traffic.mjs",
-      "line": 124,
+      "line": 134,
       "operation": "DSH_HOME"
     },
     {

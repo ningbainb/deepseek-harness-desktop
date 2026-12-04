@@ -47,6 +47,7 @@ export type PolicyPatch = {
 export interface PrivacyState {
   effectivePolicy: PrivacyPolicy
   recovered: boolean
+  applicationRecoveryRequired?: boolean
   communityTelemetryAvailable: boolean
   officialChecks: {
     productAnalyticsDisabled: boolean

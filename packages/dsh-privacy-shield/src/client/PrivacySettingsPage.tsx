@@ -91,7 +91,9 @@ export function PrivacySettingsPage({ t }: { t: Translate }) {
     {unavailable && <button onClick={() => void refresh()}>{t('retry')}</button>}</div>
   const { officialKernel, communityTelemetry, environment, network, dlp, ui } = state.effectivePolicy
   return <div className={css.page} data-dsh-privacy-settings="">
-    {state.recovered && <p role="status">{t('recovered')}</p>}
+    {state.applicationRecoveryRequired
+      ? <p role="status">{t('applicationRecoveryRequired')}</p>
+      : state.recovered && <p role="status">{t('recovered')}</p>}
     <fieldset aria-busy={busy} aria-label={t('title')}>
       <Section title={t('kernel')}>
         <p>{t('impact')}</p>
