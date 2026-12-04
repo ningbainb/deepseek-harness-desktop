@@ -4,7 +4,7 @@
 
 ### 本次亮点
 
-从已发布的 6.1.0 升级到 6.2.0。本次主要是稳定性和默认行为修复，涉及隐私、模型、插件、更新、文件传输和后台任务。旧版功能统一保留在下方索引。
+从已发布的 6.1.0 升级到 6.2.0。本次主要是稳定性和默认行为修复，涉及隐私、模型、插件、更新、文件传输和后台任务。旧版功能统一保留在下方索引。Desktop 继续使用已锁定的 `@deepseek-ai/dsh 0.2.3-alpha.2` 内核。
 
 #### 6.2.0 修复与改进
 
@@ -30,6 +30,7 @@
 - 只写用户实际改动的模型偏好。设置窗口打开后出现的新选择可保留，设置窗口切换也使用当前 Host。
 - 桌面和手机共用模型选择规则。Value Mode 的成组设置一次保存，避免只提交一部分。
 - ACP 状态改用磁盘最新记录，取消过程中保持原轮次所有权。迟到答复和取消回执归属到正确请求。
+- 并发发起的相同 ACP 启动检查共用一次探测。取消、超时或切换代理设置时会结束对应的旧探测。
 - 桌面几个流式消息入口共用事件解码。Runtime 启动所需覆盖文件一次发布，避免读取半套更新。
 
 #### 插件市场、预设、诊断与恢复
@@ -57,14 +58,16 @@
 - 浏览器组件和托管 Git 从归档按流读取和解压，按实际读出的数据校验。发现归档被替换时放弃本次安装并保留现有组件。
 - Desktop 兼容构建按整组产物核对。运行时及插件快照发布时，读者可以继续使用上一次完整可用结果。
 - 启动恢复在实际发布前复核原有现场。Home 数据目录迁移中断时保留使用者后来选择的目录。
-- 旧版皮肤迁移由 Desktop 统一负责，保留市场皮肤和已提交配置，修复 YAML 合并及规则优先顺序。
+- 旧版皮肤迁移由 Desktop 统一负责，保留市场皮肤和用户设置的生效顺序。显式切换主题时保留原区块中的插件设置和 YAML 引用。
+- Web 配置导入和 QQ Bot 绑定会先处理未完成的 Home 配置迁移。过期的导入快照无法覆盖较新的设置。
+- 控制中心和 Agent Team 在重启失败后按本次修改回滚，保留之后保存的选择。电脑操控会恢复先前的暂停状态和失败计数。
 - 桌面窗口快照按各自目的地排序，避免并发保存让不同窗口的位置记录错乱。
 
 #### SSH、连接器和后台任务
 
 - SSH 下载先核对传输内容再写入目标，回执只结算一次。SFTP 阶段失败时保留已有本地文件，并由当前请求关闭句柄。
 - QQ 绑定凭据和 Profile 配置按同一事务恢复。绑定失败或发布中断时按记录还原，保留其他入口后来写入的配置。
-- 办公连接器更新先读取最新已提交设置，保存凭据后刷新快照，避免并发修改覆盖其他字段。
+- 办公连接器的配置和凭据配套生效。配置提交前退出仍使用原凭据，提交后即使清理中断也可继续使用新凭据。
 - 文件夹监视和后台规则使用同一份已提交规则。校验失败保留原规则，恢复规则目录后重新挂起监听。
 - 底层文件操作统一处理同路径排序、取消和锁释放。已提交结果与操作失败分别按真实结果返回。
 
@@ -182,7 +185,7 @@ Runtime 支持矩阵的 `verifiedAt` 沿用锁定的上游 Runtime 和 SDK 的�
 
 ### Highlights
 
-Desktop 6.2.0 focuses on reliability since the published 6.1.0 release. It revises privacy defaults, preserves model choices, and improves plugin transactions, update recovery, host downloads and background rules.
+Desktop 6.2.0 focuses on reliability since the published 6.1.0 release. It revises privacy defaults, preserves model choices, and improves plugin transactions, update recovery, host downloads and background rules. Desktop retains the pinned `@deepseek-ai/dsh 0.2.3-alpha.2` Runtime.
 
 #### 6.2.0 fixes and improvements
 
@@ -194,12 +197,13 @@ Desktop 6.2.0 focuses on reliability since the published 6.1.0 release. It revis
 ### Fixes and improvements since 6.1.0
 
 - **Privacy and permissions** Conversation DLP and sensitive-path read prompts are now opt-in. Session-log uploads and strict offline mode continue to default to off. Explicit user preferences are retained. Enabled protection can redact unattended ACP requests and restore placeholders locally. Interrupted settings changes recover the last applied policy. Offline exceptions follow the active provider configuration.
-- **Models and sessions** Desktop and mobile share model selection rules. Settings save only the fields users edited. Value Mode saves its choices together. ACP cancellation and streaming responses retain the correct turn owner.
+- **Models and sessions** Desktop and mobile share model selection rules. Settings save only the fields users edited. Value Mode saves its choices together. ACP cancellation and streaming responses retain the correct turn owner. Concurrent identical startup checks share one local probe.
 - **Plugins and presets** Registry concurrency, response sizes and cache usage are bounded across plugin operations. Preset candidates match exact versions and integrity before staging. Abandoned stages release their resources while published changes keep rollback archives.
 - **Recovery and diagnostics** Recovery snapshots read the manifest and lockfile as one published pair. Export reads already committed records without a writer lock, preserves available evidence on partial failures, and never refreshes a compatibility lock. Dock progress and system notification delivery cannot abort a transaction.
 - **Updates and downloads** Update results belong to the selected channel and the SDK operation that produced them. Only recoverable mirror failures retry. Browser components and managed Git are downloaded and extracted with bounded streams and integrity checks.
-- **SSH and connectors** SSH and SFTP validate downloads before publishing them. QQ Bot binding and Office connector settings use committed state and recoverable credentials.
-- **Startup, migration and schedules** Startup verifies recovery ownership before publishing changes. Interrupted Home relocation keeps later user choices. Legacy skin migration retains custom patches. Folder monitoring refreshes after rules return.
+- **SSH and connectors** SSH and SFTP validate downloads before publishing them. Office credentials take effect with their matching configuration and remain recoverable after an interrupted save. QQ Bot binding recovers pending Home configuration changes before writing.
+- **Startup, migration and schedules** Startup verifies recovery ownership before publishing changes. Web imports recover pending Home migration and reject stale configuration. Legacy skin migration and explicit theme activation preserve custom patches. Folder monitoring refreshes after rules return.
+- **Settings recovery** Agent Team and Smart Control preserve newer choices after a failed restart. Computer Use also restores its prior suspension and failure count.
 
 ### Verification
 

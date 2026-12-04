@@ -7,6 +7,7 @@
 - 把插件清单请求、预设预检、暂存清理、恢复快照及诊断导出接入一致的验证和恢复路径。
 - 修复更新频道切换、镜像回退、组件下载短写及流式解压，并保留迁移和回滚中的更新数据。
 - Validate SSH downloads before publication. Preserve QQ Bot and Office connector settings across failed or overlapping changes.
+- 修复旧版市场皮肤迁移和显式切换对用户配置的影响。QQ Bot 与 Web 导入共享配置迁移恢复，控制中心和 Agent Team 回滚保留后续设置。
 
 [完整更新与提交索引 / Full release notes](docs/launch/release-notes.md)
 
