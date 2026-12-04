@@ -1,5 +1,5 @@
 import { isAlias, isMap, isSeq, parseDocument } from 'yaml'
-import { isMarketSkinId, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
+import { isMarketSkinId } from './desktop-market-skin-state.mjs'
 import { somePatchAliasBinding } from './managed-profile-patch.mjs'
 
 const LEGACY_SKIN_PACKAGE_PREFIXES = [
@@ -148,12 +148,11 @@ export function patchMayTouchIds(source, other) {
   return ids === undefined || [...ids].some(id => other.has(id))
 }
 
-export function collectLegacyMarketSkinRows(source, bodyStart, bodyEnd) {
+export function collectLegacyMarketSkinRows(source, bodyStart, bodyEnd, protectedRows) {
   const rows = new Map()
   const edits = []
   const { contents, errors } = parseDocument(source, { keepSourceTokens: true })
-  const suffix = replaceMarketSkinState(source.slice(bodyEnd), new Map(), { recoverIncomplete: true })
-  const laterIds = readPatchIds(suffix)
+  const laterIds = readPatchIds(source.slice(bodyEnd))
   if (!errors.length && isSeq(contents) && !contents.flow && laterIds !== undefined) {
     for (let index = contents.items.length - 1; index >= 0; index--) {
       const row = contents.items[index]
@@ -164,7 +163,7 @@ export function collectLegacyMarketSkinRows(source, bodyStart, bodyEnd) {
       const id = row.get('id')
       const disabled = row.get('disabled')
       if (row.items.length === 2 && typeof id === 'string' && isMarketSkinId(id)
-        && typeof disabled === 'boolean' && !laterIds.has(id)) edits.push({ ...range, id, disabled })
+        && typeof disabled === 'boolean' && !protectedRows.has(id) && !laterIds.has(id)) edits.push({ ...range, id, disabled })
       if (!recordPatchIds(row, laterIds)) break
     }
   }

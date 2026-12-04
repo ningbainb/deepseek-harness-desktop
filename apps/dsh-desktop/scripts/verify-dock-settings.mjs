@@ -183,7 +183,14 @@ try {
   const profilePatch = resolve(profileDirectory, 'cordis.patch.yml')
   const petOverride = '- id: pet\n  disabled: false\n'
   const marketFixture = [DESKTOP_SKIN_STATE_START, '- id: pet', '  disabled: true', DESKTOP_SKIN_STATE_END, ''].join('\n')
-  const seededPatch = mergeQqBotPatch(packaged ? petOverride : marketFixture + petOverride, true)
+  const legacyMarketFixture = [
+    SKIN_PATCH_START,
+    '- id: dock-legacy-market-fixture',
+    '  disabled: true',
+    SKIN_PATCH_END,
+    '',
+  ].join('\n')
+  const seededPatch = mergeQqBotPatch(packaged ? petOverride : marketFixture + petOverride + legacyMarketFixture, true)
   const fixtureNote = [QQBOT_PATCH_START, '- id: ui-skin-qq98',
     '  name: "@linxin666/dsh-client-ui-skin-qq98"', '', '', ''].join('\n')
   const fixtureNoteYaml = fixtureNote.trimEnd().split('\n').map(line => '      ' + line).join('\n') + '\n\n\n'
@@ -641,7 +648,11 @@ try {
   if (!packaged) {
     const profileRows = parseYaml(normalizedProfilePatch)
     assert.deepEqual(profileRows.filter(row => row.id === 'pet' && typeof row.disabled === 'boolean').slice(-2)
-      .map(row => row.disabled), [true, false], 'startup preserves the later authored override')
+      .map(row => row.disabled), [true, false], 'startup preserves the later authored override during market migration')
+    assert.ok(normalizedProfilePatch.includes(marketFixture), 'startup retains the earlier market section at its original priority')
+    assert.ok(!normalizedProfilePatch.includes(SKIN_PATCH_START))
+    assert.equal(profileRows.find(row => row.id === 'dock-legacy-market-fixture')?.disabled, true,
+      'startup retains the newly migrated legacy market preference')
     const qqBotRow = profileRows.find(row => row.id === 'im-qqbot')
     assert.equal(qqBotRow.config.fixtureNote, fixtureNote, 'startup preserves marker text, loader examples and trailing newlines in a YAML value')
     const recoveredHome = await readFile(homePatch, 'utf8')

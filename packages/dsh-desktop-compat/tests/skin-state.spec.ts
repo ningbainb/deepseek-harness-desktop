@@ -128,6 +128,33 @@ describe('desktop skin state', () => {
     expect(content).toContain('- id: liquid-glass\n  disabled: true')
   })
 
+  it('keeps existing market sections in place when adding disabled defaults', () => {
+    const { patch, store } = fixture()
+    const original = [
+      SKIN_STATE_START,
+      '- id: solarized',
+      '  disabled: true',
+      SKIN_STATE_END,
+      '- id: solarized',
+      '  disabled: false',
+      SKIN_STATE_START,
+      '# Retain this separately authored section.',
+      SKIN_STATE_END,
+      '- id: liquid-glass',
+      '  disabled: false',
+      '',
+    ].join('\n')
+    writeFileSync(patch, original)
+
+    expect(store.migrateLegacy(['dsh-liquid-glass'], [])).toEqual(new Set(['dsh-liquid-glass']))
+
+    const written = readFileSync(patch, 'utf8')
+    const insertion = original.lastIndexOf(SKIN_STATE_END)
+    expect(written).toBe(original.slice(0, insertion)
+      + '- id: liquid-glass\n  disabled: true\n' + original.slice(insertion))
+  })
+
+
   it('retains an already explicit market preference written with a quoted loader ID', () => {
     const { patch, store } = fixture()
     const original = `${SKIN_STATE_START}\n- id: "liquid-glass"\n  # keep active selection\n  disabled: false\n${SKIN_STATE_END}\n`

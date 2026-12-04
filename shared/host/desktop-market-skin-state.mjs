@@ -27,13 +27,23 @@ function managedSections(text, recoverIncomplete) {
     if (match[0].startsWith(MARKET_SKIN_STATE_START)) {
       closeIncomplete()
       opening = { start: match.index, bodyStart: text[end] === '\n' ? end + 1 : end }
-    } else if (opening) {
-      sections.push({ ...opening, end: text[end] === '\n' ? end + 1 : end, bodyEnd: match.index })
-      opening = undefined
+    } else {
+      const lineEnd = text[end] === '\n' ? end + 1 : end
+      if (opening) {
+        sections.push({ ...opening, end: lineEnd, bodyEnd: match.index })
+        opening = undefined
+      } else if (recoverIncomplete) {
+        sections.push({ start: match.index, bodyStart: lineEnd, end: lineEnd })
+      }
     }
   }
   closeIncomplete()
   return sections
+}
+
+/** @param {string} text @param {number} start @param {number} end */
+export function overlapsMarketSkinSection(text, start, end) {
+  return managedSections(text, true).some(section => section.start < end && start < section.end)
 }
 
 /** @param {string} line */
@@ -108,28 +118,40 @@ function renderRows(rows) {
     .map(([id, disabled]) => `- id: ${renderId(id)}\n  disabled: ${disabled ? 'true' : 'false'}`).join('\n')
 }
 
-/** @param {string} text @param {ReadonlyMap<string, boolean>} rows @param {{recoverIncomplete?: boolean, preserveUnchanged?: boolean}} [options] */
-export function replaceMarketSkinState(text, rows, { recoverIncomplete = false, preserveUnchanged = false } = {}) {
-  const sections = managedSections(text, recoverIncomplete)
-  const content = renderRows(rows)
-  // A startup refresh must leave an unchanged committed section at its
-  // original priority. Explicit updates and incomplete sections still rebuild.
-  if (preserveUnchanged && sections.length === 1 && sections[0].bodyEnd !== undefined
-    && renderRows(committedRows(text, sections)) === content) return text
-  // An incomplete comment marker does not own the remaining YAML. Recover
-  // the opening line only, leaving all subsequent profile rows in place.
-  let outside = ''
+/** @param {string} text @param {string} content */
+function appendMarketSection(text, content) {
+  if (!content) return text
+  const retained = text.replace(/^\[\][ \t]*(?:\r?\n|$)/gmu, '')
+  const separator = retained && !retained.endsWith('\n') ? '\n' : ''
+  return `${retained}${separator}${MARKET_SKIN_STATE_START}\n${content}\n${MARKET_SKIN_STATE_END}\n`
+}
+
+/** @param {string} text @param {ReturnType<typeof managedSections>} sections */
+function removeSections(text, sections) {
+  let retained = ''
   let offset = 0
   for (const section of sections) {
-    outside += text.slice(offset, section.start)
+    retained += text.slice(offset, section.start)
+    if (section.bodyEnd === undefined) {
+      // Keep the comment boundary of any preceding YAML block scalar.
+      retained += text.slice(section.start, section.end).endsWith('\r\n') ? '#\r\n' : '#\n'
+    }
     offset = section.end
   }
-  outside += text.slice(offset)
-  if (!content) return outside
-  const retained = outside.replace(/^\[\][ \t]*(?:\r?\n|$)/gmu, '')
-  const state = `${MARKET_SKIN_STATE_START}\n${content}\n${MARKET_SKIN_STATE_END}\n`
-  const separator = retained && !retained.endsWith('\n') ? '\n' : ''
-  return `${retained}${separator}${state}`
+  return retained + text.slice(offset)
+}
+
+/** @param {string} text @param {ReadonlyMap<string, boolean>} rows */
+export function replaceMarketSkinState(text, rows) {
+  return appendMarketSection(removeSections(text, managedSections(text, false)), renderRows(rows))
+}
+
+/** Add only migrated rows. Existing sections stay at their original YAML priority.
+ * @param {string} text @param {ReadonlyMap<string, boolean>} migratedRows
+ */
+export function reconcileMarketSkinState(text, migratedRows) {
+  const incomplete = managedSections(text, true).filter(section => section.bodyEnd === undefined)
+  return appendMarketSection(removeSections(text, incomplete), renderRows(migratedRows))
 }
 
 /** @param {string} text @param {Iterable<string>} ids */
@@ -138,7 +160,7 @@ export function appendDisabledMarketSkinRows(text, ids) {
   const current = committedRows(text, sections)
   const additions = new Map([...new Set(ids)].filter(id => isMarketSkinId(id) && !current.has(id)).map(id => [id, true]))
   if (additions.size === 0) return text
-  const closing = sections.length === 1 ? sections[0].bodyEnd : undefined
-  if (closing === undefined) return replaceMarketSkinState(text, new Map([...current, ...additions]))
+  const closing = sections.at(-1)?.bodyEnd
+  if (closing === undefined) return appendMarketSection(text, renderRows(additions))
   return `${text.slice(0, closing)}${renderRows(additions)}\n${text.slice(closing)}`
 }

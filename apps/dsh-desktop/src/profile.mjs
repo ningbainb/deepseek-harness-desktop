@@ -34,7 +34,7 @@ import { canonicalDesktopPackage, canonicalPackageEntries, desktopPackageAliases
 import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
 import { joinPatchFragments, managedPatchBounds, parseManagedPatch, reconcileManagedPatch, renderManagedPatch, somePatchAliasBinding } from './managed-profile-patch.mjs'
 import { collectLegacyMarketSkinRows, isRetiredLegacySkinPackage, legacySkinSelection, patchMayTouchIds, stripLegacySkinLoaderRows } from './profile-legacy-skin-loaders.mjs'
-import { MARKET_SKIN_STATE_START, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
+import { MARKET_SKIN_STATE_START, overlapsMarketSkinSection, readMarketSkinState, reconcileMarketSkinState } from './desktop-market-skin-state.mjs'
 
 export { MARKET_SKIN_STATE_START as DESKTOP_SKIN_STATE_START, MARKET_SKIN_STATE_END as DESKTOP_SKIN_STATE_END } from './desktop-market-skin-state.mjs'
 
@@ -732,7 +732,7 @@ function mergeDesktopMarketRows(...rowSets) {
   return merged
 }
 
-function settleLegacySkinSection(source, bounds, profileMarketRows) {
+function settleLegacySkinSection(source, bounds, { fromHome = false, protectedRows }) {
   const rows = new Map()
   if (source === undefined) return { retained: source, movable: '', rows }
   if (!bounds?.complete) {
@@ -745,13 +745,13 @@ function settleLegacySkinSection(source, bounds, profileMarketRows) {
   const bodyEnd = bounds.end - SKIN_PATCH_END.length
   const payload = source.slice(bodyStart, bodyEnd)
   const inside = offset => bodyStart <= offset && offset < bodyEnd
-  const fromHome = profileMarketRows !== undefined
   // Runtime applies all Profile rows before Home. Preserve the position of a
   // legacy Home section when it follows any existing Home operations.
   const move = fromHome && readPatchEmptiness(source.slice(0, bounds.start))
+    && !overlapsMarketSkinSection(source, bodyStart, bodyEnd)
     && !somePatchAliasBinding(source, (alias, anchor) => inside(alias) !== inside(anchor))
-    && !patchMayTouchIds(payload, profileMarketRows)
-  const section = fromHome && !move ? { rows, payload } : collectLegacyMarketSkinRows(source, bodyStart, bodyEnd)
+    && !patchMayTouchIds(payload, protectedRows)
+  const section = fromHome && !move ? { rows, payload } : collectLegacyMarketSkinRows(source, bodyStart, bodyEnd, protectedRows)
   // Retain comment boundaries that ended adjacent YAML block scalars. The old
   // markers no longer imply that Desktop owns the remaining user rows.
   const newline = source[openingLineEnd - 1] === '\r' ? '\r\n' : '\n'
@@ -786,13 +786,13 @@ async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profil
   const selection = profileBounds === undefined
     ? profileSelection ?? homeSelection
     : profileSelection
-  const profile = settleLegacySkinSection(profilePatch, profileBounds)
-  const profileMarketRows = mergeDesktopMarketRows(readMarketSkinState(profilePatch, { recoverIncomplete: true }), profile.rows)
-  const home = settleLegacySkinSection(homePatch, homeBounds, profileMarketRows)
-  const marketRows = mergeDesktopMarketRows(profileMarketRows, home.rows)
-  const nextProfilePatch = replaceMarketSkinState(
-    appendPreservedPatchRows(profile.retained, home.movable), marketRows, { recoverIncomplete: true, preserveUnchanged: true },
-  )
+  const currentMarketRows = readMarketSkinState(profilePatch, { recoverIncomplete: true })
+  const profile = settleLegacySkinSection(profilePatch, profileBounds, { protectedRows: currentMarketRows })
+  const home = settleLegacySkinSection(homePatch, homeBounds, {
+    fromHome: true, protectedRows: mergeDesktopMarketRows(currentMarketRows, profile.rows),
+  })
+  const migratedRows = mergeDesktopMarketRows(profile.rows, home.rows)
+  const nextProfilePatch = reconcileMarketSkinState(appendPreservedPatchRows(profile.retained, home.movable), migratedRows)
   // Check both layers before publishing any selection or releasing a source row.
   if (nextProfilePatch !== profilePatch) readPatchEmptiness(nextProfilePatch, 'migrated profile patch')
   if (home.retained !== homePatch) readPatchEmptiness(home.retained, 'migrated home patch')

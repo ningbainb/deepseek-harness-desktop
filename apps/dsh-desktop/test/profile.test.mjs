@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { composeEntries } from '../src/skill-market-sdk-adapter.mjs'
+import { replaceMarketSkinState } from '../src/desktop-market-skin-state.mjs'
 import { runtimeEntryPath } from '../src/runtime-controller.mjs'
 import { desktopFamilyPackage, desktopPackageAliases } from '../src/desktop-package-identity.mjs'
 import { RestoreProfileConflict } from '../src/profile-files.mjs'
@@ -1628,6 +1629,102 @@ test('startup leaves unchanged market state ahead of later user overrides', asyn
   assert.ok(rebuilt.includes(market))
   assert.equal((await ensureDesktopProfile(options)).changed, false)
 })
+
+test('startup migrates a new legacy market row without changing existing user override priority', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-extend-market-state-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const existingMarket = [
+    DESKTOP_SKIN_STATE_START,
+    '- id: current-market',
+    '  # retain this explanation',
+    '  disabled: true',
+    '- id: user-option',
+    '  config: {source: authored}',
+    DESKTOP_SKIN_STATE_END,
+  ].join('\n')
+  const original = [
+    '- insert: [{id: current-market, name: current-plugin}, {id: legacy-market, name: legacy-plugin}, {id: user-option, name: user-plugin}]',
+    existingMarket,
+    '- id: current-market',
+    '  disabled: false',
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    '- id: legacy-market',
+    '  disabled: true',
+    '# --- end dsh-skin managed ---',
+    '',
+  ].join('\n')
+  await writeFile(patchPath, original)
+
+  const options = { dshHome, packageRoots: new Map() }
+  const relevantEntries = text => composeEntries([parse(text)])
+    .filter(row => ['current-market', 'legacy-market', 'user-option'].includes(row.id))
+  await ensureDesktopProfile(options)
+  const rebuilt = await readFile(patchPath, 'utf8')
+  assert.deepEqual(relevantEntries(rebuilt), relevantEntries(original))
+  assert.ok(rebuilt.includes(existingMarket))
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+  assert.equal(await readFile(patchPath, 'utf8'), rebuilt)
+})
+
+
+test('startup keeps the later legacy override when the same ID already has market state', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-legacy-market-priority-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  await writeFile(patchPath, [
+    '- insert: [{id: shared-market, name: shared-plugin}]',
+    DESKTOP_SKIN_STATE_START,
+    '- id: shared-market',
+    '  disabled: true',
+    DESKTOP_SKIN_STATE_END,
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    '- id: shared-market',
+    '  disabled: false',
+    '# --- end dsh-skin managed ---',
+    '',
+  ].join('\n'))
+
+  const options = { dshHome, packageRoots: new Map() }
+  await ensureDesktopProfile(options)
+  const rebuilt = await readFile(patchPath, 'utf8')
+  const entry = composeEntries([parse(rebuilt)]).find(row => row.id === 'shared-market')
+  assert.equal(entry?.disabled, false)
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
+
+test('Home migration cannot match a market marker from a different configuration file', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-market-cross-file-marker-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const profilePath = join(profileDir, 'cordis.patch.yml')
+  const homePath = join(dshHome, 'cordis.patch.yml')
+  const profileNote = '- id: profile-note\n  config: {source: profile}\n'
+  const homeNote = '- id: home-note\n  config: {source: home}\n'
+  await writeFile(profilePath, DESKTOP_SKIN_STATE_START + '\n' + profileNote)
+  await writeFile(homePath, [
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    homeNote.trimEnd(),
+    DESKTOP_SKIN_STATE_END,
+    '# --- end dsh-skin managed ---',
+    '',
+  ].join('\n'))
+
+  const options = { dshHome, packageRoots: new Map() }
+  await ensureDesktopProfile(options)
+  const rebuilt = await readFile(profilePath, 'utf8')
+  const activated = replaceMarketSkinState(rebuilt, new Map([['user-selected-market', false]]))
+  assert.ok(activated.includes(profileNote), 'explicit activation still leaves the old Profile settings in place')
+  assert.ok((await readFile(homePath, 'utf8')).includes(homeNote), 'the ambiguous Home fragment stays in its source layer')
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
 
 test('startup preserves a complete market section with no managed theme switches', async t => {
   for (const [description, body] of [
