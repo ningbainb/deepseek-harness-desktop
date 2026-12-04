@@ -8768,7 +8768,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-settings-migration-restart.mjs",
-      "line": 31,
+      "line": 33,
       "operation": "DSH_HOME"
     },
     {

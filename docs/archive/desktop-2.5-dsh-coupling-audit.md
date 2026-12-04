@@ -1069,7 +1069,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-runtime-settings-reload.mjs | 321 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-scanned-pdf.mjs | 247 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-selected-balance.mjs | 45 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-settings-migration-restart.mjs | 31 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-settings-migration-restart.mjs | 33 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-settings-window.mjs | 71 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-sidebar-footer.mjs | 216 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-sidebar-installed-profile.mjs | 7 | ensureDesktopProfile |

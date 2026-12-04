@@ -1133,6 +1133,7 @@
         "immutable-application-runtime-baseline",
         "offline-startup-runtime-integrity-audit",
         "startup-backup-recovery-publishes-validated-bytes-with-original-preserved",
+        "startup-recovery-revalidates-target-ownership-and-preserves-concurrent-writes",
         "startup-migration-snapshots-publish-complete-directories-and-reuse-verified-backups",
         "startup-migration-commit-and-rollback-reject-stale-journal-attempts",
         "startup-migration-health-commit-preflights-all-layers-and-resumes-recorded-attempts",

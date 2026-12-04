@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
-import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import fs, { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { runOrderedFileTransaction, writeFileAtomic } from '../src/atomic-write-adapter.mjs'
 import { captureMigrationBackup } from '../src/desktop-migration-backup.mjs'
 import { DESKTOP_V42_BACKUP_FILES, DESKTOP_V42_MIGRATION_VERSION, DesktopV42Migration } from '../src/desktop-v42-migration.mjs'
 import {
@@ -25,6 +27,23 @@ async function fixture(t) {
   return { root, userData, dshHome }
 }
 
+function useCoarseFileTimes(t, path) {
+  const lstat = fs.lstat
+  t.mock.method(fs, 'lstat', async (file, ...options) => {
+    const info = await lstat(file, ...options)
+    if (file === path) {
+      info.mtimeMs = 42
+      info.ctimeMs = 42
+    }
+    return info
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    t.mock.restoreAll()
+    syncBuiltinESMExports()
+  })
+}
+
 test('detects zero-byte and all-NUL power-loss buffers', () => {
   assert.equal(isPowerLossCorruptBytes(Buffer.alloc(0)), true)
   assert.equal(isPowerLossCorruptBytes(Buffer.alloc(128, 0)), true)
@@ -44,6 +63,161 @@ test('a changed recovery authority leaves both the original bytes and the backup
   assert.equal(result.action, 'unchanged')
   assert.deepEqual(await readFile(target), original)
   assert.deepEqual(await readFile(target + '.bak-previous'), backup)
+})
+
+test('startup keeps a new file that arrives while recovery authority is being checked', async t => {
+  const { userData } = await fixture(t)
+  const target = join(userData, 'new-settings.json')
+  const backup = target + '.bak-previous'
+  await writeFile(backup, '{"settings":"old"}')
+
+  const result = await recoverAtomicWriteBackup(target, {
+    canPublish: async () => {
+      await writeFile(target, '{"settings":"new"}', { flag: 'wx' })
+      return true
+    },
+  })
+  assert.equal(result.action, 'unchanged')
+  assert.equal(await readFile(target, 'utf8'), '{"settings":"new"}')
+  assert.equal(await readFile(backup, 'utf8'), '{"settings":"old"}')
+})
+
+test('startup applies the same authority check before quarantining without a backup', async t => {
+  const { userData } = await fixture(t)
+  const target = join(userData, 'unowned.json')
+  const original = Buffer.alloc(16)
+  await writeFile(target, original)
+
+  const result = await recoverAtomicWriteBackup(target, { canPublish: () => false })
+  assert.equal(result.action, 'unchanged')
+  assert.deepEqual(await readFile(target), original)
+  assert.deepEqual(await readdir(userData), ['unowned.json'])
+})
+
+test('startup rechecks ownership of a missing target after preparing its recovery bytes', async t => {
+  const { userData } = await fixture(t)
+  const target = join(userData, 'missing-settings.json')
+  const backup = target + '.bak-previous'
+  await writeFile(backup, '{"settings":"old"}')
+  let checked = 0
+
+  const result = await recoverAtomicWriteBackup(target, { canPublish: () => ++checked === 1 })
+  assert.equal(result.action, 'unchanged')
+  assert.equal(checked, 2)
+  assert.deepEqual(await readdir(userData), ['missing-settings.json.bak-previous'])
+})
+
+test('startup does not recreate a missing Home when its authority was withdrawn', async t => {
+  const { root } = await fixture(t)
+  const home = join(root, 'moved-home')
+  const backup = join(root, 'verified-marker.json')
+  await writeFile(backup, '{"owner":"prior-home"}')
+  const result = await recoverAtomicWriteBackup(join(home, 'marker.json'), {
+    canPublish: () => false,
+    extraBackupPaths: [backup],
+  })
+  assert.equal(result.action, 'unchanged')
+  await assert.rejects(stat(home), { code: 'ENOENT' })
+  assert.equal(await readFile(backup, 'utf8'), '{"owner":"prior-home"}')
+})
+
+test('startup defers publishing when an inspected backup changes before the target commit', async t => {
+  const { userData } = await fixture(t)
+  const target = join(userData, 'rotated-settings.json')
+  const backup = target + '.bak-previous'
+  await writeFile(backup, '{"settings":"old"}')
+  const result = await recoverAtomicWriteBackup(target, {
+    canPublish: async () => {
+      await writeFile(backup, '{"settings":"newer-backup"}')
+      return true
+    },
+  })
+  assert.equal(result.action, 'unchanged')
+  await assert.rejects(stat(target), { code: 'ENOENT' })
+  assert.equal(await readFile(backup, 'utf8'), '{"settings":"newer-backup"}')
+})
+
+for (const [linkError, concurrent] of [
+  ['ENOTSUP', false], ['ENOTSUP', true],
+  ...(process.platform === 'win32' ? [['EISDIR', false]] : []),
+]) {
+  test(`startup renames the complete backup after ${linkError}${concurrent ? ' only if the target is still missing' : ''}`, async t => {
+    const { userData } = await fixture(t)
+    const target = join(userData, 'atomic-settings.json')
+    const backup = target + '.bak-previous'
+    await writeFile(backup, '{"settings":"backup"}')
+    t.mock.method(fs, 'link', async (_source, destination) => {
+      if (concurrent) await writeFile(destination, '{"settings":"new"}', { flag: 'wx' })
+      throw Object.assign(new Error('hard links are unavailable'), { code: linkError })
+    })
+    t.mock.method(fs, 'copyFile', () => assert.fail('startup must never stream bytes into the final settings file'))
+    syncBuiltinESMExports()
+    t.after(() => {
+      t.mock.restoreAll()
+      syncBuiltinESMExports()
+    })
+
+    const outcome = await recoverAtomicWriteBackup(target)
+    assert.equal(outcome.action, concurrent ? 'unchanged' : 'restored-backup')
+    assert.equal(await readFile(target, 'utf8'), concurrent ? '{"settings":"new"}' : '{"settings":"backup"}')
+    assert.deepEqual(await readdir(userData), concurrent ? ['atomic-settings.json', 'atomic-settings.json.bak-previous'] : ['atomic-settings.json'])
+  })
+}
+
+for (const changed of ['backup', 'target']) {
+  test(`startup preserves same-size updates to the ${changed} with coarse file times`, async t => {
+    const { userData } = await fixture(t)
+    const target = join(userData, 'coarse-times.json')
+    const backup = target + '.bak-previous'
+    const original = '{"model":"old"}'
+    const updated = '{"model":"new"}'
+    const corrupt = Buffer.alloc(Buffer.byteLength(updated))
+    await writeFile(target, corrupt)
+    await writeFile(backup, original)
+    const path = changed === 'backup' ? backup : target
+    useCoarseFileTimes(t, path)
+
+    const outcome = await recoverAtomicWriteBackup(target, {
+      canPublish: async () => {
+        await writeFile(path, updated)
+        return true
+      },
+    })
+    assert.equal(outcome.action, 'unchanged')
+    assert.deepEqual(await readFile(path), Buffer.from(updated))
+    assert.deepEqual(await readFile(changed === 'backup' ? target : backup), changed === 'backup' ? corrupt : Buffer.from(original))
+  })
+}
+
+test('startup rechecks recovery against the state committed by an in-flight writer', { timeout: 5_000 }, async t => {
+  const { userData } = await fixture(t)
+  const target = join(userData, 'queued-settings.json')
+  const backup = target + '.bak-previous'
+  const previous = '{"settings":"backup"}'
+  await writeFile(target, Buffer.alloc(16))
+  await writeFile(backup, previous)
+  const entered = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  const validated = Promise.withResolvers()
+  const writer = runOrderedFileTransaction(target, async path => {
+    entered.resolve()
+    await release.promise
+    await writeFileAtomic(path, '{"settings":"committed"}', { mode: 0o600 })
+  })
+  await entered.promise
+  const recovery = recoverAtomicWriteBackup(target, {
+    validate: bytes => {
+      assert.equal(bytes.toString('utf8'), previous)
+      validated.resolve()
+      return true
+    },
+  })
+  await validated.promise
+  release.resolve()
+  await writer
+  assert.equal((await recovery).action, 'unchanged')
+  assert.equal(await readFile(target, 'utf8'), '{"settings":"committed"}')
+  assert.equal(await readFile(backup, 'utf8'), previous)
 })
 
 test('restores missing or NUL-filled target from valid sibling atomic-write backup', async t => {
@@ -99,9 +273,10 @@ for (const source of ['sibling', 'external']) {
     const backup = source === 'sibling' ? `${target}.bak-1` : join(root, 'saved-window-state.json')
     const original = Buffer.alloc(32)
     const validated = '{"width":800}\n'
-    const updated = '{"width":1024,"height":768}\n'
+    const updated = '{"width":900}\n'
     await writeFile(target, original)
     await writeFile(backup, validated)
+    useCoarseFileTimes(t, backup)
 
     const result = await recoverAtomicWriteBackup(target, {
       extraBackupPaths: source === 'external' ? [backup] : [],

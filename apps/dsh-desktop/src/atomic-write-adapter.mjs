@@ -26,10 +26,10 @@ async function replaceFile(path, content, options) {
 
 /** Keep the operation error, or a caller-acknowledged result, if SDK cleanup fails. */
 export async function withWritableFileLock(path, perform, {
-  dirMode, signal, withLock = withFileLock, isCommitted, onLockCleanupError,
+  dirMode, createParent = true, signal, withLock = withFileLock, isCommitted, onLockCleanupError,
 } = {}) {
   signal?.throwIfAborted()
-  await mkdir(dirname(path), { recursive: true, mode: dirMode })
+  if (createParent) await mkdir(dirname(path), { recursive: true, mode: dirMode })
   let outcome
   try {
     return await withLock(path, async () => {

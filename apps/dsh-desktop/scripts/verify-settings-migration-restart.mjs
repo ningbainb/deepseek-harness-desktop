@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -24,6 +24,8 @@ try {
   const marker = await migration.prepare()
   // Process exited after replacing settings but before it recorded PREPARED.
   await writeFile(migration.markerPath, JSON.stringify({ ...marker, state: 'PREPARING' }))
+  const interruptedSettings = Buffer.alloc(32)
+  await writeFile(join(home, 'settings.yaml'), interruptedSettings)
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     !/^(?:DSH_|DEEPSEEK|OPENAI|ANTHROPIC|BAI_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)|(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)(?:_|$)/iu.test(name)))
   app = await electron.launch({
@@ -44,8 +46,11 @@ try {
   assert.equal(committed?.state, 'COMMITTED')
   assert.equal(committed.backupId, marker.backupId)
   assert.equal(await readFile(join(home, 'community', 'backups', marker.migration, marker.backupId, 'settings.yaml'), 'utf8'), original)
+  const archived = (await readdir(home)).filter(name => /^settings\.yaml\.corrupt-\d+$/u.test(name))
+  assert.equal(archived.length, 1, 'startup archives the exact file damaged by the interrupted write')
+  assert.deepEqual(await readFile(join(home, archived[0])), interruptedSettings)
   assert.equal(parse(await readFile(join(home, 'settings.yaml'), 'utf8'))['llm-deepseek'].protocol, 'chat-completions')
-  console.log('Source Desktop resumed the interrupted migration, committed after full Runtime health, and retained the original settings backup.')
+  console.log('Source Desktop recovered damaged settings, kept their original bytes, and committed the resumed migration after Runtime health.')
 } finally {
   if (app) await closeIsolatedElectron(app)
   await rm(root, { recursive: true, force: true, maxRetries: 3 })

@@ -1,8 +1,9 @@
 import { constants } from 'node:fs'
-import { copyFile, link, lstat, mkdir, mkdtemp, open, realpath, rmdir, unlink, type FileHandle } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, open, realpath, rmdir, unlink, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
+import { publishExclusiveFile } from '../publish-exclusive-file.mjs'
 
 export async function commitStagedDownload(path: string, receive: (stagingFile: string) => Promise<number>): Promise<number> {
   await mkdir(dirname(path), { recursive: true })
@@ -17,7 +18,7 @@ export async function commitStagedDownload(path: string, receive: (stagingFile: 
       let byName = await lstatIfPresent(target)
       if (!byName) {
         if (overwriting) throw new Error('SFTP download destination disappeared during the transfer')
-        if (await publishNewFile(stagingFile, target)) return undefined
+        if (await publishExclusiveFile(stagingFile, target)) return undefined
         byName = await lstat(target)
       }
       if (!byName.isFile() && !byName.isSymbolicLink()) throw new Error('SFTP download destination is not a regular file')
@@ -48,23 +49,6 @@ function lstatIfPresent(path: string) {
     if (error.code !== 'ENOENT') throw error
     return undefined
   })
-}
-
-async function publishNewFile(stagingFile: string, target: string): Promise<boolean> {
-  try {
-    try {
-      await link(stagingFile, target)
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code
-      if (code !== 'EPERM' && code !== 'ENOTSUP' && code !== 'EOPNOTSUPP' && code !== 'ENOSYS') throw error
-      // Some removable or network file systems do not support hard links.
-      await copyFile(stagingFile, target, constants.COPYFILE_EXCL)
-    }
-    return true
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false
-    throw error
-  }
 }
 
 async function replaceContents(destination: FileHandle, stagingFile: string): Promise<void> {

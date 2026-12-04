@@ -160,6 +160,14 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'publish-exclusive-file.mjs',
+    source: 'shared/host/publish-exclusive-file.mjs',
+    targets: [
+      'apps/dsh-desktop/src/publish-exclusive-file.mjs',
+      'packages/dsh-ssh/src/publish-exclusive-file.mjs',
+    ],
+  },
+  {
     file: 'desktop-market-skin-state.mjs',
     source: 'shared/host/desktop-market-skin-state.mjs',
     targets: [

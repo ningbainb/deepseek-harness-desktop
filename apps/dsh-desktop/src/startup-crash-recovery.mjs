@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import { chmod, lstat, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdtemp, readdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { parse as parseYaml } from 'yaml'
-import { writeFileAtomic } from './atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writeFileAtomic } from './atomic-write-adapter.mjs'
 import { DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation } from './desktop-data-location-schema.mjs'
 import { listMigrationSettingsBackups } from './desktop-migration-backup.mjs'
 import { lstatIfPresent } from './profile-files.mjs'
+import { publishExclusiveFile } from './publish-exclusive-file.mjs'
 
 const BACKUP_INFIXES = Object.freeze(['.bak-', '.backup-', '.previous-'])
 
@@ -99,6 +100,23 @@ function sameFileVersion(before, after) {
     && before.mtimeMs === after.mtimeMs && before.ctimeMs === after.ctimeMs
 }
 
+async function readSameFile(path, info) {
+  if (!info?.isFile() || !sameFileVersion(info, await lstatIfPresent(path))) return undefined
+  try {
+    const bytes = await readFile(path)
+    return sameFileVersion(info, await lstatIfPresent(path)) ? bytes : undefined
+  } catch (error) {
+    if (error?.code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+async function matchesFile(path, info, bytes) {
+  if (!info) return !await lstatIfPresent(path)
+  // Coarse filesystem times can hide a same-size overwrite.
+  return (await readSameFile(path, info))?.equals(bytes) === true
+}
+
 async function publishBackup(targetPath, bytes, mode, previousMode) {
   // Windows cannot replace a read-only target in place. Restore that flag if the replacement fails.
   const readOnly = process.platform === 'win32' && previousMode !== undefined && !(previousMode & 0o200)
@@ -108,6 +126,25 @@ async function publishBackup(targetPath, bytes, mode, previousMode) {
   } catch (error) {
     if (readOnly) await chmod(targetPath, previousMode)
     throw error
+  }
+}
+
+async function publishMissingBackup(target, bytes, mode, stillCurrent) {
+  const directory = await mkdtemp(join(dirname(target), '.dsh-recovery-'))
+  const staging = join(directory, 'recovered')
+  try {
+    await writeFile(staging, bytes, { flag: 'wx', mode })
+    if (!await stillCurrent()) return false
+    return await publishExclusiveFile(staging, target, async (source, destination) => {
+      // An interrupted copy could leave nonzero invalid settings that the
+      // next boot would skip. Rename the complete file under the target lock.
+      if (!await stillCurrent()) return false
+      await rename(source, destination)
+      return true
+    })
+  } finally {
+    await unlink(staging).catch(() => {})
+    await rmdir(directory).catch(() => {})
   }
 }
 
@@ -132,10 +169,12 @@ export async function recoverAtomicWriteBackup(targetPath, {
     const info = await lstat(targetPath)
     if (info.isSymbolicLink()) return { action: 'skipped-symlink' }
     if (!info.isFile()) return { action: 'skipped-non-file' }
-    currentBytes = await readFile(targetPath)
     currentFile = info
+    currentBytes = await readSameFile(targetPath, currentFile)
+    if (currentBytes === undefined) return { action: 'unchanged' }
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error
+    if (currentFile) return { action: 'unchanged' }
   }
 
   if (currentFile) {
@@ -147,46 +186,63 @@ export async function recoverAtomicWriteBackup(targetPath, {
     }
   }
 
+  let verified
   for await (const candidate of recoveryCandidates(targetPath, extraBackupPaths)) {
-    let bytes
-    try {
-      bytes = await readFile(candidate.path)
-      if (!sameFileVersion(candidate.info, await lstatIfPresent(candidate.path))) continue
-    } catch {
-      continue
-    }
-    if (!validate(bytes)) continue
+    const bytes = await readSameFile(candidate.path, candidate.info).catch(() => undefined)
+    if (bytes === undefined || !validate(bytes)) continue
     try {
       if (candidate.verify && !await candidate.verify(bytes)) continue
     } catch {
       continue
     }
-    if (!sameFileVersion(currentFile, await lstatIfPresent(targetPath)) || (canPublish && !await canPublish())) return { action: 'unchanged' }
-    const previousMode = currentFile ? currentFile.mode & 0o777 : undefined
-    if (currentFile) {
-      await writeFile(`${targetPath}.corrupt-${now()}`, currentBytes, { flag: 'wx', mode: previousMode })
-      if (canPublish && (!await canPublish() || !sameFileVersion(currentFile, await lstatIfPresent(targetPath)))) {
-        return { action: 'unchanged' }
-      }
+    const observedInfo = await lstatIfPresent(candidate.path)
+    const observedBytes = await readSameFile(candidate.path, observedInfo).catch(() => undefined)
+    if (observedBytes === undefined) continue
+    // Hold the validated bytes independently of changes during validation,
+    // but defer if the backup is refreshed while waiting for publication.
+    verified = { candidate, bytes, observedInfo, observedBytes }
+    break
+  }
+
+  const quarantine = currentFile && ((quarantinePowerLoss && isPowerLossCorruptBytes(currentBytes)) || quarantineIfCorrupt)
+  if (!verified && !quarantine) return { action: 'unchanged' }
+
+  return runOrderedFileTransaction(targetPath, async target => {
+    // Validate ownership before looking at the directory entry, since the
+    // ownership check may itself wait on other writers.
+    const stillCurrent = async () => (!canPublish || await canPublish())
+      && (!verified || await matchesFile(verified.candidate.path, verified.observedInfo, verified.observedBytes))
+      && await matchesFile(target, currentFile, currentBytes)
+    if (!verified) {
+      const archive = `${target}.corrupt-${now()}`
+      const destination = await lstatIfPresent(archive) ? `${archive}-${randomUUID()}` : archive
+      if (!await stillCurrent()) return { action: 'unchanged' }
+      await rename(target, destination)
+      return { action: 'quarantined' }
     }
-    await publishBackup(targetPath, bytes, candidate.info.mode & 0o777, previousMode)
-    if (candidate.consume) {
-      // Recovery has committed. A refreshed or temporarily busy backup remains available.
-      const remaining = await lstatIfPresent(candidate.path).catch(() => undefined)
-      if (sameFileVersion(candidate.info, remaining)) await unlink(candidate.path).catch(() => {})
+    const { candidate, bytes } = verified
+    if (!await stillCurrent()) return { action: 'unchanged' }
+    const mode = candidate.info.mode & 0o777
+    if (currentFile) {
+      const previousMode = currentFile.mode & 0o777
+      await writeFile(`${target}.corrupt-${now()}`, currentBytes, { flag: 'wx', mode: previousMode })
+      if (!await stillCurrent()) return { action: 'unchanged' }
+      await publishBackup(target, bytes, mode, previousMode)
+    } else if (!await publishMissingBackup(target, bytes, mode, stillCurrent)) {
+      return { action: 'unchanged' }
+    }
+    if (candidate.consume && await matchesFile(candidate.path, candidate.info, bytes).catch(() => false)) {
+      // A refreshed or temporarily busy backup remains available.
+      await unlink(candidate.path).catch(() => {})
     }
     return { action: 'restored-backup', backup: candidate.name }
-  }
-
-  if (currentFile && ((quarantinePowerLoss && isPowerLossCorruptBytes(currentBytes)) || quarantineIfCorrupt)
-    && sameFileVersion(currentFile, await lstatIfPresent(targetPath))) {
-    const archive = `${targetPath}.corrupt-${now()}`
-    const destination = await lstatIfPresent(archive) ? `${archive}-${randomUUID()}` : archive
-    await rename(targetPath, destination)
-    return { action: 'quarantined' }
-  }
-
-  return { action: 'unchanged' }
+  }, {
+    createParent: !canPublish,
+    isCommitted: result => result.action === 'restored-backup' || result.action === 'quarantined',
+  }).catch(error => {
+    if (canPublish && error?.code === 'ENOENT') return { action: 'unchanged' }
+    throw error
+  })
 }
 
 /**
