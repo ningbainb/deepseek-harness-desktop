@@ -323,10 +323,14 @@
   line-height: 1.4;
 }
 .benefits span::before {
-  content: '✓';
-  color: var(--relay-success);
-  font-weight: 700;
-  font-size: 11px;
+  content: '';
+  flex: none;
+  box-sizing: border-box;
+  width: 5px;
+  height: 8px;
+  border: solid var(--relay-success);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
 }
 
 .connectingBanner {
