@@ -47,6 +47,25 @@ test('fuses separate channels within the allowed principal, workspace and live g
   }
 })
 
+test('keeps exact title and tag matches unique and respects indexed source filters', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-search-exact-'))
+  const index = new PrincipalIndex(root, 'alpha')
+  const document = { scope: 'global' as const, text: 'Other content', updatedAt: 1 }
+  try {
+    index.replace('knowledge', 'visible', '1', [
+      { ...document, id: 'both', title: 'Finding', tags: ['Finding', '|'] },
+      { ...document, id: 'tag-only', title: 'Other', tags: ['Finding'] },
+    ])
+    index.replace('knowledge', 'hidden', '1', [{ ...document, id: 'hidden', title: 'Finding' }])
+    const filter = { namespace: 'knowledge' as const, allowedSources: new Set(['visible']) }
+    expect(index.search('Finding', filter).map(row => row.id)).toEqual(['both', 'tag-only'])
+    expect(index.search('|', filter).map(row => row.id)).toEqual(['both'])
+  } finally {
+    index.close()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
 test('isolates corrupt SQLite and can repopulate from the authoritative source', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-search-recovery-'))
   const before = new PrincipalIndex(root, 'alpha')

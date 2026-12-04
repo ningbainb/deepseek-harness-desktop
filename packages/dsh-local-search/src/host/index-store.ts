@@ -140,6 +140,7 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 CREATE INDEX IF NOT EXISTS documents_source ON documents(namespace, source);
 CREATE INDEX IF NOT EXISTS documents_title ON documents(namespace, title_key);
+CREATE INDEX IF NOT EXISTS documents_tagged ON documents(namespace) WHERE tags_key <> '||';
 CREATE TABLE IF NOT EXISTS vector_dimensions_v2 (dimension INTEGER PRIMARY KEY);
 CREATE VIRTUAL TABLE IF NOT EXISTS content_fts USING fts5(
   title, tags, body, tokenize = 'unicode61 remove_diacritics 2'
@@ -439,9 +440,18 @@ export class PrincipalIndex {
       lists.keyword = rows.map(row => readRow(row as unknown as DocumentRow))
     }
     if (key) {
-      const rows = db.prepare(`SELECT d.payload FROM documents d WHERE ${clause}
-        AND (d.title_key = ? OR instr(d.tags_key, ?) > 0)
-        ORDER BY d.updated_at DESC, d.id LIMIT 50`).all(...args, key, '|' + key.replaceAll('|', '') + '|')
+      const tag = '|' + key.replaceAll('|', '') + '|'
+      // Match titles via the title index and skip untagged rows for an ordinary tag.
+      // A pipe-only query must still consider the legacy empty tag encoding.
+      const tagged = tag === '||' ? '' : " AND tags_key <> '||'"
+      const rows = db.prepare(`WITH exact_rows AS (
+        SELECT rowid FROM documents WHERE namespace = ? AND title_key = ?
+        UNION
+        SELECT rowid FROM documents WHERE namespace = ?${tagged} AND instr(tags_key, ?) > 0
+      )
+      SELECT d.payload FROM exact_rows JOIN documents d ON d.rowid = exact_rows.rowid
+      WHERE ${clause} ORDER BY d.updated_at DESC, d.id LIMIT 50`)
+        .all(filter.namespace, key, filter.namespace, tag, ...args)
       lists.tags = rows.map(row => readRow(row as unknown as DocumentRow)).filter(row => isExact(row, key))
     }
     if (vector) lists.vector = this.queryVectors(db, clause, args, vector)
