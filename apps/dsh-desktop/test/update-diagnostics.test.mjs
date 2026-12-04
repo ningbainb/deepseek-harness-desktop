@@ -52,22 +52,49 @@ test('update failure classification keeps structured evidence ahead of message f
   })
 })
 
+test('SDK digest errors and missing release checksums use their existing wire categories', () => {
+  const mismatch = diagnostic({ stage: 'download', error: { code: 'ERR_CHECKSUM_MISMATCH' } })
+  assert.equal(mismatch.stage, 'verify')
+  assert.equal(mismatch.error_type, 'checksum')
+  assert.equal(mismatch.error_code, 'ERR_UPDATER_CHECKSUM_MISMATCH')
+
+  const missing = diagnostic({ stage: 'download', error: {
+    code: 'ERR_UPDATER_NO_CHECKSUM', message: 'Update info does not contain a sha512 checksum',
+  } })
+  assert.equal(missing.stage, 'download')
+  assert.equal(missing.error_type, 'metadata')
+  assert.equal(missing.error_code, 'ERR_UPDATER_INVALID_UPDATE_INFO')
+})
+
+test('known wire codes must agree with their category, while legacy text inference is retained', () => {
+  const reset = diagnostic()
+  assert.equal(validUpdateDiagnostic({ ...reset, error_type: 'permission' }), false)
+  assert.equal(validUpdateDiagnostic({ ...reset, error_code: 'HTTP_429' }), false)
+  const inferred = diagnostic({ error: new Error('connection reset') })
+  assert.equal(inferred.error_code, 'unknown')
+  assert.equal(inferred.error_type, 'network')
+  assert.equal(validUpdateDiagnostic(inferred), true)
+})
+
 test('controller preserves attempt identity across download, verification and terminal error without progress log spam', async () => {
-  const updater = new EventEmitter(), logs = [], events = []
+  const updater = new EventEmitter(), logs = [], events = [], failures = []
   updater.checkForUpdates = async () => {}
   updater.downloadUpdate = async () => {}
   const recorder = new ProductMetricsRecorder({ client: { record(name, value) { events.push({ name, ...value }) } } })
-  const controller = new DesktopUpdateController({ updater, enabled: true, currentVersion: '3.3.0', log: line => logs.push(line), setTimeoutFn: () => 0, setIntervalFn: () => 0 })
+  const controller = new DesktopUpdateController({ updater, enabled: true, currentVersion: '3.3.0', log: line => logs.push(line), setTimeoutFn: () => 0, setIntervalFn: () => 0,
+    scheduleStore: { recordFailure: (channel, type) => failures.push({ channel, type }) } })
   controller.on('status', status => recorder.observeUpdateStatus(status)); controller.start()
   try {
     await controller.check({ manual: true })
     const attempt = controller.getStatus().update.attempt_id
     updater.emit('update-available', { version: '3.4.0' }); await tick()
     for (let percent = 1; percent < 90; percent++) updater.emit('download-progress', { percent })
-    updater.emit('error', Object.assign(new Error('private checksum failure'), { code: 'ERR_UPDATER_CHECKSUM_MISMATCH' })); await tick()
+    updater.emit('error', Object.assign(new Error('private download failure'), { code: 'ERR_CHECKSUM_MISMATCH' })); await tick()
     const failure = events.find(row => row.name === 'update_error')
     assert.equal(failure.update.attempt_id, attempt); assert.equal(failure.update.stage, 'verify')
     assert.equal(failure.update.target_version, '3.4.0'); assert.equal(failure.detail, 'manual')
+    assert.equal(failure.update.error_code, 'ERR_UPDATER_CHECKSUM_MISMATCH')
+    assert.deepEqual(failures, [{ channel: 'stable', type: failure.update.error_type }])
     assert.equal(logs.filter(line => line.startsWith('[update-diagnostic]')).length, 3)
     await controller.check()
     assert.notEqual(controller.getStatus().update.attempt_id, attempt)

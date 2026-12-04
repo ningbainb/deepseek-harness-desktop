@@ -584,6 +584,7 @@ test('installer launch timeout restores the runtime instead of leaving a stopped
   assert.equal(recoveries, 1)
   assert.equal(harness.controller.getStatus().phase, 'error')
   assert.match(harness.controller.getStatus().message, /launch timeout/)
+  assert.equal(harness.controller.getStatus().update.error_code, 'UPDATE_INSTALL_LAUNCH_TIMEOUT')
   harness.controller.dispose()
 })
 
@@ -840,6 +841,7 @@ test('hung install preparation exits with a bounded error and recovery callback'
   assert.equal(recoveries, 1)
   assert.equal(harness.controller.getStatus().phase, 'error')
   assert.match(harness.controller.getStatus().message, /update preparation did not finish before the timeout \(10ms\)/u)
+  assert.equal(harness.controller.getStatus().update.error_code, 'UPDATE_PREPARATION_TIMEOUT')
   harness.controller.dispose()
 })
 

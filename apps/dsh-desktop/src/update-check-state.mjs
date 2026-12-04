@@ -1,6 +1,7 @@
 import { runOrderedFileTransaction, writePrivateJson } from './atomic-write-adapter.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
 import { DEFAULT_UPDATE_CHANNEL, UPDATE_CHANNELS } from './release-channel-contract.mjs'
+import { isUpdateFailureType } from './update-diagnostics.mjs'
 
 export const UPDATE_CHECK_SUCCESS_INTERVAL_MS = 6 * 60 * 60 * 1000
 export const UPDATE_CHECK_OFFLINE_RETRY_MS = 60 * 60 * 1000
@@ -19,22 +20,6 @@ const SERVICE_BACKOFF_MS = Object.freeze([
 ])
 const LOCAL_BACKOFF_MS = Object.freeze([24 * 60 * 60 * 1000])
 const CHANNELS = new Set(UPDATE_CHANNELS)
-const FAILURE_TYPES = new Set([
-  'network',
-  'timeout',
-  'http',
-  'rate_limit',
-  'metadata',
-  'checksum',
-  'signature',
-  'permission',
-  'file_busy',
-  'disk_full',
-  'prepare_timeout',
-  'launch_timeout',
-  'cancelled',
-  'unknown',
-])
 
 function timestamp(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : undefined
@@ -49,7 +34,7 @@ function cadenceFields(value) {
     lastAttemptAt: timestamp(value?.lastAttemptAt) ?? null,
     lastSuccessAt: timestamp(value?.lastSuccessAt) ?? null,
     nextAutomaticCheckAt: timestamp(value?.nextAutomaticCheckAt) ?? 0,
-    lastFailureType: FAILURE_TYPES.has(value?.lastFailureType) ? value.lastFailureType : null,
+    lastFailureType: isUpdateFailureType(value?.lastFailureType) ? value.lastFailureType : null,
     lastDeferralReason: value?.lastDeferralReason === 'offline' ? 'offline' : null,
   }
 }
@@ -130,7 +115,7 @@ export class DesktopUpdateCheckStore {
   }
 
   recordFailure(channel = DEFAULT_UPDATE_CHANNEL, errorType = 'unknown') {
-    const safeType = FAILURE_TYPES.has(errorType) ? errorType : 'unknown'
+    const safeType = isUpdateFailureType(errorType) ? errorType : 'unknown'
     return this.#update(channel, (state, now) => {
       const consecutiveFailures = Math.min(100, state.consecutiveFailures + 1)
       const base = backoffFor(safeType, consecutiveFailures)

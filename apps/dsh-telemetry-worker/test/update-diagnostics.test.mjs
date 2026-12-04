@@ -34,6 +34,8 @@ test('wire rejects raw details, inconsistent versions, unknown fields and invali
   for (const invalid of [
     { ...event, update: { ...event.update, raw: 'private' } },
     { ...event, update: { ...event.update, error_code: 'private error message' } },
+    { ...event, update: { ...event.update, error_code: 'HTTP_429' } },
+    { ...event, update: { ...event.update, error_type: 'metadata' } },
     { ...event, update: { ...event.update, source_version: '3.2.0' } },
     { ...event, name: 'app_launch', outcome: 'started', detail: 'normal' },
     { ...event, update: { ...event.update, error_type: 'none', error_code: 'none' } },

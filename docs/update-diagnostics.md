@@ -31,6 +31,8 @@ node apps/dsh-desktop/scripts/diagnose-update-log.mjs 'D:\support\runtime.log' '
 
 同一次检查及其下载备用线路使用相同尝试 ID；下一次检查是新尝试。安装前回执把原尝试 ID 保留到目标版本启动。`update_completed` 表示目标 Desktop 已启动，不代表主 Runtime 或项目已健康运行。
 
+已知错误码与错误类别须一致。发布元数据中缺少校验值归为元数据错误，下载内容与预期摘要不一致归为校验失败。旧日志使用 `unknown` 错误码时，仍可保留按错误文本推断出的类别。
+
 失败优先上报，在原有 `analytics_failure` 行内保存诊断 JSON；按尝试 ID 与阶段幂等写入，无新增明细行或二级索引。成功阶段进入 Analytics Engine，本地结构化日志使用 `[update-diagnostic]` 前缀，下载进度不会逐次写结构化日志。统计发送、日志写入及 D1/AE 故障不能改变更新结果。安装准备只限时发送待上报数据，保留安装器启动失败的上报能力。
 
 AE 第 17 个 blob 保存更新诊断，不改变既有汇总的分组维度；字段和批大小受严格限制，并核对了 Cloudflare 的每点最多 20 个 blob、合计 16 KiB 限制。[官方限制](https://developers.cloudflare.com/analytics/analytics-engine/limits/)

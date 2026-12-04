@@ -1325,6 +1325,7 @@
         "desktop-repair-budget-and-diagnostics-survive-process-restart",
         "update-failure-stage-and-code-diagnostics",
         "update-failure-prefers-structured-status-and-machine-code-over-message",
+        "update-diagnostic-code-and-category-are-shared-with-worker-and-cooldown",
         "update-attempt-receipt-correlation",
         "product-analytics-profile-identity-is-stable-across-concurrent-initialization",
         "update-completion-receipt-is-consumed-once-without-removing-newer-requests",

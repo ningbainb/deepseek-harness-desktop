@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
-import { classifyUpdateError, updateDiagnostic } from './update-diagnostics.mjs'
+import { classifyUpdateError, UPDATE_TIMEOUT_CODES, updateDiagnostic } from './update-diagnostics.mjs'
 import { applyElectronProxyConfiguration } from './network-proxy.mjs'
 
 import { emitBestEffort } from './best-effort-events.mjs'
@@ -373,7 +373,9 @@ export class DesktopUpdateController extends EventEmitter {
         const resetTimeout = () => {
           if (timer) this.clearTimeoutFn(timer)
           timer = this.setTimeoutFn(() => {
-            const error = new Error(`update preparation did not finish before the timeout (${this.installPreparationTimeoutMs}ms)`)
+            const error = Object.assign(new Error(`update preparation did not finish before the timeout (${this.installPreparationTimeoutMs}ms)`), {
+              code: UPDATE_TIMEOUT_CODES.preparation,
+            })
             preparationAbort.abort(error)
           }, this.installPreparationTimeoutMs)
           this.installPreparationTimer = timer
@@ -401,7 +403,10 @@ export class DesktopUpdateController extends EventEmitter {
       if (!this.installing || this.installOperation !== installOperation) return false
       this.installTimer = this.setTimeoutFn(() => {
         if (this.installOperation !== installOperation) return
-        void this.#handleError(new Error('update installer did not start before the launch timeout'), true)
+        const error = Object.assign(new Error('update installer did not start before the launch timeout'), {
+          code: UPDATE_TIMEOUT_CODES.launch,
+        })
+        void this.#handleError(error, true)
       }, this.installLaunchTimeoutMs)
       this.installTimer?.unref?.()
       return true
