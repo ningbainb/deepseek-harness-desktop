@@ -61,6 +61,7 @@ const LINEAR_PHASES = Object.freeze([
   'COMMITTED',
 ])
 const LINEAR_NEXT = new Map(LINEAR_PHASES.slice(0, -1).map((phase, index) => [phase, LINEAR_PHASES[index + 1]]))
+const STAGING_ONLY_PHASES = new Set(LINEAR_PHASES.slice(0, LINEAR_PHASES.indexOf('RUNTIME_STOPPING')))
 const ID_PATTERN = /^tx-[a-f0-9-]{36}$/u
 const ACTIVE_FILE = 'active.json'
 const CLEANUP_FILE_PREFIX = '.cleanup-'
@@ -437,8 +438,7 @@ export class PluginStagingManager {
     const rollback = phase === 'ROLLING_BACK'
       && !TERMINAL_PHASES.has(journal.phase)
     const rolledBack = phase === 'ROLLED_BACK' && journal.phase === 'ROLLING_BACK'
-    const failedBeforeActivation = phase === 'FAILED'
-      && LINEAR_PHASES.indexOf(journal.phase) <= LINEAR_PHASES.indexOf('RUNTIME_STOPPING')
+    const failedBeforeActivation = phase === 'FAILED' && STAGING_ONLY_PHASES.has(journal.phase)
     if (phase !== expected && !rollback && !rolledBack && !failedBeforeActivation) {
       throw new Error(`plugin transaction cannot advance from ${journal.phase} to ${phase}`)
     }
@@ -524,7 +524,7 @@ export class PluginStagingManager {
   async #cancel(transactionId) {
     const journal = await this.#readActive()
     if (journal?.transactionId !== assertTransactionId(transactionId)) return false
-    if (['OLD_ENV_ARCHIVED', 'NEW_ENV_ACTIVATED', 'MANAGED_LINKS_REPAIRED', 'RUNTIME_STARTING', 'RUNTIME_HEALTHY'].includes(journal.phase)) {
+    if (!STAGING_ONLY_PHASES.has(journal.phase)) {
       throw new Error('an activated plugin transaction must be rolled back through its profile archive')
     }
     await this.#advance(transactionId, 'FAILED')

@@ -984,12 +984,15 @@ export class PluginManager {
     })
   }
 
-  prepareMany(rawSpecs, { allowUnknown = false, enabledNames } = {}) {
+  prepareMany(rawSpecs, { allowUnknown = false, enabledNames, validateCandidates } = {}) {
     return this.#enqueue(async () => {
       if (!Array.isArray(rawSpecs) || rawSpecs.length === 0) {
         throw new TypeError('plugin batch must contain at least one package spec')
       }
       if (typeof allowUnknown !== 'boolean') throw new TypeError('allowUnknown must be a boolean')
+      if (validateCandidates !== undefined && typeof validateCandidates !== 'function') {
+        throw new TypeError('batch candidate validation must be a function')
+      }
       if (enabledNames !== undefined && (!Array.isArray(enabledNames) || enabledNames.some((name) => typeof name !== 'string'))) {
         throw new TypeError('enabled plugin names must be an array of package names')
       }
@@ -1038,8 +1041,8 @@ export class PluginManager {
           version: candidate.version,
           spec: `${parsed.name}@${candidate.version}`,
           integrity,
-          manifest: candidate,
-          compatibility,
+          bundle: typeof candidate.dsh?.bundle?.patch === 'string',
+          status: compatibility.status,
         })
       })).finally(() => queuedManifests.abort())
 
@@ -1050,6 +1053,8 @@ export class PluginManager {
         }
       }
 
+      Object.freeze(candidates)
+      if (validateCandidates !== undefined) await validateCandidates(candidates)
       await this.#runPnpm(['store', 'add', ...candidates.map((candidate) => candidate.spec)])
       const previous = await readInstalledManifests(this.profileDir, candidates.map((candidate) => candidate.name))
       const staging = await this.#prepareStagedInstall(candidates, {
@@ -1057,7 +1062,7 @@ export class PluginManager {
         enabledNames: enabledSet,
       })
       return Object.freeze({
-        items: Object.freeze(candidates),
+        items: candidates,
         ...(staging === undefined ? {} : {
           staging,
           previousVersions: Object.freeze(Object.fromEntries(candidates.map((candidate) => [
@@ -1875,8 +1880,6 @@ function validatePreparedBatchItem(item) {
     version: item.version,
     spec: item.spec,
     integrity: item.integrity,
-    ...(item.manifest === undefined ? {} : { manifest: item.manifest }),
-    ...(item.compatibility === undefined ? {} : { compatibility: item.compatibility }),
   })
 }
 

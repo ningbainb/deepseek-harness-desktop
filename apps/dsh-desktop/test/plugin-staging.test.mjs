@@ -280,6 +280,8 @@ test('a rollback conflict after health remains a rollback decision on restart', 
 
   const reopened = new PluginStagingManager({ profileDir: value.profileDir, transactionRoot: value.transactionRoot })
   assert.equal((await reopened.list())[0].phase, 'ROLLING_BACK')
+  await assert.rejects(reopened.advance(transaction.transactionId, 'FAILED'), /cannot advance/u)
+  await assert.rejects(reopened.cancel(transaction.transactionId), /must be rolled back/u)
   assert.equal((await reopened.recover()).blocked, true)
   assert.equal(await readFile(path, 'utf8'), protectedEdit)
   await assert.doesNotReject(lstat(reopened.backupDirectory(transaction.transactionId)))
@@ -557,31 +559,35 @@ test('one persistent writer lock rejects concurrent mutations and stale staging 
   }
 })
 
-test('restart recovery restores a profile interrupted immediately after archive', async () => {
-  const value = await fixture()
-  try {
-    const originalManifest = await readFile(join(value.profileDir, 'package.json'), 'utf8')
-    const staged = await prepareChangedStage(value)
-    const transactionArchive = new UserPluginArchive({
-      profileDir: value.profileDir,
-      archiveDir: value.manager.backupDirectory(staged.transactionId),
-    })
-    await transactionArchive.begin({ operation: 'plugin-install', nodeModulesTransfer: 'move' })
-    await value.manager.advance(staged.transactionId, 'RUNTIME_STOPPING')
-    await value.manager.advance(staged.transactionId, 'OLD_ENV_ARCHIVED')
-    const recoveredManager = new PluginStagingManager({
-      profileDir: value.profileDir,
-      transactionRoot: value.transactionRoot,
-    })
-    const stagingResult = await recoveredManager.recover({ profileArchive: value.profileArchive })
-    assert.equal(stagingResult.previousPhase, 'OLD_ENV_ARCHIVED')
-    assert.equal(stagingResult.outcome, 'rolled-back')
-    assert.equal(await readFile(join(value.profileDir, 'package.json'), 'utf8'), originalManifest)
-    assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
-  } finally {
-    await rm(value.root, { recursive: true, force: true })
-  }
-})
+for (const phase of ['RUNTIME_STOPPING', 'OLD_ENV_ARCHIVED']) {
+  test(`cancellation at ${phase} preserves the archived profile for restart recovery`, async () => {
+    const value = await fixture()
+    try {
+      const originalManifest = await readFile(join(value.profileDir, 'package.json'), 'utf8')
+      const staged = await prepareChangedStage(value)
+      const transactionArchive = new UserPluginArchive({
+        profileDir: value.profileDir,
+        archiveDir: value.manager.backupDirectory(staged.transactionId),
+      })
+      await value.manager.advance(staged.transactionId, 'RUNTIME_STOPPING')
+      await transactionArchive.begin({ operation: 'plugin-install', nodeModulesTransfer: 'move' })
+      if (phase === 'OLD_ENV_ARCHIVED') await value.manager.advance(staged.transactionId, phase)
+      await assert.rejects(staged.cancel(), /must be rolled back/u)
+      assert.equal((await transactionArchive.getState()).active?.phase, 'archived')
+      const recoveredManager = new PluginStagingManager({
+        profileDir: value.profileDir,
+        transactionRoot: value.transactionRoot,
+      })
+      const stagingResult = await recoveredManager.recover({ profileArchive: value.profileArchive })
+      assert.equal(stagingResult.previousPhase, phase)
+      assert.equal(stagingResult.outcome, 'rolled-back')
+      assert.equal(await readFile(join(value.profileDir, 'package.json'), 'utf8'), originalManifest)
+      assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
+    } finally {
+      await rm(value.root, { recursive: true, force: true })
+    }
+  })
+}
 
 test('restart recovery reports a damaged staged archive without clearing either transaction', async () => {
   const value = await fixture()

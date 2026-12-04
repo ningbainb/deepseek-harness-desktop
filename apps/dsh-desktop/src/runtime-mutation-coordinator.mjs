@@ -117,9 +117,8 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
   /**
    * Put the Runtime back the way it was.
    *
-   * Transactions are rolled back in the caller's declared order, not reversed:
-   * the preset path stages config before packages and must unwind in that same
-   * order, and changing it here would silently alter recovery behaviour.
+   * Transactions are rolled back in the caller's declared order. Preset
+   * imports restore configuration before restoring the dependency profile.
    *
    * @returns {Promise<{ recovered: boolean, error: Error }>}
    */
@@ -188,7 +187,7 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
    * @param {(prepared: unknown) => Promise<unknown>} [mutation.afterApply]
    *   runs with the returned rollback handles available, before profile repair
    * @param {(prepared: unknown) => Promise<void>} [mutation.abandon]
-   *   releases prepared staging when Runtime never reaches the stopped state
+   *   releases prepared staging before apply returns its rollback handles
    * @param {(plan: object|undefined) => Promise<unknown>} [mutation.finalize]
    *   runs after the Runtime is back and every transaction has committed
    * @param {(plan: object|undefined) => Promise<void>} [mutation.onRecovered]
@@ -214,8 +213,8 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
     const prepared = typeof prepare === 'function' ? await prepare() : undefined
     // Stopping is outside the try: if the Runtime never went down there is
     // nothing to restore, and the caller must see the stop failure itself.
-    onRuntimeEvent?.('stopping')
     try {
+      onRuntimeEvent?.('stopping')
       await controller.stop()
     } catch (error) {
       if (typeof abandon !== 'function') throw error
@@ -232,8 +231,11 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
     }
 
     let plan
+    let applyReturned = false
     try {
-      plan = normalizeMutationPlan(await apply(prepared))
+      const applied = await apply(prepared)
+      applyReturned = true
+      plan = normalizeMutationPlan(applied)
       if (afterApply) await afterApply(prepared)
       const manifestOwners = plan?.transactions.filter(transaction => typeof transaction.recordManifestPublication === 'function') ?? []
       if (manifestOwners.length === 0) await ensureProfile()
@@ -257,7 +259,10 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
         await transaction.commit?.()
       }
     } catch (error) {
-      const { recovered, error: thrown } = await restore({ plan, error, label, onRuntimeEvent })
+      const recoveryPlan = !applyReturned && typeof abandon === 'function'
+        ? { transactions: [{ rollback: () => abandon(prepared) }] }
+        : plan
+      const { recovered, error: thrown } = await restore({ plan: recoveryPlan, error, label, onRuntimeEvent })
       if (recovered && typeof onRecovered === 'function') {
         try {
           await onRecovered(plan)

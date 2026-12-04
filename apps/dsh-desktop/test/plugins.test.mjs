@@ -726,6 +726,7 @@ test('prepareMany uses the registry limit for distinct exact candidates and pref
           return Response.json({
             name,
             version,
+            readme: 'unneeded after compatibility assessment',
             dist: { integrity: `sha512-${name.endsWith('/first') ? 'Zmlyc3Q=' : 'c2Vjb25k'}` },
             dsh: { bundle: { patch: './cordis.patch.yml' } },
             peerDependencies: { '@deepseek-ai/cordis': '^4.0.1' },
@@ -734,16 +735,34 @@ test('prepareMany uses the registry limit for distinct exact candidates and pref
       }),
       runner: async ({ args }) => { calls.push(args) },
     })
-    const prepared = await manager.prepareMany([
+    const specs = [
       '@community/first@2.0.0',
       '@community/first@2.0.0',
       '@community/second@3.0.0',
-    ])
+    ]
+    let verified
+    const prepared = await manager.prepareMany(specs, {
+      validateCandidates(items) {
+        assert.deepEqual(calls, [])
+        verified = items
+      },
+    })
     assert.deepEqual(fetched, [
       ['@community/first', '2.0.0'],
       ['@community/second', '3.0.0'],
     ])
     assert.equal(peak, 1)
+    assert.equal(verified, prepared.items)
+    assert.deepEqual(prepared.items[0], {
+      name: '@community/first',
+      version: '2.0.0',
+      spec: '@community/first@2.0.0',
+      integrity: 'sha512-Zmlyc3Q=',
+      bundle: true,
+      status: 'compatible',
+    })
+    assert.equal(Object.isFrozen(prepared.items[0]), true)
+    assert.equal(Object.isFrozen(prepared.items), true)
     assert.deepEqual(prepared.items.map((item) => item.spec), [
       '@community/first@2.0.0',
       '@community/second@3.0.0',
@@ -754,6 +773,11 @@ test('prepareMany uses the registry limit for distinct exact candidates and pref
       '@community/first@2.0.0',
       '@community/second@3.0.0',
     ]])
+    const mismatchedLock = new Error('batch rejected by the reviewed preset lock')
+    await assert.rejects(manager.prepareMany(specs, {
+      validateCandidates() { throw mismatchedLock },
+    }), error => error === mismatchedLock)
+    assert.equal(calls.length, 1)
     await assert.rejects(
       manager.prepareMany(['@community/first@1.0.0', '@community/first@2.0.0']),
       /conflicting duplicate/u,

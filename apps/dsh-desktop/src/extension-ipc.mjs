@@ -620,6 +620,31 @@ export function registerExtensionIpc({
     }))
   }
 
+  const prepareEnvironmentImport = async (operation, specs, options, stageConfig) => {
+    emitProgress(operation, 'preparing', { total: specs.length })
+    const prepared = specs.length === 0 ? undefined : await pluginManager.prepareMany(specs, options)
+    try {
+      emitProgress(operation, 'prefetched', { total: prepared?.items.length ?? 0 })
+      return { prepared, configTransaction: await stageConfig() }
+    } catch (error) {
+      try {
+        await prepared?.staging?.cancel?.()
+      } catch (cleanupError) {
+        throw new Error(`${operation} preparation failed and plugin staging cleanup failed`, {
+          cause: new AggregateError([error, cleanupError]),
+        })
+      }
+      throw error
+    }
+  }
+
+  const abandonEnvironmentImport = async ({ prepared, configTransaction }, message) => {
+    const errors = []
+    try { await configTransaction.rollback() } catch (error) { errors.push(error) }
+    try { await prepared?.staging?.cancel?.() } catch (error) { errors.push(error) }
+    if (errors.length > 0) throw new AggregateError(errors, message)
+  }
+
   const importPreset = (request) => {
     if (
       request === null
@@ -639,38 +664,28 @@ export function registerExtensionIpc({
     return enqueuePluginMutation(() => mutation().run({
       label: 'preset import',
       onRuntimeEvent: (event) => emitProgress('preset-import', event),
-      prepare: async () => {
+      prepare: () => {
         const record = presetService.resolvePlan(request.id)
         planRecord = record
         const specs = presetService.packageSpecs(record, request.decisions.packages)
-        emitProgress('preset-import', 'preparing', { total: specs.length })
-        const prepared = specs.length === 0
-          ? undefined
-          : await pluginManager.prepareMany(specs, { allowUnknown: false })
-        if (prepared) presetService.verifyPreparedPackages(record, prepared)
-        emitProgress('preset-import', 'prefetched', { total: prepared?.items.length ?? 0 })
-        const configTransaction = await presetService.stageConfig(record, {
+        return prepareEnvironmentImport('preset-import', specs, {
+          allowUnknown: false,
+          validateCandidates: items => presetService.verifyPackageCandidates(record, items),
+        }, () => presetService.stageConfig(record, {
           settings: request.decisions.settings,
           taskTemplates: request.decisions.taskTemplates,
           skills: request.decisions.skills,
-        })
-        return { prepared, configTransaction }
+        }))
       },
-      abandon: async ({ prepared, configTransaction }) => {
-        const errors = []
-        try { await configTransaction.rollback() } catch (error) { errors.push(error) }
-        try { await prepared?.staging?.cancel?.() } catch (error) { errors.push(error) }
-        if (errors.length > 0) throw new AggregateError(errors, 'preset staging cleanup failed')
-      },
+      abandon: prepared => abandonEnvironmentImport(prepared, 'preset staging cleanup failed'),
       apply: async ({ prepared, configTransaction }) => {
         emitProgress('preset-import', 'applying')
         const packageTransaction = prepared
           ? await pluginManager.applyPreparedBatch(prepared)
           : undefined
         return {
-          // Declared order is the unwind order: config is staged before the
-          // packages and must therefore unwind before them. This preserves the
-          // pre-3.1.0 recovery behaviour exactly.
+          // Restore configuration before dependencies so both are ready for
+          // the previous Runtime.
           transactions: [configTransaction, packageTransaction].filter(Boolean),
           // Package commit owns the durable dependency decision and can still
           // fail before that point. Configuration commit runs only after that
@@ -1405,22 +1420,12 @@ export function registerExtensionIpc({
     return enqueuePluginMutation(() => mutation().run({
       label: 'web profile migration',
       onRuntimeEvent: (event) => emitProgress('profile-migration', event),
-      prepare: async () => {
+      prepare: () => {
         const selection = migrationService.resolveSelection(request.id, request.names, { allowUnknown: request.allowUnknown })
-        emitProgress('profile-migration', 'preparing', { total: selection.specs.length })
-        const prepared = selection.specs.length === 0
-          ? undefined
-          : await pluginManager.prepareMany(selection.specs, { allowUnknown: request.allowUnknown })
-        emitProgress('profile-migration', 'prefetched', { total: prepared?.items.length ?? 0 })
-        const configTransaction = await migrationService.stageConfig(selection.record, selection.names)
-        return { prepared, configTransaction }
+        return prepareEnvironmentImport('profile-migration', selection.specs, { allowUnknown: request.allowUnknown },
+          () => migrationService.stageConfig(selection.record, selection.names))
       },
-      abandon: async ({ prepared, configTransaction }) => {
-        const errors = []
-        try { await configTransaction.rollback() } catch (error) { errors.push(error) }
-        try { await prepared?.staging?.cancel?.() } catch (error) { errors.push(error) }
-        if (errors.length > 0) throw new AggregateError(errors, 'profile migration staging cleanup failed')
-      },
+      abandon: prepared => abandonEnvironmentImport(prepared, 'profile migration staging cleanup failed'),
       apply: async ({ prepared, configTransaction }) => {
         emitProgress('profile-migration', 'applying')
         const packageTransaction = prepared

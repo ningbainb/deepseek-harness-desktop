@@ -354,21 +354,21 @@ export class PresetService {
     return record
   }
 
-  verifyPreparedPackages(record, prepared) {
-    if (prepared === null || typeof prepared !== 'object' || !Array.isArray(prepared.items)) {
+  verifyPackageCandidates(record, items) {
+    if (!Array.isArray(items)) {
       throw new TypeError('prepared preset packages are invalid')
     }
     const expected = new Map(record.parsed.packages.map((item) => [item.name, item]))
     const seen = new Set()
-    for (const item of prepared.items) {
+    for (const item of items) {
       const lock = expected.get(item.name)
       if (
         lock === undefined
         || seen.has(item.name)
         || item.version !== lock.version
         || item.integrity !== lock.integrity
-        || typeof item.manifest?.dsh?.bundle?.patch !== 'string'
-        || item.compatibility?.status !== 'compatible'
+        || item.bundle !== true
+        || item.status !== 'compatible'
       ) {
         throw new Error(`prepared package does not match the reviewed Preset lock: ${String(item?.name ?? 'unknown')}`)
       }

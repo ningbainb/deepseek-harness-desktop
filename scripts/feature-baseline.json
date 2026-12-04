@@ -1567,6 +1567,8 @@
         "plugin-diagnostic-replacement-keeps-the-last-complete-snapshot-readable",
         "plugin-restore-settlement-preserves-newer-recovery-state-and-profile-bytes",
         "dock-web-profile-migration-preserves-earlier-config-and-checks-latest-bytes",
+        "desktop-preset-checks-exact-candidates-before-prefetch-and-import-preparation-releases-staging",
+        "desktop-plugin-preactivation-failure-releases-staging-without-discarding-recovery-archives",
         "plugin-diagnostics-use-loaded-inventory",
         "collaboration-deep-link-single-window",
         "collaboration-unified-page",

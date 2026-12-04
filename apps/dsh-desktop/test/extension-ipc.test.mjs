@@ -1335,7 +1335,11 @@ test('preset file selection returns only a preview token and confirmed import us
     },
     resolvePlan: (id) => { assert.equal(id, record.id); return record },
     packageSpecs: () => ['@community/example@2.0.0'],
-    verifyPreparedPackages: () => true,
+    verifyPackageCandidates(plan, items) {
+      assert.equal(plan, record)
+      assert.deepEqual(items, [{ name: '@community/example', version: '2.0.0' }])
+      calls.push('verify-candidates')
+    },
     stageConfig: async () => ({
       apply: async () => calls.push('config-apply'),
       commit: async () => calls.push('config-commit'),
@@ -1359,7 +1363,11 @@ test('preset file selection returns only a preview token and confirmed import us
     shell: {},
     getWindow: () => ({ isDestroyed: () => false, webContents: { send: (...args) => sent.push(args) } }),
     pluginManager: {
-      prepareMany: async () => ({ items: [{ name: '@community/example', version: '2.0.0' }] }),
+      async prepareMany(_specs, { validateCandidates }) {
+        const items = [{ name: '@community/example', version: '2.0.0' }]
+        await validateCandidates(items)
+        return { items }
+      },
       applyPreparedBatch: async () => ({
         result: { plugins: [{ name: '@community/example', version: '2.0.0' }] },
         commit: () => calls.push('packages-commit'),
@@ -1394,6 +1402,8 @@ test('preset file selection returns only a preview token and confirmed import us
     decisions: { packages: { '@community/example': 'preset' }, settings: 'preset', taskTemplates: 'preset', skills: {} },
   })
   assert.equal(imported.preset.name, 'Portable')
+  assert.ok(calls.indexOf('verify-candidates') >= 0)
+  assert.ok(calls.indexOf('verify-candidates') < calls.indexOf('stop'))
   assert.equal(calls.filter((item) => item === 'stop').length, 1)
   assert.equal(calls.filter((item) => item === 'start').length, 1)
   assert.deepEqual(sent.map(([, payload]) => payload.phase), [
@@ -1444,7 +1454,7 @@ test('preset runtime health failure rolls back staged config, packages, and the 
     presetService: {
       resolvePlan: () => record,
       packageSpecs: () => ['@community/example@2.0.0'],
-      verifyPreparedPackages: () => true,
+      verifyPackageCandidates: () => true,
       stageConfig: async () => ({
         apply: async () => calls.push('config-apply'),
         commit: async () => calls.push('config-commit'),
@@ -1476,6 +1486,46 @@ test('preset runtime health failure rolls back staged config, packages, and the 
 })
 
 for (const channel of ['extensions:preset-import', 'extensions:migration-apply']) {
+  test(`${channel} releases its prepared plugin staging when configuration preparation fails`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-import-prepare-'))
+    const profileDir = join(root, 'profile')
+    const stagingManager = new PluginStagingManager({ profileDir, transactionRoot: join(root, 'transactions') })
+    const ipcMain = new FakeIpcMain()
+    const record = { id: 'fixture' }
+    const specs = ['fixture-plugin@2.0.0']
+    const stageConfig = async () => { throw new Error('fixture configuration preparation failed') }
+    const unexpectedMutation = async () => assert.fail('preparation failure cannot stop or change the Runtime')
+    let unregister
+    try {
+      await mkdir(profileDir)
+      await writeFile(join(profileDir, 'package.json'), '{"private":true}')
+      const prepareMany = async () => {
+        const staging = await stagingManager.begin({ operation: 'plugin-batch-install', pluginIds: ['fixture-plugin'] })
+        await staging.markDependenciesResolved()
+        await staging.markGraphValidated()
+        return { items: [], staging }
+      }
+      unregister = registerExtensionIpc({
+        ipcMain, dialog: {}, shell: {}, getWindow: () => undefined, projectRoot: root, dshHome: root,
+        qqBotBinding: Object.assign(new EventEmitter(), { status: () => ({ bound: false }) }),
+        ensureProfile: unexpectedMutation,
+        controller: { stop: unexpectedMutation, start: unexpectedMutation },
+        pluginManager: { prepareMany, applyPreparedBatch: unexpectedMutation },
+        presetService: { resolvePlan: () => record, packageSpecs: () => specs, verifyPackageCandidates() {}, stageConfig },
+        migrationService: { resolveSelection: () => ({ record, specs, names: ['fixture-plugin'] }), stageConfig },
+      })
+      const request = channel === 'extensions:preset-import' ? { id: record.id, confirmed: true, decisions: {} }
+        : { id: record.id, names: ['fixture-plugin'], allowUnknown: false }
+      await assert.rejects(ipcMain.handlers.get(channel)(undefined, request), /fixture configuration preparation failed/u)
+      assert.deepEqual(await stagingManager.list(), [])
+      const retry = await prepareMany()
+      await retry.staging.cancel()
+    } finally {
+      unregister?.()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   test(`${channel} restores activated dependencies and partial config before restarting after a config write failure`, async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-config-apply-'))
     const profileDir = join(root, 'profile')
@@ -1512,7 +1562,7 @@ for (const channel of ['extensions:preset-import', 'extensions:migration-apply']
           restartSnapshots.push([await readFile(dependency, 'utf8'), await readFile(config, 'utf8')])
         } },
         pluginManager: { prepareMany: async () => ({ items: [], staging }), applyPreparedBatch: () => staging.activate() },
-        presetService: { resolvePlan: () => record, packageSpecs: () => specs, verifyPreparedPackages() {}, stageConfig },
+        presetService: { resolvePlan: () => record, packageSpecs: () => specs, verifyPackageCandidates() {}, stageConfig },
         migrationService: { resolveSelection: () => ({ record, specs, names: ['fixture-plugin'] }), stageConfig },
       })
       const request = channel === 'extensions:preset-import' ? { id: record.id, confirmed: true, decisions: {} }

@@ -387,17 +387,27 @@ test('preset prepared package verification binds registry integrity, bundle iden
     })
     const plan = await service.previewBuffer(archive())
     const record = service.resolvePlan(plan.id)
-    const prepared = {
-      items: [{
-        ...packageLock,
-        spec: `${packageLock.name}@${packageLock.version}`,
-        manifest: { dsh: { bundle: { patch: './cordis.patch.yml' } } },
-        compatibility: { status: 'compatible', reasons: [] },
-      }],
+    const candidate = {
+      ...packageLock,
+      spec: `${packageLock.name}@${packageLock.version}`,
+      bundle: true,
+      status: 'compatible',
     }
-    assert.equal(service.verifyPreparedPackages(record, prepared), true)
+    assert.equal(service.verifyPackageCandidates(record, [candidate]), true)
+    for (const change of [
+      { name: 'different-package' },
+      { version: '3.0.0' },
+      { integrity: 'sha512-d3Jvbmc=' },
+      { bundle: false },
+      { status: 'unknown' },
+    ]) {
+      assert.throws(
+        () => service.verifyPackageCandidates(record, [{ ...candidate, ...change }]),
+        /does not match.*Preset lock/u,
+      )
+    }
     assert.throws(
-      () => service.verifyPreparedPackages(record, { items: [{ ...prepared.items[0], integrity: 'sha512-d3Jvbmc=' }] }),
+      () => service.verifyPackageCandidates(record, [candidate, candidate]),
       /does not match.*Preset lock/u,
     )
   } finally {

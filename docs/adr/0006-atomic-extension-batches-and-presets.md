@@ -16,6 +16,8 @@ Preset files are untrusted input. An integrity manifest detects corruption but d
 
 Staged and legacy exact installs share the installed-package verification. SHA-512 is read from the pnpm `packages` record for the selected name and exact version. Preset export uses the same parsed index. Older peer-qualified keys remain supported when their integrity records agree.
 
+Batch preparation retains exact package identity, SHA-512, bundle declaration and compatibility status. Preset imports compare these candidates to their reviewed lock before package prefetch or plugin staging. Preset import and Web Profile migration release prepared plugin staging if configuration preparation fails. The Runtime coordinator releases staging if stopping or applying fails before the apply step returns its rollback handles. Cancellation can discard a stage only before `RUNTIME_STOPPING`. Publication and rollback phases retain the archive for dependency recovery.
+
 Extension IPC owns the outer mutation queue and QQ Bot binding exclusion. A successful batch emits `preparing`, `prefetched`, `stopping`, `applying`, `starting`, and `committed`; failure emits `rolling-back` and `restored`. Runtime is stopped and started once on the successful path.
 
 `.dshpreset` v1 is a bounded ZIP container with `dsh-preset.json`, `packages.lock.json`, `settings.json`, `skills/`, `task-templates.json`, `README.md`, and `integrity.json`. The parser inspects central-directory sizes, paths, types, and compression ratios before decompression, then verifies SHA-256 for every payload file before returning a plan. ZIP64, symlinks, special files, traversal, executable scripts, local paths, Git URLs, secret-bearing fields, non-exact versions, and non-allowlisted settings are rejected.

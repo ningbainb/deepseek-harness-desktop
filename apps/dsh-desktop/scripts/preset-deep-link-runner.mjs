@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { access, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -8,6 +8,7 @@ import { _electron as electron } from 'playwright'
 import { createPresetBuffer } from '../src/presets/preset-archive.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { visitDockDestination } from './dock-settings-fixture.mjs'
 
 const delay = (milliseconds) => new Promise((resolveDelay) => { setTimeout(resolveDelay, milliseconds) })
 
@@ -21,8 +22,7 @@ async function waitForWindow(app, predicate, timeoutMs) {
   throw new Error('timed out waiting for the expected Desktop window')
 }
 
-/** Verify that an untrusted preset launch previews only, then an allowlisted deep link drains after Runtime readiness. */
-export async function runPresetDeepLinkE2E({ appDir, executablePath, electronPath, timeoutMs = 120_000 }) {
+export async function runPresetDeepLinkE2E({ appDir, executablePath, electronPath, timeoutMs = 120_000, verifyImport = false }) {
   const temporary = await mkdtemp(resolve(tmpdir(), 'dsh-preset-deep-link-e2e-'))
   const dshHome = join(temporary, 'dsh-home')
   const userData = join(temporary, 'user-data')
@@ -88,6 +88,21 @@ export async function runPresetDeepLinkE2E({ appDir, executablePath, electronPat
     })
     assert.equal(await extensionPage.locator('#plugins-tab').getAttribute('aria-selected'), 'true')
     console.log('verified .dshpreset preview-only ingress and queued dsh-community://extensions dispatch after Runtime readiness')
+
+    if (verifyImport) {
+      await visitDockDestination(extensionPage, 'backup-tab')
+      await extensionPage.locator('#presets-tab').click()
+      await extensionPage.locator('#preset-confirm').check()
+      extensionPage.once('dialog', dialog => dialog.accept())
+      await extensionPage.locator('#import-preset').click()
+      await extensionPage.locator('#preset-plan').waitFor({ state: 'hidden', timeout: timeoutMs })
+      assert.match(await readFile(join(dshHome, 'settings.yaml'), 'utf8'), /^language: en$/mu)
+      assert.match(await readFile(join(dshHome, 'skills', 'preview-only', 'SKILL.md'), 'utf8'), /^# Preview only/u)
+      const templates = JSON.parse(await readFile(join(dshHome, 'task-templates.json'), 'utf8'))
+      assert.ok(templates.some(template => template.id === 'preview-template'))
+      assert.equal((await readdir(dshHome)).some(name => name.startsWith('.dshpreset-stage-')), false)
+      console.log('verified confirmed source import, Runtime restart, configuration bytes, and staging cleanup')
+    }
   } catch (error) {
     primaryFailure = error
     console.error(error)

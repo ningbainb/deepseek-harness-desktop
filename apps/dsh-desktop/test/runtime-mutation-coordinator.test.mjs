@@ -232,6 +232,33 @@ describe('happy path', () => {
 })
 
 describe('recovery', () => {
+  test('an apply failure without a returned plan abandons staging before restarting', async () => {
+    const { coordinator, calls } = harness()
+    const prepared = Object.freeze({ fixture: true })
+    const failure = new Error('snapshot disk full')
+    await assert.rejects(coordinator.run({
+      prepare: async () => prepared,
+      async apply() { throw failure },
+      async abandon(value) {
+        assert.equal(value, prepared)
+        calls.push('abandon')
+      },
+      async onRecovered(plan) { assert.equal(plan, undefined) },
+    }), error => error === failure)
+    assert.deepEqual(calls, ['stop', 'abandon', 'ensureProfile', 'start'])
+  })
+
+  test('a returned activation plan owns cleanup when subsequent work fails', async () => {
+    const { coordinator, calls } = harness()
+    await assert.rejects(coordinator.run({
+      prepare: async () => Object.freeze({ fixture: true }),
+      apply: async () => ({ transactions: [{ rollback: async () => calls.push('rollback') }] }),
+      async afterApply() { throw new Error('configuration failure') },
+      async abandon() { assert.fail('an activated transaction owns its rollback') },
+    }), /configuration failure/u)
+    assert.deepEqual(calls, ['stop', 'rollback', 'ensureProfile', 'start'])
+  })
+
   test('apply failure with a successful rollback rethrows the original error', async () => {
     const { coordinator, calls } = harness()
     const tx = transaction('t')
