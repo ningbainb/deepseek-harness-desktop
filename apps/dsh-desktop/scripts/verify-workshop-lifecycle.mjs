@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -12,10 +12,12 @@ import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from '.
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { DESKTOP_COMMUNITY_INDEX_URL } from '../src/dock-pages.mjs'
+import { resolvePnpmCliPath, runPnpm } from '../src/extensions/plugins.mjs'
 
 const appDir = resolve(import.meta.dirname, '..')
 const executable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
 const output = process.argv.find(arg => arg.startsWith('--output='))?.slice('--output='.length)
+const localOnly = process.argv.includes('--local-only')
 assert.equal(process.platform, 'win32')
 assert.match(tmpdir(), /^d:[\\/]/iu, 'Dot-source scripts/use-build-env.ps1 before verifying Workshop')
 assert.ok(output && isAbsolute(output), '--output requires an absolute evidence path')
@@ -23,8 +25,8 @@ const fixture = await mkdtemp(join(tmpdir(), 'dsh-workshop-lifecycle-'))
 const home = join(fixture, 'home')
 const userData = join(fixture, 'user-data')
 const profile = join(home, 'profiles', 'desktop')
-const target = '@michengai/dsh-im-connect'
-const version = '1.0.53'
+const target = localOnly ? '@fixture/workshop-local-bundle' : '@michengai/dsh-im-connect'
+const version = localOnly ? '1.0.0' : '1.0.53'
 const exact = `${target}@${version}`
 const customSource = 'https://example.invalid/custom-plugin-index.json'
 const evidence = { platform: process.platform, executable: executable ?? 'source', fixture, target: exact, steps: [], passed: false }
@@ -110,17 +112,58 @@ async function runtimeRequest(method, args, mutate = false) {
   }, { method, args, rpcId: randomUUID(), mutate })
 }
 
-try {
-  await Promise.all([mkdir(profile, { recursive: true }), mkdir(userData), mkdir(join(output, '..'), { recursive: true })])
-  await writeFile(join(profile, 'cordis.patch.yml'), `- id: plugin-market\n  config:\n    indexes: [${customSource}]\n    fetchTimeoutMs: 200\n`)
-  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
-  await seedPrimaryRuntimePermissionForTest({ userData })
-  await startup()
+async function openDock() {
+  await main.getByRole('button', { name: /打开拓展坞|Open Extension Dock/u }).click()
+  let dock
+  await waitUntil(() => Boolean(dock = app.windows().find(window => window.url().includes('/extensions.html'))), 'The Extension Dock did not open')
+  return dock
+}
 
+async function waitForLocalRuntimeHealth() {
+  await waitUntil(async () => {
+    if (!main.url().startsWith('dsh-runtime://app/')) return false
+    try {
+      return (await runtimeRequest('session/list', { _request: {} }))?.ok === true
+    } catch (error) {
+      if (!/Execution context was destroyed/u.test(error.message)) throw error
+      return false
+    }
+  }, 'The Runtime did not become usable after a local plugin change')
+}
+
+async function verifyLocalBundle() {
+  const source = join(fixture, 'local-bundle')
+  const tarballs = join(fixture, 'tarballs')
+  await Promise.all([mkdir(source), mkdir(tarballs)])
+  await Promise.all([
+    writeFile(join(source, 'package.json'), JSON.stringify({
+      name: target, version, dsh: { bundle: { patch: './cordis.patch.yml' } },
+    })),
+    writeFile(join(source, 'cordis.patch.yml'), '[]\n'),
+  ])
+  await runPnpm({ pnpmCli: resolvePnpmCliPath(), profileDir: source, args: ['pack', '--pack-destination', tarballs] })
+  const archives = await readdir(tarballs)
+  assert.equal(archives.length, 1)
+  assert.match(archives[0], /\.tgz$/u)
+  const dock = await openDock()
+  await step('install a local bundle through the Desktop bridge', async () => {
+    const result = await dock.evaluate(spec => window.dshDesktop.installPlugin(spec, false, true), join(tarballs, archives[0]))
+    assert.equal(result.name, target)
+    assert.equal(result.version, version)
+    assert.equal(result.fullAccess, true)
+    await assertInstalled(true)
+    await waitForLocalRuntimeHealth()
+  })
+  await step('remove the local bundle and check Runtime health', async () => {
+    await dock.evaluate(name => window.dshDesktop.removePlugin(name), target)
+    assert.equal(Object.hasOwn((await manifest()).dependencies ?? {}, target), false)
+    await waitForLocalRuntimeHealth()
+  })
+}
+
+async function verifyRegistryBundle() {
   await step('install through official Discover', async () => {
-    await main.getByRole('button', { name: /打开拓展坞|Open Extension Dock/u }).click()
-    let dock
-    await waitUntil(() => Boolean(dock = app.windows().find(window => window.url().includes('/extensions.html'))), 'The Extension Dock did not open')
+    const dock = await openDock()
     await dock.locator('#plugins-home [data-open-dock-tab="market-tab"]').click()
     const trial = main.locator('[data-plugin-panel] li').filter({ hasText: 'IM 助理（飞书试用）' })
     await trial.waitFor({ timeout })
@@ -179,6 +222,16 @@ try {
     await row.waitFor({ state: 'hidden', timeout })
     assert.equal((await runtimeRequest('session/list', { _request: {} })).ok, true)
   })
+}
+
+try {
+  await Promise.all([mkdir(profile, { recursive: true }), mkdir(userData), mkdir(join(output, '..'), { recursive: true })])
+  await writeFile(join(profile, 'cordis.patch.yml'), `- id: plugin-market\n  config:\n    indexes: [${customSource}]\n    fetchTimeoutMs: 200\n`)
+  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
+  await seedPrimaryRuntimePermissionForTest({ userData })
+  await startup()
+  if (localOnly) await verifyLocalBundle()
+  else await verifyRegistryBundle()
   evidence.passed = true
 } catch (error) {
   evidence.failure = error.message

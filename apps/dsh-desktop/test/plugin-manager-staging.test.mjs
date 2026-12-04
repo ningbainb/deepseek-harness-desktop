@@ -362,6 +362,70 @@ test('full-access local plugins materialize and validate in staging before Runti
   }
 })
 
+for (const alreadyInstalled of [false, true]) {
+  test(`a named external source rejects an unrelated dependency with the target ${alreadyInstalled ? 'installed' : 'absent'}`, async t => {
+    const name = '@external/requested'
+    const packageManifest = candidate('@external/unrelated', '1.0.0')
+    const requested = candidate(name, '1.0.0')
+    let addUnrelated = true
+    const value = await fixture({
+      runner: async ({ args, profileDir }) => {
+        if (args[0] !== 'add') return
+        if (alreadyInstalled) await materializePackage(profileDir, requested)
+        if (addUnrelated) await materializePackage(profileDir, packageManifest)
+      },
+    })
+    t.after(() => rm(value.root, { recursive: true, force: true }))
+    if (alreadyInstalled) await materializePackage(value.profileDir, requested)
+    const manifestPath = join(value.profileDir, 'package.json')
+    const before = await readFile(manifestPath, 'utf8')
+    const descriptor = await resolveExternalPluginSource(`npm:${name}@1.0.0`)
+
+    await assert.rejects(value.manager.prepareFullAccessExternal(descriptor), /did not materialize @external\/requested/u)
+    assert.equal(await readFile(manifestPath, 'utf8'), before)
+    assert.deepEqual(await value.stagingManager.list(), [])
+    if (alreadyInstalled) {
+      addUnrelated = false
+      const reinstall = await value.manager.prepareFullAccessExternal(descriptor)
+      assert.equal(reinstall.name, name)
+      await reinstall.staging.cancel()
+    }
+  })
+}
+
+test('external npm aliases keep their dependency key and verify the target package name', async t => {
+  const alias = 'desktop-alias'
+  const target = '@external/aliased-plugin'
+  const descriptor = await resolveExternalPluginSource(`${alias}@npm:${target}@^1.0.0`)
+  let actualName = target
+  const value = await fixture({
+    runner: async ({ args, profileDir }) => {
+      if (args[0] !== 'add') return
+      const packageManifest = candidate(alias, '1.0.0')
+      await materializePackage(profileDir, packageManifest)
+      await writeFile(join(profileDir, 'node_modules', alias, 'package.json'), JSON.stringify({ ...packageManifest, name: actualName }))
+    },
+  })
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const prepared = await value.manager.prepareFullAccessExternal(descriptor)
+  const staged = JSON.parse(await readFile(join(prepared.staging.stageDir, 'package.json'), 'utf8'))
+  assert.equal(prepared.name, alias)
+  assert.deepEqual(staged.dsh.profile.bundles, [alias])
+  await prepared.staging.cancel()
+
+  actualName = '@external/unrelated'
+  await assert.rejects(value.manager.prepareFullAccessExternal(descriptor), /external plugin identity changed/u)
+  assert.deepEqual(await value.stagingManager.list(), [])
+})
+
+test('an alias of a Desktop-managed package is refused before staging', async t => {
+  const value = await fixture({ runner: assert.fail })
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const descriptor = await resolveExternalPluginSource('desktop-fixture@npm:@deepseek-ai/dsh-base@1.0.0')
+  assert.throws(() => value.manager.prepareFullAccessExternal(descriptor), /built-in desktop plugin/u)
+  assert.deepEqual(await value.stagingManager.list(), [])
+})
+
 test('legacy Git staging binds the expected package identity and disabled state', async () => {
   const name = '@external/legacy-plugin'
   const packageManifest = candidate(name, '1.0.0')

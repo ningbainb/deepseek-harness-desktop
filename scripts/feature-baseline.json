@@ -1165,6 +1165,7 @@
         "atomic-node-modules-activation-with-archive-rollback",
         "staged-atomic-plugin-removal",
         "full-access-git-local-staging-with-protected-graph-policy",
+        "external-plugin-install-binds-requested-dependency-and-alias-target",
         "legacy-profile-plugin-manifest-recovery",
         "legacy-npm-enable-state-preserved",
         "legacy-git-commit-and-package-identity-binding",

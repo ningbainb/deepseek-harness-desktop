@@ -735,6 +735,18 @@ export function assertExternalPluginDescriptor(value) {
   return value
 }
 
+/** Read the dependency key and installed package name established by a resolved source. */
+export function externalPluginInstallIdentity(descriptor) {
+  const { identity, name } = descriptor.package
+  if (identity === 'opaque') return undefined
+  if (identity !== 'npm-alias') return { dependencyName: name, packageName: name }
+  const aliasPrefix = `${name}@npm:`
+  const target = descriptor.installSpec.startsWith(aliasPrefix)
+    ? packageNameFromRegistrySpec(descriptor.installSpec.slice(aliasPrefix.length)) : undefined
+  if (target === undefined) throw new TypeError('external plugin descriptor npm alias target is invalid')
+  return { dependencyName: name, packageName: target }
+}
+
 /** Create a renderer-safe descriptor summary with no original filesystem path. */
 export function createExternalPluginSourceSummary(descriptor) {
   const value = assertExternalPluginDescriptor(descriptor)

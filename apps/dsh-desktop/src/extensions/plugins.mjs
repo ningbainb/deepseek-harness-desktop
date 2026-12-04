@@ -15,7 +15,7 @@ import {
 import { DESKTOP_RUNTIME_PACKAGE_POLICY, PACKAGE_OWNERSHIP } from '../runtime-package-policy.mjs'
 import { LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE } from '../profile-nbfast-migration.mjs'
 import { RestoreProfileConflict } from '../profile-files.mjs'
-import { assertExternalPluginDescriptor } from '../external-plugin-source.mjs'
+import { assertExternalPluginDescriptor, externalPluginInstallIdentity } from '../external-plugin-source.mjs'
 import { assessPluginCompatibility } from './plugin-compatibility.mjs'
 import { PluginRegistry } from './plugin-registry.mjs'
 import { canonicalDesktopPackage, canonicalPackageEntries, legacyDesktopPackage } from '../desktop-package-identity.mjs'
@@ -384,28 +384,46 @@ function normalizePreserveEnabledNames(value) {
 }
 
 /**
- * A git/HTTPS source cannot truthfully name its package before pnpm fetches
- * it. After the confirmed install, the profile manifest is the authority: it
- * must contain exactly one changed dependency key. This is not a compatibility
- * gate; it merely avoids putting an opaque renderer placeholder into the DSH
- * bundle list or node_modules path.
+ * A named source keeps its resolved dependency key. An opaque Git or HTTPS
+ * source learns its key from the one dependency pnpm changes.
  */
-function installedExternalPackageName(beforeManifest, afterManifest, descriptor) {
+function installedExternalDependency(beforeManifest, afterManifest, identity) {
   const beforeDependencies = beforeManifest?.dependencies ?? {}
   const afterDependencies = afterManifest?.dependencies ?? {}
-  const declaredName = descriptor.package.identity === 'opaque'
-    ? undefined
-    : descriptor.package.name
-  if (declaredName !== undefined && typeof afterDependencies[declaredName] === 'string') {
-    return declaredName
+  const names = new Set([...Object.keys(beforeDependencies), ...Object.keys(afterDependencies)])
+  const changedNames = [...names].filter(name => beforeDependencies[name] !== afterDependencies[name])
+  if (identity !== undefined) {
+    const name = identity.dependencyName
+    if (!Object.hasOwn(afterDependencies, name) || typeof afterDependencies[name] !== 'string'
+      || (changedNames.length > 0 && !changedNames.includes(name))) {
+      throw new Error(`full-access external install did not materialize ${name}`)
+    }
+    return name
   }
-  const changedNames = Object.keys(afterDependencies)
-    .filter((name) => afterDependencies[name] !== beforeDependencies[name])
-    .toSorted()
   if (changedNames.length !== 1) {
     throw new Error('full-access external install did not produce one identifiable profile dependency')
   }
-  return validatePluginSpec(changedNames[0]).name
+  const name = changedNames[0]
+  if (validatePluginSpec(name).name !== name || typeof afterDependencies[name] !== 'string') {
+    throw new Error('full-access external install returned an invalid profile dependency')
+  }
+  return name
+}
+
+function assertUnmanagedExternalPackage(name) {
+  if (PROTECTED_PACKAGES.has(name)) {
+    throw new Error(`${name} is a built-in desktop plugin and cannot be replaced by an external source`)
+  }
+}
+
+function resolveExternalInstall(descriptor) {
+  const external = assertExternalPluginDescriptor(descriptor)
+  const identity = externalPluginInstallIdentity(external)
+  if (identity !== undefined) {
+    assertUnmanagedExternalPackage(identity.dependencyName)
+    if (identity.packageName !== identity.dependencyName) assertUnmanagedExternalPackage(identity.packageName)
+  }
+  return { external, identity }
 }
 
 async function writeManifest(profileDir, manifest) {
@@ -1474,14 +1492,42 @@ export class PluginManager {
     })
   }
 
+  async #materializeExternalPackage(profileDir, external, identity, { expectedName, enabled = true } = {}) {
+    const beforeManifest = await readManifest(profileDir)
+    const addArgs = ['add', external.installSpec, '--save-exact']
+    try {
+      await this.#runPnpm(addArgs, profileDir)
+    } catch (error) {
+      const allowedBuild = gitPrepareAllowBuildFromError(error, external.installSpec)
+      if (allowedBuild === undefined) throw error
+      await this.#runPnpm([...addArgs, `--allow-build=${allowedBuild}`], profileDir)
+    }
+    const manifest = await readManifest(profileDir)
+    const name = installedExternalDependency(beforeManifest, manifest, identity)
+    if (expectedName !== undefined && name !== expectedName) {
+      throw new Error(`external plugin identity changed: expected ${expectedName}, received ${name}`)
+    }
+    assertUnmanagedExternalPackage(name)
+    const installed = await readInstalledManifest(profileDir, name)
+    if (installed === undefined) throw new Error(`full-access external install did not materialize ${name}`)
+    const packageName = identity?.packageName ?? name
+    if (installed?.name !== packageName) {
+      throw new Error(`external plugin identity changed: installed manifest does not match ${packageName}`)
+    }
+    if (typeof installed.dsh?.bundle?.patch !== 'string') throw new Error(`${name} is not a DSH bundle package`)
+    const bundles = new Set(getProfileBundles(manifest))
+    if (enabled) bundles.add(name)
+    else bundles.delete(name)
+    setProfileBundles(manifest, bundles)
+    await writeManifest(profileDir, manifest)
+    return { name, version: typeof installed.version === 'string' ? installed.version : external.package.version }
+  }
+
   prepareFullAccessExternal(descriptor, { expectedName, enabled = true } = {}) {
-    const external = assertExternalPluginDescriptor(descriptor)
+    const { external, identity } = resolveExternalInstall(descriptor)
     if (typeof enabled !== 'boolean') throw new TypeError('external plugin enabled state must be a boolean')
     const validatedExpectedName = expectedName === undefined ? undefined : validatePluginSpec(expectedName).name
     if (validatedExpectedName !== expectedName) throw new TypeError('expected external plugin name is invalid')
-    if (external.package.identity !== 'opaque' && PROTECTED_PACKAGES.has(external.package.name)) {
-      throw new Error(`${external.package.name} is a built-in desktop plugin and cannot be replaced by an external source`)
-    }
     if (this.stagingManager === undefined) {
       return Promise.resolve(Object.freeze({ descriptor: external }))
     }
@@ -1491,35 +1537,7 @@ export class PluginManager {
         pluginIds: [external.package.name],
       })
       try {
-        const beforeManifest = await readManifest(staged.stageDir)
-        const addArgs = ['add', external.installSpec, '--save-exact']
-        try {
-          await this.#runPnpm(addArgs, staged.stageDir)
-        } catch (error) {
-          const allowedBuild = gitPrepareAllowBuildFromError(error, external.installSpec)
-          if (allowedBuild === undefined) throw error
-          await this.#runPnpm([...addArgs, `--allow-build=${allowedBuild}`], staged.stageDir)
-        }
-        const manifest = await readManifest(staged.stageDir)
-        const name = installedExternalPackageName(beforeManifest, manifest, external)
-        if (validatedExpectedName !== undefined && name !== validatedExpectedName) {
-          throw new Error(`external plugin identity changed: expected ${validatedExpectedName}, received ${name}`)
-        }
-        if (PROTECTED_PACKAGES.has(name)) {
-          throw new Error(`${name} is a built-in desktop plugin and cannot be replaced by an external source`)
-        }
-        const installed = await readInstalledManifest(staged.stageDir, name)
-        if (installed === undefined) {
-          throw new Error(`full-access external install did not materialize ${name}`)
-        }
-        if (typeof installed.dsh?.bundle?.patch !== 'string') {
-          throw new Error(`${name} is not a DSH bundle package`)
-        }
-        const bundles = new Set(getProfileBundles(manifest))
-        if (enabled) bundles.add(name)
-        else bundles.delete(name)
-        setProfileBundles(manifest, bundles)
-        await writeManifest(staged.stageDir, manifest)
+        const { name, version } = await this.#materializeExternalPackage(staged.stageDir, external, identity, { expectedName, enabled })
         await staged.markDependenciesResolved()
         await this.#validateRuntimeGraph(staged.stageDir)
         await staged.markGraphValidated()
@@ -1527,7 +1545,7 @@ export class PluginManager {
         return Object.freeze({
           descriptor: external,
           name,
-          version: typeof installed.version === 'string' ? installed.version : external.package.version,
+          version,
           previousVersion: typeof previous?.version === 'string' ? previous.version : undefined,
           staging: staged,
         })
@@ -1583,17 +1601,13 @@ export class PluginManager {
    * Install an already-resolved local plugin after the main process has
    * obtained an explicit full-access user grant. This is deliberately a
    * separate API from `install()`: it accepts only a resolver descriptor and
-   * does not apply registry, integrity, compatibility, or DSH-bundle policy
-   * checks. It still refuses Desktop-managed package identities: user consent
+   * keeps external-source admission separate from registry compatibility.
+   * It still requires a DSH bundle and refuses Desktop-managed identities. User consent
    * authorizes the external Runtime code, not replacing the Desktop recovery
    * surface or the reviewed Runtime dependency graph in the normal profile.
   */
   installFullAccessExternal(descriptor) {
-    const external = assertExternalPluginDescriptor(descriptor)
-    if (external.package.identity !== 'opaque' && PROTECTED_PACKAGES.has(external.package.name)) {
-      throw new Error(`${external.package.name} is a built-in desktop plugin and cannot be replaced by an external source`)
-    }
-    const installSpec = external.installSpec
+    const { external, identity } = resolveExternalInstall(descriptor)
     const sourceId = external.sourceId
     const candidateId = external.candidateId
     return this.#enqueue(async () => {
@@ -1611,38 +1625,7 @@ export class PluginManager {
       let snapshot
       try {
         snapshot = await captureProfileSnapshot(this.profileDir)
-        const beforeManifest = await readManifest(this.profileDir)
-        const addArgs = ['add', installSpec, '--save-exact']
-        try {
-          await this.#runPnpm(addArgs)
-        } catch (error) {
-          const allowedBuild = gitPrepareAllowBuildFromError(error, installSpec)
-          if (allowedBuild === undefined) throw error
-          await this.#runPnpm([...addArgs, `--allow-build=${allowedBuild}`])
-        }
-        const manifest = await readManifest(this.profileDir)
-        const name = installedExternalPackageName(beforeManifest, manifest, external)
-        // Opaque remote sources declare their package identity only after pnpm
-        // materializes them. Check again here, inside the snapshot-backed
-        // transaction, so a same-name core package is restored rather than
-        // persisted into the normal Desktop profile.
-        if (PROTECTED_PACKAGES.has(name)) {
-          throw new Error(`${name} is a built-in desktop plugin and cannot be replaced by an external source`)
-        }
-        const installed = await readInstalledManifest(this.profileDir, name)
-        if (installed === undefined) {
-          throw new Error(`full-access external install did not materialize ${name}`)
-        }
-        if (typeof installed.dsh?.bundle?.patch !== 'string') {
-          throw new Error(`${name} is not a DSH bundle package`)
-        }
-        const version = typeof installed.version === 'string'
-          ? installed.version
-          : external.package.version
-        const bundles = new Set(getProfileBundles(manifest))
-        bundles.add(name)
-        setProfileBundles(manifest, bundles)
-        await writeManifest(this.profileDir, manifest)
+        const { name, version } = await this.#materializeExternalPackage(this.profileDir, external, identity)
         this.updateStates.delete(name)
         await archiveTransaction?.markApplied()
 
