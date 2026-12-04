@@ -11,6 +11,7 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.1",
     "@deepseek-ai/dsh-agent-preset-registry": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-api-session-controller": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-client-store": "0.2.3-alpha.2",
     "@deepseek-ai/dsh-client-ui-settings": "0.2.3-alpha.2",
     "@types/node": "^22.20.1",

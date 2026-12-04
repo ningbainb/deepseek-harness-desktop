@@ -3624,6 +3624,9 @@ importers:
       '@deepseek-ai/dsh-agent-preset-registry':
         specifier: 0.2.3-alpha.2
         version: 0.2.3-alpha.2(be510411b705a406b9d9a73856100049)
+      '@deepseek-ai/dsh-api-session-controller':
+        specifier: 0.2.3-alpha.2
+        version: 0.2.3-alpha.2(27f102fa8a44bcf50a1999a8e224dd67)
       '@deepseek-ai/dsh-client-store':
         specifier: 0.2.3-alpha.2
         version: 0.2.3-alpha.2(@deepseek-ai/cordis@4.2.0-alpha.1)(@types/react@18.3.31)(react@18.3.1)
