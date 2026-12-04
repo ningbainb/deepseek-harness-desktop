@@ -197,3 +197,76 @@ export const SSH_API = {
 export type TransferStreamLine =
   | { type: 'progress'; progress: TransferProgress }
   | { type: 'result'; ok: boolean; transferredBytes?: number; error?: string }
+
+function transferObject(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+}
+
+function finiteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
+}
+
+export function parseTransferStreamLine(line: string): TransferStreamLine | undefined {
+  let value: unknown
+  try { value = JSON.parse(line) } catch { return undefined }
+  const frame = transferObject(value)
+  if (frame?.type === 'result' && typeof frame.ok === 'boolean') {
+    const bytes = frame.transferredBytes
+    if (frame.ok && bytes !== undefined && (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 0)) return undefined
+    return { type: 'result', ok: frame.ok, transferredBytes: typeof bytes === 'number' ? bytes : undefined,
+      error: typeof frame.error === 'string' ? frame.error : undefined }
+  }
+  if (frame?.type === 'progress') {
+    const progress = transferObject(frame.progress)
+    if (!progress) return undefined
+    const { file, phase, transferred, total, percent, speedBps, error } = progress
+    if (typeof file === 'string' && (phase === 'connecting' || phase === 'transferring' || phase === 'done' || phase === 'error')
+      && finiteNumber(transferred) && finiteNumber(total) && finiteNumber(percent)) {
+      return { type: 'progress', progress: { file, phase, transferred, total, percent,
+        speedBps: finiteNumber(speedBps) ? speedBps : undefined, error: typeof error === 'string' ? error : undefined } }
+    }
+  }
+  return undefined
+}
+
+function safeDownloadFilename(value: string): string {
+  const name = value.replace(/[\u0000-\u001f\u007f\\/"<>:|?*]/gu, '_')
+  const trimmed = name.trim()
+  return trimmed === '' || trimmed === '.' || trimmed === '..' ? 'download' : name
+}
+
+function remoteFilename(remotePath: string): string {
+  const hasDrive = /^[a-z]:/iu.test(remotePath)
+  const path = hasDrive ? remotePath.slice(2) : remotePath
+  const separator = hasDrive || path.startsWith('\\\\')
+    ? Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+    : path.lastIndexOf('/')
+  return safeDownloadFilename(path.slice(separator + 1))
+}
+
+export function sshDownloadDisposition(remotePath: string): string {
+  const filename = remoteFilename(remotePath)
+  const ascii = filename.replace(/[^\x20-\x7e]/gu, '_')
+  const fallback = `attachment; filename="${ascii}"`
+  if (ascii === filename) return fallback
+  try {
+    const encoded = encodeURIComponent(filename).replace(/['()*]/gu, character => '%' + character.charCodeAt(0).toString(16).toUpperCase())
+    return `${fallback}; filename*=UTF-8''${encoded}`
+  } catch { return fallback }
+}
+
+export function sshDownloadFilename(disposition: string, remotePath: string): string {
+  let legacy: string | undefined
+  const parameters = disposition.matchAll(/(?:^|;)\s*([^=;\s]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^;]*))/gu)
+  for (const [, key, quoted, unquoted] of parameters) {
+    const field = key.toLowerCase()
+    const value = quoted === undefined ? unquoted.trim() : quoted.replace(/\\(.)/gu, '$1')
+    if (field === 'filename') legacy = value
+    if (field === 'filename*') {
+      const encoded = /^UTF-8'[^']*'(.+)$/iu.exec(value)?.[1]
+      if (encoded === undefined) continue
+      try { return safeDownloadFilename(decodeURIComponent(encoded)) } catch { /* Use the legacy filename. */ }
+    }
+  }
+  return legacy === undefined ? remoteFilename(remotePath) : safeDownloadFilename(legacy)
+}

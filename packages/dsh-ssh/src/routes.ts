@@ -11,7 +11,8 @@ import { createReadStream, createWriteStream, mkdirSync } from 'node:fs'
 import { readFile, unlink } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { isLoopbackRequest } from './loopback-request.ts'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import { tmpdir } from 'node:os'
 import { createHash, randomBytes } from 'node:crypto'
 import { createRequire } from 'node:module'
@@ -19,7 +20,7 @@ import { WebSocket, WebSocketServer } from 'ws'
 import type { WebRoute, WebUpgradeRoute } from '@deepseek-ai/dsh-host-webserver'
 import type { SshEngine, ShellSession } from './engine.ts'
 import { writeJson } from './host/no-referrer-json-response.ts'
-import { SSH_API, type HostPayload, type TerminalClientFrame, type TerminalServerFrame } from './protocol.ts'
+import { SSH_API, sshDownloadDisposition, type HostPayload, type TerminalClientFrame, type TerminalServerFrame, type TransferStreamLine } from './protocol.ts'
 import type { HostStore } from './store.ts'
 
 /** Cap on JSON request bodies (host entries and exec payloads are small). */
@@ -473,27 +474,24 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
           'cache-control': 'no-cache',
           'referrer-policy': 'no-referrer',
         })
-        const emit = (line: unknown): void => {
+        const emit = (line: TransferStreamLine): void => {
           try { res.write(JSON.stringify(line) + '\n') } catch { /* client gone */ }
         }
         // Stage the uploaded bytes, then SFTP them out with progress frames.
         const tmp = join(staging, `upload-${randomBytes(6).toString('hex')}`)
         const sink = createWriteStream(tmp)
         let settled = false
-        // Every terminal path (sink error, client abort, response loss) must
-        // emit a result frame, end the response, and remove the tmp file.
-        const fail = (error: unknown): void => {
+        let stagedComplete = false
+        const finish = (result: Extract<TransferStreamLine, { type: 'result' }>): void => {
           if (settled) return
           settled = true
-          emit({ type: 'result', ok: false, error: error instanceof Error ? error.message : String(error) })
-          try { sink.destroy() } catch { /* closed */ }
-          void unlink(tmp).catch(() => undefined)
+          emit(result)
           try { res.end() } catch { /* closed */ }
         }
-        const done = (): void => {
+        const fail = (error: unknown): void => {
           if (settled) return
-          settled = true
-          try { res.end() } catch { /* closed */ }
+          finish({ type: 'result', ok: false, error: error instanceof Error ? error.message : String(error) })
+          sink.destroy()
         }
         sink.on('error', (error) => fail(error))
         req.on('error', (error) => fail(error))
@@ -507,20 +505,23 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
           staged += chunk.length
           if (staged > maxUploadBytes) fail(new Error('upload body too large'))
         })
-        req.pipe(sink)
-        sink.on('finish', async () => {
-          if (settled) return
-          emit({ type: 'progress', progress: { phase: 'connecting', file: remotePath, transferred: 0, total: 0, percent: 0 } })
+        sink.once('finish', () => { stagedComplete = true })
+        sink.once('close', async () => {
           try {
-            const outcome = await engine.upload(alias, tmp, remotePath, false, progress => emit({ type: 'progress', progress }))
-            emit({ type: 'result', ok: true, transferredBytes: outcome.bytes })
+            if (settled) return
+            if (!stagedComplete) throw new Error('upload staging closed before the request completed')
+            emit({ type: 'progress', progress: { phase: 'connecting', file: remotePath, transferred: 0, total: 0, percent: 0 } })
+            const outcome = await engine.upload(alias, tmp, remotePath, false, progress => {
+              if (!settled) emit({ type: 'progress', progress })
+            })
+            finish({ type: 'result', ok: true, transferredBytes: outcome.bytes })
           } catch (error) {
-            emit({ type: 'result', ok: false, error: error instanceof Error ? error.message : String(error) })
+            fail(error)
           } finally {
             await unlink(tmp).catch(() => undefined)
-            done()
           }
         })
+        req.pipe(sink)
       },
     },
     // ------------------------------------------------------- download
@@ -539,19 +540,14 @@ export function makeRoutes(deps: SshRoutesDeps): { routes: WebRoute[]; upgrade: 
         const tmp = join(staging, `download-${randomBytes(6).toString('hex')}`)
         try {
           const outcome = await engine.download(alias, remotePath, tmp)
+          if (res.destroyed) return
           res.writeHead(200, {
             'content-type': 'application/octet-stream',
             'content-length': String(outcome.bytes),
-            'content-disposition': `attachment; filename="${basename(remotePath).replace(/"/g, '')}"`,
+            'content-disposition': sshDownloadDisposition(remotePath),
             'referrer-policy': 'no-referrer',
           })
-          await new Promise<void>((resolve, reject) => {
-            const source = createReadStream(tmp)
-            source.on('error', reject)
-            res.on('error', reject)
-            source.pipe(res)
-            source.on('end', resolve)
-          })
+          await pipeline(createReadStream(tmp), res)
         } catch (error) {
           if (!res.headersSent) {
             writeJson(res, 400, { error: error instanceof Error ? error.message : String(error) })

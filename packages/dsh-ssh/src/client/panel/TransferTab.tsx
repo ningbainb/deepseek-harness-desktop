@@ -4,7 +4,7 @@
  * input and whose directory rows navigate.
  */
 import { useEffect, useRef, useState, type ChangeEvent } from 'react'
-import type { SshApi } from '../api.ts'
+import { SshDownloadCancelled, type SshApi } from '../api.ts'
 import type { RemoteDirEntry, SshHostSummary, TransferProgress } from '../../protocol.ts'
 import { errorMessage, tt } from './helpers.ts'
 import css from './panel.module.css'
@@ -172,6 +172,7 @@ export function TransferTab({ api }: TransferTabProps) {
       }
       setStatus({ kind: 'ok', bytes: result.bytes })
     } catch (cause) {
+      if (cause instanceof SshDownloadCancelled) return
       setStatus({ kind: 'error', error: errorMessage(cause) })
     } finally {
       setTransfer(null)

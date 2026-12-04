@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TransferTab } from '../src/client/panel/TransferTab.tsx'
 import { tt } from '../src/client/panel/helpers.ts'
-import type { SshApi } from '../src/client/api.ts'
+import { SshDownloadCancelled, type SshApi } from '../src/client/api.ts'
 import type { RemoteDirEntry } from '../src/protocol.ts'
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -90,4 +90,25 @@ it('keeps transfer target controls fixed until a transfer settles, then allows h
   expect(document.querySelector('select')!.disabled).toBe(false)
   await changeHost('b')
   expect(button(tt('transfer.download')).disabled).toBe(true)
+})
+
+it('clears in-progress UI without reporting a failure after the save picker is cancelled', async () => {
+  const api = await mount(vi.fn().mockResolvedValue([file('download.txt')]))
+  api.downloadFile.mockRejectedValueOnce(new SshDownloadCancelled())
+  await changeHost('a')
+  await act(async () => button(tt('transfer.browseRemote')).click())
+  await act(async () => (document.querySelector('[data-type="file"]') as HTMLButtonElement).click())
+  await act(async () => button(tt('transfer.download')).click())
+  expect(document.querySelector('select')!.disabled).toBe(false)
+  expect(document.body.textContent).not.toContain('Picker cancelled')
+})
+
+it('shows an AbortError from committing the file as a download failure', async () => {
+  const api = await mount(vi.fn().mockResolvedValue([file('download.txt')]))
+  api.downloadFile.mockRejectedValueOnce(new DOMException('Could not commit the file', 'AbortError'))
+  await changeHost('a')
+  await act(async () => button(tt('transfer.browseRemote')).click())
+  await act(async () => (document.querySelector('[data-type="file"]') as HTMLButtonElement).click())
+  await act(async () => button(tt('transfer.download')).click())
+  expect(document.body.textContent).toContain('Could not commit the file')
 })

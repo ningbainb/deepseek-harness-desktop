@@ -345,6 +345,14 @@ describe('download', () => {
     expect(res.headers.get('content-disposition')).toContain('app.tar.gz')
     expect(res.headers.get('content-length')).toBe('5')
   })
+
+  it('serves a Unicode remote basename without writing non-ASCII header bytes', async () => {
+    const query = new URLSearchParams({ alias: 'web-01', remotePath: '/tmp/报告.txt' })
+    const res = await fetch('http://127.0.0.1:' + port + SSH_API.download + '?' + query)
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-disposition')).toContain("filename*=UTF-8''%E6%8A%A5%E5%91%8A.txt")
+    await expect(res.text()).resolves.toBe('hello')
+  })
 })
 
 describe('terminal upgrade', () => {

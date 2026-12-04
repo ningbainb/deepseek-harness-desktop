@@ -4,7 +4,9 @@
  */
 
 import {
+  parseTransferStreamLine,
   SSH_API,
+  sshDownloadFilename,
   type ClusterResult,
   type ConfirmedHostKey,
   type ExecResult,
@@ -17,15 +19,22 @@ import {
   type TerminalServerFrame,
   type TestResult,
   type TransferProgress,
-  type TransferStreamLine,
   type TunnelInfo,
 } from '../protocol.ts'
 
 /** Minimal File System Access API surface (not in all lib.dom versions). */
+interface DownloadWritable {
+  write(data: Uint8Array): Promise<void>
+  close(): Promise<void>
+  abort?(): Promise<void>
+}
+
+interface DownloadFileHandle {
+  createWritable(): Promise<DownloadWritable>
+}
+
 interface WindowWithFileSystemAccess {
-  showSaveFilePicker?: (options: { suggestedName?: string }) => Promise<{
-    createWritable: () => Promise<{ write: (data: Uint8Array) => Promise<void>; close: () => Promise<void> }>
-  }>
+  showSaveFilePicker?: (options: { suggestedName?: string }) => Promise<DownloadFileHandle>
 }
 
 /** Error carrying the route's JSON error message. */
@@ -34,6 +43,10 @@ export class SshApiError extends Error {
     super(message)
     this.name = 'SshApiError'
   }
+}
+
+export class SshDownloadCancelled extends DOMException {
+  constructor() { super('Save dialog cancelled', 'AbortError') }
 }
 
 /** Parse a JSON response or throw an SshApiError. */
@@ -51,6 +64,27 @@ async function readJson<T>(response: Response): Promise<T> {
     throw new SshApiError(message)
   }
   return body as T
+}
+
+async function withTransferReader<T>(body: ReadableStream<Uint8Array>, read: (reader: ReadableStreamDefaultReader<Uint8Array>) => Promise<T>): Promise<T> {
+  const reader = body.getReader()
+  try { return await read(reader) } finally {
+    void reader.cancel().catch(() => {})
+    reader.releaseLock()
+  }
+}
+
+function reportTransferProgress(observer: ((progress: TransferProgress) => void) | undefined, progress: TransferProgress): void {
+  if (!observer) return
+  try { void Promise.resolve(observer(progress)).catch(() => {}) } catch { /* Transfer outcome belongs to the transport. */ }
+}
+
+function declaredDownloadLength(response: Response): number | undefined {
+  const encoding = response.headers.get('content-encoding')?.trim().toLowerCase()
+  const length = response.headers.get('content-length')
+  if ((encoding && encoding !== 'identity') || length === null || !/^\d+$/u.test(length)) return undefined
+  const total = Number(length)
+  return Number.isSafeInteger(total) ? total : undefined
 }
 
 /** Query-string helper. */
@@ -231,38 +265,31 @@ export class SshApi {
     if (!response.ok || response.body === null) {
       throw new SshApiError(`upload failed: HTTP ${response.status}`)
     }
-    const reader = response.body.getReader()
-    const decoder = new TextDecoder()
-    let buffer = ''
-    let finalError: string | undefined
-    let sawResult = false
-    let transferredBytes = 0
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop() ?? ''
-      for (const line of lines) {
-        if (line.trim() === '') continue
-        let parsed: TransferStreamLine
-        try {
-          parsed = JSON.parse(line) as TransferStreamLine
-        } catch {
-          continue
+    return withTransferReader(response.body, async reader => {
+      const decoder = new TextDecoder()
+      let pending = ''
+      const readLine = (line: string): { transferredBytes: number } | undefined => {
+        const frame = parseTransferStreamLine(line)
+        if (frame?.type === 'progress') reportTransferProgress(onProgress, frame.progress)
+        if (frame?.type !== 'result') return undefined
+        if (!frame.ok) throw new SshApiError(frame.error ?? 'upload failed')
+        return { transferredBytes: frame.transferredBytes ?? 0 }
+      }
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) {
+          const result = readLine(pending + decoder.decode())
+          if (result !== undefined) return result
+          throw new SshApiError('upload ended without a result frame — the transfer did not complete')
         }
-        if (parsed.type === 'progress') {
-          onProgress?.(parsed.progress)
-        } else if (parsed.type === 'result') {
-          sawResult = true
-          if (parsed.ok) transferredBytes = parsed.transferredBytes ?? 0
-          finalError = parsed.ok ? undefined : parsed.error ?? 'upload failed'
+        const lines = (pending + decoder.decode(value, { stream: true })).split('\n')
+        pending = lines.pop() ?? ''
+        for (const line of lines) {
+          const result = readLine(line)
+          if (result !== undefined) return result
         }
       }
-    }
-    if (finalError !== undefined) throw new SshApiError(finalError)
-    if (!sawResult) throw new SshApiError('upload ended without a result frame — the transfer did not complete')
-    return { transferredBytes }
+    })
   }
 
   /**
@@ -280,55 +307,46 @@ export class SshApi {
       const text = await response.text().catch(() => '')
       throw new SshApiError(text !== '' && text.startsWith('{') ? text : `download failed: HTTP ${response.status}`)
     }
-    const total = Number(response.headers.get('content-length') ?? '0')
-    const disposition = response.headers.get('content-disposition') ?? ''
-    const match = /filename="([^"]+)"/.exec(disposition)
-    const filename = match?.[1] ?? remotePath.split('/').pop() ?? 'download'
-    const reader = response.body.getReader()
+    const expectedBytes = declaredDownloadLength(response)
+    const total = expectedBytes ?? 0
+    const filename = sshDownloadFilename(response.headers.get('content-disposition') ?? '', remotePath)
     const picker = typeof window !== 'undefined'
       ? (window as WindowWithFileSystemAccess).showSaveFilePicker
       : undefined
-    let streamed = false
-    let writable: { write: (data: Uint8Array) => Promise<void>; close: () => Promise<void> } | undefined
-    const chunks: Uint8Array<ArrayBuffer>[] = []
-    let received = 0
-    const progress = (): void => {
-      onProgress?.({
-        phase: 'transferring',
-        file: remotePath,
-        transferred: received,
-        total,
-        percent: total > 0 ? Math.round((received / total) * 1000) / 10 : 0,
-      })
-    }
-    try {
+    return withTransferReader(response.body, async reader => {
+      let handle: DownloadFileHandle | undefined
       if (picker !== undefined) {
-        const handle = await picker.call(window, { suggestedName: filename })
-        writable = await handle.createWritable()
-        streamed = true
+        try {
+          handle = await picker.call(window, { suggestedName: filename })
+        } catch (error) {
+          if (error !== null && typeof error === 'object' && 'name' in error && error.name === 'AbortError') throw new SshDownloadCancelled()
+        }
       }
-    } catch {
-      // User cancelled the save dialog or the API is unavailable: fall back.
-    }
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      if (writable !== undefined) {
-        await writable.write(value as Uint8Array)
-      } else {
-        chunks.push(value as Uint8Array<ArrayBuffer>)
+      const writable = await handle?.createWritable()
+      const chunks: Uint8Array<ArrayBuffer>[] = []
+      let received = 0
+      try {
+        for (;;) {
+          const { done, value } = await reader.read()
+          if (done) break
+          received += value.length
+          if (expectedBytes !== undefined && received > expectedBytes) throw new SshApiError('download exceeded the advertised length')
+          if (writable) await writable.write(value)
+          else chunks.push(value as Uint8Array<ArrayBuffer>)
+          reportTransferProgress(onProgress, {
+            phase: 'transferring', file: remotePath, transferred: received, total,
+            percent: total > 0 ? Math.round((received / total) * 1000) / 10 : 0,
+          })
+        }
+        if (expectedBytes !== undefined && received !== expectedBytes) throw new SshApiError('download ended before the advertised length')
+        await writable?.close()
+      } catch (error) {
+        try { await writable?.abort?.() } catch { /* Keep the original transfer error. */ }
+        throw error
       }
-      received += value.length
-      progress()
-    }
-    if (writable !== undefined) await writable.close()
-    onProgress?.({ phase: 'done', file: remotePath, transferred: received, total: received > 0 ? received : total, percent: 100 })
-    return {
-      blob: streamed ? undefined : new Blob(chunks),
-      filename,
-      streamed,
-      bytes: received,
-    }
+      reportTransferProgress(onProgress, { phase: 'done', file: remotePath, transferred: received, total: received || total, percent: 100 })
+      return { blob: writable ? undefined : new Blob(chunks), filename, streamed: writable !== undefined, bytes: received }
+    })
   }
 
   // ------------------------------------------------------------ terminal

@@ -636,7 +636,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-ssh/src/index.ts | 14 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-ssh/src/index.ts | 15 | static-import | @deepseek-ai/dsh-system-prompt | yes | public-stable | no |
 | packages/dsh-ssh/src/index.ts | 16 | static-import | @deepseek-ai/dsh-tools | yes | public-stable | no |
-| packages/dsh-ssh/src/routes.ts | 19 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
+| packages/dsh-ssh/src/routes.ts | 20 | static-import | @deepseek-ai/dsh-host-webserver | yes | public-stable | no |
 | packages/dsh-ssh/src/tools.ts | 7 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-ssh/src/tools.ts | 8 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
 | packages/dsh-ssh/tests/tools.test.ts | 8 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
