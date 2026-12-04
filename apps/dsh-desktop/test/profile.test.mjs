@@ -10,6 +10,7 @@ import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { runtimeEntryPath } from '../src/runtime-controller.mjs'
 import { desktopFamilyPackage, desktopPackageAliases } from '../src/desktop-package-identity.mjs'
+import { RestoreProfileConflict } from '../src/profile-files.mjs'
 
 import {
   AGGREGATED_BUNDLES,
@@ -36,6 +37,7 @@ import {
   RETIRED_MANAGED_PACKAGES,
   createDesktopProfileManifest,
   ensureDesktopProfile,
+  isDesktopProfileWriteConflict,
   isSemanticallyEmptyPatch,
   readAgentTeamProfileEnabled,
   mergeDesktopPatch,
@@ -500,6 +502,15 @@ test('profile bootstrap failure classification is bounded and follows wrapped ca
     classifyDesktopProfileBootstrapFailure(new Error('unknown')),
     DESKTOP_PROFILE_FAILURE_CATEGORIES.UNKNOWN_FATAL,
   )
+})
+
+test('profile rebuild distinguishes an active writer or changed manifest from a damaged profile', () => {
+  const busy = Object.assign(new Error('binding is locked'), { code: 'FILE_LOCK_TIMEOUT' })
+  assert.equal(isDesktopProfileWriteConflict(new Error('wrapped', { cause: busy })), true)
+  assert.equal(isDesktopProfileWriteConflict(new RestoreProfileConflict('manifest changed')), true)
+  assert.equal(isDesktopProfileWriteConflict(Object.assign(new Error('invalid profile'), {
+    code: 'desktop-profile-bootstrap-invalid',
+  })), false)
 })
 
 test('packaged paths point at physical asar-unpacked files', () => {

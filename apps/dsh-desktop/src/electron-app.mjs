@@ -122,6 +122,7 @@ import {
   classifyDesktopProfileBootstrapFailure,
   DESKTOP_PROFILE_FAILURE_CATEGORIES,
   ensureDesktopProfile,
+  isDesktopProfileWriteConflict,
   readAgentTeamProfileEnabled,
   resolveDshCliPath,
   resolvePackageRoot,
@@ -1512,7 +1513,7 @@ export async function startElectronApp(metadata) {
         const cause = typeof error?.cause?.code === 'string' ? error.cause.code : 'unknown'
         await logStore.append(`[startup] full profile init failed code=${error?.code ?? 'unknown'} reason=${reason} cause=${cause}`).catch(() => {})
       }
-      if (mode === 'builtins' || mode === 'repair') {
+      if ((mode === 'builtins' || mode === 'repair') && !isDesktopProfileWriteConflict(error)) {
         await logStore.append(`[startup] profile init for ${mode} failed: ${error.message}; attempting clean rebuild`).catch(() => {})
         const targetProfileDir = join(dshHome, 'profiles', mode === 'repair' ? 'desktop-repair' : 'desktop-builtins')
         const corruptedBackup = `${targetProfileDir}.corrupt-${Date.now()}`

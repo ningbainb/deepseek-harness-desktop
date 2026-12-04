@@ -14,6 +14,7 @@ import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { useOriginalPetForTest } from './original-pet-preference-fixture.mjs'
 import { assertAgentTeamProfile } from './agent-team-profile-fixture.mjs'
+import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const startupTimeout = Math.max(120_000, Number(process.env.DSH_DESKTOP_E2E_TIMEOUT_MS) || 120_000)
@@ -470,14 +471,22 @@ try {
   await agentTeamSwitch.waitFor({ state: 'visible' })
   assert.equal(await agentTeamSwitch.isEnabled(), true, 'Agent Team is available in the source Desktop build')
   assert.equal(await agentTeamSwitch.getAttribute('aria-checked'), 'false', 'Agent Team defaults to disabled')
+  const liveProfile = resolve(temporary, 'dsh-home', 'profiles', 'desktop')
+  const staging = new PluginStagingManager({ profileDir: liveProfile, transactionRoot: resolve(temporary, 'staging-race') })
+  const stagedBeforeSettingChange = await staging.begin({ operation: 'plugin-install', pluginIds: ['fixture-staged-plugin'] })
+  await mkdir(resolve(stagedBeforeSettingChange.stageDir, 'node_modules'))
+  await stagedBeforeSettingChange.markDependenciesResolved()
+  await stagedBeforeSettingChange.markGraphValidated()
   await agentTeamSwitch.click()
   await settings.getByRole('status').filter({ hasText: '已开启' }).waitFor({ timeout: 90_000 })
-  const enabledProfile = JSON.parse(await readFile(resolve(temporary, 'dsh-home', 'profiles', 'desktop', 'package.json'), 'utf8'))
-  assertAgentTeamProfile(enabledProfile, await readFile(resolve(temporary, 'dsh-home', 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8'), true)
+  await assert.rejects(stagedBeforeSettingChange.activate(), /plugin profile changed while.*prepared/u)
+  assert.deepEqual(await staging.list(), [])
+  const enabledProfile = JSON.parse(await readFile(resolve(liveProfile, 'package.json'), 'utf8'))
+  assertAgentTeamProfile(enabledProfile, await readFile(resolve(liveProfile, 'cordis.patch.yml'), 'utf8'), true)
   await agentTeamSwitch.click()
   await settings.getByRole('status').filter({ hasText: '已关闭' }).waitFor({ timeout: 90_000 })
-  const disabledProfile = JSON.parse(await readFile(resolve(temporary, 'dsh-home', 'profiles', 'desktop', 'package.json'), 'utf8'))
-  assertAgentTeamProfile(disabledProfile, await readFile(resolve(temporary, 'dsh-home', 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8'), false)
+  const disabledProfile = JSON.parse(await readFile(resolve(liveProfile, 'package.json'), 'utf8'))
+  assertAgentTeamProfile(disabledProfile, await readFile(resolve(liveProfile, 'cordis.patch.yml'), 'utf8'), false)
   await dock.locator('#plugins-hub-tab').click()
   const workshopStarted = performance.now()
   await dock.locator('#plugins-home [data-open-dock-tab="market-tab"]').click()

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   copyFile,
   lstat,
@@ -18,7 +18,8 @@ import { dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:p
 import { isScalar, parseDocument, visit } from 'yaml'
 
 import { UserPluginArchive } from '../user-plugin-archive.mjs'
-import { lstatIfPresent, pathExists, syncDirectory, writeDurableJournal } from '../profile-files.mjs'
+import { runOrderedFileTransaction, writeFileAtomic } from '../atomic-write-adapter.mjs'
+import { lstatIfPresent, pathExists, readRegularProfileFile, RestoreProfileConflict, syncDirectory, writeDurableJournal } from '../profile-files.mjs'
 
 export const PLUGIN_TRANSACTION_SCHEMA_VERSION = 1
 
@@ -65,15 +66,31 @@ const ACTIVE_FILE = 'active.json'
 const JOURNAL_FILE = 'plugin-transaction.json'
 const STAGE_DIRECTORY = 'stage'
 const BACKUP_DIRECTORY = 'backup'
+const ACTIVATION_FILES = Object.freeze(['package.json', 'pnpm-lock.yaml'])
 const PROFILE_INPUTS = Object.freeze([
-  'package.json',
-  'pnpm-lock.yaml',
+  ...ACTIVATION_FILES,
   'pnpm-workspace.yaml',
   'pnpm-workspace.yml',
   '.npmrc',
   'cordis.patch.yml',
   '.dsh-desktop-links.json',
 ])
+const DIGEST_PATTERN = /^[a-f0-9]{64}$/u
+
+async function activationFileDigests(directory) {
+  const hashes = await Promise.all(ACTIVATION_FILES.map(async name => {
+    const bytes = await readRegularProfileFile(join(directory, name), 'plugin activation input must be a regular file', true)
+    return bytes === undefined ? null : createHash('sha256').update(bytes).digest('hex')
+  }))
+  return Object.fromEntries(ACTIVATION_FILES.map((name, index) => [name, hashes[index]]))
+}
+
+function isActivationBaseline(value) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === ACTIVATION_FILES.length
+    && ACTIVATION_FILES.every(name => (name !== 'package.json' && value[name] === null)
+      || typeof value[name] === 'string' && DIGEST_PATTERN.test(value[name]))
+}
 
 function stableJson(value) {
   return `${JSON.stringify(value, null, 2)}\n`
@@ -192,6 +209,7 @@ function assertJournal(value) {
     || !Array.isArray(value.pluginIds)
     || value.pluginIds.some((name) => typeof name !== 'string' || name.length === 0)
     || !PHASES.has(value.phase)
+    || (value.activationBaseline !== undefined && !isActivationBaseline(value.activationBaseline))
     || typeof value.createdAt !== 'string'
     || typeof value.updatedAt !== 'string'
   ) {
@@ -203,6 +221,7 @@ function assertJournal(value) {
     operation: value.operation,
     pluginIds: Object.freeze([...value.pluginIds]),
     phase: value.phase,
+    ...(value.activationBaseline === undefined ? {} : { activationBaseline: Object.freeze({ ...value.activationBaseline }) }),
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   })
@@ -219,35 +238,17 @@ async function writeExclusiveJson(path, value) {
   await syncDirectory(dirname(path))
 }
 
-async function replaceLeafFromStage(source, target, transactionId) {
+async function replaceLeafFromStage(source, target) {
   const sourceStatus = await lstatIfPresent(source)
-  if (sourceStatus !== undefined && (!sourceStatus.isFile() || sourceStatus.isSymbolicLink())) {
-    throw new Error('plugin staging output must be a regular file')
-  }
-  const temporary = `${target}.${transactionId}.new`
-  const displaced = `${target}.${transactionId}.old`
-  await rm(temporary, { force: true })
-  await rm(displaced, { force: true })
-  let targetMoved = false
-  try {
-    if (sourceStatus !== undefined) await copyFile(source, temporary)
-    try {
-      await rename(target, displaced)
-      targetMoved = true
-    } catch (error) {
-      if (error?.code !== 'ENOENT') throw error
+  if (sourceStatus === undefined) {
+    await rm(target, { force: true })
+  } else {
+    if (!sourceStatus.isFile() || sourceStatus.isSymbolicLink()) {
+      throw new Error('plugin staging output must be a regular file')
     }
-    if (sourceStatus !== undefined) await rename(temporary, target)
-    await syncDirectory(dirname(target))
-    if (targetMoved) await rm(displaced, { force: true })
-  } catch (error) {
-    await rm(temporary, { force: true }).catch(() => {})
-    if (targetMoved) {
-      await rm(target, { force: true }).catch(() => {})
-      await rename(displaced, target).catch(() => {})
-    }
-    throw error
+    await writeFileAtomic(target, await readFile(source), { mode: sourceStatus.mode & 0o777 })
   }
+  await syncDirectory(dirname(target))
 }
 
 export class StagedPluginTransaction {
@@ -377,7 +378,7 @@ export class PluginStagingManager {
     await syncDirectory(this.transactionRoot)
   }
 
-  async #advance(transactionId, phase) {
+  async #advance(transactionId, phase, activationBaseline) {
     if (!PHASES.has(phase)) throw new TypeError('plugin transaction phase is invalid')
     const journal = await this.#readJournal(transactionId)
     const expected = LINEAR_NEXT.get(journal.phase)
@@ -392,6 +393,7 @@ export class PluginStagingManager {
     return this.#writeJournal({
       ...journal,
       phase,
+      ...(activationBaseline === undefined ? {} : { activationBaseline }),
       updatedAt: new Date().toISOString(),
     })
   }
@@ -447,8 +449,9 @@ export class PluginStagingManager {
       if (!await pathExists(join(stageDir, 'package.json'))) {
         throw new Error('Desktop plugin profile manifest is missing')
       }
+      const activationBaseline = await activationFileDigests(stageDir)
       await normalizeLocalDependencyPaths(stageDir, this.profileDir)
-      const staged = await this.#advance(transactionId, 'STAGING_READY')
+      const staged = await this.#advance(transactionId, 'STAGING_READY', activationBaseline)
       return new StagedPluginTransaction(this, staged)
     } catch (error) {
       await this.#advance(transactionId, 'FAILED').catch(() => {})
@@ -467,7 +470,8 @@ export class PluginStagingManager {
   }
 
   async #cancel(transactionId) {
-    const journal = await this.#readJournal(transactionId)
+    const journal = await this.#readActive()
+    if (journal?.transactionId !== assertTransactionId(transactionId)) return false
     if (['OLD_ENV_ARCHIVED', 'NEW_ENV_ACTIVATED', 'MANAGED_LINKS_REPAIRED', 'RUNTIME_STARTING', 'RUNTIME_HEALTHY'].includes(journal.phase)) {
       throw new Error('an activated plugin transaction must be rolled back through its profile archive')
     }
@@ -481,23 +485,20 @@ export class PluginStagingManager {
     return this.#enqueue(() => this.#cancel(transactionId))
   }
 
-  async #activate(transactionId, { validateActivated, result } = {}) {
-    if (validateActivated !== undefined && typeof validateActivated !== 'function') {
-      throw new TypeError('validateActivated must be a function')
-    }
-    const journal = await this.#readJournal(transactionId)
-    if (journal.phase !== 'GRAPH_VALIDATED') throw new Error('plugin transaction is not ready for activation')
-    const stageDir = this.stageDirectory(transactionId)
+  async #publishStagedProfile(journal, stageDir) {
+    const { transactionId, activationBaseline } = journal
     const stagedNodeModules = join(stageDir, 'node_modules')
     const stagedNodeModulesStatus = await lstatIfPresent(stagedNodeModules)
     if (stagedNodeModulesStatus === undefined || !stagedNodeModulesStatus.isDirectory() || stagedNodeModulesStatus.isSymbolicLink()) {
       throw new Error('staged plugin dependency tree is missing')
     }
+    const liveInputs = await activationFileDigests(this.profileDir)
+    if (!activationBaseline || ACTIVATION_FILES.some(name => liveInputs[name] !== activationBaseline[name])) {
+      throw new RestoreProfileConflict('plugin profile changed while the dependency update was being prepared; retry the plugin operation')
+    }
     await this.#advance(transactionId, 'RUNTIME_STOPPING')
     let archiveTransaction
     try {
-      // pnpm can write fresh relative references using the stage as its base.
-      await normalizeLocalDependencyPaths(stageDir, stageDir)
       const transactionArchive = new UserPluginArchive({
         profileDir: this.profileDir,
         archiveDir: this.backupDirectory(transactionId),
@@ -514,16 +515,9 @@ export class PluginStagingManager {
       await rename(stagedNodeModules, liveNodeModules)
       await relocateDependencyLinks(stagedNodeModules, liveNodeModules)
       await syncDirectory(this.profileDir)
-      await replaceLeafFromStage(
-        join(stageDir, 'package.json'),
-        join(this.profileDir, 'package.json'),
-        transactionId,
-      )
-      await replaceLeafFromStage(
-        join(stageDir, 'pnpm-lock.yaml'),
-        join(this.profileDir, 'pnpm-lock.yaml'),
-        transactionId,
-      )
+      for (const name of ACTIVATION_FILES) {
+        await replaceLeafFromStage(join(stageDir, name), join(this.profileDir, name))
+      }
       await archiveTransaction.markApplied()
       await this.#advance(transactionId, 'NEW_ENV_ACTIVATED')
     } catch (error) {
@@ -538,6 +532,31 @@ export class PluginStagingManager {
             cause: new AggregateError([error, rollbackError]),
           })
         }
+      }
+      throw error
+    }
+    return archiveTransaction
+  }
+
+  async #activate(transactionId, { validateActivated, result } = {}) {
+    if (validateActivated !== undefined && typeof validateActivated !== 'function') {
+      throw new TypeError('validateActivated must be a function')
+    }
+    const journal = await this.#readJournal(transactionId)
+    if (journal.phase !== 'GRAPH_VALIDATED') throw new Error('plugin transaction is not ready for activation')
+    const stageDir = this.stageDirectory(transactionId)
+    let archiveTransaction
+    try {
+      // pnpm can write fresh relative references using the stage as its base.
+      await normalizeLocalDependencyPaths(stageDir, stageDir)
+      archiveTransaction = await runOrderedFileTransaction(join(this.profileDir, 'package.json'), () =>
+        this.#publishStagedProfile(journal, stageDir))
+    } catch (error) {
+      try {
+        const active = await this.#readActive()
+        if (active?.transactionId === transactionId && active.phase === 'GRAPH_VALIDATED') await this.#cancel(transactionId)
+      } catch (cleanupError) {
+        throw new Error('plugin activation failed and staged cleanup was incomplete', { cause: new AggregateError([error, cleanupError]) })
       }
       throw error
     }

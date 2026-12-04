@@ -636,25 +636,26 @@ export async function setAgentTeamProfileEnabled({ profileDir, enabled } = {}) {
     throw new TypeError('profileDir must be a non-empty path')
   }
   if (typeof enabled !== 'boolean') throw new TypeError('Agent Team enabled state must be a boolean')
-  const manifestPath = join(profileDir, 'package.json')
-  const existing = await readJsonIfPresent(manifestPath) ?? createDesktopProfileManifest()
-  if (existing === null || typeof existing !== 'object' || Array.isArray(existing)) {
-    throw new TypeError('desktop profile manifest must be an object')
-  }
-  const dsh = existing.dsh !== null && typeof existing.dsh === 'object' && !Array.isArray(existing.dsh)
-    ? existing.dsh
-    : {}
-  const profile = dsh.profile !== null && typeof dsh.profile === 'object' && !Array.isArray(dsh.profile)
-    ? dsh.profile
-    : {}
-  const currentBundles = Array.isArray(profile.bundles) ? profile.bundles : []
-  const bundles = currentBundles.filter(name => name !== AGENT_TEAM_PROFILE_BUNDLE)
-  const next = {
-    ...existing,
-    dsh: { ...dsh, profile: { ...profile, bundles, desktopAgentTeamEnabled: enabled } },
-  }
-  const changed = await writeIfChanged(manifestPath, `${JSON.stringify(next, null, 2)}\n`)
-  return Object.freeze({ enabled, changed })
+  return runOrderedFileTransaction(join(profileDir, 'package.json'), async manifestPath => {
+    const existing = await readJsonIfPresent(manifestPath) ?? createDesktopProfileManifest()
+    if (typeof existing !== 'object' || Array.isArray(existing)) {
+      throw new TypeError('desktop profile manifest must be an object')
+    }
+    const dsh = existing.dsh !== null && typeof existing.dsh === 'object' && !Array.isArray(existing.dsh)
+      ? existing.dsh
+      : {}
+    const profile = dsh.profile !== null && typeof dsh.profile === 'object' && !Array.isArray(dsh.profile)
+      ? dsh.profile
+      : {}
+    const currentBundles = Array.isArray(profile.bundles) ? profile.bundles : []
+    const bundles = currentBundles.filter(name => name !== AGENT_TEAM_PROFILE_BUNDLE)
+    const next = {
+      ...existing,
+      dsh: { ...dsh, profile: { ...profile, bundles, desktopAgentTeamEnabled: enabled } },
+    }
+    const changed = await writeIfChanged(manifestPath, `${JSON.stringify(next, null, 2)}\n`)
+    return Object.freeze({ enabled, changed })
+  })
 }
 
 function errorChain(error) {
@@ -667,6 +668,10 @@ function errorChain(error) {
     current = current.cause
   }
   return chain
+}
+
+export function isDesktopProfileWriteConflict(error) {
+  return errorChain(error).some(entry => entry instanceof RestoreProfileConflict || entry?.code === 'FILE_LOCK_TIMEOUT')
 }
 
 /** Classify only bounded startup facts; no error messages or paths are returned. */
@@ -1279,10 +1284,21 @@ export async function ensureDesktopProfile({
   if (mode !== 'full' && profileName !== undefined && profileName !== managedProfileName) {
     throw new TypeError('managed fallback profile name cannot be overridden')
   }
-  const preserveUserProfile = mode === 'full'
   const profileDir = join(dshHome, 'profiles', selectedProfileName)
-  await mkdir(profileDir, { recursive: true })
-  const manifestPath = join(profileDir, 'package.json')
+  return runOrderedFileTransaction(join(profileDir, 'package.json'), manifestPath =>
+    prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite }))
+}
+
+async function settleProfileWrites(operations) {
+  // Keep the profile lock until every started task has stopped touching disk.
+  return (await Promise.allSettled(operations)).map(result => {
+    if (result.status === 'rejected') throw result.reason
+    return result.value
+  })
+}
+
+async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite }) {
+  const preserveUserProfile = mode === 'full'
   const recordPath = join(profileDir, '.dsh-desktop-links.json')
   const { value: storedRecords } = await readDesktopProfileJson(recordPath, 'link record')
   const previousRecords = storedRecords === undefined
@@ -1379,15 +1395,15 @@ export async function ensureDesktopProfile({
   changed = (await writeIfChanged(patchPath, managedPatch)) || changed
   changed = (await writeIfChanged(join(profileDir, 'pnpm-workspace.yaml'), WORKSPACE_CONFIG)) || changed
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
-  const manifestChanged = onManifestWrite === undefined
-    ? await writeIfChanged(manifestPath, manifestText)
-    : await runOrderedFileTransaction(manifestPath, async path => {
-      const before = await readFileIfPresent(path, 'utf8')
-      if (before !== previousManifest) throw new RestoreProfileConflict('plugin profile changed during restore')
-      if (before !== manifestText) await writeFileAtomic(path, manifestText, { mode: 0o666 })
-      onManifestWrite({ before, after: manifestText })
-      return before !== manifestText
-    })
+  const before = await readFileIfPresent(manifestPath, 'utf8')
+  if (before !== previousManifest) {
+    throw new RestoreProfileConflict(onManifestWrite === undefined
+      ? 'plugin profile changed during profile preparation'
+      : 'plugin profile changed during restore')
+  }
+  const manifestChanged = before !== manifestText
+  if (manifestChanged) await writeFileAtomic(manifestPath, manifestText, { mode: 0o666 })
+  onManifestWrite?.({ before, after: manifestText })
   changed = manifestChanged || changed
 
   const legacyProfilePackages = [
@@ -1408,7 +1424,7 @@ export async function ensureDesktopProfile({
     ...CODEX_PROVIDER_CONFLICTS,
     ...legacyProfilePackages,
   ])
-  const retired = await Promise.all([...packagesToRetire]
+  const retired = await settleProfileWrites([...packagesToRetire]
     .toSorted()
     .map((packageName) =>
     retireManagedPackage({
@@ -1419,7 +1435,7 @@ export async function ensureDesktopProfile({
   ))
   changed = retired.some(Boolean) || changed
   const prepareDirectory = createProfileDirectoryPreparer()
-  const linked = await Promise.all(
+  const linked = await settleProfileWrites(
     [...linkedRoots]
       .toSorted(([left], [right]) => left.localeCompare(right))
       .map(async ([packageName, sourceDir]) => ({

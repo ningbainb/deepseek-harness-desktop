@@ -8,6 +8,7 @@ import test from 'node:test'
 import { parse as parseYaml } from 'yaml'
 
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
+import { setAgentTeamProfileEnabled } from '../src/profile.mjs'
 import { USER_PLUGIN_ARCHIVE_RECOVERY_CODES, UserPluginArchive } from '../src/user-plugin-archive.mjs'
 
 async function fixture({ onPhase } = {}) {
@@ -58,6 +59,53 @@ test('dependency resolution happens in staging without changing the live profile
     assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
     assert.equal((await value.manager.list())[0].phase, 'GRAPH_VALIDATED')
     await staged.cancel()
+    assert.deepEqual(await value.manager.list(), [])
+  } finally {
+    await rm(value.root, { recursive: true, force: true })
+  }
+})
+
+for (const changedFile of ['package.json', 'pnpm-lock.yaml']) {
+  test(`staged activation preserves a newer ${changedFile} in the live profile`, async () => {
+    const value = await fixture()
+    try {
+      const staged = await prepareChangedStage(value)
+      const path = join(value.profileDir, changedFile)
+      if (changedFile === 'package.json') {
+        await setAgentTeamProfileEnabled({ profileDir: value.profileDir, enabled: true })
+      } else {
+        await writeFile(path, "lockfileVersion: '9.0'\n# newer resolution\n")
+      }
+      const current = await readFile(path, 'utf8')
+
+      await assert.rejects(staged.activate(), /plugin profile changed while.*prepared/u)
+
+      assert.equal(await readFile(path, 'utf8'), current)
+      assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
+      await assert.rejects(lstat(value.manager.backupDirectory(staged.transactionId)), { code: 'ENOENT' })
+      assert.deepEqual(await value.manager.list(), [])
+      assert.equal(await staged.cancel(), false)
+      const retry = await value.manager.begin({ operation: 'plugin-install', pluginIds: ['community-plugin'] })
+      assert.equal(await readFile(join(retry.stageDir, changedFile), 'utf8'), current)
+      await retry.cancel()
+    } finally {
+      await rm(value.root, { recursive: true, force: true })
+    }
+  })
+}
+
+test('failed activation preflight clears staging even when the live lockfile stops being a regular file', async () => {
+  const value = await fixture()
+  try {
+    const staged = await prepareChangedStage(value)
+    const path = join(value.profileDir, 'pnpm-lock.yaml')
+    await rm(path)
+    await mkdir(path)
+
+    await assert.rejects(staged.activate(), /activation input must be a regular file/u)
+
+    assert.equal((await lstat(path)).isDirectory(), true)
+    assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '1.0.0')
     assert.deepEqual(await value.manager.list(), [])
   } finally {
     await rm(value.root, { recursive: true, force: true })
