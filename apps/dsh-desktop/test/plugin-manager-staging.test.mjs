@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
 import { createHostCompatibility } from '../src/extensions/plugin-compatibility.mjs'
@@ -64,7 +65,14 @@ async function materializePackage(profileDir, packageManifest) {
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   manifest.dependencies[packageManifest.name] = packageManifest.version
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
-  await writeFile(join(profileDir, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'\n# ${packageManifest.dist.integrity}\n`)
+  const lockPath = join(profileDir, 'pnpm-lock.yaml')
+  const lock = parseYaml(await readFile(lockPath, 'utf8').catch(error => {
+    if (error.code !== 'ENOENT') throw error
+    return ''
+  })) ?? { lockfileVersion: '9.0' }
+  lock.packages ??= {}
+  lock.packages[`${packageManifest.name}@${packageManifest.version}`] = { resolution: { integrity: packageManifest.dist.integrity } }
+  await writeFile(lockPath, stringifyYaml(lock))
 }
 
 test('PluginManager resolves offline in staging and atomically activates after validation', async () => {
@@ -128,6 +136,50 @@ test('a cold transitive dependency cache is resolved in staging before runtime d
   } finally {
     await rm(value.root, { recursive: true, force: true })
   }
+})
+
+for (const caseName of ['unrelated package', 'different version', 'conflicting peer record', 'unclosed peer record']) {
+  test(`staging rejects registry integrity evidence from ${caseName}`, async t => {
+    const packageManifest = candidate('@community/verified', '2.0.0')
+    const spec = `${packageManifest.name}@${packageManifest.version}`
+    const integrity = packageManifest.dist.integrity
+    const otherIntegrity = 'sha512-ZGlmZmVyZW50'
+    const value = await fixture({
+      registry: { fetchManifest: async () => packageManifest },
+      runner: async ({ args, profileDir }) => {
+        if (args[0] !== 'add') return
+        await materializePackage(profileDir, packageManifest)
+        const entries = {
+          'unrelated package': { '@community/other@2.0.0': integrity },
+          'different version': { [`${packageManifest.name}@1.0.0`]: integrity },
+          'conflicting peer record': { [spec]: integrity, [`${spec}(peer@1.0.0)`]: otherIntegrity },
+          'unclosed peer record': { [`${spec}(peer@1.0.0`]: integrity },
+        }[caseName]
+        const packages = Object.fromEntries(Object.entries(entries).map(([key, value]) => [key, { resolution: { integrity: value } }]))
+        await writeFile(join(profileDir, 'pnpm-lock.yaml'), stringifyYaml({ lockfileVersion: '9.0', packages }))
+      },
+    })
+    t.after(() => rm(value.root, { recursive: true, force: true }))
+    const manifestPath = join(value.profileDir, 'package.json')
+    const before = await readFile(manifestPath, 'utf8')
+    await assert.rejects(value.manager.prepare(spec), /installed lockfile integrity does not match/u)
+    assert.equal(await readFile(manifestPath, 'utf8'), before)
+    await assert.rejects(readFile(join(value.profileDir, 'pnpm-lock.yaml')), { code: 'ENOENT' })
+    assert.deepEqual(await value.stagingManager.list(), [])
+  })
+}
+
+test('single-package staging keeps a matching legacy registry digest', async t => {
+  const packageManifest = candidate('@community/legacy-integrity', '1.0.0', 'sha1-bGVnYWN5')
+  const value = await fixture({
+    registry: { fetchManifest: async () => packageManifest },
+    runner: async ({ args, profileDir }) => {
+      if (args[0] === 'add') await materializePackage(profileDir, packageManifest)
+    },
+  })
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const prepared = await value.manager.prepare(`${packageManifest.name}@${packageManifest.version}`)
+  await prepared.staging.cancel()
 })
 
 test('the pinned prebuilt IM Connect registry install skips install scripts on a warm cache', async () => {
@@ -218,7 +270,6 @@ test('legacy batch staging preserves enabled and disabled plugin state', async (
         if (args[0] !== 'add') return
         await materializePackage(profileDir, enabled)
         await materializePackage(profileDir, disabled)
-        await writeFile(join(profileDir, 'pnpm-lock.yaml'), `lockfileVersion: '9.0'\n# ${enabled.dist.integrity}\n# ${disabled.dist.integrity}\n`)
       },
     })
     const prepared = await value.manager.prepareMany([

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { stringify as stringifyYaml } from 'yaml'
 
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
 import { withFileLock } from '../src/atomic-write-adapter.mjs'
@@ -839,7 +840,10 @@ test('applyPreparedBatch snapshots and applies every package once and remains re
       changed.dependencies[first] = '2.0.0'
       changed.dependencies[second] = '3.0.0'
       await writeFile(manifestPath, `${JSON.stringify(changed, null, 2)}\n`)
-      await writeFile(lockPath, `lock\n${integrities[first]}\n${integrities[second]}\n`)
+      await writeFile(lockPath, stringifyYaml({ packages: {
+        [`${first}@2.0.0`]: { resolution: { integrity: integrities[first] } },
+        [`${second}@3.0.0`]: { resolution: { integrity: integrities[second] } },
+      } }))
       for (const [name, version] of [[first, '2.0.0'], [second, '3.0.0']]) {
         const root = join(profileDir, 'node_modules', ...name.split('/'))
         await mkdir(root, { recursive: true })
@@ -907,7 +911,10 @@ test('applyPreparedBatch restores one snapshot when a later package or rollback 
     const runner = async ({ args }) => {
       if (args[0] === 'install' && rollbackFails) throw new Error('rollback install failed')
       if (args[0] !== 'add') return
-      await writeFile(lockPath, 'sha512-Zmlyc3Q=\nsha512-c2Vjb25k\n')
+      await writeFile(lockPath, stringifyYaml({ packages: {
+        [`${first}@2.0.0`]: { resolution: { integrity: 'sha512-Zmlyc3Q=' } },
+        [`${second}@3.0.0`]: { resolution: { integrity: 'sha512-c2Vjb25k' } },
+      } }))
       for (const [name, version] of [[first, '2.0.0'], [second, '9.9.9']]) {
         const root = join(profileDir, 'node_modules', ...name.split('/'))
         await mkdir(root, { recursive: true })

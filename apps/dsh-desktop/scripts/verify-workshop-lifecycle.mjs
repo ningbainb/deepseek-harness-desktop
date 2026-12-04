@@ -8,7 +8,7 @@ import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
-import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { DESKTOP_COMMUNITY_INDEX_URL } from '../src/dock-pages.mjs'
@@ -81,6 +81,7 @@ async function startup() {
       DSH_DESKTOP_VERIFY_UPDATER: '0' } })
   await useChineseFixtureLocale(app)
   main = await app.firstWindow()
+  await dismissFirstRunModelChooserWhenShown(main)
   await main.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout })
   await dismissRuntimeOnboarding(main)
   await main.locator('[data-composer-card] [data-composer-input]').first().waitFor({ timeout })

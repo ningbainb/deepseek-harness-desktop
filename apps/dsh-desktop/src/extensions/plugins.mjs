@@ -623,6 +623,25 @@ export class PluginManager {
     return this.runtimeGraphValidator(profileDir)
   }
 
+  async #verifyExactInstall(profileDir, items) {
+    let integrities
+    if (items.some(item => typeof item.integrity === 'string')) {
+      const lock = await readFileIfPresent(join(profileDir, 'pnpm-lock.yaml'), 'utf8')
+      if (lock === undefined) throw new Error('installed lockfile is missing')
+      integrities = registryLockIntegrities(lock)
+    }
+    for (const { name, version, spec, integrity } of items) {
+      if (typeof integrity === 'string' && integrities.get(spec) !== integrity) {
+        throw new Error(`installed lockfile integrity does not match ${spec}`)
+      }
+      const installed = await readInstalledManifest(profileDir, name)
+      if (installed?.name !== name || installed?.version !== version) {
+        throw new Error(`installed package identity does not match ${spec}`)
+      }
+      if (typeof installed.dsh?.bundle?.patch !== 'string') throw new Error(`${name} is not a DSH bundle package`)
+    }
+  }
+
   async #prepareStagedInstall(items, { operation, enabledNames }) {
     if (this.stagingManager === undefined) return undefined
     const staged = await this.stagingManager.begin({
@@ -642,19 +661,7 @@ export class PluginManager {
         // dependencies in the clone before validating or stopping the runtime.
         await this.#runPnpm([...addArgs, '--prefer-offline'], staged.stageDir)
       }
-      const lock = await readFileIfPresent(join(staged.stageDir, 'pnpm-lock.yaml'), 'utf8')
-      for (const item of items) {
-        if (typeof item.integrity === 'string' && (lock === undefined || !lock.includes(item.integrity))) {
-          throw new Error(`installed lockfile integrity does not match ${item.spec}`)
-        }
-        const installed = await readInstalledManifest(staged.stageDir, item.name)
-        if (installed?.name !== item.name || installed?.version !== item.version) {
-          throw new Error(`installed package identity does not match ${item.spec}`)
-        }
-        if (typeof installed.dsh?.bundle?.patch !== 'string') {
-          throw new Error(`${item.name} is not a DSH bundle package`)
-        }
-      }
+      await this.#verifyExactInstall(staged.stageDir, items)
       const manifest = await readManifest(staged.stageDir)
       const bundles = new Set(getProfileBundles(manifest))
       for (const item of items) {
@@ -781,13 +788,16 @@ export class PluginManager {
       const lock = await readFileIfPresent(join(this.profileDir, 'pnpm-lock.yaml'), 'utf8')
       if (lock === undefined) throw new Error('desktop profile lockfile is required for preset export')
       const installed = await readInstalledManifests(this.profileDir, names)
+      const integrities = registryLockIntegrities(lock)
       return Object.freeze(names.map((name) => {
         const version = installed.get(name)?.version
         if (typeof version !== 'string' || semver.valid(version) === null) {
           throw new Error(`installed version is unavailable for ${name}`)
         }
-        const integrity = lockfileIntegrity(lock, name, version)
-        if (integrity === undefined) throw new Error(`lockfile integrity is unavailable for ${name}@${version}`)
+        const integrity = integrities.get(`${name}@${version}`)
+        if (typeof integrity !== 'string' || !SHA512_INTEGRITY_PATTERN.test(integrity)) {
+          throw new Error(`lockfile integrity is unavailable for ${name}@${version}`)
+        }
         return Object.freeze({ name, version, integrity })
       }))
     })
@@ -1162,13 +1172,12 @@ export class PluginManager {
       const previous = await readInstalledManifest(this.profileDir, prepared.name)
       try {
         await this.#runPnpm(['add', prepared.spec, '--save-exact', '--offline'])
-        const installed = await readInstalledManifest(this.profileDir, prepared.name)
-        if (installed?.name !== prepared.name || installed?.version !== prepared.version) {
-          throw new Error(`installed package identity does not match ${prepared.spec}`)
-        }
-        if (typeof installed.dsh?.bundle?.patch !== 'string') {
-          throw new Error(`${prepared.name} is not a DSH bundle package`)
-        }
+        await this.#verifyExactInstall(this.profileDir, [{
+          name: prepared.name,
+          version: prepared.version,
+          spec: prepared.spec,
+          integrity: prepared.manifest?.dist?.integrity,
+        }])
         const manifest = await readManifest(this.profileDir)
         const bundles = new Set(getProfileBundles(manifest))
         if (prepared.enabled === false) bundles.delete(prepared.name)
@@ -1256,20 +1265,7 @@ export class PluginManager {
       const previous = await readInstalledManifests(this.profileDir, names)
       try {
         await this.#runPnpm(['add', ...items.map((item) => item.spec), '--save-exact', '--offline'])
-        const lock = await readFileIfPresent(join(this.profileDir, 'pnpm-lock.yaml'), 'utf8')
-        if (lock === undefined) throw new Error('installed lockfile is missing')
-        for (const item of items) {
-          if (!lock.includes(item.integrity)) {
-            throw new Error(`installed lockfile integrity does not match ${item.spec}`)
-          }
-          const installed = await readInstalledManifest(this.profileDir, item.name)
-          if (installed?.name !== item.name || installed?.version !== item.version) {
-            throw new Error(`installed package identity does not match ${item.spec}`)
-          }
-          if (typeof installed.dsh?.bundle?.patch !== 'string') {
-            throw new Error(`${item.name} is not a DSH bundle package`)
-          }
-        }
+        await this.#verifyExactInstall(this.profileDir, items)
 
         const manifest = await readManifest(this.profileDir)
         const bundles = new Set(getProfileBundles(manifest))
@@ -1835,7 +1831,20 @@ export class PluginManager {
   }
 }
 
-function lockfileIntegrity(lock, name, version) {
+function registryLockSpec(key) {
+  const start = key.startsWith('/') ? 1 : 0
+  const suffix = key.indexOf('(')
+  if (suffix === -1) return key.slice(start)
+  let depth = 0
+  for (const char of key.slice(suffix)) {
+    if (char === '(') depth += 1
+    else if (char === ')' && depth > 0) depth -= 1
+    else if (depth === 0) return undefined
+  }
+  return depth === 0 ? key.slice(start, suffix) : undefined
+}
+
+function registryLockIntegrities(lock) {
   let document
   try {
     document = parseYaml(lock)
@@ -1843,14 +1852,19 @@ function lockfileIntegrity(lock, name, version) {
     throw new Error('desktop profile lockfile is invalid', { cause: error })
   }
   const packages = document?.packages
-  if (packages === null || typeof packages !== 'object' || Array.isArray(packages)) return undefined
-  const prefix = `${name}@${version}`
+  const integrities = new Map()
+  if (packages === null || typeof packages !== 'object' || Array.isArray(packages)) return integrities
   for (const [key, value] of Object.entries(packages)) {
-    if (key !== prefix && !key.startsWith(`${prefix}(`)) continue
     const integrity = value?.resolution?.integrity
-    if (typeof integrity === 'string' && SHA512_INTEGRITY_PATTERN.test(integrity)) return integrity
+    if (typeof integrity !== 'string' || integrity.length === 0) continue
+    // Older locks may store a peer-qualified package key. All records for
+    // the same exact registry package must agree on its tarball integrity.
+    const spec = registryLockSpec(key)
+    if (spec === undefined) continue
+    const previous = integrities.get(spec)
+    integrities.set(spec, previous === undefined || previous === integrity ? integrity : null)
   }
-  return undefined
+  return integrities
 }
 
 function validatePreparedBatchItem(item) {

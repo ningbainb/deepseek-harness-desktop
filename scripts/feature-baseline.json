@@ -1150,6 +1150,7 @@
         "plugin-startup-diagnostic-and-lock-reuse-installed-evidence",
         "plugin-diagnostic-lock-publication-preserves-newer-profile-evidence",
         "plugin-staging-resolves-profile-local-file-and-directory-dependencies",
+        "registry-plugin-integrity-matches-exact-lockfile-package-record",
         "pnpm-absolute-and-transitive-links-rebased-before-plugin-activation-commit",
         "durable-content-addressed-local-plugin-source",
         "persistent-single-writer-plugin-transaction",

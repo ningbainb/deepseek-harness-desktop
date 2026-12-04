@@ -350,14 +350,26 @@ test('real community plugin export retains exact lock integrity and preserves th
     await writeFile(lockPath, 'packages: [invalid')
     await assert.rejects(service.exportFile(output), /lockfile is invalid/u)
     assert.equal(await readFile(output, 'utf8'), 'previous export')
-    const lock = YAML.stringify({ packages: {
-      [`${packageLock.name}@${packageLock.version}(peer@1.0.0)`]: { resolution: { integrity: packageLock.integrity } },
-    } })
-    await writeFile(lockPath, lock)
-    const exported = await service.exportFile(output)
-    assert.equal(exported.packages, 1)
-    assert.deepEqual((await readPresetFile(output)).packages, [packageLock])
-    assert.equal(await readFile(lockPath, 'utf8'), lock, 'export never repairs or regenerates package locks')
+    await writeFile(lockPath, YAML.stringify({ packages: {
+      [`${packageLock.name}@${packageLock.version}`]: { resolution: { integrity: packageLock.integrity } },
+      [`${packageLock.name}@${packageLock.version}(peer@1.0.0)`]: { resolution: { integrity: 'sha512-ZGlmZmVyZW50' } },
+    } }))
+    await assert.rejects(service.exportFile(output), /integrity is unavailable/u)
+    assert.equal(await readFile(output, 'utf8'), 'previous export')
+    await writeFile(lockPath, YAML.stringify({ packages: {
+      [`${packageLock.name}@${packageLock.version}`]: { resolution: { integrity: 'sha1-bGVnYWN5' } },
+    } }))
+    await assert.rejects(service.exportFile(output), /integrity is unavailable/u)
+    assert.equal(await readFile(output, 'utf8'), 'previous export')
+    const spec = `${packageLock.name}@${packageLock.version}`
+    for (const key of [`${spec}(peer@1.0.0)`, `/${spec}(peer@1.0.0(nested@2.0.0))`]) {
+      const lock = YAML.stringify({ packages: { [key]: { resolution: { integrity: packageLock.integrity } } } })
+      await writeFile(lockPath, lock)
+      const exported = await service.exportFile(output)
+      assert.equal(exported.packages, 1)
+      assert.deepEqual((await readPresetFile(output)).packages, [packageLock])
+      assert.equal(await readFile(lockPath, 'utf8'), lock, 'export never repairs or regenerates package locks')
+    }
   } finally {
     await rm(dshHome, { recursive: true, force: true })
   }
