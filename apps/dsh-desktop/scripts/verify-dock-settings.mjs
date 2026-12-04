@@ -15,6 +15,7 @@ import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { useOriginalPetForTest } from './original-pet-preference-fixture.mjs'
 import { assertAgentTeamProfile } from './agent-team-profile-fixture.mjs'
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
+import { mergeQqBotPatch, readQqBotPatchEnabled } from '../src/extensions/qqbot.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const startupTimeout = Math.max(120_000, Number(process.env.DSH_DESKTOP_E2E_TIMEOUT_MS) || 120_000)
@@ -177,7 +178,8 @@ try {
     name: 'dsh-profile-desktop', private: true,
     dsh: { profile: { bundles: [], desktopDefaults: 'minimal-v1' } },
   }))
-  await writeFile(resolve(profileDirectory, 'cordis.patch.yml'), '- id: pet\n  disabled: false\n')
+  const profilePatch = resolve(profileDirectory, 'cordis.patch.yml')
+  await writeFile(profilePatch, mergeQqBotPatch('- id: pet\n  disabled: false\n', true))
   app = await electron.launch({ executablePath, args: packaged ? [] : [resolve(appDir, 'src/main.mjs')], cwd: appDir,
     env: { ...process.env, DSH_DESKTOP_USER_DATA: resolve(temporary, 'user-data'), DSH_HOME: resolve(temporary, 'dsh-home'), DSH_DESKTOP_VERIFY_UPDATER: '0', DSH_DESKTOP_OPEN_EXTENSIONS: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1' } })
   // Install the locale override before the collaboration deep link creates the
@@ -609,6 +611,7 @@ try {
   await dock.locator('#control-center-tab').click()
   await dock.locator('#qqbot-tab').click()
   await dock.locator('#qqbot-bind').waitFor()
+  assert.equal(readQqBotPatchEnabled(await readFile(profilePatch, 'utf8')), false, 'startup disables a saved QQ Bot mount without credentials')
   await dock.locator('#models-tab').click()
   await dock.locator('#backup-tab').click()
   await dock.locator('#export-preset').waitFor()

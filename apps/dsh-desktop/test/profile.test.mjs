@@ -6,11 +6,14 @@ import { dirname, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 import { parse } from 'yaml'
 import { runtimeEntryPath } from '../src/runtime-controller.mjs'
 import { desktopFamilyPackage, desktopPackageAliases } from '../src/desktop-package-identity.mjs'
 import { RestoreProfileConflict } from '../src/profile-files.mjs'
+import { withFileLock } from '../src/atomic-write-adapter.mjs'
+import { readQqBotPatchEnabled, setQqBotProfileEnabled } from '../src/extensions/qqbot.mjs'
 
 import {
   AGGREGATED_BUNDLES,
@@ -47,6 +50,51 @@ import {
   resolveDshCliPath,
   setAgentTeamProfileEnabled,
 } from '../src/profile.mjs'
+
+test('profile preparation projects settled QQ Bot credentials and preserves a pending binding patch', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-qqbot-projection-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  let settledCredentials = true
+  const options = { dshHome, packageRoots: new Map(), resolveQqBotEnabled: () => settledCredentials }
+  await ensureDesktopProfile(options)
+  assert.equal(readQqBotPatchEnabled(await readFile(patchPath, 'utf8')), true)
+
+  settledCredentials = undefined
+  await setQqBotProfileEnabled({ profileDir, enabled: false })
+  await ensureDesktopProfile(options)
+  assert.equal(readQqBotPatchEnabled(await readFile(patchPath, 'utf8')), false)
+
+  settledCredentials = false
+  await setQqBotProfileEnabled({ profileDir, enabled: true })
+  await ensureDesktopProfile(options)
+  assert.equal(readQqBotPatchEnabled(await readFile(patchPath, 'utf8')), false)
+})
+
+test('profile preparation waits for committed changes to the desktop patch', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-profile-patch-lock-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  await writeFile(patchPath, '- id: original-plugin\n')
+  const sampledCredentials = Promise.withResolvers()
+  let preparing
+  await withFileLock(patchPath, async () => {
+    preparing = ensureDesktopProfile({ dshHome, packageRoots: new Map(), resolveQqBotEnabled: () => {
+      sampledCredentials.resolve(true)
+      return false
+    } })
+    const sampledEarly = await Promise.race([sampledCredentials.promise, delay(100, false)])
+    await writeFile(patchPath, '- id: original-plugin\n- id: migrated-plugin\n')
+    assert.equal(sampledEarly, false)
+  })
+  await preparing
+  const patch = await readFile(patchPath, 'utf8')
+  assert.match(patch, /id: migrated-plugin/u)
+  assert.equal(readQqBotPatchEnabled(patch), false)
+})
 
 test('profile bootstrap recovers an incomplete skin marker and retains the following user settings and market block', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-incomplete-market-state-'))

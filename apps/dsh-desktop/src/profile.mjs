@@ -1130,13 +1130,13 @@ async function readDesktopManagedPackageJson(path) {
   }
 }
 
-async function writeIfChanged(path, content) {
+async function writeIfChanged(path, content, { mode = 0o666 } = {}) {
   try {
     if ((await readFile(path, 'utf8')) === content) return false
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error
   }
-  await writeFileAtomic(path, content, { mode: 0o666 })
+  await writeFileAtomic(path, content, { mode })
   return true
 }
 
@@ -1265,6 +1265,7 @@ export async function ensureDesktopProfile({
   profileName,
   mode = 'full',
   onManifestWrite,
+  resolveQqBotEnabled,
 } = {}) {
   if (typeof dshHome !== 'string' || dshHome.length === 0) {
     throw new TypeError('dshHome must be a non-empty absolute path')
@@ -1286,7 +1287,7 @@ export async function ensureDesktopProfile({
   }
   const profileDir = join(dshHome, 'profiles', selectedProfileName)
   return runOrderedFileTransaction(join(profileDir, 'package.json'), manifestPath =>
-    prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite }))
+    prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite, resolveQqBotEnabled }))
 }
 
 async function settleProfileWrites(operations) {
@@ -1297,46 +1298,10 @@ async function settleProfileWrites(operations) {
   })
 }
 
-async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite }) {
+async function prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, manifest, existing, previousRecords, mode, resolveQqBotEnabled }) {
   const preserveUserProfile = mode === 'full'
-  const recordPath = join(profileDir, '.dsh-desktop-links.json')
-  const { value: storedRecords } = await readDesktopProfileJson(recordPath, 'link record')
-  const previousRecords = storedRecords === undefined
-    ? {}
-    : desktopProfileRecord(storedRecords, 'link record')
-  const { value: storedManifest, text: previousManifest } = await readDesktopProfileJson(manifestPath, 'manifest')
-  const existing = desktopProfileRecord(storedManifest, 'manifest')
-  const activePackageRoots = packageRoots ? new Map(canonicalPackageEntries(Object.fromEntries(packageRoots))) : resolveRuntimePackages()
-  const repairedExisting = preserveUserProfile
-    ? await retireMissingPackagedLinks(existing, profileDir, activePackageRoots)
-    : existing
-  const manifest = mode === 'repair'
-    ? createDesktopRepairProfileManifest()
-    : createDesktopProfileManifest(preserveUserProfile ? repairedExisting : {}, {
-      isNewInstallation: !await pathExists(manifestPath)
-        && !(await Promise.all(['settings.yaml', 'sessions', 'workspaces'].map(name => pathExists(join(dshHome, name))))).some(Boolean),
-    })
-  for (const packageName of CODEX_PROVIDER_CONFLICTS) activePackageRoots.delete(packageName)
-  for (const packageName of LEGACY_NBFAST_PACKAGES) activePackageRoots.delete(packageName)
-  for (const packageName of activePackageRoots.keys()) {
-    if (isRetiredLegacySkinPackage(packageName)) activePackageRoots.delete(packageName)
-  }
-
-  for (const [packageName, sourceDir] of activePackageRoots) {
-    manifest.dependencies[packageName] = `link:${sourceDir.replaceAll('\\', '/')}`
-  }
-  const sortedDependencies = Object.fromEntries(
-    Object.entries(manifest.dependencies).toSorted(([left], [right]) => left.localeCompare(right)),
-  )
-  manifest.dependencies = sortedDependencies
-
   let changed = false
-  changed = (await writeIfChanged(join(profileDir, 'cordis.yml'), ROOT_CONFIG)) || changed
-  const patchPath = join(profileDir, 'cordis.patch.yml')
-  let existingPatch = await readFile(patchPath, 'utf8').catch((error) => {
-    if (error?.code === 'ENOENT') return ''
-    throw error
-  })
+  let existingPatch = await readFileIfPresent(patchPath, 'utf8') ?? ''
   if (!preserveUserProfile) existingPatch = ''
   if (readPatchEmptiness(existingPatch, 'profile patch')) existingPatch = ''
   const homePatchPath = join(dshHome, 'cordis.patch.yml')
@@ -1376,13 +1341,16 @@ async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manife
   let managedPatch = ROOT_CONFIG
   if (mode !== 'repair') {
     try {
-      const qqBotEnabled = readQqBotPatchEnabled(existingPatch) ?? false
+      const previousQqBotEnabled = readQqBotPatchEnabled(existingPatch)
       const controlCenterConfiguration = mode === 'full'
         ? await new ControlCenterStore({ path: join(dshHome, 'desktop-control-center.json') }).profileConfiguration()
         : createDefaultControlCenterConfiguration()
       const marketDefaultEnabled = !Object.hasOwn(previousRecords, 'dsh-agent-plugins-market')
         && Array.isArray(existing?.dsh?.profile?.bundles)
         && existing.dsh.profile.bundles.includes('dsh-agent-plugins-market')
+      const qqBotEnabled = preserveUserProfile
+        ? (resolveQqBotEnabled?.() ?? previousQqBotEnabled ?? false)
+        : false
       managedPatch = mergeQqBotPatch(mergeCurrentDesktopPatch(existingPatch, controlCenterConfiguration, {
         ...desktopProfilePatchOptions(manifest.dsh.profile, existing?.dsh?.profile),
         marketDefaultEnabled,
@@ -1392,7 +1360,45 @@ async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manife
       throw profileBootstrapError('desktop profile patch is invalid', error)
     }
   }
-  changed = (await writeIfChanged(patchPath, managedPatch)) || changed
+  return (await writeIfChanged(patchPath, managedPatch, { mode: 0o600 })) || changed
+}
+
+async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite, resolveQqBotEnabled }) {
+  const preserveUserProfile = mode === 'full'
+  const recordPath = join(profileDir, '.dsh-desktop-links.json')
+  const { value: storedRecords } = await readDesktopProfileJson(recordPath, 'link record')
+  const previousRecords = storedRecords === undefined
+    ? {}
+    : desktopProfileRecord(storedRecords, 'link record')
+  const { value: storedManifest, text: previousManifest } = await readDesktopProfileJson(manifestPath, 'manifest')
+  const existing = desktopProfileRecord(storedManifest, 'manifest')
+  const activePackageRoots = packageRoots ? new Map(canonicalPackageEntries(Object.fromEntries(packageRoots))) : resolveRuntimePackages()
+  const repairedExisting = preserveUserProfile
+    ? await retireMissingPackagedLinks(existing, profileDir, activePackageRoots)
+    : existing
+  const manifest = mode === 'repair'
+    ? createDesktopRepairProfileManifest()
+    : createDesktopProfileManifest(preserveUserProfile ? repairedExisting : {}, {
+      isNewInstallation: !await pathExists(manifestPath)
+        && !(await Promise.all(['settings.yaml', 'sessions', 'workspaces'].map(name => pathExists(join(dshHome, name))))).some(Boolean),
+    })
+  for (const packageName of CODEX_PROVIDER_CONFLICTS) activePackageRoots.delete(packageName)
+  for (const packageName of LEGACY_NBFAST_PACKAGES) activePackageRoots.delete(packageName)
+  for (const packageName of activePackageRoots.keys()) {
+    if (isRetiredLegacySkinPackage(packageName)) activePackageRoots.delete(packageName)
+  }
+
+  for (const [packageName, sourceDir] of activePackageRoots) {
+    manifest.dependencies[packageName] = `link:${sourceDir.replaceAll('\\', '/')}`
+  }
+  const sortedDependencies = Object.fromEntries(
+    Object.entries(manifest.dependencies).toSorted(([left], [right]) => left.localeCompare(right)),
+  )
+  manifest.dependencies = sortedDependencies
+
+  let changed = await writeIfChanged(join(profileDir, 'cordis.yml'), ROOT_CONFIG)
+  changed = (await runOrderedFileTransaction(join(profileDir, 'cordis.patch.yml'), patchPath =>
+    prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, manifest, existing, previousRecords, mode, resolveQqBotEnabled }))) || changed
   changed = (await writeIfChanged(join(profileDir, 'pnpm-workspace.yaml'), WORKSPACE_CONFIG)) || changed
   const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
   const before = await readFileIfPresent(manifestPath, 'utf8')

@@ -3,6 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { withFileLock } from '../src/atomic-write-adapter.mjs'
 
 import {
   QQBOT_PATCH_START,
@@ -38,6 +40,24 @@ test('QQ Bot patch state is isolated and preserves every other managed section',
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('QQ Bot waits for another patch writer and merges its committed settings', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-qqbot-patch-lock-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  await writeFile(patchPath, '- id: original-plugin\n')
+  let binding
+  await withFileLock(patchPath, async () => {
+    binding = setQqBotProfileEnabled({ profileDir, enabled: true })
+    const publishedEarly = await Promise.race([binding.then(() => true), delay(100, false)])
+    await writeFile(patchPath, '- id: original-plugin\n- id: migrated-plugin\n')
+    assert.equal(publishedEarly, false)
+  })
+  assert.equal(await binding, true)
+  const patch = await readFile(patchPath, 'utf8')
+  assert.equal(readQqBotPatchEnabled(patch), true)
+  assert.match(patch, /id: migrated-plugin/u)
 })
 
 test('credential store encrypts the complete payload and never persists plaintext', async () => {
@@ -208,6 +228,7 @@ test('unbind is serialized after an in-flight credential save', async () => {
   let callbacks
   let releaseSave
   let connectorStarts = 0
+  let pendingDuringUnbind
   const calls = []
   const service = new QqBotBindingService({
     credentialStore: {
@@ -222,7 +243,10 @@ test('unbind is serialized after an in-flight credential save', async () => {
       callbacks = value
       return () => {}
     },
-    setProfileEnabled: async (enabled) => calls.push(`profile:${enabled}`),
+    setProfileEnabled: async (enabled) => {
+      if (!enabled) pendingDuringUnbind = service.status().pending
+      return calls.push(`profile:${enabled}`)
+    },
     setRuntimeCredentials: (value) => calls.push(`runtime:${value ? 'set' : 'clear'}`),
     restartRuntime: async () => calls.push('restart'),
   })
@@ -237,6 +261,7 @@ test('unbind is serialized after an in-flight credential save', async () => {
   assert.deepEqual(calls, ['save'])
   releaseSave()
   assert.equal((await unbinding).bound, false)
+  assert.equal(pendingDuringUnbind, true)
   assert.deepEqual(calls, [
     'save',
     'profile:true',

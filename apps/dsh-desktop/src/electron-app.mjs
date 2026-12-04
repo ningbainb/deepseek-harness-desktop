@@ -1454,6 +1454,7 @@ export async function startElectronApp(metadata) {
     `[startup] package-resolution=${Math.round(performance.now() - packageResolutionStartedAt)}ms packages=${runtimePackages.size}`,
   )
   let qqBotCredentials
+  let qqBotBinding
   const qqBotCredentialStore = new QqBotCredentialStore({
     path: join(userData, 'qqbot-credentials.json'),
     safeStorage,
@@ -1471,14 +1472,11 @@ export async function startElectronApp(metadata) {
       const repair = async () => {
         if (mode === 'full') await desktopMigrations.prepare()
         if (mode === 'builtins') await desktopMigrations.rollback({ resumeOnly: true })
-        const result = await ensureDesktopProfile({ dshHome, packageRoots: runtimePackages, mode, onManifestWrite })
-        if (mode === 'full') {
-          await setQqBotProfileEnabled({ profileDir: desktopProfileDir, enabled: Boolean(qqBotCredentials) })
-        } else if (mode === 'builtins') {
-          const builtinsDir = join(dshHome, 'profiles', 'desktop-builtins')
-          await setQqBotProfileEnabled({ profileDir: builtinsDir, enabled: false }).catch(() => {})
-        }
-        return result
+        return ensureDesktopProfile({
+          dshHome, packageRoots: runtimePackages, mode, onManifestWrite,
+          // While binding or unbinding, the service owns the in-flight patch state.
+          resolveQqBotEnabled: () => qqBotBinding?.status().pending ? undefined : Boolean(qqBotCredentials),
+        })
       }
       const migration = mode === 'full' && auditFullProfileIntegrity !== undefined
         ? await migrateLegacyRuntimeIntegrity({ audit: auditFullProfileIntegrity, repair })
@@ -1964,7 +1962,7 @@ export async function startElectronApp(metadata) {
     })
     return compatibilityInspection
   }
-  const qqBotBinding = new QqBotBindingService({
+  qqBotBinding = new QqBotBindingService({
     initialCredentials: qqBotCredentials,
     credentialStore: qqBotCredentialStore,
     startQrConnect: startQqBotConnector,

@@ -1,7 +1,7 @@
-import { writeFileAtomic } from '../atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writeFileAtomic } from '../atomic-write-adapter.mjs'
 import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { EventEmitter } from 'node:events'
-import { readFile, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { isMap, isSeq, parseDocument } from 'yaml'
@@ -146,15 +146,13 @@ export async function setQqBotProfileEnabled({ profileDir, enabled }) {
   if (typeof profileDir !== 'string' || profileDir.length === 0) {
     throw new TypeError('profileDir is required')
   }
-  const patchPath = join(profileDir, 'cordis.patch.yml')
-  const existing = await readFile(patchPath, 'utf8').catch((error) => {
-    if (error?.code === 'ENOENT') return ''
-    throw error
+  return runOrderedFileTransaction(join(profileDir, 'cordis.patch.yml'), async patchPath => {
+    const existing = await readFileIfPresent(patchPath, 'utf8') ?? ''
+    const next = mergeQqBotPatch(existing, Boolean(enabled))
+    if (next === existing) return false
+    await writeFileAtomic(patchPath, next, { mode: 0o600 })
+    return true
   })
-  const next = mergeQqBotPatch(existing, Boolean(enabled))
-  if (next === existing) return false
-  await writeFileAtomic(patchPath, next, { mode: 0o600 })
-  return true
 }
 
 export function maskAppId(appId) {
@@ -468,6 +466,8 @@ export class QqBotBindingService extends EventEmitter {
       this.settling = false
       return this.status()
     }
+    // The preceding bind clears its own pending state when it settles.
+    this.settling = true
     if (this.binding) this.#invalidateQr()
     const generation = this.generation
     const previousCredentials = this.credentials

@@ -177,6 +177,8 @@
 
 119. 外部插件来源解析器确定依赖键与真实包名，插件管理器共用两条外部安装路径的执行、身份校验和 bundle 更新。npm 别名用别名做挂载键，受管身份检查同时覆盖原包名。暂存和历史直装分别沿用自己的激活和回滚边界。
 
+120. Desktop 启动持有清单锁后取得当前 Profile 的补丁锁。QQ Bot 挂载切换和 Web 配置迁移只取得补丁锁。QQ Bot 绑定变更进行时，以其在锁内提交的补丁为准。绑定状态稳定时，启动按已加载的凭据生成同一份补丁。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。
