@@ -92,16 +92,31 @@ export async function runPresetDeepLinkE2E({ appDir, executablePath, electronPat
     if (verifyImport) {
       await visitDockDestination(extensionPage, 'backup-tab')
       await extensionPage.locator('#presets-tab').click()
+      const dockWindow = await app.browserWindow(extensionPage)
+      await dockWindow.evaluate(({ webContents }) => {
+        const send = webContents.send
+        const dropped = new Set(['prefetched', 'starting', 'committed'])
+        webContents.failedPresetProgress = []
+        webContents.send = function (channel, ...args) {
+          const progress = args[0]
+          if (channel === 'extensions:operation-progress' && progress?.operation === 'preset-import' && dropped.has(progress.phase)) {
+            this.failedPresetProgress.push(progress.phase)
+            throw new Error('fixture: Dock progress delivery failed')
+          }
+          return Reflect.apply(send, this, [channel, ...args])
+        }
+      })
       await extensionPage.locator('#preset-confirm').check()
       extensionPage.once('dialog', dialog => dialog.accept())
       await extensionPage.locator('#import-preset').click()
       await extensionPage.locator('#preset-plan').waitFor({ state: 'hidden', timeout: timeoutMs })
+      assert.deepEqual(await dockWindow.evaluate(({ webContents }) => webContents.failedPresetProgress), ['prefetched', 'starting', 'committed'])
       assert.match(await readFile(join(dshHome, 'settings.yaml'), 'utf8'), /^language: en$/mu)
       assert.match(await readFile(join(dshHome, 'skills', 'preview-only', 'SKILL.md'), 'utf8'), /^# Preview only/u)
       const templates = JSON.parse(await readFile(join(dshHome, 'task-templates.json'), 'utf8'))
       assert.ok(templates.some(template => template.id === 'preview-template'))
       assert.equal((await readdir(dshHome)).some(name => name.startsWith('.dshpreset-stage-')), false)
-      console.log('verified confirmed source import, Runtime restart, configuration bytes, and staging cleanup')
+      console.log('verified confirmed source import, Runtime restart, configuration bytes, and staging cleanup despite failed Dock progress delivery')
     }
   } catch (error) {
     primaryFailure = error

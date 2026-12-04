@@ -19,6 +19,7 @@ import { classifyPluginInstallFailure } from './legacy-plugin-recovery.mjs'
 import { pluginEnvironmentFailureMessage } from './runtime-integrity-audit.mjs'
 import { normalizeFeatureEvent } from './feature-telemetry.mjs'
 import { AgentShellPermissionStore, AGENT_SHELL_PERMISSION_MODES } from './agent-shell-permission.mjs'
+import { runBestEffort } from './best-effort-events.mjs'
 
 export const EXTENSION_QUIESCE_TIMEOUT_MS = 15_000
 const PROFILE_RESET_BACKUP_LIMIT = 3
@@ -320,18 +321,21 @@ export function registerExtensionIpc({
   let pendingPluginMutations = 0
   let disposed = false
 
-  const publishRuntimeMaintenance = (active) => {
-    try {
-      Promise.resolve(onRuntimeMaintenanceChange(active)).catch(() => {})
-    } catch {
-      // Presentation state must never change mutation or rollback semantics.
-    }
+  const publishRuntimeMaintenance = active => runBestEffort(() => onRuntimeMaintenanceChange(active))
+
+  const getExtensionContents = () => {
+    const window = getWindow()
+    return window?.isDestroyed?.() ? undefined : window?.webContents
   }
 
+  const sendRendererEvent = (getRecipient, channel, payload) => runBestEffort(() => {
+    const recipient = getRecipient()
+    if (!recipient || recipient.isDestroyed?.()) return
+    return recipient.send?.(channel, payload)
+  })
+
   const emitProgress = (operation, phase, details = {}) => {
-    const window = getWindow()
-    if (!window || window.isDestroyed?.()) return
-    window.webContents.send('extensions:operation-progress', {
+    sendRendererEvent(getExtensionContents, 'extensions:operation-progress', {
       operation,
       phase,
       ...details,
@@ -700,13 +704,13 @@ export function registerExtensionIpc({
         const packageTransaction = plan?.result?.packageTransaction
         presetService.forgetPlan(request.id)
         emitProgress('preset-import', 'committed')
-        void notificationService?.show?.({
+        runBestEffort(() => notificationService?.show?.({
           category: 'preset',
           id: `preset:${record.sha256.slice(0, 24)}:complete`,
           title: 'Preset import complete',
           body: `${record.parsed.manifest.name} is ready in the Desktop profile.`,
           deepLink: desktopDeepLink('extensions'),
-        }).catch(() => {})
+        }))
         return Object.freeze({
           preset: Object.freeze({ name: record.parsed.manifest.name, sha256: record.sha256 }),
           plugins: packageTransaction?.result.plugins ?? Object.freeze([]),
@@ -714,16 +718,14 @@ export function registerExtensionIpc({
           restartRequired: true,
         })
       },
-      onRecovered: (plan) => {
-        void plan
-        emitProgress('preset-import', 'restored')
-        void notificationService?.show?.({
+      onRecovered: () => {
+        runBestEffort(() => notificationService?.show?.({
           category: 'preset',
           id: `preset:${planRecord.sha256.slice(0, 24)}:failed`,
           title: 'Preset import failed',
           body: 'The previous Desktop environment was restored.',
           deepLink: desktopDeepLink('preset/preview'),
-        }).catch(() => {})
+        }))
       },
     }))
   }
@@ -1218,13 +1220,11 @@ export function registerExtensionIpc({
         const result = await mutation().run({
           label: 'Agent Team setting change',
           prepare: () => preflightFeatureMutation('agent-team'),
-          onRuntimeEvent: phase => {
-            if (isDockSettingsSender(event?.sender)) {
-              event.sender.send?.('dock-settings:agent-team-progress', {
-                phase: phase === 'rolling-back' || phase === 'restored' ? phase : 'restarting',
-              })
-            }
-          },
+          onRuntimeEvent: phase => sendRendererEvent(
+            () => isDockSettingsSender(event?.sender) ? event.sender : undefined,
+            'dock-settings:agent-team-progress',
+            { phase: phase === 'rolling-back' || phase === 'restored' ? phase : 'restarting' },
+          ),
           apply: async () => {
             await agentTeamFeature.setEnabled(enabled)
             const transaction = Object.freeze({
@@ -1247,10 +1247,14 @@ export function registerExtensionIpc({
   handleDockSettings('dock-settings:prompt-customizer-status', () => promptCustomizer().status())
   handleDockSettings('dock-settings:prompt-customizer-set', (event, enabled) => {
     if (typeof enabled !== 'boolean') throw new TypeError('P2 enabled state must be a boolean')
-    event?.sender?.send?.('dock-settings:prompt-customizer-progress', { phase: 'saving' })
-    return promptCustomizer().setEnabled(enabled, { onRuntimeEvent: phase => {
-      if (isDockSettingsSender(event?.sender)) event.sender.send?.('dock-settings:prompt-customizer-progress', { phase })
-    } })
+    sendRendererEvent(() => event?.sender, 'dock-settings:prompt-customizer-progress', { phase: 'saving' })
+    return promptCustomizer().setEnabled(enabled, {
+      onRuntimeEvent: phase => sendRendererEvent(
+        () => isDockSettingsSender(event?.sender) ? event.sender : undefined,
+        'dock-settings:prompt-customizer-progress',
+        { phase },
+      ),
+    })
   })
   handleDockSettings('dock-settings:bai-acquisition-event', (_event, value) => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('invalid bai acquisition event')
@@ -1267,7 +1271,7 @@ export function registerExtensionIpc({
     return Object.freeze({ opened: opened === true })
   })
   handleDockSettings('dock-settings:agent-team-set', (event, enabled) => {
-    event.sender.send?.('dock-settings:agent-team-progress', { phase: 'saving' })
+    sendRendererEvent(() => event?.sender, 'dock-settings:agent-team-progress', { phase: 'saving' })
     return setAgentTeamEnabled(event, enabled)
   })
   handleDockSettings('dock-settings:control-center-state', () => controlCenterFeature.status())
@@ -1300,11 +1304,7 @@ export function registerExtensionIpc({
   const setControlFeature = (event, kind, enabled, provider) => {
     if (!['browser', 'computer'].includes(kind)) throw new TypeError('unknown control feature')
     if (typeof enabled !== 'boolean' || typeof provider !== 'string') throw new TypeError('invalid control feature request')
-    const publish = (phase, details = {}) => {
-      if (!event?.sender?.isDestroyed?.()) {
-        event.sender.send?.('dock-settings:control-center-progress', { kind, phase, ...details })
-      }
-    }
+    const publish = phase => sendRendererEvent(() => event?.sender, 'dock-settings:control-center-progress', { kind, phase })
     publish('saving')
     return enqueuePluginMutation(async () => {
       try {
@@ -1451,11 +1451,7 @@ export function registerExtensionIpc({
     }))
   })
 
-  const forwardQqBotEvent = (payload) => {
-    const window = getWindow()
-    if (!window || window.isDestroyed?.()) return
-    window.webContents.send('extensions:qqbot-event', payload)
-  }
+  const forwardQqBotEvent = payload => sendRendererEvent(getExtensionContents, 'extensions:qqbot-event', payload)
   qqBotBinding.on('event', forwardQqBotEvent)
 
   const unregister = async () => {

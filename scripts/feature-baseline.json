@@ -1569,6 +1569,7 @@
         "dock-web-profile-migration-preserves-earlier-config-and-checks-latest-bytes",
         "desktop-preset-checks-exact-candidates-before-prefetch-and-import-preparation-releases-staging",
         "desktop-plugin-preactivation-failure-releases-staging-without-discarding-recovery-archives",
+        "desktop-runtime-mutations-settle-independently-of-dock-progress-and-preset-notifications",
         "plugin-diagnostics-use-loaded-inventory",
         "collaboration-deep-link-single-window",
         "collaboration-unified-page",

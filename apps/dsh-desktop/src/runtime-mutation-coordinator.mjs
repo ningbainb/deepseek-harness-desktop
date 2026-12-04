@@ -43,6 +43,7 @@
  * Desktop contract and its tests assert on it.
  */
 
+import { runBestEffort } from './best-effort-events.mjs'
 import { hasStagedProfileConflict } from './profile-files.mjs'
 
 const MAX_ERROR_MESSAGE_LENGTH = 1_000
@@ -106,13 +107,7 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
     throw new TypeError('runtime mutation coordinator requires an ensureProfile callback')
   }
 
-  const append = (line) => {
-    try {
-      void Promise.resolve(log?.(line)).catch(() => {})
-    } catch {
-      // Diagnostics are best-effort; they never change mutation semantics.
-    }
-  }
+  const append = line => runBestEffort(() => log?.(line))
 
   /**
    * Put the Runtime back the way it was.
@@ -123,7 +118,7 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
    * @returns {Promise<{ recovered: boolean, error: Error }>}
    */
   async function restore({ plan, error, label, onRuntimeEvent }) {
-    onRuntimeEvent?.('rolling-back')
+    runBestEffort(() => onRuntimeEvent?.('rolling-back'))
     const recoveryErrors = []
     for (const transaction of plan?.transactions ?? []) {
       try {
@@ -160,7 +155,7 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
     }
 
     if (recoveryErrors.length === 0) {
-      onRuntimeEvent?.('restored')
+      runBestEffort(() => onRuntimeEvent?.('restored'))
       return { recovered: true, error }
     }
 
@@ -192,11 +187,9 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
    *   runs after the Runtime is back and every transaction has committed
    * @param {(plan: object|undefined) => Promise<void>} [mutation.onRecovered]
    *   runs when the mutation failed but the Runtime was restored intact
-   * @param {(event: 'stopping'|'starting'|'rolling-back'|'restored') => void}
-   *   [mutation.onRuntimeEvent] UI progress hook. Publishing these from the
-   *   coordinator is what makes every mutation path report the same phases;
-   *   before 3.1.0 each copy emitted its own subset and the removal path
-   *   emitted none.
+   * @param {(event: 'stopping'|'starting'|'rolling-back'|'restored') => void|Promise<void>}
+   *   [mutation.onRuntimeEvent] Best-effort UI progress hook. The coordinator
+   *   does not wait for observers or use delivery to decide the outcome.
    */
   async function run({
     label = 'plugin change',
@@ -211,10 +204,9 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
     if (typeof apply !== 'function') throw new TypeError('runtime mutation requires an apply step')
 
     const prepared = typeof prepare === 'function' ? await prepare() : undefined
-    // Stopping is outside the try: if the Runtime never went down there is
-    // nothing to restore, and the caller must see the stop failure itself.
+    // A failed stop leaves only prepared staging to abandon.
     try {
-      onRuntimeEvent?.('stopping')
+      runBestEffort(() => onRuntimeEvent?.('stopping'))
       await controller.stop()
     } catch (error) {
       if (typeof abandon !== 'function') throw error
@@ -250,7 +242,7 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
       for (const transaction of plan?.transactions ?? []) {
         await transaction.markRuntimeStarting?.()
       }
-      onRuntimeEvent?.('starting')
+      runBestEffort(() => onRuntimeEvent?.('starting'))
       await controller.start()
       for (const transaction of plan?.transactions ?? []) {
         await transaction.markRuntimeHealthy?.()

@@ -19,6 +19,7 @@ import { isScalar, parseDocument, visit } from 'yaml'
 
 import { UserPluginArchive } from '../user-plugin-archive.mjs'
 import { writeFileAtomic } from '../atomic-write-adapter.mjs'
+import { runBestEffort } from '../best-effort-events.mjs'
 import { lstatIfPresent, pathExists, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication, STAGED_PROFILE_CONFLICT, syncDirectory, writeDurableProfileFile } from '../profile-files.mjs'
 
 export const PLUGIN_TRANSACTION_SCHEMA_VERSION = 1
@@ -358,16 +359,12 @@ export class PluginStagingManager {
   }
 
   #notify(journal) {
-    try {
-      void Promise.resolve(this.onPhase(Object.freeze({
-        transactionId: journal.transactionId,
-        operation: journal.operation,
-        pluginIds: journal.pluginIds,
-        phase: journal.phase,
-      }))).catch(() => {})
-    } catch {
-      // Transaction logging is diagnostic only and never changes safety.
-    }
+    runBestEffort(() => this.onPhase(Object.freeze({
+      transactionId: journal.transactionId,
+      operation: journal.operation,
+      pluginIds: journal.pluginIds,
+      phase: journal.phase,
+    })))
   }
 
   async #readTransactionMarker(path) {

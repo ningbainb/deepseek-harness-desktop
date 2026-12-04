@@ -498,6 +498,42 @@ describe('transaction ordering', () => {
 })
 
 describe('progress events', () => {
+  test('throwing and rejected observers cannot block Runtime restart and commit', async () => {
+    const events = []
+    const { coordinator, calls } = harness()
+    const result = await coordinator.run({
+      apply: async () => ({
+        transactions: [{ commit: async () => calls.push('commit') }],
+        result: 'applied',
+      }),
+      onRuntimeEvent(event) {
+        events.push(event)
+        if (event === 'stopping') return Promise.reject(new Error('stopping observer rejected'))
+        throw new Error('starting observer threw')
+      },
+    })
+    assert.equal(result, 'applied')
+    assert.deepEqual(events, ['stopping', 'starting'])
+    assert.deepEqual(calls, ['stop', 'ensureProfile', 'start', 'commit'])
+  })
+
+  test('failed recovery observers preserve rollback order and the original error', async () => {
+    const events = []
+    const { coordinator, calls } = harness()
+    const original = new Error('configuration write failed')
+    await assert.rejects(coordinator.run({
+      apply: async () => ({ transactions: [{ rollback: async () => calls.push('rollback') }] }),
+      async afterApply() { throw original },
+      onRuntimeEvent(event) {
+        events.push(event)
+        if (event === 'rolling-back') throw new Error('rollback observer threw')
+        if (event === 'restored') return Promise.reject(new Error('restored observer rejected'))
+      },
+    }), error => error === original)
+    assert.deepEqual(events, ['stopping', 'rolling-back', 'restored'])
+    assert.deepEqual(calls, ['stop', 'rollback', 'ensureProfile', 'start'])
+  })
+
   test('emits stopping, starting, rolling-back and restored', async () => {
     const events = []
     const { coordinator } = harness()

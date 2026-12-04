@@ -435,6 +435,39 @@ test('Computer Use switch publishes terminal restart phases and returns persiste
   } finally { await unregister() }
 })
 
+test('a failed Dock progress send cannot interrupt a setting or mask its result', async () => {
+  const ipcMain = new FakeIpcMain()
+  const phases = []
+  ipcMain.sender = { send(_channel, { phase }) {
+    phases.push(phase)
+    throw new Error('Object has been destroyed')
+  } }
+  let enabled = false
+  const lifecycle = []
+  const qqBotBinding = Object.assign(new EventEmitter(), { status: () => ({ bound: false }) })
+  const unregister = registerExtensionIpc({
+    ipcMain, shell: {}, dialog: {}, getWindow: () => undefined,
+    projectRoot: 'C:\\project', dshHome: 'C:\\dsh', qqBotBinding, pluginManager: {},
+    controller: { stop: async () => lifecycle.push('stop'), start: async () => lifecycle.push('start') },
+    ensureProfile: async () => lifecycle.push('ensure'),
+    isDockSettingsSender: sender => sender === ipcMain.sender,
+    controlCenterFeature: {
+      status: async () => ({ computer: { enabled, provider: 'cua-native' } }),
+      test: async () => ({ state: 'ready' }),
+      setFeature: async (_kind, value) => { enabled = value },
+      openPermissionSettings: async () => true,
+    },
+  })
+  try {
+    const result = await ipcMain.handlers.get('dock-settings:computer-use-set')(undefined, true, 'cua-native')
+    assert.equal(result.computer.enabled, true)
+    assert.deepEqual(phases, ['saving', 'stopping', 'starting', 'succeeded'])
+    assert.deepEqual(lifecycle, ['stop', 'ensure', 'start'])
+  } finally {
+    await unregister()
+  }
+})
+
 test('all three feature switches refuse an unhealthy plugin environment before stopping Runtime', async () => {
   const ipcMain = new FakeIpcMain()
   const qqBotBinding = new EventEmitter()
@@ -1379,6 +1412,10 @@ test('preset file selection returns only a preview token and confirmed import us
       start: async () => calls.push('start'),
     },
     ensureProfile: async () => calls.push('ensure'),
+    notificationService: { show() {
+      calls.push('notification')
+      throw new Error('notification service unavailable')
+    } },
     projectRoot: 'C:\\project',
     dshHome: 'C:\\dsh',
     qqBotBinding,
@@ -1402,6 +1439,7 @@ test('preset file selection returns only a preview token and confirmed import us
     decisions: { packages: { '@community/example': 'preset' }, settings: 'preset', taskTemplates: 'preset', skills: {} },
   })
   assert.equal(imported.preset.name, 'Portable')
+  assert.ok(calls.indexOf('notification') > calls.indexOf('config-commit'))
   assert.ok(calls.indexOf('verify-candidates') >= 0)
   assert.ok(calls.indexOf('verify-candidates') < calls.indexOf('stop'))
   assert.equal(calls.filter((item) => item === 'stop').length, 1)
@@ -1419,6 +1457,7 @@ test('preset file selection returns only a preview token and confirmed import us
 test('preset runtime health failure rolls back staged config, packages, and the old runtime', async () => {
   const ipcMain = new FakeIpcMain()
   const calls = []
+  const phases = []
   const qqBotBinding = new EventEmitter()
   qqBotBinding.status = () => ({ bound: false })
   qqBotBinding.start = () => ({})
@@ -1430,7 +1469,7 @@ test('preset runtime health failure rolls back staged config, packages, and the 
     ipcMain,
     dialog: {},
     shell: {},
-    getWindow: () => undefined,
+    getWindow: () => ({ webContents: { send: (_channel, { phase }) => phases.push(phase) } }),
     pluginManager: {
       prepareMany: async () => ({ items: [{ name: '@community/example', version: '2.0.0' }] }),
       applyPreparedBatch: async () => ({
@@ -1482,6 +1521,7 @@ test('preset runtime health failure rolls back staged config, packages, and the 
     'ensure',
     'start-2',
   ])
+  assert.deepEqual(phases, ['preparing', 'prefetched', 'stopping', 'applying', 'starting', 'rolling-back', 'restored'])
   unregister()
 })
 
