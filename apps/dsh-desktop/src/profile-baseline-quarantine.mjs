@@ -16,7 +16,8 @@ import {
   SKIN_PATCH_START,
   createDesktopProfileManifest,
 } from './profile.mjs'
-import { QQBOT_PATCH_END, QQBOT_PATCH_START } from './extensions/qqbot.mjs'
+import { QQBOT_PATCH_END, QQBOT_PATCH_START } from './extensions/qqbot-profile-patch.mjs'
+import { managedPatchBounds } from './managed-profile-patch.mjs'
 
 const SCHEMA_VERSION = 1
 const EMPTY_HOME_PATCH = '[]\n'
@@ -86,15 +87,14 @@ async function readRaw(path) {
   }
 }
 
-function escapeExpression(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-}
-
 function stripExactManagedSection(source, startMarker, endMarker) {
-  return String(source).replace(new RegExp(
-    `^[ \\t]*${escapeExpression(startMarker)}[ \\t]*\\r?\\n[\\s\\S]*?^[ \\t]*${escapeExpression(endMarker)}[ \\t]*(?:\\r?\\n|$)`,
-    'gmu',
-  ), '')
+  try {
+    const bounds = managedPatchBounds(source, startMarker, endMarker)
+    if (bounds === undefined) return source
+    return source.slice(0, bounds.start) + source.slice(bounds.after)
+  } catch {
+    return source
+  }
 }
 
 function stripDesktopManagedSections(source) {

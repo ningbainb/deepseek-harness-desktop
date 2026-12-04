@@ -75,8 +75,8 @@ import { defaultSkillRoots, discoverSkills } from './extensions/skills.mjs'
 import {
   QqBotBindingService,
   QqBotCredentialStore,
-  setQqBotProfileEnabled,
 } from './extensions/qqbot.mjs'
+import { setQqBotProfileEnabled } from './extensions/qqbot-profile-patch.mjs'
 import { publicUpdateStatus, registerDesktopIpc, registerDesktopStartupIpc } from './ipc.mjs'
 import { installDesktopScreenshotSelection } from './screenshot-selection.mjs'
 import { registerDesktopEncryptedSync } from './sync/desktop.mjs'

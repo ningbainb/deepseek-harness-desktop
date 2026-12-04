@@ -10,12 +10,13 @@ import { fileURLToPath } from 'node:url'
 import { dismissFirstRunModelChooserWhenShown, openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
+import { parse as parseYaml } from 'yaml'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { useOriginalPetForTest } from './original-pet-preference-fixture.mjs'
 import { assertAgentTeamProfile } from './agent-team-profile-fixture.mjs'
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
-import { mergeQqBotPatch, readQqBotPatchEnabled } from '../src/extensions/qqbot.mjs'
+import { mergeQqBotPatch, QQBOT_PATCH_END, QQBOT_PATCH_START, readQqBotPatchEnabled } from '../src/extensions/qqbot-profile-patch.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const startupTimeout = Math.max(120_000, Number(process.env.DSH_DESKTOP_E2E_TIMEOUT_MS) || 120_000)
@@ -179,7 +180,9 @@ try {
     dsh: { profile: { bundles: [], desktopDefaults: 'minimal-v1' } },
   }))
   const profilePatch = resolve(profileDirectory, 'cordis.patch.yml')
-  await writeFile(profilePatch, mergeQqBotPatch('- id: pet\n  disabled: false\n', true))
+  const seededPatch = mergeQqBotPatch('- id: pet\n  disabled: false\n', true)
+  await writeFile(profilePatch, packaged ? seededPatch : seededPatch.replace(QQBOT_PATCH_END,
+    `  config:\n    fixtureNote: |+\n      ${QQBOT_PATCH_START}\n\n\n${QQBOT_PATCH_END}`))
   app = await electron.launch({ executablePath, args: packaged ? [] : [resolve(appDir, 'src/main.mjs')], cwd: appDir,
     env: { ...process.env, DSH_DESKTOP_USER_DATA: resolve(temporary, 'user-data'), DSH_HOME: resolve(temporary, 'dsh-home'), DSH_DESKTOP_VERIFY_UPDATER: '0', DSH_DESKTOP_OPEN_EXTENSIONS: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1' } })
   // Install the locale override before the collaboration deep link creates the
@@ -611,7 +614,12 @@ try {
   await dock.locator('#control-center-tab').click()
   await dock.locator('#qqbot-tab').click()
   await dock.locator('#qqbot-bind').waitFor()
-  assert.equal(readQqBotPatchEnabled(await readFile(profilePatch, 'utf8')), false, 'startup disables a saved QQ Bot mount without credentials')
+  const normalizedProfilePatch = await readFile(profilePatch, 'utf8')
+  assert.equal(readQqBotPatchEnabled(normalizedProfilePatch), false, 'startup disables a saved QQ Bot mount without credentials')
+  if (!packaged) {
+    const qqBotRow = parseYaml(normalizedProfilePatch).find(row => row.id === 'im-qqbot')
+    assert.equal(qqBotRow.config.fixtureNote, `${QQBOT_PATCH_START}\n\n\n`, 'startup preserves marker text and trailing newlines in a YAML value')
+  }
   await dock.locator('#models-tab').click()
   await dock.locator('#backup-tab').click()
   await dock.locator('#export-preset').waitFor()

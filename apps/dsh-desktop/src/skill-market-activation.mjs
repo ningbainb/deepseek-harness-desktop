@@ -5,9 +5,10 @@ import { isAbsolute, join, relative, resolve } from 'node:path'
 import { composeEntries, defaultAgentsHome, expandHomePath } from './skill-market-sdk-adapter.mjs'
 import { withFileLock } from './atomic-write-adapter.mjs'
 import { isSeq, parseDocument } from 'yaml'
-import { DESKTOP_PATCH_START, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
+import { DESKTOP_PATCH_END, DESKTOP_PATCH_START, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
 import { readRegularProfileFile } from './profile-files.mjs'
-import { mergeQqBotPatch, QQBOT_PATCH_START, readQqBotPatchEnabled } from './extensions/qqbot.mjs'
+import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
+import { managedPatchBounds } from './managed-profile-patch.mjs'
 
 const MARKET = 'dsh-agent-plugins-market'
 const PACKAGE_VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).dependencies[MARKET]
@@ -57,8 +58,11 @@ function enablePatch(bytes) {
 
 function reconciledPatch(bytes, profile = {}) {
   let patch = bytes.toString('utf8')
-  if (patch.includes(DESKTOP_PATCH_START)) patch = mergeDesktopPatch(patch, undefined, desktopProfilePatchOptions(profile))
-  if (patch.includes(QQBOT_PATCH_START)) patch = mergeQqBotPatch(patch, readQqBotPatchEnabled(patch))
+  if (managedPatchBounds(patch, DESKTOP_PATCH_START, DESKTOP_PATCH_END)) {
+    patch = mergeDesktopPatch(patch, undefined, desktopProfilePatchOptions(profile))
+  }
+  const qqBotEnabled = readQqBotPatchEnabled(patch)
+  if (qqBotEnabled !== undefined) patch = mergeQqBotPatch(patch, qqBotEnabled)
   return Buffer.from(patch)
 }
 

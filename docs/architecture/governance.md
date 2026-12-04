@@ -179,6 +179,8 @@
 
 120. Desktop 启动持有清单锁后取得当前 Profile 的补丁锁。QQ Bot 挂载切换和 Web 配置迁移只取得补丁锁。QQ Bot 绑定变更进行时，以其在锁内提交的补丁为准。绑定状态稳定时，启动按已加载的凭据生成同一份补丁。
 
+121. `managed-profile-patch.mjs` 持有桌面托管区块标记、YAML 行归属和区块拼接规则。桌面启动、基线隔离、提示定制、技能市场和 QQ Bot 挂载使用相同的顶层边界。QQ Bot 的挂载行及写入事务归 `qqbot-profile-patch.mjs`，凭据和绑定归扩展服务。市场皮肤状态由共享宿主模块管理，历史多段合并和缺尾标记恢复沿用该数据格式的约定。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

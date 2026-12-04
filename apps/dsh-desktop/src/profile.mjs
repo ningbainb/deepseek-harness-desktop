@@ -17,7 +17,7 @@ import {
 } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { isMap, parse, parseDocument } from 'yaml'
+import { isMap, parse } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
@@ -30,7 +30,8 @@ import {
 } from './profile-defaults.mjs'
 import { LEGACY_NBFAST_PACKAGES, migrateDesktopPackagePatches, NBFAST_PACKAGE } from './profile-nbfast-migration.mjs'
 import { canonicalDesktopPackage, canonicalPackageEntries, desktopPackageAliases } from './desktop-package-identity.mjs'
-import { mergeQqBotPatch, readQqBotPatchEnabled, reconcileManagedPatch } from './extensions/qqbot.mjs'
+import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
+import { joinPatchFragments, managedPatchBounds, parseManagedPatch, reconcileManagedPatch, renderManagedPatch } from './managed-profile-patch.mjs'
 import { readMarketSkinRowId, readMarketSkinRows, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
 
 export { MARKET_SKIN_STATE_START as DESKTOP_SKIN_STATE_START, MARKET_SKIN_STATE_END as DESKTOP_SKIN_STATE_END } from './desktop-market-skin-state.mjs'
@@ -702,20 +703,8 @@ export function createDesktopRepairProfileManifest() {
   }
 }
 
-function managedSectionBounds(text, startMarker, endMarker) {
-  const source = String(text)
-  const start = source.indexOf(startMarker)
-  if (start === -1) return undefined
-  const markerEnd = source.indexOf(endMarker, start)
-  return {
-    start,
-    end: markerEnd === -1 ? source.length : markerEnd + endMarker.length,
-    complete: markerEnd !== -1,
-  }
-}
-
 function legacySkinSectionBounds(existing = '') {
-  return managedSectionBounds(existing, SKIN_PATCH_START, SKIN_PATCH_END)
+  return managedPatchBounds(existing, SKIN_PATCH_START, SKIN_PATCH_END, { recoverLegacy: true })
 }
 
 export function extractManagedSkinSection(existing = '') {
@@ -728,7 +717,7 @@ export function stripManagedSkinSection(existing = '') {
   const source = String(existing)
   const bounds = legacySkinSectionBounds(source)
   if (bounds === undefined) return source
-  if (bounds.complete) return source.slice(0, bounds.start) + source.slice(bounds.end)
+  if (bounds.complete) return source.slice(0, bounds.start) + source.slice(bounds.after)
 
   // The marker is a Desktop-owned comment, not YAML syntax. If a previous
   // version left it unterminated, retain the rest of the file and let the
@@ -780,7 +769,7 @@ function dropEmptyInsertBlocks(text) {
     if (hasRow) output.push(...lines.slice(index, end))
     index = end
   }
-  return output.join('\n').replace(/\n{3,}/gu, '\n\n')
+  return output.join('\n')
 }
 
 function loaderRows(text) {
@@ -910,21 +899,14 @@ function stripDesktopMarketStateRows(text) {
 function legacySectionPayload(section, complete) {
   if (section === undefined || !complete) return ''
   const payload = section.slice(SKIN_PATCH_START.length, -SKIN_PATCH_END.length)
-  return stripDesktopMarketStateRows(stripLegacySkinLoaderRows(payload)).trim()
-}
-
-function removeLegacySkinSection(source, bounds) {
-  if (bounds === undefined) return String(source)
-  if (!bounds.complete) return stripManagedSkinSection(source)
-  return String(source).slice(0, bounds.start) + String(source).slice(bounds.end)
+  return stripDesktopMarketStateRows(stripLegacySkinLoaderRows(payload)).trimStart()
 }
 
 function appendPreservedPatchRows(source, payload) {
-  const retained = String(payload).trim()
-  if (retained === '') return String(source)
-  const outside = String(source).trim()
-  if (outside === '' || outside === '[]') return retained + '\n'
-  return outside + '\n\n' + retained + '\n'
+  if (payload.trim() === '') return source
+  const outside = source.trim()
+  if (outside === '' || outside === '[]') return payload
+  return joinPatchFragments(source, payload)
 }
 
 async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profileDir }) {
@@ -977,14 +959,14 @@ async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profil
 
   const profilePayload = legacySectionPayload(profileSection, profileBounds?.complete === true)
   const homePayload = legacySectionPayload(homeSection, homeBounds?.complete === true)
-  let nextProfilePatch = removeLegacySkinSection(profilePatch, profileBounds)
+  let nextProfilePatch = stripManagedSkinSection(profilePatch)
   nextProfilePatch = appendPreservedPatchRows(nextProfilePatch, profilePayload)
   nextProfilePatch = appendPreservedPatchRows(nextProfilePatch, homePayload)
   nextProfilePatch = stripLegacySkinLoaderRows(nextProfilePatch)
   nextProfilePatch = replaceMarketSkinState(nextProfilePatch, marketRows, { recoverIncomplete: true })
   let nextHomePatch = homePatch
   if (homePatch !== undefined) {
-    nextHomePatch = stripLegacySkinLoaderRows(removeLegacySkinSection(homePatch, homeBounds))
+    nextHomePatch = stripLegacySkinLoaderRows(stripManagedSkinSection(homePatch))
   }
 
   return {
@@ -1020,21 +1002,20 @@ function migrateNativePluginManagerRows(source) {
 }
 
 export function mergeDesktopPatch(existing = '', controlCenterConfiguration = createDefaultControlCenterConfiguration(), options = {}) {
-  const bounds = managedSectionBounds(existing, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+  const bounds = managedPatchBounds(existing, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
   return mergeCurrentDesktopPatch(migrateDesktopPackagePatches(String(existing), undefined, bounds).profile, controlCenterConfiguration, options)
 }
 
 function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options) {
   if (options.migrateMinimalV1) {
-    const bounds = managedSectionBounds(existing, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
-    if (bounds?.complete) {
-      const end = bounds.end - DESKTOP_PATCH_END.length
-      const section = retireLegacyMinimalStatsDefault(existing.slice(bounds.start, end))
-      existing = existing.slice(0, bounds.start) + section + existing.slice(end)
+    const bounds = managedPatchBounds(existing, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+    if (bounds) {
+      const section = retireLegacyMinimalStatsDefault(existing.slice(bounds.start, bounds.bodyEnd))
+      existing = existing.slice(0, bounds.start) + section + existing.slice(bounds.bodyEnd)
     }
   }
   let userPatch = migrateNativePluginManagerRows(existing)
-  if (!userPatch.includes(DESKTOP_PATCH_START) && userPatch.startsWith(LEGACY_DESKTOP_PATCH_CONFIG)) {
+  if (userPatch.startsWith(LEGACY_DESKTOP_PATCH_CONFIG) && !managedPatchBounds(userPatch, DESKTOP_PATCH_START, DESKTOP_PATCH_END)) {
     userPatch = userPatch.slice(LEGACY_DESKTOP_PATCH_CONFIG.length)
   }
   const aliases = {
@@ -1062,12 +1043,11 @@ function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options)
       return aliases[id] ? `${prefix}${quote}${aliases[id]}${quote}${suffix}` : row
     },
   )
-  const managedStart = userPatch.indexOf(DESKTOP_PATCH_START)
-  const managedEnd = userPatch.indexOf(DESKTOP_PATCH_END, managedStart)
+  const managedBounds = managedPatchBounds(userPatch, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
   userPatch = userPatch.replace(
     /^(-[ \t]*id:[ \t]*)(['"]?)web-ui-ssh\2([ \t]*(?:#.*)?)$/gmu,
     (row, prefix, quote, suffix, offset) => {
-      if (offset > managedStart && managedStart !== -1 && offset < managedEnd) {
+      if (managedBounds && offset > managedBounds.start && offset < managedBounds.bodyEnd) {
         const tail = userPatch.slice(offset + row.length)
         const rowEnd = tail.search(/^(?:- |# --- end dsh-desktop managed)/mu)
         const value = parse(row + (rowEnd === -1 ? tail : tail.slice(0, rowEnd)))?.[0]
@@ -1078,15 +1058,15 @@ function mergeCurrentDesktopPatch(existing, controlCenterConfiguration, options)
   )
   let { managed, remainder } = reconcileManagedPatch(userPatch, desktopPatchConfig(controlCenterConfiguration, options), DESKTOP_PATCH_START, DESKTOP_PATCH_END)
   if (typeof options.agentTeamEnabled === 'boolean') {
-    const document = parseDocument(managed.slice(DESKTOP_PATCH_START.length, managed.indexOf(DESKTOP_PATCH_END)))
+    const { bodyStart, bodyEnd } = managedPatchBounds(managed, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+    const document = parseManagedPatch(managed.slice(bodyStart, bodyEnd))
     const row = document.contents.items.find(item => item.get('id') === 'agent-team')
     const configuration = row.get('config', true)
     if (!isMap(configuration)) throw new Error('Agent Team managed configuration must be a mapping')
     configuration.set('defaultEnabled', options.agentTeamEnabled)
-    managed = `${DESKTOP_PATCH_START}\n${String(document).trimEnd()}\n${DESKTOP_PATCH_END}\n`
+    managed = renderManagedPatch(document, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
   }
-  const suffix = remainder.trim()
-  return suffix ? `${managed.trimEnd()}\n\n${suffix}\n` : managed
+  return joinPatchFragments(managed, remainder)
 }
 
 async function readDesktopProfileJson(path, label) {
@@ -1315,7 +1295,7 @@ async function prepareDesktopProfilePatch({ dshHome, profileDir, patchPath, mani
       dshHome,
       profileDir,
     })
-    const bounds = managedSectionBounds(legacySkinMigration.profilePatch, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+    const bounds = managedPatchBounds(legacySkinMigration.profilePatch, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
     const migrated = migrateDesktopPackagePatches(legacySkinMigration.profilePatch, legacySkinMigration.homePatch, bounds)
     existingPatch = migrated.profile
     homePatch = migrated.home

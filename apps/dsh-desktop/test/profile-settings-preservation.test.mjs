@@ -83,6 +83,49 @@ test('unknown rows, comments, and YAML tags survive reconciliation', () => {
   assert.equal(rebuild(rebuilt), rebuilt)
 })
 
+test('marker text inside a YAML value stays user data during Desktop and QQ Bot reconciliation', () => {
+  const notes = [DESKTOP_PATCH_START, DESKTOP_PATCH_END, QQBOT_PATCH_START, QQBOT_PATCH_END].join('\n') + '\n'
+  const userPatch = `- id: synthetic-notes\n  config:\n    notes: |\n${notes.trimEnd().split('\n').map(line => `      ${line}`).join('\n')}\n`
+  assert.equal(readQqBotPatchEnabled(userPatch), undefined)
+  const rebuilt = rebuild(userPatch + '\n' + bootstrap())
+  assert.equal(parse(rebuilt).find(row => row.id === 'synthetic-notes').config.notes, notes)
+  assert.equal(readQqBotPatchEnabled(rebuilt), false)
+  assert.equal(rebuild(rebuilt), rebuilt)
+})
+
+test('only complete top-level marker lines delimit a managed patch', () => {
+  const userComment = `${QQBOT_PATCH_START} example text\n`
+  const source = userComment + '\n' + bootstrap().replace(/\r?\n/gu, '\r\n')
+  const rebuilt = rebuild(source)
+  assert.ok(rebuilt.includes(userComment))
+  assert.equal(readQqBotPatchEnabled(rebuilt), false)
+  assert.throws(() => rebuild(`${QQBOT_PATCH_END}\n${bootstrap()}`), /boundaries are ambiguous/u)
+})
+
+test('comment-only changes on managed rows survive repeated reconciliation', () => {
+  const source = bootstrap().replace('  disabled: true\n' + QQBOT_PATCH_END,
+    '  # Keep the local toggle note\n  disabled: true # Keep the inline note\n# Keep the section tail\n' + QQBOT_PATCH_END)
+  const rebuilt = rebuild(source)
+  assert.match(rebuilt, /# Keep the local toggle note/u)
+  assert.match(rebuilt, /# Keep the inline note/u)
+  assert.match(rebuilt, /# Keep the section tail/u)
+  assert.equal(rebuild(rebuilt), rebuilt)
+})
+
+test('reconciliation preserves trailing newlines in user and managed YAML values', () => {
+  const user = '- id: user-note\n  config:\n    note: |+\n      alpha\n\n\n\n'
+  const managed = mergeQqBotPatch('', true).replace(QQBOT_PATCH_END,
+    '  config:\n    note: |+\n      beta\n\n\n\n' + QQBOT_PATCH_END)
+  const source = user + managed
+  const originally = parse(source)
+  const rebuilt = rebuild(source)
+  const projected = parse(rebuilt)
+  for (const id of ['user-note', 'im-qqbot']) {
+    assert.equal(projected.find(row => row.id === id).config.note, originally.find(row => row.id === id).config.note)
+  }
+  assert.equal(rebuild(rebuilt), rebuilt)
+})
+
 test('malformed, duplicate, or cross-boundary alias content fails closed', () => {
   const invalid = [
     bootstrap().replace(DESKTOP_PATCH_END, ''),

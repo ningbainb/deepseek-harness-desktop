@@ -1472,6 +1472,8 @@
         "backup-subtabs",
         "qqbot-page",
         "qqbot-and-profile-bootstrap-share-patch-transaction",
+        "managed-profile-patch-preserves-yaml-marker-text-and-comments",
+        "legacy-and-market-skin-reconciliation-preserves-yaml-block-scalar-values",
         "draft-close-guard",
         "centered-on-open",
         "synchronized-theme",

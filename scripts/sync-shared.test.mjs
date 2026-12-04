@@ -30,7 +30,15 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 119)
+  assert.equal(entries.length, 123)
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/desktop-market-skin-state.mjs').map(entry => entry.target), [
+    join(REPO_ROOT, 'apps/dsh-desktop/src/desktop-market-skin-state.mjs'),
+    join(REPO_ROOT, 'packages/dsh-desktop-compat/src/desktop-market-skin-state.mjs'),
+  ])
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/client/model-selection.ts').map(entry => entry.target), [
+    join(REPO_ROOT, 'packages/dsh-model-preferences/src/core/model-selection.ts'),
+    join(REPO_ROOT, 'packages/dsh-remote-web-ui/src/mobile/model-selection.ts'),
+  ])
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/desktop/desktop-release-version.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/desktop-release-version.mjs'),
     join(REPO_ROOT, 'website/desktop-release-version.mjs'),

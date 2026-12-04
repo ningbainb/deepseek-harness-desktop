@@ -1393,6 +1393,33 @@ test('profile bootstrap migrates legacy skin selection before DSH loads and pres
   }
 })
 
+test('profile startup preserves trailing YAML values from user and legacy skin rows', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-skin-scalar-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const source = [
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    '- id: legacy-note\n  config:\n    note: |+\n      archived\n\n\n',
+    '# --- end dsh-skin managed ---',
+    DESKTOP_SKIN_STATE_START,
+    '- id: dsh-solarized\n  disabled: false',
+    DESKTOP_SKIN_STATE_END,
+    '- id: user-note\n  config:\n    note: |+\n      retained\n\n\n\n',
+  ].join('\n')
+  await writeFile(patchPath, source)
+  const options = { dshHome, packageRoots: new Map() }
+  await ensureDesktopProfile(options)
+  const rebuilt = await readFile(patchPath, 'utf8')
+  const before = parse(source)
+  const after = parse(rebuilt)
+  for (const id of ['user-note', 'legacy-note']) {
+    assert.equal(after.find(row => row.id === id).config.note, before.find(row => row.id === id).config.note)
+  }
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
 test('published aggregate loader dependencies are linked into the isolated Desktop profile', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-aggregate-loaders-'))
   try {

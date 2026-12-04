@@ -5,7 +5,8 @@ import { composeEntries } from './skill-market-sdk-adapter.mjs'
 import { withFileLock } from './atomic-write-adapter.mjs'
 import { DESKTOP_PATCH_START, DESKTOP_PATCH_END, desktopProfilePatchOptions, mergeDesktopPatch } from './profile.mjs'
 import { readRegularProfileFile } from './profile-files.mjs'
-import { mergeQqBotPatch, QQBOT_PATCH_START, readQqBotPatchEnabled } from './extensions/qqbot.mjs'
+import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
+import { managedPatchBounds } from './managed-profile-patch.mjs'
 import { parseDocument } from 'yaml'
 
 const PACKAGE = 'dsh-prompt-customizer'
@@ -44,20 +45,21 @@ function effective(profilePatch, homePatch) {
 
 function renderPolicy(patch, profile) {
   let rendered = mergeDesktopPatch(patch.toString('utf8'), undefined, desktopProfilePatchOptions(profile))
-  if (rendered.includes(QQBOT_PATCH_START)) rendered = mergeQqBotPatch(rendered, readQqBotPatchEnabled(rendered) ?? false)
+  const qqBotEnabled = readQqBotPatchEnabled(rendered)
+  if (qqBotEnabled !== undefined) rendered = mergeQqBotPatch(rendered, qqBotEnabled)
   return Buffer.from(rendered)
 }
 
 function toggleManagedPatch(patch, enabled) {
   const source = patch.toString('utf8')
-  const start = source.indexOf(DESKTOP_PATCH_START) + DESKTOP_PATCH_START.length
-  const end = source.indexOf(DESKTOP_PATCH_END, start)
-  if (start < DESKTOP_PATCH_START.length || end < start) throw new Error('P2 managed configuration is unavailable')
-  const document = parseDocument(source.slice(start, end))
+  const bounds = managedPatchBounds(source, DESKTOP_PATCH_START, DESKTOP_PATCH_END)
+  if (!bounds) throw new Error('P2 managed configuration is unavailable')
+  const { bodyStart, bodyEnd } = bounds
+  const document = parseDocument(source.slice(bodyStart, bodyEnd))
   const row = document.contents?.items?.find(item => item.get?.('id') === ROW)
   const disabled = row?.get('disabled', true)
   if (!disabled?.range) throw new Error('P2 managed disabled configuration is unavailable')
-  return Buffer.from(source.slice(0, start + disabled.range[0]) + String(!enabled) + source.slice(start + disabled.range[1]))
+  return Buffer.from(source.slice(0, bodyStart + disabled.range[0]) + String(!enabled) + source.slice(bodyStart + disabled.range[1]))
 }
 
 async function replaceChecked(path, next, expected) {

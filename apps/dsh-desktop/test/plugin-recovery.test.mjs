@@ -20,6 +20,7 @@ import {
 import { DesktopProfileBaselineQuarantine } from '../src/profile-baseline-quarantine.mjs'
 import { withFileLock, writeJsonAtomic } from '../src/atomic-write-adapter.mjs'
 import { BUILTIN_BUNDLES, ensureDesktopProfile } from '../src/profile.mjs'
+import { QQBOT_PATCH_END, QQBOT_PATCH_START } from '../src/extensions/qqbot-profile-patch.mjs'
 
 async function settleRecovery(recovery) {
   let timer
@@ -649,6 +650,14 @@ test('private baseline quarantine never trusts a spoofed Desktop marker label', 
       stateDir: join(root, 'recovery'),
     })
 
+    assert.equal(await quarantine.hasUntrustedActivation(), true)
+    await writeFile(join(profileDir, 'cordis.patch.yml'), [
+      `  ${QQBOT_PATCH_START}`,
+      '- id: custom-loader',
+      '  name: "@user/custom-loader"',
+      `  ${QQBOT_PATCH_END}`,
+      '',
+    ].join('\n'))
     assert.equal(await quarantine.hasUntrustedActivation(), true)
   } finally {
     await rm(root, { recursive: true, force: true })

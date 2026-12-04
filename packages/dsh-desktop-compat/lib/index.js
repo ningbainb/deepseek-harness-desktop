@@ -3451,7 +3451,7 @@ function managedSections(text, recoverIncomplete) {
 		} else if (opening) {
 			sections.push({
 				...opening,
-				end,
+				end: text[end] === "\n" ? end + 1 : end,
 				bodyEnd: match.index
 			});
 			opening = void 0;
@@ -3533,9 +3533,9 @@ function replaceMarketSkinState(text, rows, { recoverIncomplete = false } = {}) 
 	outside += text.slice(offset);
 	const content = renderRows(rows);
 	if (!content) return outside;
-	const retained = outside.split(/\r?\n/u).filter((line) => !/^\[\][ \t]*$/u.test(line)).join("\n").trim();
+	const retained = outside.replace(/^\[\][ \t]*(?:\r?\n|$)/gmu, "");
 	const state = `${MARKET_SKIN_STATE_START}\n${content}\n${MARKET_SKIN_STATE_END}\n`;
-	return retained ? `${retained}\n\n${state}` : state;
+	return `${retained}${retained && !retained.endsWith("\n") ? "\n" : ""}${state}`;
 }
 /** @param {string} text @param {Iterable<string>} ids */
 function appendDisabledMarketSkinRows(text, ids) {
@@ -3545,7 +3545,7 @@ function appendDisabledMarketSkinRows(text, ids) {
 	if (additions.size === 0) return text;
 	const closing = sections.length === 1 ? sections[0].bodyEnd : void 0;
 	if (closing === void 0) return replaceMarketSkinState(text, new Map([...current, ...additions]));
-	return `${text.slice(0, closing).trimEnd()}\n${renderRows(additions)}\n${text.slice(closing)}`;
+	return `${text.slice(0, closing)}${renderRows(additions)}\n${text.slice(closing)}`;
 }
 //#endregion
 //#region src/skin-state.ts
