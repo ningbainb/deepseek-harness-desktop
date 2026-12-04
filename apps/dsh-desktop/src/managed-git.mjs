@@ -1,13 +1,14 @@
-import { zipCentralEntries } from './zip-central-directory.mjs'
+import { readZipCentralEntries, readZipRegion, zipCentralEntries } from './zip-central-directory.mjs'
 import { isPlainRecord } from './plain-record.mjs'
+import { writeFileChunk } from './write-file-chunk.mjs'
 import { spawn as nodeSpawn } from 'node:child_process'
 import { createHash as nodeCreateHash } from 'node:crypto'
 import { createReadStream as nodeCreateReadStream } from 'node:fs'
 import * as nodeFs from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
-
-import { unzipSync } from 'fflate'
+import { pipeline } from 'node:stream/promises'
+import { createInflateRaw } from 'node:zlib'
 
 /**
  * This module deliberately has no downloader, Electron IPC, or PATH wiring.
@@ -676,21 +677,16 @@ function assertSafeZipPathGraph(path, { filePaths, directoryPaths, descendantPat
 /**
  * Inspect central-directory metadata before decompression. This rejects ZIP64,
  * encrypted entries, symlinks, path traversal, duplicate Windows paths, and
- * resource-exhaustion layouts before fflate is allowed to allocate payloads.
+ * resource-exhaustion layouts before extracting payloads.
  */
-export function inspectManagedGitZip(raw, limits = MANAGED_GIT_ARCHIVE_LIMITS) {
-  if (!(Buffer.isBuffer(raw) || raw instanceof Uint8Array)) throw new TypeError('managed Git ZIP bytes are invalid')
-  const policy = normalizeZipLimits(limits)
-  const buffer = Buffer.from(raw)
-  if (buffer.length === 0 || buffer.length > policy.archiveBytes) throw new TypeError('managed Git ZIP size is invalid')
+function* inspectManagedGitDirectory(directory, policy) {
   let totalBytes = 0
-  const entries = []
   const names = new Set()
   const filePaths = new Set()
   const directoryPaths = new Set()
   const descendantPaths = new Set()
-  for (const entry of zipCentralEntries(buffer, policy.entries, MANAGED_GIT_ZIP_FORMAT)) {
-    const { rawName, madeBy, flags, compression, compressedSize, size, externalAttributes, localOffset, centralOffset } = entry
+  for (const entry of directory) {
+    const { rawName, madeBy, compressedSize, size, externalAttributes } = entry
     const path = normalizeZipPath(rawName)
     if (names.has(path.key)) throw new TypeError(`managed Git ZIP contains duplicate entry ${path.name}`)
     names.add(path.key)
@@ -716,29 +712,62 @@ export function inspectManagedGitZip(raw, limits = MANAGED_GIT_ARCHIVE_LIMITS) {
     if (size > 64 * 1024 && (compressedSize === 0 || size / compressedSize > policy.compressionRatio)) {
       throw new TypeError(`managed Git ZIP entry has an unsafe compression ratio: ${path.name}`)
     }
-
-    if (localOffset + 30 > centralOffset || buffer.readUInt32LE(localOffset) !== 0x04034b50) {
-      throw new TypeError(`managed Git ZIP local header is invalid for ${path.name}`)
-    }
-    const localFlags = buffer.readUInt16LE(localOffset + 6)
-    const localCompression = buffer.readUInt16LE(localOffset + 8)
-    const localCompressedSize = buffer.readUInt32LE(localOffset + 18)
-    const localSize = buffer.readUInt32LE(localOffset + 22)
-    const localNameLength = buffer.readUInt16LE(localOffset + 26)
-    const localExtraLength = buffer.readUInt16LE(localOffset + 28)
-    const localNameStart = localOffset + 30
-    const dataStart = localNameStart + localNameLength + localExtraLength
-    if (localFlags !== flags || localCompression !== compression || dataStart + compressedSize > centralOffset) {
-      throw new TypeError(`managed Git ZIP local header is invalid for ${path.name}`)
-    }
-    if ((flags & 0x8) === 0 && (localCompressedSize !== compressedSize || localSize !== size)) {
-      throw new TypeError(`managed Git ZIP local header sizes disagree for ${path.name}`)
-    }
-    const localPath = normalizeZipPath(buffer.subarray(localNameStart, localNameStart + localNameLength))
-    if (localPath.name !== path.name) throw new TypeError(`managed Git ZIP header names disagree for ${path.name}`)
-    entries.push(Object.freeze({ name: path.name, compressedSize, size, directory: path.directory }))
+    yield { ...entry, name: path.name, directory: path.directory }
   }
-  return Object.freeze(entries)
+}
+
+function localZipHeaderLength(entry) {
+  const length = 30 + entry.rawName.length
+  if (entry.localOffset + length > entry.centralOffset) throw new TypeError(`managed Git ZIP local header is invalid for ${entry.name}`)
+  return length
+}
+
+function managedGitEntryDataStart(entry, header) {
+  const { name, rawName, flags, compression, compressedSize, size, localOffset, centralOffset } = entry
+  if (header.length < 30 || header.readUInt32LE(0) !== 0x04034b50) {
+    throw new TypeError(`managed Git ZIP local header is invalid for ${name}`)
+  }
+  const nameLength = header.readUInt16LE(26)
+  const extraLength = header.readUInt16LE(28)
+  const dataStart = localOffset + 30 + nameLength + extraLength
+  if (header.readUInt16LE(6) !== flags || header.readUInt16LE(8) !== compression || dataStart + compressedSize > centralOffset) {
+    throw new TypeError(`managed Git ZIP local header is invalid for ${name}`)
+  }
+  if ((flags & 0x8) === 0 && (header.readUInt32LE(18) !== compressedSize || header.readUInt32LE(22) !== size)) {
+    throw new TypeError(`managed Git ZIP local header sizes disagree for ${name}`)
+  }
+  if (nameLength !== rawName.length || !header.subarray(30, 30 + nameLength).equals(rawName)) {
+    throw new TypeError(`managed Git ZIP header names disagree for ${name}`)
+  }
+  return dataStart
+}
+
+export function inspectManagedGitZip(raw, limits = MANAGED_GIT_ARCHIVE_LIMITS) {
+  if (!(Buffer.isBuffer(raw) || raw instanceof Uint8Array)) throw new TypeError('managed Git ZIP bytes are invalid')
+  const policy = normalizeZipLimits(limits)
+  const buffer = Buffer.from(raw)
+  if (buffer.length === 0 || buffer.length > policy.archiveBytes) throw new TypeError('managed Git ZIP size is invalid')
+  const directory = zipCentralEntries(buffer, policy.entries, MANAGED_GIT_ZIP_FORMAT)
+  const result = Array.from(inspectManagedGitDirectory(directory, policy), entry => {
+    managedGitEntryDataStart(entry, buffer.subarray(entry.localOffset, entry.localOffset + localZipHeaderLength(entry)))
+    const { name, compressedSize, size, directory } = entry
+    return Object.freeze({ name, compressedSize, size, directory })
+  })
+  return Object.freeze(result)
+}
+
+async function readManagedGitZip(handle, archiveSize) {
+  const policy = MANAGED_GIT_ARCHIVE_LIMITS
+  const directory = await readZipCentralEntries(handle, archiveSize, policy.entries, MANAGED_GIT_ZIP_FORMAT, {
+    maxDirectoryBytes: 32 * 1024 * 1024,
+  })
+  const entries = []
+  for (const entry of inspectManagedGitDirectory(directory, policy)) {
+    const header = await readZipRegion(handle, entry.localOffset, localZipHeaderLength(entry), MANAGED_GIT_ZIP_FORMAT)
+    const { name, compressedSize, size, compression, directory } = entry
+    entries.push({ name, compressedSize, size, compression, directory, dataStart: managedGitEntryDataStart(entry, header) })
+  }
+  return entries
 }
 
 function safeJoin(root, relativePath, label) {
@@ -774,39 +803,50 @@ function assertManagedGitArchiveLayout(entries, release) {
   }
 }
 
-async function extractManagedGitZip({ raw, entries, release, destinationDirectory, fs }) {
-  assertManagedGitArchiveLayout(entries, release)
-  let unzipped
+async function extractManagedGitEntry(archiveHandle, entry, destination, fs) {
+  const handle = destination === undefined ? undefined : await fs.open(destination, 'wx')
+  let written = 0
   try {
-    unzipped = unzipSync(new Uint8Array(raw))
-  } catch (cause) {
-    throw managedGitError('MANAGED_GIT_ARCHIVE_INVALID', 'managed Git ZIP decompression failed', cause)
-  }
-  const fileEntries = entries.filter((entry) => !entry.directory)
-  const expectedEntries = new Map(entries.map((entry) => [entry.name, entry]))
-  for (const name of Object.keys(unzipped)) {
-    const entry = expectedEntries.get(name)
-    if (entry === undefined) {
-      throw managedGitError('MANAGED_GIT_ARCHIVE_INVALID', 'managed Git ZIP decompression produced an unexpected entry')
-    }
-    // fflate materializes explicit empty directory entries while other ZIPs
-    // omit them. Both are safe after central-directory validation, but a
-    // directory must never materialize payload bytes that extraction ignores.
-    if (entry.directory && (!(unzipped[name] instanceof Uint8Array) || unzipped[name].byteLength !== 0)) {
-      throw managedGitError('MANAGED_GIT_ARCHIVE_INVALID', 'managed Git ZIP decompression produced invalid directory data')
-    }
-  }
-  await fs.mkdir(destinationDirectory, { recursive: true })
-  const rootPrefix = managedGitArchiveRootPrefix(release)
-  for (const entry of fileEntries) {
-    const bytes = unzipped[entry.name]
-    if (!(bytes instanceof Uint8Array) || bytes.byteLength !== entry.size) {
+    if (entry.compressedSize > 0) {
+      const input = archiveHandle.createReadStream({
+        start: entry.dataStart, end: entry.dataStart + entry.compressedSize - 1, autoClose: false,
+      })
+      const consume = async chunks => {
+        for await (const chunk of chunks) {
+          written += chunk.byteLength
+          if (written > entry.size || (entry.directory && written !== 0)) {
+            throw managedGitError('MANAGED_GIT_ARCHIVE_INVALID', `managed Git ZIP decompression did not match ${entry.name}`)
+          }
+          if (handle) await writeFileChunk(handle, chunk)
+        }
+      }
+      if (entry.compression === 8) await pipeline(input, createInflateRaw(), consume)
+      else await pipeline(input, consume)
+    } else if (entry.compression !== 0) {
       throw managedGitError('MANAGED_GIT_ARCHIVE_INVALID', `managed Git ZIP decompression did not match ${entry.name}`)
     }
-    const relativePath = entry.name.slice(rootPrefix.length)
-    const destination = safeJoin(destinationDirectory, relativePath, 'managed Git ZIP entry')
-    await fs.mkdir(dirname(destination), { recursive: true })
-    await fs.writeFile(destination, bytes, { flag: 'wx' })
+    if (written !== entry.size || (entry.directory && written !== 0)) {
+      throw managedGitError('MANAGED_GIT_ARCHIVE_INVALID', `managed Git ZIP decompression did not match ${entry.name}`)
+    }
+  } catch (cause) {
+    if (cause?.code === 'MANAGED_GIT_ARCHIVE_INVALID') throw cause
+    throw managedGitError('MANAGED_GIT_ARCHIVE_INVALID', 'managed Git ZIP extraction failed', cause)
+  } finally {
+    await handle?.close()
+  }
+}
+
+async function extractManagedGitZip({ archiveHandle, entries, release, destinationDirectory, fs }) {
+  assertManagedGitArchiveLayout(entries, release)
+  await fs.mkdir(destinationDirectory, { recursive: true })
+  const rootPrefix = managedGitArchiveRootPrefix(release)
+  for (const entry of entries) {
+    let destination
+    if (!entry.directory) {
+      destination = safeJoin(destinationDirectory, entry.name.slice(rootPrefix.length), 'managed Git ZIP entry')
+      await fs.mkdir(dirname(destination), { recursive: true })
+    }
+    await extractManagedGitEntry(archiveHandle, entry, destination, fs)
   }
 }
 
@@ -883,7 +923,7 @@ export async function installManagedGitArchive({
   now = () => new Date(),
   timeoutMs = MANAGED_GIT_PROBE_TIMEOUT_MS,
 } = {}) {
-  assertFsDependencies(fs, ['mkdir', 'mkdtemp', 'copyFile', 'readFile', 'writeFile', 'stat', 'rename', 'rm'])
+  assertFsDependencies(fs, ['mkdir', 'mkdtemp', 'copyFile', 'open', 'writeFile', 'stat', 'rename', 'rm'])
   if (typeof archivePath !== 'string' || !isAbsolute(archivePath)) throw new TypeError('managed Git archive path must be absolute')
   const normalizedRelease = normalizedInstallRelease(release)
   const paths = managedGitPaths(userDataDirectory)
@@ -901,15 +941,27 @@ export async function installManagedGitArchive({
       expectedBytes: normalizedRelease.archive.bytes,
       createReadStream,
     })
-    const raw = await fs.readFile(stagedArchive)
-    if (raw.byteLength !== normalizedRelease.archive.bytes || nodeCreateHash('sha256').update(raw).digest('hex') !== normalizedRelease.archive.sha256) {
-      throw managedGitError('MANAGED_GIT_ARCHIVE_HASH_MISMATCH', 'managed Git staged archive changed after verification')
+    const archiveHandle = await fs.open(stagedArchive, 'r')
+    try {
+      const original = await archiveHandle.stat({ bigint: true })
+      if (!original.isFile() || original.size !== BigInt(normalizedRelease.archive.bytes)) {
+        throw managedGitError('MANAGED_GIT_ARCHIVE_HASH_MISMATCH', 'managed Git staged archive changed after verification')
+      }
+      await verifyManagedGitArchive({
+        archivePath: stagedArchive,
+        expectedSha256: normalizedRelease.archive.sha256,
+        expectedBytes: normalizedRelease.archive.bytes,
+        createReadStream: () => archiveHandle.createReadStream({ start: 0, autoClose: false }),
+      })
+      const entries = await readManagedGitZip(archiveHandle, normalizedRelease.archive.bytes)
+      await extractManagedGitZip({ archiveHandle, entries, release: normalizedRelease, destinationDirectory: stagedInstallDirectory, fs })
+      const current = await archiveHandle.stat({ bigint: true })
+      if (original.size !== current.size || original.mtimeNs !== current.mtimeNs || original.ctimeNs !== current.ctimeNs) {
+        throw managedGitError('MANAGED_GIT_ARCHIVE_HASH_MISMATCH', 'managed Git staged archive changed during extraction')
+      }
+    } finally {
+      await archiveHandle.close()
     }
-    const entries = inspectManagedGitZip(raw, {
-      ...MANAGED_GIT_ARCHIVE_LIMITS,
-      archiveBytes: normalizedRelease.archive.bytes,
-    })
-    await extractManagedGitZip({ raw, entries, release: normalizedRelease, destinationDirectory: stagedInstallDirectory, fs })
     const stagedExecutable = safeJoin(stagedInstallDirectory, normalizedRelease.git.executablePath, 'managed Git executable')
     let executableStat
     try {

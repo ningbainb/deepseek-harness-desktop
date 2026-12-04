@@ -60,14 +60,14 @@ export function* zipCentralEntries(buffer, maxEntries, format) {
   yield* parseZipDirectory(buffer.subarray(info.centralOffset, info.centralOffset + info.centralSize), info, format)
 }
 
-async function readArchiveRegion(handle, start, length, format, signal) {
+export async function readZipRegion(handle, start, length, format, signal) {
   signal?.throwIfAborted()
   const buffer = Buffer.allocUnsafe(length)
   let received = 0
   while (received < length) {
     const { bytesRead } = await handle.read(buffer, received, length - received, start + received)
     signal?.throwIfAborted()
-    if (bytesRead === 0) throw new TypeError(format.label + ' ended while reading its central directory')
+    if (bytesRead === 0) throw new TypeError(format.label + ' ended while reading its metadata')
     received += bytesRead
   }
   return buffer
@@ -77,11 +77,11 @@ async function readArchiveRegion(handle, start, length, format, signal) {
 export async function readZipCentralEntries(handle, archiveSize, maxEntries, format, { maxDirectoryBytes, signal }) {
   const tailSize = Math.min(archiveSize, ZIP_END_SEARCH_BYTES)
   const tailStart = archiveSize - tailSize
-  const tail = await readArchiveRegion(handle, tailStart, tailSize, format, signal)
+  const tail = await readZipRegion(handle, tailStart, tailSize, format, signal)
   const info = zipDirectoryInfo(tail, tailStart, maxEntries, format)
   if (info.centralSize > maxDirectoryBytes) throw new TypeError(format.label + ' central directory exceeds its size limit')
   const central = info.centralOffset >= tailStart
     ? tail.subarray(info.centralOffset - tailStart, info.centralOffset - tailStart + info.centralSize)
-    : await readArchiveRegion(handle, info.centralOffset, info.centralSize, format, signal)
+    : await readZipRegion(handle, info.centralOffset, info.centralSize, format, signal)
   return parseZipDirectory(central, info, format)
 }

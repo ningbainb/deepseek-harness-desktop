@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { copyFile, mkdtemp, mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { copyFile, mkdtemp, mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
+import * as nativeFs from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { tmpdir } from 'node:os'
@@ -230,8 +231,14 @@ test('managed Git installs only after staged archive and post-extract version ve
   try {
     const userDataDirectory = join(root, 'user-data')
     const releaseNotes = strToU8('Contents of the managed release notes.')
+    const streamedAsset = Buffer.alloc(700_000, 0x61)
+    const deflatedAsset = randomBytes(350_000)
     const archive = portableGitZip({
       'PortableGit/doc/notes.txt': [releaseNotes, { comment: '版本记录', extra: { 0xcafe: strToU8('v1') }, level: 6 }],
+      'PortableGit/doc/large.txt': streamedAsset,
+      'PortableGit/doc/deflated.txt': [deflatedAsset, { level: 6 }],
+      'PortableGit/empty/': [new Uint8Array(), { attrs: 0x10, level: 6 }],
+      'PortableGit/doc/empty.txt': [new Uint8Array(), { level: 0 }],
     })
     const archivePath = join(root, 'portable-git.zip')
     const release = releaseFor(archive)
@@ -245,6 +252,13 @@ test('managed Git installs only after staged archive and post-extract version ve
       userDataDirectory,
       archivePath,
       release,
+      fs: {
+        ...nativeFs,
+        readFile(path, ...args) {
+          assert.notEqual(basename(path), 'archive.zip', 'staged ZIP contents must be streamed')
+          return nativeFs.readFile(path, ...args)
+        },
+      },
       spawn: successfulGitSpawn(VERSION, calls),
       now: () => new Date('2026-08-21T01:02:03.000Z'),
       timeoutMs: 50,
@@ -256,6 +270,9 @@ test('managed Git installs only after staged archive and post-extract version ve
     assert.equal(await readFile(join(installed.previousInstallDirectory, 'legacy.txt'), 'utf8'), 'preserve me')
     assert.equal((await readFile(installed.executablePath)).toString('utf8'), 'not-a-real-executable')
     assert.deepEqual(await readFile(join(paths.installDirectory, 'doc', 'notes.txt')), Buffer.from(releaseNotes))
+    assert.deepEqual(await readFile(join(paths.installDirectory, 'doc', 'large.txt')), streamedAsset)
+    assert.deepEqual(await readFile(join(paths.installDirectory, 'doc', 'deflated.txt')), deflatedAsset)
+    assert.equal((await stat(join(paths.installDirectory, 'doc', 'empty.txt'))).size, 0)
 
     const state = await readManagedGitInstallState({ userDataDirectory, release })
     assert.equal(state.installedAt, '2026-08-21T01:02:03.000Z')
@@ -283,6 +300,46 @@ test('managed Git installs only after staged archive and post-extract version ve
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('managed Git refuses to activate staged ZIP contents modified after verification', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-changing-zip-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const userDataDirectory = join(root, 'user-data')
+  const archive = portableGitZip()
+  const changed = Buffer.from(archive)
+  const offset = archive.indexOf('portable git fixture')
+  assert.ok(offset >= 0)
+  changed[offset] = 0x50
+  const archivePath = join(root, 'portable-git.zip')
+  await writeFile(archivePath, archive)
+  const paths = managedGitPaths(userDataDirectory)
+  await mkdir(paths.installDirectory, { recursive: true })
+  await writeFile(join(paths.installDirectory, 'legacy.txt'), 'existing installation')
+  let stagedArchive
+  let replaced = false
+  await assert.rejects(installManagedGitArchive({
+    userDataDirectory,
+    archivePath,
+    release: releaseFor(archive),
+    fs: {
+      ...nativeFs,
+      async open(path, flags, ...args) {
+        if (basename(path) === 'archive.zip' && flags === 'r') stagedArchive = path
+        if (flags === 'wx' && !replaced) {
+          replaced = true
+          await nativeFs.writeFile(stagedArchive, changed)
+          const differentTime = new Date('2000-01-01T00:00:00Z')
+          await nativeFs.utimes(stagedArchive, differentTime, differentTime)
+        }
+        return nativeFs.open(path, flags, ...args)
+      },
+    },
+    spawn: () => assert.fail('a changed staged archive must never run'),
+  }), { code: 'MANAGED_GIT_ARCHIVE_HASH_MISMATCH' })
+  assert.equal(replaced, true)
+  assert.equal(await readFile(join(paths.installDirectory, 'legacy.txt'), 'utf8'), 'existing installation')
+  assert.equal((await readdir(paths.rootDirectory)).some(entry => entry.startsWith('.stage-')), false)
 })
 
 test('managed Git leaves current absent when post-extract Git identity verification fails', async () => {
@@ -326,6 +383,7 @@ test('managed Git restores the prior directory when the final atomic activation 
       mkdir,
       mkdtemp,
       copyFile,
+      open,
       readFile,
       writeFile,
       stat,
@@ -371,6 +429,7 @@ test('managed Git retries a transient Windows activation lock before publishing 
       mkdir,
       mkdtemp,
       copyFile,
+      open,
       readFile,
       writeFile,
       stat,
