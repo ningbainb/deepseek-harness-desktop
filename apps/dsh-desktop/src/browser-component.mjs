@@ -7,6 +7,7 @@ import { Unzip, UnzipInflate } from 'fflate'
 
 import { boundedResponseChunks, discardResponseBody, fetchResponseUntilAbort, ResponseBodyLimitError } from './bounded-response-body.mjs'
 import { writeFileChunk } from './write-file-chunk.mjs'
+import { readZipCentralEntries } from './zip-central-directory.mjs'
 
 // Component .asar resources are opaque payload files, including while incomplete
 // or damaged. Electron's documented original-fs bypasses its virtual archive
@@ -22,6 +23,14 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const receiptName = '.desktop-component.json'
 const DOWNLOAD_IDLE_TIMEOUT_MS = 20_000
 const PRIMARY_WITH_MIRROR_TIMEOUT_MS = 8_000
+const ZIP_CHUNK_BYTES = 256 * 1024
+const BROWSER_ZIP_FORMAT = Object.freeze({
+  label: 'browser component ZIP',
+  missingDirectory: 'invalid browser component ZIP directory',
+  unsupportedZip64: 'browser component ZIP64 archives are not supported',
+  unsupportedEncoding: 'browser component ZIP encrypted or unsupported entries are not allowed',
+  forbiddenFlags: 0x0001,
+})
 
 function childPath(root, name) {
   if (typeof name !== 'string' || !name || name.includes('\\') || name.includes(':') || name.includes('\0') || name.split('/').includes('..') || isAbsolute(name)) throw Error('unsafe browser component path')
@@ -31,44 +40,53 @@ function childPath(root, name) {
   return target
 }
 
-function metadata(bytes) {
-  let end = -1
-  for (let offset = bytes.length - 22; offset >= Math.max(0, bytes.length - 65557); offset--) {
-    if (bytes.readUInt32LE(offset) === 0x06054b50) { end = offset; break }
-  }
-  if (end < 0) throw Error('invalid browser component ZIP directory')
+async function browserZipMetadata(handle, archiveSize, signal) {
+  const directory = await readZipCentralEntries(handle, archiveSize, 100_000, BROWSER_ZIP_FORMAT, {
+    maxDirectoryBytes: 16 * 1024 * 1024, signal,
+  })
   const entries = new Map()
-  let cursor = bytes.readUInt32LE(end + 16)
   let total = 0
-  for (let i = 0; i < bytes.readUInt16LE(end + 10); i++) {
-    if (cursor + 46 > bytes.length || bytes.readUInt32LE(cursor) !== 0x02014b50) throw Error('invalid browser component ZIP entry')
-    const size = bytes.readUInt32LE(cursor + 24)
-    const nameLength = bytes.readUInt16LE(cursor + 28)
-    const name = bytes.subarray(cursor + 46, cursor + 46 + nameLength).toString('utf8')
-    const mode = bytes.readUInt32LE(cursor + 38) >>> 16
+  for (const { rawName, size, externalAttributes } of directory) {
+    const name = rawName.toString('utf8')
     if (entries.has(name) || name === receiptName) throw Error('duplicate/reserved browser component ZIP entry')
     total += size
-    if (total > 2 * 1024 ** 3 || entries.size > 100000) throw Error('browser component ZIP exceeds extraction limit')
-    entries.set(name, { mode, size })
-    cursor += 46 + nameLength + bytes.readUInt16LE(cursor + 30) + bytes.readUInt16LE(cursor + 32)
+    if (total > 2 * 1024 ** 3) throw Error('browser component ZIP exceeds extraction limit')
+    entries.set(name, { mode: externalAttributes >>> 16, size })
   }
-  if (!entries.size) throw Error('empty browser component ZIP')
   return entries
 }
 
 /** Stream inflate in bounded chunks, preserving Unix executable modes and macOS framework links. */
-export async function extractBrowserComponentArchive(archivePath, destination, { signal } = {}) {
-  const bytes = await readFile(archivePath)
-  const entries = metadata(bytes)
-  const links = []
-  const descriptors = new Set()
+export async function extractBrowserComponentArchive(archivePath, destination, { signal, expectedArchive } = {}) {
+  signal?.throwIfAborted()
+  const handle = await open(archivePath, 'r')
+  try {
+    const original = await handle.stat({ bigint: true })
+    const archiveSize = Number(original.size)
+    if (!original.isFile() || !Number.isSafeInteger(archiveSize) || (expectedArchive && expectedArchive.size !== archiveSize)) {
+      throw Error('browser component archive size mismatch')
+    }
+    const entries = await browserZipMetadata(handle, archiveSize, signal)
+    return await extractBrowserZipEntries(handle, original, archiveSize, entries, destination, signal, expectedArchive)
+  } finally {
+    await handle.close()
+  }
+}
+
+async function extractBrowserZipEntries(handle, original, archiveSize, entries, destination, signal, expectedArchive) {
+  const links = new Set()
   for (const [name, info] of entries) {
     childPath(destination, name)
-    if ((info.mode & 0xf000) === 0xa000) links.push(name)
+    if ((info.mode & 0xf000) === 0xa000) links.add(name)
   }
-  for (const name of entries.keys()) {
-    if (links.some(link => name.startsWith(`${link}/`))) throw Error('browser component ZIP writes through a symlink')
+  if (links.size) {
+    for (const name of entries.keys()) {
+      for (let slash = name.indexOf('/'); slash !== -1; slash = name.indexOf('/', slash + 1)) {
+        if (links.has(name.slice(0, slash))) throw Error('browser component ZIP writes through a symlink')
+      }
+    }
   }
+  const descriptors = new Set()
   const records = []
   let failure
   let completed = 0
@@ -109,13 +127,26 @@ export async function extractBrowserComponentArchive(archivePath, destination, {
     } catch (error) { failure = error }
   })
   unzip.register(UnzipInflate)
+  const archiveHash = expectedArchive && createHash('sha256')
   try {
-    for (let offset = 0; offset < bytes.length; offset += 1024 * 1024) {
+    let receivedBytes = 0
+    for await (const chunk of handle.createReadStream({
+      start: 0, end: archiveSize - 1, autoClose: false, highWaterMark: ZIP_CHUNK_BYTES, signal,
+    })) {
       signal?.throwIfAborted()
-      unzip.push(bytes.subarray(offset, offset + 1024 * 1024), offset + 1024 * 1024 >= bytes.length)
+      archiveHash?.update(chunk)
+      receivedBytes += chunk.byteLength
+      unzip.push(chunk, receivedBytes === archiveSize)
       if (failure) throw failure
       await nextTurn()
     }
+    if (receivedBytes !== archiveSize) throw Error('browser component archive size mismatch')
+    if (archiveHash && archiveHash.digest('hex') !== expectedArchive.sha256) throw Error('browser component SHA256 mismatch')
+    const current = await handle.stat({ bigint: true })
+    if (original.size !== current.size || original.mtimeNs !== current.mtimeNs || original.ctimeNs !== current.ctimeNs) {
+      throw Error('browser component archive changed during extraction')
+    }
+    signal?.throwIfAborted()
     if (completed !== entries.size) throw Error('incomplete browser component ZIP')
     for (const record of records.filter(record => record.link !== undefined)) {
       const path = childPath(destination, record.path)
@@ -299,7 +330,7 @@ export function createBrowserComponentManager({ componentRoot, cacheRoot, manife
       signal.throwIfAborted()
       publish({ phase: 'extracting' })
       await mkdir(stage)
-      const files = await extractBrowserComponentArchive(archive, stage, { signal })
+      const files = await extractBrowserComponentArchive(archive, stage, { signal, expectedArchive: artifact })
       for (const name of [artifact.executable, 'version', ...(artifact.required ?? [])]) if (!files.some(file => file.path === name && file.link === undefined)) throw Error(`incomplete browser component: ${name}`)
       if ((await readFile(join(stage, 'version'), 'utf8')).trim().replace(/^v/, '') !== artifact.version) throw Error('browser component version mismatch')
       await writeFile(join(stage, receiptName), JSON.stringify({ ...result, executablePath: undefined, componentPath: undefined, sha256: artifact.sha256, files }))

@@ -1,9 +1,15 @@
-/** Yield the physical entries of a single-disk, classic ZIP in directory order. */
-export function* zipCentralEntries(buffer, maxEntries, format) {
-  // The 22-byte end record can precede up to 65,535 bytes of archive comment.
-  const minimum = Math.max(0, buffer.length - 65_557)
+const ZIP_END_SEARCH_BYTES = 65_557
+
+function zipDirectoryInfo(buffer, fileOffset, maxEntries, format) {
+  const minimum = Math.max(0, buffer.length - ZIP_END_SEARCH_BYTES)
+  let fallback = -1
   let end = buffer.length - 22
-  while (end >= minimum && buffer.readUInt32LE(end) !== 0x06054b50) end--
+  for (; end >= minimum; end--) {
+    if (buffer.readUInt32LE(end) !== 0x06054b50) continue
+    if (end + 22 + buffer.readUInt16LE(end + 20) === buffer.length) break
+    if (fallback === -1) fallback = end
+  }
+  if (end < minimum) end = fallback
   if (end < minimum) throw new TypeError(format.missingDirectory)
 
   const disk = buffer.readUInt16LE(end + 4)
@@ -15,9 +21,12 @@ export function* zipCentralEntries(buffer, maxEntries, format) {
   if (disk !== 0 || centralDisk !== 0 || entriesOnDisk !== count || count === 0 || count > maxEntries) {
     throw new TypeError(format.label + ' uses unsupported multi-disk or entry metadata')
   }
-  if (centralOffset + centralSize > end) throw new TypeError(format.label + ' central directory is out of bounds')
+  if (centralOffset + centralSize > fileOffset + end) throw new TypeError(format.label + ' central directory is out of bounds')
+  return { count, centralOffset, centralSize }
+}
 
-  let offset = centralOffset
+function* parseZipDirectory(buffer, { count, centralOffset, centralSize }, format) {
+  let offset = 0
   for (let index = 0; index < count; index++) {
     if (offset + 46 > buffer.length || buffer.readUInt32LE(offset) !== 0x02014b50) {
       throw new TypeError(format.label + ' central directory is malformed')
@@ -42,5 +51,37 @@ export function* zipCentralEntries(buffer, maxEntries, format) {
     // policy before the next directory entry is visited.
     yield { rawName: buffer.subarray(nameStart, nameEnd), madeBy, flags, compression, compressedSize, size, externalAttributes, localOffset, centralOffset }
   }
-  if (offset !== centralOffset + centralSize) throw new TypeError(format.label + ' central directory length is invalid')
+  if (offset !== centralSize) throw new TypeError(format.label + ' central directory length is invalid')
+}
+
+/** Yield the physical entries of a single-disk, classic ZIP in directory order. */
+export function* zipCentralEntries(buffer, maxEntries, format) {
+  const info = zipDirectoryInfo(buffer, 0, maxEntries, format)
+  yield* parseZipDirectory(buffer.subarray(info.centralOffset, info.centralOffset + info.centralSize), info, format)
+}
+
+async function readArchiveRegion(handle, start, length, format, signal) {
+  signal?.throwIfAborted()
+  const buffer = Buffer.allocUnsafe(length)
+  let received = 0
+  while (received < length) {
+    const { bytesRead } = await handle.read(buffer, received, length - received, start + received)
+    signal?.throwIfAborted()
+    if (bytesRead === 0) throw new TypeError(format.label + ' ended while reading its central directory')
+    received += bytesRead
+  }
+  return buffer
+}
+
+/** Read only the end record and directory from an already open archive. */
+export async function readZipCentralEntries(handle, archiveSize, maxEntries, format, { maxDirectoryBytes, signal }) {
+  const tailSize = Math.min(archiveSize, ZIP_END_SEARCH_BYTES)
+  const tailStart = archiveSize - tailSize
+  const tail = await readArchiveRegion(handle, tailStart, tailSize, format, signal)
+  const info = zipDirectoryInfo(tail, tailStart, maxEntries, format)
+  if (info.centralSize > maxDirectoryBytes) throw new TypeError(format.label + ' central directory exceeds its size limit')
+  const central = info.centralOffset >= tailStart
+    ? tail.subarray(info.centralOffset - tailStart, info.centralOffset - tailStart + info.centralSize)
+    : await readArchiveRegion(handle, info.centralOffset, info.centralSize, format, signal)
+  return parseZipDirectory(central, info, format)
 }

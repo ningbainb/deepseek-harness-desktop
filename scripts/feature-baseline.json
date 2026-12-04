@@ -2075,6 +2075,7 @@
         "installer-preserves-redirected-home-and-rejects-program-data-overlap",
         "windows-download-falls-back-to-the-pinned-mirror-on-transport-failure",
         "browser-download-cancels-stalled-reads-without-retrying-integrity-errors",
+        "browser-component-streams-the-pinned-archive-and-rechecks-the-activation-bytes",
         "complete-core-nsis-archive-without-nested-electron",
         "electron-original-fs-preserves-component-asar-as-ordinary-files"
       ],

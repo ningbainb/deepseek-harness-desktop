@@ -3,6 +3,42 @@ import test from 'node:test'
 import { strToU8, zipSync } from 'fflate'
 import { inspectManagedGitZip } from '../src/managed-git.mjs'
 import { inspectPresetZip } from '../src/presets/preset-archive.mjs'
+import { readZipCentralEntries, zipCentralEntries } from '../src/zip-central-directory.mjs'
+
+const testFormat = {
+  label: 'fixture ZIP', missingDirectory: 'missing fixture directory',
+  unsupportedZip64: 'ZIP64 fixture', unsupportedEncoding: 'unsupported fixture encoding', forbiddenFlags: 0x0001,
+}
+
+test('an end record signature inside a ZIP comment does not hide the real directory', () => {
+  const archive = Buffer.from(zipSync({ 'readme.txt': strToU8('Read me.') }))
+  const comment = Buffer.alloc(27)
+  comment.writeUInt32LE(0x06054b50, 1)
+  archive.writeUInt16LE(comment.length, archive.length - 2)
+  const entries = [...zipCentralEntries(Buffer.concat([archive, comment]), 10, testFormat)]
+  assert.deepEqual(entries.map(entry => entry.rawName.toString('utf8')), ['readme.txt'])
+})
+
+test('file-backed directory reading handles short reads and preserves absolute entry offsets', async () => {
+  const files = Object.fromEntries(Array.from({ length: 1_400 }, (_, i) => [`root/file-${i}.txt`, new Uint8Array([1])]))
+  const archive = Buffer.from(zipSync(files, { level: 0 }))
+  const reads = []
+  const handle = {
+    async read(buffer, offset, length, position) {
+      reads.push(position)
+      const bytesRead = Math.min(length, 4096)
+      return { bytesRead: archive.copy(buffer, offset, position, position + bytesRead) }
+    },
+  }
+  const expected = [...zipCentralEntries(archive, 2_000, testFormat)]
+  const actual = [...await readZipCentralEntries(handle, archive.length, 2_000, testFormat, { maxDirectoryBytes: 1024 * 1024 })]
+  assert.deepEqual(actual, expected)
+  assert.ok(actual[0].centralOffset < archive.length - 65_557)
+  assert.ok(Math.min(...reads) >= actual[0].centralOffset)
+  await assert.rejects(readZipCentralEntries(handle, archive.length, 2_000, testFormat, {
+    maxDirectoryBytes: 64,
+  }), /directory exceeds its size limit/u)
+})
 
 test('managed releases accept explicit directory records while presets require file records', () => {
   const archive = zipSync({

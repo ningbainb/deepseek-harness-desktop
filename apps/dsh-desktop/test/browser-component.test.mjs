@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { writeFileSync } from 'node:fs'
 import { mkdtemp, readFile, writeFile, rm, readdir, readlink, stat, mkdir, realpath } from 'node:fs/promises'
 import { join, isAbsolute } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -8,7 +9,7 @@ import { createRequire } from 'node:module'
 import { execFile } from 'node:child_process'
 import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
-import { zipSync } from 'fflate'
+import { zipSync, Zip, ZipPassThrough } from 'fflate'
 
 // Removing archive integrity, atomic activation or the provider's prepare barrier
 // must break these tests; all downloads use real Response bodies and real files.
@@ -215,6 +216,27 @@ test('preflight can reuse an existing official ZIP with full integrity verificat
   assert.deepEqual(await readdir(join(f.root, 'cache')), [])
 })
 
+test('preflight refuses to activate an archive changed after its initial integrity check', async t => {
+  const files = name => ({
+    'electron.exe': [Buffer.from(name), { level: 0 }],
+    version: Buffer.from('44.7.0'),
+    'resources/default_app.asar': Buffer.from('app'),
+  })
+  const f = await fixture(t, { files: files('original bytes'), fetch: () => { throw Error('network forbidden') } })
+  const archivePath = join(f.root, 'official.zip')
+  const replacement = Buffer.from(zipSync(files('modified bytes')))
+  assert.equal(replacement.length, f.bytes.length)
+  await writeFile(archivePath, f.bytes)
+  await assert.rejects(f.manager.prepare({
+    archivePath,
+    onProgress: status => {
+      if (status.phase === 'extracting') writeFileSync(archivePath, replacement)
+    },
+  }), /SHA256 mismatch/u)
+  assert.deepEqual(await readdir(join(f.root, 'components')), [])
+  assert.deepEqual(await readFile(archivePath), replacement)
+})
+
 test('ZIP extraction rejects traversal and escaping links without outside writes', async t => {
   const { extractBrowserComponentArchive } = await import(modulePath)
   const f = await fixture(t)
@@ -224,6 +246,29 @@ test('ZIP extraction rejects traversal and escaping links without outside writes
   await assert.rejects(stat(join(f.root, 'outside.txt')), { code: 'ENOENT' })
   await writeFile(archive, zipSync({ 'bad-link': [Buffer.from('../../outside'), { os: 3, attrs: 0xa1ff0000 }] }))
   await assert.rejects(extractBrowserComponentArchive(archive, join(f.root, 'stage')), /unsafe/)
+})
+
+test('browser extraction streams across chunks and completes ZIP data descriptors and empty entries', async t => {
+  const { extractBrowserComponentArchive } = await import(modulePath)
+  const f = await fixture(t)
+  const archive = join(f.root, 'streaming.zip')
+  const stage = join(f.root, 'streaming')
+  const payload = Buffer.alloc(700_000, 0x61)
+  const chunks = []
+  const zip = new Zip((error, chunk) => {
+    if (error) throw error
+    chunks.push(chunk)
+  })
+  for (const [name, bytes] of [['electron.exe', payload], ['empty.txt', new Uint8Array()]]) {
+    const entry = new ZipPassThrough(name)
+    zip.add(entry)
+    entry.push(bytes, true)
+  }
+  zip.end()
+  await writeFile(archive, Buffer.concat(chunks))
+  const records = await extractBrowserComponentArchive(archive, stage)
+  assert.deepEqual(records.map(({ path, size }) => [path, size]), [['electron.exe', payload.length], ['empty.txt', 0]])
+  assert.deepEqual(await readFile(join(stage, 'electron.exe')), payload)
 })
 
 test('verified archive still must contain the complete payload and exact version', async t => {
@@ -302,6 +347,11 @@ import {createRequire} from 'node:module'; import {join,dirname} from 'node:path
 const raw=createRequire(import.meta.url)('original-fs');
 assert.ok(process.versions.electron, 'Use a real native Electron carrier');
 const originalNoAsar=process.noAsar;
+const readFile=raw.promises.readFile;
+raw.promises.readFile=(file,...args)=>{
+  assert.doesNotMatch(String(file), /\\.zip(?:\\.part)?$/u, 'Extraction must read archive data through a stream');
+  return readFile.call(raw.promises,file,...args);
+};
 const {createBrowserComponentManager}=await import(${JSON.stringify(modulePath.href)});
 const root=${JSON.stringify(root)}, artifact=${JSON.stringify(artifact)};
 let downloads=0;
