@@ -103,6 +103,35 @@ describe('desktop skin state', () => {
     expect(content).toContain('- id: liquid-glass\n  disabled: true')
   })
 
+  it('retains an already explicit market preference written with a quoted loader ID', () => {
+    const { patch, store } = fixture()
+    const original = `${SKIN_STATE_START}\n- id: "liquid-glass"\n  # keep active selection\n  disabled: false\n${SKIN_STATE_END}\n`
+    writeFileSync(patch, original)
+
+    expect(store.migrateLegacy(['dsh-liquid-glass'], [])).toEqual(new Set(['dsh-liquid-glass']))
+    expect(readFileSync(patch, 'utf8')).toBe(original)
+    expect(store.disabledNames(['dsh-liquid-glass'], [])).toEqual(new Set())
+  })
+
+  it('does not promote nested loader rows into market disable overrides', () => {
+    const { patch, store } = fixture()
+    writeFileSync(patch, [
+      SKIN_STATE_START,
+      '- insert:',
+      '    - id: nested-addon',
+      '      disabled: false',
+      '- id: nested-config',
+      '  "config":',
+      '    disabled: true',
+      SKIN_STATE_END,
+      '',
+    ].join('\n'))
+
+    store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])
+
+    expect(readFileSync(patch, 'utf8')).not.toMatch(/^- id: nested-(?:addon|config)$/mu)
+  })
+
   it('replaces an empty YAML list instead of appending a second root value', () => {
     const { patch, store } = fixture()
     writeFileSync(patch, '[]\n')
@@ -142,6 +171,16 @@ describe('desktop skin state', () => {
     const content = readFileSync(patch, 'utf8')
     expect(content).toContain('- id: retained\n  disabled: false')
     expect(content).toContain('- id: liquid-glass\n  disabled: false')
+  })
+
+  it('leaves nested empty options and marker text in a user setting intact', () => {
+    const { patch, store } = fixture()
+    const userPatch = `- id: retained\n  config:\n    filters:\n      []\n    text: |\n      ${SKIN_STATE_START}\n`
+    writeFileSync(patch, userPatch)
+
+    store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])
+
+    expect(readFileSync(patch, 'utf8')).toContain(userPatch)
   })
 
   it('clears the Skin Center v2 selection when a market theme is activated', () => {

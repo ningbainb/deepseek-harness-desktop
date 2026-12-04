@@ -159,6 +159,14 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'desktop-market-skin-state.mjs',
+    source: 'shared/host/desktop-market-skin-state.mjs',
+    targets: [
+      'apps/dsh-desktop/src/desktop-market-skin-state.mjs',
+      'packages/dsh-desktop-compat/src/desktop-market-skin-state.mjs',
+    ],
+  },
+  {
     file: 'repair-path.mjs',
     source: 'shared/host/repair-path.mjs',
     targets: ['apps/dsh-desktop/src/repair-path.mjs', 'packages/dsh-desktop-repair/src/repair-path.mjs'],

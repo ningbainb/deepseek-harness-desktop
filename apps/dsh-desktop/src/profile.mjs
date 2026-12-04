@@ -31,6 +31,9 @@ import {
 import { LEGACY_NBFAST_PACKAGES, migrateDesktopPackagePatches, NBFAST_PACKAGE } from './profile-nbfast-migration.mjs'
 import { canonicalDesktopPackage, canonicalPackageEntries, desktopPackageAliases } from './desktop-package-identity.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled, reconcileManagedPatch } from './extensions/qqbot.mjs'
+import { readMarketSkinRowId, readMarketSkinRows, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
+
+export { MARKET_SKIN_STATE_START as DESKTOP_SKIN_STATE_START, MARKET_SKIN_STATE_END as DESKTOP_SKIN_STATE_END } from './desktop-market-skin-state.mjs'
 
 import {
   AGENT_TEAM_RUNTIME_PACKAGES,
@@ -730,8 +733,6 @@ export function stripManagedSkinSection(existing = '') {
 }
 
 const LEGACY_SKIN_SELECTION_ARCHIVE = '.dsh-desktop-retired-skin.json'
-export const DESKTOP_SKIN_STATE_START = '# --- dsh-desktop skin state (auto-generated; do not edit) ---'
-export const DESKTOP_SKIN_STATE_END = '# --- end dsh-desktop skin state ---'
 const LEGACY_SKIN_PACKAGE_NAME = /^\s*name:\s*['"]?(@(?:deepseek-ai|linxin666)\/dsh-client-ui-skin-([a-z0-9-]+))['"]?\s*$/u
 const LOADER_ROW_ID = /^\s*-\s+id:\s*['"]?([A-Za-z0-9._/@-]+)['"]?\s*$/u
 const LOADER_DISABLED = /^\s+disabled:\s*(true|false)\s*$/u
@@ -795,18 +796,11 @@ function loaderRows(text) {
       end += 1
     }
     const rowLines = lines.slice(index, end)
-    const packageMatch = rowLines
-      .map(legacySkinPackageMatch)
-      .find(match => match !== undefined)
     const disabled = rowLines
       .map(line => LOADER_DISABLED.exec(line)?.[1])
       .find(value => value !== undefined)
     rows.push({
       id: id[1],
-      indentation,
-      packageName: packageMatch?.[1],
-      skinId: packageMatch?.[2],
-      hasName: rowLines.some(line => /^\s*name:\s*/u.test(line)),
       disabled: disabled === undefined ? undefined : disabled === 'true',
     })
     index = end
@@ -846,19 +840,6 @@ function legacySkinSelection(section) {
   return { packageName: legacySkinPackageName(skinId), skinId }
 }
 
-function safeDesktopMarketRows(section) {
-  const rows = new Map()
-  if (section === undefined) return rows
-  for (const row of loaderRows(section)) {
-    if (row.indentation !== 0
-      || row.hasName
-      || row.disabled === undefined
-      || /^ui-skin-/u.test(row.id)) continue
-    rows.set(row.id, row.disabled)
-  }
-  return rows
-}
-
 function mergeDesktopMarketRows(...rowSets) {
   const merged = new Map()
   for (const rows of rowSets) {
@@ -867,15 +848,6 @@ function mergeDesktopMarketRows(...rowSets) {
     }
   }
   return merged
-}
-
-function renderDesktopMarketState(rows) {
-  const lines = [DESKTOP_SKIN_STATE_START]
-  for (const [id, disabled] of [...rows].sort(([left], [right]) => left.localeCompare(right))) {
-    lines.push('- id: ' + id, '  disabled: ' + (disabled ? 'true' : 'false'))
-  }
-  lines.push(DESKTOP_SKIN_STATE_END)
-  return lines.join('\n')
 }
 
 function stripLegacySkinLoaderRows(text) {
@@ -911,27 +883,20 @@ function stripDesktopMarketStateRows(text) {
   let index = 0
   while (index < lines.length) {
     const line = lines[index]
-    const id = LOADER_ROW_ID.exec(line)
-    if (id === null) {
+    const id = readMarketSkinRowId(line)
+    if (id === undefined) {
       output.push(line)
       index += 1
       continue
     }
-    const indentation = lineIndentation(line)
     let end = index + 1
     while (end < lines.length) {
       const candidate = lines[end]
-      if (candidate.trim() !== '' && lineIndentation(candidate) <= indentation) break
+      if (candidate.trim() !== '' && !candidate.trimStart().startsWith('#') && lineIndentation(candidate) === 0) break
       end += 1
     }
     const rowLines = lines.slice(index, end)
-    const hasName = rowLines.some(candidate => /^\s*name:\s*/u.test(candidate))
-    const hasDisabled = rowLines.some(candidate => LOADER_DISABLED.test(candidate))
-    const isMarketState = indentation === 0
-      && !hasName
-      && hasDisabled
-      && !/^ui-skin-/u.test(id[1])
-    if (!isMarketState) output.push(...rowLines)
+    if (!readMarketSkinRows(rowLines.join('\n')).has(id)) output.push(...rowLines)
     index = end
   }
   return dropEmptyInsertBlocks(output.join('\n'))
@@ -955,19 +920,6 @@ function appendPreservedPatchRows(source, payload) {
   const outside = String(source).trim()
   if (outside === '' || outside === '[]') return retained + '\n'
   return outside + '\n\n' + retained + '\n'
-}
-
-function replaceDesktopMarketState(text, rows) {
-  const source = String(text)
-  const bounds = managedSectionBounds(source, DESKTOP_SKIN_STATE_START, DESKTOP_SKIN_STATE_END)
-  const withoutState = bounds === undefined
-    ? source
-    : source.slice(0, bounds.start) + source.slice(bounds.end)
-  if (rows.size === 0) return withoutState
-  const outside = withoutState.trim()
-  const section = renderDesktopMarketState(rows)
-  if (outside === '' || outside === '[]') return section + '\n'
-  return outside + '\n\n' + section + '\n'
 }
 
 async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profileDir }) {
@@ -1012,14 +964,10 @@ async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profil
     }
   }
 
-  const desktopBounds = managedSectionBounds(profilePatch, DESKTOP_SKIN_STATE_START, DESKTOP_SKIN_STATE_END)
-  const desktopSection = desktopBounds === undefined
-    ? undefined
-    : String(profilePatch).slice(desktopBounds.start, desktopBounds.end)
   const marketRows = mergeDesktopMarketRows(
-    safeDesktopMarketRows(desktopSection),
-    profileBounds?.complete ? safeDesktopMarketRows(profileSection) : new Map(),
-    homeBounds?.complete ? safeDesktopMarketRows(homeSection) : new Map(),
+    readMarketSkinState(profilePatch, { recoverIncomplete: true }),
+    readMarketSkinRows(profileBounds?.complete ? profileSection : ''),
+    readMarketSkinRows(homeBounds?.complete ? homeSection : ''),
   )
 
   const profilePayload = legacySectionPayload(profileSection, profileBounds?.complete === true)
@@ -1028,7 +976,7 @@ async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profil
   nextProfilePatch = appendPreservedPatchRows(nextProfilePatch, profilePayload)
   nextProfilePatch = appendPreservedPatchRows(nextProfilePatch, homePayload)
   nextProfilePatch = stripLegacySkinLoaderRows(nextProfilePatch)
-  nextProfilePatch = replaceDesktopMarketState(nextProfilePatch, marketRows)
+  nextProfilePatch = replaceMarketSkinState(nextProfilePatch, marketRows, { recoverIncomplete: true })
   let nextHomePatch = homePatch
   if (homePatch !== undefined) {
     nextHomePatch = stripLegacySkinLoaderRows(removeLegacySkinSection(homePatch, homeBounds))

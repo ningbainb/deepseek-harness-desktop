@@ -22,6 +22,8 @@ import {
   CODEX_PROVIDER_CONFLICTS,
   DESKTOP_PATCH_CONFIG,
   DESKTOP_PATCH_END,
+  DESKTOP_SKIN_STATE_END,
+  DESKTOP_SKIN_STATE_START,
   DESKTOP_PROFILE_FAILURE_CATEGORIES,
   DESKTOP_AGGREGATE_WORKSPACE_OVERRIDE_PACKAGES,
   DEPENDENCY_ONLY_BUNDLES,
@@ -43,6 +45,46 @@ import {
   resolveDshCliPath,
   setAgentTeamProfileEnabled,
 } from '../src/profile.mjs'
+
+test('profile bootstrap recovers an incomplete skin marker and retains the following user settings and market block', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-incomplete-market-state-'))
+  const profile = join(root, 'profiles', 'desktop')
+  try {
+    await mkdir(profile, { recursive: true })
+    const patch = join(profile, 'cordis.patch.yml')
+    await writeFile(patch, [
+      '- id: before-market-marker',
+      '  disabled: false',
+      DESKTOP_SKIN_STATE_START,
+      '- id: retained-profile-addon',
+      '  config:',
+      '    displayName: after the incomplete marker',
+      DESKTOP_SKIN_STATE_START,
+      '- id: "@scope/sunset"',
+      '  disabled: false',
+      '- id: "001"',
+      '  disabled: true',
+      '- id: "true"',
+      '  disabled: true',
+      DESKTOP_SKIN_STATE_END,
+      '',
+    ].join('\n'))
+
+    await ensureDesktopProfile({ dshHome: root, packageRoots: new Map() })
+    const text = await readFile(patch, 'utf8')
+    assert.equal(text.split(DESKTOP_SKIN_STATE_START).length, 2)
+    const rows = parse(text)
+    assert.deepEqual(rows.find(row => row.id === 'before-market-marker'), { id: 'before-market-marker', disabled: false })
+    assert.deepEqual(rows.find(row => row.id === 'retained-profile-addon'), {
+      id: 'retained-profile-addon', config: { displayName: 'after the incomplete marker' },
+    })
+    assert.deepEqual(rows.find(row => row.id === '@scope/sunset'), { id: '@scope/sunset', disabled: false })
+    assert.deepEqual(rows.find(row => row.id === '001'), { id: '001', disabled: true })
+    assert.deepEqual(rows.find(row => row.id === 'true'), { id: 'true', disabled: true })
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
 
 test('Desktop mounts its nonblocking client HMR adapter after the official Web bundle', () => {
   const adapter = '@ningbainb/dsh-desktop-client-hmr'
@@ -1244,7 +1286,8 @@ test('profile bootstrap migrates legacy skin selection before DSH loads and pres
     '- insert:',
     '    - id: ui-skin-blue-fantasy',
     `      name: '@linxin666/dsh-client-ui-skin-blue-fantasy'`,
-    '- id: dsh-liquid-glass',
+    '- id: "dsh-liquid-glass" # installed market theme',
+    '# retain disabled state',
     '  disabled: false',
     '- insert:',
     '    - id: home-community',
@@ -1280,6 +1323,7 @@ test('profile bootstrap migrates legacy skin selection before DSH loads and pres
     assert.match(profilePatch, /- id: home-community\r?\n\s+name: '@community\/home'/u)
     assert.match(profilePatch, /- id: dsh-solarized\r?\n  disabled: false/u)
     assert.match(profilePatch, /- id: dsh-liquid-glass\r?\n  disabled: false/u)
+    assert.equal(parse(profilePatch).filter(row => row.id === 'dsh-liquid-glass').length, 1)
     assert.doesNotMatch(homePatch, /dsh-skin managed|ui-skin-|@community\/home/u)
     assert.match(homePatch, /- id: home-user/u)
 

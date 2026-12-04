@@ -1616,6 +1616,8 @@
         "fresh-profile-official-skin-without-particle-overlay",
         "overlapping-maid-hook-instances-preserve-active-artwork-and-restore-original-styles",
         "appearance-initialization-does-not-overwrite-existing-skin-background-or-settings",
+        "market-skin-and-startup-share-profile-override-format",
+        "incomplete-market-skin-markers-preserve-following-plugin-settings",
         "retained-v2-skins-use-an-invariant-last-cascade-layer",
         "core-regression-runs-four-skin-canaries-and-two-zoom-levels"
       ]

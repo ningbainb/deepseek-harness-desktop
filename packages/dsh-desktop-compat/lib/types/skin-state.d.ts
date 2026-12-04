@@ -1,6 +1,5 @@
 import { Service, type Context } from '@deepseek-ai/cordis';
-export declare const SKIN_STATE_START = "# --- dsh-desktop skin state (auto-generated; do not edit) ---";
-export declare const SKIN_STATE_END = "# --- end dsh-desktop skin state ---";
+export { MARKET_SKIN_STATE_START as SKIN_STATE_START, MARKET_SKIN_STATE_END as SKIN_STATE_END } from './desktop-market-skin-state.mjs';
 export interface SkinLoaderEntry {
     options: {
         id?: string;

@@ -3417,9 +3417,138 @@ function registerDesktopMcpSyncTool(ctx) {
 	return ctx.tools.register(createDesktopMcpSyncTool(ctx, sync), { when: ({ agent }) => Boolean(localConversationOwner(ctx, agent)) });
 }
 //#endregion
+//#region src/desktop-market-skin-state.mjs
+const MARKET_SKIN_STATE_START = "# --- dsh-desktop skin state (auto-generated; do not edit) ---";
+const MARKET_SKIN_STATE_END = "# --- end dsh-desktop skin state ---";
+/** @param {string} id */
+function isMarketSkinId(id) {
+	return /^[A-Za-z0-9._/@-]+$/u.test(id) && !id.startsWith("ui-skin-");
+}
+const markers = [MARKET_SKIN_STATE_START, MARKET_SKIN_STATE_END].map((marker) => marker.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&"));
+const markerPattern = new RegExp(`^(?:${markers.join("|")})[ \\t]*\\r?$`, "gmu");
+/** @param {string} text @param {boolean} recoverIncomplete */
+function managedSections(text, recoverIncomplete) {
+	/** @type {{ start: number; bodyStart: number; end: number; bodyEnd?: number }[]} */
+	const sections = [];
+	/** @type {{ start: number; bodyStart: number } | undefined} */
+	let opening;
+	const closeIncomplete = () => {
+		if (!opening) return;
+		if (!recoverIncomplete) throw new Error("desktopSkinState: managed skin section is unterminated");
+		sections.push({
+			...opening,
+			end: opening.bodyStart
+		});
+	};
+	for (const match of text.matchAll(markerPattern)) {
+		const end = match.index + match[0].length;
+		if (match[0].startsWith("# --- dsh-desktop skin state (auto-generated; do not edit) ---")) {
+			closeIncomplete();
+			opening = {
+				start: match.index,
+				bodyStart: text[end] === "\n" ? end + 1 : end
+			};
+		} else if (opening) {
+			sections.push({
+				...opening,
+				end,
+				bodyEnd: match.index
+			});
+			opening = void 0;
+		}
+	}
+	closeIncomplete();
+	return sections;
+}
+/** @param {string} line */
+function readMarketSkinRowId(line) {
+	const id = /^-[ \t]+id:[ \t]*(["']?)([A-Za-z0-9._/@-]+)\1(?:[ \t]+#.*)?[ \t]*$/u.exec(line)?.[2];
+	return id !== void 0 && isMarketSkinId(id) ? id : void 0;
+}
+/** Read plain top-level disabled overrides from one managed market payload. @param {string} source */
+function readMarketSkinRows(source) {
+	/** @type {Map<string, boolean>} */
+	const rows = /* @__PURE__ */ new Map();
+	/** @type {string | undefined} */
+	let id;
+	/** @type {boolean | undefined} */
+	let disabled;
+	let fieldIndent = Infinity;
+	let named = false;
+	const commit = () => {
+		if (id !== void 0 && !named && disabled !== void 0) rows.set(id, disabled);
+	};
+	for (const line of source.split(/\r?\n/u)) {
+		const content = line.trim();
+		if (!content || content.startsWith("#")) continue;
+		const indent = /^[ \t]*/u.exec(line)?.[0].length ?? 0;
+		if (indent === 0) {
+			commit();
+			id = readMarketSkinRowId(line);
+			fieldIndent = Infinity;
+			disabled = void 0;
+			named = false;
+		} else if (id !== void 0 && indent <= fieldIndent) {
+			if (indent < fieldIndent) {
+				fieldIndent = indent;
+				disabled = void 0;
+				named = false;
+			}
+			const field = /^(["']?)([A-Za-z][\w-]*)\1[ \t]*:[ \t]*(.*)$/u.exec(content);
+			if (!field) continue;
+			if (field[2] === "name") named = true;
+			if (field[2] === "disabled" && disabled === void 0) {
+				const value = /^(true|false)(?:[ \t]+#.*)?[ \t]*$/u.exec(field[3])?.[1];
+				if (value !== void 0) disabled = value === "true";
+			}
+		}
+	}
+	commit();
+	return rows;
+}
+/** @param {string} text @param {{recoverIncomplete?: boolean}} [options] */
+function readMarketSkinState(text, { recoverIncomplete = false } = {}) {
+	return committedRows(text, managedSections(text, recoverIncomplete));
+}
+/** @param {string} text @param {ReturnType<typeof managedSections>} sections */
+function committedRows(text, sections) {
+	return new Map(sections.flatMap((section) => section.bodyEnd === void 0 ? [] : [...readMarketSkinRows(text.slice(section.bodyStart, section.bodyEnd))]));
+}
+/** @param {string} id */
+function renderId(id) {
+	return /^[A-Za-z_][A-Za-z0-9._/@-]*$/u.test(id) && !/^(?:true|false|null|yes|no|on|off|y|n)$/iu.test(id) ? id : JSON.stringify(id);
+}
+/** @param {ReadonlyMap<string, boolean>} rows */
+function renderRows(rows) {
+	return [...rows].filter(([id]) => isMarketSkinId(id)).sort(([left], [right]) => left.localeCompare(right)).map(([id, disabled]) => `- id: ${renderId(id)}\n  disabled: ${disabled ? "true" : "false"}`).join("\n");
+}
+/** @param {string} text @param {ReadonlyMap<string, boolean>} rows @param {{recoverIncomplete?: boolean}} [options] */
+function replaceMarketSkinState(text, rows, { recoverIncomplete = false } = {}) {
+	let outside = "";
+	let offset = 0;
+	for (const section of managedSections(text, recoverIncomplete)) {
+		outside += text.slice(offset, section.start);
+		offset = section.end;
+	}
+	outside += text.slice(offset);
+	const content = renderRows(rows);
+	if (!content) return outside;
+	const retained = outside.split(/\r?\n/u).filter((line) => !/^\[\][ \t]*$/u.test(line)).join("\n").trim();
+	const state = `${MARKET_SKIN_STATE_START}\n${content}\n${MARKET_SKIN_STATE_END}\n`;
+	return retained ? `${retained}\n\n${state}` : state;
+}
+/** @param {string} text @param {Iterable<string>} ids */
+function appendDisabledMarketSkinRows(text, ids) {
+	const sections = managedSections(text, false);
+	const current = committedRows(text, sections);
+	const additions = new Map([...new Set(ids)].filter((id) => isMarketSkinId(id) && !current.has(id)).map((id) => [id, true]));
+	if (additions.size === 0) return text;
+	const closing = sections.length === 1 ? sections[0].bodyEnd : void 0;
+	if (closing === void 0) return replaceMarketSkinState(text, new Map([...current, ...additions]));
+	return `${text.slice(0, closing).trimEnd()}\n${renderRows(additions)}\n${text.slice(closing)}`;
+}
+//#endregion
 //#region src/skin-state.ts
-const SKIN_STATE_START = "# --- dsh-desktop skin state (auto-generated; do not edit) ---";
-const SKIN_STATE_END = "# --- end dsh-desktop skin state ---";
 const LOADER_ID_RE = /^[A-Za-z0-9._/@-]+$/;
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
 function readText(path) {
@@ -3428,62 +3557,6 @@ function readText(path) {
 	} catch {
 		return "";
 	}
-}
-function sectionBounds(text, startMarker = SKIN_STATE_START, endMarker = SKIN_STATE_END) {
-	const start = text.indexOf(startMarker);
-	if (start === -1) return null;
-	const markerEnd = text.indexOf(endMarker, start);
-	if (markerEnd === -1) throw new Error("desktopSkinState: managed skin section is unterminated");
-	return {
-		start,
-		end: markerEnd + endMarker.length
-	};
-}
-function isMarketStateId(id) {
-	return LOADER_ID_RE.test(id) && !id.startsWith("ui-skin-");
-}
-function controlledRows(text) {
-	const bounds = sectionBounds(text);
-	const rows = /* @__PURE__ */ new Map();
-	if (bounds === null) return rows;
-	const lines = text.slice(bounds.start, bounds.end).split(/\r?\n/u);
-	for (let index = 0; index < lines.length; index += 1) {
-		const id = /^- id:\s*([A-Za-z0-9._/@-]+)\s*$/u.exec(lines[index] ?? "")?.[1];
-		if (id === void 0 || !isMarketStateId(id)) continue;
-		const disabled = /^\s{2}disabled:\s*(true|false)\s*$/u.exec(lines[index + 1] ?? "")?.[1];
-		rows.set(id, disabled === "true");
-	}
-	return rows;
-}
-function managedIds(text) {
-	const bounds = sectionBounds(text);
-	if (bounds === null) return /* @__PURE__ */ new Set();
-	const ids = /* @__PURE__ */ new Set();
-	for (const line of text.slice(bounds.start, bounds.end).split(/\r?\n/u)) {
-		const id = /^\s*- id:\s*([A-Za-z0-9._/@-]+)\s*$/u.exec(line)?.[1];
-		if (id !== void 0 && isMarketStateId(id)) ids.add(id);
-	}
-	return ids;
-}
-function renderRows(rows) {
-	const lines = [SKIN_STATE_START];
-	for (const [id, disabled] of [...rows].filter(([id]) => isMarketStateId(id)).sort(([left], [right]) => left.localeCompare(right))) lines.push(`- id: ${id}`, `  disabled: ${disabled ? "true" : "false"}`);
-	lines.push(SKIN_STATE_END);
-	return lines.join("\n");
-}
-function appendDisabledRows(text, ids) {
-	const bounds = sectionBounds(text);
-	const existing = controlledRows(text);
-	const additions = [...new Set(ids)].filter((id) => isMarketStateId(id) && !existing.has(id)).sort();
-	if (additions.length === 0) return text;
-	const rows = additions.flatMap((id) => [`- id: ${id}`, "  disabled: true"]).join("\n");
-	if (bounds === null) return replaceSection(text, `${SKIN_STATE_START}\n${rows}\n${SKIN_STATE_END}`);
-	return `${text.slice(0, bounds.end - 36).replace(/\s*$/u, "")}\n${rows}\n${text.slice(bounds.end - 36)}`;
-}
-function replaceSection(text, section) {
-	const bounds = sectionBounds(text);
-	const outside = (bounds === null ? text.trim() : `${text.slice(0, bounds.start)}${text.slice(bounds.end)}`.trim()).split(/\r?\n/u).filter((line) => !/^[ \t]*\[\]$/u.test(line)).join("\n").trim();
-	return outside ? `${outside}\n\n${section}\n` : `${section}\n`;
 }
 function writeAtomic(path, content) {
 	const parent = dirname(path);
@@ -3556,21 +3629,21 @@ var DesktopSkinStateStore = class {
 		const ids = [];
 		for (const name of disabledNames) {
 			const id = this.loaderId(name, entryList);
-			if (id === null || !isMarketStateId(id)) continue;
+			if (id === null || !isMarketSkinId(id)) continue;
 			ids.push(id);
 			migrated.add(name);
 		}
-		const next = appendDisabledRows(text, ids);
+		const next = appendDisabledMarketSkinRows(text, ids);
 		if (next !== text) writeAtomic(this.patchPath, next);
 		return migrated;
 	}
 	disabledNames(themeNames, entries) {
 		const entryList = [...entries];
-		const rows = controlledRows(readText(this.patchPath));
+		const rows = readMarketSkinState(readText(this.patchPath));
 		const disabled = /* @__PURE__ */ new Set();
 		for (const name of themeNames) {
 			const id = this.loaderId(name, entryList);
-			if (id !== null && isMarketStateId(id) && rows.get(id) === true) disabled.add(name);
+			if (id !== null && rows.get(id) === true) disabled.add(name);
 		}
 		return disabled;
 	}
@@ -3579,18 +3652,17 @@ var DesktopSkinStateStore = class {
 		if (!wiredPackages.has(name)) throw new Error(`desktopSkinState: ${name} is not wired through the active profile`);
 		const entryList = [...entries];
 		const targetId = this.loaderId(name, entryList);
-		if (targetId === null || !isMarketStateId(targetId)) throw new Error(`desktopSkinState: no market loader id for ${name}`);
+		if (targetId === null || !isMarketSkinId(targetId)) throw new Error(`desktopSkinState: no market loader id for ${name}`);
 		const text = readText(this.patchPath);
-		const rows = controlledRows(text);
+		const rows = readMarketSkinState(text);
 		for (const id of rows.keys()) rows.set(id, true);
-		for (const id of managedIds(text)) if (!rows.has(id)) rows.set(id, true);
 		for (const themeName of themeNames) {
 			if (!wiredPackages.has(themeName)) continue;
 			const id = this.loaderId(themeName, entryList);
-			if (id !== null && isMarketStateId(id)) rows.set(id, themeName !== name);
+			if (id !== null && isMarketSkinId(id)) rows.set(id, themeName !== name);
 		}
 		rows.set(targetId, false);
-		writeAtomic(this.patchPath, replaceSection(text, renderRows(rows)));
+		writeAtomic(this.patchPath, replaceMarketSkinState(text, rows));
 		rmSync(join(this.home, "skin-center-active.json"), { force: true });
 	}
 };
@@ -12215,4 +12287,4 @@ function apply(ctx) {
 	});
 }
 //#endregion
-export { ACP_API_PREFIX, ANTIGRAVITY_ACP_AGENT, AcpAgentManager, AcpClient, AcpClientError, AcpComplianceError, BUILTIN_ACP_PRESETS, CONNECTOR_API_PREFIX, ConnectorRegistryService, ConnectorSecretVault, DESKTOP_COMPAT_PATCHES, DESKTOP_CONVERSATION_IMPORT_PATH, DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP, DESKTOP_WORKSPACE_FILE_OPEN_TARGET_PATH, DesktopSkinStateService, DesktopSkinStateStore, ENCRYPTED_SYNC_SCOPE_PATH, FRIENDLY_CANCELLED_MESSAGE, NingbaiusePlayStore, SKIN_STATE_END, SKIN_STATE_START, WORK_OFFICE_PRESET_ID, apply, assertAcpUsageAllowed, assertWorkspaceContained, balanceTranscriptMessages, classifyConnectorFailure, connectorToolApprovalDecision, controlToolApprovalDecision, createDesktopConversationImportRoute, createDesktopTaskBoardHostScheduleRunner, createDesktopWorkspaceFileOpenRoute, createQueueRecoveryScheduler, extractToolCallsFromAssistantMessage, importConversationIntoHost, inject, installAgentWslTool, installControlToolApproval, installToolCallArgumentNormalization, installTranscriptBalanceGuard, loadBuiltinCatalog, name, normalizeCancellationDecision, normalizeRedundantSandboxEscalation, normalizeToolCallArgumentStream, normalizeWrappedToolCallArguments, parsePlaySyncRecords, recoverQueuedTurns, registerAcpRoutes, registerConnectorRoutes, registerDesktopConversationImportRoute, registerDesktopWorkspaceFileOpenRoute, registerWorkOfficePreset, resolveConnectorsHome, resolveDesktopWorkspaceFileOpenTarget, validateCompatPatchRegistry };
+export { ACP_API_PREFIX, ANTIGRAVITY_ACP_AGENT, AcpAgentManager, AcpClient, AcpClientError, AcpComplianceError, BUILTIN_ACP_PRESETS, CONNECTOR_API_PREFIX, ConnectorRegistryService, ConnectorSecretVault, DESKTOP_COMPAT_PATCHES, DESKTOP_CONVERSATION_IMPORT_PATH, DESKTOP_TASK_BOARD_SCHEDULER_OWNERSHIP, DESKTOP_WORKSPACE_FILE_OPEN_TARGET_PATH, DesktopSkinStateService, DesktopSkinStateStore, ENCRYPTED_SYNC_SCOPE_PATH, FRIENDLY_CANCELLED_MESSAGE, NingbaiusePlayStore, MARKET_SKIN_STATE_END as SKIN_STATE_END, MARKET_SKIN_STATE_START as SKIN_STATE_START, WORK_OFFICE_PRESET_ID, apply, assertAcpUsageAllowed, assertWorkspaceContained, balanceTranscriptMessages, classifyConnectorFailure, connectorToolApprovalDecision, controlToolApprovalDecision, createDesktopConversationImportRoute, createDesktopTaskBoardHostScheduleRunner, createDesktopWorkspaceFileOpenRoute, createQueueRecoveryScheduler, extractToolCallsFromAssistantMessage, importConversationIntoHost, inject, installAgentWslTool, installControlToolApproval, installToolCallArgumentNormalization, installTranscriptBalanceGuard, loadBuiltinCatalog, name, normalizeCancellationDecision, normalizeRedundantSandboxEscalation, normalizeToolCallArgumentStream, normalizeWrappedToolCallArguments, parsePlaySyncRecords, recoverQueuedTurns, registerAcpRoutes, registerConnectorRoutes, registerDesktopConversationImportRoute, registerDesktopWorkspaceFileOpenRoute, registerWorkOfficePreset, resolveConnectorsHome, resolveDesktopWorkspaceFileOpenTarget, validateCompatPatchRegistry };
