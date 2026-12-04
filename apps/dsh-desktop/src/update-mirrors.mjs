@@ -1,5 +1,6 @@
 import { performance } from 'node:perf_hooks'
 import { DESKTOP_RELEASE_MIRROR, isDesktopReleaseAsset, parseGitHubReleaseAsset, releasePathOnMirror } from './release-downloads.mjs'
+import { classifyUpdateError } from './update-diagnostics.mjs'
 
 const PROBE_BYTES = 64 * 1024
 const DESKTOP_RELEASE_MIRROR_HOST = new URL(DESKTOP_RELEASE_MIRROR).hostname
@@ -23,6 +24,17 @@ export const OFFICIAL_UPDATE_SOURCE = Object.freeze({
   label: 'GitHub 官方',
   prefix: undefined,
 })
+
+// All routes share the publisher metadata and the local download environment.
+// Checksum failures can still be specific to the bytes served by one source.
+const SOURCE_INDEPENDENT_FAILURES = new Set(['disk_full', 'permission', 'file_busy', 'cancelled', 'metadata', 'signature'])
+
+function isSourceIndependentFailure(error) {
+  if (typeof error?.path === 'string' && typeof error.syscall === 'string') return true
+  if (error?.name === 'AbortError' || error?.constructor?.name === 'CancellationError') return true
+  const { code, status, statusCode } = error ?? {}
+  return SOURCE_INDEPENDENT_FAILURES.has(classifyUpdateError({ code, status, statusCode }).error_type)
+}
 
 export const UPDATE_DOWNLOAD_ROUTES = Object.freeze(['auto', 'cdn', 'github'])
 export const DEFAULT_UPDATE_DOWNLOAD_ROUTE = 'auto'
@@ -266,24 +278,25 @@ export class UpdateDownloadRouter {
     probe = (url) => probeUpdateSource(url),
     getDownloadRoute = () => DEFAULT_UPDATE_DOWNLOAD_ROUTE,
     preferCdn = () => detectChinaRegion(),
-    log = () => {},
   }) {
     this.updater = updater
     this.mirrors = mirrors
     this.probe = probe
     this.getDownloadRoute = getDownloadRoute
     this.preferCdn = preferCdn
-    this.log = log
   }
 
   async downloadUpdate(info, { onSource = () => {}, onRetry = () => {}, signal } = {}) {
     signal?.throwIfAborted()
+    const route = normalizeUpdateDownloadRoute(this.getDownloadRoute())
     const provider = this.updater?.updateInfoAndProvider?.provider
     const ownResolveFiles = provider?.resolveFiles
     const resolveOfficialFiles = typeof ownResolveFiles === 'function' ? ownResolveFiles.bind(provider) : undefined
-    const officialAsset = resolveOfficialFiles?.(info).find((file) => parseGitHubReleaseAsset(file.url))
+    const officialAsset = route !== 'github' && this.mirrors.length > 0
+      ? resolveOfficialFiles?.(info).find((file) => parseGitHubReleaseAsset(file.url))
+      : undefined
     if (!officialAsset) {
-      onSource(OFFICIAL_UPDATE_SOURCE)
+      onSource({ ...OFFICIAL_UPDATE_SOURCE, attempt: 1, total: 1 })
       signal?.throwIfAborted()
       return this.updater.downloadUpdate()
     }
@@ -293,7 +306,7 @@ export class UpdateDownloadRouter {
       officialUrl: officialAsset.url,
       mirrors: this.mirrors,
       probe: this.probe,
-      route: this.getDownloadRoute(),
+      route,
       preferCdn: Boolean(this.preferCdn()),
     })
     signal?.throwIfAborted()
@@ -302,15 +315,13 @@ export class UpdateDownloadRouter {
         signal?.throwIfAborted()
         provider.resolveFiles = (nextInfo) => rewriteResolvedFiles(resolveOfficialFiles(nextInfo), source)
         onSource({ ...source, attempt: index + 1, total: sources.length })
-        this.log(`[updater] download source ${source.label} (${index + 1}/${sources.length})`)
         signal?.throwIfAborted()
         try {
           return await this.updater.downloadUpdate()
         } catch (error) {
           signal?.throwIfAborted()
-          if (index === sources.length - 1) throw error
+          if (index === sources.length - 1 || isSourceIndependentFailure(error)) throw error
           onRetry(error)
-          this.log(`[updater] source ${source.label} failed, switching to fallback`)
         }
       }
       throw new Error('no update download source')

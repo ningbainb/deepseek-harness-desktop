@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 import { classifyUpdateError, UPDATE_TIMEOUT_CODES, updateDiagnostic } from './update-diagnostics.mjs'
 import { applyElectronProxyConfiguration } from './network-proxy.mjs'
 
-import { emitBestEffort } from './best-effort-events.mjs'
+import { emitBestEffort, runBestEffort } from './best-effort-events.mjs'
 import {
   DEFAULT_UPDATE_CHANNEL,
   evaluateUpdateForChannel,
@@ -309,6 +309,9 @@ export class DesktopUpdateController extends EventEmitter {
         attempt.sourceAttempt = Number.isInteger(source?.attempt) ? source.attempt : 1
         const label = typeof source?.label === 'string' ? source.label.slice(0, 160) : undefined
         this.#publish({ ...this.status, phase: 'downloading', source: label })
+        if (label && Number.isInteger(source.total)) {
+          this.#appendDiagnostic(`[updater] download source ${label} (${attempt.sourceAttempt}/${source.total})`)
+        }
       }
       const onRetry = (error) => {
         if (!this.downloading || this.updateAttempt !== attempt) return
@@ -532,12 +535,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   #appendDiagnostic(line) {
-    try {
-      const result = this.log(line)
-      if (result && typeof result.catch === 'function') void result.catch(() => {})
-    } catch {
-      // Diagnostics are best-effort and never own update lifecycle progress.
-    }
+    runBestEffort(() => this.log(line))
   }
 
   #recordAttemptCadence(method, ...argumentsList) {

@@ -46,6 +46,9 @@ const CODE_TYPES = {
 const SDK_CODE_ALIASES = {
   ERR_CHECKSUM_MISMATCH: 'ERR_UPDATER_CHECKSUM_MISMATCH',
   ERR_UPDATER_NO_CHECKSUM: 'ERR_UPDATER_INVALID_UPDATE_INFO',
+  ERR_UPDATER_WEB_INSTALLER_DISABLED: 'ERR_UPDATER_INVALID_INSTALLER',
+  ERR_UPDATER_ZIP_FILE_NOT_FOUND: 'ERR_UPDATER_INVALID_INSTALLER',
+  ERR_UPDATER_OLD_FILE_NOT_FOUND: 'ERR_UPDATER_INVALID_INSTALLER',
 }
 const HTTP_CODE = /^HTTP_[45]\d\d$/u
 const FAILURE_TYPES = new Set([...Object.values(CODE_TYPES).filter(type => type !== 'none'), 'http', 'rate_limit'])
@@ -119,14 +122,15 @@ export function classifyUpdateError(error) {
   if (code !== 'unknown') return { error_type: errorCodeType(code), error_code: code }
 
   let type = 'unknown'
-  if (/checksum|sha(?:256|512).*mismatch/iu.test(message)) type = 'checksum'
+  if (/net::ERR_/iu.test(message)) type = 'network'
+  else if (/checksum|sha(?:256|512).*mismatch/iu.test(message)) type = 'checksum'
   else if (/signature|not signed|publisher/iu.test(message)) type = 'signature'
   else if (/access (?:is )?denied|permission denied/iu.test(message)) type = 'permission'
   else if (/file.*(?:in use|being used)|resource busy/iu.test(message)) type = 'file_busy'
   else if (/no space left|disk.*full/iu.test(message)) type = 'disk_full'
   else if (/timed? out|timeout/iu.test(message)) type = 'timeout'
   else if (/cancelled|canceled/iu.test(message)) type = 'cancelled'
-  else if (/net::ERR_|connection reset|network|socket hang up/iu.test(message)) type = 'network'
+  else if (/connection reset|network|socket hang up/iu.test(message)) type = 'network'
   return { error_type: type, error_code: code }
 }
 

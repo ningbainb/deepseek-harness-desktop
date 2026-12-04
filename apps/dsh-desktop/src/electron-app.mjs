@@ -3421,7 +3421,6 @@ export async function startElectronApp(metadata) {
     probe: (url) => probeUpdateSource(url, {
       fetchFn: updateProbeFetch,
     }),
-    log: (line) => void logStore.append(line),
   }) : undefined
   const installPreparation = createDesktopInstallPreparation({
     lifecycle: shutdownLifecycle,
@@ -3464,7 +3463,7 @@ export async function startElectronApp(metadata) {
     scheduleStore: new DesktopUpdateCheckStore({ path: updateCheckStatePath }),
     isOnline: () => electronNet?.isOnline?.() !== false,
     downloadRouter: updateDownloadRouter,
-    log: (line) => void logStore.append(line),
+    log: (line) => logStore.append(line),
     beforeInstall: installPreparation.beforeInstall,
     onInstallFailure: installPreparation.onInstallFailure,
   })

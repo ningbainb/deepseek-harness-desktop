@@ -66,6 +66,18 @@ test('SDK digest errors and missing release checksums use their existing wire ca
   assert.equal(missing.error_code, 'ERR_UPDATER_INVALID_UPDATE_INFO')
 })
 
+test('Chromium TLS failures and SDK installer validation use existing diagnostic wire values', () => {
+  const tls = diagnostic({ stage: 'download', error: new Error('net::ERR_CERT_WEAK_SIGNATURE_ALGORITHM') })
+  assert.equal(tls.stage, 'download')
+  assert.equal(tls.error_type, 'network')
+  assert.equal(tls.error_code, 'unknown')
+  for (const code of ['ERR_UPDATER_ZIP_FILE_NOT_FOUND', 'ERR_UPDATER_WEB_INSTALLER_DISABLED', 'ERR_UPDATER_OLD_FILE_NOT_FOUND']) {
+    const failure = diagnostic({ stage: 'download', error: { code } })
+    assert.equal(failure.error_type, 'metadata')
+    assert.equal(failure.error_code, 'ERR_UPDATER_INVALID_INSTALLER')
+  }
+})
+
 test('known wire codes must agree with their category, while legacy text inference is retained', () => {
   const reset = diagnostic()
   assert.equal(validUpdateDiagnostic({ ...reset, error_type: 'permission' }), false)

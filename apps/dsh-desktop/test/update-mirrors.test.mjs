@@ -325,6 +325,89 @@ test('closing the download owner prevents fallback after the in-flight source fa
   assert.equal(provider.resolveFiles, originalResolveFiles)
 })
 
+test('mirror fallback preserves source-independent failures and restores the original resolver', async () => {
+  const codes = ['ENOSPC', 'EACCES', 'EBUSY', 'ABORT_ERR', 'ERR_UPDATER_INVALID_SIGNATURE', 'ERR_UPDATER_NO_CHECKSUM',
+    'ERR_UPDATER_WEB_INSTALLER_DISABLED', 'ERR_UPDATER_ZIP_FILE_NOT_FOUND', 'ERR_UPDATER_OLD_FILE_NOT_FOUND']
+  class CancellationError extends Error {}
+  const failures = [
+    ...codes.map(code => Object.assign(new Error('first download failed'), { code })),
+    Object.assign(new Error('cache copy failed'), { code: 'EIO', syscall: 'copyfile', path: 'cache.blockmap' }),
+    new CancellationError('cancelled'),
+  ]
+  for (const failure of failures) {
+    const provider = { resolveFiles: () => [{ url: new URL(OFFICIAL_ASSET) }] }
+    const originalResolveFiles = provider.resolveFiles
+    const selected = []
+    const retries = []
+    const router = new UpdateDownloadRouter({
+      updater: { updateInfoAndProvider: { provider }, async downloadUpdate() {
+        if (provider.resolveFiles({})[0].url.hostname !== 'github.com') throw new Error('replacement error')
+        throw failure
+      } },
+      mirrors: [{ id: 'fast', label: 'Fast mirror', prefix: 'https://fast.example/' }],
+      probe: async () => ({ ok: true, elapsedMs: 1 }),
+    })
+    await assert.rejects(router.downloadUpdate({}, {
+      onSource: source => selected.push(source.id),
+      onRetry: error => retries.push(error),
+    }), error => error === failure)
+    assert.deepEqual(selected, ['github'])
+    assert.deepEqual(retries, [])
+    assert.equal(provider.resolveFiles, originalResolveFiles)
+  }
+})
+
+test('source transport and checksum failures can fall back while retaining the checksum', async () => {
+  const info = { sha512: 'trusted-checksum' }
+  const provider = { resolveFiles: () => [{ url: new URL(OFFICIAL_ASSET), info }] }
+  const failures = [
+    Object.assign(new Error('bad checksum'), { code: 'ERR_CHECKSUM_MISMATCH' }),
+    new Error('net::ERR_CERT_WEAK_SIGNATURE_ALGORITHM'),
+    Object.assign(new Error('access denied at mirror'), { statusCode: 403 }),
+    new Error('mirror response mentioned ERR_UPDATER_INVALID_SIGNATURE'),
+  ]
+  for (const failure of failures) {
+    const downloaded = []
+    const router = new UpdateDownloadRouter({
+      updater: { updateInfoAndProvider: { provider }, async downloadUpdate() {
+        const file = provider.resolveFiles({})[0]
+        downloaded.push(file)
+        if (downloaded.length === 1) throw failure
+        return ['verified.exe']
+      } },
+      mirrors: [{ id: 'fast', label: 'Fast mirror', prefix: 'https://fast.example/' }],
+      probe: async () => ({ ok: true, elapsedMs: 1 }),
+    })
+
+    assert.deepEqual(await router.downloadUpdate({}), ['verified.exe'])
+    assert.deepEqual(downloaded.map(file => file.url.hostname), ['github.com', 'fast.example'])
+    assert.deepEqual(downloaded.map(file => file.info), [info, info])
+  }
+})
+
+test('one configured download source needs no probe or SDK resolver override', async () => {
+  const provider = { resolveFiles: () => [{ url: new URL(OFFICIAL_ASSET) }] }
+  const originalResolveFiles = provider.resolveFiles
+  for (const options of [
+    { getDownloadRoute: () => 'github' },
+    { mirrors: [] },
+  ]) {
+    let probes = 0
+    const selected = []
+    const router = new UpdateDownloadRouter({
+      updater: { updateInfoAndProvider: { provider }, async downloadUpdate() {
+        assert.equal(provider.resolveFiles, originalResolveFiles)
+        return ['downloaded.exe']
+      } },
+      probe: async () => { probes++; return { ok: true, elapsedMs: 1 } },
+      ...options,
+    })
+    assert.deepEqual(await router.downloadUpdate({}, { onSource: source => selected.push(source) }), ['downloaded.exe'])
+    assert.deepEqual(selected.map(({ id, attempt, total }) => [id, attempt, total]), [['github', 1, 1]])
+    assert.equal(probes, 0)
+  }
+})
+
 test('supports Cloudflare R2 direct /releases/ URLs and region-aware CDN vs GitHub ordering', async () => {
   const r2Mirrors = parseUpdateMirrors('https://cdn.example.com/releases/')
   assert.deepEqual(r2Mirrors, [{

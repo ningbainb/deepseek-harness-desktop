@@ -26,6 +26,7 @@ import {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 const routedAsset = 'https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v1.1.0/DeepSeek-Harness-Desktop-Setup-1.1.0-x64.exe'
+const routedMirror = { id: 'fast', label: 'Fast mirror', prefix: 'https://fast.example/' }
 
 test('Windows updater retains the exact running install directory instead of falling back to C', () => {
   const updater = new EventEmitter()
@@ -384,8 +385,7 @@ test('a routed download fails only after the provider is restored and then admit
   const updater = new FakeUpdater()
   const downloadRouter = new UpdateDownloadRouter({
     updater,
-    mirrors: [],
-    getDownloadRoute: () => 'github',
+    mirrors: [routedMirror],
     probe: async () => ({ ok: true, elapsedMs: 1 }),
   })
   const { controller } = createHarness({
@@ -427,7 +427,7 @@ for (const outcome of ['success', 'failure']) {
     const provider = { resolveFiles: () => [{ url: new URL(routedAsset) }] }
     const original = provider.resolveFiles
     const successes = []
-    const downloadRouter = new UpdateDownloadRouter({ updater, mirrors: [], getDownloadRoute: () => 'github',
+    const downloadRouter = new UpdateDownloadRouter({ updater, mirrors: [routedMirror],
       probe: async () => ({ ok: true, elapsedMs: 1 }) })
     const { controller, states } = createHarness({ updater, downloadRouter,
       scheduleStore: { recordSuccess: channel => successes.push(channel) } })
@@ -831,7 +831,7 @@ test('disposing the updater during a routed probe prevents the SDK download from
   }
   updater.updateInfoAndProvider = { provider }
   const originalResolveFiles = provider.resolveFiles
-  const downloadRouter = new UpdateDownloadRouter({ updater, mirrors: [], probe: () => {
+  const downloadRouter = new UpdateDownloadRouter({ updater, mirrors: [routedMirror], probe: () => {
     probeStarted.resolve()
     return probeFinished.promise
   } })
