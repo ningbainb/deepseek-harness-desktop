@@ -1,8 +1,21 @@
-import type { ValueModeConfig, ValueModeSettingsScope } from '../core/config.ts'
+import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
+import type { ModelRouteSelection, ValueModeConfig, ValueModeSettingsScope, ValueModeStrategy } from '../core/config.ts'
 import type { ValueModeLocaleKey } from './locales.ts'
 
 export interface ValueModeWritableSettingsScope extends ValueModeSettingsScope<ValueModeConfig> {
   set(field: string, value: unknown): Promise<boolean | void>
+  mutate?: ConfigForm<ValueModeConfig>['mutate']
+}
+
+export interface ValueModeSetupDraft {
+  expert: ModelRouteSelection
+  executor: ModelRouteSelection
+  strategy: ValueModeStrategy
+}
+
+/** Both setup guides submit the same configuration, with activation last for set-only forms. */
+export function valueModeSetupPatch({ expert, executor, strategy }: ValueModeSetupDraft): ValueModeConfig {
+  return { expert, executor, strategy, enabled: true }
 }
 
 /** Compare settings values after JSON transport omits optional undefined keys. */
@@ -21,9 +34,9 @@ function sameSetting(actual: unknown, expected: unknown): boolean {
 }
 
 /**
- * SettingsScope resolves after refusals as well as accepted writes. Verify the
- * host read-back before callers close onboarding or emit successful telemetry.
- * Serialize patches so another local edit cannot hide an intermediate read-back.
+ * Current forms confirm the whole patch through one Host mutation. Older
+ * set-only forms may resolve after a refusal, so serialize and verify their
+ * explicit user overrides before reporting success.
  */
 export function createValueModeSettingsWriter(
   scope: ValueModeWritableSettingsScope,
@@ -33,6 +46,16 @@ export function createValueModeSettingsWriter(
   return (patch) => {
     const entries = Object.entries(structuredClone(patch))
     const task = tail.then(async () => {
+      if (!entries.length) return
+      if (typeof scope.mutate === 'function') {
+        const before = scope.getSnapshot()
+        if (before.status !== 'ready' || !before.writable) throw new Error(t('settingsNotWritable'))
+        const operations = entries.map(([field, value]) => value === undefined
+          ? { op: 'unset' as const, path: [field] }
+          : { op: 'set' as const, path: [field], value: JSON.parse(JSON.stringify(value)) })
+        if (!await scope.mutate(operations)) throw new Error(t('settingsSaveFailed'))
+        return
+      }
       for (const [key, value] of entries) {
         const before = scope.getSnapshot()
         if (before.status !== 'ready' || !before.writable) throw new Error(t('settingsNotWritable'))

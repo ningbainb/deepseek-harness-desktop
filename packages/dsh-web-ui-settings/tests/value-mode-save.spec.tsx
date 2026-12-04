@@ -30,7 +30,7 @@ afterEach(() => { cleanup(); vi.clearAllMocks() })
 async function runtime(initial: ValueModeConfig) {
   let value = initial
   let acceptWrites = false
-  const mutations: string[] = []
+  const mutations: string[][] = []
   const unavailable: ValueModeSettingsSnapshot<ValueModeConfig> = {
     status: 'unavailable', writable: false, value: undefined, base: undefined, user: undefined, revision: undefined, mode: 'host',
   }
@@ -42,7 +42,7 @@ async function runtime(initial: ValueModeConfig) {
     ok: true, status: 200, json: async () => {
       if (String(url).endsWith('/describe')) return { ok: true, value: { writable: true, namespaces: [view()] } }
       const { ops } = JSON.parse(String(init?.body)) as { ops: Array<{ path: string[]; value: unknown }> }
-      mutations.push(...ops.map(op => op.path[0]))
+      mutations.push(ops.map(op => op.path[0]))
       if (!acceptWrites) return { ok: false, code: 'internal', message: 'write refused' }
       for (const op of ops) value = { ...value, [op.path[0]]: op.value }
       return { ok: true, value: view() }
@@ -111,13 +111,16 @@ it('keeps the guide and model draft after refusal, then closes only after a dura
   expect(screen.getByText('relay / expert')).toBeTruthy()
   expect(screen.getByText('relay / worker')).toBeTruthy()
   expect(close).not.toHaveBeenCalled()
-  expect(app.mutations).toEqual(['expert'])
+  const setupFields = ['expert', 'executor', 'strategy', 'enabled']
+  expect(app.mutations).toEqual([setupFields])
+  expect(app.scope.getSnapshot().value).toEqual({ executor: configured.executor })
   expect(reportValueModeTelemetry).not.toHaveBeenCalledWith(expect.objectContaining({ outcome: 'completed' }))
   expect(reportValueModeTelemetry).not.toHaveBeenCalledWith(expect.objectContaining({ state: 'enabled' }))
 
   app.allowWrites()
   await act(async () => { fireEvent.click(screen.getByRole('button', { name: '完成配置并开启' })) })
   expect(app.scope.getSnapshot().value).toMatchObject({ ...configured, enabled: true, strategy: 'balanced' })
+  expect(app.mutations).toEqual([setupFields, setupFields])
   expect(close).toHaveBeenCalledOnce()
   expect(reportValueModeTelemetry).toHaveBeenCalledWith({ kind: 'onboarding', outcome: 'completed', surface: 'hero' })
 })

@@ -7,6 +7,7 @@ import styles from './value-mode.module.css';
 import headerStyles from './value-mode-header.module.css';
 import { reportValueModeTelemetry } from "./telemetry.js";
 import { formatValueModeModelLabel } from "./model-label.js";
+import { valueModeSetupPatch } from "./settings-write.js";
 function errorText(reason, fallback) {
     if (reason instanceof Error && reason.message.trim())
         return reason.message.trim();
@@ -98,13 +99,7 @@ export const ValueModeHeroOnboarding = ({ config, settingsScope, defaultModelSco
         setSaving(true);
         setError(null);
         try {
-            // Model roles and strategy must be durable before the final enabled write.
-            await onChange({
-                expert: draft.expert,
-                executor: draft.executor,
-            });
-            await onChange({ strategy: draft.strategy });
-            await onChange({ enabled: true });
+            await onChange(valueModeSetupPatch(draft));
             completedRef.current = true;
             reportValueModeTelemetry({ kind: 'onboarding', outcome: 'completed', surface: 'hero' });
             reportValueModeTelemetry({ kind: 'state', state: 'enabled', source: 'onboarding' });

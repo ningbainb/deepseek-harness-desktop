@@ -1437,6 +1437,7 @@
         "catalog-refresh-on-runtime-and-provider-changes",
         "real-expert-worker-selection-and-timeout-retry",
         "verified-settings-write-before-success",
+        "value-mode-guides-submit-complete-setup-as-one-host-mutation",
         "failed-guide-save-preserves-selection",
         "bai-first-in-collaboration-pickers",
         "bounded-stale-catalog-retry-during-packaged-startup"

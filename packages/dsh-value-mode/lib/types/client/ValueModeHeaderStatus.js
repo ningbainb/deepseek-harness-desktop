@@ -8,6 +8,7 @@ import styles from './value-mode.module.css';
 import headerStyles from './value-mode-header.module.css';
 import { reportValueModeTelemetry } from "./telemetry.js";
 import { formatValueModeModelLabel } from "./model-label.js";
+import { valueModeSetupPatch } from "./settings-write.js";
 function renderPortal(node) {
     return typeof document === 'undefined' ? node : createPortal(node, document.body);
 }
@@ -206,14 +207,7 @@ export const ValueModeHeaderStatus = ({ config, sessionId, useSessions, settings
         setSaving(true);
         setSetupError(null);
         try {
-            // Keep enabled as a separate last write so a partial configuration can
-            // never become active.
-            await onChange({
-                expert: setupDraft.expert,
-                executor: setupDraft.executor,
-            });
-            await onChange({ strategy: setupDraft.strategy });
-            await onChange({ enabled: true });
+            await onChange(valueModeSetupPatch(setupDraft));
             setOnboarding(false);
             setOpen(false);
             reportValueModeTelemetry({ kind: 'onboarding', outcome: 'completed', surface: 'header' });

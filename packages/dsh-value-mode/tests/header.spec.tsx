@@ -100,7 +100,7 @@ describe('ValueModeHeaderStatus onboarding', () => {
     expect([...dialog.querySelectorAll('button')].some((button) => button.textContent?.includes('专家分析'))).toBe(false)
   })
 
-  it('commits both model roles before enabling the mode', async () => {
+  it('submits both model roles, strategy and activation in one setup patch', async () => {
     const onChange = renderHeader({
       enabled: false,
     }, {
@@ -126,14 +126,13 @@ describe('ValueModeHeaderStatus onboarding', () => {
     act(() => modelButton?.click())
     clickButton('完成配置并开启')
 
-    for (let attempt = 0; attempt < 40 && onChange.mock.calls.length < 3; attempt++) await settle()
-    expect(onChange).toHaveBeenCalledTimes(3)
-    expect(onChange.mock.calls[0][0]).toMatchObject({
+    for (let attempt = 0; attempt < 40 && onChange.mock.calls.length < 1; attempt++) await settle()
+    expect(onChange).toHaveBeenCalledExactlyOnceWith({
       expert: { provider: 'deepseek', model: 'deepseek-reasoner' },
       executor: { provider: 'deepseek', model: 'deepseek-chat' },
+      strategy: 'balanced',
+      enabled: true,
     })
-    expect(onChange.mock.calls[1][0]).toEqual({ strategy: 'balanced' })
-    expect(onChange.mock.calls[2][0]).toEqual({ enabled: true })
   })
 
   it('automatically enables an already configured mode on entry', async () => {

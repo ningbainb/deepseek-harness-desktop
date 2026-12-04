@@ -567,6 +567,7 @@
     "packages/dsh-value-mode/src/client/model-catalog.ts\u0000static-import\u0000@deepseek-ai/dsh-api-remotes/client": 1,
     "packages/dsh-value-mode/src/client/model-catalog.ts\u0000static-import\u0000@deepseek-ai/dsh-client-connection/client": 1,
     "packages/dsh-value-mode/src/client/ModelPicker.tsx\u0000static-import\u0000@deepseek-ai/dsh-api-remotes/client": 1,
+    "packages/dsh-value-mode/src/client/settings-write.ts\u0000static-import\u0000@deepseek-ai/dsh-client-ui-settings/client": 1,
     "packages/dsh-value-mode/src/core/expert.ts\u0000static-import\u0000@deepseek-ai/dsh-llm": 1,
     "packages/dsh-value-mode/src/core/expert.ts\u0000static-import\u0000@deepseek-ai/dsh-tools": 1,
     "packages/dsh-value-mode/src/core/model-selection.ts\u0000static-import\u0000@deepseek-ai/dsh-llm": 1,

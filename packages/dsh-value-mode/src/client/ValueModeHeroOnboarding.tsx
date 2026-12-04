@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
-import type { ModelRouteSelection, ValueModeConfig, ValueModeSettingsScope, ValueModeStrategy } from '../core/config.ts'
+import type { ModelRouteSelection, ValueModeConfig, ValueModeSettingsScope } from '../core/config.ts'
 import { isCompleteModelRoute, resolveResolvedConfig } from '../core/config.ts'
 import { ModelPicker } from './ModelPicker.tsx'
 import type { ModelCatalogLoader } from './model-catalog.ts'
@@ -8,6 +8,7 @@ import styles from './value-mode.module.css'
 import headerStyles from './value-mode-header.module.css'
 import { reportValueModeTelemetry } from './telemetry.ts'
 import { formatValueModeModelLabel } from './model-label.ts'
+import { valueModeSetupPatch, type ValueModeSetupDraft } from './settings-write.ts'
 
 export interface ValueModeHeroOnboardingProps {
   config: ValueModeConfig
@@ -20,12 +21,6 @@ export interface ValueModeHeroOnboardingProps {
 }
 
 type PickerTarget = 'executor' | 'expert'
-
-interface SetupDraft {
-  executor: ModelRouteSelection
-  expert: ModelRouteSelection
-  strategy: ValueModeStrategy
-}
 
 function errorText(reason: unknown, fallback: string): string {
   if (reason instanceof Error && reason.message.trim()) return reason.message.trim()
@@ -50,7 +45,7 @@ export const ValueModeHeroOnboarding: React.FC<ValueModeHeroOnboardingProps> = (
   const liveConfig = useValueModeConfig(settingsScope, config)
   const defaultExpert = useSettingsValue<ModelRouteSelection | undefined>(defaultModelScope, undefined)
   const resolved = resolveResolvedConfig(liveConfig, defaultExpert)
-  const [draft, setDraft] = useState<SetupDraft>(() => ({
+  const [draft, setDraft] = useState<ValueModeSetupDraft>(() => ({
     executor: { ...resolved.executor },
     expert: { ...resolved.expert },
     strategy: resolved.strategy,
@@ -131,13 +126,7 @@ export const ValueModeHeroOnboarding: React.FC<ValueModeHeroOnboardingProps> = (
     setSaving(true)
     setError(null)
     try {
-      // Model roles and strategy must be durable before the final enabled write.
-      await onChange({
-        expert: draft.expert,
-        executor: draft.executor,
-      })
-      await onChange({ strategy: draft.strategy })
-      await onChange({ enabled: true })
+      await onChange(valueModeSetupPatch(draft))
       completedRef.current = true
       reportValueModeTelemetry({ kind: 'onboarding', outcome: 'completed', surface: 'hero' })
       reportValueModeTelemetry({ kind: 'state', state: 'enabled', source: 'onboarding' })

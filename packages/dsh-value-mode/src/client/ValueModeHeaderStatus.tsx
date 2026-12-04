@@ -15,6 +15,7 @@ import styles from './value-mode.module.css'
 import headerStyles from './value-mode-header.module.css'
 import { reportValueModeTelemetry } from './telemetry.ts'
 import { formatValueModeModelLabel } from './model-label.ts'
+import { valueModeSetupPatch, type ValueModeSetupDraft } from './settings-write.ts'
 
 export interface ConsultationHistoryItem {
   id: string
@@ -53,12 +54,6 @@ export interface ValueModeHeaderStatusProps {
 
 type PickerTarget = 'executor' | 'expert'
 
-interface SetupDraft {
-  executor: ModelRouteSelection
-  expert: ModelRouteSelection
-  strategy: ValueModeStrategy
-}
-
 function renderPortal(node: React.ReactNode): React.ReactNode {
   return typeof document === 'undefined' ? node : createPortal(node, document.body)
 }
@@ -81,7 +76,7 @@ export const ValueModeHeaderStatus: React.FC<ValueModeHeaderStatusProps> = ({
   const [pickingTarget, setPickingTarget] = useState<PickerTarget | null>(null)
   const [scope, setScope] = useState<'session' | 'global'>('global')
   const [showHistory, setShowHistory] = useState(false)
-  const [setupDraft, setSetupDraft] = useState<SetupDraft>({
+  const [setupDraft, setSetupDraft] = useState<ValueModeSetupDraft>({
     executor: {},
     expert: {},
     strategy: 'balanced',
@@ -273,14 +268,7 @@ export const ValueModeHeaderStatus: React.FC<ValueModeHeaderStatusProps> = ({
     setSaving(true)
     setSetupError(null)
     try {
-      // Keep enabled as a separate last write so a partial configuration can
-      // never become active.
-      await onChange({
-        expert: setupDraft.expert,
-        executor: setupDraft.executor,
-      })
-      await onChange({ strategy: setupDraft.strategy })
-      await onChange({ enabled: true })
+      await onChange(valueModeSetupPatch(setupDraft))
       setOnboarding(false)
       setOpen(false)
       reportValueModeTelemetry({ kind: 'onboarding', outcome: 'completed', surface: 'header' })

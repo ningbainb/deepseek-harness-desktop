@@ -5,10 +5,38 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright'
 import electronPath from 'electron'
-import { openDockSetting, useChineseFixtureLocale, visitDockDestination } from './dock-settings-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown, openDockSetting, useChineseFixtureLocale, visitDockDestination } from './dock-settings-fixture.mjs'
+import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { isValueModeCatalogInitiator } from './model-catalog-origin-fixture.mjs'
+
+async function verifyValueModeSetup(page) {
+  const preset = page.locator('button[aria-haspopup="menu"][title="选择新任务使用的 Agent 预设"]')
+  await preset.click()
+  await page.getByText('性价比模式', { exact: true }).filter({ visible: true }).last().click()
+  const guide = page.locator('[data-value-mode-hero-onboarding]')
+  const picker = page.locator('[data-value-mode-model-picker]')
+  const modelButtons = guide.getByRole('button', { name: /^(更换|选择)$/u })
+  await modelButtons.nth(0).click()
+  await picker.locator('[data-model-provider="dock-test"][data-model-id="dock-test-model"]').click()
+  await modelButtons.nth(1).click()
+  await picker.locator('[data-model-provider="deepseek-official"]').first().click()
+  await guide.getByRole('button', { name: /^更强/u }).click()
+  const mutationFields = request => {
+    const path = new URL(request.url()).pathname
+    if (request.method() !== 'POST' || !/^\/api\/(?:settings|dsh-web-ui-settings)\/mutate$/u.test(path)) return []
+    const body = request.postDataJSON()
+    const args = body?.payload?.args
+    return (args?.request ?? args ?? body)?.ops?.map(operation => operation.path?.[0]) ?? []
+  }
+  const [request] = await Promise.all([
+    page.waitForRequest(request => mutationFields(request).includes('expert')),
+    guide.getByRole('button', { name: '完成配置并开启', exact: true }).click(),
+  ])
+  assert.deepEqual(mutationFields(request), ['expert', 'executor', 'strategy', 'enabled'])
+  await guide.waitFor({ state: 'hidden' })
+}
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
 const temporary = await mkdtemp(join(tmpdir(), 'dsh-dock-catalog-'))
@@ -42,10 +70,17 @@ try {
   await useChineseFixtureLocale(app)
   const main = await app.firstWindow()
   await main.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
+  await dismissRuntimeOnboarding(main)
+  await dismissFirstRunModelChooserWhenShown(main)
+  await verifyValueModeSetup(main)
   let start = performance.now()
   const opened = await openDockSetting(app, main, 'value-mode')
   const dock = opened.dock
   settings = opened.settings
+  await settings.locator('[data-value-mode-card] [role="switch"][aria-checked="true"]').waitFor()
+  await settings.getByText('dock-test / dock-test-model', { exact: true }).waitFor()
+  assert.equal(await settings.getByRole('button', { name: /^更强/u }).getAttribute('aria-pressed'), 'true',
+    'the independent settings view reads back the setup sent by the main window')
   // Preserve Chromium's public initiator evidence without altering the fetch,
   // cache lifetime, invalidation events, or the exact repeat-open assertion.
   const network = await app.context().newCDPSession(settings)
@@ -161,7 +196,7 @@ try {
   await picker.getByRole('button', { name: '关闭模型选择器', exact: true }).click()
   await dockWindow.evaluate((window, bounds) => window.setBounds(bounds), originalBounds)
   assert.deepEqual(errors, [])
-  console.log(JSON.stringify({ passed: true, mode: executable ? 'packaged-electron' : 'development-electron', timings, modelCatalogRequests: requests.length, nativeModelCatalogRequests: nativeCatalogRequests.length, initiatorBoundary: 'Actual Chromium async fetchModels frame in the Value Mode bundle; native read/readCatalog/refresh tracked separately', warmNavigations: navigations, timeoutRetry: true, paidRequests: 0 }))
+  console.log(JSON.stringify({ passed: true, mode: executable ? 'packaged-electron' : 'development-electron', timings, modelCatalogRequests: requests.length, nativeModelCatalogRequests: nativeCatalogRequests.length, initiatorBoundary: 'Actual Chromium async fetchModels frame in the Value Mode bundle; native read/readCatalog/refresh tracked separately', warmNavigations: navigations, atomicSetup: true, timeoutRetry: true, paidRequests: 0 }))
 } catch (error) {
   failed = true
   console.error('Dock catalog request initiators', JSON.stringify(catalogDiagnostics))

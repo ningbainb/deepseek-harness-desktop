@@ -13,7 +13,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | Classification | Count |
 | --- | ---: |
 | public-stable | 497 |
-| public-experimental | 229 |
+| public-experimental | 230 |
 | compatibility-patch | 91 |
 | private-high-risk | 1 |
 
@@ -730,6 +730,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-value-mode/src/client/index.ts | 15 | static-import | @deepseek-ai/dsh-client-ui-renderer/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/model-catalog.ts | 2 | static-import | @deepseek-ai/dsh-api-remotes/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/client/model-catalog.ts | 3 | static-import | @deepseek-ai/dsh-client-connection/client | yes | public-experimental | no |
+| packages/dsh-value-mode/src/client/settings-write.ts | 1 | static-import | @deepseek-ai/dsh-client-ui-settings/client | yes | public-experimental | no |
 | packages/dsh-value-mode/src/core/expert.ts | 2 | static-import | @deepseek-ai/dsh-tools | no | public-stable | no |
 | packages/dsh-value-mode/src/core/expert.ts | 3 | static-import | @deepseek-ai/dsh-llm | no | public-stable | no |
 | packages/dsh-value-mode/src/core/model-selection.ts | 1 | static-import | @deepseek-ai/dsh-llm | yes | public-stable | no |
@@ -975,7 +976,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-directory-picker.mjs | 61 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-discovery-surfaces.mjs | 82 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dock-clarity.mjs | 74 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-dock-model-catalog.mjs | 41 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-dock-model-catalog.mjs | 69 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dock-settings.mjs | 181 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-dsh-host-catalog.mjs | 26 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-encrypted-sync.mjs | 80 | DSH_HOME |

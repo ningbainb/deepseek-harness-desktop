@@ -6427,6 +6427,15 @@
       "controlled": false
     },
     {
+      "path": "packages/dsh-value-mode/src/client/settings-write.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-client-ui-settings/client",
+      "line": 1,
+      "typeOnly": true,
+      "classification": "public-experimental",
+      "controlled": false
+    },
+    {
       "path": "packages/dsh-value-mode/src/core/expert.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
@@ -8198,7 +8207,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-dock-model-catalog.mjs",
-      "line": 41,
+      "line": 69,
       "operation": "DSH_HOME"
     },
     {

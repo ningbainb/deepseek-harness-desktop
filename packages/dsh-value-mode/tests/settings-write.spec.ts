@@ -21,6 +21,39 @@ function fixture(value: ValueModeConfig = {}, options: { base?: ValueModeConfig;
 }
 
 describe('Value Mode durable settings writer', () => {
+  it('uses one Host transaction for setup and leaves all previous settings intact on refusal', async () => {
+    const { scope } = fixture({ enabled: false, strategy: 'saver' })
+    const mutate = vi.fn(async () => false)
+    const write = createValueModeSettingsWriter({ ...scope, mutate }, key => zh[key])
+    const patch: ValueModeConfig = {
+      expert: { provider: 'relay', model: 'expert', reasoningEffort: undefined },
+      executor: { provider: 'relay', model: 'worker' },
+      strategy: 'balanced',
+      enabled: true,
+    }
+    await expect(write(patch)).rejects.toThrow(zh.settingsSaveFailed)
+    expect(mutate).toHaveBeenCalledExactlyOnceWith([
+      { op: 'set', path: ['expert'], value: { provider: 'relay', model: 'expert' } },
+      { op: 'set', path: ['executor'], value: { provider: 'relay', model: 'worker' } },
+      { op: 'set', path: ['strategy'], value: 'balanced' },
+      { op: 'set', path: ['enabled'], value: true },
+    ])
+    expect(scope.set).not.toHaveBeenCalled()
+    expect(scope.getSnapshot().value).toEqual({ enabled: false, strategy: 'saver' })
+  })
+
+  it('accepts the Host receipt while the local snapshot is still catching up', async () => {
+    const { scope } = fixture({ strategy: 'saver' })
+    const mutate = vi.fn(async () => true)
+    const write = createValueModeSettingsWriter({ ...scope, mutate }, key => zh[key])
+
+    await expect(write({ strategy: 'powerful' })).resolves.toBeUndefined()
+
+    expect(mutate).toHaveBeenCalledExactlyOnceWith([{ op: 'set', path: ['strategy'], value: 'powerful' }])
+    expect(scope.set).not.toHaveBeenCalled()
+    expect(scope.getSnapshot().user).toEqual({ strategy: 'saver' })
+  })
+
   it('accepts cloned model routes whose undefined optional values were omitted on the wire', async () => {
     const { scope, write } = fixture()
     await write({ expert: { provider: 'relay', model: 'expert', reasoningEffort: undefined }, autoReviewKeywords: ['auth', 'migration'] })
