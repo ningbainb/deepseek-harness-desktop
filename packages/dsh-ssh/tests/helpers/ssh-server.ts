@@ -1,8 +1,7 @@
 /**
  * Embedded ssh2 test server: password + publickey auth, a command shim
  * (echo / exit codes / hang), a shell that echoes input, TCP forwarding for
- * tunnel tests, and a real file-backed SFTP server (ssh2-sftp-server) rooted
- * at the process cwd. No external sshd required.
+ * tunnel tests, and an in-memory SFTP download fixture. No external sshd required.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -11,9 +10,31 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect, createServer, type Server as NetServer } from 'node:net'
 import ssh2 from 'ssh2'
-import type { ClientChannel, Connection as ServerConnection, Server as SshServer } from 'ssh2'
+import type { ClientChannel, Connection as ServerConnection, Server as SshServer, SFTPWrapper } from 'ssh2'
 
 const { Server, utils: ssh2Utils } = ssh2
+export const SFTP_DOWNLOAD = Buffer.alloc(80 * 1024, 0x41)
+
+function serveSftpDownload(sftp: SFTPWrapper): void {
+  const status = ssh2Utils.sftp.STATUS_CODE
+  const paths = ['/download.bin', '/interrupted.bin']
+  const attributes = { mode: 0o100644, size: SFTP_DOWNLOAD.length, uid: 0, gid: 0, atime: 0, mtime: 0 }
+  sftp.on('STAT', (id, path) => {
+    if (paths.includes(path)) sftp.attrs(id, attributes)
+    else sftp.status(id, status.NO_SUCH_FILE)
+  })
+  sftp.on('OPEN', (id, path) => {
+    const index = paths.indexOf(path)
+    if (index === -1) sftp.status(id, status.NO_SUCH_FILE)
+    else sftp.handle(id, Buffer.from([index]))
+  })
+  sftp.on('FSTAT', id => sftp.attrs(id, attributes))
+  sftp.on('READ', (id, handle, offset, length) => {
+    if (handle[0] === 1 && offset > 0) sftp.status(id, status.FAILURE, 'fixture read interrupted')
+    else sftp.data(id, SFTP_DOWNLOAD.subarray(offset, offset + length))
+  })
+  sftp.on('CLOSE', id => sftp.status(id, status.OK))
+}
 
 /** Test credentials. */
 export const TEST_USER = 'tester'
@@ -170,7 +191,7 @@ export class TestSshServer {
               try { stream.close() } catch { /* already closed */ }
             })
           })
-          session.on('sftp', () => undefined)
+          session.on('sftp', acceptSftp => serveSftpDownload(acceptSftp()))
           session.on('subsystem', () => undefined)
         })
         client.on('tcpip', (acceptTcp, _rejectTcp, info) => {

@@ -4,11 +4,13 @@
  * released exactly once so sshd's MaxSessions cap is never exhausted.
  */
 
-import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { dirname, join, relative, resolve as resolvePath } from 'node:path'
 import type { Client, SFTPWrapper } from 'ssh2'
-import type { RemoteDirEntry, TransferProgress } from '../protocol.ts'
+import { reportTransferProgress, type RemoteDirEntry, type TransferProgress } from '../protocol.ts'
 import { withClient, type PoolEngine } from './connection-pool.ts'
+import { commitStagedDownload } from './staged-download.ts'
 
 /** Walk a local directory, collecting relative paths of every file. */
 export function walkLocalDir(root: string): string[] {
@@ -58,8 +60,7 @@ export async function upload(
       // Remote paths always use forward slashes; normalize any OS separators.
       const remoteRel = rel.split(/[\\/]/).join('/')
       const dst = rel === '' ? remotePath : remotePath.replace(/\/$/, '') + '/' + remoteRel
-      await fastPut(sftp, src, dst, engine.opts.sftpConcurrency, onProgress)
-      bytes += statSync(src).size
+      bytes += await uploadFile(sftp, src, dst, engine.opts.sftpConcurrency, onProgress)
     }
     return { bytes, files: files.length }
   }))
@@ -74,16 +75,30 @@ export async function download(
   onProgress?: (progress: TransferProgress) => void,
 ): Promise<{ bytes: number }> {
   return withClient(engine, alias, (client) => withSftp(client, async (sftp) => {
-    const stat = await new Promise<{ isDirectory: () => boolean }>((resolve, reject) => {
-      sftp.stat(remotePath, (error, stats) => error !== undefined ? reject(error) : resolve(stats))
+    const remote = await new Promise<{ isDirectory: () => boolean; size: number }>((resolve, reject) => {
+      sftp.stat(remotePath, (error, stats) => error == null ? resolve(stats) : reject(error))
     })
-    if (stat.isDirectory()) {
+    if (remote.isDirectory()) {
       throw new Error('\'' + remotePath + '\' is a directory — directory download is not supported yet (download individual files)')
     }
-    const local = resolvePath(localPath)
-    if (!existsSync(dirname(local))) mkdirSync(dirname(local), { recursive: true })
-    await fastGet(sftp, remotePath, local, engine.opts.sftpConcurrency, onProgress)
-    return { bytes: statSync(local).size }
+    const progress = transferMeter(remotePath, onProgress)
+    try {
+      const bytes = await commitStagedDownload(resolvePath(localPath), async stagedFile => {
+        await transfer(finish => sftp.fastGet(remotePath, stagedFile, { concurrency: engine.opts.sftpConcurrency, step: progress.step }, finish))
+        const bytes = (await stat(stagedFile)).size
+        const observed = progress.latest()
+        const expected = observed?.total ?? remote.size
+        if (bytes !== expected || (observed && bytes !== observed.transferred)) {
+          throw new Error('SFTP download length did not match the remote transfer')
+        }
+        return bytes
+      })
+      progress.done(bytes)
+      return { bytes }
+    } catch (error) {
+      progress.failed(error)
+      throw error
+    }
   }))
 }
 
@@ -169,67 +184,46 @@ function ensureRemoteDir(sftp: SFTPWrapper, remote: string): Promise<void> {
   })
 }
 
-function fastPut(sftp: SFTPWrapper, src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    let last = 0
-    let lastEmit = 0
-    const started = Date.now()
-    onProgress?.({ phase: 'transferring', file: dst, transferred: 0, total: statSync(src).size, percent: 0 })
-    sftp.fastPut(src, dst, { concurrency, step: (transferred: number, _chunk: number, total: number) => {
-      const now = Date.now()
-      // Throttle: high-speed links fire one callback per chunk; the UI only
-      // needs ~10 frames per second.
-      if (now - lastEmit < 100 && transferred < total) return
-      lastEmit = now
-      const elapsed = (now - started) / 1000
-      onProgress?.({
-        phase: 'transferring',
-        file: dst,
-        transferred,
-        total,
-        percent: total > 0 ? Math.round((transferred / total) * 1000) / 10 : 0,
-        speedBps: elapsed > 0 ? Math.round((transferred - last) / elapsed) : undefined,
-      })
-      last = transferred
-    } }, (error) => {
-      if (error !== undefined) {
-        onProgress?.({ phase: 'error', file: dst, transferred: 0, total: 0, percent: 0, error: String(error) })
-        reject(error)
-      } else {
-        onProgress?.({ phase: 'done', file: dst, transferred: statSync(src).size, total: statSync(src).size, percent: 100 })
-        resolve()
-      }
-    })
-  })
+function transfer(start: (finish: (error?: Error | null) => void) => void): Promise<void> {
+  return new Promise((resolve, reject) => start(error => error == null ? resolve() : reject(error)))
 }
 
-function fastGet(sftp: SFTPWrapper, src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void): Promise<void> {
-  return new Promise((resolve, reject) => {
-    let last = 0
-    let lastEmit = 0
-    const started = Date.now()
-    sftp.fastGet(src, dst, { concurrency, step: (transferred: number, _chunk: number, total: number) => {
-      const now = Date.now()
-      if (now - lastEmit < 100 && transferred < total) return
-      lastEmit = now
-      const elapsed = (now - started) / 1000
-      onProgress?.({
-        phase: 'transferring',
-        file: src,
-        transferred,
-        total,
-        percent: total > 0 ? Math.round((transferred / total) * 1000) / 10 : 0,
-        speedBps: elapsed > 0 ? Math.round((transferred - last) / elapsed) : undefined,
-      })
-      last = transferred
-    } }, (error) => {
-      if (error !== undefined) {
-        onProgress?.({ phase: 'error', file: src, transferred: 0, total: 0, percent: 0, error: String(error) })
-        reject(error)
-      } else {
-        onProgress?.({ phase: 'done', file: src, transferred: statSync(dst).size, total: statSync(dst).size, percent: 100 })
-        resolve()
-      }
-    })
-  })
+function transferMeter(file: string, onProgress?: (progress: TransferProgress) => void) {
+  let sample: { transferred: number; total: number } | undefined
+  let lastBytes = 0
+  let lastReported = performance.now()
+  const emit = (frame: Omit<TransferProgress, 'file'>): void => reportTransferProgress(onProgress, { file, ...frame })
+  return {
+    latest: () => sample,
+    start(total: number) { emit({ phase: 'transferring', transferred: 0, total, percent: 0 }) },
+    step(transferred: number, _chunk: number, total: number) {
+      sample = { transferred, total }
+      if (!onProgress) return
+      const now = performance.now()
+      const elapsedMs = now - lastReported
+      if (elapsedMs < 100 && transferred < total) return
+      emit({ phase: 'transferring', transferred, total,
+        percent: total > 0 ? Math.round(transferred / total * 1000) / 10 : 0,
+        speedBps: elapsedMs > 0 ? Math.round((transferred - lastBytes) * 1000 / elapsedMs) : undefined })
+      lastBytes = transferred
+      lastReported = now
+    },
+    done(bytes: number) { emit({ phase: 'done', transferred: bytes, total: bytes, percent: 100 }) },
+    failed(error: unknown) { emit({ phase: 'error', transferred: 0, total: 0, percent: 0, error: String(error) }) },
+  }
+}
+
+async function uploadFile(sftp: SFTPWrapper, src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void): Promise<number> {
+  const progress = transferMeter(dst, onProgress)
+  const initialBytes = (await stat(src)).size
+  progress.start(initialBytes)
+  try {
+    await transfer(finish => sftp.fastPut(src, dst, { concurrency, step: progress.step }, finish))
+    const bytes = progress.latest()?.transferred ?? 0
+    progress.done(bytes)
+    return bytes
+  } catch (error) {
+    progress.failed(error)
+    throw error
+  }
 }

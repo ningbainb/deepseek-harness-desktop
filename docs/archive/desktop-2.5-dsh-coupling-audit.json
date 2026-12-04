@@ -8456,7 +8456,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-packaged-ssh.mjs",
-      "line": 59,
+      "line": 60,
       "operation": "DSH_HOME"
     },
     {

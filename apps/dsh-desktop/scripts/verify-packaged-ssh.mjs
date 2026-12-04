@@ -14,6 +14,7 @@ import { _electron as electron } from 'playwright'
 import electronPath from 'electron'
 
 import {
+  SFTP_DOWNLOAD,
   TEST_PASSWORD,
   TEST_USER,
   TestSshServer,
@@ -91,7 +92,8 @@ async function openSshPanel(application, page) {
     BrowserWindow.getAllWindows().map(window => window.id).toSorted((left, right) => left - right)
   ))
   assert.equal(await page.locator('[data-dsh-taskboard-entry]').count(), 0, 'Desktop task board has one Dock entry')
-  await dock.locator('#task-board-tool').click()
+  // The Dock buttons dispatch into the main window. Wait for the panel there.
+  await dock.locator('#task-board-tool').click({ noWaitAfter: true })
   try {
     await boardView.waitFor({ state: 'visible', timeout: 20_000 })
   } catch (error) {
@@ -110,7 +112,7 @@ async function openSshPanel(application, page) {
   }
   await sshView.waitFor({ state: 'hidden', timeout: 20_000 })
   await openDockTools(application, page)
-  await dock.locator('#ssh-tool').click()
+  await dock.locator('#ssh-tool').click({ noWaitAfter: true })
   await sshView.waitFor({ state: 'visible', timeout: 20_000 })
   await boardView.waitFor({ state: 'hidden', timeout: 20_000 })
   try {
@@ -195,6 +197,50 @@ async function exerciseTerminal(page, row, marker) {
   }, undefined, { timeout: 10_000 })
 }
 
+async function exerciseDownload(application, page) {
+  const panel = page.locator('[data-dsh-ssh-view]')
+  await panel.getByRole('tab', { name: /^(?:传输|Transfer)$/u }).click()
+  await panel.getByRole('combobox').selectOption(alias)
+  const remotePath = panel.getByPlaceholder(/\/home\/user\/app\.tar\.gz/u)
+  const downloadButton = panel.getByRole('button', { name: /^(?:下载|Download)$/u })
+  await remotePath.fill('/interrupted.bin')
+  await downloadButton.click()
+  await panel.getByText(/fixture read interrupted/u).waitFor({ state: 'visible', timeout: 15_000 })
+  // Substitute only the OS picker and let Electron save the actual download.
+  const saved = join(temporary, 'verified-download.bin')
+  await application.evaluate(({ BrowserWindow, dialog }, filePath) => {
+    const window = BrowserWindow.getAllWindows().find(candidate => candidate.webContents.getURL().startsWith('dsh-runtime://app/'))
+    if (!window) throw new Error('SSH download test requires the main runtime window')
+    const original = dialog.showSaveDialog
+    let suggested
+    dialog.showSaveDialog = async (_window, options) => {
+      dialog.showSaveDialog = original
+      suggested = options.defaultPath
+      return { canceled: false, filePath }
+    }
+    globalThis.sshDownloadFinished = new Promise(resolve => {
+      const deadline = setTimeout(() => resolve({ state: 'timeout' }), 15_000)
+      window.webContents.session.once('will-download', (_event, item) => {
+        item.once('done', (_doneEvent, state) => {
+          clearTimeout(deadline)
+          resolve({ state, suggested, filename: item.getFilename() })
+        })
+      })
+    })
+  }, saved)
+  await page.evaluate(() => { Object.defineProperty(window, 'showSaveFilePicker', { value: undefined, configurable: true }) })
+  await remotePath.fill('/download.bin')
+  await downloadButton.click()
+  const bytes = SFTP_DOWNLOAD.length
+  await panel.getByText(new RegExp(`(?:完成：${bytes} 字节|Done: ${bytes} bytes)`, 'u')).waitFor({ state: 'visible', timeout: 15_000 })
+  const download = await application.evaluate(() => globalThis.sshDownloadFinished)
+  assert.equal(download.state, 'completed')
+  assert.equal(download.filename, 'download.bin')
+  assert.match(download.suggested, /[\\/]download\.bin$/u)
+  assert.deepEqual(await readFile(saved), SFTP_DOWNLOAD)
+  console.log('Verified the SFTP error, retry, suggested filename, and saved transfer bytes.')
+}
+
 async function closeApplication() {
   const application = activeApplication
   activeApplication = undefined
@@ -246,6 +292,7 @@ try {
   await imported.waitFor({ state: 'visible', timeout: 10_000 })
   const firstRow = await createHostThroughUi(first.page, sshServer.port)
   await exerciseTerminal(first.page, firstRow, '__DSH_SSH_FIRST__')
+  await exerciseDownload(first.application, first.page)
   assert.deepEqual(first.rendererErrors, [], `first-launch renderer errors: ${JSON.stringify(first.rendererErrors)}`)
   const firstLaunchConnectCount = sshServer.connectCount
   assert.ok(firstLaunchConnectCount >= 1, 'first application launch did not establish an SSH transport')
@@ -267,7 +314,7 @@ try {
     `expected a fresh SSH transport after application relaunch, observed ${sshServer.connectCount} after ${firstLaunchConnectCount}`,
   )
 
-  console.log(`Verified ${source ? 'source' : 'packaged'} SSH panel, GUI host creation and fingerprint confirmation, password authentication, PTY I/O, trust after relaunch, SSH and IM credential migration, explicit legacy SSH import, and no popup BrowserWindow.`)
+  console.log(`Verified ${source ? 'source' : 'packaged'} SSH panel, GUI host creation and fingerprint confirmation, password authentication, PTY I/O, SFTP failure and verified download, trust after relaunch, SSH and IM credential migration, explicit legacy SSH import, and no popup BrowserWindow.`)
 } catch (error) {
   verificationError = error
   throw error

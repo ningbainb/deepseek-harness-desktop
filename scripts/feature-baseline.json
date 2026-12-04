@@ -661,6 +661,7 @@
         "active-transfer-target-lock",
         "desktop-ssh-client-host-pair-preserved",
         "ssh-transfer-receipt-ownership-and-verified-download-commit",
+        "ssh-sftp-verifies-local-downloads-before-updating-existing-files",
         "desktop-dock-opens-existing-ssh-panel-with-web-entry-preserved",
         "desktop-ssh-credentials-migrate-within-the-selected-home",
         "desktop-owner-can-import-legacy-ssh-without-overwriting-hosts"

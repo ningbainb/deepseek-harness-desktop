@@ -5,7 +5,7 @@
  * SFTP upload/download/ls, and the connection probe.
  */
 
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, linkSync, mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect, createServer, type AddressInfo } from 'node:net'
@@ -14,7 +14,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { SshEngine } from '../src/engine.ts'
 import { HostStore } from '../src/store.ts'
 import type { HostPayload } from '../src/protocol.ts'
-import { TEST_PASSWORD, TEST_USER, TestSshServer } from './helpers/ssh-server.ts'
+import { SFTP_DOWNLOAD, TEST_PASSWORD, TEST_USER, TestSshServer } from './helpers/ssh-server.ts'
 import { TestSshd } from './helpers/sshd.ts'
 
 let server: TestSshServer
@@ -63,6 +63,8 @@ const FILE_STATS: FakeStats = {
 interface FakeSftpOptions {
   statMode?: 'missing' | 'file'
   fastPutError?: Error
+  fastGetError?: Error
+  fastGetText?: string
   readdirError?: Error
 }
 
@@ -77,12 +79,16 @@ class FakeSftp {
   onFastPut?: () => void
   private readonly statMode: 'missing' | 'file'
   private readonly fastPutError?: Error
+  private readonly fastGetError?: Error
+  private readonly fastGetText: string
   private readonly readdirError?: Error
   private readonly closeListeners: Array<() => void> = []
 
   constructor(options: FakeSftpOptions = {}) {
     this.statMode = options.statMode ?? 'missing'
     this.fastPutError = options.fastPutError
+    this.fastGetError = options.fastGetError
+    this.fastGetText = options.fastGetText ?? 'pong'
     this.readdirError = options.readdirError
   }
 
@@ -110,15 +116,21 @@ class FakeSftp {
     cb()
   }
 
-  fastPut(_src: string, _dst: string, _options: unknown, cb: (error?: Error) => void): void {
+  fastPut(src: string, _dst: string, options: { step?: (transferred: number, chunk: number, size: number) => void }, cb: (error?: Error) => void): void {
     this.fastPutCalls += 1
     this.onFastPut?.()
+    if (!this.fastPutError) {
+      const bytes = readFileSync(src).length
+      if (bytes > 0) options.step?.(bytes, bytes, bytes)
+    }
     cb(this.fastPutError)
   }
 
-  fastGet(_src: string, _dst: string, _options: unknown, cb: (error?: Error) => void): void {
+  fastGet(_src: string, dst: string, options: { step?: (transferred: number, chunk: number, size: number) => void }, cb: (error?: Error) => void): void {
     this.fastGetCalls += 1
-    cb()
+    writeFileSync(dst, this.fastGetText, 'utf8')
+    options.step?.(Buffer.byteLength(this.fastGetText), Buffer.byteLength(this.fastGetText), FILE_STATS.size)
+    cb(this.fastGetError)
   }
 
   readdir(_path: string, cb: (error: Error | undefined, list?: Array<{ filename: string; attrs: FakeStats }>) => void): void {
@@ -357,7 +369,97 @@ describe.skipIf(!existsSync('/usr/sbin/sshd'))('sftp (real sshd)', () => {
   })
 })
 
+describe('sftp download over the SSH connection', () => {
+  it('preserves the destination after a remote read failure and can retry on a new channel', async () => {
+    addHost('sftp-download-wire')
+    const destination = join(dir, 'sftp-download-wire.bin')
+    writeFileSync(destination, 'previous contents', 'utf8')
+    await expect(engine.download('sftp-download-wire', '/interrupted.bin', destination)).rejects.toThrow(/fixture read interrupted/u)
+    expect(readFileSync(destination, 'utf8')).toBe('previous contents')
+    await expect(engine.download('sftp-download-wire', '/download.bin', destination)).resolves.toEqual({ bytes: SFTP_DOWNLOAD.length })
+    expect(readFileSync(destination).equals(SFTP_DOWNLOAD)).toBe(true)
+    const newDestination = join(dir, 'sftp-download-wire-new.bin')
+    await expect(engine.download('sftp-download-wire', '/download.bin', newDestination)).resolves.toEqual({ bytes: SFTP_DOWNLOAD.length })
+    expect(readFileSync(newDestination).equals(SFTP_DOWNLOAD)).toBe(true)
+  })
+})
+
 describe('sftp channel release', () => {
+  it.each([
+    [new Error('remote read interrupted'), /interrupted/u],
+    [undefined, /download length/u],
+  ])('keeps the old file after an incomplete SFTP download', async (fastGetError, message) => {
+    const destinationDir = mkdtempSync(join(dir, 'sftp-download-rollback-'))
+    const destination = join(destinationDir, 'artifact.txt')
+    writeFileSync(destination, 'previous contents', 'utf8')
+    const wrapper = new FakeSftp({ statMode: 'file', fastGetError, fastGetText: 'po' })
+    const client = { sftp: (callback: (error: undefined, channel: FakeSftp) => void) => callback(undefined, wrapper) } as unknown as Client
+    const engine2 = new SshEngine(store)
+    try {
+      seedPooledSftp(engine2, 'download-rollback', client)
+      await expect(engine2.download('download-rollback', '/remote/artifact.txt', destination)).rejects.toThrow(message)
+      expect(readFileSync(destination, 'utf8')).toBe('previous contents')
+      expect(readdirSync(destinationDir)).toEqual(['artifact.txt'])
+      expect(wrapper.endCalls).toBe(1)
+    } finally {
+      engine2.dispose()
+    }
+  })
+
+  it('publishes a completed file even if its progress observer throws', async () => {
+    const destinationDir = mkdtempSync(join(dir, 'sftp-download-commit-'))
+    const destination = join(destinationDir, 'artifact.txt')
+    writeFileSync(destination, 'previous contents', 'utf8')
+    const wrapper = new FakeSftp({ statMode: 'file' })
+    const client = { sftp: (callback: (error: undefined, channel: FakeSftp) => void) => callback(undefined, wrapper) } as unknown as Client
+    const engine2 = new SshEngine(store)
+    try {
+      seedPooledSftp(engine2, 'download-commit', client)
+      await expect(engine2.download('download-commit', '/remote/artifact.txt', destination, () => {
+        throw new Error('progress observer failed')
+      })).resolves.toEqual({ bytes: 4 })
+      expect(readFileSync(destination, 'utf8')).toBe('pong')
+      expect(readdirSync(destinationDir)).toEqual(['artifact.txt'])
+      expect(wrapper.endCalls).toBe(1)
+    } finally {
+      engine2.dispose()
+    }
+  })
+
+  it('updates an existing file without breaking its hard links', async () => {
+    const destinationDir = mkdtempSync(join(dir, 'sftp-download-linked-'))
+    const destination = join(destinationDir, 'artifact.txt')
+    const linked = join(destinationDir, 'linked.txt')
+    writeFileSync(destination, 'previous contents', 'utf8')
+    linkSync(destination, linked)
+    const wrapper = new FakeSftp({ statMode: 'file' })
+    const client = { sftp: (callback: (error: undefined, channel: FakeSftp) => void) => callback(undefined, wrapper) } as unknown as Client
+    const engine2 = new SshEngine(store)
+    try {
+      seedPooledSftp(engine2, 'download-linked', client)
+      await expect(engine2.download('download-linked', '/remote/artifact.txt', destination)).resolves.toEqual({ bytes: 4 })
+      expect(readFileSync(destination, 'utf8')).toBe('pong')
+      expect(readFileSync(linked, 'utf8')).toBe('pong')
+    } finally {
+      engine2.dispose()
+    }
+  })
+
+  it('reports what SFTP uploaded if the local file became empty before it was opened', async () => {
+    const source = join(dir, 'empty-upload.txt')
+    writeFileSync(source, 'previous contents', 'utf8')
+    const wrapper = new FakeSftp({ statMode: 'file' })
+    wrapper.onFastPut = () => { writeFileSync(source, '') }
+    const client = { sftp: (callback: (error: undefined, channel: FakeSftp) => void) => callback(undefined, wrapper) } as unknown as Client
+    const engine2 = new SshEngine(store)
+    try {
+      seedPooledSftp(engine2, 'empty-upload', client)
+      await expect(engine2.upload('empty-upload', source, '/remote/empty.txt', false)).resolves.toEqual({ bytes: 0, files: 1 })
+    } finally {
+      engine2.dispose()
+    }
+  })
+
   it('ends every SFTP channel exactly once after repeated upload, download, and list calls', async () => {
     const wrappers: FakeSftp[] = []
     const statModes: Array<'missing' | 'file'> = ['missing', 'missing', 'file']

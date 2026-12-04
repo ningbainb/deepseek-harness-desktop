@@ -5,6 +5,7 @@
 
 import {
   parseTransferStreamLine,
+  reportTransferProgress,
   SSH_API,
   sshDownloadFilename,
   type ClusterResult,
@@ -72,11 +73,6 @@ async function withTransferReader<T>(body: ReadableStream<Uint8Array>, read: (re
     void reader.cancel().catch(() => {})
     reader.releaseLock()
   }
-}
-
-function reportTransferProgress(observer: ((progress: TransferProgress) => void) | undefined, progress: TransferProgress): void {
-  if (!observer) return
-  try { void Promise.resolve(observer(progress)).catch(() => {}) } catch { /* Transfer outcome belongs to the transport. */ }
 }
 
 function declaredDownloadLength(response: Response): number | undefined {

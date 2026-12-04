@@ -156,6 +156,7 @@ const MANIFEST = [
     targets: [
       'apps/dsh-desktop/src/ordered-file-operation.mjs',
       'packages/dsh-desktop-compat/src/ordered-file-operation.mjs',
+      'packages/dsh-ssh/src/ordered-file-operation.mjs',
     ],
   },
   {

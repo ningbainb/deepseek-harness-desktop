@@ -101,6 +101,12 @@ export interface TransferProgress {
   error?: string
 }
 
+/** Progress observers do not own the transfer or its outcome. */
+export function reportTransferProgress(observer: ((progress: TransferProgress) => void) | undefined, progress: TransferProgress): void {
+  if (!observer) return
+  try { void Promise.resolve(observer(progress)).catch(() => {}) } catch { /* Observer failure leaves the transfer running. */ }
+}
+
 /** One active local port-forward tunnel. */
 export interface TunnelInfo {
   id: string

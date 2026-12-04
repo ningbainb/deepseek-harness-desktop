@@ -1017,7 +1017,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-release-browser.mjs | 456 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-release-browser.mjs | 628 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-packaged-remote-lan.mjs | 41 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-packaged-ssh.mjs | 59 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-packaged-ssh.mjs | 60 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-particle-theme.mjs | 45 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-plugin-options.mjs | 39 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-plugin-proxy-routing.mjs | 16 | profileDir |

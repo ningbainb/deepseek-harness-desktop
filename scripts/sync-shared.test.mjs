@@ -30,7 +30,7 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 125)
+  assert.equal(entries.length, 126)
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/client/sse-stream.ts').map(entry => entry.target), [
     join(REPO_ROOT, 'packages/dsh-desktop-client-hmr/src/core/sse-stream.ts'),
     join(REPO_ROOT, 'packages/dsh-llm-antigravity/src/client/sse-stream.ts'),
@@ -128,6 +128,7 @@ test('copies cover each client and host helper and its consuming plugins', () =>
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/ordered-file-operation.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/ordered-file-operation.mjs'),
     join(REPO_ROOT, 'packages/dsh-desktop-compat/src/ordered-file-operation.mjs'),
+    join(REPO_ROOT, 'packages/dsh-ssh/src/ordered-file-operation.mjs'),
   ])
   const clientTrio = entries.filter(entry => entry.sourceRel.startsWith('shared/client/settings/'))
   assert.equal(clientTrio.length, 18)
