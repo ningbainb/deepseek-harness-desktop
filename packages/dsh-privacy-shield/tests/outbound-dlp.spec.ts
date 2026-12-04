@@ -72,10 +72,10 @@ describe('global outbound prompt DLP', () => {
     expect(await guard.protectAcpPrompt(secret, async () => true)).toEqual({ text: secret })
   })
 
-  it('continues unattended ACP prompts with masked text and no restoration decoder', async () => {
+  it.each(['warn-confirm', 'reversible-redact'] as const)('continues unattended ACP prompts without restoring secrets in %s mode', async mode => {
     const record = vi.fn()
     const context = {
-      desktopPrivacyShield: { getConfig: () => ({ dlp: { mode: 'warn-confirm', rules: defaultRules } }), record },
+      desktopPrivacyShield: { getConfig: () => ({ dlp: { mode, rules: defaultRules } }), record },
     } as unknown as Context
     const guard = createOutboundPromptDlp(context)
     const clean = 'Compare the reports and summarize the results.'

@@ -58,19 +58,19 @@ export function createOutboundPromptDlp(ctx) {
             const projected = projectOutboundPrompt({ provider: 'acp', model: 'interactive', messages: [], system: text }, rules);
             if (!projected.needsApproval)
                 return { text };
-            if (mode === 'reversible-redact' && !projected.unprojectable) {
-                shield.record('dlp', 'scrubbed', 'acp-request', 'outbound-redacted');
-                return { text: projected.request.system, decoder: createOutboundAnswerDecoder(projected.replacements) };
+            if (!projected.unprojectable && (mode === 'reversible-redact' || !approve)) {
+                shield.record('dlp', 'scrubbed', 'acp-request', approve ? 'outbound-redacted' : 'outbound-background-redacted');
+                const masked = { text: projected.request.system };
+                if (approve)
+                    return { ...masked, decoder: createOutboundAnswerDecoder(projected.replacements) };
+                projected.replacements.clear();
+                return masked;
             }
             projected.replacements.clear();
             if (mode === 'warn-confirm' && approve) {
                 shield.record('dlp', 'prompted', 'acp-request', 'outbound-confirmation');
                 if (await approve())
                     return { text };
-            }
-            else if (mode === 'warn-confirm' && !projected.unprojectable) {
-                shield.record('dlp', 'scrubbed', 'acp-request', 'outbound-background-redacted');
-                return { text: projected.request.system };
             }
             shield.record('dlp', 'blocked-by-config', 'acp-request', 'outbound-denied');
             return undefined;

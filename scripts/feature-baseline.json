@@ -784,6 +784,7 @@
         "global-outbound-model-projection-redacts-detached-text-and-restores-visible-output",
         "unattended-outbound-privacy-preserves-task-continuity-with-masked-text",
         "permitted-unattended-acp-prompts-continue-with-masked-text",
+        "unattended-acp-output-never-restores-redacted-values-in-either-privacy-mode",
         "privacy-pem-scan-preserves-surrounding-instructions-and-entropy-is-opt-in",
         "privacy-environment-references-pass-without-outbound-approval",
         "privacy-exact-documentation-placeholders-pass-without-outbound-approval",

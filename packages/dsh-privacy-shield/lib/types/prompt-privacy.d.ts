@@ -10,9 +10,7 @@ export declare function createOutboundPromptDlp(ctx: Context): {
     shouldRestore(sessionId: string): boolean;
     protectAcpPrompt(text: string, approve?: () => Promise<boolean>): Promise<{
         text: string;
-        decoder?: undefined;
     } | {
-        text: string;
         decoder: {
             restore: (text: string) => string;
             flush: (index: number) => string;
@@ -20,6 +18,7 @@ export declare function createOutboundPromptDlp(ctx: Context): {
             clear: () => void;
             push(index: number, value: string): string;
         };
+        text: string;
     } | undefined>;
     prepare(selection: Selection, texts: readonly string[], { unattended }?: {
         unattended?: boolean | undefined;
