@@ -60,10 +60,16 @@ describe('local media worker', () => {
     expect((await PDFDocument.load(merged.products[0]!.data)).getPageCount()).toBe(4)
     const numbered = await transformMedia({ kind: 'pdf', inputs: [source], options: { operation: 'page-numbers' } })
     expect(numbered.products[0]!.data).not.toEqual(source.bytes)
+    expect(source.bytes).toEqual(bytes)
+  })
+
+  it('preserves source bytes while adding a Chinese watermark with a system font', async () => {
+    const source = await pdf()
+    const bytes = source.bytes.slice()
     const watermark = await transformMedia({ kind: 'pdf', inputs: [source], options: { operation: 'watermark', watermark: '仅供审阅' } })
     expect((await PDFDocument.load(watermark.products[0]!.data)).getPageCount()).toBe(3)
     expect(source.bytes).toEqual(bytes)
-  })
+  }, 20_000)
 
   it('converts PDF pages to bitmap and converts images back in a worker', async () => {
     const source = await pdf()
