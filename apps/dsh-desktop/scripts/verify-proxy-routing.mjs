@@ -82,6 +82,11 @@ const proxy = createServer((request, response) => {
     }
     return
   }
+  if (path === '/registry-fixture') {
+    response.writeHead(200, { 'content-type': 'application/json' })
+    response.end('{"name":"registry-fixture","version":"1.0.0","dist":{"integrity":"fixture-integrity"}}')
+    return
+  }
   if (path === '/market-http-error') {
     response.writeHead(503, { 'content-type': 'text/plain', 'x-content-type-options': 'nosniff' })
     response.write('unavailable')
@@ -196,6 +201,9 @@ try {
       const { readBoundedResponseBytes } = await vm.runInThisContext(`import(${JSON.stringify(input.bodyModuleUrl)})`, {
         importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
       })
+      const { PluginRegistry } = await vm.runInThisContext(`import(${JSON.stringify(input.registryModuleUrl)})`, {
+        importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+      })
       const networkSession = session.fromPartition('dsh-proxy-probe-e2e', { cache: false })
       await networkSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${input.proxyPort}` })
       const fetch = createElectronSessionGet(net, networkSession)
@@ -222,6 +230,14 @@ try {
       const unchanged = await fetch(fixtureOrigin + '/market-catalog', {
         redirect: 'error', headers: { 'if-none-match': catalog.headers.get('etag') }, signal: deadline,
       })
+      const registry = new PluginRegistry({
+        fetchImpl: (_url, options) => fetch(fixtureOrigin + '/registry-fixture', options),
+      })
+      const [manifest, joined] = await Promise.all([
+        registry.fetchManifest('registry-fixture'), registry.fetchManifest('registry-fixture'),
+      ])
+      manifest.dist.integrity = 'changed in one caller'
+      const cached = await registry.fetchManifest('registry-fixture')
       const redirectUrl = fixtureOrigin + '/git-manual-redirect'
       const manual = await fetch(redirectUrl, { redirect: 'manual', credentials: 'omit', signal: deadline })
       const refused = await fetch(redirectUrl, { redirect: 'error', signal: deadline })
@@ -241,19 +257,22 @@ try {
         stopped: await stopped, status: healthy.status, body: Buffer.concat(chunks).toString(), auth, entry,
         unchanged: unchanged.status, unchangedBody: unchanged.body,
         manual: manual.status, location: manual.headers.get('location'), refused, failed: failed.status,
+        registryIntegrity: [joined.dist.integrity, cached.dist.integrity],
       }
     }, {
       proxyPort, authProxyPort,
       moduleUrl: pathToFileURL(resolve(APP_DIR, 'src/network-proxy.mjs')).href,
       bodyModuleUrl: pathToFileURL(resolve(APP_DIR, 'src/bounded-response-body.mjs')).href,
+      registryModuleUrl: pathToFileURL(resolve(APP_DIR, 'src/extensions/plugin-registry.mjs')).href,
     })
     assert.deepEqual(isolatedProbe, {
       stopped: true, status: 206, body: 'sample', auth: 'PROBE_PROXY_AUTH_REQUIRED', entry: { name: 'market-fixture' },
       unchanged: 304, unchangedBody: null, manual: 302, location: 'http://dsh-probe-cdn.invalid/git-redirect-target',
-      refused: true, failed: 503,
+      refused: true, failed: 503, registryIntegrity: ['fixture-integrity', 'fixture-integrity'],
     })
     assert.equal(probeCancelled, true)
     assert.equal(proxyRequests.some(url => url.endsWith('/git-redirect-target')), false)
+    assert.equal(proxyRequests.filter(url => url.endsWith('/registry-fixture')).length, 1)
     assert.equal(await Promise.race([
       discardedErrorBody.promise,
       new Promise(resolveDiscarded => setTimeout(() => resolveDiscarded(false), 1_000).unref()),

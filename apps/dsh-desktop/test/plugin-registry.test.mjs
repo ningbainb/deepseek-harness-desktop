@@ -53,6 +53,122 @@ test('registry caches successful manifests until the bounded TTL expires', async
   assert.equal(calls, 2)
 })
 
+for (const limit of ['entries', 'bytes']) {
+  test(`registry evicts the least recently used manifest when cache ${limit} reach the budget`, async () => {
+    const manifest = name => ({ name, version: '1.0.0' })
+    const calls = []
+    const registry = new PluginRegistry({
+      ...(limit === 'entries'
+        ? { cacheMaxEntries: 2 }
+        : { cacheMaxBytes: 2 * Buffer.byteLength(JSON.stringify(manifest('aaa'))) }),
+      async fetchImpl(url) {
+        const name = new URL(url).pathname.split('/')[1]
+        calls.push(name)
+        return response(manifest(name))
+      },
+    })
+    for (const name of ['aaa', 'bbb', 'aaa', 'ccc', 'aaa', 'bbb']) {
+      assert.equal((await registry.fetchManifest(name)).name, name)
+    }
+    assert.deepEqual(calls, ['aaa', 'bbb', 'ccc', 'bbb'])
+  })
+}
+
+test('registry clears expired manifests with a single unrefed timer even without another read', async () => {
+  let now = 1000
+  let requests = 0
+  const active = new Set()
+  const registry = new PluginRegistry({
+    now: () => now,
+    cacheTtlMs: 100,
+    schedule(callback, delay) {
+      const timer = { callback, delay, unref() { this.unrefed = true } }
+      active.add(timer)
+      return timer
+    },
+    cancelSchedule: timer => active.delete(timer),
+    async fetchImpl(url) {
+      requests += 1
+      return response({ name: new URL(url).pathname.split('/')[1], version: '1.0.0' })
+    },
+  })
+
+  await registry.fetchManifest('aaa')
+  now += 10
+  await registry.fetchManifest('bbb')
+  const [first] = active
+  assert.equal(active.size, 1)
+  assert.equal(first.delay, 101)
+  assert.equal(first.unrefed, true)
+  now = 1100
+  await registry.fetchManifest('aaa')
+  assert.equal(requests, 2)
+  now = 1101
+  active.delete(first)
+  first.callback()
+  const [second] = active
+  assert.equal(active.size, 1)
+  assert.equal(second.delay, 10)
+  first.callback()
+  assert.deepEqual([...active], [second])
+  now = 1111
+  active.delete(second)
+  second.callback()
+  assert.equal(active.size, 0)
+
+  // Moving the injected clock back cannot resurrect a physically evicted entry.
+  now = 1000
+  await registry.fetchManifest('aaa')
+  assert.equal(requests, 3)
+})
+
+test('registry callers cannot mutate another caller’s integrity metadata across coalesced and cached reads', async () => {
+  const pending = Promise.withResolvers()
+  let requests = 0
+  const registry = new PluginRegistry({ fetchImpl() { requests += 1; return pending.promise } })
+  const initial = registry.fetchManifest('example')
+  const concurrent = registry.fetchManifest('example')
+  pending.resolve(response({ name: 'example', version: '1.0.0', dist: { integrity: 'trusted' }, description: 'complete manifest' }))
+  const first = await initial
+  first.dist.integrity = 'changed'
+  assert.equal((await concurrent).dist.integrity, 'trusted')
+  const cached = await registry.fetchManifest('example')
+  assert.equal(cached.dist.integrity, 'trusted')
+  assert.equal(cached.description, 'complete manifest')
+  assert.equal(requests, 1)
+})
+
+test('a manifest larger than the whole cache is returned without evicting another valid entry', async () => {
+  const requests = []
+  const registry = new PluginRegistry({
+    cacheMaxBytes: 64,
+    async fetchImpl(url) {
+      const name = new URL(url).pathname.split('/')[1]
+      requests.push(name)
+      return response({ name, version: '1.0.0', readme: name === 'large' ? 'x'.repeat(128) : '' })
+    },
+  })
+  await registry.fetchManifest('small')
+  assert.equal((await registry.fetchManifest('large')).readme.length, 128)
+  await registry.fetchManifest('small')
+  await registry.fetchManifest('large')
+  assert.deepEqual(requests, ['small', 'large', 'large'])
+})
+
+test('a reentrant registry request joins the download before calling the transport again', async () => {
+  let transportCalls = 0
+  let joined
+  const registry = new PluginRegistry({
+    async fetchImpl() {
+      if (++transportCalls === 1) joined = registry.fetchManifest('example')
+      return response({ name: 'example', version: '1.0.0' })
+    },
+  })
+  const original = await registry.fetchManifest('example')
+  assert.deepEqual(await joined, original)
+  assert.equal(transportCalls, 1)
+})
+
 test('multi-package checks preserve order and cap registry concurrency at eight', async () => {
   let active = 0
   let maxActive = 0

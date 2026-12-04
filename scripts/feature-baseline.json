@@ -1601,6 +1601,7 @@
         "dshmarket-catalog-bridge-with-desktop-owned-mutations",
         "desktop-market-registry-and-update-requests-cancel-independently",
         "desktop-market-and-registry-limit-response-bytes-without-waiting-for-stream-cleanup",
+        "desktop-registry-cache-bounds-its-bytes-and-isolates-coalesced-manifests",
         "plugin-discovery-shows-bundled-curated-catalog-before-network-and-retains-last-good-catalog",
         "pinned-optional-im-connect-through-desktop-owned-market-mutations",
         "plugin-diagnostics-native-clipboard-write",
