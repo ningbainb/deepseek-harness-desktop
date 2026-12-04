@@ -15,7 +15,7 @@ import {
   type ModelPreferencesConfig,
 } from '../core/config.ts'
 import styles from './model-preferences.module.css'
-import { persistModelPreferencesConfig } from './persist-config.ts'
+import { editModelPreferences, mergeRefusedModelPreferences, persistModelPreferencesConfig, planModelPreferencesSave, type ModelPreferenceDraft } from './persist-config.ts'
 
 export interface ModelPreferenceCatalog {
   groups: readonly ModelProviderGroup[]
@@ -56,10 +56,14 @@ export function ModelPreferencesCard(props: ModelPreferencesCardProps) {
     () => normalizeModelPreferences(settingsSnapshot.value ?? config),
     [config, settingsSnapshot.value],
   )
-  const [draft, setDraft] = useState<ModelPreferencesConfig>(liveConfig)
-  const [dirty, setDirty] = useState(false)
-  const [conflict, setConflict] = useState(false)
-  const [saving, setSaving] = useState(false)
+  const [edits, setEdits] = useState<ModelPreferenceDraft | null>(null)
+  const [submitted, setSubmitted] = useState<ModelPreferenceDraft | null>(null)
+  const submittedPlan = submitted && planModelPreferencesSave(liveConfig, submitted)
+  const editBase = submittedPlan?.value ?? liveConfig
+  const plan = edits && planModelPreferencesSave(editBase, edits)
+  const draft = plan?.value ?? editBase
+  const saving = submitted !== null
+  const dirty = edits !== null || saving
   const [saveError, setSaveError] = useState<string | null>(null)
   const [saved, setSaved] = useState(false)
   const [catalog, setCatalog] = useState<ModelPreferenceCatalog>(EMPTY_CATALOG)
@@ -68,16 +72,6 @@ export function ModelPreferencesCard(props: ModelPreferencesCardProps) {
   const catalogRead = useRef(0)
   const [manualProvider, setManualProvider] = useState('')
   const [manualModel, setManualModel] = useState('')
-  const lastRevision = useRef(settingsSnapshot.revision)
-
-  useEffect(() => {
-    if (!dirty) setDraft(liveConfig)
-    if (lastRevision.current !== settingsSnapshot.revision) {
-      if (dirty) setConflict(true)
-      lastRevision.current = settingsSnapshot.revision
-    }
-  }, [dirty, liveConfig, settingsSnapshot.revision])
-
   const readCatalog = (): void => {
     const request = ++catalogRead.current
     setCatalogLoading(true)
@@ -120,29 +114,40 @@ export function ModelPreferencesCard(props: ModelPreferencesCardProps) {
   )
 
   const edit = (next: ModelPreferencesConfig): void => {
-    setDraft(normalizeModelPreferences(next))
-    setDirty(true)
+    setEdits(previous => editModelPreferences(editBase, normalizeModelPreferences(next), previous))
     setSaved(false)
     setSaveError(null)
   }
 
-  const persist = async (next: ModelPreferencesConfig): Promise<void> => {
+  const persist = async (pending: ModelPreferenceDraft): Promise<void> => {
     if (!settingsSnapshot.writable || saving) return
-    setSaving(true)
+    // Later edits start from the submitted preview and form a separate draft.
+    setSubmitted(pending)
+    setEdits(null)
     setSaved(false)
     setSaveError(null)
     try {
-      const accepted = await persistModelPreferencesConfig(settingsScope, next, settingsSnapshot.revision)
+      const operations = planModelPreferencesSave(liveConfig, pending).operations
+      const accepted = pending.reset
+        ? await persistModelPreferencesConfig(settingsScope, pending.value, settingsSnapshot.revision)
+        : operations.length === 0 || await settingsScope.mutate(operations, settingsSnapshot.revision)
       if (!accepted) throw new Error(t('settings.conflict'))
-      setDraft(normalizeModelPreferences(next))
-      setDirty(false)
-      setConflict(false)
       setSaved(true)
     } catch (reason) {
+      const live = normalizeModelPreferences(settingsScope.getSnapshot().value ?? config)
+      setEdits(later => mergeRefusedModelPreferences(live, pending, later))
       setSaveError(reason instanceof Error ? reason.message : t('settings.conflict'))
     } finally {
-      setSaving(false)
+      setSubmitted(null)
     }
+  }
+
+  const reset = (): void => {
+    const pending: ModelPreferenceDraft = { baseline: liveConfig, value: DEFAULT_MODEL_PREFERENCES, reset: true }
+    setEdits(pending)
+    setSaved(false)
+    setSaveError(null)
+    void persist(pending)
   }
 
   const pin = (key: ModelKey): void => {
@@ -187,7 +192,7 @@ export function ModelPreferencesCard(props: ModelPreferencesCardProps) {
       </header>
 
       {!settingsSnapshot.writable && <p className={styles.notice} role="status">{t('settings.readonly')}</p>}
-      {conflict && <p className={styles.error} role="alert">{t('settings.conflict')}</p>}
+      {(plan?.conflict || submittedPlan?.conflict) && <p className={styles.error} role="alert">{t('settings.conflict')}</p>}
       {saveError && <p className={styles.error} role="alert">{saveError}</p>}
 
       <section className={styles.section} aria-labelledby="model-preferences-pinned-title">
@@ -260,8 +265,8 @@ export function ModelPreferencesCard(props: ModelPreferencesCardProps) {
 
       <footer className={styles.footer}>
         <BaiModelAccess t={t} className={styles.secondaryButton} compact={false} />
-        <button type="button" className={styles.secondaryButton} disabled={saving} onClick={() => { const next = { ...DEFAULT_MODEL_PREFERENCES }; edit(next); void persist(next) }}>{t('settings.reset')}</button>
-        <button type="button" className={styles.primaryButton} disabled={!dirty || saving || !settingsSnapshot.writable} onClick={() => void persist(draft)}>{saving ? t('status.selecting') : t('settings.save')}</button>
+        <button type="button" className={styles.secondaryButton} disabled={saving} onClick={reset}>{t('settings.reset')}</button>
+        <button type="button" className={styles.primaryButton} disabled={!dirty || saving || !settingsSnapshot.writable} onClick={() => { if (edits) void persist(edits) }}>{saving ? t('status.selecting') : t('settings.save')}</button>
       </footer>
     </section>
   )

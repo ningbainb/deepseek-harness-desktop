@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { BaiModelAccess } from "./BaiModelAccess.js";
 import { DEFAULT_MODEL_PREFERENCES, MAX_PINNED_MODELS, PRIMARY_PROVIDER_ID, moveProvider, normalizeModelPreferences, providerIdsInOrder, sameModelKey, } from "../core/config.js";
 import styles from './model-preferences.module.css';
-import { persistModelPreferencesConfig } from "./persist-config.js";
+import { editModelPreferences, mergeRefusedModelPreferences, persistModelPreferencesConfig, planModelPreferencesSave } from "./persist-config.js";
 const EMPTY_CATALOG = { groups: [], failures: [] };
 function modelLabel(key) {
     return `${key.provider} / ${key.model}`;
@@ -16,10 +16,14 @@ export function ModelPreferencesCard(props) {
     const { config, settingsScope, loadCatalog, subscribeCatalogChanges, renderSlot, t } = props;
     const settingsSnapshot = useSyncExternalStore(listener => settingsScope.subscribe(listener), () => settingsScope.getSnapshot(), () => settingsScope.getSnapshot());
     const liveConfig = useMemo(() => normalizeModelPreferences(settingsSnapshot.value ?? config), [config, settingsSnapshot.value]);
-    const [draft, setDraft] = useState(liveConfig);
-    const [dirty, setDirty] = useState(false);
-    const [conflict, setConflict] = useState(false);
-    const [saving, setSaving] = useState(false);
+    const [edits, setEdits] = useState(null);
+    const [submitted, setSubmitted] = useState(null);
+    const submittedPlan = submitted && planModelPreferencesSave(liveConfig, submitted);
+    const editBase = submittedPlan?.value ?? liveConfig;
+    const plan = edits && planModelPreferencesSave(editBase, edits);
+    const draft = plan?.value ?? editBase;
+    const saving = submitted !== null;
+    const dirty = edits !== null || saving;
     const [saveError, setSaveError] = useState(null);
     const [saved, setSaved] = useState(false);
     const [catalog, setCatalog] = useState(EMPTY_CATALOG);
@@ -28,16 +32,6 @@ export function ModelPreferencesCard(props) {
     const catalogRead = useRef(0);
     const [manualProvider, setManualProvider] = useState('');
     const [manualModel, setManualModel] = useState('');
-    const lastRevision = useRef(settingsSnapshot.revision);
-    useEffect(() => {
-        if (!dirty)
-            setDraft(liveConfig);
-        if (lastRevision.current !== settingsSnapshot.revision) {
-            if (dirty)
-                setConflict(true);
-            lastRevision.current = settingsSnapshot.revision;
-        }
-    }, [dirty, liveConfig, settingsSnapshot.revision]);
     const readCatalog = () => {
         const request = ++catalogRead.current;
         setCatalogLoading(true);
@@ -70,32 +64,42 @@ export function ModelPreferencesCard(props) {
     const orderedProviders = useMemo(() => providerIdsInOrder(catalog.groups, draft), [catalog.groups, draft]);
     const providerById = useMemo(() => new Map(catalog.groups.map(group => [group.id, group])), [catalog.groups]);
     const edit = (next) => {
-        setDraft(normalizeModelPreferences(next));
-        setDirty(true);
+        setEdits(previous => editModelPreferences(editBase, normalizeModelPreferences(next), previous));
         setSaved(false);
         setSaveError(null);
     };
-    const persist = async (next) => {
+    const persist = async (pending) => {
         if (!settingsSnapshot.writable || saving)
             return;
-        setSaving(true);
+        // Later edits start from the submitted preview and form a separate draft.
+        setSubmitted(pending);
+        setEdits(null);
         setSaved(false);
         setSaveError(null);
         try {
-            const accepted = await persistModelPreferencesConfig(settingsScope, next, settingsSnapshot.revision);
+            const operations = planModelPreferencesSave(liveConfig, pending).operations;
+            const accepted = pending.reset
+                ? await persistModelPreferencesConfig(settingsScope, pending.value, settingsSnapshot.revision)
+                : operations.length === 0 || await settingsScope.mutate(operations, settingsSnapshot.revision);
             if (!accepted)
                 throw new Error(t('settings.conflict'));
-            setDraft(normalizeModelPreferences(next));
-            setDirty(false);
-            setConflict(false);
             setSaved(true);
         }
         catch (reason) {
+            const live = normalizeModelPreferences(settingsScope.getSnapshot().value ?? config);
+            setEdits(later => mergeRefusedModelPreferences(live, pending, later));
             setSaveError(reason instanceof Error ? reason.message : t('settings.conflict'));
         }
         finally {
-            setSaving(false);
+            setSubmitted(null);
         }
+    };
+    const reset = () => {
+        const pending = { baseline: liveConfig, value: DEFAULT_MODEL_PREFERENCES, reset: true };
+        setEdits(pending);
+        setSaved(false);
+        setSaveError(null);
+        void persist(pending);
     };
     const pin = (key) => {
         if (draft.pinnedModels.some(candidate => sameModelKey(candidate, key)))
@@ -126,12 +130,13 @@ export function ModelPreferencesCard(props) {
         setManualModel('');
     };
     const disabled = new Set(draft.disabledProviders);
-    return (_jsxs("section", { className: styles.card, "data-model-preferences-card": "true", children: [renderSlot('model-preferences.onboarding', {}), _jsxs("header", { className: styles.cardHeader, children: [_jsxs("div", { children: [_jsx("h3", { className: styles.title, children: t('settings.title') }), _jsx("p", { className: styles.description, children: t('settings.description') })] }), _jsx("span", { className: dirty ? styles.badgeDirty : styles.badge, children: dirty ? t('settings.unsaved') : saved ? t('settings.saved') : 'OK' })] }), !settingsSnapshot.writable && _jsx("p", { className: styles.notice, role: "status", children: t('settings.readonly') }), conflict && _jsx("p", { className: styles.error, role: "alert", children: t('settings.conflict') }), saveError && _jsx("p", { className: styles.error, role: "alert", children: saveError }), _jsxs("section", { className: styles.section, "aria-labelledby": "model-preferences-pinned-title", children: [_jsxs("div", { className: styles.sectionHeader, children: [_jsx("h4", { id: "model-preferences-pinned-title", children: t('settings.pinned') }), _jsxs("span", { children: [draft.pinnedModels.length, " / ", MAX_PINNED_MODELS] })] }), draft.pinnedModels.length === 0 && _jsx("p", { className: styles.muted, children: t('settings.pinnedEmpty') }), _jsx("div", { className: styles.pinnedList, children: draft.pinnedModels.map((key, index) => (_jsxs("div", { className: styles.pinnedRow, children: [_jsx("span", { className: styles.pinnedIndex, children: index + 1 }), _jsx("span", { className: styles.modelText, children: modelLabel(key) }), _jsx("button", { type: "button", className: styles.smallButton, disabled: index === 0, onClick: () => swapPinned(index, -1), "aria-label": t('settings.swapUp'), children: t('settings.swapUp') }), _jsx("button", { type: "button", className: styles.smallButton, disabled: index === draft.pinnedModels.length - 1, onClick: () => swapPinned(index, 1), "aria-label": t('settings.swapDown'), children: t('settings.swapDown') }), _jsx("button", { type: "button", className: styles.smallButton, onClick: () => unpin(key), children: t('settings.unpin') })] }, `${key.provider}\u0000${key.model}`))) }), _jsxs("div", { className: styles.manualPin, children: [_jsx("span", { className: styles.manualLabel, children: t('settings.manualPin') }), _jsx("input", { value: manualProvider, onChange: event => setManualProvider(event.target.value), placeholder: t('settings.modelInputProvider'), "aria-label": t('settings.modelInputProvider'), maxLength: 128 }), _jsx("input", { value: manualModel, onChange: event => setManualModel(event.target.value), placeholder: t('settings.modelInputName'), "aria-label": t('settings.modelInputName'), maxLength: 128 }), _jsx("button", { type: "button", className: styles.smallButton, disabled: draft.pinnedModels.length >= MAX_PINNED_MODELS, onClick: addManualPin, children: t('settings.add') })] })] }), _jsxs("section", { className: styles.section, "aria-labelledby": "model-preferences-providers-title", children: [_jsxs("div", { className: styles.sectionHeader, children: [_jsx("h4", { id: "model-preferences-providers-title", children: t('settings.providers') }), _jsx("button", { type: "button", className: styles.smallButton, onClick: readCatalog, disabled: catalogLoading, children: t('settings.reload') })] }), catalogLoading && _jsx("p", { className: styles.muted, role: "status", children: t('settings.loading') }), catalogError && _jsx("p", { className: styles.error, role: "alert", children: t('settings.catalogError') }), !catalogLoading && orderedProviders.length === 0 && _jsx("p", { className: styles.muted, children: t('settings.noProviders') }), _jsx("div", { className: styles.providerList, children: orderedProviders.map((provider, index) => {
+    return (_jsxs("section", { className: styles.card, "data-model-preferences-card": "true", children: [renderSlot('model-preferences.onboarding', {}), _jsxs("header", { className: styles.cardHeader, children: [_jsxs("div", { children: [_jsx("h3", { className: styles.title, children: t('settings.title') }), _jsx("p", { className: styles.description, children: t('settings.description') })] }), _jsx("span", { className: dirty ? styles.badgeDirty : styles.badge, children: dirty ? t('settings.unsaved') : saved ? t('settings.saved') : 'OK' })] }), !settingsSnapshot.writable && _jsx("p", { className: styles.notice, role: "status", children: t('settings.readonly') }), (plan?.conflict || submittedPlan?.conflict) && _jsx("p", { className: styles.error, role: "alert", children: t('settings.conflict') }), saveError && _jsx("p", { className: styles.error, role: "alert", children: saveError }), _jsxs("section", { className: styles.section, "aria-labelledby": "model-preferences-pinned-title", children: [_jsxs("div", { className: styles.sectionHeader, children: [_jsx("h4", { id: "model-preferences-pinned-title", children: t('settings.pinned') }), _jsxs("span", { children: [draft.pinnedModels.length, " / ", MAX_PINNED_MODELS] })] }), draft.pinnedModels.length === 0 && _jsx("p", { className: styles.muted, children: t('settings.pinnedEmpty') }), _jsx("div", { className: styles.pinnedList, children: draft.pinnedModels.map((key, index) => (_jsxs("div", { className: styles.pinnedRow, children: [_jsx("span", { className: styles.pinnedIndex, children: index + 1 }), _jsx("span", { className: styles.modelText, children: modelLabel(key) }), _jsx("button", { type: "button", className: styles.smallButton, disabled: index === 0, onClick: () => swapPinned(index, -1), "aria-label": t('settings.swapUp'), children: t('settings.swapUp') }), _jsx("button", { type: "button", className: styles.smallButton, disabled: index === draft.pinnedModels.length - 1, onClick: () => swapPinned(index, 1), "aria-label": t('settings.swapDown'), children: t('settings.swapDown') }), _jsx("button", { type: "button", className: styles.smallButton, onClick: () => unpin(key), children: t('settings.unpin') })] }, `${key.provider}\u0000${key.model}`))) }), _jsxs("div", { className: styles.manualPin, children: [_jsx("span", { className: styles.manualLabel, children: t('settings.manualPin') }), _jsx("input", { value: manualProvider, onChange: event => setManualProvider(event.target.value), placeholder: t('settings.modelInputProvider'), "aria-label": t('settings.modelInputProvider'), maxLength: 128 }), _jsx("input", { value: manualModel, onChange: event => setManualModel(event.target.value), placeholder: t('settings.modelInputName'), "aria-label": t('settings.modelInputName'), maxLength: 128 }), _jsx("button", { type: "button", className: styles.smallButton, disabled: draft.pinnedModels.length >= MAX_PINNED_MODELS, onClick: addManualPin, children: t('settings.add') })] })] }), _jsxs("section", { className: styles.section, "aria-labelledby": "model-preferences-providers-title", children: [_jsxs("div", { className: styles.sectionHeader, children: [_jsx("h4", { id: "model-preferences-providers-title", children: t('settings.providers') }), _jsx("button", { type: "button", className: styles.smallButton, onClick: readCatalog, disabled: catalogLoading, children: t('settings.reload') })] }), catalogLoading && _jsx("p", { className: styles.muted, role: "status", children: t('settings.loading') }), catalogError && _jsx("p", { className: styles.error, role: "alert", children: t('settings.catalogError') }), !catalogLoading && orderedProviders.length === 0 && _jsx("p", { className: styles.muted, children: t('settings.noProviders') }), _jsx("div", { className: styles.providerList, children: orderedProviders.map((provider, index) => {
                             const group = providerById.get(provider);
                             return (_jsxs("div", { className: styles.providerRow, children: [_jsxs("div", { className: styles.providerMain, children: [_jsx("span", { className: styles.providerName, children: group?.name || provider }), _jsx("code", { children: provider })] }), _jsxs("div", { className: styles.providerActions, children: [_jsx("button", { type: "button", className: styles.smallButton, disabled: index === 0 || (orderedProviders[0] === PRIMARY_PROVIDER_ID && index === 1), onClick: () => edit(moveProvider(draft, provider, -1, knownProviders)), "aria-label": t('settings.swapUp'), children: t('settings.swapUp') }), _jsx("button", { type: "button", className: styles.smallButton, disabled: provider === PRIMARY_PROVIDER_ID || index === orderedProviders.length - 1, onClick: () => edit(moveProvider(draft, provider, 1, knownProviders)), "aria-label": t('settings.swapDown'), children: t('settings.swapDown') }), _jsx("button", { type: "button", className: styles.toggleButton, "aria-pressed": !disabled.has(provider), onClick: () => edit({ ...draft, disabledProviders: disabled.has(provider) ? draft.disabledProviders.filter(id => id !== provider) : [...draft.disabledProviders, provider] }), children: disabled.has(provider) ? t('settings.enable') : t('settings.disable') })] }), group && _jsx("div", { className: styles.providerModels, children: group.models.map(model => {
                                             const key = { provider, model: model.id };
                                             const isPinned = draft.pinnedModels.some(candidate => sameModelKey(candidate, key));
                                             return (_jsxs("div", { className: styles.modelRow, children: [_jsx("span", { title: model.description, children: model.name || model.id }), _jsx("code", { children: model.id }), _jsx("button", { type: "button", className: styles.smallButton, disabled: !isPinned && draft.pinnedModels.length >= MAX_PINNED_MODELS, onClick: () => isPinned ? unpin(key) : pin(key), children: isPinned ? t('settings.unpin') : t('settings.pin') })] }, model.id));
                                         }) })] }, provider));
-                        }) })] }), _jsxs("footer", { className: styles.footer, children: [_jsx(BaiModelAccess, { t: t, className: styles.secondaryButton, compact: false }), _jsx("button", { type: "button", className: styles.secondaryButton, disabled: saving, onClick: () => { const next = { ...DEFAULT_MODEL_PREFERENCES }; edit(next); void persist(next); }, children: t('settings.reset') }), _jsx("button", { type: "button", className: styles.primaryButton, disabled: !dirty || saving || !settingsSnapshot.writable, onClick: () => void persist(draft), children: saving ? t('status.selecting') : t('settings.save') })] })] }));
+                        }) })] }), _jsxs("footer", { className: styles.footer, children: [_jsx(BaiModelAccess, { t: t, className: styles.secondaryButton, compact: false }), _jsx("button", { type: "button", className: styles.secondaryButton, disabled: saving, onClick: reset, children: t('settings.reset') }), _jsx("button", { type: "button", className: styles.primaryButton, disabled: !dirty || saving || !settingsSnapshot.writable, onClick: () => { if (edits)
+                            void persist(edits); }, children: saving ? t('status.selecting') : t('settings.save') })] })] }));
 }

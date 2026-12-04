@@ -167,6 +167,7 @@
         "same-session-broadcast-refresh",
         "compact-name-only-model-menu",
         "atomic-preference-save-checks-official-sdk-acceptance",
+        "model-preference-drafts-preserve-recent-models-and-edits-during-a-save",
         "bai-first-uses-official-accessible-provider-route-without-keyed-slot-takeover"
       ]
     },

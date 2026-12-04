@@ -70,6 +70,7 @@
 | 所有者与候选 | 结论和验证边界 |
 | --- | --- |
 | 桌面与手机会话模型的档位选择 | 同一模型的续选、新路由默认设置、推理菜单值投影归 shared/client/model-selection.ts。桌面选项排序及 ACP 分支、手机的会话联动与显示各自保留。 |
+| 模型偏好卡与近期模型记录 | 普通设置保存只生成已编辑字段的设置操作。模型选择仍写入近期记录，恢复默认保留显式清空记录的契约。 |
 | 本地浏览器路由的 `isLoopbackRequest`、`forbidden` | 七个包从 shared/host/loopback-request.ts 同步本地来源判定，检查 socket、Host、Sec-Fetch-Site 和可选 Origin。保留原导出。知识搜索的身份、记忆和任务路由的专用请求头，以及桌面主进程的 capability 继续由各端点核验。 |
 | AionUI 与 Git 图谱测试中的 `fakeCtx`、`fakeResponse`、`drive` | `ce0c9b10` 将路由注册、JSON 输出和 SSE 字符串写入捕获归到 shared/tests/host-route-fixture.ts。原始文件输出仍按 Buffer 验证，调用者继续检查拒绝响应、关闭事件及清理。两包共 38 项定向测试通过。 |
 | desktop-compat 的 `isLoopbackRequest`、`readJsonBody`、`writeJson`、`sendJson` | 会话导入、工作区打开在一个包内使用同一本地请求约束、带 nosniff 的响应及桌面 capability。请求体上限分别是 32 MiB 和 1 MiB，业务解码与 token 策略归各端点。ACP 与办公连接器共用同包 src/json-response.ts，按原顺序先写 no-store 响应头再序列化。ACP 仍校验签名原文和真实手势，办公连接器仍校验 owner 与专用请求头。 |

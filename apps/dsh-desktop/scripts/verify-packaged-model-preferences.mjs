@@ -193,7 +193,22 @@ async function configurePreferences(card) {
   assert.deepEqual(beforeDown.map(value => value.trim()), ['project-relay', 'deepseek-official', 'openai-codex'])
   await deepseekRow.getByRole('button', { name: '下移', exact: true }).click()
   await deepseekRow.getByRole('button', { name: '禁用', exact: true }).click()
-  await card.getByRole('button', { name: '保存', exact: true }).click()
+  const editedFields = request => {
+    const body = request.postDataJSON()
+    const args = body?.payload?.args
+    const mutation = args?.request ?? args ?? body
+    return mutation?.ops?.map(operation => operation.path?.[0]) ?? []
+  }
+  const [saveRequest] = await Promise.all([
+    card.page().waitForRequest(request => {
+      const path = new URL(request.url()).pathname
+      if (request.method() !== 'POST' || !/^(?:\/api\/settings|\/api\/dsh-web-ui-settings)\/mutate$/u.test(path)) return false
+      return editedFields(request).includes('pinnedModels')
+    }),
+    card.getByRole('button', { name: '保存', exact: true }).click(),
+  ])
+  assert.equal(editedFields(saveRequest).includes('recentModels'), false,
+    'saving edited pins and providers must leave recent model history to the model selector')
   await card.getByText('已保存', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
   return expectedPins
 }
