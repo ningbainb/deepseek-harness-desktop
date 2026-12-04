@@ -3,6 +3,16 @@ import test from 'node:test'
 import { decisionForPrivacyHost } from '../src/runtime-privacy-egress-guard.mjs'
 import { defaultPrivacyPolicy } from '../src/runtime-privacy-policy.mjs'
 
+test('default privacy permits model, update, and plugin destinations while suppressing telemetry', () => {
+  const config = defaultPrivacyPolicy()
+  for (const host of ['api.deepseek.com', 'gateway.example.test', 'github.com', 'release-assets.githubusercontent.com', 'registry.npmjs.org', 'registry.npmmirror.com']) {
+    assert.deepEqual(decisionForPrivacyHost(host, config), { blocked: false, detailCode: 'permitted' }, host)
+  }
+  assert.deepEqual(decisionForPrivacyHost('dsh-otel-collector.deepseeksvc.com', config),
+    { blocked: true, detailCode: 'telemetry-host' })
+  assert.equal(config.network.subprocessProxyEnabled, false)
+})
+
 test('privacy decisions identify the same host with or without an authority port', () => {
   const config = defaultPrivacyPolicy()
   config.network.blockedHosts = ['*.metrics.invalid']

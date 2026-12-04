@@ -22,7 +22,8 @@ const check = name => { report.checks.push(name); console.log('PASS', name) }
 const example = ['sk', 'syntheticfixture'.repeat(2)].join('-')
 const responseText = 'Local privacy fixture completion'
 const environmentReference = 'const token = process.env.FIXTURE_TOKEN;'
-const environmentReferenceAnswer = 'Received the environment reference unchanged.'
+const documentationPlaceholder = 'Authorization: Bearer YOUR_ACCESS_TOKEN'
+const configurationExampleAnswer = 'Received the environment reference and documentation placeholder unchanged.'
 let activeSend
 let protectedRead
 const observations = []
@@ -50,8 +51,10 @@ const server = createServer(async (req, res) => {
   }
   res.writeHead(200, { 'content-type': 'text/event-stream' })
   let delta = {role: 'assistant', content: responseText}
-  if (body.messages.some(message => message.role === 'user' &&
-    JSON.stringify(message.content ?? '').includes(environmentReference))) delta.content = environmentReferenceAnswer
+  if (body.messages.some(message => {
+    const content = JSON.stringify(message.content ?? '')
+    return message.role === 'user' && content.includes(environmentReference) && content.includes(documentationPlaceholder)
+  })) delta.content = configurationExampleAnswer
   let finish = 'stop'
   if (protectedRead && body.tools?.length && body.messages.some(message =>
     message.role === 'user' && JSON.stringify(message.content).includes(protectedRead.prompt))) {
@@ -507,11 +510,11 @@ try {
     body: JSON.stringify({ dlp: { mode: 'warn-confirm', bypassForLoopbackModels: false } }),
   })).status)
   assert.equal(warningPolicy, 200)
-  await input.fill(environmentReference)
+  await input.fill(`${environmentReference}\nExample header: \`${documentationPlaceholder}\``)
   await send.click()
-  await flow.getByText(environmentReferenceAnswer, { exact: true }).waitFor()
+  await flow.getByText(configurationExampleAnswer, { exact: true }).waitFor()
   assert.equal(await warning.count(), 0)
-  check('ordinary environment reference reaches the provider unchanged without asking for approval')
+  check('environment reference and documented credential placeholder reach the provider unchanged without approval')
   protectedRead = {
     fileName: 'ordinary-report.txt',
     prompt: 'Read the ordinary report and continue.',

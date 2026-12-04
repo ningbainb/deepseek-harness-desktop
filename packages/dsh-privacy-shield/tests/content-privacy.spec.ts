@@ -68,6 +68,24 @@ describe('content privacy', () => {
   ])('continues screening literal values in %s', text => {
     expect(scanDlp(text)).toMatchObject([{ rule: 'apiKeys' }])
   })
+  it.each([
+    'Show how to use `Authorization: Bearer YOUR_ACCESS_TOKEN` in the README.',
+    '{apiKey: "YOUR_API_KEY", password: "YOUR_PASSWORD"}',
+    'secret: YOUR_CLIENT_SECRET',
+  ])('keeps an exact documentation placeholder intact in %s', text => {
+    expect(scanDlp(text)).toEqual([])
+  })
+  it.each([
+    'Authorization: Bearer YOUR_ACCESS_TOKEN_abc123',
+    'Authorization: "Bearer YOUR_ACCESS_TOKEN more"',
+    'password: YOUR_PASSWORD!abc123',
+    'password: "YOUR_PASSWORD;abc123"',
+    'password: YOUR_PASSWORD`abc123',
+    'apiKey: sk-' + 'privacyfixture'.repeat(3),
+    'secret: exampleSecret12345',
+  ])('continues screening complete or suffixed credential values in %s', text => {
+    expect(scanDlp(text)).toMatchObject([{ rule: 'apiKeys' }])
+  })
   it('passes prose that describes an isolated PEM header or footer', () => {
     expect(scanDlp('Explain the literal -----BEGIN PRIVATE KEY----- marker and keep these instructions.')).toEqual([])
     expect(scanDlp('Compare -----BEGIN PRIVATE KEY----- with -----END PRIVATE KEY----- in the manual.')).toEqual([])
