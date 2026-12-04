@@ -308,6 +308,15 @@ test('Runtime stream handlers stay registered until every renderer is gone', asy
   assert.match(source, /app\.on\('quit', finalizeRendererIpc\)/u)
 })
 
+test('terminal shutdown stops updates before draining telemetry', async () => {
+  const source = await readFile(new URL('../src/electron-app.mjs', import.meta.url), 'utf8')
+  const start = source.indexOf('disposeResources: async () => {')
+  const disposal = source.slice(start, source.indexOf('let rendererIpcFinalized = false', start))
+  const stopUpdater = disposal.indexOf('updateController?.dispose()')
+  const stopTelemetry = disposal.indexOf('productTelemetry.shutdown()')
+  assert.ok(stopUpdater >= 0 && stopTelemetry > stopUpdater)
+})
+
 test('failed quit keeps every window available and never claims a completed exit', async () => {
   const calls = []
   await assert.rejects(completeDesktopQuit({

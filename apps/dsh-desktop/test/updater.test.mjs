@@ -25,6 +25,7 @@ import {
 } from '../src/electron-app.mjs'
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
+const routedAsset = 'https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v1.1.0/DeepSeek-Harness-Desktop-Setup-1.1.0-x64.exe'
 
 test('Windows updater retains the exact running install directory instead of falling back to C', () => {
   const updater = new EventEmitter()
@@ -274,7 +275,7 @@ test('a routed download fails only after the provider is restored and then admit
   const downloadStarted = Promise.withResolvers()
   const downloadFinished = Promise.withResolvers()
   const provider = {
-    resolveFiles: () => [{ url: new URL('https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v1.1.0/DeepSeek-Harness-Desktop-Setup-1.1.0-x64.exe') }],
+    resolveFiles: () => [{ url: new URL(routedAsset) }],
   }
   const originalResolveFiles = provider.resolveFiles
   const updater = new FakeUpdater()
@@ -588,6 +589,34 @@ test('installer launch timeout restores the runtime instead of leaving a stopped
   harness.controller.dispose()
 })
 
+test('closing the updater while publishing installer launch prevents the SDK handoff', async () => {
+  const { controller, updater } = createHarness()
+  await controller.check({ manual: true })
+  updater.emit('update-available', { version: '1.1.0' })
+  updater.emit('update-downloaded', { version: '1.1.0' })
+  let installingStates = 0
+  controller.on('status', state => {
+    if (state.phase === 'installing' && ++installingStates === 2) controller.dispose()
+  })
+
+  assert.equal(await controller.install(), false)
+  assert.equal(installingStates, 2)
+  assert.equal(updater.installs, 0)
+})
+
+test('a progress observer that closes the updater cannot restore the taskbar progress', async () => {
+  const { controller, updater, progress } = createHarness()
+  await controller.check()
+  updater.emit('update-available', { version: '1.1.0' })
+  controller.on('status', state => {
+    if (state.phase === 'downloading' && state.percent === 50) controller.dispose()
+  })
+
+  updater.emit('download-progress', { percent: 50 })
+
+  assert.deepEqual(progress, [0, -1])
+})
+
 test('manual no-update result is visible while automatic errors stay hidden', async () => {
   const harness = createHarness()
   await harness.controller.check({ manual: true })
@@ -648,6 +677,51 @@ test('a pending automatic cooldown read cannot supersede a manual check', async 
   updater.emit('update-not-available')
   assert.equal(controller.getStatus().phase, 'current')
   assert.equal(controller.getStatus().visible, true)
+})
+
+test('disposing the updater prevents a pending cooldown read from starting a check', async () => {
+  const cooldown = Promise.withResolvers()
+  const attempts = []
+  const { controller, updater, states } = createHarness({ scheduleStore: {
+    shouldCheck: () => cooldown.promise,
+    recordAttempt: channel => attempts.push(channel),
+  } })
+  const pending = controller.check()
+  controller.dispose()
+  cooldown.resolve(true)
+
+  assert.equal(await pending, false)
+  assert.equal(await controller.check({ manual: true }), false)
+  assert.equal(updater.checks, 0)
+  assert.deepEqual(states, [])
+  assert.deepEqual(attempts, [])
+})
+
+test('disposing the updater during a routed probe prevents the SDK download from starting', async () => {
+  const updater = new FakeUpdater()
+  const probeStarted = Promise.withResolvers()
+  const probeFinished = Promise.withResolvers()
+  const provider = {
+    resolveFiles: () => [{ url: new URL(routedAsset) }],
+  }
+  updater.updateInfoAndProvider = { provider }
+  const originalResolveFiles = provider.resolveFiles
+  const downloadRouter = new UpdateDownloadRouter({ updater, mirrors: [], probe: () => {
+    probeStarted.resolve()
+    return probeFinished.promise
+  } })
+  const { controller, states } = createHarness({ updater, downloadRouter })
+  await controller.check({ manual: true })
+  updater.emit('update-available', { version: '1.1.0' })
+  await probeStarted.promise
+  controller.dispose()
+  const stateCount = states.length
+  probeFinished.resolve({ ok: true, elapsedMs: 1 })
+  await tick()
+
+  assert.equal(updater.downloads, 0)
+  assert.equal(provider.resolveFiles, originalResolveFiles)
+  assert.equal(states.length, stateCount)
 })
 
 test('joining an automatic check manually keeps its terminal result visible', async t => {

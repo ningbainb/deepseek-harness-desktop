@@ -276,23 +276,19 @@ export class UpdateDownloadRouter {
     this.log = log
   }
 
-  async downloadUpdate(info, { onSource = () => {}, onRetry = () => {} } = {}) {
+  async downloadUpdate(info, { onSource = () => {}, onRetry = () => {}, signal } = {}) {
+    signal?.throwIfAborted()
     const provider = this.updater?.updateInfoAndProvider?.provider
-    if (!provider || typeof provider.resolveFiles !== 'function') {
+    const ownResolveFiles = provider?.resolveFiles
+    const resolveOfficialFiles = typeof ownResolveFiles === 'function' ? ownResolveFiles.bind(provider) : undefined
+    const officialAsset = resolveOfficialFiles?.(info).find((file) => parseGitHubReleaseAsset(file.url))
+    if (!officialAsset) {
       onSource(OFFICIAL_UPDATE_SOURCE)
+      signal?.throwIfAborted()
       return this.updater.downloadUpdate()
     }
 
     const hadOwnResolveFiles = Object.hasOwn(provider, 'resolveFiles')
-    const ownResolveFiles = provider.resolveFiles
-    const resolveOfficialFiles = provider.resolveFiles.bind(provider)
-    const officialFiles = resolveOfficialFiles(info)
-    const officialAsset = officialFiles.find((file) => parseGitHubReleaseAsset(file.url))
-    if (!officialAsset) {
-      onSource(OFFICIAL_UPDATE_SOURCE)
-      return this.updater.downloadUpdate()
-    }
-
     const sources = await rankUpdateSources({
       officialUrl: officialAsset.url,
       mirrors: this.mirrors,
@@ -300,14 +296,18 @@ export class UpdateDownloadRouter {
       route: this.getDownloadRoute(),
       preferCdn: Boolean(this.preferCdn()),
     })
+    signal?.throwIfAborted()
     try {
       for (const [index, source] of sources.entries()) {
+        signal?.throwIfAborted()
         provider.resolveFiles = (nextInfo) => rewriteResolvedFiles(resolveOfficialFiles(nextInfo), source)
         onSource({ ...source, attempt: index + 1, total: sources.length })
         this.log(`[updater] download source ${source.label} (${index + 1}/${sources.length})`)
+        signal?.throwIfAborted()
         try {
           return await this.updater.downloadUpdate()
         } catch (error) {
+          signal?.throwIfAborted()
           if (index === sources.length - 1) throw error
           onRetry(error)
           this.log(`[updater] source ${source.label} failed, switching to fallback`)

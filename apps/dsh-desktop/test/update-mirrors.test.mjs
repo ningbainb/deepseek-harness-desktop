@@ -292,6 +292,39 @@ test('download router preserves checksums, tries GitHub before opt-in mirrors, a
   assert.equal(provider.resolveFiles, originalResolveFiles)
 })
 
+test('closing the download owner prevents fallback after the in-flight source fails', async () => {
+  const sourceStarted = Promise.withResolvers()
+  const sourceFinished = Promise.withResolvers()
+  const owner = new AbortController()
+  const reason = new Error('update controller disposed')
+  const provider = { resolveFiles: () => [{ url: new URL(OFFICIAL_ASSET) }] }
+  const originalResolveFiles = provider.resolveFiles
+  const updater = { updateInfoAndProvider: { provider }, downloadUpdate() {
+    sourceStarted.resolve()
+    return sourceFinished.promise
+  } }
+  const router = new UpdateDownloadRouter({
+    updater,
+    mirrors: [{ id: 'fast', label: 'Fast mirror', prefix: 'https://fast.example/' }],
+    probe: async () => ({ ok: true, elapsedMs: 1 }),
+  })
+  const sources = []
+  const retries = []
+  const task = router.downloadUpdate({}, {
+    signal: owner.signal,
+    onSource: source => sources.push(source.id),
+    onRetry: error => retries.push(error),
+  })
+  await sourceStarted.promise
+  owner.abort(reason)
+  sourceFinished.reject(new Error('transport closed'))
+
+  await assert.rejects(task, error => error === reason)
+  assert.deepEqual(sources, ['github'])
+  assert.deepEqual(retries, [])
+  assert.equal(provider.resolveFiles, originalResolveFiles)
+})
+
 test('supports Cloudflare R2 direct /releases/ URLs and region-aware CDN vs GitHub ordering', async () => {
   const r2Mirrors = parseUpdateMirrors('https://cdn.example.com/releases/')
   assert.deepEqual(r2Mirrors, [{

@@ -3254,11 +3254,13 @@ export async function startElectronApp(metadata) {
     startRuntime: () => runtimeProvider.start(),
     log: (message) => logStore.append(`[shutdown] ${message}`),
     disposeResources: async () => {
-      productMetrics.recordSessionEnd()
-      await productTelemetry.shutdown()
       const disposers = [
         () => updateController?.dispose(),
         () => updateController?.off('status', publishUpdateStatus),
+        () => {
+          productMetrics.recordSessionEnd()
+          return productTelemetry.shutdown()
+        },
         removeUpdateSurface,
         removeSettingsWindow,
         removeStarPromptSurface,

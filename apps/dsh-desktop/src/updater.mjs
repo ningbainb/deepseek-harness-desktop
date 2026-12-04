@@ -75,6 +75,9 @@ function asErrorMessage(error) {
 }
 
 export class DesktopUpdateController extends EventEmitter {
+  // One controller owns the updater for one Desktop process lifetime.
+  #lifetime
+
   constructor({
     updater,
     getWindow,
@@ -126,7 +129,6 @@ export class DesktopUpdateController extends EventEmitter {
     this.updateAttempt = undefined
     this.updateStage = 'unknown'
     this.lastDiagnosticTransition = undefined
-    this.started = false
     this.startupTimer = undefined
     this.intervalTimer = undefined
     this.installTimer = undefined
@@ -136,8 +138,8 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   start() {
-    if (!this.enabled || this.started) return
-    this.started = true
+    if (!this.enabled || this.#lifetime) return
+    this.#lifetime = new AbortController()
     this.updater.autoDownload = false
     this.updater.autoInstallOnAppQuit = false
     this.#configureUpdateChannel()
@@ -158,6 +160,9 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   dispose() {
+    this.#lifetime ??= new AbortController()
+    if (this.#lifetime.signal.aborted) return
+    this.#lifetime.abort(new Error('update controller disposed'))
     this.installPreparationAbort?.abort(new Error('update preparation disposed'))
     if (this.startupTimer) this.clearTimeoutFn(this.startupTimer)
     if (this.intervalTimer) this.clearIntervalFn(this.intervalTimer)
@@ -166,7 +171,11 @@ export class DesktopUpdateController extends EventEmitter {
     this.installPreparationTimer = undefined
     for (const [event, listener] of this.listeners) this.updater?.removeListener(event, listener)
     this.listeners = []
-    this.started = false
+    this.checking = false
+    this.downloading = false
+    this.manualCheck = false
+    this.updateAttempt = undefined
+    this.pendingCheck = undefined
     this.installing = false
     this.installOperation = undefined
     this.installTimer = undefined
@@ -174,6 +183,8 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async check({ manual = false } = {}) {
+    const signal = this.#lifetime?.signal
+    if (signal?.aborted) return false
     if (!this.enabled) {
       if (manual) {
         this.#publish({
@@ -184,6 +195,7 @@ export class DesktopUpdateController extends EventEmitter {
       }
       return false
     }
+    if (!signal) return false
     if (this.checking || this.downloading || this.installing || this.status.phase === 'ready') {
       if (manual) {
         if (this.checking) this.manualCheck = true
@@ -196,7 +208,7 @@ export class DesktopUpdateController extends EventEmitter {
       const channel = this.updateChannel
       const allowed = await this.#schedule('shouldCheck', channel)
       // A manual or scheduled check may have started (and even finished) during this read.
-      if (this.updateAttempt !== previousAttempt) return false
+      if (signal.aborted || this.updateAttempt !== previousAttempt) return false
       if (channel !== this.updateChannel) return this.check()
       if (allowed === false) {
         this.#appendDiagnostic('[updater] automatic check deferred by persistent cooldown')
@@ -204,6 +216,7 @@ export class DesktopUpdateController extends EventEmitter {
       }
       let online = true
       try { online = this.isOnline() !== false } catch { online = true }
+      if (signal.aborted) return false
       if (!online) {
         void this.#schedule('deferOffline', channel)
         this.#appendDiagnostic('[updater] automatic check deferred while system is offline')
@@ -216,13 +229,16 @@ export class DesktopUpdateController extends EventEmitter {
     const attempt = this.updateAttempt
     this.updateStage = 'check'
     this.#configureUpdateChannel(attempt.channel)
-    this.#recordAttemptCadence('recordAttempt')
     this.#publish({ phase: 'checking', visible: manual })
+    if (signal.aborted) return false
     this.#appendDiagnostic(`[updater] checking from ${this.currentVersion}`)
+    if (signal.aborted) return false
+    this.#recordAttemptCadence('recordAttempt')
     try {
+      signal.throwIfAborted()
       this.pendingCheck = this.updater.checkForUpdates()
       await this.pendingCheck
-      return true
+      return !signal.aborted
     } catch (error) {
       if (this.checking && this.updateAttempt === attempt) await this.#handleError(error)
       return false
@@ -236,7 +252,7 @@ export class DesktopUpdateController extends EventEmitter {
     if (!this.checking || attempt.channel === this.updateChannel) return false
     // electron-updater shares its pending promise. Wait until it releases the old feed.
     const retry = () => {
-      if (!this.started || !this.checking || this.updateAttempt !== attempt) return
+      if (!this.checking || this.updateAttempt !== attempt) return
       this.checking = false
       if (!this.manualCheck) this.#publish({ phase: 'idle', visible: false })
       void this.check({ manual: this.manualCheck })
@@ -252,6 +268,7 @@ export class DesktopUpdateController extends EventEmitter {
 
   async #handleAvailable(info) {
     if (!this.checking || this.#retryChangedChannel()) return
+    const { signal } = this.#lifetime
     const attempt = this.updateAttempt
     const decision = evaluateUpdateForChannel({
       currentVersion: this.currentVersion,
@@ -282,8 +299,10 @@ export class DesktopUpdateController extends EventEmitter {
       percent: 0,
       visible: false,
     })
+    if (signal.aborted) return
     this.#setProgress(0)
     try {
+      signal.throwIfAborted()
       const onSource = (source) => {
         if (!this.downloading || this.updateAttempt !== attempt) return
         attempt.source = source?.id === 'github' ? 'github' : source?.id ? 'configured_mirror' : 'unknown'
@@ -296,7 +315,7 @@ export class DesktopUpdateController extends EventEmitter {
         this.#logUpdateDiagnostic('retrying', error)
         this.#appendDiagnostic(`[updater] ${asErrorMessage(error)}; retrying another source`)
       }
-      if (this.downloadRouter) await this.downloadRouter.downloadUpdate(info, { onSource, onRetry })
+      if (this.downloadRouter) await this.downloadRouter.downloadUpdate(info, { onSource, onRetry, signal })
       else await this.updater.downloadUpdate()
     } catch (error) {
       if (this.downloading && this.updateAttempt === attempt) await this.#handleError(error, true)
@@ -337,7 +356,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async install() {
-    if (!this.enabled || this.status.phase !== 'ready' || this.installing) return false
+    if (!this.enabled || this.#lifetime?.signal.aborted || this.status.phase !== 'ready' || this.installing) return false
     this.installing = true
     const installOperation = {}
     this.installOperation = installOperation
@@ -399,6 +418,7 @@ export class DesktopUpdateController extends EventEmitter {
       if (!this.installing || this.installOperation !== installOperation) return false
       this.updateStage = 'install'
       this.#publish({ ...this.status, phase: 'installing' })
+      if (this.installOperation !== installOperation) return false
       this.updater.quitAndInstall(false, true)
       if (!this.installing || this.installOperation !== installOperation) return false
       this.installTimer = this.setTimeoutFn(() => {
@@ -459,7 +479,7 @@ export class DesktopUpdateController extends EventEmitter {
    * panel the user explicitly closed.
    */
   dismiss() {
-    if (this.status.visible !== true) return false
+    if (this.#lifetime?.signal.aborted || this.status.visible !== true) return false
     this.#publish({ ...this.status, visible: false })
     return true
   }
@@ -471,7 +491,7 @@ export class DesktopUpdateController extends EventEmitter {
   setUpdateChannel(channel) {
     this.updateChannel = normalizeUpdateChannel(channel)
     // The provider may read these mutable settings again after a network await.
-    if (this.updater && !this.checking && !this.pendingCheck && !this.downloading && !this.installing) this.#configureUpdateChannel()
+    if (this.updater && !this.#lifetime?.signal.aborted && !this.checking && !this.pendingCheck && !this.downloading && !this.installing) this.#configureUpdateChannel()
     return updateChannelConfiguration(this.updateChannel)
   }
 
@@ -496,6 +516,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   #publish(status, error) {
+    if (this.#lifetime?.signal.aborted) return
     const update = this.#logUpdateDiagnostic(status.phase, error)
     this.status = Object.freeze({ currentVersion: this.currentVersion, ...status, ...(update ? { update } : {}) })
     emitBestEffort(this, 'status', [this.getStatus()], (error) => {
@@ -523,12 +544,15 @@ export class DesktopUpdateController extends EventEmitter {
       if (typeof action !== 'function') return undefined
       return await action.apply(this.scheduleStore, argumentsList)
     } catch (error) {
-      this.#appendDiagnostic(`[updater] update schedule ${method} failed: ${error instanceof Error ? error.name : 'unknown'}`)
+      if (!this.#lifetime?.signal.aborted) {
+        this.#appendDiagnostic(`[updater] update schedule ${method} failed: ${error instanceof Error ? error.name : 'unknown'}`)
+      }
       return undefined
     }
   }
 
   #setProgress(value) {
+    if (value !== -1 && this.#lifetime?.signal.aborted) return
     try {
       const window = this.getWindow?.()
       if (window && !window.isDestroyed?.()) window.setProgressBar?.(value)
