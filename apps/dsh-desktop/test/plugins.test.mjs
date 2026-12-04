@@ -8,7 +8,7 @@ import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
-import { BUILTIN_BUNDLES, DESKTOP_PLUGIN_COMPAT_PACKAGES } from '../src/profile.mjs'
+import { BUILTIN_BUNDLES, DESKTOP_PLUGIN_COMPAT_PACKAGES, setAgentTeamProfileEnabled } from '../src/profile.mjs'
 import { createHostCompatibility } from '../src/extensions/plugin-compatibility.mjs'
 import {
   DESKTOP_PLUGINS_LOCK_SCHEMA_VERSION,
@@ -454,7 +454,7 @@ test('prepared updates apply exact offline versions and can restore the previous
     name: 'dsh-profile-desktop',
     private: true,
     dependencies: { [packageName]: '1.2.3' },
-    dsh: { profile: { bundles: [...BUILTIN_BUNDLES, packageName] } },
+    dsh: { profile: { bundles: [...BUILTIN_BUNDLES, packageName], desktopAgentTeamEnabled: true, customOption: { retained: 1 } } },
   }
   const calls = []
   try {
@@ -496,7 +496,9 @@ test('prepared updates apply exact offline versions and can restore the previous
     assert.deepEqual(calls[0], ['add', `${packageName}@2.0.0`, '--save-exact', '--offline'])
     assert.equal(transaction.result.previousVersion, '1.2.3')
     assert.equal(transaction.result.version, '2.0.0')
-    assert.equal(JSON.parse(await readFile(manifestPath, 'utf8')).dependencies[packageName], '2.0.0')
+    const installed = JSON.parse(await readFile(manifestPath, 'utf8'))
+    assert.equal(installed.dependencies[packageName], '2.0.0')
+    assert.deepEqual(installed.dsh.profile, oldManifest.dsh.profile)
 
     assert.equal(await transaction.rollback(), true)
     assert.deepEqual(JSON.parse(await readFile(manifestPath, 'utf8')), oldManifest)
@@ -882,7 +884,7 @@ test('startup reconciliation disables explicit incompatibilities and preserves u
       name: 'dsh-profile-desktop',
       private: true,
       dependencies: { [incompatible]: '2.0.0', [unknown]: '1.0.0' },
-      dsh: { profile: { bundles: [...BUILTIN_BUNDLES, incompatible, unknown] } },
+      dsh: { profile: { bundles: [...BUILTIN_BUNDLES, incompatible, unknown], desktopAgentTeamEnabled: true } },
     }))
     for (const [name, packageManifest] of [
       [incompatible, {
@@ -911,10 +913,54 @@ test('startup reconciliation disables explicit incompatibilities and preserves u
     assert.equal(manifest.dependencies[incompatible], '2.0.0')
     assert.equal(manifest.dsh.profile.bundles.includes(incompatible), false)
     assert.equal(manifest.dsh.profile.bundles.includes(unknown), true)
+    assert.equal(manifest.dsh.profile.desktopAgentTeamEnabled, true)
     assert.equal((await manager.reconcileCompatibility()).changed, false)
   } finally {
     await rm(profileDir, { recursive: true, force: true })
   }
+})
+
+for (const operation of ['reconcileCompatibility', 'enterSafeMode']) {
+  test(`${operation} preserves a profile edited while preparing a plugin change`, async t => {
+    const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-profile-conflict-'))
+    t.after(() => rm(profileDir, { recursive: true, force: true }))
+    const name = '@community/incompatible'
+    const packageDir = join(profileDir, 'node_modules', name)
+    const manifestPath = join(profileDir, 'package.json')
+    await mkdir(packageDir, { recursive: true })
+    await writeFile(join(packageDir, 'package.json'), JSON.stringify({
+      name, version: '2.0.0', dsh: { bundle: { patch: './cordis.patch.yml' }, compatibility: { desktop: '>=0.2.0' } },
+    }))
+    await writeFile(manifestPath, JSON.stringify({
+      name: 'dsh-profile-desktop', dependencies: { [name]: '2.0.0' }, dsh: { profile: { bundles: [name] } },
+    }))
+    const manager = new PluginManager({
+      profileDir, pnpmCli: 'pnpm.mjs', hostCompatibility,
+      beforeMutation: () => setAgentTeamProfileEnabled({ profileDir, enabled: true }),
+    })
+
+    await assert.rejects(manager[operation](), /plugin profile changed/u)
+
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+    assert.deepEqual(manifest.dependencies, { [name]: '2.0.0' })
+    assert.deepEqual(manifest.dsh.profile, { bundles: [name], desktopAgentTeamEnabled: true })
+  })
+}
+
+test('safe mode rollback preserves a newer profile preference', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-safe-mode-rollback-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const manifestPath = join(profileDir, 'package.json')
+  const name = '@community/example'
+  await writeFile(manifestPath, JSON.stringify({ dependencies: { [name]: '1.0.0' }, dsh: { profile: { bundles: [name] } } }))
+  const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {} })
+  const transaction = await manager.enterSafeMode()
+  await setAgentTeamProfileEnabled({ profileDir, enabled: true })
+
+  await assert.rejects(transaction.rollback(), /plugin profile changed during restore/u)
+
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  assert.deepEqual(manifest.dsh.profile, { bundles: [], desktopAgentTeamEnabled: true })
 })
 
 test('startup compatibility inspection never changes enabled bundles and tolerates unreadable package manifests', async () => {
@@ -1233,7 +1279,7 @@ test('plugin manager serializes installs and protects built-ins', async () => {
       name: 'dsh-profile-desktop',
       private: true,
       dependencies: {},
-      dsh: { profile: { bundles: [...BUILTIN_BUNDLES] } },
+      dsh: { profile: { bundles: [...BUILTIN_BUNDLES], desktopAgentTeamEnabled: true } },
     }))
     const runner = async ({ args }) => {
       active += 1
@@ -1262,6 +1308,7 @@ test('plugin manager serializes installs and protects built-ins', async () => {
     const manifest = JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8'))
     assert.ok(manifest.dsh.profile.bundles.includes('@community/first'))
     assert.ok(manifest.dsh.profile.bundles.includes('@community/second'))
+    assert.equal(manifest.dsh.profile.desktopAgentTeamEnabled, true)
   } finally {
     await rm(profileDir, { recursive: true, force: true })
   }

@@ -291,6 +291,15 @@ async function readManifest(profileDir) {
   return JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8'))
 }
 
+function getProfileBundles(manifest) {
+  return manifest.dsh?.profile?.bundles ?? []
+}
+
+function setProfileBundles(manifest, bundles) {
+  const dsh = manifest.dsh ?? {}
+  manifest.dsh = { ...dsh, profile: { ...dsh.profile, bundles: [...bundles] } }
+}
+
 async function readInstalledManifest(profileDir, name) {
   try {
     return JSON.parse(await readFile(
@@ -647,16 +656,12 @@ export class PluginManager {
         }
       }
       const manifest = await readManifest(staged.stageDir)
-      const profile = manifest.dsh?.profile ?? {}
-      const bundles = new Set(profile.bundles ?? [])
+      const bundles = new Set(getProfileBundles(manifest))
       for (const item of items) {
         if (enabledNames === undefined || enabledNames.has(item.name)) bundles.add(item.name)
         else bundles.delete(item.name)
       }
-      manifest.dsh = {
-        ...(manifest.dsh ?? {}),
-        profile: { ...profile, bundles: [...bundles] },
-      }
+      setProfileBundles(manifest, bundles)
       await writeManifest(staged.stageDir, manifest)
       await staged.markDependenciesResolved()
       await this.#validateRuntimeGraph(staged.stageDir)
@@ -778,7 +783,7 @@ export class PluginManager {
     return this.#enqueue(() => captureProfileSnapshot(this.profileDir))
   }
 
-  restoreSnapshot(snapshot, { reason = 'manual-restore', expectedProfile } = {}) {
+  restoreSnapshot(snapshot, { reason = 'manual-restore', expectedProfile, onProfileWrite } = {}) {
     if (
       snapshot === null
       || typeof snapshot !== 'object'
@@ -789,7 +794,7 @@ export class PluginManager {
     }
     return this.#enqueue(async () => {
       await this.beforeMutation({ type: 'restore', reason })
-      await this.#restoreProfileTransaction(snapshot, expectedProfile)
+      await this.#restoreProfileTransaction(snapshot, expectedProfile, onProfileWrite)
       this.updateStates.clear()
       return true
     })
@@ -995,12 +1000,14 @@ export class PluginManager {
     })
   }
 
-  async #restoreProfileSnapshot(snapshot, { verifyAfterInstall = false } = {}) {
+  async #restoreProfileSnapshot(snapshot, { verifyAfterInstall = false, previousLock, onProfileWrite } = {}) {
     const manifestPath = join(this.profileDir, 'package.json')
     const lockPath = join(this.profileDir, 'pnpm-lock.yaml')
     await writeFileAtomic(manifestPath, snapshot.manifest, { mode: 0o666 })
+    onProfileWrite?.({ manifest: snapshot.manifest, lock: previousLock })
     if (snapshot.lock === undefined) await rm(lockPath, { force: true })
     else await writeFileAtomic(lockPath, snapshot.lock, { mode: 0o666 })
+    onProfileWrite?.(snapshot)
     await this.#runPnpm(snapshot.lock === undefined
       ? ['install', '--offline', '--lockfile=false']
       : ['install', '--offline', '--frozen-lockfile'])
@@ -1017,15 +1024,47 @@ export class PluginManager {
     else await writeFileAtomic(lockPath, snapshot.lock, { mode: 0o666 })
   }
 
-  #restoreProfileTransaction(snapshot, expectedProfile) {
+  #restoreProfileTransaction(snapshot, expectedProfile, onProfileWrite) {
     return runOrderedFileTransaction(join(this.profileDir, 'package.json'), async () => {
-      if (expectedProfile !== undefined) {
+      let previousLock
+      if (expectedProfile !== undefined || onProfileWrite !== undefined) {
         const current = await captureProfileSnapshot(this.profileDir)
-        if (!sameProfileSnapshot(current, expectedProfile)) {
+        if (expectedProfile !== undefined && !sameProfileSnapshot(current, expectedProfile)) {
           throw new RestoreProfileConflict('plugin profile changed during restore')
         }
+        previousLock = current.lock
       }
-      await this.#restoreProfileSnapshot(snapshot, { verifyAfterInstall: expectedProfile !== undefined })
+      await this.#restoreProfileSnapshot(snapshot, { verifyAfterInstall: expectedProfile !== undefined, previousLock, onProfileWrite })
+    })
+  }
+
+  async #publishProfileChange(snapshot, manifest, operation) {
+    const profileAfter = Object.freeze({ manifest: `${JSON.stringify(manifest, null, 2)}\n`, lock: snapshot.lock })
+    await runOrderedFileTransaction(join(this.profileDir, 'package.json'), async path => {
+      const current = await captureProfileSnapshot(this.profileDir)
+      if (!sameProfileSnapshot(current, snapshot)) throw new RestoreProfileConflict(`plugin profile changed during ${operation}`)
+      await writeFileAtomic(path, profileAfter.manifest, { mode: 0o666 })
+    })
+    return profileAfter
+  }
+
+  async #beginProfileChange(snapshot, manifest, operation, result) {
+    const profileAfter = await this.#publishProfileChange(snapshot, manifest, operation)
+    let active = true
+    return Object.freeze({
+      profileAfter,
+      result: Object.freeze(result),
+      commit() {
+        if (!active) return false
+        active = false
+        return true
+      },
+      rollback: (expectedProfile = profileAfter) => this.#enqueue(async () => {
+        if (!active) return false
+        await this.#restoreProfileTransaction(snapshot, expectedProfile)
+        active = false
+        return true
+      }),
     })
   }
 
@@ -1068,10 +1107,10 @@ export class PluginManager {
           throw new Error(`${prepared.name} is not a DSH bundle package`)
         }
         const manifest = await readManifest(this.profileDir)
-        const bundles = new Set(manifest.dsh?.profile?.bundles ?? [])
+        const bundles = new Set(getProfileBundles(manifest))
         if (prepared.enabled === false) bundles.delete(prepared.name)
         else bundles.add(prepared.name)
-        manifest.dsh = { ...(manifest.dsh ?? {}), profile: { bundles: [...bundles] } }
+        setProfileBundles(manifest, bundles)
         await writeManifest(this.profileDir, manifest)
         this.updateStates.delete(prepared.name)
 
@@ -1170,13 +1209,9 @@ export class PluginManager {
         }
 
         const manifest = await readManifest(this.profileDir)
-        const profile = manifest.dsh?.profile ?? {}
-        const bundles = new Set(profile.bundles ?? [])
+        const bundles = new Set(getProfileBundles(manifest))
         for (const item of items) bundles.add(item.name)
-        manifest.dsh = {
-          ...(manifest.dsh ?? {}),
-          profile: { ...profile, bundles: [...bundles] },
-        }
+        setProfileBundles(manifest, bundles)
         await writeManifest(this.profileDir, manifest)
         for (const name of names) this.updateStates.delete(name)
 
@@ -1251,14 +1286,7 @@ export class PluginManager {
         await mkdir(join(staged.stageDir, 'node_modules'), { recursive: true })
         const manifest = await readManifest(staged.stageDir)
         if (manifest.dependencies) delete manifest.dependencies[name]
-        const profile = manifest.dsh?.profile ?? {}
-        manifest.dsh = {
-          ...(manifest.dsh ?? {}),
-          profile: {
-            ...profile,
-            bundles: (profile.bundles ?? []).filter((bundle) => bundle !== name),
-          },
-        }
+        setProfileBundles(manifest, getProfileBundles(manifest).filter(bundle => bundle !== name))
         await writeManifest(staged.stageDir, manifest)
         await staged.markDependenciesResolved()
         await this.#validateRuntimeGraph(staged.stageDir)
@@ -1319,8 +1347,9 @@ export class PluginManager {
     const preservedNames = normalizePreserveEnabledNames(preserveEnabledNames)
     if (typeof preserveAllEnabled !== 'boolean') throw new TypeError('preserveAllEnabled must be a boolean')
     return this.#enqueue(async () => {
-      const manifest = await readManifest(this.profileDir)
-      const bundles = new Set(manifest.dsh?.profile?.bundles ?? [])
+      const snapshot = await captureProfileSnapshot(this.profileDir)
+      const manifest = JSON.parse(snapshot.manifest)
+      const bundles = new Set(getProfileBundles(manifest))
       const communityNames = Object.keys(manifest.dependencies ?? {})
         .filter((name) => !PROTECTED_PACKAGES.has(name))
         .toSorted()
@@ -1345,8 +1374,8 @@ export class PluginManager {
       }
       if (disabled.length === 0) return Object.freeze(reconciliation)
       await this.beforeMutation({ type: 'compatibility-disable', names: disabled.map((item) => item.name) })
-      manifest.dsh = { ...(manifest.dsh ?? {}), profile: { bundles: [...bundles] } }
-      await writeManifest(this.profileDir, manifest)
+      setProfileBundles(manifest, bundles)
+      await this.#publishProfileChange(snapshot, manifest, 'compatibility reconciliation')
       return Object.freeze(reconciliation)
     })
   }
@@ -1370,9 +1399,9 @@ export class PluginManager {
           throw new Error(`${parsed.name} is not a DSH bundle package`)
         }
         const manifest = await readManifest(this.profileDir)
-        const bundles = new Set(manifest.dsh?.profile?.bundles ?? [])
+        const bundles = new Set(getProfileBundles(manifest))
         bundles.add(parsed.name)
-        manifest.dsh = { ...(manifest.dsh ?? {}), profile: { bundles: [...bundles] } }
+        setProfileBundles(manifest, bundles)
         await writeManifest(this.profileDir, manifest)
         this.updateStates.delete(parsed.name)
         return { name: parsed.name, version: packageManifest.version, restartRequired: true }
@@ -1427,14 +1456,10 @@ export class PluginManager {
         if (typeof installed.dsh?.bundle?.patch !== 'string') {
           throw new Error(`${name} is not a DSH bundle package`)
         }
-        const profile = manifest.dsh?.profile ?? {}
-        const bundles = new Set(profile.bundles ?? [])
+        const bundles = new Set(getProfileBundles(manifest))
         if (enabled) bundles.add(name)
         else bundles.delete(name)
-        manifest.dsh = {
-          ...(manifest.dsh ?? {}),
-          profile: { ...profile, bundles: [...bundles] },
-        }
+        setProfileBundles(manifest, bundles)
         await writeManifest(staged.stageDir, manifest)
         await staged.markDependenciesResolved()
         await this.#validateRuntimeGraph(staged.stageDir)
@@ -1555,13 +1580,9 @@ export class PluginManager {
         const version = typeof installed.version === 'string'
           ? installed.version
           : external.package.version
-        const profile = manifest.dsh?.profile ?? {}
-        const bundles = new Set(profile.bundles ?? [])
+        const bundles = new Set(getProfileBundles(manifest))
         bundles.add(name)
-        manifest.dsh = {
-          ...(manifest.dsh ?? {}),
-          profile: { ...profile, bundles: [...bundles] },
-        }
+        setProfileBundles(manifest, bundles)
         await writeManifest(this.profileDir, manifest)
         this.updateStates.delete(name)
         await archiveTransaction?.markApplied()
@@ -1620,14 +1641,7 @@ export class PluginManager {
         await this.#runPnpm(['remove', name])
         const manifest = await readManifest(this.profileDir)
         if (manifest.dependencies) delete manifest.dependencies[name]
-        const profile = manifest.dsh?.profile ?? {}
-        manifest.dsh = {
-          ...(manifest.dsh ?? {}),
-          profile: {
-            ...profile,
-            bundles: (profile.bundles ?? []).filter((bundle) => bundle !== name),
-          },
-        }
+        setProfileBundles(manifest, getProfileBundles(manifest).filter(bundle => bundle !== name))
         await writeManifest(this.profileDir, manifest)
         this.updateStates.delete(name)
 
@@ -1688,8 +1702,7 @@ export class PluginManager {
         const installed = await readInstalledManifest(this.profileDir, name)
         if (typeof installed?.dsh?.bundle?.patch !== 'string') throw new Error(`${name} is not a DSH bundle package`)
       }
-      const profile = manifest.dsh?.profile ?? {}
-      const bundles = new Set(profile.bundles ?? [])
+      const bundles = new Set(getProfileBundles(manifest))
       const bundleWasEnabled = bundles.has(name) || AGGREGATED_BUNDLES.includes(name)
       const removedDependencySpec = !enabled && !bundleWasEnabled ? installedSpec : undefined
       const changed = enabled
@@ -1711,46 +1724,22 @@ export class PluginManager {
         if (!bundleWasEnabled) delete dependencies[name]
       }
       manifest.dependencies = dependencies
-      manifest.dsh = { ...(manifest.dsh ?? {}), profile: { ...profile, bundles: [...bundles] } }
-      const profileAfter = Object.freeze({ manifest: `${JSON.stringify(manifest, null, 2)}\n`, lock: snapshot.lock })
-      await runOrderedFileTransaction(join(this.profileDir, 'package.json'), async path => {
-        const current = await captureProfileSnapshot(this.profileDir)
-        if (!sameProfileSnapshot(current, snapshot)) {
-          throw new RestoreProfileConflict('plugin profile changed during restore')
-        }
-        await writeFileAtomic(path, profileAfter.manifest, { mode: 0o666 })
-      })
-
-      let active = true
-      return Object.freeze({
-        profileAfter,
-        result: Object.freeze({
-          name,
-          enabled,
-          changed: true,
-          restartRequired: true,
-          ...(removedDependencySpec ? { dependencySpec: removedDependencySpec } : {}),
-        }),
-        commit() {
-          if (!active) return false
-          active = false
-          return true
-        },
-        rollback: expectedProfile => this.#enqueue(async () => {
-          if (!active) return false
-          await this.#restoreProfileTransaction(snapshot, expectedProfile)
-          active = false
-          return true
-        }),
+      setProfileBundles(manifest, bundles)
+      return this.#beginProfileChange(snapshot, manifest, 'restore', {
+        name,
+        enabled,
+        changed: true,
+        restartRequired: true,
+        ...(removedDependencySpec ? { dependencySpec: removedDependencySpec } : {}),
       })
     })
   }
 
   enterSafeMode() {
     return this.#enqueue(async () => {
-      const manifest = await readManifest(this.profileDir)
-      const profile = manifest.dsh?.profile ?? {}
-      const bundles = [...new Set(profile.bundles ?? [])]
+      const snapshot = await captureProfileSnapshot(this.profileDir)
+      const manifest = JSON.parse(snapshot.manifest)
+      const bundles = [...new Set(getProfileBundles(manifest))]
       const disabledDependencies = Object.fromEntries(
         Object.entries(manifest.dependencies ?? {}).filter(([name]) => !PROTECTED_PACKAGES.has(name)),
       )
@@ -1771,32 +1760,13 @@ export class PluginManager {
         })
       }
       await this.beforeMutation({ type: 'safe-mode', names: disabled })
-      const snapshot = await captureProfileSnapshot(this.profileDir)
-      manifest.dsh = {
-        ...(manifest.dsh ?? {}),
-        profile: { ...profile, bundles: bundles.filter((name) => PROTECTED_PACKAGES.has(name)) },
-      }
+      setProfileBundles(manifest, bundles.filter(name => PROTECTED_PACKAGES.has(name)))
       for (const name of Object.keys(disabledDependencies)) delete manifest.dependencies[name]
-      await writeManifest(this.profileDir, manifest)
-      let active = true
-      return Object.freeze({
-        result: Object.freeze({
-          disabled: Object.freeze(disabled),
-          disabledDependencies: Object.freeze(disabledDependencies),
-          changed: true,
-          restartRequired: true,
-        }),
-        commit() {
-          if (!active) return false
-          active = false
-          return true
-        },
-        rollback: () => this.#enqueue(async () => {
-          if (!active) return false
-          active = false
-          await this.#restoreProfileSnapshot(snapshot)
-          return true
-        }),
+      return this.#beginProfileChange(snapshot, manifest, 'safe mode preparation', {
+        disabled: Object.freeze(disabled),
+        disabledDependencies: Object.freeze(disabledDependencies),
+        changed: true,
+        restartRequired: true,
       })
     })
   }

@@ -88,6 +88,89 @@ test('a rejected bundle toggle restarts the previous Runtime', async () => {
   } finally { await recovery.dispose() }
 })
 
+test('a failed bundle toggle restarts from the newer profile without rolling it back', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-toggle-newer-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const manifestPath = join(profileDir, 'package.json')
+  const lockPath = join(profileDir, 'pnpm-lock.yaml')
+  const name = '@fixture/toggled'
+  await writeFile(manifestPath, JSON.stringify({ dependencies: { [name]: '1.0.0' }, dsh: { profile: { bundles: [name] } } }))
+  await writeFile(lockPath, 'lockfileVersion: 9\n')
+  const lifecycle = []
+  let committed
+  const controller = Object.assign(new EventEmitter(), {
+    stop: async () => { lifecycle.push('stop') },
+    start: async () => {
+      lifecycle.push('start')
+      if (committed) return
+      const current = JSON.parse(await readFile(manifestPath, 'utf8'))
+      current.dsh.profile.desktopAgentTeamEnabled = true
+      committed = JSON.stringify(current)
+      await writeFile(manifestPath, committed)
+      await writeFile(lockPath, 'lockfileVersion: 9\nsettings: {}\n')
+      throw new Error('first start failed')
+    },
+  })
+  const recovery = new DesktopPluginRecovery({
+    controller, store: new EventEmitter(), automatic: false,
+    pluginManager: new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {} }),
+    ensureProfile: async () => {},
+  })
+  t.after(() => recovery.dispose())
+  await assert.rejects(recovery.setPluginEnabledAndRestart(name, false), /plugin profile changed during restore/u)
+  assert.deepEqual(lifecycle, ['stop', 'start', 'stop', 'start'])
+  assert.equal(await readFile(manifestPath, 'utf8'), committed)
+  assert.equal(await readFile(lockPath, 'utf8'), 'lockfileVersion: 9\nsettings: {}\n')
+})
+
+for (const concurrentEdit of [false, true]) {
+  test(`a failed archive install ${concurrentEdit ? 'keeps a newer write' : 'rolls back its own writes'}`, async t => {
+    const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-archive-failure-'))
+    t.after(() => rm(profileDir, { recursive: true, force: true }))
+    const manifestPath = join(profileDir, 'package.json')
+    const lockPath = join(profileDir, 'pnpm-lock.yaml')
+    const archived = '{"name":"archived"}'
+    const original = '{"name":"active"}'
+    const newer = '{"name":"newer"}'
+    const archiveLock = 'lockfileVersion: 9\n'
+    const originalLock = 'lockfileVersion: 9\nsettings: {}\n'
+    const newerLock = 'lockfileVersion: 9\npackages: {}\n'
+    await writeFile(manifestPath, archived)
+    await writeFile(lockPath, archiveLock)
+    const store = new PluginRecoveryStore({ profileDir, stateDir: join(profileDir, 'recovery') })
+    const archive = await store.captureSnapshot()
+    await writeFile(manifestPath, original)
+    await writeFile(lockPath, originalLock)
+    let installs = 0
+    const manager = new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {
+      installs += 1
+      if (installs > 1) return
+      assert.equal(await readFile(manifestPath, 'utf8'), archived)
+      assert.equal(await readFile(lockPath, 'utf8'), archiveLock)
+      if (concurrentEdit) {
+        await writeFile(manifestPath, newer)
+        await writeFile(lockPath, newerLock)
+      }
+      throw new Error('offline archive installation failed')
+    } })
+    const starts = []
+    const recovery = new DesktopPluginRecovery({
+      controller: Object.assign(new EventEmitter(), {
+        stop: async () => {},
+        start: async () => { starts.push(await readFile(manifestPath, 'utf8')) },
+      }),
+      store, automatic: false, pluginManager: manager, ensureProfile: async () => {},
+    })
+    t.after(() => recovery.dispose())
+    await assert.rejects(recovery.restoreSnapshotAndRestart(archive.id), concurrentEdit
+      ? /plugin profile changed during restore/u : /offline archive installation failed/u)
+    assert.equal(await readFile(manifestPath, 'utf8'), concurrentEdit ? newer : original)
+    assert.equal(await readFile(lockPath, 'utf8'), concurrentEdit ? newerLock : originalLock)
+    assert.deepEqual(starts, [concurrentEdit ? newer : original])
+    assert.equal(installs, concurrentEdit ? 1 : 2)
+  })
+}
+
 test('Electron startup leaves baseline quarantine and compatibility mutation out of the load path', async () => {
   const source = await readFile(new URL('../src/electron-app.mjs', import.meta.url), 'utf8')
   const bootstrap = source.slice(source.indexOf('export async function startElectronApp'))
@@ -166,6 +249,7 @@ for (const action of ['startup', 'manual', 'snapshot']) {
     const lifecycle = []
     let active = false
     let newer
+    let liveProfile = { manifest: 'previous', lock: undefined }
     const updatePlan = async () => {
       if (newer) return
       newer = await other.recordIncident({ reasonCode: 'fixture-new' })
@@ -189,10 +273,11 @@ for (const action of ['startup', 'manual', 'snapshot']) {
           lifecycle.push('prepare')
           return { commit: () => lifecycle.push('commit'), rollback: async () => rollback() }
         },
-        captureSnapshot: async () => ({ manifest: 'previous', lock: undefined }),
-        restoreSnapshot: async (_content, { reason }) => {
+        captureSnapshot: async () => liveProfile,
+        restoreSnapshot: async (content, { reason }) => {
           if (reason === 'restore-rollback') rollback()
           else lifecycle.push('prepare')
+          liveProfile = content
         },
       },
       ensureProfile: async () => {
@@ -981,6 +1066,38 @@ test('package inspection recovery quarantines user dependencies without reading 
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('package inspection recovery can roll back its own profile preparation', async t => {
+  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-owned-'))
+  t.after(() => rm(profileDir, { recursive: true, force: true }))
+  const manifestPath = join(profileDir, 'package.json')
+  const lockPath = join(profileDir, 'pnpm-lock.yaml')
+  const name = '@community/broken-manifest'
+  const original = JSON.stringify({ dependencies: { [name]: '1.0.0' }, dsh: { profile: { bundles: [name] } } })
+  await writeFile(manifestPath, original)
+  await writeFile(lockPath, 'lockfileVersion: 9\n')
+  const failure = new Error('could not persist recovery state')
+  let prepared = false
+  const ensureProfile = async options => {
+    if (prepared) return
+    prepared = true
+    const before = await readFile(manifestPath, 'utf8')
+    const after = JSON.stringify({ ...JSON.parse(before), description: 'profile preparation' })
+    await writeFile(manifestPath, after)
+    options?.onManifestWrite({ before, after })
+  }
+  await assert.rejects(recoverProfileAfterPluginInspectionFailure({
+    pluginManager: new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs', runner: async () => {} }),
+    store: {
+      recordIncident: async () => ({ id: 'fixture' }),
+      rememberDisabledDependencies: async () => { throw failure },
+    },
+    ensureProfile,
+    error: Object.assign(new Error('invalid package manifest'), { code: PLUGIN_PACKAGE_MANIFEST_READ_ERROR }),
+  }), error => error === failure)
+  assert.equal(await readFile(manifestPath, 'utf8'), original)
+  assert.equal(await readFile(lockPath, 'utf8'), 'lockfileVersion: 9\n')
 })
 
 test('generic compatibility provider failures preserve every user plugin', async () => {
