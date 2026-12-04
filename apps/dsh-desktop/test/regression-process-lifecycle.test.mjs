@@ -89,7 +89,15 @@ test('full release shards schedule each document scenario once and core retains 
     const { CORE_SUITES, PACKAGED_SUITES } = suites(source, { platform: 'win32', env: {} })
     assert.deepEqual(documentSuites(CORE_SUITES).map(suite => suite.args), [[]])
     const all = [...CORE_SUITES, ...PACKAGED_SUITES]
-    const scheduled = documentSuites([1, 2, 3, 4].flatMap(index => selectShardSuites(all, { index, total: 4 })))
+    const total = 8
+    const shards = Array.from({ length: total }, (_, index) => selectShardSuites(all, { index: index + 1, total }))
+    assert.equal(shards.flat().length, all.length)
+    assert.equal(new Set(shards.flat()).size, all.length)
+    const slowScripts = ['scripts/verify-conversation-scroll.mjs', 'scripts/verify-packaged-agent-work.mjs']
+    const slowShards = slowScripts.map(script => shards.findIndex(shard => shard.some(suite => suite.script === script && suite.args.length === 0)))
+    assert.ok(slowShards.every(index => index >= 0))
+    assert.notEqual(slowShards[0], slowShards[1], 'keep both long-form scenarios on separate runners')
+    const scheduled = documentSuites(shards.flat())
     assert.deepEqual(scheduled.map(suite => suite.args.join(' ')).sort(), ['', '--pdf-attachment-only', '--workbook-read-only'])
     assert.equal(new Set(scheduled.map(suite => suite.name)).size, 3)
   }

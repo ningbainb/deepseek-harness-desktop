@@ -50,7 +50,8 @@ test('selectShardSuites partitions all suites cleanly with balanced estimated du
   assert.equal(seen.length, suites.length, 'shards must cover every suite exactly once')
   assert.equal(new Set(seen).size, suites.length, 'shards must not overlap')
 
-  const minLoad = Math.min(...loads)
-  const maxLoad = Math.max(...loads)
-  assert.ok(maxLoad - minLoad <= 60, `shard loads should stay balanced (loads=${JSON.stringify(loads)})`)
+  const weights = scripts.map(script => SUITE_DURATION_HINTS[script])
+  const minimumPeakLoad = Math.max(Math.max(...weights), Math.ceil(weights.reduce((sum, weight) => sum + weight, 0) / 4))
+  assert.ok(Math.max(...loads) <= minimumPeakLoad + 60,
+    `shard loads should stay near the attainable minimum peak (loads=${JSON.stringify(loads)})`)
 })
