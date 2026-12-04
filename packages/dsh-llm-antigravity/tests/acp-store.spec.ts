@@ -63,6 +63,82 @@ describe('Antigravity interactive ACP store and plugin registration', () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual(['/api/dsh-acp/session/start', '/api/dsh-acp/session/prompt'])
   })
 
+  function servePrompt(response: Response, onPrompt = () => {}) {
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/start')) {
+        const body = JSON.parse(String(init?.body))
+        return Response.json({ session: { sessionId: body.dshSessionId, acpSessionId: 'fixture', cwd: body.cwd } })
+      }
+      if (url.endsWith('/prompt')) {
+        onPrompt()
+        return response
+      }
+      return Response.json({})
+    }) as typeof fetch
+  }
+
+  it('applies complete multiline SSE events across CRLF and UTF-8 chunk boundaries', async () => {
+    const store = new AntigravityAcpStore()
+    const encoder = new TextEncoder()
+    const text = ': ready\r\ndata: null\r\n\r\ndata: {"type":"message_delta",\r\ndata: "text":"中文"}\r\n\r\n'
+      + 'data: {"type":"message_delta","text":"partial"}\n'
+    const body = new ReadableStream<Uint8Array>({ start(controller) {
+      for (const byte of encoder.encode(text)) controller.enqueue(Uint8Array.of(byte))
+      controller.close()
+    } })
+    servePrompt(new Response(body))
+    await store.openWithModel('gemini-test', 'D:\\work')
+    await store.sendPrompt('Continue')
+
+    expect(store.getSnapshot().messages[1]).toMatchObject({ text: '中文', streaming: false })
+    expect(store.getSnapshot().messages[1].error).toBeUndefined()
+    expect(body.locked).toBe(false)
+  })
+
+  it('cancels an ACP body read when the transport ignores the fetch abort signal', async () => {
+    const store = new AntigravityAcpStore()
+    const requestStarted = Promise.withResolvers<void>()
+    const readerWaiting = Promise.withResolvers<void>()
+    const cancelled = vi.fn(() => new Promise<void>(() => {}))
+    let stream: ReadableStreamDefaultController<Uint8Array>
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { stream = controller },
+      pull() { readerWaiting.resolve() },
+      cancel: cancelled,
+    }, { highWaterMark: 0 })
+    servePrompt(new Response(body), () => requestStarted.resolve())
+    await store.openWithModel('gemini-test', 'D:\\work')
+    const sending = store.sendPrompt('Cancel this')
+    await requestStarted.promise
+    await readerWaiting.promise
+    store.cancelTurn()
+    const completed = await Promise.race([sending.then(() => true), new Promise<boolean>(resolve => setImmediate(() => resolve(false)))])
+    if (!completed) stream!.close()
+    await sending
+
+    expect(completed).toBe(true)
+    expect(cancelled).toHaveBeenCalledTimes(1)
+    expect(body.locked).toBe(false)
+  })
+
+  it('delivers a large native ACP diff and the message after it', async () => {
+    const store = new AntigravityAcpStore()
+    const diff = { path: 'large.txt', oldText: 'a'.repeat(4 * 1024 * 1024), newText: 'b'.repeat(4 * 1024 * 1024) }
+    const frames = [
+      { type: 'tool_call', toolCallId: 'edit' },
+      { type: 'tool_call_update', toolCallId: 'edit', content: [{ type: 'diff', ...diff }], diff },
+      { type: 'message_delta', text: 'Edit complete' },
+    ]
+    servePrompt(new Response(frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('')))
+    await store.openWithModel('gemini-test', 'D:\\work')
+    await store.sendPrompt('Edit the file')
+
+    const reply = store.getSnapshot().messages[1]
+    expect(reply.text).toBe('Edit complete')
+    expect(reply.toolCalls?.[0]?.diff?.newText?.length).toBe(diff.newText.length)
+    expect(reply.error).toBeUndefined()
+  })
+
   it('refreshes diagnostic, opens session, switches model, streams split SSE chunks, and resolves permissions', async () => {
     const store = new AntigravityAcpStore()
     const calls: Array<{ url: string; method: string; body?: Record<string, unknown> }> = []

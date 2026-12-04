@@ -133,11 +133,13 @@ try {
       }
       if (path.endsWith('/prompt')) {
         result.prompts.push(body)
-        const answer = JSON.stringify({ type: 'message_delta', text: `Reply from ${result.currentModel}` })
+        const answer = JSON.stringify(`Reply from ${result.currentModel}`)
         const stream = new ReadableStream({
           start(controller) {
             result.finishPrompt = () => {
-              controller.enqueue(new TextEncoder().encode(`data: ${answer}\n\ndata: {"type":"turn_finished","stopReason":"end_turn"}\n\n`))
+              const encoder = new TextEncoder()
+              controller.enqueue(encoder.encode('data: {"type":"message_delta",\r'))
+              controller.enqueue(encoder.encode(`\ndata: "text":${answer}}\r\n\r\ndata: {"type":"turn_finished","stopReason":"end_turn"}\n\n`))
               controller.close()
             }
           },

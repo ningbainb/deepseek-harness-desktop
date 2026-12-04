@@ -30,7 +30,11 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 123)
+  assert.equal(entries.length, 125)
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/client/sse-stream.ts').map(entry => entry.target), [
+    join(REPO_ROOT, 'packages/dsh-desktop-client-hmr/src/core/sse-stream.ts'),
+    join(REPO_ROOT, 'packages/dsh-llm-antigravity/src/client/sse-stream.ts'),
+  ])
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/desktop-market-skin-state.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/desktop-market-skin-state.mjs'),
     join(REPO_ROOT, 'packages/dsh-desktop-compat/src/desktop-market-skin-state.mjs'),

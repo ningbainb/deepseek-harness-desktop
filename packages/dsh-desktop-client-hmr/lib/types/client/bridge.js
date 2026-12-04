@@ -1,9 +1,9 @@
-import { createSseDecoder, parseFrame } from "../core/events.js";
+import { HMR_STREAM_OPTIONS, parseFrame } from "../core/events.js";
+import { readEventStream } from "../core/sse-stream.js";
 export function startClientBridge(options) {
     const controller = new AbortController();
     let active = true;
     let timer;
-    let reader;
     const report = (message) => {
         if (!active)
             return;
@@ -53,17 +53,7 @@ export function startClientBridge(options) {
                 void response.body?.cancel().catch(() => { });
                 throw new Error('Desktop client HMR event stream refused');
             }
-            reader = response.body.getReader();
-            const decoder = new TextDecoder();
-            const events = createSseDecoder(receive);
-            while (active) {
-                const chunk = await reader.read();
-                if (!active)
-                    break;
-                if (chunk.done)
-                    break;
-                events.push(decoder.decode(chunk.value, { stream: true }));
-            }
+            await readEventStream(response.body, receive, { ...HMR_STREAM_OPTIONS, signal: controller.signal });
             if (active)
                 report('Desktop client HMR event stream ended; reconnecting');
         }
@@ -71,14 +61,6 @@ export function startClientBridge(options) {
             report('Desktop client HMR event stream interrupted; reconnecting');
         }
         finally {
-            if (reader) {
-                void reader.cancel().catch(() => { });
-                try {
-                    reader.releaseLock();
-                }
-                catch { }
-                reader = undefined;
-            }
             if (active)
                 timer = setTimeout(() => { timer = undefined; void connect(); }, options.retryDelayMs ?? 1_000);
         }
@@ -90,6 +72,5 @@ export function startClientBridge(options) {
         active = false;
         clearTimeout(timer);
         controller.abort();
-        void reader?.cancel().catch(() => { });
     };
 }

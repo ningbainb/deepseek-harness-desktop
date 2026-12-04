@@ -1,4 +1,5 @@
 import { statusPath, type CliModel, type Diagnostic } from '../config.ts'
+import { readEventStream } from './sse-stream.ts'
 
 export interface AcpConfigOption {
   id: string
@@ -497,34 +498,17 @@ export class AntigravityAcpStore {
         throw new Error(await readApiError(res, '发送消息失败'))
       }
 
-      const reader = res.body.getReader()
-      const decoder = new TextDecoder()
-      let buffer = ''
-
-      const processLine = (rawLine: string) => {
-        const line = rawLine.trim()
-        if (!line.startsWith('data:')) return
-        const payload = line.slice(5).trim()
-        if (!payload) return
-        let event: Record<string, unknown>
+      await readEventStream(res.body, (payload) => {
+        let event: unknown
         try {
-          event = JSON.parse(payload) as Record<string, unknown>
+          event = JSON.parse(payload)
         } catch {
           return
         }
-        this.applyStreamEvent(assistantId, event)
-      }
-
-      while (true) {
-        const { value, done } = await reader.read()
-        if (done) break
-        buffer += decoder.decode(value, { stream: true })
-        const lines = buffer.split(/\r?\n/u)
-        buffer = lines.pop() ?? ''
-        for (const line of lines) processLine(line)
-      }
-      buffer += decoder.decode()
-      for (const line of buffer.split(/\r?\n/u)) processLine(line)
+        if (event !== null && typeof event === 'object' && !Array.isArray(event)) {
+          this.applyStreamEvent(assistantId, event as Record<string, unknown>)
+        }
+      }, { signal: controller.signal })
 
       this.updateAssistant(assistantId, msg => ({
         ...msg,

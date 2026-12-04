@@ -177,6 +177,14 @@ const MANIFEST = [
     targets: ['dsh-ssh', 'dsh-task-board', 'dsh-web-ui-all', 'dsh-live-stats']
       .map(pkg => `packages/${pkg}/src/client/sidebar-entry-anchor.ts`),
   },
+  {
+    file: 'sse-stream.ts',
+    source: 'shared/client/sse-stream.ts',
+    targets: [
+      'packages/dsh-desktop-client-hmr/src/core/sse-stream.ts',
+      'packages/dsh-llm-antigravity/src/client/sse-stream.ts',
+    ],
+  },
   ...['preset-schema.ts', 'preset-registry.ts', 'sync.ts'].map(file => ({
     file,
     source: `shared/host/presets/${file}`,

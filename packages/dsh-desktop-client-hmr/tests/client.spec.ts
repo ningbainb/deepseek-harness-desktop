@@ -38,9 +38,11 @@ test('uses document-relative fetch SSE with credentials and AbortSignal in the D
 test('forwards graph and rebuilt frames only to the public module controller', async () => {
   const result = fixture()
   await settle()
-  result.send('data: {"type":"graph","graph":{"rev":"one"}}\n\ndata: {"type":"rebuilt","id":"package","rev":"two"}\n\n')
+  result.send('event: ignored\ndata: {"type":"graph","graph":{"rev":"named"}}\n\n'
+    + 'data: {"type":"graph","graph":{"rev":"one"}}\n\ndata: {"type":"rebuilt","id":"package","rev":"two"}\n\n')
   await settle()
   expect(result.entries.sync).toHaveBeenCalledWith({ rev: 'one' })
+  expect(result.entries.sync).toHaveBeenCalledTimes(1)
   expect(result.entries.reload).toHaveBeenCalledWith('package', 'two')
 })
 

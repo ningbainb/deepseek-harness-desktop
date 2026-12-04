@@ -1,5 +1,6 @@
 import type { ClientModuleSystem } from '@deepseek-ai/dsh-client-modules/client'
-import { createSseDecoder, parseFrame } from '../core/events.ts'
+import { HMR_STREAM_OPTIONS, parseFrame } from '../core/events.ts'
+import { readEventStream } from '../core/sse-stream.ts'
 
 export interface BridgeOptions {
   entries: Pick<ClientModuleSystem['entries'], 'sync' | 'reload'>
@@ -12,7 +13,6 @@ export function startClientBridge(options: BridgeOptions) {
   const controller = new AbortController()
   let active = true
   let timer: ReturnType<typeof setTimeout> | undefined
-  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
   const report = (message: string) => {
     if (!active) return
     try { options.report(message) } catch {}
@@ -40,23 +40,10 @@ export function startClientBridge(options: BridgeOptions) {
         void response.body?.cancel().catch(() => {})
         throw new Error('Desktop client HMR event stream refused')
       }
-      reader = response.body.getReader()
-      const decoder = new TextDecoder()
-      const events = createSseDecoder(receive)
-      while (active) {
-        const chunk = await reader.read()
-        if (!active) break
-        if (chunk.done) break
-        events.push(decoder.decode(chunk.value, { stream: true }))
-      }
+      await readEventStream(response.body, receive, { ...HMR_STREAM_OPTIONS, signal: controller.signal })
       if (active) report('Desktop client HMR event stream ended; reconnecting')
     } catch { report('Desktop client HMR event stream interrupted; reconnecting') }
     finally {
-      if (reader) {
-        void reader.cancel().catch(() => {})
-        try { reader.releaseLock() } catch {}
-        reader = undefined
-      }
       if (active) timer = setTimeout(() => { timer = undefined; void connect() }, options.retryDelayMs ?? 1_000)
     }
   }
@@ -66,6 +53,5 @@ export function startClientBridge(options: BridgeOptions) {
     active = false
     clearTimeout(timer)
     controller.abort()
-    void reader?.cancel().catch(() => {})
   }
 }
