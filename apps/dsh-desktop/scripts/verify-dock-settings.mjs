@@ -16,6 +16,7 @@ import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { useOriginalPetForTest } from './original-pet-preference-fixture.mjs'
 import { assertAgentTeamProfile } from './agent-team-profile-fixture.mjs'
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
+import { SKIN_PATCH_END, SKIN_PATCH_START } from '../src/profile.mjs'
 import { mergeQqBotPatch, QQBOT_PATCH_END, QQBOT_PATCH_START, readQqBotPatchEnabled } from '../src/extensions/qqbot-profile-patch.mjs'
 
 const appDir = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -186,6 +187,22 @@ try {
   const fixtureNoteYaml = fixtureNote.trimEnd().split('\n').map(line => '      ' + line).join('\n') + '\n\n\n'
   await writeFile(profilePatch, packaged ? seededPatch : seededPatch.replace(QQBOT_PATCH_END,
     `  config:\n    fixtureNote: |+\n${fixtureNoteYaml}${QQBOT_PATCH_END}`))
+  const homePatch = resolve(temporary, 'dsh-home/cordis.patch.yml')
+  if (!packaged) {
+    await writeFile(homePatch, [
+      '- id: home-before',
+      '  config: &earlier {value: original}',
+      SKIN_PATCH_START,
+      '- id: legacy-retained',
+      '  config: *earlier',
+      '- id: legacy-anchor',
+      '  config: &later {value: retained}',
+      SKIN_PATCH_END,
+      '- id: home-after',
+      '  config: *later',
+      '',
+    ].join('\n'))
+  }
   app = await electron.launch({ executablePath, args: packaged ? [] : [resolve(appDir, 'src/main.mjs')], cwd: appDir,
     env: { ...process.env, DSH_DESKTOP_USER_DATA: resolve(temporary, 'user-data'), DSH_HOME: resolve(temporary, 'dsh-home'), DSH_DESKTOP_VERIFY_UPDATER: '0', DSH_DESKTOP_OPEN_EXTENSIONS: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1' } })
   // Install the locale override before the collaboration deep link creates the
@@ -622,6 +639,12 @@ try {
   if (!packaged) {
     const qqBotRow = parseYaml(normalizedProfilePatch).find(row => row.id === 'im-qqbot')
     assert.equal(qqBotRow.config.fixtureNote, fixtureNote, 'startup preserves marker text, loader examples and trailing newlines in a YAML value')
+    const recoveredHome = await readFile(homePatch, 'utf8')
+    assert.ok(!recoveredHome.includes(SKIN_PATCH_START) && !recoveredHome.includes(SKIN_PATCH_END))
+    const homeRows = parseYaml(recoveredHome)
+    assert.deepEqual(homeRows.map(row => row.id), ['home-before', 'legacy-retained', 'legacy-anchor', 'home-after'])
+    assert.equal(homeRows[1].config, homeRows[0].config, 'the migrated home section still references its earlier anchor')
+    assert.equal(homeRows[3].config, homeRows[2].config, 'the later home patch still references its migrated anchor')
   }
   await dock.locator('#models-tab').click()
   await dock.locator('#backup-tab').click()

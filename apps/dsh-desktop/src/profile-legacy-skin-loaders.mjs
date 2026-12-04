@@ -1,4 +1,6 @@
-import { isMap, isSeq, parseDocument, visit } from 'yaml'
+import { isAlias, isMap, isSeq, parseDocument } from 'yaml'
+import { isMarketSkinId, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
+import { somePatchAliasBinding } from './managed-profile-patch.mjs'
 
 const LEGACY_SKIN_PACKAGE_PREFIXES = [
   '@deepseek-ai/dsh-client-ui-skin-',
@@ -76,7 +78,11 @@ function blockEntryRange(source, entry) {
   const { offset } = sequenceItemToken(entry, 'seq-item-ind')
   const lineStart = source.lastIndexOf('\n', offset - 1) + 1
   const start = lineStart === 0 && source[0] === '\uFEFF' ? 1 : lineStart
-  return { start, end: entry.row.range[1], text: '' }
+  const end = entry.row.range[1]
+  // The row ended any preceding block scalar. Keep that delimiter when a
+  // blank line follows the removed entry, or a |+ scalar absorbs the line.
+  const newline = source.slice(end - 2, end) === '\r\n' ? '\r\n' : '\n'
+  return { start, end, text: ' '.repeat(offset - start) + '#' + newline }
 }
 
 function emptyBlockValue(source, entries) {
@@ -109,19 +115,66 @@ function flowEdits(entries) {
 }
 
 function hasSurvivingAnchorReferences(source, edits) {
-  if (!source.includes('&') || !source.includes('*')) return false
-  const document = parseDocument(source)
-  const removed = node => node && edits.some(({ start, end }) => start <= node.range[0] && node.range[0] < end)
-  let referenced = false
-  visit(document, {
-    Alias(_key, alias) {
-      if (!removed(alias) && removed(alias.resolve(document))) {
-        referenced = true
-        return visit.BREAK
-      }
-    },
+  const removed = offset => edits.some(({ start, end }) => start <= offset && offset < end)
+  return somePatchAliasBinding(source, (alias, anchor) => !removed(alias) && removed(anchor))
+}
+
+function recordPatchIds(row, ids) {
+  if (!isMap(row)) return false
+  if (row.has('id')) {
+    const id = row.get('id')
+    if (typeof id !== 'string') return false
+    ids.add(id)
+  }
+  // Both an insert and a replacement group config can mount child entries.
+  // Unknown aliases in a slice can refer to data defined outside that slice.
+  return ['insert', 'config'].every(key => {
+    const list = row.get(key, true)
+    return !isAlias(list) && (!isSeq(list) || list.items.every(entry => recordPatchIds(entry, ids)))
   })
-  return referenced
+}
+
+function readPatchIds(source) {
+  const { contents, errors } = parseDocument(source)
+  if (errors.length || (contents && !isSeq(contents))) return undefined
+  const ids = new Set()
+  if (contents?.items.some(row => !recordPatchIds(row, ids))) return undefined
+  return ids
+}
+
+export function patchMayTouchIds(source, other) {
+  if (other.size === 0) return false
+  const ids = readPatchIds(source)
+  return ids === undefined || [...ids].some(id => other.has(id))
+}
+
+export function collectLegacyMarketSkinRows(source, bodyStart, bodyEnd) {
+  const rows = new Map()
+  const edits = []
+  const { contents, errors } = parseDocument(source, { keepSourceTokens: true })
+  const suffix = replaceMarketSkinState(source.slice(bodyEnd), new Map(), { recoverIncomplete: true })
+  const laterIds = readPatchIds(suffix)
+  if (!errors.length && isSeq(contents) && !contents.flow && laterIds !== undefined) {
+    for (let index = contents.items.length - 1; index >= 0; index--) {
+      const row = contents.items[index]
+      if (row?.range?.[0] >= bodyEnd) continue
+      if (row?.range?.[0] < bodyStart || !isMap(row)) break
+      const range = blockEntryRange(source, { row, sequence: contents, index })
+      if (range.start < bodyStart || range.end > bodyEnd) break
+      const id = row.get('id')
+      const disabled = row.get('disabled')
+      if (row.items.length === 2 && typeof id === 'string' && isMarketSkinId(id)
+        && typeof disabled === 'boolean' && !laterIds.has(id)) edits.push({ ...range, id, disabled })
+      if (!recordPatchIds(row, laterIds)) break
+    }
+  }
+  if (hasSurvivingAnchorReferences(source, edits)) return { rows, payload: source.slice(bodyStart, bodyEnd) }
+  for (const { id, disabled } of edits) rows.set(id, disabled)
+  let payload = source.slice(bodyStart, bodyEnd)
+  for (const { start, end, text } of edits) {
+    payload = payload.slice(0, start - bodyStart) + text + payload.slice(end - bodyStart)
+  }
+  return { rows, payload }
 }
 
 export function stripLegacySkinLoaderRows(source) {

@@ -183,6 +183,8 @@
 
 122. 旧皮肤迁移用 YAML 节点识别根加载项、插入项和明确声明的 Cordis 分组。皮肤包前缀、历史皮肤选择及移除旧加载项归 `profile-legacy-skin-loaders.mjs`。原文定点修改保留相邻字节，写入前检查其他配置引用的锚点。Skin Center 0.4.4 的既有依赖补丁按嵌入式 Runtime 标记跳过重复迁移，独立宿主仍可执行上游迁移。
 
+123. 旧皮肤迁移保留 Profile 原有配置顺序。只有之前没有 Home 操作、且区块与外部不存在 YAML 别名绑定时，Home 的独立行才能提前到 Profile。已有后置覆盖的市场条目留在原位置。受同一 Profile 市场状态影响的 Home 行也留在 Home。YAML 引用检查基于原始解析目标，未提交的迁移结果在写入前按各自层验证。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

@@ -1,4 +1,4 @@
-import { isMap, isSeq, parseDocument } from 'yaml'
+import { isMap, isSeq, parseDocument, visit } from 'yaml'
 
 function markerOffsets(source, marker) {
   const offsets = []
@@ -50,6 +50,23 @@ export function joinPatchFragments(...fragments) {
 
 export function renderManagedPatch(document, startMarker, endMarker) {
   return joinPatchFragments(`${startMarker}\n`, String(document), `${endMarker}\n`)
+}
+
+/** Inspect original alias targets before replacing or moving source ranges. */
+export function somePatchAliasBinding(source, matches) {
+  if (!source.includes('&') || !source.includes('*')) return false
+  const document = parseDocument(source)
+  let found = false
+  visit(document, {
+    Alias(_key, alias) {
+      const target = alias.resolve(document)
+      if (target && matches(alias.range[0], target.range[0])) {
+        found = true
+        return visit.BREAK
+      }
+    },
+  })
+  return found
 }
 
 export function parseManagedPatch(source) {

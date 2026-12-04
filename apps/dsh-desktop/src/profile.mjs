@@ -31,9 +31,9 @@ import {
 import { LEGACY_NBFAST_PACKAGES, migrateDesktopPackagePatches, NBFAST_PACKAGE } from './profile-nbfast-migration.mjs'
 import { canonicalDesktopPackage, canonicalPackageEntries, desktopPackageAliases } from './desktop-package-identity.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
-import { joinPatchFragments, managedPatchBounds, parseManagedPatch, reconcileManagedPatch, renderManagedPatch } from './managed-profile-patch.mjs'
-import { isRetiredLegacySkinPackage, legacySkinSelection, stripLegacySkinLoaderRows } from './profile-legacy-skin-loaders.mjs'
-import { readMarketSkinRowId, readMarketSkinRows, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
+import { joinPatchFragments, managedPatchBounds, parseManagedPatch, reconcileManagedPatch, renderManagedPatch, somePatchAliasBinding } from './managed-profile-patch.mjs'
+import { collectLegacyMarketSkinRows, isRetiredLegacySkinPackage, legacySkinSelection, patchMayTouchIds, stripLegacySkinLoaderRows } from './profile-legacy-skin-loaders.mjs'
+import { readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
 
 export { MARKET_SKIN_STATE_START as DESKTOP_SKIN_STATE_START, MARKET_SKIN_STATE_END as DESKTOP_SKIN_STATE_END } from './desktop-market-skin-state.mjs'
 
@@ -731,35 +731,37 @@ function mergeDesktopMarketRows(...rowSets) {
   return merged
 }
 
-function stripDesktopMarketStateRows(text) {
-  const lines = String(text).split(/\r?\n/u)
-  const output = []
-  let index = 0
-  while (index < lines.length) {
-    const line = lines[index]
-    const id = readMarketSkinRowId(line)
-    if (id === undefined) {
-      output.push(line)
-      index += 1
-      continue
-    }
-    let end = index + 1
-    while (end < lines.length) {
-      const candidate = lines[end]
-      if (candidate.trim() !== '' && !candidate.trimStart().startsWith('#') && lineIndentation(candidate) === 0) break
-      end += 1
-    }
-    const rowLines = lines.slice(index, end)
-    if (!readMarketSkinRows(rowLines.join('\n')).has(id)) output.push(...rowLines)
-    index = end
+function settleLegacySkinSection(source, bounds, profileMarketRows) {
+  const rows = new Map()
+  if (source === undefined) return { retained: source, movable: '', rows }
+  if (!bounds?.complete) {
+    const markerEnd = bounds && source.indexOf('\n', bounds.start)
+    const retained = bounds ? source.slice(0, bounds.start) + '#' + (markerEnd === -1 ? '' : source.slice(markerEnd)) : source
+    return { retained: stripLegacySkinLoaderRows(retained), movable: '', rows }
   }
-  return output.join('\n')
-}
-
-function legacySectionPayload(section, complete) {
-  if (section === undefined || !complete) return ''
-  const payload = section.slice(SKIN_PATCH_START.length, -SKIN_PATCH_END.length)
-  return stripDesktopMarketStateRows(stripLegacySkinLoaderRows(payload)).trimStart()
+  const openingLineEnd = source.indexOf('\n', bounds.start)
+  const bodyStart = openingLineEnd + 1
+  const bodyEnd = bounds.end - SKIN_PATCH_END.length
+  const payload = source.slice(bodyStart, bodyEnd)
+  const inside = offset => bodyStart <= offset && offset < bodyEnd
+  const fromHome = profileMarketRows !== undefined
+  // Runtime applies all Profile rows before Home. Preserve the position of a
+  // legacy Home section when it follows any existing Home operations.
+  const move = fromHome && readPatchEmptiness(source.slice(0, bounds.start))
+    && !somePatchAliasBinding(source, (alias, anchor) => inside(alias) !== inside(anchor))
+    && !patchMayTouchIds(payload, profileMarketRows)
+  const section = fromHome && !move ? { rows, payload } : collectLegacyMarketSkinRows(source, bodyStart, bodyEnd)
+  // Retain comment boundaries that ended adjacent YAML block scalars. The old
+  // markers no longer imply that Desktop owns the remaining user rows.
+  const newline = source[openingLineEnd - 1] === '\r' ? '\r\n' : '\n'
+  const before = source.slice(0, bounds.start) + '#' + newline
+  const after = source.slice(bounds.after)
+  const retained = move ? before + after : before + section.payload + '#' + newline + after
+  return {
+    retained: stripLegacySkinLoaderRows(retained),
+    movable: move ? stripLegacySkinLoaderRows(section.payload) : '',
+    rows: section.rows,
+  }
 }
 
 function appendPreservedPatchRows(source, payload) {
@@ -783,6 +785,17 @@ async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profil
   const selection = profileBounds === undefined
     ? profileSelection ?? homeSelection
     : profileSelection
+  const profile = settleLegacySkinSection(profilePatch, profileBounds)
+  const profileMarketRows = mergeDesktopMarketRows(readMarketSkinState(profilePatch, { recoverIncomplete: true }), profile.rows)
+  const home = settleLegacySkinSection(homePatch, homeBounds, profileMarketRows)
+  const marketRows = mergeDesktopMarketRows(profileMarketRows, home.rows)
+  const nextProfilePatch = replaceMarketSkinState(
+    appendPreservedPatchRows(profile.retained, home.movable), marketRows, { recoverIncomplete: true },
+  )
+  // Check both layers before publishing any selection or releasing a source row.
+  if (nextProfilePatch !== profilePatch) readPatchEmptiness(nextProfilePatch, 'migrated profile patch')
+  if (home.retained !== homePatch) readPatchEmptiness(home.retained, 'migrated home patch')
+
   let changed = false
   const activeStatePath = join(dshHome, 'skin-center-active.json')
 
@@ -811,27 +824,9 @@ async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profil
     }
   }
 
-  const marketRows = mergeDesktopMarketRows(
-    readMarketSkinState(profilePatch, { recoverIncomplete: true }),
-    readMarketSkinRows(profileBounds?.complete ? profileSection : ''),
-    readMarketSkinRows(homeBounds?.complete ? homeSection : ''),
-  )
-
-  const profilePayload = legacySectionPayload(profileSection, profileBounds?.complete === true)
-  const homePayload = legacySectionPayload(homeSection, homeBounds?.complete === true)
-  let nextProfilePatch = stripManagedSkinSection(profilePatch)
-  nextProfilePatch = appendPreservedPatchRows(nextProfilePatch, profilePayload)
-  nextProfilePatch = appendPreservedPatchRows(nextProfilePatch, homePayload)
-  nextProfilePatch = stripLegacySkinLoaderRows(nextProfilePatch)
-  nextProfilePatch = replaceMarketSkinState(nextProfilePatch, marketRows, { recoverIncomplete: true })
-  let nextHomePatch = homePatch
-  if (homePatch !== undefined) {
-    nextHomePatch = stripLegacySkinLoaderRows(stripManagedSkinSection(homePatch))
-  }
-
   return {
     profilePatch: nextProfilePatch,
-    homePatch: nextHomePatch,
+    homePatch: home.retained,
     stateChanged: changed,
   }
 }

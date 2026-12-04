@@ -8,6 +8,7 @@ import { createRequire } from 'node:module'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
+import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 import { parse } from 'yaml'
 import { runtimeEntryPath } from '../src/runtime-controller.mjs'
 import { desktopFamilyPackage, desktopPackageAliases } from '../src/desktop-package-identity.mjs'
@@ -1418,6 +1419,186 @@ test('profile startup preserves trailing YAML values from user and legacy skin r
     assert.equal(after.find(row => row.id === id).config.note, before.find(row => row.id === id).config.note)
   }
   assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
+test('legacy skin migration preserves alias binding and override order in the Desktop profile', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-skin-alias-profile-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const source = [
+    '- id: chronology',
+    '  config: {phase: before}',
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    '- insert:',
+    '    - id: ui-skin-xp',
+    "      name: '@linxin666/dsh-client-ui-skin-xp'",
+    '- id: chronology',
+    '  config: &skin-era {phase: during}',
+    '# --- end dsh-skin managed ---',
+    '- id: chronology',
+    '  config: {phase: after}',
+    '- id: linked-config',
+    '  config: *skin-era',
+    '',
+  ].join('\n')
+  await writeFile(patchPath, source)
+  const options = { dshHome, packageRoots: new Map() }
+  await ensureDesktopProfile(options)
+  const rebuilt = await readFile(patchPath, 'utf8')
+  const rows = parse(rebuilt)
+  assert.deepEqual(rows.filter(row => row.id === 'chronology').map(row => row.config.phase), ['before', 'during', 'after'])
+  assert.deepEqual(rows.find(row => row.id === 'linked-config').config, { phase: 'during' })
+  assert.doesNotMatch(rebuilt, /dsh-skin managed|ui-skin-xp/u)
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
+test('legacy skin migration keeps alias-linked rows in their original home layer', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-skin-alias-home-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const homePath = join(dshHome, 'cordis.patch.yml')
+  const source = [
+    '- id: ordinary-home-settings',
+    '  config: &ordinary {value: ordinary}',
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    '- insert:',
+    '    - id: ui-skin-xp',
+    "      name: '@linxin666/dsh-client-ui-skin-xp'",
+    '- id: legacy-override',
+    '  config: *ordinary',
+    '- id: legacy-shared',
+    '  config: &legacy {value: legacy}',
+    '# --- end dsh-skin managed ---',
+    '- id: ordinary-reference',
+    '  config: *legacy',
+    '',
+  ].join('\n')
+  await writeFile(homePath, source)
+  const options = { dshHome, packageRoots: new Map() }
+  const { profileDir } = await ensureDesktopProfile(options)
+  const rebuilt = await readFile(homePath, 'utf8')
+  const originalRows = parse(source).filter(row => !row.insert)
+  assert.deepEqual(parse(rebuilt), originalRows)
+  assert.doesNotMatch(rebuilt, /dsh-skin managed|ui-skin-xp/u)
+  const profileRows = parse(await readFile(join(profileDir, 'cordis.patch.yml'), 'utf8'))
+  assert.equal(profileRows.some(row => originalRows.some(local => row.id === local.id)), false)
+  assert.deepEqual(JSON.parse(await readFile(join(dshHome, 'skin-center-active.json'), 'utf8')), { active: 'xp' })
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
+test('legacy skin migration moves a self-contained home section and keeps the profile alias bound', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-skin-portable-section-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const profilePath = join(profileDir, 'cordis.patch.yml')
+  const homePath = join(dshHome, 'cordis.patch.yml')
+  await writeFile(profilePath, [
+    '- id: profile-anchor',
+    '  config: &settings {value: Desktop}',
+    '- id: profile-use',
+    '  config: *settings',
+    '',
+  ].join('\n'))
+  await writeFile(homePath, [
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    '- id: custom-theme',
+    '  disabled: false',
+    '  config: &settings {value: Home}',
+    '- id: home-use',
+    '  config: *settings',
+    '- id: market-theme',
+    '  disabled: true',
+    '# --- end dsh-skin managed ---',
+    '',
+  ].join('\n'))
+  const options = { dshHome, packageRoots: new Map() }
+  await ensureDesktopProfile(options)
+  assert.equal(await readFile(homePath, 'utf8'), '[]\n')
+  const text = await readFile(profilePath, 'utf8')
+  const rows = parse(text)
+  assert.deepEqual(rows.find(row => row.id === 'profile-use').config, { value: 'Desktop' })
+  assert.deepEqual(rows.find(row => row.id === 'home-use').config, { value: 'Home' })
+  assert.deepEqual(rows.filter(row => row.id === 'custom-theme'), [{ id: 'custom-theme', disabled: false, config: { value: 'Home' } }])
+  assert.deepEqual(rows.filter(row => row.id === 'market-theme'), [{ id: 'market-theme', disabled: true }])
+  assert.match(text, /# --- dsh-desktop skin state[^\n]+\n- id: market-theme/u)
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
+test('legacy skin migration preserves overrides across patch layers and market state projection', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-skin-override-order-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const profilePath = join(profileDir, 'cordis.patch.yml')
+  const homePath = join(dshHome, 'cordis.patch.yml')
+  await writeFile(profilePath, [
+    '- insert: [{id: sample-market, name: market-plugin}]',
+    '- id: user-text',
+    '  config:',
+    '    text: |+',
+    '      retained',
+    '- id: ui-skin-xp',
+    '',
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    '- id: sample-market',
+    '  disabled: true',
+    '# --- end dsh-skin managed ---',
+    '- id: sample-market',
+    '  disabled: false',
+    '',
+  ].join('\n'))
+  await writeFile(homePath, [
+    '- insert: [{id: example, name: example-plugin}]',
+    '- id: example',
+    '  config: {phase: earlier}',
+    '# --- dsh-skin managed (auto-generated; do not edit) ---',
+    '- id: example',
+    '  config: {phase: later}',
+    '# --- end dsh-skin managed ---',
+    '',
+  ].join('\n'))
+  const options = { dshHome, packageRoots: new Map() }
+  await ensureDesktopProfile(options)
+  const profileRows = parse(await readFile(profilePath, 'utf8'))
+  const homeRows = parse(await readFile(homePath, 'utf8'))
+  const combined = composeEntries([profileRows, homeRows])
+  assert.equal(combined.find(row => row.id === 'example')?.config.phase, 'later')
+  assert.equal(combined.find(row => row.id === 'sample-market')?.disabled, false)
+  assert.equal(profileRows.find(row => row.id === 'user-text').config.text, 'retained\n')
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
+test('legacy Home overrides continue to win over Profile market state', async t => {
+  for (const homeConfig of ['', '  config: {scope: home}\n']) {
+    await t.test(homeConfig ? 'override with other settings' : 'disabled-only override', async child => {
+      const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-skin-cross-layer-'))
+      child.after(() => rm(dshHome, { recursive: true, force: true }))
+      const profileDir = join(dshHome, 'profiles', 'desktop')
+      await mkdir(profileDir, { recursive: true })
+      const profilePath = join(profileDir, 'cordis.patch.yml')
+      const homePath = join(dshHome, 'cordis.patch.yml')
+      await writeFile(profilePath, [
+        '- insert: [{id: sample-market, name: market-plugin}]',
+        DESKTOP_SKIN_STATE_START,
+        '- id: sample-market',
+        '  disabled: true',
+        DESKTOP_SKIN_STATE_END,
+        '',
+      ].join('\n'))
+      await writeFile(homePath, '# --- dsh-skin managed (auto-generated; do not edit) ---\n'
+        + '- id: sample-market\n  disabled: false\n' + homeConfig + '# --- end dsh-skin managed ---\n')
+      const options = { dshHome, packageRoots: new Map() }
+      await ensureDesktopProfile(options)
+      const profileRows = parse(await readFile(profilePath, 'utf8'))
+      const homeRows = parse(await readFile(homePath, 'utf8'))
+      const entry = composeEntries([profileRows, homeRows]).find(row => row.id === 'sample-market')
+      assert.equal(entry?.disabled, false)
+      if (homeConfig) assert.deepEqual(entry.config, { scope: 'home' })
+      assert.equal((await ensureDesktopProfile(options)).changed, false)
+    })
+  }
 })
 
 test('legacy skin migration reads loader rows without treating YAML text or nested config as plugins', async t => {
