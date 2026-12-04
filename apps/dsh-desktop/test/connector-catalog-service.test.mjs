@@ -86,7 +86,7 @@ test('ConnectorCatalogService verifies Ed25519 signatures, caches ETag/304, and 
   const updatedCatalog = JSON.parse(builtin)
   updatedCatalog.catalogVersion = '2026.11.26-1'
   updatedCatalog.connectors[0].minDesktopVersion = '6.0.0'
-  const payloadBytes = Buffer.from(JSON.stringify(updatedCatalog), 'utf8')
+  const payloadBytes = Buffer.from(JSON.stringify(updatedCatalog, null, 2).replaceAll('\n', '\r\n') + '\r\n', 'utf8')
   const validSig = sign(null, payloadBytes, privateKey).toString('base64')
   assert.equal(verifyCatalogSignature(payloadBytes, validSig, publicKeyPem), true)
 
@@ -105,16 +105,38 @@ test('ConnectorCatalogService verifies Ed25519 signatures, caches ETag/304, and 
 
   const refreshed = await service.refresh({
     remoteUrl: 'https://catalog.example.test/catalog.json',
+    signatureUrl: 'https://catalog.example.test/catalog.sig',
     publicKeyPem,
-    fetchImpl: async () => new Response(payloadBytes, {
-      status: 200,
-      headers: { etag: '"v2"', 'x-catalog-signature': validSig },
-    }),
+    fetchImpl: async url => url.endsWith('.sig')
+      ? new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(Buffer.from(validSig.slice(0, 10)))
+          controller.enqueue(Buffer.from(validSig.slice(10) + '\r\n'))
+          controller.close()
+        },
+      }))
+      : new Response(payloadBytes, { status: 200, headers: { etag: '"v2"' } }),
   })
   assert.equal(refreshed.source, 'remote')
   assert.equal(refreshed.catalogVersion, '2026.11.26-1')
   assert.equal(refreshed.connectors.find(c => c.id === 'feishu')?.compatible, false)
   assert.equal(isCompatibleWithDesktop('5.4.0', '5.4.0'), true)
+
+  const cancelled = []
+  for (const failAtSignature of [false, true]) {
+    const unavailable = await service.refresh({
+      remoteUrl: 'https://catalog.example.test/catalog.json',
+      signatureUrl: 'https://catalog.example.test/catalog.sig',
+      publicKeyPem,
+      fetchImpl: async url => failAtSignature && !url.endsWith('.sig')
+        ? new Response(payloadBytes)
+        : new Response(new ReadableStream({ cancel() { cancelled.push(url) } }), { status: 503 }),
+    })
+    assert.equal(unavailable.source, 'cache')
+    assert.equal(unavailable.catalogVersion, refreshed.catalogVersion)
+    assert.equal(unavailable.lastError?.code, failAtSignature ? 'SIGNATURE_FETCH_FAILED' : 'HTTP_ERROR')
+  }
+  assert.deepEqual(cancelled, ['https://catalog.example.test/catalog.json', 'https://catalog.example.test/catalog.sig'])
 
   let sentEtag
   const cached304 = await service.refresh({

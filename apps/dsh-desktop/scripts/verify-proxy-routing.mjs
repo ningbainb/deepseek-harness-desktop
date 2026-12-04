@@ -193,6 +193,9 @@ try {
       const { createElectronSessionGet } = await vm.runInThisContext(`import(${JSON.stringify(input.moduleUrl)})`, {
         importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
       })
+      const { readBoundedResponseBytes } = await vm.runInThisContext(`import(${JSON.stringify(input.bodyModuleUrl)})`, {
+        importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+      })
       const networkSession = session.fromPartition('dsh-proxy-probe-e2e', { cache: false })
       await networkSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${input.proxyPort}` })
       const fetch = createElectronSessionGet(net, networkSession)
@@ -213,7 +216,9 @@ try {
       for (let sample = await healthyReader.read(); !sample.done; sample = await healthyReader.read()) chunks.push(sample.value)
       const fixtureOrigin = 'http://dsh-probe-route.invalid'
       const catalog = await fetch(fixtureOrigin + '/market-catalog', { redirect: 'error', signal: deadline })
-      const entry = await catalog.json()
+      const entry = JSON.parse((await readBoundedResponseBytes(catalog, {
+        maxBytes: Buffer.byteLength('{"name":"market-fixture"}'), signal: deadline,
+      })).toString('utf8'))
       const unchanged = await fetch(fixtureOrigin + '/market-catalog', {
         redirect: 'error', headers: { 'if-none-match': catalog.headers.get('etag') }, signal: deadline,
       })
@@ -237,7 +242,11 @@ try {
         unchanged: unchanged.status, unchangedBody: unchanged.body,
         manual: manual.status, location: manual.headers.get('location'), refused, failed: failed.status,
       }
-    }, { proxyPort, authProxyPort, moduleUrl: pathToFileURL(resolve(APP_DIR, 'src/network-proxy.mjs')).href })
+    }, {
+      proxyPort, authProxyPort,
+      moduleUrl: pathToFileURL(resolve(APP_DIR, 'src/network-proxy.mjs')).href,
+      bodyModuleUrl: pathToFileURL(resolve(APP_DIR, 'src/bounded-response-body.mjs')).href,
+    })
     assert.deepEqual(isolatedProbe, {
       stopped: true, status: 206, body: 'sample', auth: 'PROBE_PROXY_AUTH_REQUIRED', entry: { name: 'market-fixture' },
       unchanged: 304, unchangedBody: null, manual: 302, location: 'http://dsh-probe-cdn.invalid/git-redirect-target',

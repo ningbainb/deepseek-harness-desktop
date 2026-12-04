@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import {
   NPM_REGISTRY_ORIGIN,
@@ -8,7 +9,7 @@ import {
 } from '../src/extensions/plugin-registry.mjs'
 
 function response(body, ok = true) {
-  return { ok, status: ok ? 200 : 404, json: async () => body }
+  return new Response(JSON.stringify(body), { status: ok ? 200 : 404 })
 }
 
 test('registry URLs stay on the fixed npm origin and encode scoped names', () => {
@@ -91,4 +92,66 @@ test('registry releases an unread error body without waiting for it to finish', 
   })
   await assert.rejects(registry.fetchManifest('example'), /HTTP 503/u)
   assert.equal(cancelled, true)
+})
+
+test('registry bounds decoded manifest bytes even when the response declares a small body', async () => {
+  const manifest = { name: 'example', version: '1.0.0', readme: 'x'.repeat(64) }
+  const registry = new PluginRegistry({
+    maxBytes: 32,
+    fetchImpl: async () => new Response(JSON.stringify(manifest), {
+      headers: { 'content-length': '8', 'content-encoding': 'gzip' },
+    }),
+  })
+  await assert.rejects(registry.fetchManifest('example'), /response.*size limit/u)
+})
+
+test('registry keeps JSON BOM handling and accepts compressed data within the decoded byte limit', async () => {
+  const manifest = { name: 'example', version: '1.0.0' }
+  const body = '\uFEFF' + JSON.stringify(manifest)
+  const maxBytes = Buffer.byteLength(body)
+  const registry = new PluginRegistry({
+    maxBytes,
+    fetchImpl: async () => new Response(body, {
+      headers: { 'content-length': String(maxBytes + 1), 'content-encoding': 'gzip' },
+    }),
+  })
+  assert.deepEqual(await registry.fetchManifest('example'), manifest)
+})
+
+test('registry releases a stalled manifest and admits retry when the body deadline expires', async () => {
+  const reading = Promise.withResolvers()
+  let closeBody
+  let expire
+  let cancelled = false
+  let pendingResponse
+  let failure
+  let requests = 0
+  const registry = new PluginRegistry({
+    schedule: callback => { expire = callback },
+    cancelSchedule() {},
+    async fetchImpl() {
+      if (++requests > 1) return new Response('{"name":"example","version":"1.0.0"}')
+      pendingResponse = new Response(new ReadableStream({
+        pull(controller) {
+          closeBody = () => controller.close()
+          reading.resolve()
+        },
+        cancel() { cancelled = true },
+      }))
+      return pendingResponse
+    },
+  })
+  const attempt = registry.fetchManifest('example').catch(error => { failure = error })
+  await reading.promise
+  expire()
+  try {
+    await nextTurn()
+    assert.equal(failure?.name, 'AbortError')
+    assert.equal(cancelled, true)
+    assert.equal(pendingResponse.body.locked, false)
+    assert.equal((await registry.fetchManifest('example')).version, '1.0.0')
+  } finally {
+    if (!cancelled) closeBody()
+    await attempt
+  }
 })

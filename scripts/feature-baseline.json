@@ -1600,6 +1600,7 @@
         "extension-dock-skill-management-deep-link-allowlist",
         "dshmarket-catalog-bridge-with-desktop-owned-mutations",
         "desktop-market-registry-and-update-requests-cancel-independently",
+        "desktop-market-and-registry-limit-response-bytes-without-waiting-for-stream-cleanup",
         "plugin-discovery-shows-bundled-curated-catalog-before-network-and-retains-last-good-catalog",
         "pinned-optional-im-connect-through-desktop-owned-market-mutations",
         "plugin-diagnostics-native-clipboard-write",

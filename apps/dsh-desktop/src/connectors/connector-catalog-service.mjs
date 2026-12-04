@@ -1,4 +1,5 @@
 import { writeJsonAtomic } from '../atomic-write-adapter.mjs'
+import { discardResponseBody, readBoundedResponseBytes, ResponseBodyLimitError } from '../bounded-response-body.mjs'
 import { verify as cryptoVerify } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -208,30 +209,6 @@ export function diffConnectorSecurityChanges(previousEntry, nextEntry) {
   return { requiresUserApproval: reasons.length > 0, reasons }
 }
 
-async function readBoundedBytes(response, maxBytes) {
-  if (!response.body) {
-    const buffer = Buffer.from(await response.arrayBuffer())
-    if (buffer.length > maxBytes) {
-      throw new ConnectorCatalogError('RESPONSE_TOO_LARGE', 'catalog response exceeds size cap')
-    }
-    return buffer
-  }
-  const reader = response.body.getReader()
-  const chunks = []
-  let total = 0
-  while (true) {
-    const { done, value } = await reader.read()
-    if (done) break
-    total += value.byteLength
-    if (total > maxBytes) {
-      await reader.cancel().catch(() => {})
-      throw new ConnectorCatalogError('RESPONSE_TOO_LARGE', 'catalog response exceeds size cap')
-    }
-    chunks.push(Buffer.from(value))
-  }
-  return Buffer.concat(chunks, total)
-}
-
 export class ConnectorCatalogService {
   constructor({
     cacheDir,
@@ -322,12 +299,13 @@ export class ConnectorCatalogService {
 
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), timeoutMs)
+    const { signal } = controller
     try {
       const response = await fetchImpl(remoteUrl, {
         method: 'GET',
         headers,
         redirect: 'error',
-        signal: controller.signal,
+        signal,
       })
       if (response.status === 304) {
         const meta = {
@@ -338,21 +316,23 @@ export class ConnectorCatalogService {
         return { ...current, meta }
       }
       if (!response.ok) {
+        discardResponseBody(response)
         throw new ConnectorCatalogError('HTTP_ERROR', `catalog fetch returned ${response.status}`)
       }
-      const rawBytes = await readBoundedBytes(response, maxBytes)
+      const rawBytes = await readBoundedResponseBytes(response, { maxBytes, signal })
       if (typeof publicKeyPem === 'string' && publicKeyPem.trim().length > 0) {
         let signatureBase64 = response.headers?.get?.('x-catalog-signature') ?? ''
         if (!signatureBase64 && signatureUrl) {
           const sigResponse = await fetchImpl(signatureUrl, {
             method: 'GET',
             redirect: 'error',
-            signal: controller.signal,
+            signal,
           })
           if (!sigResponse.ok) {
+            discardResponseBody(sigResponse)
             throw new ConnectorCatalogError('SIGNATURE_FETCH_FAILED', `signature fetch returned ${sigResponse.status}`)
           }
-          signatureBase64 = (await readBoundedBytes(sigResponse, 16_384)).toString('utf8').trim()
+          signatureBase64 = (await readBoundedResponseBytes(sigResponse, { maxBytes: 16_384, signal })).toString('utf8').trim()
         }
         if (!verifyCatalogSignature(rawBytes, signatureBase64, publicKeyPem)) {
           throw new ConnectorCatalogError('INVALID_SIGNATURE', 'catalog signature verification failed')
@@ -369,7 +349,10 @@ export class ConnectorCatalogService {
       await writeJsonAtomic(this.cachePath, parsed)
       await writeJsonAtomic(this.metaPath, meta)
       return this.annotate(parsed, { source: 'remote', meta, previousCatalog: current })
-    } catch (error) {
+    } catch (failure) {
+      const error = failure instanceof ResponseBodyLimitError
+        ? new ConnectorCatalogError('RESPONSE_TOO_LARGE', 'catalog response exceeds size cap')
+        : failure
       return {
         ...current,
         lastError: {

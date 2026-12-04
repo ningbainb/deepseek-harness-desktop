@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import semver from 'semver'
 
-import { runBestEffort } from '../best-effort-events.mjs'
+import { discardResponseBody, readBoundedResponseBytes, ResponseBodyLimitError } from '../bounded-response-body.mjs'
 import { PROBE_PROXY_AUTH_REQUIRED } from '../network-proxy.mjs'
 
 export const COMMUNITY_MARKET_URL = 'https://awesome-dsh-plugin.com/plugins.json'
@@ -251,28 +251,6 @@ function catalogUnavailable(error, signal) {
   return new Error('community market catalog unavailable: network')
 }
 
-async function readCatalogBytes(response, maxBytes, signal) {
-  const announcedLength = Number(responseHeader(response, 'content-length'))
-  if (Number.isFinite(announcedLength) && announcedLength > maxBytes) {
-    void response.body?.cancel().catch(() => {})
-    throw new Error('community market catalog response is too large')
-  }
-
-  const chunks = []
-  let length = 0
-  try {
-    for await (const chunk of response.body ?? []) {
-      length += chunk.byteLength
-      if (length > maxBytes) break
-      chunks.push(chunk)
-    }
-  } catch (error) {
-    throw catalogUnavailable(error, signal)
-  }
-  if (length > maxBytes) throw new Error('community market catalog response is too large')
-  return Buffer.concat(chunks, length)
-}
-
 export function createCommunityMarketService({
   fetch: fetchImpl = globalThis.fetch,
   catalogUrl = COMMUNITY_MARKET_URL,
@@ -344,10 +322,15 @@ export function createCommunityMarketService({
       }
       if (response.status !== 304) {
         if (!response.ok) {
-          runBestEffort(() => response.body?.cancel())
+          discardResponseBody(response)
           throw new Error(`community market catalog request failed with HTTP ${response.status}`)
         }
-        bytes = await readCatalogBytes(response, maxBytes, controller.signal)
+        try {
+          bytes = await readBoundedResponseBytes(response, { maxBytes, signal: controller.signal })
+        } catch (error) {
+          if (error instanceof ResponseBodyLimitError) throw new Error('community market catalog response is too large')
+          throw catalogUnavailable(error, controller.signal)
+        }
       }
     } finally {
       clearTimeout(timer)

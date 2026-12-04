@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import {
   COMMUNITY_MARKET_URL,
@@ -296,6 +297,28 @@ test('community market accepts the current catalog size and cancels oversized st
   })
   await assert.rejects(oversized.list(), /catalog response is too large/u)
   assert.equal(cancelled, true)
+})
+
+test('community market rejects an oversized stream while transport cancellation remains pending', async () => {
+  const cancel = Promise.withResolvers()
+  let cancellationRequested = false
+  let failure
+  const service = createCommunityMarketService({
+    maxBytes: 32,
+    fetch: async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(new Uint8Array(33)) },
+      cancel() { cancellationRequested = true; return cancel.promise },
+    })),
+  })
+  const refreshing = service.list().catch(error => { failure = error })
+  try {
+    await nextTurn()
+    assert.equal(cancellationRequested, true)
+    assert.match(failure?.message ?? '', /catalog response is too large/u)
+  } finally {
+    cancel.resolve()
+    await refreshing
+  }
 })
 
 test('community market does not substitute stale data after a network failure', async () => {

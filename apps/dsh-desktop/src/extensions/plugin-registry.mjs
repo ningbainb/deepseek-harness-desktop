@@ -1,10 +1,11 @@
 import semver from 'semver'
 
-import { runBestEffort } from '../best-effort-events.mjs'
+import { discardResponseBody, readBoundedResponseBytes } from '../bounded-response-body.mjs'
 import { packagePathSegments } from '../profile.mjs'
 
 export const NPM_REGISTRY_ORIGIN = 'https://registry.npmjs.org'
 const REGISTRY_VERSION_PATTERN = /^[0-9a-z][0-9a-z._+~-]*$/iu
+const MAX_MANIFEST_BYTES = 4 * 1024 * 1024
 
 export function registryManifestUrl(name, version = 'latest') {
   packagePathSegments(name)
@@ -20,6 +21,7 @@ export class PluginRegistry {
     timeoutMs = 6_000,
     cacheTtlMs = 5 * 60_000,
     concurrency = 8,
+    maxBytes = MAX_MANIFEST_BYTES,
     now = Date.now,
     schedule = setTimeout,
     cancelSchedule = clearTimeout,
@@ -34,10 +36,12 @@ export class PluginRegistry {
     if (!Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
       throw new TypeError('registry concurrency must be between 1 and 8')
     }
+    if (!Number.isSafeInteger(maxBytes) || maxBytes < 1) throw new TypeError('registry manifest size limit is invalid')
     this.fetchImpl = fetchImpl
     this.timeoutMs = timeoutMs
     this.cacheTtlMs = cacheTtlMs
     this.concurrency = concurrency
+    this.maxBytes = maxBytes
     this.now = now
     this.schedule = schedule
     this.cancelSchedule = cancelSchedule
@@ -66,10 +70,11 @@ export class PluginRegistry {
         signal: controller.signal,
       })
       if (!response?.ok) {
-        runBestEffort(() => response?.body?.cancel())
+        discardResponseBody(response)
         throw new Error(`registry request failed with HTTP ${String(response?.status ?? 'unknown')}`)
       }
-      const manifest = await response.json()
+      const bytes = await readBoundedResponseBytes(response, { maxBytes: this.maxBytes, signal: controller.signal })
+      const manifest = JSON.parse(new TextDecoder().decode(bytes))
       if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
         throw new Error('registry returned an invalid package manifest')
       }
