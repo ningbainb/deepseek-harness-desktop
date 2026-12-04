@@ -56,6 +56,28 @@ export async function runOrderedFileTransaction(path, perform, options) {
   }
 }
 
+/** Settle a published file change once. The writer checks ownership on rollback. */
+export function createFileChangeReceipt(restore) {
+  let active = true
+  return Object.freeze({
+    commit() {
+      if (!active) return false
+      active = false
+      return true
+    },
+    async rollback() {
+      if (!active) return false
+      active = false
+      try {
+        return await restore()
+      } catch (error) {
+        active = true
+        throw error
+      }
+    },
+  })
+}
+
 /** Publish whole-file replacements to the same path in Desktop request order. */
 export function writeOrderedFileAtomic(path, content, options = { mode: 0o666 }) {
   return runOrderedFileOperation(path, absolute => replaceFile(absolute, content, options))

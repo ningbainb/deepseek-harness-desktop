@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { access } from 'node:fs/promises'
 import { join } from 'node:path'
-import { runOrderedFileTransaction, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { createFileChangeReceipt, runOrderedFileTransaction, writeJsonAtomic } from './atomic-write-adapter.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
 
 export const CONTROL_CENTER_SCHEMA_VERSION = 1
@@ -125,34 +125,18 @@ export class ControlCenterStore {
 
   async beginFeatureChange(kind, enabled, provider) {
     const { previous, published } = await this.#publishFeature(kind, enabled, provider)
-    let active = true
-    return Object.freeze({
-      commit() {
-        if (!active) return false
-        active = false
-        return true
-      },
-      rollback: async () => {
-        if (!active) return false
-        active = false
-        try {
-          const { changed } = await this.#commit(current => {
-            // Runtime failure tracking belongs to the choice it observed.
-            // Only another explicit choice can supersede this receipt.
-            const feature = current.configuration[kind]
-            if (current.revisions[kind] !== published.revisions[kind]
-              || feature.enabled !== enabled || feature.provider !== provider) return current
-            return {
-              configuration: { ...current.configuration, [kind]: previous.configuration[kind] },
-              revisions: { ...current.revisions, [kind]: previous.revisions[kind] },
-            }
-          })
-          return changed
-        } catch (error) {
-          active = true
-          throw error
+    return createFileChangeReceipt(async () => {
+      const { changed } = await this.#commit(current => {
+        // Runtime failure tracking belongs to the choice it observed.
+        const feature = current.configuration[kind]
+        if (current.revisions[kind] !== published.revisions[kind]
+          || feature.enabled !== enabled || feature.provider !== provider) return current
+        return {
+          configuration: { ...current.configuration, [kind]: previous.configuration[kind] },
+          revisions: { ...current.revisions, [kind]: previous.revisions[kind] },
         }
-      },
+      })
+      return changed
     })
   }
 

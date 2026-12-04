@@ -16,6 +16,7 @@ import { DESKTOP_ERROR_CODES } from '../src/desktop-contract.mjs'
 import { DesktopSurfaceRegistry } from '../src/desktop-surfaces.mjs'
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
 import { WebProfileMigrationService } from '../src/profile-migration.mjs'
+import * as desktopProfile from '../src/profile.mjs'
 
 test('Dock-only Agent WSL permission requires explicit confirmation before always-allow', async () => {
   const dshHome = await mkdtemp(join(tmpdir(), 'dsh-agent-shell-ipc-'))
@@ -369,7 +370,12 @@ test('Agent Team switch restarts Runtime and returns the persisted feature state
   const telemetry = []
   const agentTeamFeature = {
     status: async () => ({ available: true, enabled, version: '0.1.5-rc.2' }),
-    setEnabled: async (next) => { enabled = next },
+    confirmChoice: async next => enabled === next,
+    beginChange: async next => {
+      const previous = enabled
+      enabled = next
+      return { rollback() { enabled = previous }, commit() {} }
+    },
   }
   const unregister = registerExtensionIpc({
     ipcMain, dialog: {}, shell: {}, getWindow: () => undefined,
@@ -548,7 +554,8 @@ test('all three feature switches refuse an unhealthy plugin environment before s
     projectRoot: 'C:\\project', dshHome: 'C:\\dsh', qqBotBinding,
     agentTeamFeature: {
       status: async () => ({ available: true, enabled: false }),
-      setEnabled: async value => { changes.push(['agent-team', value]) },
+      beginChange: async value => { changes.push(['agent-team', value]) },
+      confirmChoice: async () => false,
     },
     controlCenterFeature: {
       status: async () => ({
@@ -614,7 +621,12 @@ test('Agent Team switch rolls profile state back when Runtime cannot restart', a
   const telemetry = []
   const agentTeamFeature = {
     status: async () => ({ available: true, enabled }),
-    setEnabled: async (next) => { enabled = next },
+    confirmChoice: async next => enabled === next,
+    beginChange: async next => {
+      const previous = enabled
+      enabled = next
+      return { rollback() { enabled = previous }, commit() {} }
+    },
   }
   const unregister = registerExtensionIpc({
     ipcMain, dialog: {}, shell: {}, getWindow: () => undefined,
@@ -641,6 +653,82 @@ test('Agent Team switch rolls profile state back when Runtime cannot restart', a
     assert.deepEqual(telemetry, [{ feature: 'agent-team', outcome: 'failed', detail: 'enable' }])
   } finally { await unregister() }
 })
+test('Agent Team restart rollback keeps a newer same-value choice and its accompanying manifest edits', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-agent-team-restart-ownership-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  const manifestPath = join(profileDir, 'package.json')
+  await mkdir(profileDir, { recursive: true })
+  await writeFile(manifestPath, JSON.stringify({
+    name: 'dsh-profile-desktop', userMetadata: { source: 'initial' },
+    dsh: { profile: { bundles: [], desktopAgentTeamEnabled: false } },
+  }))
+  const ipcMain = new FakeIpcMain()
+  let starts = 0
+  const unregister = registerExtensionIpc({
+    ipcMain, dialog: {}, shell: {}, getWindow: () => undefined, projectRoot: dshHome, dshHome,
+    pluginManager: {}, qqBotBinding: Object.assign(new EventEmitter(), { status: () => ({ bound: false }) }),
+    ensureProfile: async () => {},
+    isDockSettingsSender: sender => sender === ipcMain.sender,
+    agentTeamFeature: {
+      status: async () => ({ available: true, enabled: await desktopProfile.readAgentTeamProfileEnabled({ profileDir }) }),
+      beginChange: enabled => desktopProfile.beginAgentTeamProfileChange({ profileDir, enabled }),
+      confirmChoice: enabled => desktopProfile.confirmAgentTeamProfileChoice({ profileDir, enabled }),
+    },
+    controller: {
+      stop: async () => {},
+      start: async () => {
+        if (++starts > 1) return
+        assert.equal(await desktopProfile.readAgentTeamProfileEnabled({ profileDir }), true)
+        await desktopProfile.setAgentTeamProfileEnabled({ profileDir, enabled: true })
+        const latest = JSON.parse(await readFile(manifestPath, 'utf8'))
+        latest.dsh.profile.bundles.push('@community/added-during-restart')
+        latest.userMetadata.source = 'updated'
+        await writeFile(manifestPath, JSON.stringify(latest))
+        throw new Error('fixture Agent Team restart failed')
+      },
+    },
+  })
+  t.after(unregister)
+
+  await assert.rejects(
+    ipcMain.handlers.get('dock-settings:agent-team-set')(undefined, true),
+    /fixture Agent Team restart failed/u,
+  )
+  assert.equal(starts, 2)
+  assert.equal(await desktopProfile.readAgentTeamProfileEnabled({ profileDir }), true)
+  const latest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  assert.deepEqual(latest.dsh.profile.bundles, ['@community/added-during-restart'])
+  assert.deepEqual(latest.userMetadata, { source: 'updated' })
+})
+
+test('Agent Team confirms a same-value choice without restarting or leaving the old rollback valid', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-agent-team-confirm-choice-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  const first = await desktopProfile.beginAgentTeamProfileChange({ profileDir, enabled: true })
+  const ipcMain = new FakeIpcMain()
+  const calls = []
+  const unregister = registerExtensionIpc({
+    ipcMain, dialog: {}, shell: {}, getWindow: () => undefined, projectRoot: dshHome, dshHome,
+    pluginManager: {}, qqBotBinding: Object.assign(new EventEmitter(), { status: () => ({ bound: false }) }),
+    ensureProfile: async () => calls.push('prepare'),
+    isDockSettingsSender: sender => sender === ipcMain.sender,
+    agentTeamFeature: {
+      status: async () => ({ available: true, enabled: await desktopProfile.readAgentTeamProfileEnabled({ profileDir }) }),
+      beginChange: enabled => desktopProfile.beginAgentTeamProfileChange({ profileDir, enabled }),
+      confirmChoice: enabled => desktopProfile.confirmAgentTeamProfileChoice({ profileDir, enabled }),
+    },
+    controller: { stop: async () => calls.push('stop'), start: async () => calls.push('start') },
+  })
+  t.after(unregister)
+
+  assert.equal((await ipcMain.handlers.get('dock-settings:agent-team-set')(undefined, true)).enabled, true)
+  assert.deepEqual(calls, [])
+  assert.equal(await first.rollback(), false)
+  assert.equal(await desktopProfile.readAgentTeamProfileEnabled({ profileDir }), true)
+})
+
 test('plugin install prepares before downtime and rolls back a failed runtime start', async () => {
   const ipcMain = new FakeIpcMain()
   const events = []

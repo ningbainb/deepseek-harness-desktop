@@ -24,6 +24,8 @@ import {
   AGENT_TEAM_VERSION,
   BUILTIN_BUNDLES,
   BUILTIN_SKIN_IDS,
+  beginAgentTeamProfileChange,
+  confirmAgentTeamProfileChoice,
   classifyDesktopProfileBootstrapFailure,
   CODEX_PROVIDER_CONFLICTS,
   DESKTOP_PATCH_CONFIG,
@@ -890,6 +892,37 @@ test('Agent Team profile switch persists without changing unrelated manifest fie
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('Agent Team rollback restores a legacy enabled choice without rewriting later bundle edits', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-agent-team-legacy-rollback-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const manifestPath = join(profileDir, 'package.json')
+  await writeFile(manifestPath, JSON.stringify({
+    name: 'dsh-profile-desktop',
+    dsh: { profile: { bundles: [AGENT_TEAM_PROFILE_BUNDLE, '@community/original'] } },
+  }))
+  assert.equal(await readAgentTeamProfileEnabled({ profileDir }), true)
+
+  const transaction = await beginAgentTeamProfileChange({ profileDir, enabled: false })
+  assert.equal(await confirmAgentTeamProfileChoice({ profileDir, enabled: true }), false)
+  await ensureDesktopProfile({ dshHome, packageRoots: new Map() })
+  const prepared = JSON.parse(await readFile(manifestPath, 'utf8'))
+  assert.equal(prepared.dsh.profile.desktopAgentTeamEnabled, false)
+  assert.equal(typeof prepared.dsh.profile.desktopAgentTeamRevision, 'string')
+  prepared.dsh.profile.bundles.push('@community/later')
+  prepared.userMetadata = { source: 'later' }
+  await writeFile(manifestPath, JSON.stringify(prepared))
+
+  assert.equal(await transaction.rollback(), true)
+  const restored = JSON.parse(await readFile(manifestPath, 'utf8'))
+  assert.equal(restored.dsh.profile.desktopAgentTeamEnabled, true)
+  assert.equal(Object.hasOwn(restored.dsh.profile, 'desktopAgentTeamRevision'), false)
+  assert.deepEqual(restored.dsh.profile.bundles, prepared.dsh.profile.bundles)
+  assert.deepEqual(restored.userMetadata, prepared.userMetadata)
+  assert.equal(transaction.commit(), false)
 })
 
 test('desktop profile directly mounts better sidebar for DSH 0.1.5 bundle composition', () => {

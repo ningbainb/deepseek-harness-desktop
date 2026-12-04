@@ -128,7 +128,8 @@ import {
   resolveDshCliPath,
   resolvePackageRoot,
   resolveRuntimePackages,
-  setAgentTeamProfileEnabled,
+  beginAgentTeamProfileChange,
+  confirmAgentTeamProfileChoice,
 } from './profile.mjs'
 import { createRuntimeBaseline, resolveHostPackageVersion } from './runtime-baseline.mjs'
 import { validateProtectedRuntimeGraph } from './runtime-graph-validator.mjs'
@@ -1990,7 +1991,8 @@ export async function startElectronApp(metadata) {
       enabled: await readAgentTeamProfileEnabled({ profileDir: desktopProfileDir }),
       version: AGENT_TEAM_VERSION,
     }),
-    setEnabled: (enabled) => setAgentTeamProfileEnabled({ profileDir: desktopProfileDir, enabled }),
+    beginChange: (enabled) => beginAgentTeamProfileChange({ profileDir: desktopProfileDir, enabled }),
+    confirmChoice: (enabled) => confirmAgentTeamProfileChoice({ profileDir: desktopProfileDir, enabled }),
   })
   const controlCenterStore = new ControlCenterStore({ path: join(dshHome, 'desktop-control-center.json') })
   const controlCenterFeature = Object.freeze({

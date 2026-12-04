@@ -241,7 +241,8 @@ export function registerExtensionIpc({
   qqBotBinding,
   agentTeamFeature = Object.freeze({
     status: async () => Object.freeze({ available: false, enabled: false }),
-    setEnabled: async () => { throw new Error('Agent Team is unavailable') },
+    beginChange: async () => { throw new Error('Agent Team is unavailable') },
+    confirmChoice: async enabled => enabled === false,
   }),
   controlCenterFeature = Object.freeze({
     status: async () => Object.freeze({
@@ -304,7 +305,8 @@ export function registerExtensionIpc({
   if (typeof openPluginSettings !== 'function') {
     throw new TypeError('plugin settings navigation callback must be a function')
   }
-  if (typeof agentTeamFeature?.status !== 'function' || typeof agentTeamFeature?.setEnabled !== 'function') {
+  if (typeof agentTeamFeature?.status !== 'function' || typeof agentTeamFeature?.beginChange !== 'function'
+    || typeof agentTeamFeature?.confirmChoice !== 'function') {
     throw new TypeError('Agent Team feature controller is invalid')
   }
   if (
@@ -1216,7 +1218,7 @@ export function registerExtensionIpc({
       try {
         const previous = await agentTeamFeature.status()
         if (enabled && previous.available !== true) throw new Error('Agent Team is unavailable in this Desktop build')
-        if (previous.enabled === enabled) return previous
+        if (previous.enabled === enabled && await agentTeamFeature.confirmChoice(enabled)) return previous
         const result = await mutation().run({
           label: 'Agent Team setting change',
           prepare: () => preflightFeatureMutation('agent-team'),
@@ -1225,14 +1227,9 @@ export function registerExtensionIpc({
             'dock-settings:agent-team-progress',
             { phase: phase === 'rolling-back' || phase === 'restored' ? phase : 'restarting' },
           ),
-          apply: async () => {
-            await agentTeamFeature.setEnabled(enabled)
-            const transaction = Object.freeze({
-              rollback: () => agentTeamFeature.setEnabled(previous.enabled),
-              commit: async () => true,
-            })
-            return { transactions: [transaction], result: Object.freeze({ ...previous, enabled }) }
-          },
+          apply: async () => ({
+            transactions: [await agentTeamFeature.beginChange(enabled)],
+          }),
           finalize: () => agentTeamFeature.status(),
         })
         try { recordFeatureEvent({ feature: 'agent-team', outcome: 'succeeded', detail }) } catch {}

@@ -2077,6 +2077,7 @@
         "single-value-mode-editor-through-models-advanced",
         "conversation-team-operations-and-compatible-settings-switch",
         "agent-team-and-shared-browser-settings-routes",
+        "agent-team-restart-rollback-preserves-newer-manifest-selection-and-bundles",
         "task-board-and-ssh-open-from-more-tools-without-duplicate-desktop-sidebar-items"
       ],
       "e2eScript": "scripts/verify-dock-settings.mjs"

@@ -1,6 +1,6 @@
-import { runOrderedFileTransaction, writeFileAtomic } from './atomic-write-adapter.mjs'
+import { createFileChangeReceipt, runOrderedFileTransaction, writeFileAtomic } from './atomic-write-adapter.mjs'
 import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
-import { lstatIfPresent, pathExists, RestoreProfileConflict } from './profile-files.mjs'
+import { lstatIfPresent, pathExists, RestoreProfileConflict, runProfileManifestPublication } from './profile-files.mjs'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -623,12 +623,23 @@ export async function readAgentTeamProfileEnabled({ profileDir } = {}) {
   return isAgentTeamProfileEnabled(manifest)
 }
 
-export async function setAgentTeamProfileEnabled({ profileDir, enabled } = {}) {
+function withAgentTeamChoice(profile, enabled, revision) {
+  const next = { ...profile, desktopAgentTeamEnabled: enabled }
+  if (typeof revision === 'string') next.desktopAgentTeamRevision = revision
+  else delete next.desktopAgentTeamRevision
+  return next
+}
+
+const reportAgentTeamLockCleanup = () => process.emitWarning(
+  'Agent Team profile lock cleanup failed.', { code: 'DSH_PROFILE_LOCK_CLEANUP' },
+)
+
+function publishAgentTeamChoice({ profileDir, enabled, revision, confirmCurrent = false }) {
   if (typeof profileDir !== 'string' || profileDir.length === 0) {
     throw new TypeError('profileDir must be a non-empty path')
   }
   if (typeof enabled !== 'boolean') throw new TypeError('Agent Team enabled state must be a boolean')
-  return runOrderedFileTransaction(join(profileDir, 'package.json'), async manifestPath => {
+  return runProfileManifestPublication(profileDir, async manifestPath => {
     const existing = await readJsonIfPresent(manifestPath) ?? createDesktopProfileManifest()
     if (typeof existing !== 'object' || Array.isArray(existing)) {
       throw new TypeError('desktop profile manifest must be an object')
@@ -639,15 +650,44 @@ export async function setAgentTeamProfileEnabled({ profileDir, enabled } = {}) {
     const profile = dsh.profile !== null && typeof dsh.profile === 'object' && !Array.isArray(dsh.profile)
       ? dsh.profile
       : {}
+    const previousEnabled = isAgentTeamProfileEnabled(existing)
+    const previousRevision = profile.desktopAgentTeamRevision
+    if (confirmCurrent && previousEnabled !== enabled) return undefined
+    if (confirmCurrent && typeof previousRevision !== 'string') return { changed: false, previousEnabled, previousRevision }
     const currentBundles = Array.isArray(profile.bundles) ? profile.bundles : []
     const bundles = currentBundles.filter(name => name !== AGENT_TEAM_PROFILE_BUNDLE)
     const next = {
       ...existing,
-      dsh: { ...dsh, profile: { ...profile, bundles, desktopAgentTeamEnabled: enabled } },
+      dsh: { ...dsh, profile: withAgentTeamChoice({ ...profile, bundles }, enabled, revision) },
     }
     const changed = await writeIfChanged(manifestPath, `${JSON.stringify(next, null, 2)}\n`)
-    return Object.freeze({ enabled, changed })
-  })
+    return { changed, previousEnabled, previousRevision }
+  }, reportAgentTeamLockCleanup)
+}
+
+export async function setAgentTeamProfileEnabled({ profileDir, enabled } = {}) {
+  // A direct selection supersedes any pending restart receipt, even for the same value.
+  const { changed } = await publishAgentTeamChoice({ profileDir, enabled })
+  return Object.freeze({ enabled, changed })
+}
+
+export async function confirmAgentTeamProfileChoice({ profileDir, enabled } = {}) {
+  return Boolean(await publishAgentTeamChoice({ profileDir, enabled, confirmCurrent: true }))
+}
+
+export async function beginAgentTeamProfileChange({ profileDir, enabled } = {}) {
+  const revision = randomUUID()
+  const { previousEnabled, previousRevision } = await publishAgentTeamChoice({ profileDir, enabled, revision })
+  return createFileChangeReceipt(() => runProfileManifestPublication(profileDir, async manifestPath => {
+    const existing = await readJsonIfPresent(manifestPath)
+    const profile = existing?.dsh?.profile
+    if (profile?.desktopAgentTeamRevision !== revision || profile.desktopAgentTeamEnabled !== enabled) return false
+    const next = {
+      ...existing,
+      dsh: { ...existing.dsh, profile: withAgentTeamChoice(profile, previousEnabled, previousRevision) },
+    }
+    return writeIfChanged(manifestPath, `${JSON.stringify(next, null, 2)}\n`)
+  }, reportAgentTeamLockCleanup))
 }
 
 function errorChain(error) {
