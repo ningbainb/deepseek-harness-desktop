@@ -1,10 +1,10 @@
 import { createCipheriv, createDecipheriv, randomBytes, timingSafeEqual } from 'node:crypto'
-import { chmod, lstat, mkdir, open } from 'node:fs/promises'
+import { chmod, lstat, open } from 'node:fs/promises'
 import { createConnection, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { withFileLock, writePrivateJson } from '../atomic-write-adapter.mjs'
 import { readFileIfPresent } from '../read-file-if-present.mjs'
+import { decryptSafeStorageEnvelope, runSafeStorageTransaction, writeSafeStorageEnvelope } from '../safe-storage-envelope.mjs'
 
 export const RUNTIME_CREDENTIAL_HANDOFF_ENV = 'DSH_DESKTOP_CREDENTIAL_HANDOFF'
 export const DESKTOP_CREDENTIAL_SERVICE = 'desktopCredentialStorage'
@@ -57,8 +57,7 @@ async function getStorageKey(home, safeStorage, platform) {
   if (!safeStorage?.isEncryptionAvailable()
     || (platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text')) return undefined
   const target = join(home, 'desktop-credential-key.json')
-  await mkdir(home, { recursive: true, mode: 0o700 })
-  return withFileLock(target, async () => {
+  return runSafeStorageTransaction(target, async () => {
     const entry = await lstat(target).catch(error => {
       if (error?.code !== 'ENOENT') throw error
     })
@@ -72,8 +71,7 @@ async function getStorageKey(home, safeStorage, platform) {
         if (saved?.format === ENVELOPE_FORMAT) return undefined
       }
       const key = randomBytes(KEY_BYTES)
-      const payload = safeStorage.encryptString(key.toString('hex')).toString('base64')
-      await writePrivateJson(target, { version: VERSION, payload })
+      await writeSafeStorageEnvelope(target, safeStorage, key.toString('hex'))
       // Persist the protected key before the Host can replace either legacy file.
       await syncPath(target, 'r+')
       if (process.platform !== 'win32') {
@@ -83,9 +81,7 @@ async function getStorageKey(home, safeStorage, platform) {
       }
       return key
     }
-    const stored = JSON.parse(content)
-    if (stored?.version !== VERSION || typeof stored.payload !== 'string' || !stored.payload) return undefined
-    const key = safeStorage.decryptString(Buffer.from(stored.payload, 'base64'))
+    const key = decryptSafeStorageEnvelope(safeStorage, content)
     if (!/^[a-f0-9]{64}$/u.test(key)) return undefined
     return Buffer.from(key, 'hex')
   })

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { mkdirSync, renameSync } from 'node:fs'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -72,6 +73,8 @@ test('credential store encrypts the complete payload and never persists plaintex
   try {
     await store.save({ appId: '123456789', appSecret: 'top-secret-value' })
     const disk = await readFile(path, 'utf8')
+    const legacyPayload = safeStorage.encryptString('{"appId":"123456789","appSecret":"top-secret-value"}').toString('base64')
+    assert.equal(disk, JSON.stringify({ version: 1, payload: legacyPayload }, null, 2) + '\n')
     assert.doesNotMatch(disk, /123456789|top-secret-value/u)
     assert.deepEqual(await store.load(), { appId: '123456789', appSecret: 'top-secret-value' })
     await store.clear()
@@ -79,6 +82,63 @@ test('credential store encrypts the complete payload and never persists plaintex
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('QQ credential-store errors omit corrupted decrypted content', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-qqbot-credential-error-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'qqbot.json')
+  await writeFile(path, '{"version":1,"payload":"Zml4dHVyZQ=="}')
+  const store = new QqBotCredentialStore({ path, safeStorage: {
+    isEncryptionAvailable: () => true,
+    decryptString: () => { throw new Error('synthetic-unparseable-private-value') },
+  } })
+  await assert.rejects(store.load(), error =>
+    /QQ Bot credential store is invalid/u.test(error.message)
+    && !String(error.stack).includes('synthetic-unparseable-private-value')
+    && error.cause === undefined)
+})
+
+test('QQ credential save and clear wait for the shared file writer in request order', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-qqbot-credential-lock-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'qqbot.json')
+  const safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: value => Buffer.from(value),
+  }
+  const one = new QqBotCredentialStore({ path, safeStorage })
+  const two = new QqBotCredentialStore({ path, safeStorage })
+  let operations
+  let early
+  await withFileLock(path, async () => {
+    operations = [
+      one.save({ appId: 'fixture', appSecret: 'synthetic' }),
+      two.clear(),
+    ]
+    early = await Promise.race([Promise.all(operations).then(() => true), delay(100, false)])
+  })
+  await Promise.all(operations)
+  assert.equal(early, false)
+  await assert.rejects(readFile(path), { code: 'ENOENT' })
+})
+
+test('a committed QQ credential save stays successful if removing its write lock fails', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-qqbot-credential-lock-release-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'qqbot.json')
+  const store = new QqBotCredentialStore({ path, safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString(value) {
+      renameSync(path + '.lock', path + '.held')
+      mkdirSync(path + '.lock')
+      return Buffer.from(value)
+    },
+    decryptString: value => value.toString(),
+  } })
+  const credentials = { appId: 'fixture', appSecret: 'synthetic' }
+  await store.save(credentials)
+  assert.deepEqual(await store.load(), credentials)
 })
 
 test('binding service publishes a QR image, saves credentials, enables the profile, and restarts', async () => {

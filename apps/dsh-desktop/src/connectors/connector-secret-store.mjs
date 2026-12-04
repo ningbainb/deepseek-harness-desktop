@@ -1,9 +1,10 @@
-import { writeFileAtomic } from '../atomic-write-adapter.mjs'
-import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { rm } from 'node:fs/promises'
 
+import { isPlainRecord } from '../plain-record.mjs'
+import { readFileIfPresent } from '../read-file-if-present.mjs'
+import { decryptSafeStorageEnvelope, runSafeStorageTransaction, writeSafeStorageEnvelope } from '../safe-storage-envelope.mjs'
+
 const SAFE_SEGMENT_PATTERN = /^[a-zA-Z0-9._-]{1,64}$/u
-const STORE_VERSION = 1
 
 export class ConnectorSecretStoreError extends Error {
   constructor(code, message) {
@@ -24,7 +25,7 @@ function normalizeSecretsMap(secrets) {
   if (secrets === null || typeof secrets !== 'object' || Array.isArray(secrets)) {
     throw new ConnectorSecretStoreError('INVALID_SECRETS', 'secrets must be a plain object')
   }
-  const normalized = {}
+  const normalized = Object.create(null)
   for (const [key, value] of Object.entries(secrets)) {
     assertSegment(key, 'secret field key')
     if (typeof value !== 'string') {
@@ -33,6 +34,22 @@ function normalizeSecretsMap(secrets) {
     if (value.length > 0) normalized[key] = value
   }
   return normalized
+}
+
+function profilesForMutation(records, connectorId) {
+  const profiles = records[connectorId]
+  if (profiles !== undefined && !isPlainRecord(profiles)) {
+    throw new ConnectorSecretStoreError('CORRUPTED_STORE', 'connector secret store is invalid')
+  }
+  return profiles
+}
+
+function removeProfile(records, connectorId, profileId) {
+  const profiles = profilesForMutation(records, connectorId)
+  if (!profiles || !Object.hasOwn(profiles, profileId)) return false
+  delete profiles[profileId]
+  if (Object.keys(profiles).length === 0) delete records[connectorId]
+  return true
 }
 
 export function redactSecretValues(text, secrets) {
@@ -68,53 +85,38 @@ export class ConnectorSecretStore {
     }
   }
 
-  async #readAll() {
-    const content = await readFileIfPresent(this.path, 'utf8')
+  async #readAll(path = this.path) {
+    const content = await readFileIfPresent(path, 'utf8')
     if (content === undefined) return {}
     this.#assertEncryptionAvailable()
     try {
-      const envelope = JSON.parse(content)
-      if (
-        envelope === null
-        || typeof envelope !== 'object'
-        || envelope.version !== STORE_VERSION
-        || typeof envelope.payload !== 'string'
-        || envelope.payload.length === 0
-      ) {
-        throw new Error('unsupported secret store envelope')
-      }
-      const plaintext = this.safeStorage.decryptString(Buffer.from(envelope.payload, 'base64'))
-      const parsed = JSON.parse(plaintext)
+      const parsed = JSON.parse(decryptSafeStorageEnvelope(this.safeStorage, content))
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
         throw new Error('corrupted secret payload')
       }
       return parsed
-    } catch (error) {
-      if (error instanceof ConnectorSecretStoreError) throw error
-      throw new ConnectorSecretStoreError(
-        'CORRUPTED_STORE',
-        `connector secret store is invalid: ${error instanceof Error ? error.message : String(error)}`,
-      )
+    } catch {
+      throw new ConnectorSecretStoreError('CORRUPTED_STORE', 'connector secret store is invalid')
     }
   }
 
-  async #writeAll(records) {
-    this.#assertEncryptionAvailable()
-    const keys = Object.keys(records)
-    if (keys.length === 0) {
-      await rm(this.path, { force: true })
-      return
-    }
-    const encrypted = this.safeStorage.encryptString(JSON.stringify(records))
-    const envelope = `${JSON.stringify({ version: STORE_VERSION, payload: encrypted.toString('base64') }, null, 2)}\n`
-    await writeFileAtomic(this.path, envelope, { mode: 0o600 })
+  #updateRecords(mutate) {
+    return runSafeStorageTransaction(this.path, async path => {
+      const records = Object.assign(Object.create(null), await this.#readAll(path))
+      if (!mutate(records)) return false
+      this.#assertEncryptionAvailable()
+      if (Object.keys(records).length === 0) await rm(path, { force: true })
+      else await writeSafeStorageEnvelope(path, this.safeStorage, JSON.stringify(records))
+      return true
+    })
   }
 
   async getProfileSecrets(connectorId, profileId = 'default') {
     const cid = assertSegment(connectorId, 'connectorId')
     const pid = assertSegment(profileId, 'profileId')
     const all = await this.#readAll()
-    const profile = all[cid]?.[pid]
+    const profiles = Object.hasOwn(all, cid) ? all[cid] : undefined
+    const profile = profiles && Object.hasOwn(profiles, pid) ? profiles[pid] : undefined
     if (!profile || typeof profile !== 'object' || Array.isArray(profile)) return undefined
     return { ...profile }
   }
@@ -127,7 +129,7 @@ export class ConnectorSecretStore {
   async listProfiles(connectorId) {
     const cid = assertSegment(connectorId, 'connectorId')
     const all = await this.#readAll()
-    const entry = all[cid]
+    const entry = Object.hasOwn(all, cid) ? all[cid] : undefined
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
     return Object.keys(entry)
   }
@@ -136,41 +138,26 @@ export class ConnectorSecretStore {
     const cid = assertSegment(connectorId, 'connectorId')
     const pid = assertSegment(profileId, 'profileId')
     const normalized = normalizeSecretsMap(secrets)
-    const all = await this.#readAll()
-    if (Object.keys(normalized).length === 0) {
-      if (all[cid]) {
-        delete all[cid][pid]
-        if (Object.keys(all[cid]).length === 0) delete all[cid]
-      }
-    } else {
-      all[cid] ??= {}
-      all[cid][pid] = normalized
-    }
-    await this.#writeAll(all)
+    await this.#updateRecords(records => {
+      if (Object.keys(normalized).length === 0) removeProfile(records, cid, pid)
+      else records[cid] = { ...profilesForMutation(records, cid), [pid]: normalized }
+      return true
+    })
     return { ...normalized }
   }
 
   async deleteProfileSecrets(connectorId, profileId = 'default') {
     const cid = assertSegment(connectorId, 'connectorId')
     const pid = assertSegment(profileId, 'profileId')
-    const all = await this.#readAll()
-    if (!all[cid] || !(pid in all[cid])) return false
-    delete all[cid][pid]
-    if (Object.keys(all[cid]).length === 0) delete all[cid]
-    await this.#writeAll(all)
-    return true
+    return this.#updateRecords(records => removeProfile(records, cid, pid))
   }
 
   async deleteConnectorSecrets(connectorId) {
     const cid = assertSegment(connectorId, 'connectorId')
-    const all = await this.#readAll()
-    if (!(cid in all)) return false
-    delete all[cid]
-    await this.#writeAll(all)
-    return true
+    return this.#updateRecords(records => Object.hasOwn(records, cid) && delete records[cid])
   }
 
   async clearAll() {
-    await rm(this.path, { force: true })
+    await runSafeStorageTransaction(this.path, path => rm(path, { force: true }))
   }
 }

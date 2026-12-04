@@ -55,6 +55,55 @@ test('ConnectorSecretStore encrypts, isolates profiles, redacts logs, and delete
   assert.equal(await store.hasSecrets('yuque', 'default'), false)
 })
 
+test('independent connector vault writers preserve both committed profiles', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-connector-secret-transactions-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const options = { path: join(dir, 'secrets.json'), safeStorage: createMockSafeStorage() }
+  const first = new ConnectorSecretStore(options)
+  const second = new ConnectorSecretStore(options)
+
+  await Promise.all([
+    first.setProfileSecrets('yuque', 'personal', { token: 'synthetic-first' }),
+    second.setProfileSecrets('yuque', 'work', { token: 'synthetic-second' }),
+  ])
+  assert.deepEqual(await first.listProfiles('yuque'), ['personal', 'work'])
+
+  await Promise.all([
+    first.deleteProfileSecrets('yuque', 'personal'),
+    second.setProfileSecrets('yuque', 'other', { token: 'synthetic-third' }),
+  ])
+  assert.deepEqual(await first.listProfiles('yuque'), ['work', 'other'])
+})
+
+test('connector records round-trip identifiers that overlap JavaScript property names', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-connector-secret-identifiers-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const store = new ConnectorSecretStore({ path: join(dir, 'secrets.json'), safeStorage: createMockSafeStorage() })
+  const secrets = { ['constructor']: 'synthetic-value' }
+  await store.setProfileSecrets('constructor', 'toString', secrets)
+  assert.deepEqual(await store.getProfileSecrets('constructor', 'toString'), secrets)
+  assert.deepEqual(await store.listProfiles('constructor'), ['toString'])
+  assert.equal(await store.deleteProfileSecrets('constructor', 'hasOwnProperty'), false)
+  assert.equal(await store.deleteProfileSecrets('constructor', 'toString'), true)
+})
+
+test('a damaged connector entry is preserved when a writer adds or deletes a profile', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-connector-secret-damage-'))
+  t.after(() => rm(dir, { recursive: true, force: true }))
+  const path = join(dir, 'secrets.json')
+  const safeStorage = createMockSafeStorage()
+  const raw = JSON.stringify({ version: 1, payload: safeStorage.encryptString('{"yuque":"fixture-unexpected"}').toString('base64') })
+  await writeFile(path, raw)
+  const store = new ConnectorSecretStore({ path, safeStorage })
+  await assert.rejects(store.setProfileSecrets('yuque', 'work', { token: 'synthetic' }), { code: 'CORRUPTED_STORE' })
+  assert.equal(await readFile(path, 'utf8'), raw)
+
+  const badArray = JSON.stringify({ version: 1, payload: safeStorage.encryptString('{"yuque":[{"token":"synthetic"}]}').toString('base64') })
+  await writeFile(path, badArray)
+  await assert.rejects(store.deleteProfileSecrets('yuque', '0'), { code: 'CORRUPTED_STORE' })
+  assert.equal(await readFile(path, 'utf8'), badArray)
+})
+
 test('ConnectorSecretStore fails closed when OS encryption is unavailable or store is corrupted', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-secret-fail-'))
   t.after(() => rm(dir, { recursive: true, force: true }))

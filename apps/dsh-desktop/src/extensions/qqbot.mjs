@@ -1,5 +1,5 @@
-import { writeFileAtomic } from '../atomic-write-adapter.mjs'
 import { readFileIfPresent } from '../read-file-if-present.mjs'
+import { decryptSafeStorageEnvelope, runSafeStorageTransaction, writeSafeStorageEnvelope } from '../safe-storage-envelope.mjs'
 import { EventEmitter } from 'node:events'
 import { rm } from 'node:fs/promises'
 
@@ -44,14 +44,11 @@ export class QqBotCredentialStore {
     if (!this.safeStorage.isEncryptionAvailable()) {
       throw new Error('operating-system credential encryption is unavailable')
     }
-    let envelope
     try {
-      envelope = JSON.parse(content)
-      if (envelope.version !== 1 || typeof envelope.payload !== 'string') throw new Error('unsupported envelope')
-      const plaintext = this.safeStorage.decryptString(Buffer.from(envelope.payload, 'base64'))
+      const plaintext = decryptSafeStorageEnvelope(this.safeStorage, content)
       return assertCredentials(JSON.parse(plaintext))
-    } catch (error) {
-      throw new Error(`QQ Bot credential store is invalid: ${error.message}`)
+    } catch {
+      throw new Error('QQ Bot credential store is invalid')
     }
   }
 
@@ -60,13 +57,12 @@ export class QqBotCredentialStore {
     if (!this.safeStorage.isEncryptionAvailable()) {
       throw new Error('operating-system credential encryption is unavailable')
     }
-    const encrypted = this.safeStorage.encryptString(JSON.stringify(normalized))
-    const envelope = `${JSON.stringify({ version: 1, payload: encrypted.toString('base64') }, null, 2)}\n`
-    await writeFileAtomic(this.path, envelope, { mode: 0o600 })
+    await runSafeStorageTransaction(this.path, path =>
+      writeSafeStorageEnvelope(path, this.safeStorage, JSON.stringify(normalized)))
   }
 
   async clear() {
-    await rm(this.path, { force: true })
+    await runSafeStorageTransaction(this.path, path => rm(path, { force: true }))
   }
 }
 
