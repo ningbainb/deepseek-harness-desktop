@@ -268,21 +268,24 @@ test('download router preserves checksums, tries GitHub before opt-in mirrors, a
   }
   const updater = new RouterUpdater()
   const retryableErrors = []
+  const sdkErrors = []
   const sources = []
   const router = new UpdateDownloadRouter({
     updater,
     mirrors: [{ id: 'fast', label: '国内镜像 fast.example', prefix: 'https://fast.example/' }],
     probe: async () => ({ ok: true, elapsedMs: 10 }),
   })
-  updater.on('error', (error) => retryableErrors.push(router.shouldDeferError(error)))
+  updater.on('error', (error) => sdkErrors.push(error))
 
   const result = await router.downloadUpdate(info, {
     onSource: (source) => sources.push(source.id),
+    onRetry: (error) => retryableErrors.push(error),
   })
 
   assert.deepEqual(result, ['downloaded.exe'])
   assert.deepEqual(sources, ['github', 'fast'])
-  assert.deepEqual(retryableErrors, [true])
+  assert.equal(sdkErrors.length, 1)
+  assert.deepEqual(retryableErrors, sdkErrors)
   assert.equal(updater.attempts[0].info.sha512, 'trusted-checksum')
   assert.equal(updater.attempts[0].url.href, OFFICIAL_ASSET)
   assert.equal(updater.attempts[1].url.hostname, 'fast.example')

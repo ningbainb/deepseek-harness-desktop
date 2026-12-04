@@ -1357,6 +1357,7 @@
         "desktop-update-discovery-uses-available-official-feeds-and-validates-tag-metadata",
         "electron-updater-download-and-metadata-session-use-the-configured-update-proxy",
         "desktop-update-attempts-retain-their-original-channel-and-separate-cooldown-state",
+        "routed-update-download-restores-the-provider-before-failure-admits-a-retry",
         "late-updater-errors-preserve-the-downloaded-install-action",
         "desktop-update-cooldown-writes-for-one-path-follow-request-order",
         "update-channel-and-download-route-publish-one-committed-preference-snapshot",

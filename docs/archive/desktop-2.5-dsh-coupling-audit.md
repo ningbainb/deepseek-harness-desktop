@@ -3072,7 +3072,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 220 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 61 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 99 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/updater.test.mjs | 112 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/updater.test.mjs | 113 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/src/client/index.ts | 76 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 31 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 57 | start |

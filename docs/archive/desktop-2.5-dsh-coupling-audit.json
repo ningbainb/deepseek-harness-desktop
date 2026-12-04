@@ -20786,7 +20786,7 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/updater.test.mjs",
-      "line": 112,
+      "line": 113,
       "operation": "start"
     },
     {

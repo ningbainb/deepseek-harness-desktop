@@ -146,7 +146,11 @@ export class DesktopUpdateController extends EventEmitter {
     this.#listen('update-not-available', () => void this.#handleNotAvailable())
     this.#listen('download-progress', (progress) => this.#handleProgress(progress))
     this.#listen('update-downloaded', (info) => void this.#handleDownloaded(info))
-    this.#listen('error', (error) => void this.#handleError(error))
+    this.#listen('error', (error) => {
+      // The routed download owns failures, including SDK errors emitted before
+      // its promise rejects and the provider is restored.
+      if (!this.downloading || !this.downloadRouter) void this.#handleError(error)
+    })
     this.startupTimer = this.setTimeoutFn(() => void this.check(), UPDATE_STARTUP_DELAY_MS)
     this.intervalTimer = this.setIntervalFn(() => void this.check(), UPDATE_CHECK_INTERVAL_MS)
     this.startupTimer?.unref?.()
@@ -282,14 +286,17 @@ export class DesktopUpdateController extends EventEmitter {
     try {
       const onSource = (source) => {
         if (!this.downloading || this.updateAttempt !== attempt) return
-        if (this.updateAttempt) {
-          this.updateAttempt.source = source?.id === 'github' ? 'github' : source?.id ? 'configured_mirror' : 'unknown'
-          this.updateAttempt.sourceAttempt = Number.isInteger(source?.attempt) ? source.attempt : 1
-        }
+        attempt.source = source?.id === 'github' ? 'github' : source?.id ? 'configured_mirror' : 'unknown'
+        attempt.sourceAttempt = Number.isInteger(source?.attempt) ? source.attempt : 1
         const label = typeof source?.label === 'string' ? source.label.slice(0, 160) : undefined
         this.#publish({ ...this.status, phase: 'downloading', source: label })
       }
-      if (this.downloadRouter) await this.downloadRouter.downloadUpdate(info, { onSource })
+      const onRetry = (error) => {
+        if (!this.downloading || this.updateAttempt !== attempt) return
+        this.#logUpdateDiagnostic('retrying', error)
+        this.#appendDiagnostic(`[updater] ${asErrorMessage(error)}; retrying another source`)
+      }
+      if (this.downloadRouter) await this.downloadRouter.downloadUpdate(info, { onSource, onRetry })
       else await this.updater.downloadUpdate()
     } catch (error) {
       if (this.downloading && this.updateAttempt === attempt) await this.#handleError(error, true)
@@ -408,11 +415,6 @@ export class DesktopUpdateController extends EventEmitter {
   async #handleError(error, forceVisible = false) {
     if (this.status.phase === 'ready' && !this.installing) return
     if (this.#retryChangedChannel()) return
-    if (this.downloading && this.downloadRouter?.shouldDeferError?.(error)) {
-      this.#logUpdateDiagnostic('retrying', error)
-      this.#appendDiagnostic(`[updater] ${asErrorMessage(error)}; retrying another source`)
-      return
-    }
     const recoverInstall = this.installing
     const attemptInProgress = this.checking || this.downloading || recoverInstall
     this.installPreparationAbort?.abort(error)

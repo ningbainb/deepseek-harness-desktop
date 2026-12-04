@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { DesktopUpdateCheckStore } from '../src/update-check-state.mjs'
 import { validUpdateDiagnostic } from '../src/update-diagnostics.mjs'
+import { UpdateDownloadRouter } from '../src/update-mirrors.mjs'
 
 import {
   DesktopUpdateController,
@@ -65,6 +66,7 @@ class FakeUpdater extends EventEmitter {
 }
 
 function createHarness({
+  updater = new FakeUpdater(),
   enabled = true,
   currentVersion = '1.0.0',
   updateChannel,
@@ -79,7 +81,6 @@ function createHarness({
   clearTimeoutFn = () => {},
   installPreparationTimeoutMs = UPDATE_INSTALL_PREPARATION_TIMEOUT_MS,
 } = {}) {
-  const updater = new FakeUpdater()
   const progress = []
   const logs = []
   const states = []
@@ -239,15 +240,14 @@ test('stable ignores beta metadata and never downloads a lower Stable release af
   switched.controller.dispose()
 })
 test('download failover publishes the active source and suppresses intermediate errors', async () => {
-  let retrying = true
   let updater
   const downloadRouter = {
-    shouldDeferError: () => retrying,
-    async downloadUpdate(_info, { onSource }) {
+    async downloadUpdate(_info, { onSource, onRetry }) {
       onSource({ label: '国内镜像 fast.example' })
-      updater.emit('error', new Error('mirror connection reset'))
+      const error = new Error('mirror connection reset')
+      updater.emit('error', error)
       await tick()
-      retrying = false
+      onRetry(error)
       onSource({ label: 'GitHub 官方' })
       return ['downloaded.exe']
     },
@@ -262,10 +262,58 @@ test('download failover publishes the active source and suppresses intermediate 
 
   assert.equal(harness.controller.getStatus().phase, 'downloading')
   assert.equal(harness.controller.getStatus().source, 'GitHub 官方')
+  assert.equal(harness.states.some(({ phase }) => phase === 'error'), false)
   assert.ok(harness.logs.some((line) => line.includes('retrying another source')))
   updater.emit('update-downloaded', { version: '1.1.0' })
   await tick()
   assert.equal(harness.controller.getStatus().phase, 'ready')
+})
+
+test('a routed download fails only after the provider is restored and then admits a manual retry', async t => {
+  const failures = []
+  const downloadStarted = Promise.withResolvers()
+  const downloadFinished = Promise.withResolvers()
+  const provider = {
+    resolveFiles: () => [{ url: new URL('https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v1.1.0/DeepSeek-Harness-Desktop-Setup-1.1.0-x64.exe') }],
+  }
+  const originalResolveFiles = provider.resolveFiles
+  const updater = new FakeUpdater()
+  const downloadRouter = new UpdateDownloadRouter({
+    updater,
+    mirrors: [],
+    getDownloadRoute: () => 'github',
+    probe: async () => ({ ok: true, elapsedMs: 1 }),
+  })
+  const { controller } = createHarness({
+    updater,
+    downloadRouter,
+    scheduleStore: { recordFailure: (channel, category) => failures.push([channel, category]) },
+  })
+  t.after(() => controller.dispose())
+  updater.updateInfoAndProvider = { provider }
+  updater.downloadUpdate = () => {
+    downloadStarted.resolve()
+    return downloadFinished.promise
+  }
+
+  await controller.check({ manual: true })
+  updater.emit('update-available', { version: '1.1.0' })
+  await downloadStarted.promise
+  assert.notEqual(provider.resolveFiles, originalResolveFiles)
+  const error = Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })
+  updater.emit('error', error)
+  const stateDuringDownload = controller.getStatus().phase
+  const earlyRetry = await controller.check({ manual: true })
+  downloadFinished.reject(error)
+  await tick()
+
+  assert.equal(stateDuringDownload, 'downloading')
+  assert.equal(earlyRetry, false)
+  assert.equal(controller.getStatus().phase, 'error')
+  assert.equal(provider.resolveFiles, originalResolveFiles)
+  assert.deepEqual(failures, [['stable', 'network']])
+  assert.equal(await controller.check({ manual: true }), true)
+  assert.equal(updater.checks, 2)
 })
 
 test('release notes are converted to safe readable text', () => {

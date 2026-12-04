@@ -274,16 +274,9 @@ export class UpdateDownloadRouter {
     this.getDownloadRoute = getDownloadRoute
     this.preferCdn = preferCdn
     this.log = log
-    this.active = false
-    this.attemptIndex = -1
-    this.sources = []
   }
 
-  shouldDeferError() {
-    return this.active && this.attemptIndex >= 0 && this.attemptIndex < this.sources.length - 1
-  }
-
-  async downloadUpdate(info, { onSource = () => {} } = {}) {
+  async downloadUpdate(info, { onSource = () => {}, onRetry = () => {} } = {}) {
     const provider = this.updater?.updateInfoAndProvider?.provider
     if (!provider || typeof provider.resolveFiles !== 'function') {
       onSource(OFFICIAL_UPDATE_SOURCE)
@@ -300,36 +293,28 @@ export class UpdateDownloadRouter {
       return this.updater.downloadUpdate()
     }
 
-    this.sources = await rankUpdateSources({
+    const sources = await rankUpdateSources({
       officialUrl: officialAsset.url,
       mirrors: this.mirrors,
       probe: this.probe,
       route: this.getDownloadRoute(),
       preferCdn: Boolean(this.preferCdn()),
     })
-    this.active = true
-    let lastError
     try {
-      for (let index = 0; index < this.sources.length; index += 1) {
-        const source = this.sources[index]
-        this.attemptIndex = index
+      for (const [index, source] of sources.entries()) {
         provider.resolveFiles = (nextInfo) => rewriteResolvedFiles(resolveOfficialFiles(nextInfo), source)
-        onSource({ ...source, attempt: index + 1, total: this.sources.length })
-        this.log(`[updater] download source ${source.label} (${index + 1}/${this.sources.length})`)
+        onSource({ ...source, attempt: index + 1, total: sources.length })
+        this.log(`[updater] download source ${source.label} (${index + 1}/${sources.length})`)
         try {
           return await this.updater.downloadUpdate()
         } catch (error) {
-          lastError = error
-          if (index < this.sources.length - 1) {
-            this.log(`[updater] source ${source.label} failed, switching to fallback`)
-          }
+          if (index === sources.length - 1) throw error
+          onRetry(error)
+          this.log(`[updater] source ${source.label} failed, switching to fallback`)
         }
       }
-      throw lastError || new Error('all update download sources failed')
+      throw new Error('no update download source')
     } finally {
-      this.active = false
-      this.attemptIndex = -1
-      this.sources = []
       if (hadOwnResolveFiles) provider.resolveFiles = ownResolveFiles
       else delete provider.resolveFiles
     }
