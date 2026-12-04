@@ -13,6 +13,7 @@ import { parseStartupTimings } from './startup-metrics.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { openNativeSettings } from './native-settings-fixture.mjs'
 import { verifyReleaseGuideNavigation } from './release-guide-navigation-fixture.mjs'
+import { getReleaseGuide } from '../src/release-guide.mjs'
 import { SECONDARY_WINDOW_PARTITION } from '../src/electron-app.mjs'
 import { DEFAULT_STARTUP_TIMEOUT_MS } from '../src/runtime-controller.mjs'
 import { COMMUNITY_QQ_GROUP, COMMUNITY_QQ_URL } from '../src/community-links.mjs'
@@ -35,6 +36,13 @@ const settingsActivationErrors = []
 const releaseGuideEvidence = []
 let electronApp
 let page
+
+async function releaseGuideModelButton(guide) {
+  const [version, locale] = await Promise.all([guide.getAttribute('data-version'), guide.getAttribute('lang')])
+  const model = getReleaseGuide(version)?.[locale]?.items.find(item => item.actionKind === 'models')
+  assert.ok(model?.actionLabel, 'The current localized release guide must offer a model settings action')
+  return guide.getByRole('button', { name: model.actionLabel, exact: true })
+}
 
 async function waitForRuntimeWindow(application, timeoutMs) {
   const deadline = Date.now() + timeoutMs
@@ -836,7 +844,7 @@ try {
     await page.locator('html').evaluate(node => { node.lang = 'en' })
     await whatsNewButton.click()
     await page.locator('#dsh-desktop-release-guide[lang="en"][data-open="true"]').waitFor({ state: 'visible' })
-    await releaseGuide.getByRole('button', { name: 'Configure models', exact: true }).waitFor()
+    await (await releaseGuideModelButton(releaseGuide)).waitFor()
     releaseGuideEvidence.push(await verifyReleaseGuideNavigation({
       page, guide: releaseGuide, screenshots: releaseGuideScreenshotDir, sample: 'en',
     }))
@@ -850,7 +858,7 @@ try {
   }
   await whatsNewButton.click()
   await releaseGuide.locator('.dsh-rg-grid').waitFor({ state: 'visible' })
-  await releaseGuide.getByRole('button', { name: /^(配置模型与助手|Configure models)$/u }).click()
+  await (await releaseGuideModelButton(releaseGuide)).click()
   await releaseGuide.waitFor({ state: 'hidden' })
   const modelPageDeadline = Date.now() + 60_000
   let modelSettings
