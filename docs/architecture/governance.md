@@ -195,6 +195,8 @@
 
 128. `safe-storage-envelope.mjs` 持有 Desktop 的 Electron safeStorage 版本 1 信封，以及凭据文件的加锁发布规则。QQ 和 Runtime 分别持有载荷、读取时机及业务回滚。办公领域的 Runtime 密文格式独立，继续按现有 ConnectorSecretVault 契约维护。
 
+129. QQ 绑定服务按同一顺序执行绑定与解绑。凭据存储在文件锁内为这一流程保留原始文件快照，后续同路径写入等待提交或回滚。扫码和只读状态不取得该锁。Runtime 重启失败由绑定服务执行补偿，凭据格式和原始文件复原归凭据存储。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

@@ -19,6 +19,27 @@ import {
 
 const tick = () => new Promise((resolve) => setImmediate(resolve))
 
+function createBindingService(options) {
+  const store = options.credentialStore
+  if (store.runMutation) return new QqBotBindingService(options)
+  let stored = options.initialCredentials
+  async function write(next) {
+    if (next === undefined) await store.clear()
+    else await store.save(next)
+    stored = next
+  }
+  return new QqBotBindingService({
+    ...options,
+    credentialStore: {
+      runMutation: perform => perform(async next => {
+        const previous = stored
+        await write(next)
+        return () => write(previous)
+      }),
+    },
+  })
+}
+
 test('QQ Bot patch state is isolated and preserves every other managed section', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-qqbot-patch-'))
   const profileDir = join(root, 'profiles', 'desktop')
@@ -123,6 +144,23 @@ test('QQ credential save and clear wait for the shared file writer in request or
   await assert.rejects(readFile(path), { code: 'ENOENT' })
 })
 
+test('a queued QQ credential save snapshots its caller arguments', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-qqbot-credential-input-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'qqbot.json')
+  const store = new QqBotCredentialStore({ path, safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString: value => Buffer.from(value),
+    decryptString: value => value.toString(),
+  } })
+  const submitted = { appId: 'original', appSecret: 'synthetic-original' }
+  const saving = store.save(submitted)
+  submitted.appId = 'changed'
+  submitted.appSecret = 'synthetic-changed'
+  await saving
+  assert.deepEqual(await store.load(), { appId: 'original', appSecret: 'synthetic-original' })
+})
+
 test('a committed QQ credential save stays successful if removing its write lock fails', async t => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-qqbot-credential-lock-release-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -145,7 +183,7 @@ test('binding service publishes a QR image, saves credentials, enables the profi
   let callbacks
   const calls = []
   const events = []
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: { save: async (value) => calls.push(['save', value]), clear: async () => {} },
     startQrConnect: (value, options) => {
       callbacks = value
@@ -177,7 +215,7 @@ test('binding cancellation ignores the connector failure callback and unbind cle
   let callbacks
   let stopped = false
   const calls = []
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     initialCredentials: undefined,
     credentialStore: { save: async () => {}, clear: async () => calls.push('clear') },
     startQrConnect: (value) => {
@@ -212,7 +250,7 @@ test('binding cancellation ignores the connector failure callback and unbind cle
 test('binding cancellation stops a connector that finishes loading later', async () => {
   let releaseConnector
   let stopped = 0
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: { save: async () => {}, clear: async () => {} },
     startQrConnect: async () => {
       await new Promise((resolve) => { releaseConnector = resolve })
@@ -240,7 +278,7 @@ test('binding cancellation stops a connector that finishes loading later', async
 
 test('an asynchronously loaded connector still publishes QR state', async () => {
   let callbacks
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: { save: async () => {}, clear: async () => {} },
     startQrConnect: async (value) => {
       await tick()
@@ -266,7 +304,7 @@ test('an asynchronously loaded connector still publishes QR state', async () => 
 test('a connector that fails synchronously cannot publish waiting after the error', () => {
   let stopped = 0
   const events = []
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: { save: async () => {}, clear: async () => {} },
     startQrConnect: (callbacks) => {
       callbacks.onFailure(new Error('connector startup failed'))
@@ -290,7 +328,7 @@ test('unbind is serialized after an in-flight credential save', async () => {
   let connectorStarts = 0
   let pendingDuringUnbind
   const calls = []
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: {
       save: async () => {
         calls.push('save')
@@ -334,12 +372,55 @@ test('unbind is serialized after an in-flight credential save', async () => {
   ])
 })
 
+test('a successful QQ connector callback snapshots its submitted credentials', async () => {
+  let callbacks
+  let saved
+  const service = createBindingService({
+    credentialStore: { save: async value => { saved = value }, clear: async () => {} },
+    startQrConnect: value => { callbacks = value; return () => {} },
+    setProfileEnabled: async () => true,
+    setRuntimeCredentials: () => {},
+    restartRuntime: async () => {},
+  })
+  const result = Promise.withResolvers()
+  service.on('event', event => {
+    if (event.type === 'bound' || event.type === 'error') result.resolve(event.type)
+  })
+  service.start()
+  const submitted = [{ appId: 'original', appSecret: 'synthetic-original' }]
+  callbacks.onSuccess(submitted)
+  submitted[0].appSecret = 'synthetic-changed'
+  submitted.length = 0
+  assert.equal(await result.promise, 'bound')
+  assert.deepEqual(saved, { appId: 'original', appSecret: 'synthetic-original' })
+})
+
+test('an unbind requested during the saving event queues behind the binding', async () => {
+  const calls = []
+  let callbacks
+  let unbinding
+  const service = createBindingService({
+    credentialStore: { save: async () => calls.push('save'), clear: async () => calls.push('clear') },
+    startQrConnect: value => { callbacks = value; return () => {} },
+    setProfileEnabled: async enabled => calls.push(`profile:${enabled}`),
+    setRuntimeCredentials: () => {},
+    restartRuntime: async () => {},
+  })
+  service.on('event', event => {
+    if (event.type === 'saving') unbinding = service.unbind()
+  })
+  service.start()
+  callbacks.onSuccess([{ appId: 'fixture', appSecret: 'synthetic' }])
+  assert.equal((await unbinding).bound, false)
+  assert.deepEqual(calls, ['save', 'profile:true', 'clear', 'profile:false'])
+})
+
 test('binding restart failure rolls back credentials, profile state, and runtime environment', async () => {
   let callbacks
   let restarts = 0
   const calls = []
   const events = []
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: {
       save: async (value) => calls.push(['save', value]),
       clear: async () => calls.push(['clear']),
@@ -381,7 +462,7 @@ test('unbind restart failure restores the previous bound state', async () => {
   const credentials = { appId: 'abcd1234', appSecret: 'secret' }
   let restarts = 0
   const calls = []
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     initialCredentials: credentials,
     credentialStore: {
       save: async (value) => calls.push(['save', value]),
@@ -419,7 +500,7 @@ test('unbind restart failure restores the previous bound state', async () => {
 
 test('binding reports both the original failure and a rollback failure', async () => {
   let callbacks
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: {
       save: async () => {},
       clear: async () => { throw new Error('credential rollback failed') },
@@ -446,7 +527,7 @@ test('a renderer event delivery failure cannot roll back a committed binding', a
   let callbacks
   const reported = []
   const delivered = []
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: { save: async () => {}, clear: async () => {} },
     startQrConnect: (value) => { callbacks = value; return () => {} },
     setProfileEnabled: async () => true,
@@ -469,12 +550,118 @@ test('a renderer event delivery failure cannot roll back a committed binding', a
   assert.ok(delivered.includes('bound'))
 })
 
+for (const operation of ['bind', 'unbind']) {
+  test(`a failed QQ ${operation} completes rollback before a later credential writer`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-qqbot-binding-transaction-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const path = join(root, 'qqbot.json')
+    const safeStorage = {
+      isEncryptionAvailable: () => true,
+      encryptString: value => Buffer.from(value),
+      decryptString: value => value.toString(),
+    }
+    const primary = new QqBotCredentialStore({ path, safeStorage })
+    const later = new QqBotCredentialStore({ path, safeStorage })
+    const old = { appId: 'original', appSecret: 'synthetic-old' }
+    const fresh = { appId: 'next', appSecret: 'synthetic-next' }
+    if (operation === 'unbind') await primary.save(old)
+    const restarting = Promise.withResolvers()
+    const releaseRestart = Promise.withResolvers()
+    let callbacks
+    let restarts = 0
+    const service = createBindingService({
+      initialCredentials: operation === 'unbind' ? old : undefined,
+      credentialStore: primary,
+      startQrConnect: value => { callbacks = value; return () => {} },
+      setProfileEnabled: async () => true,
+      setRuntimeCredentials: () => {},
+      restartRuntime: async () => {
+        if (++restarts === 1) {
+          restarting.resolve()
+          await releaseRestart.promise
+          throw new Error('synthetic restart failure')
+        }
+      },
+    })
+    const failed = operation === 'unbind'
+      ? assert.rejects(service.unbind(), /synthetic restart failure/u)
+      : new Promise(resolve => {
+        service.on('event', event => { if (event.type === 'error') resolve(event) })
+        service.start()
+        callbacks.onSuccess([old])
+      })
+    await restarting.promise
+    const laterWrite = later.save(fresh)
+    const overtook = await Promise.race([laterWrite.then(() => true), delay(100, false)])
+    releaseRestart.resolve()
+    await failed
+    await laterWrite
+    assert.deepEqual(await primary.load(), fresh)
+    assert.equal(overtook, false)
+  })
+}
+
+test('failed QQ binding restores the exact pre-existing credential file', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-qqbot-binding-snapshot-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'qqbot.json')
+  const damaged = Buffer.from('fixture prior bytes\r\n')
+  await writeFile(path, damaged)
+  const credentialStore = new QqBotCredentialStore({ path, safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString: value => Buffer.from(value),
+  } })
+  let callbacks
+  const service = createBindingService({
+    credentialStore,
+    startQrConnect: value => { callbacks = value; return () => {} },
+    setProfileEnabled: async () => { throw new Error('synthetic profile failure') },
+    setRuntimeCredentials: () => {},
+    restartRuntime: async () => {},
+  })
+  const failure = new Promise(resolve => {
+    service.on('event', event => { if (event.type === 'error') resolve(event) })
+  })
+  service.start()
+  callbacks.onSuccess([{ appId: 'fixture', appSecret: 'synthetic' }])
+  assert.match((await failure).error, /synthetic profile failure/u)
+  assert.deepEqual(await readFile(path), damaged)
+})
+
+test('QQ binding reports the original error when the lock fails to release after rollback', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-qqbot-binding-rollback-release-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'qqbot.json')
+  const credentialStore = new QqBotCredentialStore({ path, safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString(value) {
+      renameSync(path + '.lock', path + '.held')
+      mkdirSync(path + '.lock')
+      return Buffer.from(value)
+    },
+  } })
+  let callbacks
+  const service = new QqBotBindingService({
+    credentialStore,
+    startQrConnect: value => { callbacks = value; return () => {} },
+    setProfileEnabled: async () => { throw new Error('synthetic profile failure') },
+    setRuntimeCredentials: () => {},
+    restartRuntime: async () => {},
+  })
+  const failure = Promise.withResolvers()
+  service.on('event', event => { if (event.type === 'error') failure.resolve(event) })
+  service.start()
+  callbacks.onSuccess([{ appId: 'fixture', appSecret: 'synthetic' }])
+  assert.match((await failure.promise).error, /synthetic profile failure/u)
+  await assert.rejects(readFile(path), { code: 'ENOENT' })
+})
+
 test('quiescing a settling bind rolls back and prevents a late runtime restart', async () => {
   let callbacks
   let releaseSave
   const saveBarrier = new Promise((resolve) => { releaseSave = resolve })
   const calls = []
-  const service = new QqBotBindingService({
+  const service = createBindingService({
     credentialStore: {
       save: async () => {
         calls.push('save')

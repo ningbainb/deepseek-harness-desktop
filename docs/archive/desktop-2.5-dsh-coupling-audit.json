@@ -16904,43 +16904,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 24,
+      "line": 45,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 25,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 28,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 30,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 35,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 47,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 48,
+      "line": 46,
       "operation": "profileDir"
     },
     {
@@ -16952,7 +16922,37 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 53,
+      "line": 51,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 56,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 68,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 69,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 70,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 74,
       "operation": "profileDir"
     },
     {

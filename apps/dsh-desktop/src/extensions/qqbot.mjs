@@ -1,3 +1,4 @@
+import { writeFileAtomic } from '../atomic-write-adapter.mjs'
 import { readFileIfPresent } from '../read-file-if-present.mjs'
 import { decryptSafeStorageEnvelope, runSafeStorageTransaction, writeSafeStorageEnvelope } from '../safe-storage-envelope.mjs'
 import { EventEmitter } from 'node:events'
@@ -52,17 +53,31 @@ export class QqBotCredentialStore {
     }
   }
 
-  async save(credentials) {
-    const normalized = assertCredentials(credentials)
+  #write(path, normalized) {
     if (!this.safeStorage.isEncryptionAvailable()) {
       throw new Error('operating-system credential encryption is unavailable')
     }
-    await runSafeStorageTransaction(this.path, path =>
-      writeSafeStorageEnvelope(path, this.safeStorage, JSON.stringify(normalized)))
+    return writeSafeStorageEnvelope(path, this.safeStorage, JSON.stringify(normalized))
   }
 
-  async clear() {
-    await runSafeStorageTransaction(this.path, path => rm(path, { force: true }))
+  async save(credentials) {
+    const normalized = assertCredentials(credentials)
+    return runSafeStorageTransaction(this.path, path => this.#write(path, normalized))
+  }
+
+  clear() {
+    return runSafeStorageTransaction(this.path, path => rm(path, { force: true }))
+  }
+
+  /** Keep the preceding encrypted file available until the binding operation settles. */
+  runMutation(perform) {
+    return runSafeStorageTransaction(this.path, path => perform(async credentials => {
+      const next = credentials === undefined ? undefined : assertCredentials(credentials)
+      const previous = await readFileIfPresent(path)
+      if (next === undefined) await rm(path, { force: true })
+      else await this.#write(path, next)
+      return () => previous === undefined ? rm(path, { force: true }) : writeFileAtomic(path, previous, { mode: 0o600 })
+    }))
   }
 }
 
@@ -125,7 +140,7 @@ export class QqBotBindingService extends EventEmitter {
     onEventError = () => {},
   }) {
     super()
-    if (!credentialStore || typeof startQrConnect !== 'function') {
+    if (typeof credentialStore?.runMutation !== 'function' || typeof startQrConnect !== 'function') {
       throw new TypeError('credentialStore and startQrConnect are required')
     }
     if (typeof onEventError !== 'function') throw new TypeError('onEventError must be a function')
@@ -230,8 +245,9 @@ export class QqBotBindingService extends EventEmitter {
           this.settling = true
           this.qrImage = undefined
           this.stopQr = undefined
+          const submitted = Promise.try(() => assertCredentials(credentials?.[0]))
+          this.#trackOperation(this.#complete(submitted, generation))
           this.#publish('saving')
-          this.#trackOperation(this.#complete(credentials?.[0], generation))
         },
         onFailure: (error) => {
           if (current()) this.#fail(error)
@@ -266,44 +282,55 @@ export class QqBotBindingService extends EventEmitter {
     return this.status()
   }
 
-  async #complete(credentials, generation) {
-    const rollbackSteps = []
-    let restartRequired = false
-    try {
-      const normalized = assertCredentials(credentials)
-      await this.credentialStore.save(normalized)
-      rollbackSteps.push(() => this.credentialStore.clear())
-      this.#assertOperationCurrent(generation)
-      const profileChanged = await this.setProfileEnabled(true)
-      if (profileChanged) {
+  async #changeBinding(next, generation) {
+    const previous = this.credentials
+    const outcome = await this.credentialStore.runMutation(async replaceCredentials => {
+      const rollbackSteps = []
+      let restartRequired = false
+      try {
+        this.#assertOperationCurrent(generation)
+        rollbackSteps.push(await replaceCredentials(next))
+        this.#assertOperationCurrent(generation)
+        const profileChanged = await this.setProfileEnabled(Boolean(next))
+        if (profileChanged) {
+          restartRequired = true
+          rollbackSteps.push(() => this.setProfileEnabled(!next))
+        }
+        this.#assertOperationCurrent(generation)
+        this.setRuntimeCredentials(next)
         restartRequired = true
-        rollbackSteps.push(() => this.setProfileEnabled(false))
+        rollbackSteps.push(() => this.setRuntimeCredentials(previous))
+        this.#assertOperationCurrent(generation)
+        this.#publish('restarting')
+        this.#assertOperationCurrent(generation)
+        await this.restartRuntime()
+        this.#assertOperationCurrent(generation)
+        this.credentials = next
+        return { committed: true }
+      } catch (error) {
+        const canceled = isQqBotOperationCanceled(error) || !this.#operationIsCurrent(generation)
+        const restoredError = await rollbackStateChange({
+          label: next ? 'QQ Bot binding' : 'QQ Bot unbind',
+          error,
+          steps: rollbackSteps,
+          restartRuntime: this.restartRuntime,
+          restartRequired: restartRequired && !canceled,
+        })
+        return canceled ? { committed: false } : { committed: false, error: restoredError }
       }
-      this.#assertOperationCurrent(generation)
-      this.setRuntimeCredentials(normalized)
-      restartRequired = true
-      rollbackSteps.push(() => this.setRuntimeCredentials(undefined))
-      this.#assertOperationCurrent(generation)
-      this.#publish('restarting')
-      await this.restartRuntime()
-      this.#assertOperationCurrent(generation)
-      this.credentials = normalized
+    })
+    if (Object.hasOwn(outcome, 'error')) throw outcome.error
+    return outcome.committed
+  }
+
+  async #complete(submitted, generation) {
+    try {
+      const committed = await this.#changeBinding(await submitted, generation)
       this.settling = false
-      this.#publish('bound')
+      if (committed) this.#publish('bound')
     } catch (error) {
-      const canceled = isQqBotOperationCanceled(error) || !this.#operationIsCurrent(generation)
-      const restoredError = await rollbackStateChange({
-        label: 'QQ Bot binding',
-        error,
-        steps: rollbackSteps,
-        restartRuntime: this.restartRuntime,
-        restartRequired: restartRequired && !canceled,
-      })
-      if (canceled) {
-        this.settling = false
-        return
-      }
-      if (generation === this.generation) this.#fail(restoredError)
+      this.settling = false
+      if (this.#operationIsCurrent(generation)) this.#fail(error)
     }
   }
 
@@ -335,42 +362,15 @@ export class QqBotBindingService extends EventEmitter {
     this.settling = true
     if (this.binding) this.#invalidateQr()
     const generation = this.generation
-    const previousCredentials = this.credentials
-    const rollbackSteps = []
-    let restartRequired = false
     try {
-      await this.credentialStore.clear()
-      if (previousCredentials) rollbackSteps.push(() => this.credentialStore.save(previousCredentials))
-      this.#assertOperationCurrent(generation)
-      const profileChanged = await this.setProfileEnabled(false)
-      if (profileChanged) {
-        restartRequired = true
-        rollbackSteps.push(() => this.setProfileEnabled(true))
-      }
-      this.#assertOperationCurrent(generation)
-      this.setRuntimeCredentials(undefined)
-      restartRequired = true
-      rollbackSteps.push(() => this.setRuntimeCredentials(previousCredentials))
-      this.#assertOperationCurrent(generation)
-      this.#publish('restarting')
-      await this.restartRuntime()
-      this.#assertOperationCurrent(generation)
-      this.credentials = undefined
+      const committed = await this.#changeBinding(undefined, generation)
       this.settling = false
-      this.#publish('unbound')
+      if (committed) this.#publish('unbound')
       return this.status()
     } catch (error) {
-      const canceled = isQqBotOperationCanceled(error) || !this.#operationIsCurrent(generation)
-      const restoredError = await rollbackStateChange({
-        label: 'QQ Bot unbind',
-        error,
-        steps: rollbackSteps,
-        restartRuntime: this.restartRuntime,
-        restartRequired: restartRequired && !canceled,
-      })
       this.settling = false
-      if (canceled) return this.status()
-      throw restoredError
+      if (!this.#operationIsCurrent(generation)) return this.status()
+      throw error
     }
   }
 
