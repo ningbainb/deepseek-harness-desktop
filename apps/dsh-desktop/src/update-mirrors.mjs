@@ -131,17 +131,19 @@ export async function probeUpdateSource(url, {
   fetchFn = globalThis.fetch,
   timeoutMs = 3_000,
   now = () => performance.now(),
+  signal,
 } = {}) {
+  signal?.throwIfAborted()
   const startedAt = now()
   const elapsed = () => Math.max(0, now() - startedAt)
-  const abortController = new AbortController()
+  const timeout = new AbortController()
+  const probeSignal = signal ? AbortSignal.any([signal, timeout.signal]) : timeout.signal
   const timeoutError = new Error('update source probe timed out')
   let reader
-  let timer
   const checkDeadline = () => {
     const milliseconds = elapsed()
-    if (milliseconds >= timeoutMs) abortController.abort(timeoutError)
-    abortController.signal.throwIfAborted()
+    if (milliseconds >= timeoutMs) timeout.abort(timeoutError)
+    probeSignal.throwIfAborted()
     return milliseconds
   }
   const cancelReader = () => {
@@ -164,7 +166,7 @@ export async function probeUpdateSource(url, {
       },
       redirect: 'follow',
       cache: 'no-store',
-      signal: abortController.signal,
+      signal: probeSignal,
     })
     const stream = response?.body?.getReader?.()
     reader = stream
@@ -182,17 +184,16 @@ export async function probeUpdateSource(url, {
     if (received === 0) throw new Error('update source probe returned no bytes')
     return observedAt
   }
+  const cancellation = Promise.withResolvers()
+  const abortProbe = () => cancellation.reject(probeSignal.reason)
+  probeSignal.addEventListener('abort', abortProbe, { once: true })
+  const timer = setTimeout(() => timeout.abort(timeoutError), timeoutMs)
+  timer.unref?.()
   try {
-    const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => {
-        reject(timeoutError)
-        abortController.abort(timeoutError)
-      }, timeoutMs)
-      timer.unref?.()
-    })
-    const elapsedMs = await Promise.race([readSample().finally(cancelReader), deadline])
+    const elapsedMs = await Promise.race([readSample().finally(cancelReader), cancellation.promise])
     return { ok: true, elapsedMs }
   } catch (error) {
+    signal?.throwIfAborted()
     return {
       ok: false,
       elapsedMs: elapsed(),
@@ -200,6 +201,7 @@ export async function probeUpdateSource(url, {
     }
   } finally {
     clearTimeout(timer)
+    probeSignal.removeEventListener('abort', abortProbe)
     // A stalled read may still be pending. A response that arrives later
     // is released by readSample's own cleanup path.
     cancelReader()
@@ -212,7 +214,9 @@ export async function rankUpdateSources({
   probe,
   route = DEFAULT_UPDATE_DOWNLOAD_ROUTE,
   preferCdn = false,
+  signal,
 }) {
+  signal?.throwIfAborted()
   const normalizedRoute = normalizeUpdateDownloadRoute(route)
   const officialAsset = new URL(officialUrl)
   const candidates = [{ ...OFFICIAL_UPDATE_SOURCE, url: officialAsset }]
@@ -227,9 +231,11 @@ export async function rankUpdateSources({
   }
   const results = await Promise.all(candidates.map(async (source, index) => {
     try {
-      const result = await probe(source.url.href, source)
+      signal?.throwIfAborted()
+      const result = await probe(source.url.href, source, signal)
       return { ...source, probe: result, index }
     } catch (error) {
+      signal?.throwIfAborted()
       return {
         ...source,
         probe: { ok: false, elapsedMs: Number.POSITIVE_INFINITY, error: String(error) },
@@ -237,6 +243,7 @@ export async function rankUpdateSources({
       }
     }
   }))
+  signal?.throwIfAborted()
   const [official, ...fallbacks] = results
   fallbacks.sort((left, right) => {
     if (left.probe.ok !== right.probe.ok) return left.probe.ok ? -1 : 1
@@ -275,7 +282,7 @@ export class UpdateDownloadRouter {
   constructor({
     updater,
     mirrors = DEFAULT_UPDATE_MIRRORS,
-    probe = (url) => probeUpdateSource(url),
+    probe = (url, _source, signal) => probeUpdateSource(url, { signal }),
     getDownloadRoute = () => DEFAULT_UPDATE_DOWNLOAD_ROUTE,
     preferCdn = () => detectChinaRegion(),
   }) {
@@ -308,6 +315,7 @@ export class UpdateDownloadRouter {
       probe: this.probe,
       route,
       preferCdn: Boolean(this.preferCdn()),
+      signal,
     })
     signal?.throwIfAborted()
     try {

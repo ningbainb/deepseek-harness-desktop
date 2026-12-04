@@ -3,6 +3,7 @@ import { performance } from 'node:perf_hooks'
 import { GITHUB_DOWNLOADS_URL } from './community-links.mjs'
 import { COMMUNITY_MARKET_URL } from './extensions/community-market.mjs'
 import { NPM_REGISTRY_ORIGIN } from './extensions/plugin-registry.mjs'
+import { PROBE_PROXY_AUTH_REQUIRED } from './network-proxy.mjs'
 
 const DEFAULT_TIMEOUT_MS = 5_000
 
@@ -12,6 +13,7 @@ function boundedElapsed(startedAt, now) {
 }
 function failureKind(error, signal) {
   if (signal.aborted || error?.name === 'AbortError' || error?.name === 'TimeoutError') return 'timeout'
+  if (error?.code === PROBE_PROXY_AUTH_REQUIRED) return 'proxy-authentication-required'
   if (error?.code === 'ENOTFOUND') return 'dns-failed'
   return 'unreachable'
 }

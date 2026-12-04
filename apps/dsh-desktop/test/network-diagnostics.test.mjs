@@ -24,6 +24,13 @@ test('network endpoint probes return bounded safe outcomes without URLs or raw e
   assert.equal(auth.status, 'blocked')
   assert.equal(auth.reason, 'proxy-authentication-required')
 
+  const nativeAuth = await probeDesktopNetworkEndpoint(async () => {
+    throw Object.assign(new Error('Private proxy challenge'), { code: 'PROBE_PROXY_AUTH_REQUIRED' })
+  }, 'https://updates.example/')
+  assert.equal(nativeAuth.status, 'blocked')
+  assert.equal(nativeAuth.reason, auth.reason)
+  assert.doesNotMatch(JSON.stringify(nativeAuth), /Private proxy/u)
+
   const secret = 'must-not-return-from-diagnostic'
   const failed = await probeDesktopNetworkEndpoint(async () => {
     throw new Error(`getaddrinfo failure ${secret} at https://private.example/path`)

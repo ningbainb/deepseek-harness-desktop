@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
@@ -38,6 +38,8 @@ const targetRequests = []
 const proxyRequests = []
 const authProxyRequests = []
 const pacRequests = []
+let completeProbeResponse
+let probeCancelled = false
 
 const target = createServer((request, response) => {
   targetRequests.push(request.url)
@@ -46,6 +48,27 @@ const target = createServer((request, response) => {
 })
 const proxy = createServer((request, response) => {
   proxyRequests.push(request.url)
+  const path = new URL(request.url, 'http://local.fixture').pathname
+  if (path === '/probe-redirect') {
+    response.writeHead(302, { location: 'http://dsh-probe-cdn.invalid/probe-survives' })
+    response.end()
+    return
+  }
+  if (path === '/probe-survives') {
+    response.writeHead(206, { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff' })
+    response.write('s')
+    completeProbeResponse = () => response.end('ample')
+    return
+  }
+  if (path === '/probe-stalls') {
+    response.writeHead(206, { 'content-type': 'application/octet-stream', 'x-content-type-options': 'nosniff' })
+    response.write('x')
+    response.once('close', () => {
+      probeCancelled = true
+      completeProbeResponse?.()
+    })
+    return
+  }
   response.writeHead(200, { 'content-type': 'text/plain' })
   response.end('proxy-target')
 })
@@ -139,6 +162,46 @@ try {
   assert.deepEqual(targetRequests, ['/no-proxy'])
   assert.equal(proxyRequests.length, 1)
   console.log('Proxy bypass route verified')
+
+  if (!packagedExecutable) {
+    const isolatedProbe = await electronApp.evaluate(async ({ net, session }, input) => {
+      const vm = process.getBuiltinModule('node:vm')
+      const { createElectronProbeFetch } = await vm.runInThisContext(`import(${JSON.stringify(input.moduleUrl)})`, {
+        importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+      })
+      const networkSession = session.fromPartition('dsh-proxy-probe-e2e', { cache: false })
+      await networkSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${input.proxyPort}` })
+      const fetch = createElectronProbeFetch(net, networkSession)
+      const controller = new AbortController()
+      const deadline = AbortSignal.timeout(5_000)
+      const slow = await fetch('http://dsh-probe-route.invalid/probe-stalls', {
+        signal: AbortSignal.any([controller.signal, deadline]),
+      }).catch(error => { throw new Error(`stalled probe headers: ${error.message}`) })
+      const healthy = await fetch('http://dsh-probe-route.invalid/probe-redirect', { signal: deadline })
+        .catch(error => { throw new Error(`redirected probe headers: ${error.message}`) })
+      const slowReader = slow.body.getReader()
+      const healthyReader = healthy.body.getReader()
+      await slowReader.read()
+      const first = await healthyReader.read()
+      const stopped = slowReader.read().then(() => false, error => error.message === 'cancel stalled sample')
+      controller.abort(new Error('cancel stalled sample'))
+      const chunks = [first.value]
+      for (let sample = await healthyReader.read(); !sample.done; sample = await healthyReader.read()) chunks.push(sample.value)
+      await networkSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${input.authProxyPort}` })
+      let auth
+      try {
+        const response = await fetch('http://dsh-probe-auth.invalid/probe', { signal: AbortSignal.timeout(3_000) })
+        auth = response.status
+        await response.body.cancel()
+      } catch (error) {
+        auth = error.code
+      }
+      return { stopped: await stopped, status: healthy.status, body: Buffer.concat(chunks).toString(), auth }
+    }, { proxyPort, authProxyPort, moduleUrl: pathToFileURL(resolve(APP_DIR, 'src/network-proxy.mjs')).href })
+    assert.deepEqual(isolatedProbe, { stopped: true, status: 206, body: 'sample', auth: 'PROBE_PROXY_AUTH_REQUIRED' })
+    assert.equal(probeCancelled, true)
+    console.log('Update probe cancellation preserved another proxied response after a redirect')
+  }
 
   const authRecovery = await electronApp.evaluate(async ({ net, session }, input) => {
     const networkSession = session.fromPartition('dsh-proxy-auth-e2e', { cache: false })
@@ -251,10 +314,10 @@ try {
       (async () => {
         console.log(`Closing proxy fixture ${phase}`)
         if (electronApp) {
-          await electronApp.evaluate(async ({ session }) => {
-            await Promise.all(['routing', 'bypass', 'auth', 'pac', 'dns'].map(kind =>
+          await electronApp.evaluate(async ({ session }, packaged) => {
+            await Promise.all(['routing', 'bypass', 'auth', 'pac', 'dns', ...(packaged ? [] : ['probe'])].map(kind =>
               session.fromPartition(`dsh-proxy-${kind}-e2e`, { cache: false }).closeAllConnections()))
-          })
+          }, Boolean(packagedExecutable))
           phase = 'Electron application'
           console.log(`Closing proxy fixture ${phase}`)
           await electronApp.close()

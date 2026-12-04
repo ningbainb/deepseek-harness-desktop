@@ -203,6 +203,45 @@ test('a response that arrives after the deadline is cancelled without sampling i
   assert.equal(reads, 0)
 })
 
+test('disposing the download owner aborts every active probe without waiting for their deadlines', async t => {
+  const owner = new AbortController()
+  const stopped = new Error('Desktop update owner disposed')
+  const pendingResponse = Promise.withResolvers()
+  t.after(() => pendingResponse.resolve(undefined))
+  const started = []
+  const running = Promise.withResolvers()
+  const provider = { resolveFiles: () => [{ url: new URL(OFFICIAL_ASSET) }] }
+  const original = provider.resolveFiles
+  let downloads = 0
+  const router = new UpdateDownloadRouter({
+    updater: { updateInfoAndProvider: { provider }, async downloadUpdate() { downloads++ } },
+    mirrors: [{ id: 'fast', label: 'Fast mirror', prefix: 'https://fast.example/' }],
+    probe: (url, _source, signal) => probeUpdateSource(url, {
+      signal,
+      timeoutMs: 5_000,
+      fetchFn: (_url, options) => {
+        started.push(options.signal)
+        if (started.length === 2) running.resolve()
+        return pendingResponse.promise
+      },
+    }),
+  })
+
+  const download = router.downloadUpdate({}, { signal: owner.signal })
+  const outcome = download.catch(error => error)
+  await running.promise
+  owner.abort(stopped)
+  try {
+    assert.equal(started.every(signal => signal.aborted && signal.reason === stopped), true)
+    assert.equal(await outcome, stopped)
+    assert.equal(downloads, 0)
+    assert.equal(provider.resolveFiles, original)
+  } finally {
+    pendingResponse.resolve(undefined)
+    await outcome
+  }
+})
+
 test('sample data after the elapsed deadline is unhealthy even before its timer callback runs', async () => {
   let clock = 0
   let cancellations = 0

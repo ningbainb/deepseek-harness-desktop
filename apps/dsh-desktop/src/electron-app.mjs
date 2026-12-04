@@ -93,6 +93,7 @@ import { createDesktopNetworkDiagnostics } from './network-diagnostics.mjs'
 import {
   applyElectronProxyConfiguration,
   createAbortableElectronSessionFetch,
+  createElectronProbeFetch,
   describeDesktopProxyConfiguration as describeProxyConfiguration,
   resolveDesktopNetworkPlan,
   resolveDesktopProxyConfiguration as resolveProxyConfiguration,
@@ -937,7 +938,7 @@ export async function startElectronApp(metadata) {
   const updateProbeSession = electronSession.fromPartition('dsh-network-update-probe', { cache: false })
   for (const session of [mainWindow.webContents.session, marketNetworkSession, updateProbeSession]) rendererPrivacy.attach(session)
   const marketFetch = createAbortableElectronSessionFetch(marketNetworkSession)
-  const updateProbeFetch = createAbortableElectronSessionFetch(updateProbeSession)
+  const updateProbeFetch = createElectronProbeFetch(electronNet, updateProbeSession)
   const runtimeProxyProjection = runtimeProxyEnvironmentFor(networkPlan.api)
   const marketChildProxyProjection = runtimeProxyEnvironmentFor(networkPlan.market)
   const [updateNetworkStatus, updateProbeNetworkStatus, marketNetworkStatus] = await Promise.all([
@@ -3418,8 +3419,9 @@ export async function startElectronApp(metadata) {
     updater: autoUpdater,
     mirrors: parseUpdateMirrors(process.env.DSH_DESKTOP_UPDATE_MIRRORS),
     getDownloadRoute: () => updatePreferences.downloadRoute,
-    probe: (url) => probeUpdateSource(url, {
+    probe: (url, _source, signal) => probeUpdateSource(url, {
       fetchFn: updateProbeFetch,
+      signal,
     }),
   }) : undefined
   const installPreparation = createDesktopInstallPreparation({

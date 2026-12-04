@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream'
+
 const PROXY_ENVIRONMENT_KEYS = Object.freeze([
   'HTTP_PROXY',
   'HTTPS_PROXY',
@@ -236,6 +238,75 @@ function abortError(signal) {
   const error = new Error('Electron Session request aborted')
   error.name = 'AbortError'
   return error
+}
+
+export const PROBE_PROXY_AUTH_REQUIRED = 'PROBE_PROXY_AUTH_REQUIRED'
+
+/** Fixed GET probes share a Session's proxy rules and cancel individual requests. */
+export function createElectronProbeFetch(net, session) {
+  return async function probeFetch(url, { headers, redirect = 'follow', cache = 'no-store', signal } = {}) {
+    signal?.throwIfAborted()
+    return new Promise((resolve, reject) => {
+      const request = net.request({ url, method: 'GET', headers, redirect, cache, session, credentials: 'include' })
+      let stopped = false
+      let incoming
+      const stop = error => {
+        stopped = true
+        cleanup()
+        reject(error)
+        incoming?.destroy(error)
+        request.abort()
+      }
+      const onAbort = () => stop(abortError(signal))
+      const cleanup = () => signal?.removeEventListener('abort', onAbort)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      request.once('error', error => {
+        cleanup()
+        reject(error)
+        incoming?.destroy(error)
+      })
+      request.once('login', (auth, respond) => {
+        if (auth.isProxy) {
+          stop(Object.assign(new Error('Proxy authentication is required'), { code: PROBE_PROXY_AUTH_REQUIRED }))
+        } else {
+          respond()
+        }
+      })
+      request.once('response', response => {
+        if (stopped) {
+          response.destroy()
+          return
+        }
+        incoming = response
+        response.once('close', cleanup)
+        response.once('aborted', () => response.destroy(abortError(signal)))
+        const stream = Readable.toWeb(response, { strategy: { highWaterMark: 1 } })
+        const cancel = source => {
+          cleanup()
+          const pending = source.cancel()
+          request.abort()
+          return pending
+        }
+        resolve({
+          status: response.statusCode,
+          ok: response.statusCode >= 200 && response.statusCode < 300,
+          headers: { get: name => response.headers[name.toLowerCase()] ?? null },
+          body: {
+            cancel: () => cancel(stream),
+            getReader() {
+              const reader = stream.getReader()
+              return { read: () => reader.read(), cancel: () => cancel(reader) }
+            },
+          },
+        })
+      })
+      try {
+        request.end()
+      } catch (error) {
+        stop(error)
+      }
+    })
+  }
 }
 
 /**
