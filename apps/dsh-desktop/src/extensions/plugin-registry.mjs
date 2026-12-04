@@ -1,6 +1,6 @@
 import semver from 'semver'
 
-import { discardResponseBody, readBoundedResponseBytes } from '../bounded-response-body.mjs'
+import { discardResponseBody, fetchResponseUntilAbort, readBoundedResponseBytes } from '../bounded-response-body.mjs'
 import { packagePathSegments } from '../profile.mjs'
 
 export const NPM_REGISTRY_ORIGIN = 'https://registry.npmjs.org'
@@ -26,6 +26,9 @@ export class PluginRegistry {
   #cachedBytes = 0
   #cacheExpiry
   #inFlight = new Map()
+  #concurrency
+  #active = 0
+  #waiting = new Set()
 
   constructor({
     fetchImpl = fetch,
@@ -55,7 +58,7 @@ export class PluginRegistry {
     this.fetchImpl = fetchImpl
     this.timeoutMs = timeoutMs
     this.cacheTtlMs = cacheTtlMs
-    this.concurrency = concurrency
+    this.#concurrency = concurrency
     this.maxBytes = maxBytes
     this.cacheMaxEntries = cacheMaxEntries
     this.cacheMaxBytes = cacheMaxBytes
@@ -64,8 +67,11 @@ export class PluginRegistry {
     this.cancelSchedule = cancelSchedule
   }
 
-  fetchManifest(name, version = 'latest') {
+  // The caller may give up its interest before dispatch. Started requests
+  // still use the registry deadline and can serve other callers.
+  fetchManifest(name, version = 'latest', { queueSignal } = {}) {
     const url = registryManifestUrl(name, version)
+    if (queueSignal?.aborted) return Promise.reject(queueSignal.reason)
     const key = `${name}@${version}`
     const cached = this.#cache.get(key)
     if (cached) {
@@ -79,10 +85,13 @@ export class PluginRegistry {
       this.#scheduleCacheExpiry(now)
     }
     const pending = this.#inFlight.get(key)
-    if (pending) return pending.then(({ bytes }) => Object.freeze(parseManifest(bytes)))
-    const operation = Promise.resolve().then(() => this.#fetch({ key, name, url }))
-      .finally(() => this.#inFlight.delete(key))
-    this.#inFlight.set(key, operation)
+    if (pending) {
+      pending.interests.add(queueSignal)
+      return pending.operation.then(({ bytes }) => Object.freeze(parseManifest(bytes)))
+    }
+    const interests = new Set([queueSignal])
+    const operation = Promise.resolve().then(() => this.#fetchWhenReady({ key, name, url }, interests))
+    this.#inFlight.set(key, { operation, interests })
     return operation.then(({ manifest }) => manifest)
   }
 
@@ -131,14 +140,38 @@ export class PluginRegistry {
     this.#scheduleCacheExpiry(now)
   }
 
+  async #fetchWhenReady(request, interests) {
+    if (this.#active < this.#concurrency) {
+      this.#active += 1
+    } else {
+      await new Promise(resolve => { this.#waiting.add(resolve) })
+    }
+    try {
+      if (interests.values().every(signal => signal?.aborted)) {
+        throw interests.values().next().value.reason
+      }
+      return await this.#fetch(request)
+    } finally {
+      this.#inFlight.delete(request.key)
+      const next = this.#waiting.values().next().value
+      if (next) {
+        // Transfer the occupied slot before a new request can claim it.
+        this.#waiting.delete(next)
+        next()
+      } else {
+        this.#active -= 1
+      }
+    }
+  }
+
   async #fetch({ key, name, url }) {
     const controller = new AbortController()
     const timer = this.schedule(() => controller.abort(), this.timeoutMs)
     try {
-      const response = await this.fetchImpl(url, {
+      const response = await fetchResponseUntilAbort(() => this.fetchImpl(url, {
         headers: { accept: 'application/json' },
         signal: controller.signal,
-      })
+      }), controller.signal)
       if (!response?.ok) {
         discardResponseBody(response)
         throw new Error(`registry request failed with HTTP ${String(response?.status ?? 'unknown')}`)
@@ -161,25 +194,12 @@ export class PluginRegistry {
 
   async check(names) {
     if (!Array.isArray(names)) throw new TypeError('registry package names must be an array')
-    const results = new Array(names.length)
-    let cursor = 0
-    const worker = async () => {
-      for (;;) {
-        const index = cursor
-        cursor += 1
-        if (index >= names.length) return
-        const name = names[index]
-        try {
-          results[index] = { name, manifest: await this.fetchManifest(name) }
-        } catch {
-          results[index] = { name, error: 'unavailable' }
-        }
+    return Promise.all(Array.from(names, async name => {
+      try {
+        return { name, manifest: await this.fetchManifest(name) }
+      } catch {
+        return { name, error: 'unavailable' }
       }
-    }
-    await Promise.all(Array.from(
-      { length: Math.min(this.concurrency, names.length) },
-      () => worker(),
-    ))
-    return results
+    }))
   }
 }

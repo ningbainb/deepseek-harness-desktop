@@ -1014,8 +1014,11 @@ export class PluginManager {
         parsedByName.set(parsed.name, parsed)
       }
 
+      const queuedManifests = new AbortController()
       const candidates = await Promise.all([...parsedByName.values()].map(async (parsed) => {
-        const candidate = await this.registry.fetchManifest(parsed.name, requestedVersion(parsed))
+        const candidate = await this.registry.fetchManifest(parsed.name, requestedVersion(parsed), {
+          queueSignal: queuedManifests.signal,
+        })
         if (
           candidate?.name !== parsed.name
           || typeof candidate.version !== 'string'
@@ -1038,7 +1041,7 @@ export class PluginManager {
           manifest: candidate,
           compatibility,
         })
-      }))
+      })).finally(() => queuedManifests.abort())
 
       const enabledSet = enabledNames === undefined ? undefined : new Set(enabledNames)
       if (enabledSet !== undefined) {

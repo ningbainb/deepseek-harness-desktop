@@ -191,6 +191,93 @@ test('multi-package checks preserve order and cap registry concurrency at eight'
   assert.equal(maxActive, 8)
 })
 
+test('batch checks and exact manifest reads share the same response-body slots', async () => {
+  const requests = []
+  const deadlineTimers = new Set()
+  const registry = new PluginRegistry({
+    concurrency: 2,
+    timeoutMs: 100,
+    schedule(callback, delay) {
+      const timer = { callback }
+      if (delay === 100) deadlineTimers.add(timer)
+      return timer
+    },
+    cancelSchedule: timer => deadlineTimers.delete(timer),
+    async fetchImpl(url) {
+      const [, name, tag] = new URL(url).pathname.split('/')
+      const request = { name, tag }
+      requests.push(request)
+      return new Response(new ReadableStream({
+        start(controller) {
+          request.finish = (version = '1.0.0') => {
+            controller.enqueue(new TextEncoder().encode(JSON.stringify({ name, version })))
+            controller.close()
+          }
+        },
+      }))
+    },
+  })
+  const check = registry.check(['aaa', 'bbb', 'ccc'])
+  const exact = registry.fetchManifest('ddd', '2.0.0')
+  const joined = registry.fetchManifest('ddd', '2.0.0')
+  await nextTurn()
+  assert.deepEqual(requests.map(({ name }) => name), ['aaa', 'bbb'])
+  assert.equal(deadlineTimers.size, 2)
+
+  requests[1].finish()
+  await nextTurn()
+  assert.deepEqual(requests.map(({ name }) => name), ['aaa', 'bbb', 'ccc'])
+  assert.equal(deadlineTimers.size, 2)
+
+  requests[2].finish()
+  await nextTurn()
+  assert.deepEqual(requests.map(({ name }) => name), ['aaa', 'bbb', 'ccc', 'ddd'])
+  assert.equal(requests[3].tag, '2.0.0')
+  assert.equal(deadlineTimers.size, 2)
+  requests[3].finish('2.0.0')
+  requests[0].finish()
+
+  assert.deepEqual((await check).map(({ name }) => name), ['aaa', 'bbb', 'ccc'])
+  assert.equal((await exact).version, '2.0.0')
+  assert.deepEqual(await joined, await exact)
+  assert.equal(deadlineTimers.size, 0)
+  assert.equal(requests.length, 4)
+})
+
+test('a header timeout releases the next registry request and discards a late response', async () => {
+  const late = Promise.withResolvers()
+  const calls = []
+  let cancelLateBody = false
+  let expire
+  const registry = new PluginRegistry({
+    concurrency: 1,
+    schedule(callback, delay) {
+      if (delay === 6_000) expire = callback
+    },
+    cancelSchedule() {},
+    async fetchImpl(url) {
+      const [, name] = new URL(url).pathname.split('/')
+      calls.push(name)
+      return calls.length === 1 ? late.promise : response({ name, version: '1.0.0' })
+    },
+  })
+  const stalled = registry.fetchManifest('slow').catch(error => error)
+  const next = registry.fetchManifest('next')
+  try {
+    await nextTurn()
+    assert.deepEqual(calls, ['slow'])
+    expire()
+    assert.equal((await stalled).name, 'AbortError')
+    assert.equal((await next).name, 'next')
+    assert.deepEqual(calls, ['slow', 'next'])
+    assert.equal((await registry.fetchManifest('slow')).name, 'slow')
+  } finally {
+    late.resolve(new Response(new ReadableStream({ cancel() { cancelLateBody = true } })))
+    await nextTurn()
+  }
+  assert.equal(cancelLateBody, true)
+})
+
 test('registry failures become bounded per-package unavailable results', async () => {
   const registry = new PluginRegistry({
     fetchImpl: async () => { throw new Error('network failed with secret diagnostic') },

@@ -5,13 +5,14 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
+import { setImmediate as nextTurn, setTimeout as delay } from 'node:timers/promises'
 import { stringify as stringifyYaml } from 'yaml'
 
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
 import { withFileLock } from '../src/atomic-write-adapter.mjs'
 import { BUILTIN_BUNDLES, DESKTOP_PLUGIN_COMPAT_PACKAGES, setAgentTeamProfileEnabled } from '../src/profile.mjs'
 import { createHostCompatibility } from '../src/extensions/plugin-compatibility.mjs'
+import { PluginRegistry } from '../src/extensions/plugin-registry.mjs'
 import {
   DESKTOP_PLUGINS_LOCK_SCHEMA_VERSION,
   PLUGIN_PACKAGE_MANIFEST_READ_ERROR,
@@ -696,10 +697,12 @@ test('failed prepared mutation rolls itself back before returning an error', asy
   }
 })
 
-test('prepareMany deduplicates names, resolves every exact candidate, and prefetches once', async () => {
+test('prepareMany uses the registry limit for distinct exact candidates and prefetches once', async () => {
   const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-plugin-prepare-many-'))
   const calls = []
   const fetched = []
+  let active = 0
+  let peak = 0
   try {
     await writeFile(join(profileDir, 'package.json'), JSON.stringify({
       name: 'dsh-profile-desktop',
@@ -711,18 +714,24 @@ test('prepareMany deduplicates names, resolves every exact candidate, and prefet
       profileDir,
       hostCompatibility,
       pnpmCli: 'pnpm.mjs',
-      registry: {
-        fetchManifest: async (name, version) => {
+      registry: new PluginRegistry({
+        concurrency: 1,
+        async fetchImpl(url) {
+          const [, name, version] = new URL(url).pathname.split('/').map(decodeURIComponent)
           fetched.push([name, version])
-          return {
+          active += 1
+          peak = Math.max(peak, active)
+          await nextTurn()
+          active -= 1
+          return Response.json({
             name,
-            version: name.endsWith('/first') ? '2.0.0' : '3.0.0',
+            version,
             dist: { integrity: `sha512-${name.endsWith('/first') ? 'Zmlyc3Q=' : 'c2Vjb25k'}` },
             dsh: { bundle: { patch: './cordis.patch.yml' } },
             peerDependencies: { '@deepseek-ai/cordis': '^4.0.1' },
-          }
+          })
         },
-      },
+      }),
       runner: async ({ args }) => { calls.push(args) },
     })
     const prepared = await manager.prepareMany([
@@ -734,6 +743,7 @@ test('prepareMany deduplicates names, resolves every exact candidate, and prefet
       ['@community/first', '2.0.0'],
       ['@community/second', '3.0.0'],
     ])
+    assert.equal(peak, 1)
     assert.deepEqual(prepared.items.map((item) => item.spec), [
       '@community/first@2.0.0',
       '@community/second@3.0.0',
@@ -803,6 +813,54 @@ test('prepareMany rejects the whole incompatible batch before prefetch and prese
   } finally {
     await rm(profileDir, { recursive: true, force: true })
   }
+})
+
+test('prepareMany failure drops unstarted manifest requests that no other caller needs', async () => {
+  const entered = Promise.withResolvers()
+  const first = Promise.withResolvers()
+  const second = Promise.withResolvers()
+  const fetched = []
+  const version = '1.0.0'
+  const registry = new PluginRegistry({
+    concurrency: 1,
+    async fetchImpl(url) {
+      const [, name] = new URL(url).pathname.split('/')
+      fetched.push(name)
+      if (name === 'first') {
+        entered.resolve()
+        await first.promise
+        return new Response(null, { status: 404 })
+      }
+      if (name === 'second') await second.promise
+      return Response.json({
+        name,
+        version,
+        dist: { integrity: 'sha512-Zml4dHVyZQ==' },
+        peerDependencies: { '@deepseek-ai/cordis': '^4.0.1' },
+      })
+    },
+  })
+  const manager = new PluginManager({
+    hostCompatibility,
+    pnpmCli: 'pnpm.mjs',
+    registry,
+    runner: async () => assert.fail('a failed batch cannot start pnpm'),
+  })
+  const batch = assert.rejects(
+    manager.prepareMany(['first', 'second', 'abandoned', 'shared'].map(name => `${name}@${version}`)),
+    /HTTP 404/u,
+  )
+  await entered.promise
+  const shared = registry.fetchManifest('shared', version)
+  first.resolve()
+  await batch
+  const retried = manager.inspect(`retry@${version}`)
+  second.resolve()
+
+  assert.equal((await shared).name, 'shared')
+  assert.equal((await retried).version, version)
+  assert.equal(fetched.includes('abandoned'), false)
+  assert.equal(fetched.filter(name => name === 'shared').length, 1)
 })
 
 test('applyPreparedBatch snapshots and applies every package once and remains reversible', async () => {
