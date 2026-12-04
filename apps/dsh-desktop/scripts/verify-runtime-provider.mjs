@@ -92,8 +92,12 @@ try {
   })
   const updater = new EventEmitter()
   const updateInfo = { version: '3.4.0' }
-  updater.checkForUpdates = async () => { updater.emit('update-available', updateInfo) }
-  updater.downloadUpdate = async () => { updater.emit('update-downloaded', updateInfo) }
+  const download = Promise.withResolvers()
+  updater.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo })
+  updater.downloadUpdate = () => {
+    updater.emit('update-downloaded', updateInfo)
+    return download.promise
+  }
   let launchAttempts = 0
   updater.quitAndInstall = () => {
     launchAttempts += 1
@@ -110,6 +114,11 @@ try {
   })
   updateController.start()
   assert.equal(await updateController.check({ manual: true }), true)
+  assert.equal(updateController.status.phase, 'downloading')
+  assert.equal(await updateController.install(), false)
+  assert.equal(provider.status.state, 'ready')
+  download.resolve(['fixture.exe'])
+  await download.promise
   assert.equal(updateController.status.phase, 'ready')
   assert.equal(await updateController.install(), false)
   assert.equal(launchAttempts, 1)

@@ -1061,8 +1061,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-runtime-provider.mjs | 19 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/scripts/verify-runtime-provider.mjs | 20 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-runtime-provider.mjs | 45 | resolveDshCliPath |
-| profile-home | apps/dsh-desktop/scripts/verify-runtime-provider.mjs | 151 | profileDir |
-| profile-home | apps/dsh-desktop/scripts/verify-runtime-provider.mjs | 151 | profileDir |
+| profile-home | apps/dsh-desktop/scripts/verify-runtime-provider.mjs | 160 | profileDir |
+| profile-home | apps/dsh-desktop/scripts/verify-runtime-provider.mjs | 160 | profileDir |
 | profile-home | apps/dsh-desktop/scripts/verify-runtime-settings-reload.mjs | 212 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/scripts/verify-runtime-settings-reload.mjs | 215 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/scripts/verify-runtime-settings-reload.mjs | 221 | resolveDshCliPath |
@@ -3069,9 +3069,9 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 191 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 205 | start |
 | runtime-lifecycle | apps/dsh-desktop/test/runtime-startup-phase.test.mjs | 220 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 86 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 126 | start |
-| runtime-lifecycle | apps/dsh-desktop/test/updater.test.mjs | 114 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 87 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/update-diagnostics.test.mjs | 127 | start |
+| runtime-lifecycle | apps/dsh-desktop/test/updater.test.mjs | 126 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/src/client/index.ts | 76 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 31 | start |
 | runtime-lifecycle | packages/dsh-particle-theme/tests/controller.spec.ts | 57 | start |

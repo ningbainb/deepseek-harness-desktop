@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { EventEmitter } from 'node:events'
+import { EventEmitter, once } from 'node:events'
 import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -48,17 +48,29 @@ test('Windows updater uses a plain existing sibling cache and rejects a redirect
   assert.equal(await targetVolumeUpdaterCache(install), undefined)
 })
 
+const current = { isUpdateAvailable: false }
+const candidate = updateInfo => ({ isUpdateAvailable: true, updateInfo })
+
+function checkCandidate(controller, updater, info, options) {
+  updater.checkResult = candidate(info)
+  return controller.check(options)
+}
+
 class FakeUpdater extends EventEmitter {
+  checkResult = current
   checks = 0
   downloads = 0
   installs = 0
 
   async checkForUpdates() {
     this.checks += 1
+    return this.checkResult
   }
 
   async downloadUpdate() {
     this.downloads += 1
+    await once(this, 'update-downloaded')
+    return ['fixture.exe']
   }
 
   quitAndInstall() {
@@ -115,34 +127,39 @@ function createHarness({
   return { controller, updater, progress, logs, states, beforeInstallCalls: () => beforeInstallCalls }
 }
 
-test('a late check failure cannot replace the status of a manual retry', async () => {
+test('a check error cannot expose a retry before the SDK releases the pending check', async () => {
   const { controller, updater } = createHarness()
   const first = Promise.withResolvers()
   updater.checkForUpdates = () => first.promise
   const checking = controller.check({ manual: true })
   updater.emit('error', new Error('offline'))
-  updater.checkForUpdates = async () => {}
-  await controller.check({ manual: true })
+  updater.checkForUpdates = async () => current
+  assert.equal(await controller.check({ manual: true }), false)
+  assert.equal(controller.getStatus().phase, 'checking')
   first.reject(new Error('offline'))
   assert.equal(await checking, false)
-  assert.equal(controller.getStatus().phase, 'checking')
+  assert.equal(controller.getStatus().phase, 'error')
+  assert.equal(await controller.check({ manual: true }), true)
+  assert.equal(controller.getStatus().phase, 'current')
   controller.dispose()
 })
 
-test('a late download failure or progress event cannot undo a retry or a ready update', async () => {
+test('a download error waits for the SDK and late progress cannot undo a ready update', async () => {
   const { controller, updater, progress } = createHarness()
   const first = Promise.withResolvers()
   updater.downloadUpdate = () => first.promise
-  await controller.check({ manual: true })
-  updater.emit('update-available', { version: '1.1.0' })
+  await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
   updater.emit('error', new Error('offline'))
-  updater.downloadUpdate = async () => {}
-  await controller.check({ manual: true })
-  updater.emit('update-available', { version: '1.1.0' })
+  assert.equal(await controller.check({ manual: true }), false)
+  assert.equal(controller.getStatus().phase, 'downloading')
   first.reject(new Error('offline'))
   await tick()
+  assert.equal(controller.getStatus().phase, 'error')
+  updater.downloadUpdate = FakeUpdater.prototype.downloadUpdate
+  await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
   assert.equal(controller.getStatus().phase, 'downloading')
   updater.emit('update-downloaded', { version: '1.1.0' })
+  await tick()
   updater.emit('download-progress', { percent: 99 })
   assert.equal(controller.getStatus().phase, 'ready')
   assert.equal(progress.at(-1), -1)
@@ -152,9 +169,9 @@ test('a late download failure or progress event cannot undo a retry or a ready u
 test('a late updater error cannot hide an already downloaded installer', async t => {
   const { controller, updater } = createHarness()
   t.after(() => controller.dispose())
-  await controller.check({ manual: true })
-  updater.emit('update-available', { version: '1.1.0' })
+  await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
   updater.emit('update-downloaded', { version: '1.1.0' })
+  await tick()
   updater.emit('error', Object.assign(new Error('late connection reset'), { code: 'ECONNRESET' }))
   assert.equal(controller.getStatus().phase, 'ready')
   assert.equal(controller.getStatus().version, '1.1.0')
@@ -175,10 +192,9 @@ test('switching channels during a check waits for the old feed and checks the ne
     if (updater.channel === 'latest') {
       await stable.promise
       oldFeedSettings.push([updater.channel, updater.allowPrerelease])
-      updater.emit('update-not-available')
-    } else {
-      updater.emit('update-available', { version: '1.1.0-beta.1' })
+      return current
     }
+    return candidate({ version: '1.1.0-beta.1' })
   }
   const checking = controller.check({ manual: true })
   controller.setUpdateChannel('beta')
@@ -198,13 +214,13 @@ test('a stale feed error and its rejected promise trigger only one new check', a
   updater.checkForUpdates = () => first.promise
   const pending = controller.check({ manual: true })
   controller.setUpdateChannel('beta')
-  updater.checkForUpdates = async () => { updater.checks++ }
+  updater.checkForUpdates = async () => { updater.checks++; return current }
   updater.emit('error', new Error('old feed unavailable'))
   first.reject(new Error('old feed unavailable'))
   await pending
   await tick()
   assert.equal(updater.checks, 1)
-  assert.equal(controller.getStatus().phase, 'checking')
+  assert.equal(controller.getStatus().phase, 'current')
   controller.dispose()
 })
 
@@ -220,13 +236,12 @@ test('a synchronous old-feed event cannot start the new check before the SDK pro
       updater.emit('update-not-available')
       return oldFeed.promise
     }
-    updater.emit('update-not-available')
-    return Promise.resolve()
+    return Promise.resolve(current)
   }
   const check = controller.check({ manual: true })
   await tick()
   const channelsBeforeSettlement = [...channels]
-  oldFeed.resolve()
+  oldFeed.resolve(current)
   await check
   await tick()
 
@@ -248,6 +263,7 @@ test('switching back before the pending check settles uses the original result',
     updater.emit('update-not-available')
     received.resolve()
     if (channels.length === 1) await settled.promise
+    return current
   }
   const original = controller.check({ manual: true })
   controller.setUpdateChannel('beta')
@@ -281,7 +297,7 @@ test('an old feed abandoned after a channel switch does not leave six hours of c
   const stable = Promise.withResolvers()
   updater.checkForUpdates = async () => {
     if (updater.channel === 'latest') await stable.promise
-    updater.emit('update-not-available')
+    return current
   }
   const firstCheck = controller.check({ manual: true })
   controller.setUpdateChannel('beta')
@@ -314,16 +330,14 @@ test('updater selects beta metadata only when the persisted channel is beta', ()
 })
 test('stable ignores beta metadata and never downloads a lower Stable release after beta', async () => {
   const stable = createHarness()
-  await stable.controller.check()
-  stable.updater.emit('update-available', { version: '1.1.0-beta.1', releaseNotes: 'Beta.' })
+  await checkCandidate(stable.controller, stable.updater, { version: '1.1.0-beta.1', releaseNotes: 'Beta.' })
   await tick()
   assert.equal(stable.updater.downloads, 0)
   assert.ok(stable.logs.some((line) => line.includes('channel-mismatch')))
   stable.controller.dispose()
 
   const switched = createHarness({ currentVersion: '1.1.0-beta.2', updateChannel: 'stable' })
-  await switched.controller.check()
-  switched.updater.emit('update-available', { version: '1.0.0', releaseNotes: 'Stable.' })
+  await checkCandidate(switched.controller, switched.updater, { version: '1.0.0', releaseNotes: 'Stable.' })
   await tick()
   assert.equal(switched.updater.downloads, 0)
   assert.ok(switched.logs.some((line) => line.includes('downgrade')))
@@ -331,6 +345,7 @@ test('stable ignores beta metadata and never downloads a lower Stable release af
 })
 test('download failover publishes the active source and suppresses intermediate errors', async () => {
   let updater
+  const downloadFinished = Promise.withResolvers()
   const downloadRouter = {
     async downloadUpdate(_info, { onSource, onRetry }) {
       onSource({ label: '国内镜像 fast.example' })
@@ -339,14 +354,13 @@ test('download failover publishes the active source and suppresses intermediate 
       await tick()
       onRetry(error)
       onSource({ label: 'GitHub 官方' })
-      return ['downloaded.exe']
+      return downloadFinished.promise
     },
   }
   const harness = createHarness({ downloadRouter })
   updater = harness.updater
 
-  await harness.controller.check()
-  updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
   await tick()
 
@@ -354,7 +368,7 @@ test('download failover publishes the active source and suppresses intermediate 
   assert.equal(harness.controller.getStatus().source, 'GitHub 官方')
   assert.equal(harness.states.some(({ phase }) => phase === 'error'), false)
   assert.ok(harness.logs.some((line) => line.includes('retrying another source')))
-  updater.emit('update-downloaded', { version: '1.1.0' })
+  downloadFinished.resolve(['downloaded.exe'])
   await tick()
   assert.equal(harness.controller.getStatus().phase, 'ready')
 })
@@ -386,8 +400,7 @@ test('a routed download fails only after the provider is restored and then admit
     return downloadFinished.promise
   }
 
-  await controller.check({ manual: true })
-  updater.emit('update-available', { version: '1.1.0' })
+  await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
   await downloadStarted.promise
   assert.notEqual(provider.resolveFiles, originalResolveFiles)
   const error = Object.assign(new Error('connection reset'), { code: 'ECONNRESET' })
@@ -405,6 +418,46 @@ test('a routed download fails only after the provider is restored and then admit
   assert.equal(await controller.check({ manual: true }), true)
   assert.equal(updater.checks, 2)
 })
+
+for (const outcome of ['success', 'failure']) {
+  test(`the installer waits for the routed download to settle after the SDK event (${outcome})`, async t => {
+    const updater = new FakeUpdater()
+    const downloadStarted = Promise.withResolvers()
+    const downloadFinished = Promise.withResolvers()
+    const provider = { resolveFiles: () => [{ url: new URL(routedAsset) }] }
+    const original = provider.resolveFiles
+    const successes = []
+    const downloadRouter = new UpdateDownloadRouter({ updater, mirrors: [], getDownloadRoute: () => 'github',
+      probe: async () => ({ ok: true, elapsedMs: 1 }) })
+    const { controller, states } = createHarness({ updater, downloadRouter,
+      scheduleStore: { recordSuccess: channel => successes.push(channel) } })
+    t.after(() => controller.dispose())
+    updater.updateInfoAndProvider = { provider }
+    updater.downloadUpdate = () => {
+      downloadStarted.resolve()
+      return downloadFinished.promise
+    }
+
+    await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
+    await downloadStarted.promise
+    assert.notEqual(provider.resolveFiles, original)
+    try {
+      updater.emit('update-downloaded', { version: '1.1.0' })
+      assert.equal(controller.getStatus().phase, 'downloading')
+      assert.equal(await controller.install(), false)
+      assert.deepEqual(successes, [])
+    } finally {
+      if (outcome === 'success') downloadFinished.resolve(['fixture.exe'])
+      else downloadFinished.reject(Object.assign(new Error('copy of update block map failed'), { code: 'EIO' }))
+      await tick()
+    }
+
+    assert.equal(provider.resolveFiles, original)
+    assert.equal(controller.getStatus().phase, outcome === 'success' ? 'ready' : 'error')
+    assert.deepEqual(successes, outcome === 'success' ? ['stable'] : [])
+    assert.equal(states.filter(state => state.phase === 'ready').length, outcome === 'success' ? 1 : 0)
+  })
+}
 
 test('release notes are converted to safe readable text', () => {
   assert.equal(
@@ -425,8 +478,7 @@ test('release notes are converted to safe readable text', () => {
 
 test('available update starts downloading in the background without prompting', async () => {
   const harness = createHarness()
-  await harness.controller.check()
-  harness.updater.emit('update-available', {
+  await checkCandidate(harness.controller, harness.updater, {
     version: '1.1.0',
     releaseName: 'Taskbar icon and updater',
     releaseNotes: 'Complete release notes.',
@@ -449,8 +501,7 @@ test('available update starts downloading in the background without prompting', 
 
 test('manual check during a background download reveals the current progress', async () => {
   const harness = createHarness()
-  await harness.controller.check()
-  harness.updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, harness.updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
   harness.updater.emit('download-progress', { percent: 42.5 })
   assert.equal(await harness.controller.check({ manual: true }), false)
@@ -461,8 +512,7 @@ test('manual check during a background download reveals the current progress', a
 
 test('dismissing the update surface keeps the background download alive and hidden', async () => {
   const harness = createHarness()
-  await harness.controller.check()
-  harness.updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, harness.updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
   harness.updater.emit('download-progress', { percent: 21 })
 
@@ -482,8 +532,7 @@ test('dismissing the update surface keeps the background download alive and hidd
 
 test('downloaded update waits for an explicit renderer install action', async () => {
   const harness = createHarness()
-  await harness.controller.check()
-  harness.updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, harness.updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
   assert.equal(harness.updater.downloads, 1)
   harness.updater.emit('download-progress', { percent: 42.5 })
@@ -504,9 +553,9 @@ test('downloaded update waits for an explicit renderer install action', async ()
 test('an offline recheck preserves a downloaded update for explicit installation', async t => {
   const { controller, updater } = createHarness()
   t.after(() => controller.dispose())
-  await controller.check({ manual: true })
-  updater.emit('update-available', { version: '1.1.0' })
+  await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
   updater.emit('update-downloaded', { version: '1.1.0' })
+  await tick()
   controller.dismiss()
   let rechecks = 0
   updater.checkForUpdates = async () => { rechecks++; throw new Error('offline') }
@@ -530,8 +579,7 @@ test('taskbar progress failures cannot interrupt update downloads', async () => 
     }),
   })
 
-  await harness.controller.check()
-  harness.updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, harness.updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
 
   assert.equal(harness.updater.downloads, 1)
@@ -546,9 +594,6 @@ test('update observer failures cannot change controller results or block later o
   harness.controller.on('status', (status) => observed.push(status.phase))
 
   assert.equal(await harness.controller.check({ manual: true }), true)
-  assert.equal(harness.controller.getStatus().phase, 'checking')
-  harness.updater.emit('update-not-available')
-  await tick()
 
   assert.equal(harness.controller.getStatus().phase, 'current')
   assert.deepEqual(observed, ['checking', 'current'])
@@ -561,8 +606,6 @@ test('update diagnostics cannot take ownership of the update state machine', asy
   })
 
   assert.equal(await harness.controller.check({ manual: true }), true)
-  harness.updater.emit('update-not-available')
-  await tick()
 
   assert.equal(harness.controller.getStatus().phase, 'current')
   assert.equal(harness.controller.getStatus().visible, true)
@@ -577,7 +620,7 @@ test('asynchronous update observer rejections become diagnostics', async () => {
   assert.equal(await harness.controller.check(), true)
   await tick()
 
-  assert.equal(harness.controller.getStatus().phase, 'checking')
+  assert.equal(harness.controller.getStatus().phase, 'current')
   assert.ok(harness.logs.some((line) => line.includes('status observer failed: async renderer update send failed')))
 })
 
@@ -585,8 +628,7 @@ test('concurrent install requests share one shutdown and installer launch', asyn
   let releaseInstall
   const installBarrier = new Promise((resolve) => { releaseInstall = resolve })
   const harness = createHarness({ beforeInstall: () => installBarrier })
-  await harness.controller.check()
-  harness.updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, harness.updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
   harness.updater.emit('update-downloaded', { version: '1.1.0' })
   await tick()
@@ -608,8 +650,7 @@ test('an updater error during install invokes runtime recovery exactly once', as
   const harness = createHarness({
     onInstallFailure: async () => { recoveries += 1 },
   })
-  await harness.controller.check()
-  harness.updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, harness.updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
   harness.updater.emit('update-downloaded', { version: '1.1.0' })
   await tick()
@@ -622,7 +663,8 @@ test('an updater error during install invokes runtime recovery exactly once', as
 
   assert.equal(recoveries, 1)
   assert.equal(harness.controller.getStatus().phase, 'error')
-  assert.match(harness.controller.getStatus().message, /duplicate updater error/)
+  assert.equal(harness.controller.getStatus().message, 'installer launch failed')
+  assert.equal(harness.states.filter(({ phase }) => phase === 'error').length, 1)
   harness.controller.dispose()
 })
 
@@ -634,9 +676,9 @@ test('an updater error settles install even if preparation never acknowledges ca
     onInstallFailure: () => { recoveries++ },
   })
   t.after(() => controller.dispose())
-  await controller.check()
-  updater.emit('update-available', { version: '1.1.0' })
+  await checkCandidate(controller, updater, { version: '1.1.0' })
   updater.emit('update-downloaded', { version: '1.1.0' })
+  await tick()
   const install = controller.install()
   await tick()
   updater.emit('error', new Error('install preparation interrupted'))
@@ -659,8 +701,7 @@ test('installer launch timeout restores the runtime instead of leaving a stopped
       return timer
     },
   })
-  await harness.controller.check()
-  harness.updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, harness.updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
   harness.updater.emit('update-downloaded', { version: '1.1.0' })
   await tick()
@@ -680,9 +721,9 @@ test('installer launch timeout restores the runtime instead of leaving a stopped
 
 test('closing the updater while publishing installer launch prevents the SDK handoff', async () => {
   const { controller, updater } = createHarness()
-  await controller.check({ manual: true })
-  updater.emit('update-available', { version: '1.1.0' })
+  await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
   updater.emit('update-downloaded', { version: '1.1.0' })
+  await tick()
   let installingStates = 0
   controller.on('status', state => {
     if (state.phase === 'installing' && ++installingStates === 2) controller.dispose()
@@ -695,8 +736,7 @@ test('closing the updater while publishing installer launch prevents the SDK han
 
 test('a progress observer that closes the updater cannot restore the taskbar progress', async () => {
   const { controller, updater, progress } = createHarness()
-  await controller.check()
-  updater.emit('update-available', { version: '1.1.0' })
+  await checkCandidate(controller, updater, { version: '1.1.0' })
   controller.on('status', state => {
     if (state.phase === 'downloading' && state.percent === 50) controller.dispose()
   })
@@ -709,14 +749,11 @@ test('a progress observer that closes the updater cannot restore the taskbar pro
 test('manual no-update result is visible while automatic errors stay hidden', async () => {
   const harness = createHarness()
   await harness.controller.check({ manual: true })
-  harness.updater.emit('update-not-available')
-  await tick()
   assert.equal(harness.controller.getStatus().phase, 'current')
   assert.equal(harness.controller.getStatus().visible, true)
 
-  await harness.controller.check()
-  harness.updater.emit('error', new Error('network unavailable'))
-  await tick()
+  harness.updater.checkForUpdates = async () => { throw new Error('network unavailable') }
+  assert.equal(await harness.controller.check(), false)
   assert.equal(harness.controller.getStatus().phase, 'error')
   assert.equal(harness.controller.getStatus().visible, false)
   assert.ok(harness.logs.some((line) => line.includes('network unavailable')))
@@ -763,7 +800,6 @@ test('a pending automatic cooldown read cannot supersede a manual check', async 
   releaseRead(true)
   assert.equal(await automatic, false)
   assert.equal(updater.checks, 1)
-  updater.emit('update-not-available')
   assert.equal(controller.getStatus().phase, 'current')
   assert.equal(controller.getStatus().visible, true)
 })
@@ -800,8 +836,7 @@ test('disposing the updater during a routed probe prevents the SDK download from
     return probeFinished.promise
   } })
   const { controller, states } = createHarness({ updater, downloadRouter })
-  await controller.check({ manual: true })
-  updater.emit('update-available', { version: '1.1.0' })
+  await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
   await probeStarted.promise
   controller.dispose()
   const stateCount = states.length
@@ -816,10 +851,15 @@ test('disposing the updater during a routed probe prevents the SDK download from
 test('joining an automatic check manually keeps its terminal result visible', async t => {
   const { controller, updater } = createHarness()
   t.after(() => controller.dispose())
-  await controller.check()
+  const started = Promise.withResolvers()
+  const result = Promise.withResolvers()
+  updater.checkForUpdates = () => { updater.checks++; started.resolve(); return result.promise }
+  const automatic = controller.check()
+  await started.promise
   assert.equal(await controller.check({ manual: true }), false)
   assert.equal(updater.checks, 1)
-  updater.emit('error', new Error('offline'))
+  result.reject(new Error('offline'))
+  assert.equal(await automatic, false)
   assert.equal(controller.getStatus().phase, 'error')
   assert.equal(controller.getStatus().visible, true)
 })
@@ -851,9 +891,8 @@ test('terminal update errors persist only their bounded error category for backo
   const error = new Error('getaddrinfo ENOTFOUND private.example')
   error.code = 'ENOTFOUND'
 
+  harness.updater.checkForUpdates = async () => { throw error }
   await harness.controller.check()
-  harness.updater.emit('error', error)
-  await tick()
 
   assert.deepEqual(failures, [{ channel: 'stable', errorType: 'network' }])
 })
@@ -868,12 +907,12 @@ for (const outcome of ['success', 'failure']) {
     }
     const { updater, controller } = createHarness({ scheduleStore, updateChannel: 'beta' })
     t.after(() => controller.dispose())
-    await controller.check({ manual: true })
-    updater.emit('update-available', { version: '1.1.0-beta.1' })
+    await checkCandidate(controller, updater, { version: '1.1.0-beta.1' }, { manual: true })
     assert.equal(controller.getStatus().phase, 'downloading')
     controller.setUpdateChannel('stable')
     if (outcome === 'success') updater.emit('update-downloaded', { version: '1.1.0-beta.1' })
     else updater.emit('error', Object.assign(new Error('interrupted transfer'), { code: 'ECONNRESET' }))
+    await tick()
     assert.equal(controller.getStatus().phase, outcome === 'success' ? 'ready' : 'error')
     assert.equal(controller.getStatus().update.update_channel, 'beta')
     assert.deepEqual(calls, [
@@ -889,9 +928,9 @@ test('install failure uses its original channel and only counts once', async t =
     scheduleStore: { recordFailure: (channel, category) => failures.push([channel, category]) },
   })
   t.after(() => controller.dispose())
-  await controller.check({ manual: true })
-  updater.emit('update-available', { version: '1.1.0-beta.1' })
+  await checkCandidate(controller, updater, { version: '1.1.0-beta.1' }, { manual: true })
   updater.emit('update-downloaded', { version: '1.1.0-beta.1' })
+  await tick()
   assert.equal(await controller.install(), true)
   controller.setUpdateChannel('stable')
 
@@ -914,8 +953,7 @@ test('repeated interrupted downloads retain their failure count after restarting
     const { updater, controller } = createHarness({ scheduleStore })
     try {
       updater.downloadUpdate = async () => { throw Object.assign(new Error('interrupted transfer'), { code: 'ECONNRESET' }) }
-      await controller.check({ manual: true })
-      updater.emit('update-available', { version: '1.1.0' })
+      await checkCandidate(controller, updater, { version: '1.1.0' }, { manual: true })
       await tick()
       assert.equal(recordFailure.mock.callCount(), 1)
       await recordFailure.mock.calls[0].result
@@ -941,9 +979,8 @@ test('automatic DNS failure reaches a non-blocking terminal state after shell an
   const harness = createHarness()
   const dnsFailure = new Error('getaddrinfo ENOTFOUND updates.example.invalid')
   dnsFailure.code = 'ENOTFOUND'
+  harness.updater.checkForUpdates = async () => { throw dnsFailure }
   await harness.controller.check()
-  harness.updater.emit('error', dnsFailure)
-  await tick()
 
   assert.deepEqual(startupEvents.toSorted(), ['runtime-ready', 'shell-ready'])
   const diagnostic = harness.controller.getStatus().update
@@ -961,9 +998,8 @@ test('automatic DNS failure reaches a non-blocking terminal state after shell an
 
 test('manual update errors are visible and clear taskbar progress', async () => {
   const harness = createHarness()
+  harness.updater.checkForUpdates = async () => { throw new Error('metadata missing') }
   await harness.controller.check({ manual: true })
-  harness.updater.emit('error', new Error('metadata missing'))
-  await tick()
   assert.equal(harness.controller.getStatus().phase, 'error')
   assert.equal(harness.controller.getStatus().visible, true)
   assert.match(harness.controller.getStatus().message, /metadata missing/)
@@ -980,6 +1016,37 @@ test('manual checks explain when updates are unavailable in development', async 
   })
 })
 
+test('an inactive SDK clears the attempt without recording a successful check', async t => {
+  const cadence = []
+  const { controller, updater } = createHarness({ scheduleStore: {
+    abandonAttempt: channel => cadence.push(['abandoned', channel]),
+    recordSuccess: channel => cadence.push(['succeeded', channel]),
+  } })
+  t.after(() => controller.dispose())
+  updater.checkForUpdates = async () => null
+
+  assert.equal(await controller.check({ manual: true }), false)
+  assert.equal(controller.getStatus().phase, 'unavailable')
+  assert.equal(controller.getStatus().visible, true)
+  assert.deepEqual(cadence, [['abandoned', 'stable']])
+
+  updater.checkForUpdates = async () => current
+  assert.equal(await controller.check({ manual: true }), true)
+  assert.equal(controller.getStatus().phase, 'current')
+})
+
+test('a cached download can become ready without SDK progress or completion events', async t => {
+  const { controller, updater, states } = createHarness()
+  t.after(() => controller.dispose())
+  updater.downloadUpdate = async () => ['cached.exe']
+
+  await checkCandidate(controller, updater, { version: '1.1.0' })
+
+  assert.deepEqual(states.map(({ phase }) => phase), ['checking', 'downloading', 'ready'])
+  assert.equal(controller.getStatus().version, '1.1.0')
+  assert.equal(updater.installs, 0)
+})
+
 test('hung install preparation exits with a bounded error and recovery callback', async () => {
   let recoveries = 0
   const harness = createHarness({
@@ -993,8 +1060,7 @@ test('hung install preparation exits with a bounded error and recovery callback'
     clearTimeoutFn: (timer) => clearTimeout(timer.id),
   })
 
-  await harness.controller.check()
-  harness.updater.emit('update-available', { version: '1.1.0', releaseNotes: 'Ready.' })
+  await checkCandidate(harness.controller, harness.updater, { version: '1.1.0', releaseNotes: 'Ready.' })
   await tick()
   harness.updater.emit('update-downloaded', { version: '1.1.0' })
   await tick()

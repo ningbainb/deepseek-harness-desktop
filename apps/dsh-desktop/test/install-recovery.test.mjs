@@ -6,11 +6,11 @@ import { createDesktopInstallPreparation } from '../src/install-preparation.mjs'
 import { DesktopUpdateController, UPDATE_INSTALL_PREPARATION_TIMEOUT_MS, UPDATE_INSTALL_LAUNCH_TIMEOUT_MS } from '../src/updater.mjs'
 
 const tick = () => new Promise(resolve => setImmediate(resolve))
-function updateController(f, launch = () => {}) {
+async function updateController(f, launch = () => {}) {
   const updater = new EventEmitter()
   const release = { version: '3.4.0' }
-  updater.checkForUpdates = async () => { updater.emit('update-available', release) }
-  updater.downloadUpdate = async () => { updater.emit('update-downloaded', release) }
+  updater.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: release })
+  updater.downloadUpdate = async () => ['fixture.exe']
   updater.quitAndInstall = launch
   const timers = []
   const controller = new DesktopUpdateController({
@@ -26,7 +26,7 @@ function updateController(f, launch = () => {}) {
   })
   controller.start()
   const checkForUpdate = () => controller.check({ manual: true })
-  void checkForUpdate()
+  await checkForUpdate()
   return { updater, controller, timers, checkForUpdate }
 }
 
@@ -76,7 +76,7 @@ test('update preparation timeout cancels component work before stopping the old 
     entered.resolve()
     return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
   } } })
-  const { controller, timers } = updateController(f)
+  const { controller, timers } = await updateController(f)
   const installing = controller.install()
   await entered.promise
   timers.findLast(timer => timer.delay === UPDATE_INSTALL_PREPARATION_TIMEOUT_MS).callback()
@@ -94,7 +94,7 @@ test('real component progress renews the idle timeout while repeated status cann
     entered.resolve()
     return new Promise((resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }))
   } } })
-  const { controller, timers } = updateController(f)
+  const { controller, timers } = await updateController(f)
   const installing = controller.install()
   await entered.promise
   const before = timers.filter(timer => timer.delay === UPDATE_INSTALL_PREPARATION_TIMEOUT_MS).length
@@ -208,7 +208,7 @@ test('a failed attempt can be followed by another preparation and recovery', asy
 
 test('real update controller and Desktop hooks recover from synchronous installer launch failure', async () => {
   const f = fixture()
-  const { controller } = updateController(f, () => { throw new Error('installer unavailable') })
+  const { controller } = await updateController(f, () => { throw new Error('installer unavailable') })
   try {
     assert.equal(await controller.install(), false)
     assert.equal(controller.getStatus().phase, 'error')
@@ -220,7 +220,7 @@ test('real update controller and Desktop hooks recover from synchronous installe
 
 test('real update controller launch timeout restores the Desktop without disposing it', async () => {
   const f = fixture()
-  const { controller, timers } = updateController(f)
+  const { controller, timers } = await updateController(f)
   try {
     assert.equal(await controller.install(), true)
     timers.find(timer => timer.delay === UPDATE_INSTALL_LAUNCH_TIMEOUT_MS).callback()
@@ -241,7 +241,7 @@ for (const stage of ['stop', 'drain']) {
       lifecycle: { stopRuntime: () => { stopCount += 1; return waitForStage() } },
     } : { hooks: { finishPreparation: waitForStage } })
     let launches = 0
-    const { controller, timers } = updateController(f, () => { launches += 1 })
+    const { controller, timers } = await updateController(f, () => { launches += 1 })
     let installation
     try {
       installation = controller.install()
@@ -277,7 +277,7 @@ test('late timed-out preparation cannot cancel the next attempts deadline', asyn
     entered[index].resolve()
     return receipts[index].promise
   } } })
-  const { controller, timers, checkForUpdate } = updateController(f)
+  const { controller, timers, checkForUpdate } = await updateController(f)
   let second
   try {
     const first = controller.install()
@@ -306,7 +306,7 @@ for (const result of ['resolve', 'reject']) {
     const entered = [deferred(), deferred()]
     let index = 0
     let launches = 0
-    const { controller, updater, timers, checkForUpdate } = updateController({ hooks: {
+    const { controller, updater, timers, checkForUpdate } = await updateController({ hooks: {
       beforeInstall: () => { const current = index++; entered[current].resolve(); return operations[current].promise },
       onInstallFailure: async () => {},
     } }, () => { launches += 1 })

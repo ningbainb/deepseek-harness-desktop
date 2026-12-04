@@ -78,8 +78,9 @@ test('known wire codes must agree with their category, while legacy text inferen
 
 test('controller preserves attempt identity across download, verification and terminal error without progress log spam', async () => {
   const updater = new EventEmitter(), logs = [], events = [], failures = []
-  updater.checkForUpdates = async () => {}
-  updater.downloadUpdate = async () => {}
+  const download = Promise.withResolvers()
+  updater.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: '3.4.0' } })
+  updater.downloadUpdate = () => download.promise
   const recorder = new ProductMetricsRecorder({ client: { record(name, value) { events.push({ name, ...value }) } } })
   const controller = new DesktopUpdateController({ updater, enabled: true, currentVersion: '3.3.0', log: line => logs.push(line), setTimeoutFn: () => 0, setIntervalFn: () => 0,
     scheduleStore: { recordFailure: (channel, type) => failures.push({ channel, type }) } })
@@ -87,9 +88,8 @@ test('controller preserves attempt identity across download, verification and te
   try {
     await controller.check({ manual: true })
     const attempt = controller.getStatus().update.attempt_id
-    updater.emit('update-available', { version: '3.4.0' }); await tick()
     for (let percent = 1; percent < 90; percent++) updater.emit('download-progress', { percent })
-    updater.emit('error', Object.assign(new Error('private download failure'), { code: 'ERR_CHECKSUM_MISMATCH' })); await tick()
+    download.reject(Object.assign(new Error('private download failure'), { code: 'ERR_CHECKSUM_MISMATCH' })); await tick()
     const failure = events.find(row => row.name === 'update_error')
     assert.equal(failure.update.attempt_id, attempt); assert.equal(failure.update.stage, 'verify')
     assert.equal(failure.update.target_version, '3.4.0'); assert.equal(failure.detail, 'manual')
@@ -118,15 +118,15 @@ test('update drain permits late installer errors and schema 6 retains immutable 
 test('preparation and installer launch failures keep distinct stages even if diagnostic logging rejects', async () => {
   for (const failedStage of ['prepare', 'install']) {
     const updater = new EventEmitter()
-    updater.checkForUpdates = updater.downloadUpdate = async () => {}
+    updater.checkForUpdates = async () => ({ isUpdateAvailable: true, updateInfo: { version: '3.4.0' } })
+    updater.downloadUpdate = async () => ['fixture.exe']
     updater.quitAndInstall = () => { if (failedStage === 'install') throw Object.assign(new Error('private install path'), { code: 'EACCES' }) }
     const controller = new DesktopUpdateController({ updater, enabled: true, currentVersion: '3.3.0',
       log: () => Promise.reject(new Error('log unavailable')), setTimeoutFn: () => 0, setIntervalFn: () => 0,
       beforeInstall: async () => { if (failedStage === 'prepare') throw new Error('update preparation did not finish before the timeout (30000ms)') } })
     controller.start()
     try {
-      await controller.check(); updater.emit('update-available', { version: '3.4.0' }); await tick()
-      updater.emit('update-downloaded', { version: '3.4.0' }); await tick()
+      await controller.check(); await tick()
       assert.equal(await controller.install(), false)
       assert.equal(controller.getStatus().update.stage, failedStage)
       assert.equal(controller.getStatus().update.error_type, failedStage === 'prepare' ? 'prepare_timeout' : 'permission')

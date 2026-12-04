@@ -8720,13 +8720,13 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-runtime-provider.mjs",
-      "line": 151,
+      "line": 160,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-runtime-provider.mjs",
-      "line": 151,
+      "line": 160,
       "operation": "profileDir"
     },
     {
@@ -20768,19 +20768,19 @@
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/update-diagnostics.test.mjs",
-      "line": 86,
+      "line": 87,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/update-diagnostics.test.mjs",
-      "line": 126,
+      "line": 127,
       "operation": "start"
     },
     {
       "category": "runtime-lifecycle",
       "path": "apps/dsh-desktop/test/updater.test.mjs",
-      "line": 114,
+      "line": 126,
       "operation": "start"
     },
     {

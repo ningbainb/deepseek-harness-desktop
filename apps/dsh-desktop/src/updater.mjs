@@ -144,14 +144,11 @@ export class DesktopUpdateController extends EventEmitter {
     this.updater.autoInstallOnAppQuit = false
     this.#configureUpdateChannel()
     this.updater.fullChangelog = false
-    this.#listen('update-available', (info) => void this.#handleAvailable(info))
-    this.#listen('update-not-available', () => void this.#handleNotAvailable())
     this.#listen('download-progress', (progress) => this.#handleProgress(progress))
-    this.#listen('update-downloaded', (info) => void this.#handleDownloaded(info))
     this.#listen('error', (error) => {
-      // The routed download owns failures, including SDK errors emitted before
-      // its promise rejects and the provider is restored.
-      if (!this.downloading || !this.downloadRouter) void this.#handleError(error)
+      // Check and download report errors through their promises. The SDK
+      // installer may report a failure after quitAndInstall has returned.
+      if (this.installing) void this.#handleError(error)
     })
     this.startupTimer = this.setTimeoutFn(() => void this.check(), UPDATE_STARTUP_DELAY_MS)
     this.intervalTimer = this.setIntervalFn(() => void this.check(), UPDATE_CHECK_INTERVAL_MS)
@@ -175,7 +172,6 @@ export class DesktopUpdateController extends EventEmitter {
     this.downloading = false
     this.manualCheck = false
     this.updateAttempt = undefined
-    this.pendingCheck = undefined
     this.installing = false
     this.installOperation = undefined
     this.installTimer = undefined
@@ -228,48 +224,41 @@ export class DesktopUpdateController extends EventEmitter {
     this.updateAttempt = { attemptId: randomUUID(), sourceVersion: this.currentVersion, channel: this.updateChannel, source: 'github', sourceAttempt: 0 }
     const attempt = this.updateAttempt
     this.updateStage = 'check'
-    this.#configureUpdateChannel(attempt.channel)
-    this.#publish({ phase: 'checking', visible: manual })
-    if (signal.aborted) return false
-    this.#appendDiagnostic(`[updater] checking from ${this.currentVersion}`)
-    if (signal.aborted) return false
-    this.#recordAttemptCadence('recordAttempt')
-    const pendingCheck = Promise.withResolvers()
-    this.pendingCheck = pendingCheck.promise
+    let result
     try {
+      this.#configureUpdateChannel(attempt.channel)
+      this.#publish({ phase: 'checking', visible: manual })
       signal.throwIfAborted()
-      pendingCheck.resolve(this.updater.checkForUpdates())
+      this.#appendDiagnostic(`[updater] checking from ${this.currentVersion}`)
+      signal.throwIfAborted()
+      this.#recordAttemptCadence('recordAttempt')
+      signal.throwIfAborted()
+      result = await this.updater.checkForUpdates()
     } catch (error) {
-      pendingCheck.reject(error)
-    }
-    try {
-      await pendingCheck.promise
-      return !signal.aborted
-    } catch (error) {
-      if (this.checking && this.updateAttempt === attempt) await this.#handleError(error)
+      if (this.checking && this.updateAttempt === attempt && !this.#reconcileChangedChannel()) await this.#handleError(error)
       return false
-    } finally {
-      if (this.updateAttempt === attempt) this.pendingCheck = undefined
     }
+    if (signal.aborted || !this.checking || this.updateAttempt !== attempt) return false
+    if (this.#reconcileChangedChannel()) return true
+    if (result === null) {
+      this.#handleUnavailable()
+      return false
+    }
+    if (result.isUpdateAvailable) void this.#handleAvailable(result.updateInfo)
+    else this.#handleNotAvailable()
+    return !signal.aborted
   }
 
-  #reconcileChangedChannel(resume) {
+  #reconcileChangedChannel() {
     if (!this.checking) return false
     const attempt = this.updateAttempt
-    if (attempt.deferredOutcome) return true
     if (attempt.channel === this.updateChannel) return false
-    attempt.deferredOutcome = true
-    // electron-updater shares its pending promise. Wait until it releases the old feed.
-    const reconcile = () => {
-      if (!this.checking || this.updateAttempt !== attempt) return
-      attempt.deferredOutcome = false
-      if (attempt.channel === this.updateChannel) return resume()
-      this.#recordAttemptCadence('abandonAttempt')
-      this.checking = false
-      if (!this.manualCheck) this.#publish({ phase: 'idle', visible: false })
-      void this.check({ manual: this.manualCheck })
-    }
-    void Promise.resolve(this.pendingCheck).then(reconcile, reconcile)
+    const manual = this.manualCheck
+    this.#recordAttemptCadence('abandonAttempt')
+    this.checking = false
+    this.manualCheck = false
+    if (!manual) this.#publish({ phase: 'idle', visible: false })
+    void this.check({ manual })
     return true
   }
 
@@ -279,7 +268,6 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleAvailable(info) {
-    if (!this.checking || this.#reconcileChangedChannel(() => this.#handleAvailable(info))) return
     const { signal } = this.#lifetime
     const attempt = this.updateAttempt
     const decision = evaluateUpdateForChannel({
@@ -329,13 +317,23 @@ export class DesktopUpdateController extends EventEmitter {
       }
       if (this.downloadRouter) await this.downloadRouter.downloadUpdate(info, { onSource, onRetry, signal })
       else await this.updater.downloadUpdate()
+      if (!signal.aborted && this.downloading && this.updateAttempt === attempt) this.#completeDownload()
     } catch (error) {
       if (this.downloading && this.updateAttempt === attempt) await this.#handleError(error, true)
     }
   }
 
-  async #handleNotAvailable() {
-    if (!this.checking || this.#reconcileChangedChannel(() => this.#handleNotAvailable())) return
+  #handleUnavailable() {
+    const manual = this.manualCheck
+    this.#recordAttemptCadence('abandonAttempt')
+    this.checking = false
+    this.manualCheck = false
+    this.#publish({ phase: 'unavailable', visible: manual,
+      ...(this.unavailableReason ? { reason: this.unavailableReason } : {}),
+    })
+  }
+
+  #handleNotAvailable() {
     const manual = this.manualCheck
     this.checking = false
     this.manualCheck = false
@@ -353,16 +351,14 @@ export class DesktopUpdateController extends EventEmitter {
     this.#setProgress(bounded / 100)
   }
 
-  async #handleDownloaded(info) {
-    if (!this.downloading) return
+  #completeDownload() {
     this.downloading = false
     this.#setProgress(-1)
     this.#recordAttemptCadence('recordSuccess')
-    this.#appendDiagnostic(`[updater] version ${info?.version || 'unknown'} downloaded`)
+    this.#appendDiagnostic(`[updater] version ${this.updateAttempt.targetVersion} downloaded`)
     this.#publish({
       ...this.status,
       phase: 'ready',
-      version: info?.version || this.status.version,
       visible: true,
     })
   }
@@ -451,7 +447,6 @@ export class DesktopUpdateController extends EventEmitter {
 
   async #handleError(error, forceVisible = false) {
     if (this.status.phase === 'ready' && !this.installing) return
-    if (this.#reconcileChangedChannel(() => this.#handleError(error, forceVisible))) return
     const recoverInstall = this.installing
     const attemptInProgress = this.checking || this.downloading || recoverInstall
     this.installPreparationAbort?.abort(error)
@@ -503,7 +498,7 @@ export class DesktopUpdateController extends EventEmitter {
   setUpdateChannel(channel) {
     this.updateChannel = normalizeUpdateChannel(channel)
     // The provider may read these mutable settings again after a network await.
-    if (this.updater && !this.#lifetime?.signal.aborted && !this.checking && !this.pendingCheck && !this.downloading && !this.installing) this.#configureUpdateChannel()
+    if (this.updater && !this.#lifetime?.signal.aborted && !this.checking && !this.downloading && !this.installing) this.#configureUpdateChannel()
     return updateChannelConfiguration(this.updateChannel)
   }
 
