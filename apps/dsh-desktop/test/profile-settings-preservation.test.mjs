@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { parse, parseDocument } from 'yaml'
 import { DESKTOP_PATCH_CONFIG, DESKTOP_PATCH_START, DESKTOP_PATCH_END, mergeDesktopPatch } from '../src/profile.mjs'
+import { stripLegacySkinLoaderRows } from '../src/profile-legacy-skin-loaders.mjs'
 import { mergeQqBotPatch, QQBOT_PATCH_START, QQBOT_PATCH_END, readQqBotPatchEnabled } from '../src/extensions/qqbot.mjs'
 
 const bootstrap = () => mergeQqBotPatch(DESKTOP_PATCH_CONFIG, false)
@@ -124,6 +125,20 @@ test('reconciliation preserves trailing newlines in user and managed YAML values
     assert.equal(projected.find(row => row.id === id).config.note, originally.find(row => row.id === id).config.note)
   }
   assert.equal(rebuild(rebuilt), rebuilt)
+})
+
+test('legacy loader removal retains YAML when surviving rows still use its anchor', () => {
+  const source = '- id: ui-skin-xp\n  config: &shared {value: 2}\n- id: user\n  config: *shared\n'
+  assert.equal(stripLegacySkinLoaderRows(source), source)
+  assert.deepEqual(parse(stripLegacySkinLoaderRows(source))[1].config, { value: 2 })
+})
+
+test('legacy loader removal cannot rebind a surviving YAML alias', () => {
+  const sources = [
+    '- insert: [&x {id: ui-skin-xp}, {id: other}, {id: consumer, config: *x}]\n',
+    '- id: prior\n  config: &x {value: 1}\n- id: ui-skin-xp\n  config: &x {value: 2}\n- id: consumer\n  config: *x\n',
+  ]
+  for (const source of sources) assert.equal(stripLegacySkinLoaderRows(source), source)
 })
 
 test('malformed, duplicate, or cross-boundary alias content fails closed', () => {

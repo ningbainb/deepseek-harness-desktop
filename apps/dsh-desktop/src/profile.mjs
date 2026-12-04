@@ -32,6 +32,7 @@ import { LEGACY_NBFAST_PACKAGES, migrateDesktopPackagePatches, NBFAST_PACKAGE } 
 import { canonicalDesktopPackage, canonicalPackageEntries, desktopPackageAliases } from './desktop-package-identity.mjs'
 import { mergeQqBotPatch, readQqBotPatchEnabled } from './extensions/qqbot-profile-patch.mjs'
 import { joinPatchFragments, managedPatchBounds, parseManagedPatch, reconcileManagedPatch, renderManagedPatch } from './managed-profile-patch.mjs'
+import { isRetiredLegacySkinPackage, legacySkinSelection, stripLegacySkinLoaderRows } from './profile-legacy-skin-loaders.mjs'
 import { readMarketSkinRowId, readMarketSkinRows, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
 
 export { MARKET_SKIN_STATE_START as DESKTOP_SKIN_STATE_START, MARKET_SKIN_STATE_END as DESKTOP_SKIN_STATE_END } from './desktop-market-skin-state.mjs'
@@ -161,17 +162,6 @@ export const DESKTOP_SUPPORT_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-session-persistence',
   '@deepseek-ai/dsh-workspace',
 ].toSorted())
-
-const LEGACY_SKIN_PACKAGE_PREFIXES = Object.freeze([
-  '@deepseek-ai/dsh-client-ui-skin-',
-  '@linxin666/dsh-client-ui-skin-',
-])
-
-function isRetiredLegacySkinPackage(packageName) {
-  if (typeof packageName !== 'string') return false
-  return LEGACY_SKIN_PACKAGE_PREFIXES.some(prefix =>
-    packageName.startsWith(prefix) && packageName !== prefix + 'center')
-}
 
 function isRetiredManagedPackage(packageName) {
   return RETIRED_MANAGED_PACKAGES.includes(packageName)
@@ -727,111 +717,8 @@ export function stripManagedSkinSection(existing = '') {
 }
 
 const LEGACY_SKIN_SELECTION_ARCHIVE = '.dsh-desktop-retired-skin.json'
-const LEGACY_SKIN_PACKAGE_NAME = /^\s*name:\s*['"]?(@(?:deepseek-ai|linxin666)\/dsh-client-ui-skin-([a-z0-9-]+))['"]?\s*$/u
-const LOADER_ROW_ID = /^\s*-\s+id:\s*['"]?([A-Za-z0-9._/@-]+)['"]?\s*$/u
-const LOADER_DISABLED = /^\s+disabled:\s*(true|false)\s*$/u
-
-function legacySkinPackageMatch(line) {
-  const match = LEGACY_SKIN_PACKAGE_NAME.exec(line)
-  return match === null || match[2] === 'center' ? undefined : match
-}
-
 function lineIndentation(line) {
   return /^\s*/u.exec(line)?.[0].length ?? 0
-}
-
-function dropEmptyInsertBlocks(text) {
-  const lines = text.split(/\r?\n/u)
-  const output = []
-  let index = 0
-  while (index < lines.length) {
-    const line = lines[index]
-    const trimmed = line.trim()
-    if (!/^-\s*insert:\s*$/u.test(trimmed)) {
-      output.push(line)
-      index += 1
-      continue
-    }
-    const indentation = lineIndentation(line)
-    let end = index + 1
-    let hasRow = false
-    while (end < lines.length) {
-      const candidate = lines[end]
-      const candidateTrimmed = candidate.trim()
-      if (candidateTrimmed === '') {
-        end += 1
-        continue
-      }
-      if (lineIndentation(candidate) <= indentation) break
-      if (!candidateTrimmed.startsWith('#') && /^-\s+id:/u.test(candidateTrimmed)) hasRow = true
-      end += 1
-    }
-    if (hasRow) output.push(...lines.slice(index, end))
-    index = end
-  }
-  return output.join('\n')
-}
-
-function loaderRows(text) {
-  const lines = String(text).split(/\r?\n/u)
-  const rows = []
-  let index = 0
-  while (index < lines.length) {
-    const id = LOADER_ROW_ID.exec(lines[index])
-    if (id === null) {
-      index += 1
-      continue
-    }
-    const indentation = lineIndentation(lines[index])
-    let end = index + 1
-    while (end < lines.length) {
-      const candidate = lines[end]
-      if (candidate.trim() !== '' && lineIndentation(candidate) <= indentation) break
-      end += 1
-    }
-    const rowLines = lines.slice(index, end)
-    const disabled = rowLines
-      .map(line => LOADER_DISABLED.exec(line)?.[1])
-      .find(value => value !== undefined)
-    rows.push({
-      id: id[1],
-      disabled: disabled === undefined ? undefined : disabled === 'true',
-    })
-    index = end
-  }
-  return rows
-}
-
-function isLegacySkinLoaderId(id) {
-  const match = /^ui-skin-([a-z0-9-]+)$/u.exec(id)
-  return match !== null && match[1] !== 'center'
-}
-
-function skinIdFromLegacyLoaderId(id) {
-  return /^ui-skin-([a-z0-9-]+)$/u.exec(id)?.[1]
-}
-
-function legacySkinPackageName(skinId) {
-  return LEGACY_SKIN_PACKAGE_PREFIXES[1] + skinId
-}
-
-function legacySkinSelection(section) {
-  if (section === undefined) return undefined
-  const named = [...String(section).matchAll(new RegExp(LEGACY_SKIN_PACKAGE_NAME.source, 'gmu'))]
-    .map(match => ({ packageName: match[1], skinId: match[2] }))
-    .filter(selection => selection.skinId !== 'center')
-    .at(-1)
-  if (named !== undefined) return named
-
-  const enabledIds = new Set(
-    loaderRows(section)
-      .filter(row => isLegacySkinLoaderId(row.id) && row.disabled !== true)
-      .map(row => skinIdFromLegacyLoaderId(row.id))
-      .filter(skinId => skinId !== undefined),
-  )
-  if (enabledIds.size !== 1) return undefined
-  const skinId = [...enabledIds][0]
-  return { packageName: legacySkinPackageName(skinId), skinId }
 }
 
 function mergeDesktopMarketRows(...rowSets) {
@@ -842,33 +729,6 @@ function mergeDesktopMarketRows(...rowSets) {
     }
   }
   return merged
-}
-
-function stripLegacySkinLoaderRows(text) {
-  const lines = String(text).split(/\r?\n/u)
-  const output = []
-  let index = 0
-  while (index < lines.length) {
-    const line = lines[index]
-    const id = LOADER_ROW_ID.exec(line)
-    if (id === null) {
-      if (legacySkinPackageMatch(line) === undefined) output.push(line)
-      index += 1
-      continue
-    }
-    const indentation = lineIndentation(line)
-    let end = index + 1
-    while (end < lines.length) {
-      const candidate = lines[end]
-      if (candidate.trim() !== '' && lineIndentation(candidate) <= indentation) break
-      end += 1
-    }
-    const rowLines = lines.slice(index, end)
-    const hasLegacyPackage = rowLines.some(candidate => legacySkinPackageMatch(candidate) !== undefined)
-    if (!isLegacySkinLoaderId(id[1]) && !hasLegacyPackage) output.push(...rowLines)
-    index = end
-  }
-  return dropEmptyInsertBlocks(output.join('\n'))
 }
 
 function stripDesktopMarketStateRows(text) {
@@ -893,7 +753,7 @@ function stripDesktopMarketStateRows(text) {
     if (!readMarketSkinRows(rowLines.join('\n')).has(id)) output.push(...rowLines)
     index = end
   }
-  return dropEmptyInsertBlocks(output.join('\n'))
+  return output.join('\n')
 }
 
 function legacySectionPayload(section, complete) {

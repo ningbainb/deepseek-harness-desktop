@@ -287,3 +287,15 @@ index f7e437a..5019158 100644
  			};
  			const stopTimer = () => {
  				if (timer !== null) store.window.clearInterval(timer);
+diff --git a/lib/index.js b/lib/index.js
+--- a/lib/index.js
++++ b/lib/index.js
+@@ -3119,6 +3119,8 @@ function migrateLegacySelection(options) {
+ 		failed: false,
+ 		notes
+ 	};
++	// Desktop reconciles legacy skin loaders under its Profile patch lock.
++	if (process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION) return result;
+ 	try {
+ 		let sawLegacyState = false;
+ 		let readablePatch = false;

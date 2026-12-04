@@ -181,8 +181,11 @@ try {
   }))
   const profilePatch = resolve(profileDirectory, 'cordis.patch.yml')
   const seededPatch = mergeQqBotPatch('- id: pet\n  disabled: false\n', true)
+  const fixtureNote = [QQBOT_PATCH_START, '- id: ui-skin-qq98',
+    '  name: "@linxin666/dsh-client-ui-skin-qq98"', '', '', ''].join('\n')
+  const fixtureNoteYaml = fixtureNote.trimEnd().split('\n').map(line => '      ' + line).join('\n') + '\n\n\n'
   await writeFile(profilePatch, packaged ? seededPatch : seededPatch.replace(QQBOT_PATCH_END,
-    `  config:\n    fixtureNote: |+\n      ${QQBOT_PATCH_START}\n\n\n${QQBOT_PATCH_END}`))
+    `  config:\n    fixtureNote: |+\n${fixtureNoteYaml}${QQBOT_PATCH_END}`))
   app = await electron.launch({ executablePath, args: packaged ? [] : [resolve(appDir, 'src/main.mjs')], cwd: appDir,
     env: { ...process.env, DSH_DESKTOP_USER_DATA: resolve(temporary, 'user-data'), DSH_HOME: resolve(temporary, 'dsh-home'), DSH_DESKTOP_VERIFY_UPDATER: '0', DSH_DESKTOP_OPEN_EXTENSIONS: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1' } })
   // Install the locale override before the collaboration deep link creates the
@@ -618,7 +621,7 @@ try {
   assert.equal(readQqBotPatchEnabled(normalizedProfilePatch), false, 'startup disables a saved QQ Bot mount without credentials')
   if (!packaged) {
     const qqBotRow = parseYaml(normalizedProfilePatch).find(row => row.id === 'im-qqbot')
-    assert.equal(qqBotRow.config.fixtureNote, `${QQBOT_PATCH_START}\n\n\n`, 'startup preserves marker text and trailing newlines in a YAML value')
+    assert.equal(qqBotRow.config.fixtureNote, fixtureNote, 'startup preserves marker text, loader examples and trailing newlines in a YAML value')
   }
   await dock.locator('#models-tab').click()
   await dock.locator('#backup-tab').click()

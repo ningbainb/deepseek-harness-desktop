@@ -181,6 +181,8 @@
 
 121. `managed-profile-patch.mjs` 持有桌面托管区块标记、YAML 行归属和区块拼接规则。桌面启动、基线隔离、提示定制、技能市场和 QQ Bot 挂载使用相同的顶层边界。QQ Bot 的挂载行及写入事务归 `qqbot-profile-patch.mjs`，凭据和绑定归扩展服务。市场皮肤状态由共享宿主模块管理，历史多段合并和缺尾标记恢复沿用该数据格式的约定。
 
+122. 旧皮肤迁移用 YAML 节点识别根加载项、插入项和明确声明的 Cordis 分组。皮肤包前缀、历史皮肤选择及移除旧加载项归 `profile-legacy-skin-loaders.mjs`。原文定点修改保留相邻字节，写入前检查其他配置引用的锚点。Skin Center 0.4.4 的既有依赖补丁按嵌入式 Runtime 标记跳过重复迁移，独立宿主仍可执行上游迁移。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

@@ -1420,6 +1420,63 @@ test('profile startup preserves trailing YAML values from user and legacy skin r
   assert.equal((await ensureDesktopProfile(options)).changed, false)
 })
 
+test('legacy skin migration reads loader rows without treating YAML text or nested config as plugins', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-legacy-skin-structure-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const source = [
+    '- insert:',
+    '    - id: ui-skin-xp',
+    "      name: '@linxin666/dsh-client-ui-skin-xp'",
+    '    - id: community-plugin',
+    "      name: '@community/plugin'",
+    '- insert:',
+    '  - id: ui-skin-xp',
+    '  # route is user configuration',
+    '  before: other-plugin',
+    '- insert: [{id: ui-skin-xp}, {id: flow-plugin}, {id: ui-skin-xp}]',
+    '- insert:',
+    '    - id: legacy-theme-group',
+    '      name: cordis:group',
+    '      group: true',
+    '      config:',
+    '        - id: ui-skin-xp',
+    '          # adjacent user comment',
+    '        - id: grouped-plugin',
+    "          name: '@community/grouped'",
+    '- id: documentation',
+    '  config:',
+    '    example: |+',
+    '      - insert:',
+    '      - id: ui-skin-qq98',
+    "        name: '@linxin666/dsh-client-ui-skin-qq98'",
+    '      Actual user instructions follow.',
+    '',
+    '    nested:',
+    "      name: '@linxin666/dsh-client-ui-skin-qq98'",
+    '',
+  ].join('\n')
+  await writeFile(patchPath, source)
+  const options = { dshHome, packageRoots: new Map() }
+  await ensureDesktopProfile(options)
+  const before = parse(source)
+  const rebuilt = await readFile(patchPath, 'utf8')
+  const after = parse(rebuilt)
+  assert.deepEqual(after.find(row => row.id === 'documentation'), before.find(row => row.id === 'documentation'))
+  assert.deepEqual(after.find(row => row.before === 'other-plugin'), { insert: [], before: 'other-plugin' })
+  assert.deepEqual(after.find(row => row.insert?.some(loader => loader.id === 'flow-plugin')), { insert: [{ id: 'flow-plugin' }] })
+  const group = after.flatMap(row => row.insert ?? []).find(loader => loader.id === 'legacy-theme-group')
+  assert.deepEqual(group?.config, [{ id: 'grouped-plugin', name: '@community/grouped' }])
+  assert.match(rebuilt, /# route is user configuration/u)
+  assert.match(rebuilt, /# adjacent user comment/u)
+  assert.deepEqual(after.flatMap(row => row.insert ?? []).filter(row => row.id === 'community-plugin'), before[0].insert.slice(1))
+  assert.equal(after.flatMap(row => row.insert ?? []).some(row => row.id === 'ui-skin-xp'), false)
+  assert.deepEqual(JSON.parse(await readFile(join(dshHome, 'skin-center-active.json'), 'utf8')), { active: 'xp' })
+  assert.equal((await ensureDesktopProfile(options)).changed, false)
+})
+
 test('published aggregate loader dependencies are linked into the isolated Desktop profile', async () => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-aggregate-loaders-'))
   try {
