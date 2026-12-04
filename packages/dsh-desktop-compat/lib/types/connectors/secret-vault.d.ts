@@ -11,14 +11,22 @@ export declare class ConnectorSecretVault {
     private readonly customCipher?;
     private readonly vaultPath;
     private readonly keyPath;
+    private readonly configPath;
     constructor(homeDir: string, customCipher?: SecretCipherAdapter | undefined);
     private readKey;
     private keyForWrite;
     private encryptValue;
     private decryptValue;
-    private readEntries;
+    private readVault;
+    private entriesUnderWriteLock;
     private readableEntries;
+    private withVaultLock;
+    private writeVault;
+    /** The configuration lock excludes new credential stages while a missing configuration is checked. */
+    assertConfigMayBeCreated(): Promise<void>;
     private updateEntries;
+    /** Stage credential edits while the caller holds the configuration write lock. */
+    stageProfileSecrets(connectorId: string, profileId: string, secrets: Record<string, string>, revision: string, ensureConfigExists: () => Promise<void>): Promise<() => Promise<void>>;
     setSecret(connectorId: string, profileId: string, fieldKey: string, value: string): Promise<void>;
     hasSecret(connectorId: string, profileId: string, fieldKey: string): Promise<boolean>;
     secretRevision(connectorId: string, profileId: string, fieldKey: string): Promise<string | undefined>;

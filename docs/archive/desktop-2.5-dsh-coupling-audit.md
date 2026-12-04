@@ -2795,7 +2795,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-desktop-compat/src/skin-state.ts | 82 | profileDir |
 | profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 51 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 56 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/tests/connector-registry.spec.ts | 449 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/tests/connector-registry.spec.ts | 566 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 303 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 304 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 21 | profileDir |

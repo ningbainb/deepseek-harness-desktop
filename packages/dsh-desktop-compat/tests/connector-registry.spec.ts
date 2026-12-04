@@ -89,8 +89,8 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
       const entry = items.find(item => item.entry.id === 'tencent-docs')
       expect(entry?.config.profiles.default.accountLabel).toBe('本地夹具')
       expect(JSON.stringify(entry)).not.toContain('synthetic-lock-fixture')
-      expect(failed).toEqual(locks)
-      expect(warning).toHaveBeenCalledTimes(2)
+      expect(failed).toEqual([locks[0], locks[0], locks[1]])
+      expect(warning).toHaveBeenCalledTimes(3)
     } finally {
       warning.mockRestore()
       cleanup.mockRestore()
@@ -99,6 +99,123 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
     expect(await new ConnectorSecretVault(dir).getSecret('tencent-docs', 'default', 'token')).toBe('synthetic-lock-fixture')
     expect(JSON.parse(await readFile(join(dir, 'connectors', 'config.json'), 'utf8'))
       .connectors['tencent-docs'].profiles.default.accountLabel).toBe('本地夹具')
+  })
+
+  it('keeps the previous credentials active when publishing their matching config fails', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-config-write-failure-'))
+    dirs.push(dir)
+    const service = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    const vault = new ConnectorSecretVault(dir)
+    await service.configure('tencent-docs', { accountLabel: '原配置', secretFields: { token: 'previous-credential-fixture' } })
+    const path = join(dir, 'connectors', 'config.json')
+    const before = await readFile(path)
+    const rename = fs.rename
+    const fault = vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
+      if (destination === path) throw Object.assign(new Error('fixture configuration publication failed'), { code: 'EIO' })
+      return rename(source, destination)
+    })
+    syncBuiltinESMExports()
+    try {
+      await expect(service.configure('tencent-docs', {
+        accountLabel: '新配置', secretFields: { token: 'candidate-credential-fixture' },
+      })).rejects.toThrow('fixture configuration publication failed')
+    } finally {
+      fault.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect(await readFile(path)).toEqual(before)
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBe('previous-credential-fixture')
+    await service.configure('tencent-docs', { accountLabel: '重试配置', secretFields: { token: 'retry-credential-fixture' } })
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBe('retry-credential-fixture')
+  })
+
+  it('reads committed staged credentials after a cleanup failure and preserves them through later saves', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-staged-finalize-failure-'))
+    dirs.push(dir)
+    const service = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    const vaultPath = join(dir, 'connectors', 'secrets.enc.json')
+    await service.configure('tencent-docs', { secretFields: { token: 'old-credential-fixture' } })
+    const rename = fs.rename
+    let vaultWrites = 0
+    const fault = vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
+      if (destination === vaultPath && ++vaultWrites === 2) {
+        throw Object.assign(new Error('fixture credential compaction failed'), { code: 'EIO' })
+      }
+      return rename(source, destination)
+    })
+    const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+    syncBuiltinESMExports()
+    try {
+      const snapshot = await service.configure('tencent-docs', {
+        accountLabel: '已提交', secretFields: { token: 'committed-staged-fixture' },
+      })
+      expect(snapshot.items.find(item => item.entry.id === 'tencent-docs')?.hasSecrets?.token).toBe(true)
+      expect(warning).toHaveBeenCalledWith(expect.any(String), { code: 'DSH_CONNECTOR_CREDENTIALS_STAGED' })
+    } finally {
+      fault.mockRestore()
+      warning.mockRestore()
+      syncBuiltinESMExports()
+    }
+    const disk = await readFile(vaultPath, 'utf8')
+    expect(disk).not.toMatch(/old-credential-fixture|committed-staged-fixture/u)
+    expect(JSON.parse(disk).staged.entries).toHaveProperty('tencent-docs/default/token')
+
+    const reopened = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    const vault = new ConnectorSecretVault(dir)
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBe('committed-staged-fixture')
+
+    const configPath = join(dir, 'connectors', 'config.json')
+    const configuration = await readFile(configPath)
+    await rm(configPath)
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBeUndefined()
+    await expect(vault.setSecret('yuque', 'default', 'token', 'unsafe-retry-fixture')).rejects.toThrow(/configuration .* missing/u)
+    await expect(reopened.configure('tencent-docs', { secretFields: { token: 'unsafe-retry-fixture' } })).rejects.toThrow(/configuration .* missing/u)
+    await expect(reopened.configure('yuque', { accountLabel: '无凭据的修改' })).rejects.toThrow(/configuration .* missing/u)
+    await expect(readFile(configPath)).rejects.toMatchObject({ code: 'ENOENT' })
+    expect(await readFile(vaultPath, 'utf8')).toBe(disk)
+    await writeFile(configPath, configuration)
+
+    const damaged = JSON.stringify({ ...JSON.parse(disk), staged: { revision: 1 } })
+    await writeFile(vaultPath, damaged)
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBeUndefined()
+    await expect(vault.setSecret('yuque', 'default', 'token', 'unsafe-retry-fixture')).rejects.toThrow(/invalid/u)
+    expect(await readFile(vaultPath, 'utf8')).toBe(damaged)
+    await writeFile(vaultPath, disk)
+
+    await reopened.configure('tencent-docs', { accountLabel: '只保存标签' })
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBe('committed-staged-fixture')
+    await vault.setSecret('yuque', 'default', 'token', 'independent-credential-fixture')
+    expect(JSON.parse(await readFile(vaultPath, 'utf8')).staged).toBeUndefined()
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBe('committed-staged-fixture')
+    expect(await vault.getSecret('yuque', 'default', 'token')).toBe('independent-credential-fixture')
+  })
+
+  it('retries an interrupted first credential save with the default config still active', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-first-credential-retry-'))
+    dirs.push(dir)
+    const service = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    const path = join(dir, 'connectors', 'config.json')
+    const vault = new ConnectorSecretVault(dir)
+    const rename = fs.rename
+    let configWrites = 0
+    const fault = vi.spyOn(fs, 'rename').mockImplementation(async (source, destination) => {
+      if (destination === path && ++configWrites === 2) {
+        throw Object.assign(new Error('fixture initial configuration publication failed'), { code: 'EIO' })
+      }
+      return rename(source, destination)
+    })
+    syncBuiltinESMExports()
+    try {
+      await expect(service.configure('tencent-docs', { secretFields: { token: 'interrupted-first-fixture' } }))
+        .rejects.toThrow('fixture initial configuration publication failed')
+    } finally {
+      fault.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual({ version: 1, connectors: {} })
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBeUndefined()
+    await service.configure('tencent-docs', { secretFields: { token: 'successful-first-fixture' } })
+    expect(await vault.getSecret('tencent-docs', 'default', 'token')).toBe('successful-first-fixture')
   })
 
   it.each([

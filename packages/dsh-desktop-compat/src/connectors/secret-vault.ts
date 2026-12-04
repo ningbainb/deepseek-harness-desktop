@@ -3,6 +3,8 @@ import { access, mkdir, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
+import { isPlainRecord } from '../plain-record.mjs'
+import { connectorConfigPath, isConnectorCredentialRevision, readConnectorCredentialRevision } from './connector-config-store.ts'
 import { withConnectorFileLock } from './connector-file-lock.ts'
 
 interface EncryptedBlob {
@@ -16,6 +18,7 @@ type VaultEntries = Record<string, EncryptedBlob>
 interface SecretVaultFile {
   version: 1
   entries: VaultEntries
+  staged?: { revision: string; entries: VaultEntries }
 }
 
 export interface SecretCipherAdapter {
@@ -45,6 +48,7 @@ function isEncryptedBlob(value: unknown): value is EncryptedBlob {
 export class ConnectorSecretVault {
   private readonly vaultPath: string
   private readonly keyPath: string
+  private readonly configPath: string
 
   constructor(
     homeDir: string,
@@ -52,6 +56,7 @@ export class ConnectorSecretVault {
   ) {
     this.vaultPath = resolve(homeDir, 'connectors', 'secrets.enc.json')
     this.keyPath = resolve(homeDir, 'connectors', '.vault.key')
+    this.configPath = connectorConfigPath(homeDir)
   }
 
   private async readKey(): Promise<Buffer | undefined> {
@@ -101,40 +106,96 @@ export class ConnectorSecretVault {
     }
   }
 
-  private async readEntries({ forMutation = false } = {}): Promise<VaultEntries> {
+  private async readVault({ forMutation = false } = {}): Promise<SecretVaultFile> {
     const raw = await readIfPresent(this.vaultPath, 'Connector credential file')
-    if (raw === undefined) return {}
+    if (raw === undefined) return { version: 1, entries: {} }
     try {
       const parsed = JSON.parse(raw) as Partial<SecretVaultFile> | null
-      if (parsed?.version === 1 && parsed.entries && typeof parsed.entries === 'object' && !Array.isArray(parsed.entries)) {
+      if (parsed?.version === 1 && isPlainRecord(parsed.entries)) {
         const entries = Object.entries(parsed.entries)
         const readable = entries.filter(([, blob]) => isEncryptedBlob(blob))
-        if (entries.length === readable.length) return parsed.entries
-        if (!forMutation) return Object.fromEntries(readable)
+        if (forMutation && entries.length !== readable.length) throw new Error('invalid entries')
+        const staged = parsed.staged
+        const file: SecretVaultFile = { version: 1, entries: Object.fromEntries(readable) as VaultEntries }
+        if (staged === undefined) return file
+        if (isPlainRecord(staged) && isConnectorCredentialRevision(staged.revision) && isPlainRecord(staged.entries)
+          && Object.values(staged.entries).every(isEncryptedBlob)) {
+          return { ...file, staged }
+        }
       }
     } catch { /* Never include parse excerpts from the credential file. */ }
     throw new Error('Connector credential file is invalid')
   }
 
+  private async entriesUnderWriteLock(file: SecretVaultFile): Promise<VaultEntries> {
+    return file.staged && file.staged.revision === await readConnectorCredentialRevision(this.configPath)
+      ? { ...file.entries, ...file.staged.entries }
+      : file.entries
+  }
+
   private async readableEntries(): Promise<VaultEntries> {
-    return this.readEntries().catch(() => ({}))
+    try {
+      const file = await this.readVault()
+      if (!file.staged) return file.entries
+      const revision = await readConnectorCredentialRevision(this.configPath)
+      if (file.staged.revision === revision) return { ...file.entries, ...file.staged.entries }
+      // A newer stage already includes any earlier committed batch in its base entries.
+      return (await this.readVault()).entries
+    } catch { /* A failed read cannot expose uncommitted credentials. */ }
+    return {}
+  }
+
+  private withVaultLock<T>(operation: () => Promise<T>): Promise<T> {
+    return runOrderedFileOperation(this.vaultPath, path => withConnectorFileLock(path, operation))
+  }
+
+  private writeVault(entries: VaultEntries, staged?: SecretVaultFile['staged']): Promise<void> {
+    return writeFileAtomic(this.vaultPath, `${JSON.stringify({ version: 1, entries, staged }, null, 2)}\n`, { mode: 0o600 })
+  }
+
+  /** The configuration lock excludes new credential stages while a missing configuration is checked. */
+  async assertConfigMayBeCreated(): Promise<void> {
+    if ((await this.readVault({ forMutation: true })).staged) {
+      throw new Error('Connector configuration for staged credentials is missing')
+    }
   }
 
   private updateEntries(prepare: (entries: VaultEntries) => boolean | Promise<boolean>, { create = true } = {}): Promise<void> {
-    return runOrderedFileOperation(this.vaultPath, async path => {
+    return runOrderedFileOperation(this.configPath, async path => {
       if (create) await mkdir(dirname(path), { recursive: true })
       else {
-        try { await access(path) } catch (error) {
+        try { await access(this.vaultPath) } catch (error) {
           if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return
           throw new Error('Connector credential file could not be read')
         }
       }
-      await withConnectorFileLock(path, async () => {
-        const entries = await this.readEntries({ forMutation: true })
+      await withConnectorFileLock(path, () => this.withVaultLock(async () => {
+        const file = await this.readVault({ forMutation: true })
+        const entries = await this.entriesUnderWriteLock(file)
         if (!await prepare(entries)) return
-        const next: SecretVaultFile = { version: 1, entries }
-        await writeFileAtomic(path, `${JSON.stringify(next, null, 2)}\n`, { mode: 0o600 })
-      })
+        await this.writeVault(entries)
+      }))
+    })
+  }
+
+  /** Stage credential edits while the caller holds the configuration write lock. */
+  async stageProfileSecrets(connectorId: string, profileId: string, secrets: Record<string, string>, revision: string,
+    ensureConfigExists: () => Promise<void>): Promise<() => Promise<void>> {
+    await this.withVaultLock(async () => {
+      const entries = await this.entriesUnderWriteLock(await this.readVault({ forMutation: true }))
+      const staged: VaultEntries = {}
+      for (const [field, value] of Object.entries(secrets)) {
+        staged[makeRecordKey(connectorId, profileId, field)] = await this.encryptValue(value.trim(), entries)
+      }
+      await ensureConfigExists()
+      await this.writeVault(entries, { revision, entries: staged })
+    })
+    return () => this.withVaultLock(async () => {
+      const file = await this.readVault({ forMutation: true })
+      if (file.staged?.revision !== revision || await readConnectorCredentialRevision(this.configPath) !== revision) {
+        throw new Error('Connector credential commit did not match its configuration')
+      }
+      await this.writeVault({ ...file.entries, ...file.staged.entries })
     })
   }
 

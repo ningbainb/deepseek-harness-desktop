@@ -8295,6 +8295,12 @@ function withConnectorFileLock(path, operation) {
 }
 //#endregion
 //#region src/connectors/connector-config-store.ts
+function connectorConfigPath(home) {
+	return resolve(home, "connectors", "config.json");
+}
+function isConnectorCredentialRevision(value) {
+	return typeof value === "string" && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/u.test(value);
+}
 function isConnectorConfig(config) {
 	return isPlainRecord(config) && ["enabled", "consentAccepted"].every((key) => config[key] === void 0 || typeof config[key] === "boolean") && [
 		"selectedDriverId",
@@ -8320,49 +8326,76 @@ function sanitizeConfig(config) {
 		...config.pinnedVersion ? { pinnedVersion: config.pinnedVersion } : {}
 	};
 }
-var ConnectorConfigStore = class {
-	path;
-	constructor(home) {
-		this.path = resolve(home, "connectors", "config.json");
+async function readCommittedConfig(path) {
+	let raw;
+	try {
+		raw = await readFile(path, "utf8");
+	} catch (error) {
+		if (error?.code === "ENOENT") return void 0;
+		throw new Error("Connector configuration could not be read");
 	}
-	async readCommitted() {
-		let raw;
-		try {
-			raw = await readFile(this.path, "utf8");
-		} catch (error) {
-			if (error?.code === "ENOENT") return {
-				version: 1,
-				connectors: {}
-			};
-			throw new Error("Connector configuration could not be read");
-		}
-		try {
-			const saved = JSON.parse(raw);
-			if (saved?.version === 1 && isPlainRecord(saved.connectors) && Object.values(saved.connectors).every(isConnectorConfig) && (saved.revisions === void 0 || isPlainRecord(saved.revisions) && Object.values(saved.revisions).every((value) => typeof value === "string"))) return {
-				version: 1,
-				connectors: Object.fromEntries(Object.entries(saved.connectors).map(([id, config]) => [id, sanitizeConfig(config)])),
-				revisions: saved.revisions
-			};
-		} catch {}
-		throw new Error("Connector configuration is invalid");
+	try {
+		const saved = JSON.parse(raw);
+		if (saved?.version === 1 && isPlainRecord(saved.connectors) && Object.values(saved.connectors).every(isConnectorConfig) && (saved.revisions === void 0 || isPlainRecord(saved.revisions) && Object.values(saved.revisions).every((value) => typeof value === "string")) && (saved.credentialRevision === void 0 || isConnectorCredentialRevision(saved.credentialRevision))) return {
+			version: 1,
+			connectors: Object.fromEntries(Object.entries(saved.connectors).map(([id, config]) => [id, sanitizeConfig(config)])),
+			revisions: saved.revisions,
+			credentialRevision: saved.credentialRevision
+		};
+	} catch {}
+	throw new Error("Connector configuration is invalid");
+}
+async function readConnectorCredentialRevision(path) {
+	const stored = await readCommittedConfig(path);
+	if (!stored) throw new Error("Connector configuration for staged credentials is missing");
+	return stored.credentialRevision;
+}
+var ConnectorConfigStore = class {
+	checkCanCreate;
+	path;
+	constructor(home, checkCanCreate) {
+		this.checkCanCreate = checkCanCreate;
+		this.path = connectorConfigPath(home);
 	}
 	snapshot({ afterWrites = false } = {}) {
-		const read = () => this.readCommitted().catch(() => void 0);
+		const read = () => readCommittedConfig(this.path).then((snapshot) => snapshot ?? {
+			version: 1,
+			connectors: {}
+		}).catch(() => void 0);
 		return afterWrites ? runOrderedFileOperation(this.path, read) : read();
 	}
-	update(id, change) {
+	update(id, change, prepareCredentials) {
 		return runOrderedFileOperation(this.path, async (path) => {
 			await mkdir(dirname(path), { recursive: true });
 			return withConnectorFileLock(path, async () => {
-				const snapshot = await this.readCommitted();
+				const stored = await readCommittedConfig(path);
+				const snapshot = stored ?? {
+					version: 1,
+					connectors: {}
+				};
+				const publish = () => writeFileAtomic(path, `${JSON.stringify(snapshot, null, 2)}\n`, { mode: 384 });
 				const next = await change(Object.hasOwn(snapshot.connectors, id) ? snapshot.connectors[id] : void 0, snapshot.revisions?.[id]);
 				if (next === void 0) return snapshot;
-				snapshot.connectors[id] = sanitizeConfig(next);
+				if (!stored) await this.checkCanCreate();
+				const sanitized = sanitizeConfig(next);
+				const revision = randomUUID();
+				const finalizeCredentials = await prepareCredentials?.(sanitized, revision, async () => {
+					if (!stored) await publish();
+				});
+				snapshot.connectors[id] = sanitized;
 				snapshot.revisions = {
 					...snapshot.revisions,
-					[id]: randomUUID()
+					[id]: revision
 				};
-				await writeFileAtomic(path, `${JSON.stringify(snapshot, null, 2)}\n`, { mode: 384 });
+				if (finalizeCredentials) snapshot.credentialRevision = revision;
+				await publish();
+				if (finalizeCredentials) try {
+					await finalizeCredentials();
+				} catch {
+					try {
+						process.emitWarning("Connector credentials are committed and still staged.", { code: "DSH_CONNECTOR_CREDENTIALS_STAGED" });
+					} catch {}
+				}
 				return snapshot;
 			});
 		});
@@ -8390,10 +8423,12 @@ var ConnectorSecretVault = class {
 	customCipher;
 	vaultPath;
 	keyPath;
+	configPath;
 	constructor(homeDir, customCipher) {
 		this.customCipher = customCipher;
 		this.vaultPath = resolve(homeDir, "connectors", "secrets.enc.json");
 		this.keyPath = resolve(homeDir, "connectors", ".vault.key");
+		this.configPath = connectorConfigPath(homeDir);
 	}
 	async readKey() {
 		const raw = await readIfPresent(this.keyPath, "Connector credential key");
@@ -8434,39 +8469,100 @@ var ConnectorSecretVault = class {
 			return;
 		}
 	}
-	async readEntries({ forMutation = false } = {}) {
+	async readVault({ forMutation = false } = {}) {
 		const raw = await readIfPresent(this.vaultPath, "Connector credential file");
-		if (raw === void 0) return {};
+		if (raw === void 0) return {
+			version: 1,
+			entries: {}
+		};
 		try {
 			const parsed = JSON.parse(raw);
-			if (parsed?.version === 1 && parsed.entries && typeof parsed.entries === "object" && !Array.isArray(parsed.entries)) {
+			if (parsed?.version === 1 && isPlainRecord(parsed.entries)) {
 				const entries = Object.entries(parsed.entries);
 				const readable = entries.filter(([, blob]) => isEncryptedBlob(blob));
-				if (entries.length === readable.length) return parsed.entries;
-				if (!forMutation) return Object.fromEntries(readable);
+				if (forMutation && entries.length !== readable.length) throw new Error("invalid entries");
+				const staged = parsed.staged;
+				const file = {
+					version: 1,
+					entries: Object.fromEntries(readable)
+				};
+				if (staged === void 0) return file;
+				if (isPlainRecord(staged) && isConnectorCredentialRevision(staged.revision) && isPlainRecord(staged.entries) && Object.values(staged.entries).every(isEncryptedBlob)) return {
+					...file,
+					staged
+				};
 			}
 		} catch {}
 		throw new Error("Connector credential file is invalid");
 	}
+	async entriesUnderWriteLock(file) {
+		return file.staged && file.staged.revision === await readConnectorCredentialRevision(this.configPath) ? {
+			...file.entries,
+			...file.staged.entries
+		} : file.entries;
+	}
 	async readableEntries() {
-		return this.readEntries().catch(() => ({}));
+		try {
+			const file = await this.readVault();
+			if (!file.staged) return file.entries;
+			const revision = await readConnectorCredentialRevision(this.configPath);
+			if (file.staged.revision === revision) return {
+				...file.entries,
+				...file.staged.entries
+			};
+			return (await this.readVault()).entries;
+		} catch {}
+		return {};
+	}
+	withVaultLock(operation) {
+		return runOrderedFileOperation(this.vaultPath, (path) => withConnectorFileLock(path, operation));
+	}
+	writeVault(entries, staged) {
+		return writeFileAtomic(this.vaultPath, `${JSON.stringify({
+			version: 1,
+			entries,
+			staged
+		}, null, 2)}\n`, { mode: 384 });
+	}
+	/** The configuration lock excludes new credential stages while a missing configuration is checked. */
+	async assertConfigMayBeCreated() {
+		if ((await this.readVault({ forMutation: true })).staged) throw new Error("Connector configuration for staged credentials is missing");
 	}
 	updateEntries(prepare, { create = true } = {}) {
-		return runOrderedFileOperation(this.vaultPath, async (path) => {
+		return runOrderedFileOperation(this.configPath, async (path) => {
 			if (create) await mkdir(dirname(path), { recursive: true });
 			else try {
-				await access(path);
+				await access(this.vaultPath);
 			} catch (error) {
 				if (error?.code === "ENOENT") return;
 				throw new Error("Connector credential file could not be read");
 			}
-			await withConnectorFileLock(path, async () => {
-				const entries = await this.readEntries({ forMutation: true });
+			await withConnectorFileLock(path, () => this.withVaultLock(async () => {
+				const file = await this.readVault({ forMutation: true });
+				const entries = await this.entriesUnderWriteLock(file);
 				if (!await prepare(entries)) return;
-				await writeFileAtomic(path, `${JSON.stringify({
-					version: 1,
-					entries
-				}, null, 2)}\n`, { mode: 384 });
+				await this.writeVault(entries);
+			}));
+		});
+	}
+	/** Stage credential edits while the caller holds the configuration write lock. */
+	async stageProfileSecrets(connectorId, profileId, secrets, revision, ensureConfigExists) {
+		await this.withVaultLock(async () => {
+			const entries = await this.entriesUnderWriteLock(await this.readVault({ forMutation: true }));
+			const staged = {};
+			for (const [field, value] of Object.entries(secrets)) staged[makeRecordKey(connectorId, profileId, field)] = await this.encryptValue(value.trim(), entries);
+			await ensureConfigExists();
+			await this.writeVault(entries, {
+				revision,
+				entries: staged
+			});
+		});
+		return () => this.withVaultLock(async () => {
+			const file = await this.readVault({ forMutation: true });
+			if (file.staged?.revision !== revision || await readConnectorCredentialRevision(this.configPath) !== revision) throw new Error("Connector credential commit did not match its configuration");
+			await this.writeVault({
+				...file.entries,
+				...file.staged.entries
 			});
 		});
 	}
@@ -9165,12 +9261,12 @@ var ConnectorRegistryService = class {
 	constructor(ctx, deps = {}) {
 		this.ctx = ctx;
 		this.homeDir = resolveConnectorsHome(deps.dshHome);
-		this.configStore = new ConnectorConfigStore(this.homeDir);
+		this.secretVault = deps.secretVault ?? new ConnectorSecretVault(this.homeDir);
+		this.configStore = new ConnectorConfigStore(this.homeDir, () => this.secretVault.assertConfigMayBeCreated());
 		this.platform = deps.platform ?? process.platform;
 		this.probeCli = deps.probeCli ?? defaultProbeCli;
 		this.installRunner = deps.installRunner;
 		this.loginLauncher = deps.loginLauncher ?? defaultLoginLauncher;
-		this.secretVault = deps.secretVault ?? new ConnectorSecretVault(this.homeDir);
 		this.catalog = loadBuiltinCatalog();
 	}
 	async init() {
@@ -9220,8 +9316,8 @@ var ConnectorRegistryService = class {
 	currentConfig(entry) {
 		return this.configs[entry.id] ?? defaultUserConfig(entry);
 	}
-	async updateConfig(entry, change) {
-		const snapshot = await this.configStore.update(entry.id, (current) => change(current ?? defaultUserConfig(entry)));
+	async updateConfig(entry, change, prepareCredentials) {
+		const snapshot = await this.configStore.update(entry.id, (current) => change(current ?? defaultUserConfig(entry)), prepareCredentials);
 		this.applyConfig(snapshot, ++this.configReadVersion, entry.id);
 		return snapshot.connectors[entry.id];
 	}
@@ -9574,7 +9670,10 @@ var ConnectorRegistryService = class {
 	}
 	async configure(connectorId, patch) {
 		const entry = this.getEntryOrThrow(connectorId);
-		const nextConfig = await this.updateConfig(entry, async (current) => {
+		const allowedSecrets = new Set((entry.auth.fields ?? []).filter((field) => field.secret).map((field) => field.key));
+		const secrets = Object.fromEntries(Object.entries(patch.secretFields ?? {}).filter(([key, value]) => allowedSecrets.has(key) && typeof value === "string" && value.trim().length > 0));
+		const prepareCredentials = Object.keys(secrets).length ? (next, revision, ensureConfigExists) => this.secretVault.stageProfileSecrets(entry.id, next.activeProfileId, secrets, revision, ensureConfigExists) : void 0;
+		const nextConfig = await this.updateConfig(entry, (current) => {
 			const nextDriver = patch.selectedDriverId && entry.drivers.some((d) => d.id === patch.selectedDriverId) ? patch.selectedDriverId : current.selectedDriverId ?? entry.drivers[0].id;
 			const profileId = patch.activeProfileId?.trim() || current.activeProfileId || "default";
 			const existingProfile = current.profiles[profileId] ?? { id: profileId };
@@ -9582,10 +9681,6 @@ var ConnectorRegistryService = class {
 			if (patch.nonSecretFields) {
 				const allowedNonSecret = new Set((entry.auth.fields ?? []).filter((f) => !f.secret).map((f) => f.key));
 				for (const [key, val] of Object.entries(patch.nonSecretFields)) if (allowedNonSecret.has(key) && typeof val === "string") mergedFields[key] = val;
-			}
-			if (patch.secretFields) {
-				const allowedSecrets = new Set((entry.auth.fields ?? []).filter((f) => f.secret).map((f) => f.key));
-				for (const [key, val] of Object.entries(patch.secretFields)) if (allowedSecrets.has(key) && typeof val === "string" && val.trim().length > 0) await this.secretVault.setSecret(entry.id, profileId, key, val);
 			}
 			return {
 				...current,
@@ -9603,7 +9698,7 @@ var ConnectorRegistryService = class {
 					}
 				}
 			};
-		});
+		}, prepareCredentials);
 		if (entry.id === "tencent-docs") this.conversationConnectorVersion++;
 		if (!nextConfig.enabled) {
 			this.statuses.set(entry.id, "disabled");

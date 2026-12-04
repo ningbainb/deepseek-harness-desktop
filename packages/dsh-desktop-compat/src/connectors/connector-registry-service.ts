@@ -10,7 +10,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
 import { loadBuiltinCatalog } from './builtin-catalog.ts'
-import { ConnectorConfigStore, type ConnectorConfigSnapshot } from './connector-config-store.ts'
+import { ConnectorConfigStore, type ConnectorConfigSnapshot, type PrepareConnectorCredentials } from './connector-config-store.ts'
 import { isConversationTencentDocs, TENCENT_DOCS_CAPABILITY, type ConversationConnector } from './conversation-connector.ts'
 import { ConnectorSecretVault } from './secret-vault.ts'
 import {
@@ -755,12 +755,12 @@ export class ConnectorRegistryService {
 
   constructor(private readonly ctx: Context, deps: ConnectorRegistryDeps = {}) {
     this.homeDir = resolveConnectorsHome(deps.dshHome)
-    this.configStore = new ConnectorConfigStore(this.homeDir)
+    this.secretVault = deps.secretVault ?? new ConnectorSecretVault(this.homeDir)
+    this.configStore = new ConnectorConfigStore(this.homeDir, () => this.secretVault.assertConfigMayBeCreated())
     this.platform = deps.platform ?? process.platform
     this.probeCli = deps.probeCli ?? defaultProbeCli
     this.installRunner = deps.installRunner
     this.loginLauncher = deps.loginLauncher ?? defaultLoginLauncher
-    this.secretVault = deps.secretVault ?? new ConnectorSecretVault(this.homeDir)
     this.catalog = loadBuiltinCatalog()
   }
 
@@ -817,8 +817,9 @@ export class ConnectorRegistryService {
     return this.configs[entry.id] ?? defaultUserConfig(entry)
   }
 
-  private async updateConfig(entry: ConnectorCatalogEntry, change: (current: ConnectorUserConfig) => ConnectorUserConfig | Promise<ConnectorUserConfig>): Promise<ConnectorUserConfig> {
-    const snapshot = await this.configStore.update(entry.id, current => change(current ?? defaultUserConfig(entry)))
+  private async updateConfig(entry: ConnectorCatalogEntry, change: (current: ConnectorUserConfig) => ConnectorUserConfig | Promise<ConnectorUserConfig>,
+    prepareCredentials?: PrepareConnectorCredentials): Promise<ConnectorUserConfig> {
+    const snapshot = await this.configStore.update(entry.id, current => change(current ?? defaultUserConfig(entry)), prepareCredentials)
     this.applyConfig(snapshot, ++this.configReadVersion, entry.id)
     return snapshot.connectors[entry.id]
   }
@@ -1180,7 +1181,12 @@ export class ConnectorRegistryService {
     },
   ): Promise<ConnectorStateSnapshot> {
     const entry = this.getEntryOrThrow(connectorId)
-    const nextConfig = await this.updateConfig(entry, async current => {
+    const allowedSecrets = new Set((entry.auth.fields ?? []).filter(field => field.secret).map(field => field.key))
+    const secrets = Object.fromEntries(Object.entries(patch.secretFields ?? {})
+      .filter(([key, value]) => allowedSecrets.has(key) && typeof value === 'string' && value.trim().length > 0))
+    const prepareCredentials: PrepareConnectorCredentials | undefined = Object.keys(secrets).length ? (next, revision, ensureConfigExists) =>
+      this.secretVault.stageProfileSecrets(entry.id, next.activeProfileId, secrets, revision, ensureConfigExists) : undefined
+    const nextConfig = await this.updateConfig(entry, current => {
       const nextDriver = patch.selectedDriverId && entry.drivers.some(d => d.id === patch.selectedDriverId)
         ? patch.selectedDriverId
         : current.selectedDriverId ?? entry.drivers[0].id
@@ -1191,14 +1197,6 @@ export class ConnectorRegistryService {
         const allowedNonSecret = new Set((entry.auth.fields ?? []).filter(f => !f.secret).map(f => f.key))
         for (const [key, val] of Object.entries(patch.nonSecretFields)) {
           if (allowedNonSecret.has(key) && typeof val === 'string') mergedFields[key] = val
-        }
-      }
-      if (patch.secretFields) {
-        const allowedSecrets = new Set((entry.auth.fields ?? []).filter(f => f.secret).map(f => f.key))
-        for (const [key, val] of Object.entries(patch.secretFields)) {
-          if (allowedSecrets.has(key) && typeof val === 'string' && val.trim().length > 0) {
-            await this.secretVault.setSecret(entry.id, profileId, key, val)
-          }
         }
       }
       return {
@@ -1217,7 +1215,7 @@ export class ConnectorRegistryService {
           },
         },
       }
-    })
+    }, prepareCredentials)
     if (entry.id === TENCENT_DOCS_CAPABILITY) this.conversationConnectorVersion++
     if (!nextConfig.enabled) {
       this.statuses.set(entry.id, 'disabled')

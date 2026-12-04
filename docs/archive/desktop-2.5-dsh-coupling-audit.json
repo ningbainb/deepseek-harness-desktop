@@ -19127,7 +19127,7 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/connector-registry.spec.ts",
-      "line": 449,
+      "line": 566,
       "operation": "DSH_HOME"
     },
     {

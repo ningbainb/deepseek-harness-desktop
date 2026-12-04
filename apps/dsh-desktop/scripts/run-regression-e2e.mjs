@@ -369,6 +369,11 @@ const CORE_SUITES = [
     args: [],
   },
   {
+    name: 'Office Connector Credential Publication and Interruption',
+    script: '--test',
+    args: ['test/connector-publication-recovery.test.mjs'],
+  },
+  {
     name: 'Encrypted Sync Storage and Interruption',
     script: '--test',
     args: ['test/encrypted-sync.test.mjs', 'test/encrypted-sync-interruption.test.mjs'],
