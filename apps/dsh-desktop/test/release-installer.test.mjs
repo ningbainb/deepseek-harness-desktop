@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import fsPromises, { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { parse, stringify } from 'yaml'
 import * as installerAcceptance from '../scripts/verify-release-installer.mjs'
 import { waitForInstalledUpdate } from '../scripts/installed-update-download-fixture.mjs'
-import { assertDisposableInstallerRunner, installerChecksum, previousInstallerVersion } from '../scripts/verify-release-installer.mjs'
+import { assertDisposableInstallerRunner, previousInstallerVersion, verifyPreviousInstallerChecksum } from '../scripts/verify-release-installer.mjs'
 
 test('real updater acceptance waits across asynchronous non-terminal download states', async () => {
   const responses = [{ phase: 'idle' }, { phase: 'downloading' }, { phase: 'ready', version: '6.1.0' }]
@@ -47,15 +48,32 @@ test('real Setup acceptance refuses local accounts and non-Windows runners', () 
   assert.throws(() => assertDisposableInstallerRunner('win32', { ...runner, RUNNER_TEMP: 'relative' }))
 })
 
-test('previous Setup receipt requires the exact filename and matching bytes', () => {
-  const bytes = Buffer.from('isolated-setup-fixture')
+test('previous Setup receipt requires exactly one matching filename and streams the installer', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-previous-installer-digest-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const bytes = Buffer.alloc(2 * 1024 * 1024 + 3, 7)
   const digest = createHash('sha256').update(bytes).digest('hex')
   const file = 'DeepSeek-Harness-Desktop-Setup-4.3.0-x64.exe'
+  const path = join(directory, file)
+  await writeFile(path, bytes)
   const receipt = `${digest}  ${file}\r\n`
-  assert.equal(installerChecksum(bytes, receipt, file), digest)
-  assert.throws(() => installerChecksum(Buffer.from('modified'), receipt, file))
-  assert.throws(() => installerChecksum(bytes, receipt, `${file}.blockmap`))
-  assert.throws(() => installerChecksum(bytes, receipt.repeat(2), file))
+  const realRead = fsPromises.readFile
+  const reader = t.mock.method(fsPromises, 'readFile', (target, options) => {
+    assert.notEqual(target, path, 'installer must be read in bounded chunks')
+    return realRead(target, options)
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.equal(await verifyPreviousInstallerChecksum(path, receipt), digest)
+    assert.equal(await verifyPreviousInstallerChecksum(path, `${digest.toUpperCase()} *${file}\n`), digest)
+    await assert.rejects(verifyPreviousInstallerChecksum(path, receipt.replace(file, `${file}.blockmap`)), /one exact installer checksum/u)
+    await assert.rejects(verifyPreviousInstallerChecksum(path, receipt.repeat(2)), /one exact installer checksum/u)
+    await writeFile(path, 'modified')
+    await assert.rejects(verifyPreviousInstallerChecksum(path, receipt), /downloaded installer must match its release receipt/u)
+  } finally {
+    reader.mock.restore()
+    syncBuiltinESMExports()
+  }
 })
 
 async function upgradeFixture(context) {

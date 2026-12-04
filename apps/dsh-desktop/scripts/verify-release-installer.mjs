@@ -12,6 +12,7 @@ import { parseDocument } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
 import { isExactStableDesktopVersion } from '../../../website/desktop-release-version.mjs'
 import { desktopDistributionLayout } from '../src/desktop-distribution-layout.mjs'
+import { readReleaseFileDigests } from '../src/release-file-digests.mjs'
 import { runPackagedDesktop } from './packaged-smoke-runner.mjs'
 import { readSessionLogText } from './session-log-fixture.mjs'
 import { createInstalledUpgradeFixture } from './installed-upgrade-state-fixture.mjs'
@@ -253,13 +254,14 @@ export function assertDisposableInstallerRunner(platform, env) {
   }
 }
 
-export function installerChecksum(bytes, sums, file) {
+export async function verifyPreviousInstallerChecksum(path, sums) {
+  const file = basename(path)
   const rows = sums.split(/\r?\n/u).map(row => /^([a-f0-9]{64})\s+\*?(.+)$/iu.exec(row)).filter(Boolean)
   const matches = rows.filter(row => row[2] === file)
   assert.equal(matches.length, 1, 'one exact installer checksum is required')
-  const digest = createHash('sha256').update(bytes).digest('hex')
-  assert.equal(digest, matches[0][1].toLowerCase(), 'downloaded installer must match its release receipt')
-  return digest
+  const { sha256 } = await readReleaseFileDigests(path)
+  assert.equal(sha256, matches[0][1].toLowerCase(), 'downloaded installer must match its release receipt')
+  return sha256
 }
 
 export function previousInstallerVersion(env) {
@@ -276,7 +278,8 @@ async function main() {
   const version = JSON.parse(await readFile(join(appDirectory, 'package.json'), 'utf8')).version
   const previousName = desktopDistributionLayout(previousVersion).win32.installer
   const previousInstaller = join(previousDirectory, previousName)
-  const previousDigest = installerChecksum(await readFile(previousInstaller), await readFile(join(previousDirectory, 'SHA256SUMS.txt'), 'utf8'), previousName)
+  const previousReceipt = await readFile(join(previousDirectory, 'SHA256SUMS.txt'), 'utf8')
+  const previousDigest = await verifyPreviousInstallerChecksum(previousInstaller, previousReceipt)
   const currentInstaller = join(appDirectory, 'dist', desktopDistributionLayout(version).win32.installer)
   const root = await mkdtemp(join(resolve(process.env.RUNNER_TEMP), 'dsh-real-setup-'))
   const evidence = { version, previousVersion, previousDigest, root, installations: [], results: [] }
