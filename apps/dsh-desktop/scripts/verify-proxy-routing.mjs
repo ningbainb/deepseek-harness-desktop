@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -10,6 +11,8 @@ import { gzipSync } from 'node:zlib'
 
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
+
+import { MANAGED_GIT_MANIFEST } from '../src/managed-git-manifest.mjs'
 
 const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const packagedExecutable = process.env.DSH_DESKTOP_E2E_EXECUTABLE
@@ -42,6 +45,13 @@ const pacRequests = []
 let completeProbeResponse
 let probeCancelled = false
 const discardedErrorBody = Promise.withResolvers()
+const managedGitBytes = Buffer.from('pinned Git fixture bytes')
+const managedGitHash = createHash('sha256').update(managedGitBytes).digest('hex')
+const managedGitRelease = {
+  ...MANAGED_GIT_MANIFEST.releases[0],
+  archive: { ...MANAGED_GIT_MANIFEST.releases[0].archive, bytes: managedGitBytes.byteLength, sha256: managedGitHash },
+}
+let managedGitAcceptedEncoding
 
 const target = createServer((request, response) => {
   targetRequests.push(request.url)
@@ -96,6 +106,18 @@ const proxy = createServer((request, response) => {
   if (path === '/git-manual-redirect') {
     response.writeHead(302, { location: 'http://dsh-probe-cdn.invalid/git-redirect-target' })
     response.end()
+    return
+  }
+  if (path === '/git-archive-redirect') {
+    response.writeHead(302, { location: 'https://release-assets.githubusercontent.com/managed-git-fixture.zip' })
+    response.end()
+    return
+  }
+  if (path === '/git-fixture-archive') {
+    managedGitAcceptedEncoding = request.headers['accept-encoding']
+    response.writeHead(200, { 'content-type': 'application/octet-stream', 'content-length': managedGitBytes.byteLength })
+    response.write(managedGitBytes.subarray(0, 8))
+    response.end(managedGitBytes.subarray(8))
     return
   }
   response.writeHead(200, { 'content-type': 'text/plain' })
@@ -204,6 +226,9 @@ try {
       const { PluginRegistry } = await vm.runInThisContext(`import(${JSON.stringify(input.registryModuleUrl)})`, {
         importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
       })
+      const { downloadManagedGitArchive } = await vm.runInThisContext(`import(${JSON.stringify(input.managedGitModuleUrl)})`, {
+        importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+      })
       const networkSession = session.fromPartition('dsh-proxy-probe-e2e', { cache: false })
       await networkSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${input.proxyPort}` })
       const fetch = createElectronSessionGet(net, networkSession)
@@ -242,6 +267,16 @@ try {
       const manual = await fetch(redirectUrl, { redirect: 'manual', credentials: 'omit', signal: deadline })
       const refused = await fetch(redirectUrl, { redirect: 'error', signal: deadline })
         .then(response => { void response.body?.cancel(); return false }, () => !deadline.aborted)
+      const downloaded = await downloadManagedGitArchive({
+        release: input.managedGitRelease, destinationDirectory: input.managedGitDirectory, signal: deadline,
+        fetchImpl(url, options) {
+          if (url === input.managedGitRelease.archive.url) return fetch(fixtureOrigin + '/git-archive-redirect', options)
+          if (url === 'https://release-assets.githubusercontent.com/managed-git-fixture.zip') {
+            return fetch(fixtureOrigin + '/git-fixture-archive', options)
+          }
+          throw new Error('unexpected Git fixture URL')
+        },
+      })
       const failed = await fetch(fixtureOrigin + '/market-http-error', { signal: deadline })
       await failed.body.cancel()
       await networkSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${input.authProxyPort}` })
@@ -258,21 +293,27 @@ try {
         unchanged: unchanged.status, unchangedBody: unchanged.body,
         manual: manual.status, location: manual.headers.get('location'), refused, failed: failed.status,
         registryIntegrity: [joined.dist.integrity, cached.dist.integrity],
+        gitBytes: downloaded.bytes, gitSha256: downloaded.sha256,
       }
     }, {
       proxyPort, authProxyPort,
       moduleUrl: pathToFileURL(resolve(APP_DIR, 'src/network-proxy.mjs')).href,
       bodyModuleUrl: pathToFileURL(resolve(APP_DIR, 'src/bounded-response-body.mjs')).href,
       registryModuleUrl: pathToFileURL(resolve(APP_DIR, 'src/extensions/plugin-registry.mjs')).href,
+      managedGitModuleUrl: pathToFileURL(resolve(APP_DIR, 'src/managed-git-runtime-service.mjs')).href,
+      managedGitRelease, managedGitDirectory: resolve(temporary, 'managed-git-fixture'),
     })
     assert.deepEqual(isolatedProbe, {
       stopped: true, status: 206, body: 'sample', auth: 'PROBE_PROXY_AUTH_REQUIRED', entry: { name: 'market-fixture' },
       unchanged: 304, unchangedBody: null, manual: 302, location: 'http://dsh-probe-cdn.invalid/git-redirect-target',
       refused: true, failed: 503, registryIntegrity: ['fixture-integrity', 'fixture-integrity'],
+      gitBytes: managedGitBytes.byteLength, gitSha256: managedGitHash,
     })
     assert.equal(probeCancelled, true)
     assert.equal(proxyRequests.some(url => url.endsWith('/git-redirect-target')), false)
     assert.equal(proxyRequests.filter(url => url.endsWith('/registry-fixture')).length, 1)
+    assert.equal(managedGitAcceptedEncoding, 'identity')
+    assert.deepEqual(await readFile(resolve(temporary, 'managed-git-fixture', 'archive.zip')), managedGitBytes)
     assert.equal(await Promise.race([
       discardedErrorBody.promise,
       new Promise(resolveDiscarded => setTimeout(() => resolveDiscarded(false), 1_000).unref()),

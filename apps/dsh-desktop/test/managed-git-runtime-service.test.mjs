@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { strToU8, zipSync } from 'fflate'
 
@@ -175,6 +176,186 @@ test('pinned archive downloader streams only the reviewed URL and rejects an una
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('managed Git repeats short writes until the file contains the exact pinned archive', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-short-write-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const archive = rootArchive()
+  let writes = 0
+  const downloaded = await downloadManagedGitArchive({
+    release: releaseFor(archive),
+    destinationDirectory: root,
+    fetchImpl: async () => ({ status: 200, body: { async *[Symbol.asyncIterator]() { yield archive } } }),
+    fs: {
+      mkdir, rm,
+      async open(...args) {
+        const handle = await open(...args)
+        return {
+          close: () => handle.close(),
+          write(chunk) {
+            writes++
+            return handle.write(chunk.subarray(0, Math.max(1, Math.floor(chunk.byteLength / 2))))
+          },
+        }
+      },
+    },
+  })
+  assert.ok(writes > 1)
+  assert.deepEqual(await readFile(downloaded.archivePath), Buffer.from(archive))
+})
+
+test('managed Git discards the body of a rejected redirect before returning the header error', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-redirect-body-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  let cancelled = false
+  let requests = 0
+  await assert.rejects(downloadManagedGitArchive({
+    release: releaseFor(rootArchive()),
+    destinationDirectory: root,
+    fetchImpl: async () => {
+      requests++
+      return new Response(new ReadableStream({ cancel() { cancelled = true } }), {
+        status: 302, headers: { location: 'https://release-assets.githubusercontent.com/' + 'x'.repeat(16_384) },
+      })
+    },
+  }), { code: 'MANAGED_GIT_DOWNLOAD_RESPONSE_INVALID' })
+  assert.equal(requests, 1)
+  assert.equal(cancelled, true)
+  assert.deepEqual(await readdir(root), [])
+})
+
+test('managed Git rejects an oversized stream and removes the partial archive without waiting for transport cleanup', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-large-body-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const archive = rootArchive()
+  const cancelled = Promise.withResolvers()
+  const cleanup = Promise.withResolvers()
+  const deadline = new AbortController()
+  let failure
+  const operation = downloadManagedGitArchive({
+    release: releaseFor(archive),
+    destinationDirectory: root,
+    fetchImpl: async () => new Response(new ReadableStream({
+      start(controller) { controller.enqueue(archive); controller.enqueue(new Uint8Array(1)) },
+      cancel() { cancelled.resolve(); return cleanup.promise },
+    })),
+  }).catch(error => { failure = error })
+  try {
+    await cancelled.promise
+    const cleaned = await Promise.race([operation.then(() => true), delay(2_000, false, { signal: deadline.signal })])
+    assert.equal(cleaned, true)
+    assert.equal(failure?.code, 'MANAGED_GIT_ARCHIVE_SIZE_MISMATCH')
+    assert.deepEqual(await readdir(root), [])
+  } finally {
+    deadline.abort()
+    cleanup.resolve()
+    await operation
+  }
+})
+
+test('managed Git cancellation stops a stalled read and releases its file', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-abort-read-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const controller = new AbortController()
+  const reading = Promise.withResolvers()
+  let releaseRead
+  let cancelled = false
+  let failure
+  const operation = downloadManagedGitArchive({
+    release: releaseFor(rootArchive()),
+    destinationDirectory: root,
+    fetchImpl: async () => new Response(new ReadableStream({
+      pull(stream) { releaseRead = () => stream.close(); reading.resolve() },
+      cancel() { cancelled = true },
+    }, { highWaterMark: 0 })),
+    signal: controller.signal,
+  }).catch(error => { failure = error })
+  try {
+    await reading.promise
+    controller.abort()
+    assert.equal(cancelled, true)
+    await operation
+    assert.equal(failure?.code, 'MANAGED_GIT_DOWNLOAD_CANCELLED')
+    assert.deepEqual(await readdir(root), [])
+  } finally {
+    if (!cancelled) releaseRead?.()
+    await operation
+  }
+})
+
+for (const stage of ['write', 'close']) {
+  test(`managed Git waits for an active file ${stage} before cancelling and removing the archive`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-active-io-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const archive = rootArchive()
+    const controller = new AbortController()
+    const entered = Promise.withResolvers()
+    const releaseIO = Promise.withResolvers()
+    let readCancelled = false
+    let closed = false
+    const operation = downloadManagedGitArchive({
+      release: releaseFor(archive),
+      destinationDirectory: root,
+      fetchImpl: async () => new Response(new ReadableStream({
+        start(stream) {
+          stream.enqueue(archive)
+          if (stage === 'close') stream.close()
+        },
+        cancel() { readCancelled = true },
+      })),
+      signal: controller.signal,
+      fs: {
+        mkdir, rm,
+        async open(...args) {
+          const handle = await open(...args)
+          return {
+            async write(chunk) {
+              if (stage === 'write') { entered.resolve(); await releaseIO.promise }
+              return handle.write(chunk)
+            },
+            async close() {
+              if (stage === 'close') { entered.resolve(); await releaseIO.promise }
+              await handle.close()
+              closed = true
+            },
+          }
+        },
+      },
+    })
+    const failed = assert.rejects(operation, { code: 'MANAGED_GIT_DOWNLOAD_CANCELLED' })
+    try {
+      await entered.promise
+      controller.abort()
+      if (stage === 'write') assert.equal(readCancelled, true)
+      assert.equal(closed, false)
+      assert.deepEqual(await readdir(root), ['archive.zip'])
+    } finally {
+      releaseIO.resolve()
+      await failed
+    }
+    assert.equal(closed, true)
+    assert.deepEqual(await readdir(root), [])
+  })
+}
+
+test('managed Git reports a write failure and removes the file when writing makes no progress', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-managed-git-no-write-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const archive = rootArchive()
+  await assert.rejects(downloadManagedGitArchive({
+    release: releaseFor(archive),
+    destinationDirectory: root,
+    fetchImpl: async () => new Response(archive),
+    fs: {
+      mkdir, rm,
+      async open(...args) {
+        const handle = await open(...args)
+        return { close: () => handle.close(), write: async () => ({ bytesWritten: 0 }) }
+      },
+    },
+  }), { code: 'MANAGED_GIT_DOWNLOAD_WRITE_FAILED' })
+  assert.deepEqual(await readdir(root), [])
 })
 
 test('cancelled managed Git repair does not mutate user data, global PATH, or system configuration', async () => {

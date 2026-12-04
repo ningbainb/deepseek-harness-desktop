@@ -3,6 +3,7 @@ import * as nodeFs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
+import { boundedResponseChunks, discardResponseBody, ResponseBodyLimitError } from './bounded-response-body.mjs'
 import {
   MANAGED_GIT_ALLOWED_HOSTS,
   MANAGED_GIT_MANIFEST_SCHEMA_VERSION,
@@ -127,15 +128,6 @@ function normalizeManagedGitRedirect(location, currentUrl, allowedHosts) {
   return target.href
 }
 
-async function discardResponseBody(response) {
-  try {
-    await response?.body?.cancel?.()
-  } catch {
-    // A redirect body has no bearing on the pinned artifact and may already
-    // be closed by the fetch implementation.
-  }
-}
-
 async function fetchPinnedManagedGitArchive({
   url,
   fetchImpl,
@@ -166,23 +158,24 @@ async function fetchPinnedManagedGitArchive({
       throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_UNAVAILABLE', 'managed Git archive could not be downloaded', cause)
     }
     if (!response || !Number.isInteger(response.status)) {
+      discardResponseBody(response)
       throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_RESPONSE_INVALID', 'managed Git download response is invalid')
     }
     if (REDIRECT_STATUS_CODES.has(response.status)) {
+      discardResponseBody(response)
       if (redirects >= maxRedirects) {
-        await discardResponseBody(response)
         throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_REDIRECT_LIMIT', 'managed Git download followed too many redirects')
       }
       const location = readResponseHeader(response, 'location')
-      await discardResponseBody(response)
       currentUrl = normalizeManagedGitRedirect(location, currentUrl, allowedHosts)
       continue
     }
     if (response.status !== 200) {
-      await discardResponseBody(response)
+      discardResponseBody(response)
       throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_HTTP_STATUS', 'managed Git archive download returned an unexpected HTTP status')
     }
-    if (!response.body || typeof response.body[Symbol.asyncIterator] !== 'function') {
+    if (typeof response.body?.getReader !== 'function' && typeof response.body?.[Symbol.asyncIterator] !== 'function') {
+      discardResponseBody(response)
       throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_RESPONSE_INVALID', 'managed Git download response has no readable body')
     }
     return response
@@ -203,6 +196,23 @@ function assertContentLength(response, expectedBytes) {
   const declared = Number(rawLength)
   if (!Number.isSafeInteger(declared) || declared !== expectedBytes) {
     throw managedGitRuntimeError('MANAGED_GIT_ARCHIVE_SIZE_MISMATCH', 'managed Git archive response size does not match its pinned manifest')
+  }
+}
+
+async function writeArchiveChunk(handle, chunk, signal) {
+  let offset = 0
+  try {
+    while (offset < chunk.byteLength) {
+      assertNotAborted(signal)
+      const { bytesWritten } = await handle.write(chunk.subarray(offset))
+      if (!Number.isInteger(bytesWritten) || bytesWritten < 1 || bytesWritten > chunk.byteLength - offset) {
+        throw new Error('archive write did not make valid progress')
+      }
+      offset += bytesWritten
+    }
+  } catch (cause) {
+    assertNotAborted(signal)
+    throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_WRITE_FAILED', 'managed Git temporary archive could not be written', cause)
   }
 }
 
@@ -260,27 +270,26 @@ export async function downloadManagedGitArchive({
     } catch (cause) {
       throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_WRITE_FAILED', 'managed Git archive hash could not be initialized', cause)
     }
+    const expectedBytes = normalizedRelease.archive.bytes
     let bytes = 0
     try {
-      for await (const chunk of response.body) {
-        assertNotAborted(signal)
-        const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
-        bytes += data.byteLength
-        if (bytes > normalizedRelease.archive.bytes) {
-          throw managedGitRuntimeError('MANAGED_GIT_ARCHIVE_SIZE_MISMATCH', 'managed Git archive exceeds its pinned byte count')
-        }
-        hash.update(data)
-        await handle.write(data)
+      for await (const chunk of boundedResponseChunks(response, { maxBytes: expectedBytes, signal })) {
+        await writeArchiveChunk(handle, chunk, signal)
+        hash.update(chunk)
+        bytes += chunk.byteLength
       }
       assertNotAborted(signal)
     } catch (cause) {
+      if (cause instanceof ResponseBodyLimitError) {
+        throw managedGitRuntimeError('MANAGED_GIT_ARCHIVE_SIZE_MISMATCH', 'managed Git archive exceeds its pinned byte count')
+      }
       if (isManagedGitRuntimeError(cause)) throw cause
       if (signal?.aborted === true) {
         throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_CANCELLED', 'managed Git download was cancelled', cause)
       }
       throw managedGitRuntimeError('MANAGED_GIT_DOWNLOAD_UNAVAILABLE', 'managed Git archive could not be read while downloading', cause)
     }
-    if (bytes !== normalizedRelease.archive.bytes) {
+    if (bytes !== expectedBytes) {
       throw managedGitRuntimeError('MANAGED_GIT_ARCHIVE_SIZE_MISMATCH', 'managed Git archive byte count does not match its pinned manifest')
     }
     const sha256 = hash.digest('hex')
@@ -289,9 +298,10 @@ export async function downloadManagedGitArchive({
     }
     await handle.close()
     handle = undefined
+    assertNotAborted(signal)
     return Object.freeze({ archivePath, bytes, sha256 })
   } catch (error) {
-    await discardResponseBody(response)
+    discardResponseBody(response)
     try {
       await handle?.close()
     } catch {
