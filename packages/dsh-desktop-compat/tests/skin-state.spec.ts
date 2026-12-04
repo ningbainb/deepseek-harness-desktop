@@ -1,5 +1,5 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
@@ -39,6 +39,77 @@ function fixture({
 }
 
 describe('desktop skin state', () => {
+  for (const lockedFile of ['cordis.patch.yml', 'package.json']) {
+    it(`preserves both skin stores while ${lockedFile} is locked`, () => {
+      const { home, patch, store } = fixture()
+      try {
+        const activeState = join(home, 'skin-center-active.json')
+        const original = '- id: unrelated\n  config: {saved: true}\n'
+        const updatedByDesktop = '- id: unrelated\n  config: {saved: newer}\n'
+        writeFileSync(patch, original)
+        writeFileSync(activeState, '{"skin":"blue-fantasy"}\n')
+        const lock = join(dirname(patch), `${lockedFile}.lock`)
+        writeFileSync(lock, `${process.pid}\n`, { flag: 'wx', mode: 0o600 })
+        try {
+          expect(() => store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], []))
+            .toThrow(expect.objectContaining({ code: 'FILE_LOCK_TIMEOUT' }))
+          expect(() => store.migrateLegacy(['dsh-solarized'], []))
+            .toThrow(expect.objectContaining({ code: 'FILE_LOCK_TIMEOUT' }))
+          expect(readFileSync(patch, 'utf8')).toBe(original)
+          expect(readFileSync(activeState, 'utf8')).toBe('{"skin":"blue-fantasy"}\n')
+          writeFileSync(patch, updatedByDesktop)
+        } finally {
+          rmSync(lock)
+        }
+        expect(store.migrateLegacy(['dsh-solarized'], [])).toEqual(new Set(['dsh-solarized']))
+        store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass', 'dsh-solarized'], [])
+        expect(readFileSync(patch, 'utf8')).toContain(updatedByDesktop)
+        expect(existsSync(activeState)).toBe(false)
+        expect(existsSync(`${patch}.lock`)).toBe(false)
+        expect(existsSync(join(dirname(patch), 'package.json.lock'))).toBe(false)
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    })
+  }
+
+  it('keeps the synchronous migration contract for an absent profile', () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-uninitialized-skin-profile-'))
+    const store = new DesktopSkinStateStore(home, 'desktop')
+    try {
+      expect(store.migrateLegacy(['dsh-removed'], [])).toEqual(new Set())
+      expect(existsSync(join(home, 'profiles'))).toBe(false)
+      const entries = [{ options: { name: 'dsh-solarized', id: 'solarized' } }]
+      expect(store.migrateLegacy(['dsh-solarized'], entries)).toEqual(new Set(['dsh-solarized']))
+      expect(readFileSync(join(home, 'profiles', 'desktop', 'cordis.patch.yml'), 'utf8'))
+        .toContain('- id: solarized\n  disabled: true')
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('holds both SDK lock records while planning activation and releases them on failure', () => {
+    const { home, patch, store } = fixture()
+    try {
+      const manifestLock = join(dirname(patch), 'package.json.lock')
+      const patchLock = `${patch}.lock`
+      const failure = new Error('theme enumeration failed')
+      const themes = {
+        [Symbol.iterator](): Iterator<string> {
+          expect(readFileSync(manifestLock, 'utf8')).toBe(`${process.pid}\n`)
+          expect(readFileSync(patchLock, 'utf8')).toBe(`${process.pid}\n`)
+          throw failure
+        },
+      }
+      expect(() => store.activateBundleTheme('dsh-liquid-glass', themes, [])).toThrow(failure)
+      expect(existsSync(manifestLock)).toBe(false)
+      expect(existsSync(patchLock)).toBe(false)
+      expect(existsSync(patch)).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it('persists a bundle theme without carrying a retired Skin Center loader into market state', () => {
     const { globalPatch, patch, store } = fixture()
     writeFileSync(patch, `- id: retained\n  disabled: false\n\n${SKIN_STATE_START}\n- insert:\n    - id: ui-skin-xp\n      name: '@linxin666/dsh-client-ui-skin-xp'\n${SKIN_STATE_END}\n`)

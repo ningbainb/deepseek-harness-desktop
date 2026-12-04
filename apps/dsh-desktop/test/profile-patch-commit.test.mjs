@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
@@ -7,14 +7,59 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { promisify } from 'node:util'
 import test from 'node:test'
 import { parse } from 'yaml'
+import { withFileLock } from '../src/atomic-write-adapter.mjs'
 import { applyQqBotProfileEnabled, readQqBotPatchEnabled } from '../src/extensions/qqbot-profile-patch.mjs'
 import { createDesktopStartupMigrations } from '../src/desktop-startup-migrations.mjs'
 import { DesktopV53Migration } from '../src/desktop-v42-migration.mjs'
 import { ensureDesktopProfile, isDesktopProfileWriteConflict, SKIN_PATCH_END, SKIN_PATCH_START } from '../src/profile.mjs'
 import { WebProfileMigrationService } from '../src/profile-migration.mjs'
-import { withDesktopProfilePatchWriter } from '../src/profile-patch-commit.mjs'
+import { resumeDesktopPatchPublication, withDesktopProfilePatchWriter } from '../src/profile-patch-commit.mjs'
+
+async function activateRuntimeSkin(home) {
+  const runtime = import.meta.resolve('@ningbainb/dsh-desktop-compat')
+  const execute = promisify(execFile)
+  const { stdout } = await execute(process.execPath, ['--input-type=module', '-e', `
+      const { DesktopSkinStateStore } = await import(process.argv[1])
+      const store = new DesktopSkinStateStore(process.argv[2], 'desktop')
+      const entries = [{ options: { name: 'dsh-solarized', id: 'solarized' } }]
+      try {
+        store.activateBundleTheme('dsh-solarized', ['dsh-solarized'], entries)
+        console.log('activated')
+      } catch (error) {
+        if (error.code === 'FILE_LOCK_TIMEOUT') console.log(error.code)
+        else if (error.message === 'desktopSkinState: Desktop Profile publication requires recovery') console.log('pending publication')
+        else throw error
+      }
+  `, runtime, home], { timeout: 12_000, windowsHide: true })
+  return stdout.trim()
+}
+
+test('the Runtime skin compatibility service respects a Desktop Profile transaction across processes', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-market-skin-profile-lock-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const profile = join(home, 'profiles', 'desktop')
+  const patch = join(profile, 'cordis.patch.yml')
+  await fs.mkdir(profile, { recursive: true })
+  await writeFile(join(profile, 'package.json'), JSON.stringify({ dependencies: { 'dsh-solarized': '1.0.0' } }))
+  const original = '- id: another-plugin\n  disabled: true\n'
+  const updated = '- id: another-plugin\n  disabled: false\n'
+  await writeFile(patch, original)
+  await withDesktopProfilePatchWriter(home, profile, async () => {
+    assert.equal(await activateRuntimeSkin(home), 'FILE_LOCK_TIMEOUT')
+    assert.equal(await readFile(patch, 'utf8'), original)
+    await writeFile(patch, updated)
+  })
+  assert.equal(await activateRuntimeSkin(home), 'activated')
+  const rows = parse(await readFile(patch, 'utf8'))
+  assert.deepEqual(rows, [
+    { id: 'another-plugin', disabled: false },
+    { id: 'solarized', disabled: false },
+  ])
+  assert.deepEqual((await fs.readdir(profile)).sort(), ['cordis.patch.yml', 'package.json'])
+})
 
 test('a Profile mutation receives its rollback handle despite errors releasing all three locks', async t => {
   const fixture = await migrationFixture(t)
@@ -162,6 +207,28 @@ test('a different Profile can resume an interrupted Home publication without dup
   assert.equal(profileMoves(await readFile(fixture.profilePath, 'utf8')).length, 1)
   assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
   assert.equal((await ensureDesktopProfile(fixture.options)).changed, false)
+})
+
+test('the Runtime skin compatibility service leaves an interrupted Desktop publication recoverable', async t => {
+  const fixture = await migrationFixture(t)
+  const home = fixture.options.dshHome
+  const manifestPath = join(home, 'profiles', 'desktop', 'package.json')
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
+  manifest.dependencies['dsh-solarized'] = '1.0.0'
+  await writeFile(manifestPath, JSON.stringify(manifest))
+  const snapshots = await terminateDuringPublication(t, fixture, fixture.homePath)
+
+  // Let the pinned SDK reclaim the dead writer's locks, without consuming its recovery record.
+  for (const path of [manifestPath, fixture.homePath, fixture.profilePath]) await withFileLock(path, () => {})
+  assert.equal(await activateRuntimeSkin(home), 'pending publication')
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), snapshots.profile)
+  assert.equal(await readFile(fixture.homePath, 'utf8'), snapshots.home)
+  assert.equal(await resumeDesktopPatchPublication(home), true)
+  assert.equal(await activateRuntimeSkin(home), 'activated')
+  const profile = await readFile(fixture.profilePath, 'utf8')
+  assert.equal(profileMoves(profile).length, 1)
+  assert.match(profile, /- id: solarized\r?\n  disabled: false/u)
+  assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
 })
 
 test('an interruption before Profile publication leaves the move available to retry', async t => {

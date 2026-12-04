@@ -2,12 +2,11 @@ import { createHash } from 'node:crypto'
 import { rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { runOrderedFileTransaction, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
+import { HOME_PATCH_PUBLICATION_FILENAME as journalFilename, PROFILE_PATCH_FILENAME as patchFilename } from './desktop-profile-patch-contract.mjs'
 import { isPlainRecord } from './plain-record.mjs'
 import { RestoreProfileConflict, runProfileManifestPublication } from './profile-files.mjs'
 import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
 
-const patchFilename = 'cordis.patch.yml'
-const journalFilename = '.dsh-desktop-patch-publication.json'
 const digestFormat = /^[a-f0-9]{64}$/u
 
 export function isDesktopProfileName(name) {

@@ -7,11 +7,11 @@ import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, freezeMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
-import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
-import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
+import { FileLockError, withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
 import { Service, symbols } from "@deepseek-ai/cordis";
 import { BlockList, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
@@ -3787,6 +3787,9 @@ function appendDisabledMarketSkinRows(text, ids) {
 	return next;
 }
 //#endregion
+//#region src/desktop-profile-patch-contract.mjs
+const PROFILE_PATCH_FILENAME = "cordis.patch.yml";
+//#endregion
 //#region src/skin-state.ts
 const LOADER_ID_RE = /^[A-Za-z0-9._/@-]+$/;
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
@@ -3797,9 +3800,34 @@ function readText(path) {
 		return "";
 	}
 }
+/** The legacy Cordis API completes synchronously, so it cannot wait for a JS lock holder. */
+function withImmediateSdkFileLock(path, perform) {
+	const lock = `${path}.lock`;
+	let handle;
+	try {
+		handle = openSync(lock, "wx", 384);
+	} catch (error) {
+		const { code } = error;
+		if (code === "EEXIST" || code === "EPERM" && existsSync(lock)) throw new FileLockError(lock);
+		throw error;
+	}
+	try {
+		try {
+			writeFileSync(handle, `${process.pid}\n`, "utf8");
+		} finally {
+			closeSync(handle);
+		}
+		return perform();
+	} finally {
+		try {
+			rmSync(lock, { force: true });
+		} catch {
+			process.emitWarning("Market skin profile lock cleanup failed.", { code: "DSH_PROFILE_LOCK_CLEANUP" });
+		}
+	}
+}
 function writeAtomic(path, content) {
 	const parent = dirname(path);
-	mkdirSync(parent, { recursive: true });
 	let mode = 384;
 	try {
 		mode = statSync(path).mode & 511;
@@ -3832,11 +3860,28 @@ var DesktopSkinStateStore = class {
 		return join(this.home, "profiles", this.profile);
 	}
 	get patchPath() {
-		return join(this.profileDir, "cordis.patch.yml");
+		return join(this.profileDir, PROFILE_PATCH_FILENAME);
+	}
+	get manifestPath() {
+		return join(this.profileDir, "package.json");
+	}
+	withProfileWrite(perform) {
+		return withImmediateSdkFileLock(this.manifestPath, () => withImmediateSdkFileLock(this.patchPath, () => {
+			if (lstatSync(join(this.home, ".dsh-desktop-patch-publication.json"), { throwIfNoEntry: false })) throw new Error("desktopSkinState: Desktop Profile publication requires recovery");
+			return perform();
+		}));
+	}
+	readPatch() {
+		try {
+			return readFileSync(this.patchPath, "utf8");
+		} catch (error) {
+			if (error.code === "ENOENT") return "";
+			throw error;
+		}
 	}
 	wiredPackageNames() {
 		try {
-			const manifest = JSON.parse(readFileSync(join(this.profileDir, "package.json"), "utf8"));
+			const manifest = JSON.parse(readFileSync(this.manifestPath, "utf8"));
 			const names = /* @__PURE__ */ new Set();
 			const bundles = manifest.dsh?.profile?.bundles;
 			if (Array.isArray(bundles)) {
@@ -3863,18 +3908,27 @@ var DesktopSkinStateStore = class {
 	}
 	migrateLegacy(disabledNames, entries) {
 		const entryList = [...entries];
-		const migrated = /* @__PURE__ */ new Set();
-		const text = readText(this.patchPath);
-		const ids = [];
-		for (const name of disabledNames) {
-			const id = this.loaderId(name, entryList);
-			if (id === null || !isMarketSkinId(id)) continue;
-			ids.push(id);
-			migrated.add(name);
+		const names = [...disabledNames];
+		if (names.length === 0) return /* @__PURE__ */ new Set();
+		const resolveIds = () => {
+			const ids = /* @__PURE__ */ new Map();
+			for (const name of names) {
+				const id = this.loaderId(name, entryList);
+				if (id !== null && isMarketSkinId(id)) ids.set(name, id);
+			}
+			return ids;
+		};
+		if (!existsSync(this.profileDir)) {
+			if (resolveIds().size === 0) return /* @__PURE__ */ new Set();
+			mkdirSync(this.profileDir, { recursive: true });
 		}
-		const next = appendDisabledMarketSkinRows(text, ids);
-		if (next !== text) writeAtomic(this.patchPath, next);
-		return migrated;
+		return this.withProfileWrite(() => {
+			const ids = resolveIds();
+			const text = this.readPatch();
+			const next = appendDisabledMarketSkinRows(text, ids.values());
+			if (next !== text) writeAtomic(this.patchPath, next);
+			return new Set(ids.keys());
+		});
 	}
 	disabledNames(themeNames, entries) {
 		const entryList = [...entries];
@@ -3887,22 +3941,26 @@ var DesktopSkinStateStore = class {
 		return disabled;
 	}
 	activateBundleTheme(name, themeNames, entries) {
-		const wiredPackages = this.wiredPackageNames();
-		if (!wiredPackages.has(name)) throw new Error(`desktopSkinState: ${name} is not wired through the active profile`);
-		const entryList = [...entries];
-		const targetId = this.loaderId(name, entryList);
-		if (targetId === null || !isMarketSkinId(targetId)) throw new Error(`desktopSkinState: no market loader id for ${name}`);
-		const text = readText(this.patchPath);
-		const rows = readMarketSkinState(text, { managedOnly: true });
-		for (const id of rows.keys()) rows.set(id, true);
-		for (const themeName of themeNames) {
-			if (!wiredPackages.has(themeName)) continue;
-			const id = this.loaderId(themeName, entryList);
-			if (id !== null && isMarketSkinId(id)) rows.set(id, themeName !== name);
-		}
-		rows.set(targetId, false);
-		writeAtomic(this.patchPath, replaceMarketSkinState(text, rows));
-		rmSync(join(this.home, "skin-center-active.json"), { force: true });
+		const unwired = () => /* @__PURE__ */ new Error(`desktopSkinState: ${name} is not wired through the active profile`);
+		if (!existsSync(this.profileDir)) throw unwired();
+		this.withProfileWrite(() => {
+			const wiredPackages = this.wiredPackageNames();
+			if (!wiredPackages.has(name)) throw unwired();
+			const entryList = [...entries];
+			const targetId = this.loaderId(name, entryList);
+			if (targetId === null || !isMarketSkinId(targetId)) throw new Error(`desktopSkinState: no market loader id for ${name}`);
+			const text = this.readPatch();
+			const rows = readMarketSkinState(text, { managedOnly: true });
+			for (const id of rows.keys()) rows.set(id, true);
+			for (const themeName of themeNames) {
+				if (!wiredPackages.has(themeName)) continue;
+				const id = this.loaderId(themeName, entryList);
+				if (id !== null && isMarketSkinId(id)) rows.set(id, themeName !== name);
+			}
+			rows.set(targetId, false);
+			writeAtomic(this.patchPath, replaceMarketSkinState(text, rows));
+			rmSync(join(this.home, "skin-center-active.json"), { force: true });
+		});
 	}
 };
 var DesktopSkinStateService = class extends Service {
