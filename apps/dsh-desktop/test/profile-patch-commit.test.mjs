@@ -13,6 +13,7 @@ import { applyQqBotProfileEnabled, readQqBotPatchEnabled } from '../src/extensio
 import { createDesktopStartupMigrations } from '../src/desktop-startup-migrations.mjs'
 import { DesktopV53Migration } from '../src/desktop-v42-migration.mjs'
 import { ensureDesktopProfile, isDesktopProfileWriteConflict, SKIN_PATCH_END, SKIN_PATCH_START } from '../src/profile.mjs'
+import { WebProfileMigrationService } from '../src/profile-migration.mjs'
 import { withDesktopProfilePatchWriter } from '../src/profile-patch-commit.mjs'
 
 test('a Profile mutation receives its rollback handle despite errors releasing all three locks', async t => {
@@ -250,4 +251,46 @@ test('QQ Bot rollback preserves a Home move that started after enablement', asyn
   assert.equal(readQqBotPatchEnabled(restored), false)
   assert.equal(profileMoves(restored).length, 1)
   assert.equal((await ensureDesktopProfile(fixture.options)).changed, false)
+})
+
+test('Web configuration import finishes an interrupted Home move before patching the Profile', async t => {
+  const fixture = await migrationFixture(t)
+  const { dshHome } = fixture.options
+  const journal = join(dshHome, '.dsh-desktop-patch-publication.json')
+  const atFailure = await terminateDuringPublication(t, fixture, fixture.homePath)
+  assert.equal(atFailure.home, fixture.homeBefore)
+  assert.equal(profileMoves(atFailure.profile).length, 1)
+
+  const name = '@community/web-settings'
+  const row = { name, config: { theme: 'dark' } }
+  const migration = new WebProfileMigrationService({ dshHome, pluginManager: { inspect() {} } })
+  const transaction = await migration.stageConfig({ configuration: { items: [{ packages: [name], value: row }] } }, [name])
+  assert.equal(transaction.fragments, 1)
+  assert.equal(await transaction.apply(), true)
+
+  assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+  await assert.rejects(readFile(journal), { code: 'ENOENT' })
+  const imported = await readFile(fixture.profilePath, 'utf8')
+  assert.ok(parse(imported).some(entry => entry.name === name && entry.config.theme === 'dark'))
+  assert.equal(profileMoves(imported).length, 1)
+  assert.equal(await transaction.rollback(), true)
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), atFailure.profile)
+})
+
+test('Web configuration import rejects a snapshot taken before a Home move', async t => {
+  const fixture = await migrationFixture(t)
+  const { dshHome } = fixture.options
+  const journal = join(dshHome, '.dsh-desktop-patch-publication.json')
+  const name = '@community/web-settings'
+  const migration = new WebProfileMigrationService({ dshHome, pluginManager: { inspect() {} } })
+  const transaction = await migration.stageConfig({
+    configuration: { items: [{ packages: [name], value: { name } }] },
+  }, [name])
+  const atFailure = await terminateDuringPublication(t, fixture, fixture.homePath)
+
+  await assert.rejects(transaction.apply(), /changed during web profile migration/u)
+  assert.equal(await transaction.rollback(), true)
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), atFailure.profile)
+  assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+  await assert.rejects(readFile(journal), { code: 'ENOENT' })
 })

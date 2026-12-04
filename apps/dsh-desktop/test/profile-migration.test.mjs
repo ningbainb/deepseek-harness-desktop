@@ -291,3 +291,34 @@ test('shared legacy rows survive partial selection and manual YAML keeps its ori
   assert.deepEqual(YAML.parse(result).filter(row => row.id === shared.id), [shared])
   assert.deepEqual(YAML.parse(result).filter(row => row.name === beta), [items[1].value])
 })
+
+test('web import keeps the BOM and reuses the existing managed section', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-web-migration-bom-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const desktop = join(dshHome, 'profiles', 'desktop')
+  await mkdir(desktop, { recursive: true })
+  const target = join(desktop, 'cordis.patch.yml')
+  const start = '# --- dsh-web-profile-migration managed (reviewed by Desktop) ---'
+  const end = '# --- end dsh-web-profile-migration managed ---'
+  const original = '\uFEFF' + [
+    start,
+    '- id: earlier-import # preserve',
+    end,
+    '- id: user-option',
+    '',
+  ].join('\r\n')
+  await writeFile(target, original)
+
+  const migration = new WebProfileMigrationService({ dshHome, pluginManager: { inspect() {} } })
+  const name = '@community/web-option'
+  const record = { configuration: { items: [{ packages: [name], value: { name, config: { active: true } } }] } }
+  const operation = await migration.stageConfig(record, [name])
+  await operation.apply()
+  const updated = await readFile(target, 'utf8')
+  assert.ok(updated.startsWith('\uFEFF' + start + '\r\n- id: earlier-import # preserve\r\n'))
+  assert.ok(updated.endsWith(end + '\r\n- id: user-option\r\n'))
+  assert.equal(updated.split(start).length, 2)
+  assert.deepEqual(YAML.parse(updated).map(row => row.id ?? row.name), ['earlier-import', name, 'user-option'])
+  await operation.rollback()
+  assert.equal(await readFile(target, 'utf8'), original)
+})

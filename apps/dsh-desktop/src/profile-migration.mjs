@@ -1,5 +1,6 @@
 import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
-import { runOrderedFileTransaction, writeFileAtomic } from './atomic-write-adapter.mjs'
+import { writeFileAtomic } from './atomic-write-adapter.mjs'
+import { withDesktopProfilePatchWriter } from './profile-patch-commit.mjs'
 import { randomUUID } from 'node:crypto'
 import { readFile, realpath, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative, resolve, sep } from 'node:path'
@@ -9,6 +10,7 @@ import semver from 'semver'
 import YAML from 'yaml'
 
 import { validatePluginSpec } from './extensions/plugins.mjs'
+import { managedPatchBounds } from './managed-profile-patch.mjs'
 
 const PLAN_TTL_MS = 15 * 60 * 1_000
 const MIGRATION_PATCH_START = '# --- dsh-web-profile-migration managed (reviewed by Desktop) ---'
@@ -136,9 +138,13 @@ function configTarget(row) {
 function mergeManagedSection(raw, fragments, selected) {
   if (!fragments.length) return raw
   const text = raw?.toString('utf8') ?? ''
-  const markers = [...text.matchAll(/^#[^\r\n]*(?:\r?\n|$)/gmu)]
-    .filter(([line]) => [MIGRATION_PATCH_START, MIGRATION_PATCH_END].includes(line.trimEnd()))
-  if (!markers.length) {
+  let bounds
+  try {
+    bounds = managedPatchBounds(text, MIGRATION_PATCH_START, MIGRATION_PATCH_END)
+  } catch (cause) {
+    throw new Error('web profile migration section boundaries are ambiguous', { cause })
+  }
+  if (bounds === undefined) {
     let prefix = text
     const document = YAML.parseDocument(text, { intAsBigInt: true })
     if (YAML.isSeq(document.contents) && document.contents.flow) {
@@ -156,11 +162,8 @@ function mergeManagedSection(raw, fragments, selected) {
     parsePatch(result, 'desktop profile cordis.patch.yml')
     return Buffer.from(result)
   }
-  if (markers.length !== 2 || markers[0][0].trimEnd() !== MIGRATION_PATCH_START || markers[1][0].trimEnd() !== MIGRATION_PATCH_END) {
-    throw new Error('web profile migration section boundaries are ambiguous')
-  }
-  const start = markers[0].index + markers[0][0].length
-  const end = markers[1].index
+  const start = text.indexOf('\n', bounds.bodyStart) + 1
+  const end = bounds.bodyEnd
   const body = text.slice(start, end)
   const document = YAML.parseDocument(body, { keepSourceTokens: true, intAsBigInt: true })
   if (document.errors.length || (document.contents !== null && !YAML.isSeq(document.contents))) {
@@ -211,8 +214,8 @@ function mergeManagedSection(raw, fragments, selected) {
   return Buffer.from(result)
 }
 
-function replaceExpectedPatch(path, expected, content) {
-  return runOrderedFileTransaction(path, async () => {
+function replaceExpectedPatch(dshHome, profileDir, expected, content) {
+  return withDesktopProfilePatchWriter(dshHome, profileDir, async path => {
     if (!isDeepStrictEqual(await readFileIfPresent(path), expected)) {
       throw new Error('desktop profile cordis.patch.yml changed during web profile migration')
     }
@@ -227,6 +230,7 @@ export class WebProfileMigrationService {
     if (typeof dshHome !== 'string' || typeof pluginManager?.inspect !== 'function') {
       throw new TypeError('web profile migration requires dshHome and plugin manager inspection')
     }
+    this.dshHome = dshHome
     this.webProfileDir = join(dshHome, 'profiles', 'web')
     this.desktopProfileDir = join(dshHome, 'profiles', 'desktop')
     this.pluginManager = pluginManager
@@ -350,7 +354,8 @@ export class WebProfileMigrationService {
     const selected = new Set(selectedNames)
     const fragments = record.configuration.items
       .filter((item) => item.packages.some((name) => selected.has(name)))
-    const target = join(this.desktopProfileDir, 'cordis.patch.yml')
+    const { dshHome, desktopProfileDir } = this
+    const target = join(desktopProfileDir, 'cordis.patch.yml')
     const before = await readFileIfPresent(target)
     const next = mergeManagedSection(before, fragments, selected)
     let active = true
@@ -359,13 +364,13 @@ export class WebProfileMigrationService {
       fragments: fragments.length,
       apply: async () => {
         if (!active || applied) throw new Error('web profile configuration transaction is not applicable')
-        if (fragments.length > 0) await replaceExpectedPatch(target, before, next)
+        if (fragments.length > 0) await replaceExpectedPatch(dshHome, desktopProfileDir, before, next)
         applied = true
         return true
       },
       rollback: async () => {
         if (!active) return false
-        if (applied && next !== before) await replaceExpectedPatch(target, next, before)
+        if (applied && next !== before) await replaceExpectedPatch(dshHome, desktopProfileDir, next, before)
         active = false
         return true
       },

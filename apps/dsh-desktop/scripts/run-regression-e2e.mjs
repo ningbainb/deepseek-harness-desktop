@@ -416,6 +416,7 @@ const CORE_SUITES = [
       'test/profile-settings-preservation.test.mjs',
       'test/plugin-staging.test.mjs',
       'test/profile-patch-commit.test.mjs',
+      'test/profile-migration.test.mjs',
       'test/qqbot.test.mjs',
       'test/plugin-recovery.test.mjs',
       'test/user-plugin-archive.test.mjs',

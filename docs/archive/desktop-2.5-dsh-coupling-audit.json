@@ -10343,13 +10343,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile-migration.mjs",
-      "line": 61,
+      "line": 63,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile-migration.mjs",
-      "line": 73,
+      "line": 75,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile-migration.mjs",
+      "line": 217,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/profile-migration.mjs",
+      "line": 218,
       "operation": "profileDir"
     },
     {
@@ -15695,32 +15707,20 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 21,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
       "line": 22,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 37,
+      "line": 23,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 78,
+      "line": 38,
       "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 78,
-      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
@@ -15731,8 +15731,14 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 113,
+      "line": 79,
       "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 80,
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
@@ -15743,91 +15749,97 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 145,
+      "line": 115,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 159,
+      "line": 146,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
       "line": 160,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 163,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 172,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 185,
-      "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 200,
+      "line": 161,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 202,
+      "line": 164,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 207,
+      "line": 173,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 215,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 221,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 231,
+      "line": 186,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 237,
+      "line": 201,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 239,
+      "line": 203,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 208,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 216,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 252,
+      "line": 222,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 232,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 238,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 240,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 253,
       "operation": "ensureDesktopProfile"
     },
     {

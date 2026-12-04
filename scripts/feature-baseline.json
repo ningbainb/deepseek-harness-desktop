@@ -1577,6 +1577,7 @@
         "startup-diagnostics-keep-independent-read-only-recovery-evidence-after-timeout",
         "plugin-restore-settlement-preserves-newer-recovery-state-and-profile-bytes",
         "dock-web-profile-migration-preserves-earlier-config-and-checks-latest-bytes",
+        "web-profile-import-coordinates-home-patch-recovery-and-preserves-utf8-bom",
         "desktop-preset-checks-exact-candidates-before-prefetch-and-import-preparation-releases-staging",
         "desktop-plugin-preactivation-failure-releases-staging-without-discarding-recovery-archives",
         "desktop-runtime-mutations-settle-independently-of-dock-progress-and-preset-notifications",
