@@ -4,7 +4,7 @@ import { mkdir, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { runBestEffort } from './best-effort-events.mjs'
+import { keepFileLockReceipt } from './file-lock-receipt.mjs'
 import { runOrderedFileOperation } from './ordered-file-operation.mjs'
 
 export { runOrderedFileOperation, withFileLock, writeFileAtomic }
@@ -30,27 +30,7 @@ export async function withWritableFileLock(path, perform, {
 } = {}) {
   signal?.throwIfAborted()
   if (createParent) await mkdir(dirname(path), { recursive: true, mode: dirMode })
-  let outcome
-  try {
-    return await withLock(path, async () => {
-      try {
-        const value = await perform(path)
-        outcome = { ok: true, value }
-        return value
-      } catch (error) {
-        outcome = { ok: false, error }
-        throw error
-      }
-    }, { signal })
-  } catch (error) {
-    if (!outcome) throw error
-    if (outcome.ok || !Object.is(error, outcome.error)) {
-      runBestEffort(() => onLockCleanupError?.(error))
-    }
-    if (!outcome.ok) throw outcome.error
-    if (isCommitted?.(outcome.value)) return outcome.value
-    throw error
-  }
+  return keepFileLockReceipt(operation => withLock(path, operation, { signal }), () => perform(path), { isCommitted, onLockCleanupError })
 }
 
 /** Run a state transition in request order under the same lock across processes. */

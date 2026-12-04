@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { mkdir, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
 import { isPlainRecord } from '../plain-record.mjs'
+import { withConnectorFileLock } from './connector-file-lock.ts'
 import type { ConnectorPersistedConfigFile, ConnectorUserConfig } from './types.ts'
 
 export interface ConnectorConfigSnapshot extends ConnectorPersistedConfigFile {
@@ -70,7 +71,7 @@ export class ConnectorConfigStore {
   update(id: string, change: (current: ConnectorUserConfig | undefined, revision?: string) => ConnectorUserConfig | undefined | Promise<ConnectorUserConfig | undefined>): Promise<ConnectorConfigSnapshot> {
     return runOrderedFileOperation(this.path, async path => {
       await mkdir(dirname(path), { recursive: true })
-      return withFileLock(path, async () => {
+      return withConnectorFileLock(path, async () => {
         const snapshot = await this.readCommitted()
         const current = Object.hasOwn(snapshot.connectors, id) ? snapshot.connectors[id] : undefined
         const next = await change(current, snapshot.revisions?.[id])

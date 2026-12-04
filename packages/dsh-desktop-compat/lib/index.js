@@ -8247,6 +8247,53 @@ function loadBuiltinCatalog() {
 	return EMBEDDED_FALLBACK_CATALOG;
 }
 //#endregion
+//#region src/file-lock-receipt.mjs
+/**
+* Preserve an operation's error or committed result when releasing its lock fails.
+* @template T
+* @param {(run: () => Promise<T>) => Promise<T>} lock
+* @param {() => T | Promise<T>} perform
+* @param {{ isCommitted?: (value: T) => boolean, onLockCleanupError?: (error: unknown) => unknown }} [options]
+* @returns {Promise<T>}
+*/
+async function keepFileLockReceipt(lock, perform, { isCommitted, onLockCleanupError } = {}) {
+	let outcome;
+	try {
+		return await lock(async () => {
+			try {
+				const value = await perform();
+				outcome = {
+					ok: true,
+					value
+				};
+				return value;
+			} catch (error) {
+				outcome = {
+					ok: false,
+					error
+				};
+				throw error;
+			}
+		});
+	} catch (error) {
+		if (!outcome) throw error;
+		if (onLockCleanupError && (outcome.ok || !Object.is(error, outcome.error))) try {
+			Promise.resolve(onLockCleanupError(error)).catch(() => {});
+		} catch {}
+		if (!outcome.ok) throw outcome.error;
+		if (isCommitted?.(outcome.value)) return outcome.value;
+		throw error;
+	}
+}
+//#endregion
+//#region src/connectors/connector-file-lock.ts
+function withConnectorFileLock(path, operation) {
+	return keepFileLockReceipt((locked) => withFileLock(path, locked), operation, {
+		isCommitted: () => true,
+		onLockCleanupError: () => process.emitWarning("Connector file lock cleanup failed.", { code: "DSH_CONNECTOR_LOCK_CLEANUP" })
+	});
+}
+//#endregion
 //#region src/connectors/connector-config-store.ts
 function isConnectorConfig(config) {
 	return isPlainRecord(config) && ["enabled", "consentAccepted"].every((key) => config[key] === void 0 || typeof config[key] === "boolean") && [
@@ -8306,7 +8353,7 @@ var ConnectorConfigStore = class {
 	update(id, change) {
 		return runOrderedFileOperation(this.path, async (path) => {
 			await mkdir(dirname(path), { recursive: true });
-			return withFileLock(path, async () => {
+			return withConnectorFileLock(path, async () => {
 				const snapshot = await this.readCommitted();
 				const next = await change(Object.hasOwn(snapshot.connectors, id) ? snapshot.connectors[id] : void 0, snapshot.revisions?.[id]);
 				if (next === void 0) return snapshot;
@@ -8413,7 +8460,7 @@ var ConnectorSecretVault = class {
 				if (error?.code === "ENOENT") return;
 				throw new Error("Connector credential file could not be read");
 			}
-			await withFileLock(path, async () => {
+			await withConnectorFileLock(path, async () => {
 				const entries = await this.readEntries({ forMutation: true });
 				if (!await prepare(entries)) return;
 				await writeFileAtomic(path, `${JSON.stringify({

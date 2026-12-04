@@ -46,6 +46,19 @@ describe('ConnectorSecretVault persistence', () => {
     expect(await reopened.getSecret('yuque', 'default', 'token')).toBe('retained-fixture')
   })
 
+  it('round-trips credential identifiers that overlap JavaScript property names', async () => {
+    const { home } = await fixture()
+    const vault = new ConnectorSecretVault(home)
+    await vault.setSecret('constructor', 'toString', 'constructor', 'synthetic-property-fixture')
+    await vault.setSecret('constructor', 'default', '__proto__', 'synthetic-profile-fixture')
+    expect(await vault.listPresentKeys('constructor', 'toString')).toEqual({ constructor: true })
+    expect(await vault.getSecret('constructor', 'toString', 'constructor')).toBe('synthetic-property-fixture')
+    expect(await vault.getSecret('constructor', 'default', '__proto__')).toBe('synthetic-profile-fixture')
+    expect(await vault.hasSecret('constructor', 'toString', '__proto__')).toBe(false)
+    await vault.deleteConnectorSecrets('constructor')
+    expect(await vault.listPresentKeys('constructor', 'toString')).toEqual({})
+  })
+
   it('keeps existing ciphertext intact when its local key disappears', async () => {
     const { home, vaultPath, keyPath } = await fixture()
     await new ConnectorSecretVault(home).setSecret('yuque', 'default', 'token', 'retained-fixture')

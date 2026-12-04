@@ -30,7 +30,7 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 128)
+  assert.equal(entries.length, 130)
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/publish-exclusive-file.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/publish-exclusive-file.mjs'),
     join(REPO_ROOT, 'packages/dsh-ssh/src/publish-exclusive-file.mjs'),
@@ -133,6 +133,10 @@ test('copies cover each client and host helper and its consuming plugins', () =>
     join(REPO_ROOT, 'apps/dsh-desktop/src/ordered-file-operation.mjs'),
     join(REPO_ROOT, 'packages/dsh-desktop-compat/src/ordered-file-operation.mjs'),
     join(REPO_ROOT, 'packages/dsh-ssh/src/ordered-file-operation.mjs'),
+  ])
+  assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/file-lock-receipt.mjs').map(entry => entry.target), [
+    join(REPO_ROOT, 'apps/dsh-desktop/src/file-lock-receipt.mjs'),
+    join(REPO_ROOT, 'packages/dsh-desktop-compat/src/file-lock-receipt.mjs'),
   ])
   const clientTrio = entries.filter(entry => entry.sourceRel.startsWith('shared/client/settings/'))
   assert.equal(clientTrio.length, 18)

@@ -1,8 +1,9 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
 import { access, mkdir, readFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { runOrderedFileOperation } from '../ordered-file-operation.mjs'
+import { withConnectorFileLock } from './connector-file-lock.ts'
 
 interface EncryptedBlob {
   iv: string
@@ -128,7 +129,7 @@ export class ConnectorSecretVault {
           throw new Error('Connector credential file could not be read')
         }
       }
-      await withFileLock(path, async () => {
+      await withConnectorFileLock(path, async () => {
         const entries = await this.readEntries({ forMutation: true })
         if (!await prepare(entries)) return
         const next: SecretVaultFile = { version: 1, entries }

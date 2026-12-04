@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events'
+import fs from 'node:fs/promises'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
@@ -62,6 +64,41 @@ describe('ConnectorRegistryService and Work Mode integration', () => {
     const vault = new ConnectorSecretVault(dir)
     expect(await vault.getSecret('tencent-docs', 'a', 'token')).toBe('fixture-value-a')
     expect(await vault.getSecret('tencent-docs', 'b', 'token')).toBe('fixture-value-b')
+  })
+
+  it('confirms saved connector settings when both lock cleanups fail after publication', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-conn-committed-locks-'))
+    dirs.push(dir)
+    const service = new ConnectorRegistryService(new Context(), { dshHome: dir })
+    const locks = ['secrets.enc.json.lock', 'config.json.lock'].map(file => join(dir, 'connectors', file))
+    const failed: string[] = []
+    const remove = fs.rm
+    const cleanup = vi.spyOn(fs, 'rm').mockImplementation(async (path, options) => {
+      await remove(path, options)
+      if (typeof path === 'string' && locks.includes(path)) {
+        failed.push(path)
+        throw Object.assign(new Error('fixture lock cleanup failure'), { code: 'EACCES' })
+      }
+    })
+    const warning = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+    syncBuiltinESMExports()
+    try {
+      const { items } = await service.configure('tencent-docs', {
+        accountLabel: '本地夹具', secretFields: { token: 'synthetic-lock-fixture' },
+      })
+      const entry = items.find(item => item.entry.id === 'tencent-docs')
+      expect(entry?.config.profiles.default.accountLabel).toBe('本地夹具')
+      expect(JSON.stringify(entry)).not.toContain('synthetic-lock-fixture')
+      expect(failed).toEqual(locks)
+      expect(warning).toHaveBeenCalledTimes(2)
+    } finally {
+      warning.mockRestore()
+      cleanup.mockRestore()
+      syncBuiltinESMExports()
+    }
+    expect(await new ConnectorSecretVault(dir).getSecret('tencent-docs', 'default', 'token')).toBe('synthetic-lock-fixture')
+    expect(JSON.parse(await readFile(join(dir, 'connectors', 'config.json'), 'utf8'))
+      .connectors['tencent-docs'].profiles.default.accountLabel).toBe('本地夹具')
   })
 
   it.each([

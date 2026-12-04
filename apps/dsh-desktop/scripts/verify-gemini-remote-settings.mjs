@@ -119,6 +119,32 @@ try {
   assert.equal(await readFile(probeStarts, 'utf8'), 'start\n')
   console.log('PASS forced ACP route checks share one local probe subprocess')
 
+  const connectorToken = 'synthetic-office-connector-token'
+  const connectorState = await page.evaluate(async token => {
+    const headers = { 'x-dsh-connectors': '1', 'content-type': 'application/json' }
+    const request = async (path, init) => {
+      const response = await fetch(`/api/dsh-connectors${path}`, { headers, ...init })
+      if (!response.ok) throw new Error(`Connector fixture ${path} returned HTTP ${response.status}`)
+      return response.json()
+    }
+    await Promise.all([
+      request('/configure', { method: 'POST', body: JSON.stringify({
+        connectorId: 'tencent-docs', accountLabel: 'Tencent fixture', secretFields: { token },
+      }) }),
+      request('/configure', { method: 'POST', body: JSON.stringify({ connectorId: 'yuque', accountLabel: 'Yuque fixture' }) }),
+    ])
+    const snapshot = await request('/state')
+    const tencent = snapshot.items.find(item => item.entry.id === 'tencent-docs')
+    const yuque = snapshot.items.find(item => item.entry.id === 'yuque')
+    return { tencent: tencent.config.profiles.default.accountLabel, yuque: yuque.config.profiles.default.accountLabel,
+      hasToken: tencent.hasSecrets?.token === true, containsPlaintext: JSON.stringify(snapshot).includes(token) }
+  }, connectorToken)
+  assert.deepEqual(connectorState, { tencent: 'Tencent fixture', yuque: 'Yuque fixture', hasToken: true, containsPlaintext: false })
+  const connectorCiphertext = await readFile(join(dshHome, 'connectors', 'secrets.enc.json'), 'utf8')
+  assert.equal(Object.hasOwn(JSON.parse(connectorCiphertext).entries, 'tencent-docs/default/token'), true)
+  assert.equal(connectorCiphertext.includes(connectorToken), false)
+  console.log('PASS concurrent connector writes keep both profiles and mask credentials in the owner route')
+
   const workspace = await rpc(page, 'workspace.create', { path: workspacePath })
   const project = workspace.workspace ?? workspace
   const sessionId = await createIsolatedFreshSessionInWorkspace({ page, workspaceId: project.workspaceId,

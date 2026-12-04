@@ -160,6 +160,11 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'file-lock-receipt.mjs',
+    source: 'shared/host/file-lock-receipt.mjs',
+    targets: ['apps/dsh-desktop/src/file-lock-receipt.mjs', 'packages/dsh-desktop-compat/src/file-lock-receipt.mjs'],
+  },
+  {
     file: 'publish-exclusive-file.mjs',
     source: 'shared/host/publish-exclusive-file.mjs',
     targets: [
