@@ -1,3 +1,5 @@
+import fs from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, readdir, rm, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -49,6 +51,7 @@ test('Smart Control rejects unknown providers before writing configuration', asy
   context.after(() => rm(root, { recursive: true, force: true }))
   const store = new ControlCenterStore({ path: join(root, 'settings.json') })
   await assert.rejects(store.setFeature('browser', true, 'arbitrary-shell'), /unknown control provider/u)
+  await assert.rejects(store.setFeature(['computer'], true, 'cua-native'), /unknown control feature/u)
 })
 
 test('advanced providers use explicit environment references without persisting credentials', async context => {
@@ -139,4 +142,47 @@ test('concurrent browser and computer settings from one store do not discard eit
   const { browser, computer } = await store.load()
   assert.deepEqual(browser, { enabled: true, provider: 'chrome-devtools' })
   assert.deepEqual(computer, { enabled: true, provider: 'cua-mcp', suspended: false, failureCount: 0 })
+})
+
+test('a nested rollback restores ownership so an earlier failed setting can also roll back', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-control-center-rollback-order-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'settings.json')
+  const store = new ControlCenterStore({ path })
+  const other = new ControlCenterStore({ path })
+  const before = await store.load()
+
+  const first = await store.beginFeatureChange('browser', true, 'playwright')
+  const second = await other.beginFeatureChange('browser', true, 'chrome-devtools')
+  assert.equal(await second.rollback(), true)
+  assert.equal((await store.load()).browser.provider, 'playwright')
+  assert.equal(await first.rollback(), true)
+  assert.equal(await first.rollback(), false)
+  assert.deepEqual(await store.load(), before)
+})
+
+test('a published control choice keeps its rollback receipt when file lock cleanup fails', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-control-center-receipt-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'settings.json')
+  const store = new ControlCenterStore({ path })
+  const original = await store.load()
+  const warnings = t.mock.method(process, 'emitWarning', () => {})
+  const remove = fs.rm
+  const cleanup = t.mock.method(fs, 'rm', async (target, options) => {
+    await remove(target, options)
+    if (target === path + '.lock') throw new Error('fixture lock cleanup failure')
+  })
+  syncBuiltinESMExports()
+  let receipt
+  try {
+    receipt = await store.beginFeatureChange('browser', true, 'chrome-devtools')
+    assert.equal((await store.load()).browser.enabled, true)
+  } finally {
+    cleanup.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal(warnings.mock.calls[0]?.arguments[1]?.code, 'DSH_CONTROL_CENTER_LOCK_CLEANUP')
+  assert.equal(await receipt.rollback(), true)
+  assert.deepEqual(await store.load(), original)
 })

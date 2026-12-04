@@ -248,7 +248,7 @@ export function registerExtensionIpc({
       browser: { enabled: false, provider: 'playwright', state: 'unavailable', browsers: [] },
       computer: { enabled: false, provider: 'cua-native', state: 'unavailable' },
     }),
-    setFeature: async () => { throw new Error('Smart Control is unavailable') },
+    beginFeatureChange: async () => { throw new Error('Smart Control is unavailable') },
     test: async () => { throw new Error('Smart Control is unavailable') },
     openPermissionSettings: async () => false,
   }),
@@ -309,7 +309,7 @@ export function registerExtensionIpc({
   }
   if (
     typeof controlCenterFeature?.status !== 'function'
-    || typeof controlCenterFeature?.setFeature !== 'function'
+    || typeof controlCenterFeature?.beginFeatureChange !== 'function'
     || typeof controlCenterFeature?.test !== 'function'
     || typeof controlCenterFeature?.openPermissionSettings !== 'function'
   ) throw new TypeError('Smart Control feature controller is invalid')
@@ -1308,8 +1308,6 @@ export function registerExtensionIpc({
     publish('saving')
     return enqueuePluginMutation(async () => {
       try {
-        const previous = await controlCenterFeature.status()
-        const previousFeature = previous[kind]
         if (enabled) {
           const probe = await controlCenterFeature.test(kind, provider)
           if (!['ready', 'permission-required'].includes(probe?.state)) {
@@ -1319,15 +1317,9 @@ export function registerExtensionIpc({
         const result = await mutation().run({
           label: `${kind} control setting change`,
           prepare: () => preflightFeatureMutation(kind),
-          apply: async () => {
-            await controlCenterFeature.setFeature(kind, enabled, provider)
-            return {
-              transactions: [Object.freeze({
-                rollback: () => controlCenterFeature.setFeature(kind, previousFeature.enabled, previousFeature.provider),
-                commit: async () => true,
-              })],
-            }
-          },
+          apply: async () => ({
+            transactions: [await controlCenterFeature.beginFeatureChange(kind, enabled, provider)],
+          }),
           finalize: () => controlCenterFeature.status(),
           onRuntimeEvent: (phase) => publish(phase),
         })

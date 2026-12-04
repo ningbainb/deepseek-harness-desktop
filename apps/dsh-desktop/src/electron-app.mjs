@@ -1995,7 +1995,7 @@ export async function startElectronApp(metadata) {
   const controlCenterStore = new ControlCenterStore({ path: join(dshHome, 'desktop-control-center.json') })
   const controlCenterFeature = Object.freeze({
     status: () => controlCenterStore.status({ packageRoots: runtimePackages }),
-    setFeature: (kind, enabled, provider) => controlCenterStore.setFeature(kind, enabled, provider),
+    beginFeatureChange: (kind, enabled, provider) => controlCenterStore.beginFeatureChange(kind, enabled, provider),
     test: (kind, provider) => controlCenterStore.probe(kind, provider, { packageRoots: runtimePackages }),
     openPermissionSettings: async (kind) => {
       if (kind !== 'computer') return false

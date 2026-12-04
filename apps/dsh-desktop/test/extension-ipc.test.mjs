@@ -11,6 +11,7 @@ import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
 import { createCommunityMarketService } from '../src/extensions/community-market.mjs'
 import { migrateLegacyRuntimeIntegrity } from '../src/runtime-integrity-audit.mjs'
 import { registerExtensionIpc } from '../src/extension-ipc.mjs'
+import { ControlCenterStore } from '../src/control-center.mjs'
 import { DESKTOP_ERROR_CODES } from '../src/desktop-contract.mjs'
 import { DesktopSurfaceRegistry } from '../src/desktop-surfaces.mjs'
 import { resolveExternalPluginSource } from '../src/external-plugin-source.mjs'
@@ -415,7 +416,10 @@ test('Computer Use switch publishes terminal restart phases and returns persiste
       computer: { enabled, provider: 'cua-native', state: enabled ? 'ready' : 'disabled' },
     }),
     test: async () => ({ state: 'ready', provider: 'cua-native' }),
-    setFeature: async (_kind, next) => { enabled = next },
+    beginFeatureChange: async (_kind, next) => {
+      enabled = next
+      return { rollback() { enabled = false }, commit() {} }
+    },
     openPermissionSettings: async () => true,
   }
   const unregister = registerExtensionIpc({
@@ -434,6 +438,55 @@ test('Computer Use switch publishes terminal restart phases and returns persiste
     assert.ok(progress.every(([channel, value]) => channel === 'dock-settings:control-center-progress' && value.kind === 'computer'))
   } finally { await unregister() }
 })
+
+for (const newerSelection of [false, true]) {
+  test(`Control Center restart rollback ${newerSelection ? 'preserves a newer same-value selection' : 'restores the previous safety state'}`, async t => {
+    const dshHome = await mkdtemp(join(tmpdir(), 'dsh-control-center-restart-'))
+    t.after(() => rm(dshHome, { recursive: true, force: true }))
+    const path = join(dshHome, 'desktop-control-center.json')
+    const original = { enabled: !newerSelection, provider: 'cua-native', suspended: !newerSelection, failureCount: newerSelection ? 0 : 2 }
+    await writeFile(path, JSON.stringify({ version: 1, computer: original }))
+    const store = new ControlCenterStore({ path })
+    const laterWriter = new ControlCenterStore({ path })
+    const ipcMain = new FakeIpcMain()
+    let starts = 0
+    const unregister = registerExtensionIpc({
+      ipcMain, shell: {}, dialog: {}, getWindow: () => undefined,
+      projectRoot: dshHome, dshHome,
+      qqBotBinding: Object.assign(new EventEmitter(), { status: () => ({ bound: false }) }),
+      pluginManager: {}, ensureProfile: async () => {},
+      isDockSettingsSender: sender => sender === ipcMain.sender,
+      controller: {
+        stop: async () => {},
+        start: async () => {
+          if (++starts > 1) return
+          assert.deepEqual((await store.load()).computer, { enabled: true, provider: 'cua-native', suspended: false, failureCount: 0 })
+          await laterWriter.setFeature('browser', true, 'chrome-devtools')
+          if (newerSelection) await laterWriter.setFeature('computer', true, 'cua-native')
+          else await laterWriter.recordComputerProviderFailure()
+          throw new Error('fixture Runtime restart failed')
+        },
+      },
+      controlCenterFeature: {
+        status: () => store.status(),
+        test: async () => ({ state: 'ready' }),
+        beginFeatureChange: (...args) => store.beginFeatureChange(...args),
+        openPermissionSettings: async () => true,
+      },
+    })
+    t.after(unregister)
+
+    await assert.rejects(
+      ipcMain.handlers.get('dock-settings:computer-use-set')(undefined, true, 'cua-native'),
+      /fixture Runtime restart failed/u,
+    )
+    assert.equal(starts, 2)
+    assert.deepEqual((await store.load()).browser, { enabled: true, provider: 'chrome-devtools' })
+    assert.deepEqual((await store.load()).computer, newerSelection
+      ? { enabled: true, provider: 'cua-native', suspended: false, failureCount: 0 }
+      : original)
+  })
+}
 
 test('a failed Dock progress send cannot interrupt a setting or mask its result', async () => {
   const ipcMain = new FakeIpcMain()
@@ -454,7 +507,10 @@ test('a failed Dock progress send cannot interrupt a setting or mask its result'
     controlCenterFeature: {
       status: async () => ({ computer: { enabled, provider: 'cua-native' } }),
       test: async () => ({ state: 'ready' }),
-      setFeature: async (_kind, value) => { enabled = value },
+      beginFeatureChange: async (_kind, value) => {
+        enabled = value
+        return { rollback() { enabled = false }, commit() {} }
+      },
       openPermissionSettings: async () => true,
     },
   })
@@ -500,7 +556,7 @@ test('all three feature switches refuse an unhealthy plugin environment before s
         computer: { enabled: false, provider: 'cua-native', state: 'disabled' },
       }),
       test: async (_kind, provider) => ({ state: 'ready', provider }),
-      setFeature: async (...args) => { changes.push(args) },
+      beginFeatureChange: async (...args) => { changes.push(args) },
       openPermissionSettings: async () => true,
     },
   })

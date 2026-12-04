@@ -453,6 +453,7 @@ const CORE_SUITES = [
       'test/dock-settings-save.test.mjs',
       'test/dock-nudge-state.test.mjs',
       'test/control-center.test.mjs',
+      'test/extension-ipc.test.mjs',
       'test/free-mode-permission-store.test.mjs',
       'test/free-mode-permission-contract.test.mjs',
       'test/primary-runtime-permission.test.mjs',
