@@ -58,8 +58,8 @@ test('release guide follows desktop package version and defines bilingual highli
   assert.equal(RELEASE_GUIDE_VERSION, desktopVersion)
   const guide = getReleaseGuide(RELEASE_GUIDE_VERSION)
   assert.ok(guide, 'current desktop version must define a release guide entry')
-  assert.equal(guide.zh.items.length, 4)
-  assert.equal(guide.en.items.length, 4)
+  assert.equal(guide.zh.items.length, 3)
+  assert.deepEqual(guide.en.items.map(item => item.id), guide.zh.items.map(item => item.id))
   assert.equal(getReleaseGuide('0.0.0-nonexistent'), undefined)
   assert.match(RELEASE_GUIDE_CSS, /prefers-reduced-motion: reduce/u)
 })
@@ -130,7 +130,7 @@ test('release guide stores share one claim and retain the pending notice for a d
   })
 })
 
-test('release guide surface script renders 4 cards, triggers dock actions, and closes on Escape', async () => {
+test('6.2.0 guide renders its four cards, triggers dock and privacy actions, and closes on Escape', async () => {
   const dom = new JSDOM('<!doctype html><html lang="zh-CN"><body></body></html>', { url: 'https://desktop.invalid' })
   const { window } = dom
   const { document } = window
@@ -144,7 +144,8 @@ test('release guide surface script renders 4 cards, triggers dock actions, and c
   }
   const seenEvents = []
   window.addEventListener('dsh-release-guide-seen', (event) => seenEvents.push(event.detail))
-  const script = createReleaseGuideSurfaceScript({ forceVisible: true, showDelayMs: 0 })
+  const version = '6.2.0'
+  const script = createReleaseGuideSurfaceScript({ version, forceVisible: true, showDelayMs: 0 })
   const context = vm.createContext({
     document,
     window,
@@ -161,9 +162,9 @@ test('release guide surface script renders 4 cards, triggers dock actions, and c
   assert.equal(root.hidden, false)
   assert.equal(root.querySelectorAll('.dsh-rg-card').length, 4)
   assert.ok(root.querySelector('.dsh-rg-badge-dot'))
-  assert.ok(root.textContent.includes(`v${RELEASE_GUIDE_VERSION}`))
+  assert.ok(root.textContent.includes(`v${version}`))
   assert.equal(seenEvents.length, 1)
-  assert.equal(seenEvents[0].version, RELEASE_GUIDE_VERSION)
+  assert.equal(seenEvents[0].version, version)
 
   const actionButtons = [...root.querySelectorAll('.dsh-rg-action')]
   assert.equal(actionButtons.length, 4)
@@ -225,7 +226,10 @@ test('guide keeps focus through repeated opens and yields it to the destination 
   const panel = root.querySelector('[role="dialog"]')
   assert.equal(document.activeElement, panel)
   assert.equal(document.getElementById(panel.getAttribute('aria-describedby')).textContent, getReleaseGuide(RELEASE_GUIDE_VERSION).en.subtitle)
-  for (const article of panel.querySelectorAll('article')) {
+  const cards = [...panel.querySelectorAll('article')]
+  const items = getReleaseGuide(RELEASE_GUIDE_VERSION).en.items
+  assert.deepEqual(cards.map(card => card.querySelector('h3').textContent), items.map(item => item.title))
+  for (const article of cards) {
     assert.equal(article.querySelector('h3'), document.getElementById(article.getAttribute('aria-labelledby')))
   }
   assert.equal(open(), root, 'opening a visible guide retains the original opener')
@@ -365,7 +369,7 @@ test('cumulative feature catalog preserves all core desktop pillars for ongoing 
   const guide = getReleaseGuide(RELEASE_GUIDE_VERSION)
   assert.ok(guide)
   const topicIds = guide.zh.groups.map(group => group.id)
-  assert.deepEqual(topicIds, ['desktop-6-2', 'workbench', 'devices', 'knowledge', 'nbfast', 'ningbaiuse', 'privacy', 'desktop', 'local-workflows'])
+  assert.deepEqual(topicIds, ['desktop-6-2-1', 'desktop-6-2', 'workbench', 'devices', 'knowledge', 'nbfast', 'ningbaiuse', 'privacy', 'desktop', 'local-workflows'])
   assert.deepEqual(guide.zh.groups[0].entries.map(entry => entry.id), guide.zh.items.map(item => item.id))
   const entryIds = new Set(guide.zh.groups.flatMap(group => group.entries.map(entry => entry.id)))
   for (const required of ['agents', 'relay', 'sidebar-pro-ui', 'activity', 'mobile', 'search', 'checkpoint', 'private-apps', 'find-follow', 'browser', 'audit', 'screenshot', 'skins-and-terminal', 'ssh-trust', 'council', 'organizer-undo', 'encrypted-backup']) {

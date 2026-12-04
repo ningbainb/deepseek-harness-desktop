@@ -12,7 +12,7 @@ DeepSeek Harness Desktop is a community-maintained, open-source workspace built 
 
 This release reduces privacy interruptions and improves in-app updates, model preferences, plugin installation and recovery. Extra session-log upload is off by default, and explicit preferences remain in effect. The official DSH runtime stays at `0.2.3-alpha.2`.
 
-[Release notes](docs/launch/release-notes.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47390671345)
+[Release notes](docs/launch/release-notes-6.2.0.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47390671345)
 
 ## 6.1.0 Stable Release
 

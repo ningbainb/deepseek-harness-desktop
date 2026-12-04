@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.2.1 - 2026-12-05
+
+- 修复切换市场皮肤时清除皮肤中心背景和偏好的问题。
+- 配置恢复记录异常时保留现有文件，并在启动时提示检查。
+- 保留已经完成的更新结果，统一校验 Windows 安装包和更新元数据。
+- 沿用 DSH 0.2.3-alpha.2，并将从 6.2.0 的 Windows 更新纳入正式发版验收。
+
+[发行说明 / Release notes](docs/launch/release-notes.md)
+
 ## 6.2.0 - 2026-12-05
 
 - 新版默认关闭对话 DLP 和敏感路径读取确认，继续保持额外会话日志上传关闭。发给所选模型的内容按正常请求流程处理，保留用户显式设置。
@@ -9,7 +18,7 @@
 - Validate SSH downloads before publication. Preserve QQ Bot and Office connector settings across failed or overlapping changes.
 - 修复旧版市场皮肤迁移和显式切换对用户配置的影响。QQ Bot 与 Web 导入共享配置迁移恢复，控制中心和 Agent Team 回滚保留后续设置。
 
-[完整更新与提交索引 / Full release notes](docs/launch/release-notes.md) · [安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47390671345)
+[完整更新与提交索引 / Full release notes](docs/launch/release-notes-6.2.0.md) · [安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47390671345)
 
 ## 6.1.0 - 2026-12-04
 

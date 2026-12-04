@@ -1,10 +1,16 @@
-# DeepSeek Harness Desktop 6.2.0
+# DeepSeek Harness Desktop 6.2.1
 
 ## 中文
 
 ### 本次亮点
 
-从已发布的 6.1.0 升级到 6.2.0。本次主要是稳定性和默认行为修复，涉及隐私、模型、插件、更新、文件传输和后台任务。旧版功能统一保留在下方索引。Desktop 继续使用已锁定的 `@deepseek-ai/dsh 0.2.3-alpha.2` 内核。
+从 6.2.0 升级可获得市场皮肤切换、配置恢复和 Windows 更新验证的修复。本版沿用官方 DSH 0.2.3-alpha.2 内核。
+
+#### 6.2.1 修复与改进
+
+- **切换市场皮肤保留背景设置** 从市场切换皮肤时保留皮肤中心的背景和其他偏好。
+- **配置恢复保留现有设置** 配置恢复记录异常时保留现有文件，并在启动时提示检查。
+- **Windows 更新核验更可靠** 已完成的更新会保留成功结果，发布流程核对实际安装包及更新文件的一致性。
 
 #### 6.2.0 修复与改进
 
@@ -12,83 +18,6 @@
 - **插件安装与恢复更可靠** 预设先核对插件版本和完整性再准备安装。失败可以清理暂存后重试，诊断仍可读取已保存的恢复记录。
 - **升级与组件下载更稳** 切换更新频道后只采用当前频道的结果。下载会核对安装包，取消和本地文件错误不会触发不必要的重复下载。
 - **减少隐私确认打扰** 默认关闭额外会话日志上传、对话 DLP 和敏感路径读取确认。发送给所选模型的内容按正常流程处理。
-
-### 相比 6.1.0 的修复与改进
-
-#### 隐私与权限
-
-- 延续 6.1.0 的默认设置，额外 Session Log 不随模型请求上传，严格离线模式默认关闭。用户主动发给所选模型的消息、附件及必要上下文仍按正常请求流程处理。
-- 6.2.0 将对话内容检测 DLP 和敏感路径读取确认改为按需启用。旧版自动写入且无人修改的默认值按新默认迁移，已有显式选择继续保留。
-- 环境变量名、代码里的环境变量引用和示例凭据占位符减少误报。开启保护后，已许可的后台 ACP 请求可以先遮盖敏感片段再继续。
-- 主动启用提醒或可逆脱敏时，无法交互确认的 ACP 路径仍使用遮盖后的结果。可逆脱敏在本地恢复回复里的占位符。
-- 隐私设置以 Runtime 实际应用和 Electron 读回为准。设置失败恢复上一份已生效策略，进程中断后只还原仍属于该次修改的字段。
-- 严格离线模式按当前已注册 Provider 与实际 BaseURL 识别显式模型例外。换模型或删除 Provider 后同步更新例外。
-- Agent WSL 权限由桌面与 Runtime 共用。连接器凭据和桌面凭据统一使用现有加密及原子写入路径，恢复仍需原有授权。
-
-#### 模型、ACP 和对话
-
-- 只写用户实际改动的模型偏好。设置窗口打开后出现的新选择可保留，设置窗口切换也使用当前 Host。
-- 桌面和手机共用模型选择规则。Value Mode 的成组设置一次保存，避免只提交一部分。
-- ACP 状态改用磁盘最新记录，取消过程中保持原轮次所有权。迟到答复和取消回执归属到正确请求。
-- 并发发起的相同 ACP 启动检查共用一次探测。取消、超时或切换代理设置时会结束对应的旧探测。
-- 桌面几个流式消息入口共用事件解码。Runtime 启动所需覆盖文件一次发布，避免读取半套更新。
-
-#### 插件市场、预设、诊断与恢复
-
-- 插件目录和 npm 清单读取限制实际解码大小，单条请求失败或取消时释放响应体，保留其他同代理会话的任务。
-- 插件检查、批量安装和预设导入合计最多同时执行 8 条不同的 npm 清单请求。等待名额不消耗请求时限，失败批次无人等待的请求会跳过。
-- npm 清单按条数、字节和期限缓存。同包同版本请求合并下载，每位调用方取得各自的清单对象。
-- 目录保留 ETag 和条件刷新。错误响应及迟到响应可释放，认证错误仍按原分类显示。
-- 外部插件安装与身份核对共用入口。安装时以包名和精确版本匹配 pnpm 锁文件中的完整性，兼容历史带 peer 后缀的记录。
-- 启动兼容性检查和插件清单共用已读取的安装证据。刷新兼容性记录会核对当前 Profile，避免覆盖后写入的记录。
-- 预设先核对精确版本、SHA-512、Bundle 声明及兼容状态，再预取和暂存。事务只保留后续需要的清单字段。
-- 预设导入和 Web Profile 迁移失败时，释放仍可取消的暂存，允许重试。依赖已经开始切换时保留恢复归档。
-- 插件锁文件或安装目录切换中断后可继续恢复。回滚保护用户后续改过的配置和目录，清理失败仍保留恢复资料。
-- 恢复快照按已发布的一对清单和锁文件读取。快照已经写入时，解锁或监听器故障不会把成功报告成失败。
-- 启动诊断不等待恢复写锁，也不刷新插件兼容锁文件。恢复状态和 Profile 独立计时，任一损坏或超时仍导出可用部分。
-- 扩展坞关闭或通知发送失败时，设置保存、插件安装、预设导入和回滚仍按事务执行。预设恢复完成只显示一次。
-
-#### 内置更新、组件下载、启动与迁移
-
-- 切换更新渠道后旧检查结果无法覆盖当前渠道。更新器关闭时取消挂起工作，按 SDK 确认结果推进状态。
-- 下载结束、镜像线路清理和状态切换按顺序结算。错误码在诊断和重试限制里使用相同规则。
-- 只有适合换源恢复的网络、镜像证书或校验失败才切换镜像。用户取消、本地写盘和已确认的签名问题保留原始结果。
-- 更新测速按请求独立取消。市场、更新测速和 Git 修复共用 Electron GET 的代理及取消边界。
-- 浏览器组件和托管 Git 下载逐块写盘，处理短写并核对完整字节。取消会等待当前写盘结束再清理，避免留下半成品。
-- 浏览器组件和托管 Git 从归档按流读取和解压，按实际读出的数据校验。发现归档被替换时放弃本次安装并保留现有组件。
-- Desktop 兼容构建按整组产物核对。运行时及插件快照发布时，读者可以继续使用上一次完整可用结果。
-- 启动恢复在实际发布前复核原有现场。Home 数据目录迁移中断时保留使用者后来选择的目录。
-- 旧版皮肤迁移由 Desktop 统一负责，保留市场皮肤和用户设置的生效顺序。显式切换主题时保留原区块中的插件设置和 YAML 引用。
-- Web 配置导入和 QQ Bot 绑定会先处理未完成的 Home 配置迁移。过期的导入快照无法覆盖较新的设置。
-- 控制中心和 Agent Team 在重启失败后按本次修改回滚，保留之后保存的选择。电脑操控会恢复先前的暂停状态和失败计数。
-- 桌面窗口快照按各自目的地排序，避免并发保存让不同窗口的位置记录错乱。
-
-#### SSH、连接器和后台任务
-
-- SSH 下载先核对传输内容再写入目标，回执只结算一次。SFTP 阶段失败时保留已有本地文件，并由当前请求关闭句柄。连接关闭与服务器返回的文件错误分别报告。
-- QQ 绑定凭据和 Profile 配置按同一事务恢复。绑定失败或发布中断时按记录还原，保留其他入口后来写入的配置。
-- 办公连接器的配置和凭据配套生效。配置提交前退出仍使用原凭据，提交后即使清理中断也可继续使用新凭据。
-- 文件夹监视和后台规则使用同一份已提交规则。校验失败保留原规则，恢复规则目录后重新挂起监听。
-- 底层文件操作统一处理同路径排序、取消和锁释放。已提交结果与操作失败分别按真实结果返回。
-- 全局搜索用 SQLite 索引筛选精确匹配的标题和标签，保留原有排序及工作区、来源限制。
-
-### 验证
-
-Windows 定向验收通过 112 项隐私测试、217 项诊断与插件恢复回归，以及 54 项版本与发行说明测试。源码 Electron 使用本机模型夹具验证默认配置、主动输入、会话日志字段、保护设置变更和中断恢复。各平台的正式安装和发布由原生流水线分别验收。
-
-Runtime 支持矩阵的 `verifiedAt` 沿用锁定的上游 Runtime 和 SDK 的既有证据日期。6.2.0 的 Desktop 核验以本节及对应平台的发布记录为准。 [6.1.0 的历史验收](release-notes-6.1.0.md)
-
-### 下载与校验
-
-Windows 可在软件内检查更新，也可运行 6.2.0 安装包覆盖升级。 [三端安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [SHA-256](https://download.1521003.xyz/releases/desktop-v6.2.0/SHA256SUMS.txt)
-
-### 说明
-
-“会话日志上传关闭”指默认排除额外 Session Log。所选模型仍需接收用户主动发送的内容及完成任务所需的上下文。社区匿名统计由单独设置控制。选择严格离线、域名规则或强保护模式时，相关行为会按配置执行。
-
-[6.1.0 历史发行说明](release-notes-6.1.0.md)
-
-### 已有产品功能索引
 
 #### 对话与多助手工作台
 
@@ -182,11 +111,29 @@ Windows 可在软件内检查更新，也可运行 6.2.0 安装包覆盖升级�
 - **轻量本地交付工具** 可以创建 EPUB、日历 ICS、二维码、ZIP 归档和 SKILL.md 草稿。
 - **恢复时保护用户的新修改** 迁移数据目录或恢复插件配置失败时会保留可恢复资料。同名技能、文件和配置发生并行修改时保留原始记录或提示冲突。
 
+### 验证
+
+本版由同一提交的 Windows x64、macOS arm64 和 Linux x64 原生流水线进行验收。Windows 验收覆盖从 6.2.0 下载更新、安装、重启和保留用户数据。发布流程验证各平台产物的 SHA-256，并核对 Windows 更新元数据中的实际安装包字节数和 SHA-512。
+
+### 下载与校验
+
+Windows 可用应用内的「检查更新」升级，也可下载安装包覆盖安装。macOS arm64 提供 DMG 和 ZIP，Linux x64 提供 DEB。从同一个发行页获取安装包和 SHA256SUMS.txt 后核对摘要。 [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1)
+
+### 说明
+
+这是社区维护的开源桌面应用。Windows 安装包未签名，macOS 和 Linux 为 Preview，macOS 需要 13 或更高版本。额外会话日志上传、对话 DLP 和敏感路径确认沿用 6.2.0 的默认关闭策略。已有的显式隐私设置继续生效。
+
 ## English
 
 ### Highlights
 
-Desktop 6.2.0 focuses on reliability since the published 6.1.0 release. It revises privacy defaults, preserves model choices, and improves plugin transactions, update recovery, host downloads and background rules. Desktop retains the pinned `@deepseek-ai/dsh 0.2.3-alpha.2` Runtime.
+This maintenance release fixes marketplace skin switching, profile recovery and Windows update verification. It uses the same official DSH 0.2.3-alpha.2 runtime as Desktop 6.2.0.
+
+#### 6.2.1 fixes and improvements
+
+- **Keep Backgrounds When Switching Skins** Switching marketplace skins preserves your Skin Center backgrounds and other preferences.
+- **Preserve Profile Settings During Recovery** Invalid recovery records leave current files in place and surface a review prompt at startup.
+- **More Reliable Windows Update Verification** Completed updates retain their success result, and release checks compare the actual installer and its update metadata.
 
 #### 6.2.0 fixes and improvements
 
@@ -194,36 +141,6 @@ Desktop 6.2.0 focuses on reliability since the published 6.1.0 release. It revis
 - **Safer Plugin Installs and Recovery** Preset imports verify plugin versions and integrity before staging. Failed installs can be retried after cleanup, and diagnostics can still read committed recovery records.
 - **Reliable Updates and Component Downloads** After a channel switch, only the current channel can supply the update. Downloads verify installer integrity and avoid unnecessary retries after cancellation or local file errors.
 - **Less Intrusive Privacy Defaults** Extra session-log uploads, conversation DLP, and sensitive-path confirmations are off by default. Content sent to your selected model follows the normal request flow.
-
-### Fixes and improvements since 6.1.0
-
-- **Privacy and permissions** Conversation DLP and sensitive-path read prompts are now opt-in. Session-log uploads and strict offline mode continue to default to off. Explicit user preferences are retained. Enabled protection can redact unattended ACP requests and restore placeholders locally. Interrupted settings changes recover the last applied policy. Offline exceptions follow the active provider configuration.
-- **Models and sessions** Desktop and mobile share model selection rules. Settings save only the fields users edited. Value Mode saves its choices together. ACP cancellation and streaming responses retain the correct turn owner. Concurrent identical startup checks share one local probe.
-- **Plugins and presets** Registry concurrency, response sizes and cache usage are bounded across plugin operations. Preset candidates match exact versions and integrity before staging. Abandoned stages release their resources while published changes keep rollback archives.
-- **Recovery and diagnostics** Recovery snapshots read the manifest and lockfile as one published pair. Export reads already committed records without a writer lock, preserves available evidence on partial failures, and never refreshes a compatibility lock. Dock progress and system notification delivery cannot abort a transaction.
-- **Updates and downloads** Update results belong to the selected channel and the SDK operation that produced them. Only recoverable mirror failures retry. Browser components and managed Git are downloaded and extracted with bounded streams and integrity checks.
-- **SSH and connectors** SSH and SFTP validate downloads before publishing them. SFTP reports channel closure separately from explicit server status errors. Office credentials take effect with their matching configuration and remain recoverable after an interrupted save. QQ Bot binding recovers pending Home configuration changes before writing.
-- **Startup, migration and schedules** Startup verifies recovery ownership before publishing changes. Web imports recover pending Home migration and reject stale configuration. Legacy skin migration and explicit theme activation preserve custom patches. Folder monitoring refreshes after rules return.
-- **Local search** SQLite indexes narrow exact title and tag matches while preserving ranking and source scope.
-- **Settings recovery** Agent Team and Smart Control preserve newer choices after a failed restart. Computer Use also restores its prior suspension and failure count.
-
-### Verification
-
-Focused Windows verification passed 112 privacy tests, 217 diagnostics and plugin recovery tests, and 54 version and release-note tests. Source Electron used a local model fixture to check intentional input, session-log fields, privacy policy changes, and interrupted policy recovery. The native release workflow supplies formal installation and release evidence for each platform.
-
-The Runtime support matrix retains the `verifiedAt` date of the existing pinned upstream Runtime and SDK evidence. This section and the platform release records track verification of Desktop 6.2.0. [6.1.0 verification history](release-notes-6.1.0.md)
-
-### Download and verification
-
-On Windows, use in-app updates or run the 6.2.0 installer over your current installation. [Cross-platform downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0) · [SHA-256](https://download.1521003.xyz/releases/desktop-v6.2.0/SHA256SUMS.txt)
-
-### Notice
-
-Disabling the additional session log still permits the request to the user's chosen model. Community telemetry is controlled separately. Strict offline mode and explicit protections apply when users enable them.
-
-[Archived 6.1.0 release notes](release-notes-6.1.0.md)
-
-### Existing product feature index
 
 #### Chat & Multi-Agent Workbench
 
@@ -317,79 +234,14 @@ Disabling the additional session log still permits the request to the user's cho
 - **Local delivery utilities** Create EPUBs, ICS calendars, QR codes, ZIP archives, and SKILL.md drafts.
 - **Preserve user changes during recovery** Data relocation and plugin recovery keep recoverable data on failure. Concurrent changes to skills, files, or settings are preserved or reported as conflicts.
 
-## 提交索引 / Commit index
+### Verification
 
-以下 72 笔提交涵盖从 6.1.0 正式标签到本次版本整理之前的修复、架构治理和文档。上方按用户可感知的变化归类。
+The native release workflow verifies Windows x64, macOS arm64 and Linux x64 against the same source commit. The Windows upgrade suite checks the download from Desktop 6.2.0, installation, restart and user data preservation. Release verification checks SHA-256 for the distributed artifacts and compares Windows updater metadata against the actual installer size and SHA-512.
 
-- `9cbd5338` Document Desktop 6.1.0 and publish versioned screenshots
-- `efe324f0` Unify Desktop transaction ordering and cancellation
-- `2c02f77c` Avoid privacy prompts for JavaScript environment references
-- `dfef9aa8` Unify Desktop and runtime Agent WSL permission policy
-- `3c1562af` Order Desktop window snapshots by destination
-- `f4e77ff1` Verify Desktop compat build outputs as a cohort
-- `34a8c5c1` Publish Desktop runtime and plugin snapshots atomically
-- `df3f3518` Serialize office connector vault writes and refresh snapshots
-- `e1e0bf73` Merge office connector settings against committed state
-- `677b8211` Keep model tasks moving while masking sensitive history
-- `96c467fe` Commit ACP state against the latest on-disk records
-- `ad9747c8` Publish the primary Runtime overlay in one atomic step
-- `422120b7` Preserve committed privacy settings when Runtime apply fails
-- `864ff4e1` Share model selection rules across desktop and mobile
-- `10e33abc` Save only edited model preferences and retain subsequent edits
-- `3e6d16b0` Keep settings bridge handoffs on the current Host view
-- `375d8edc` Keep documented credential placeholders out of privacy prompts
-- `d04cc8a6` Commit Value Mode setup as one settings transaction
-- `72254704` Share committed rule storage for Desktop background watches
-- `dc9628d0` Share market skin state rules across startup and Runtime
-- `37356697` Fence staged plugin activation against newer profile writes
-- `d82ad1e0` Continue permitted background ACP prompts with redaction
-- `940413b4` Preserve committed profile settings during plugin changes
-- `ae59265f` Reuse installed plugin evidence for startup diagnostics
-- `4bd0cce2` Bind registry plugin integrity to exact lockfile entries
-- `e4f6ea93` Unify external plugin installation and identity checks
-- `447b920e` Serialize Desktop profile patch updates with QQ Bot binding
-- `32df300c` Preserve YAML content during managed profile patch reconciliation
-- `47837090` Give Desktop sole ownership of legacy skin migration
-- `67d0b31f` Preserve patch precedence during legacy skin migration
-- `a6ab28aa` Preserve unchanged market skin sections during Desktop startup
-- `a152b1e3` Unify privacy default migration with policy revision ownership
-- `90c28be1` Keep unattended ACP results masked in both protection modes
-- `07c14403` Recover interrupted publication of Desktop profile patches
-- `6b185b6c` Unify Desktop safeStorage credential file writes
-- `95473141` Keep QQ binding rollback within the credential transaction
-- `1d1a1895` Restore QQ profile patches from publication snapshots
-- `7e3bd565` Unify file transaction outcomes after lock cleanup
-- `7cac6ec9` Retain plugin publication outcomes and resume cleanup
-- `24c4e822` Preserve newer profile edits during staged plugin rollback
-- `0499251f` Resume interrupted plugin dependency directory swaps
-- `a0d812e2` Settle routed update failures after restoring the provider
-- `07b2e7ab` Unify update failure codes across diagnostics and cooldown
-- `0df1cd9b` Stop pending update work at terminal Desktop disposal
-- `f52b24bf` Preserve update check ownership across channel switches
-- `185c38cc` Share event stream decoding across Desktop client flows
-- `06400ae6` Keep ACP turn ownership until cancellation settles
-- `41d4be6e` Verify SSH download commits and settle transfer receipts once
-- `81d887a2` Verify SFTP downloads before updating local files
-- `3094daf3` Own SFTP request settlement and file handle lifetime
-- `b89dddb4` Revalidate Desktop startup recovery before publishing
-- `614debf0` Preserve current Home selection during interrupted relocation
-- `cdf8f63d` Preserve current background rules during validation
-- `57ad0da2` Refresh idle folder watches after rule restores
-- `80b48da7` Confirm Electron privacy policy after Runtime applies it
-- `bba26392` Recover privacy settings after an interrupted Runtime apply
-- `723676d2` Use active Runtime provider addresses for offline privacy
-- `ce94def3` Use settled SDK operations to drive Desktop updates
-- `a564159c` Preserve local update failures without retrying mirrors
-- `a62c025c` Cancel Desktop update probes at the request boundary
-- `c6ad0116` Unify Desktop market and update GET cancellation
-- `fb22440b` Bound Desktop catalog and registry response reads
-- `b87edb36` Bound the Desktop registry manifest cache
-- `5eafc4c6` Keep managed Git archive writes complete during cancellation
-- `ac4b018a` Unify browser component and managed Git download handling
-- `3ffab75b` Stream and verify browser component ZIP extraction
-- `80ca1c7a` Stream managed Git installation from verified ZIP entries
-- `f34fd379` Share npm manifest request slots across Desktop plugin operations
-- `0cc33df6` Validate preset candidates early and preserve plugin staging ownership
-- `8ef9a1db` Keep Desktop mutations independent of progress delivery
-- `a4964c13` Capture consistent plugin recovery snapshots and preserve receipts
-- `7eb1db8b` Collect startup diagnostics without blocking on recovery writers
+### Download and verification
+
+On Windows, use Check for Updates or run the installer over the existing installation. macOS arm64 users can download a DMG or ZIP. Linux x64 users can download a DEB. Verify the installer against SHA256SUMS.txt from the same release. [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1)
+
+### Notice
+
+DeepSeek Harness Desktop is a community-maintained open-source application. The Windows installer is unsigned. macOS and Linux builds are previews, and macOS requires version 13 or later. Extra session-log uploads, conversation DLP and sensitive-path confirmation remain off by default, and explicit privacy preferences continue to apply.

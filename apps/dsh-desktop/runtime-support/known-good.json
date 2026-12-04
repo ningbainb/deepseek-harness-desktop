@@ -10,8 +10,8 @@
     "clientSlotScan": "scripts/audit-dsh-coupling.mjs"
   },
   "desktop": {
-    "version": "6.2.0",
-    "rootVersion": "6.2.0",
+    "version": "6.2.1",
+    "rootVersion": "6.2.1",
     "nodeEngine": ">=24.9.0",
     "packageManager": "pnpm@11.22.0"
   },
