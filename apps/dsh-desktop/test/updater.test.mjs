@@ -208,6 +208,95 @@ test('a stale feed error and its rejected promise trigger only one new check', a
   controller.dispose()
 })
 
+test('a synchronous old-feed event cannot start the new check before the SDK promise settles', async t => {
+  const { controller, updater } = createHarness()
+  t.after(() => controller.dispose())
+  const oldFeed = Promise.withResolvers()
+  const channels = []
+  updater.checkForUpdates = () => {
+    channels.push(updater.channel)
+    if (updater.channel === 'latest') {
+      controller.setUpdateChannel('beta')
+      updater.emit('update-not-available')
+      return oldFeed.promise
+    }
+    updater.emit('update-not-available')
+    return Promise.resolve()
+  }
+  const check = controller.check({ manual: true })
+  await tick()
+  const channelsBeforeSettlement = [...channels]
+  oldFeed.resolve()
+  await check
+  await tick()
+
+  assert.deepEqual(channelsBeforeSettlement, ['latest'])
+  assert.deepEqual(channels, ['latest', 'beta'])
+  assert.equal(controller.getStatus().phase, 'current')
+})
+
+test('switching back before the pending check settles uses the original result', async t => {
+  const { controller, updater } = createHarness()
+  t.after(() => controller.dispose())
+  const received = Promise.withResolvers()
+  const reply = Promise.withResolvers()
+  const settled = Promise.withResolvers()
+  const channels = []
+  updater.checkForUpdates = async () => {
+    channels.push(updater.channel)
+    if (channels.length === 1) await reply.promise
+    updater.emit('update-not-available')
+    received.resolve()
+    if (channels.length === 1) await settled.promise
+  }
+  const original = controller.check({ manual: true })
+  controller.setUpdateChannel('beta')
+  reply.resolve()
+  await received.promise
+  controller.setUpdateChannel('stable')
+  settled.resolve()
+  await original
+  await tick()
+
+  assert.deepEqual(channels, ['latest'])
+  assert.equal(controller.getStatus().phase, 'current')
+})
+
+test('an old feed abandoned after a channel switch does not leave six hours of cooldown', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-updater-channel-switch-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const store = new DesktopUpdateCheckStore({ path: join(root, 'state.json') })
+  const released = Promise.withResolvers()
+  const replacementFinished = Promise.withResolvers()
+  const { controller, updater } = createHarness({ scheduleStore: {
+    recordAttempt: (...args) => store.recordAttempt(...args),
+    async abandonAttempt(...args) {
+      try { released.resolve(await store.abandonAttempt(...args)) } catch (error) { released.reject(error) }
+    },
+    async recordSuccess(...args) {
+      try { replacementFinished.resolve(await store.recordSuccess(...args)) } catch (error) { replacementFinished.reject(error) }
+    },
+  } })
+  t.after(() => controller.dispose())
+  const stable = Promise.withResolvers()
+  updater.checkForUpdates = async () => {
+    if (updater.channel === 'latest') await stable.promise
+    updater.emit('update-not-available')
+  }
+  const firstCheck = controller.check({ manual: true })
+  controller.setUpdateChannel('beta')
+  stable.resolve()
+  await firstCheck
+  const oldSchedule = await released.promise
+  const newSchedule = await replacementFinished.promise
+
+  assert.equal(oldSchedule.nextAutomaticCheckAt, 0)
+  assert.equal(oldSchedule.consecutiveFailures, 0)
+  assert.equal(await store.shouldCheck('stable'), true)
+  assert.equal(await store.shouldCheck('beta'), false)
+  assert.equal(newSchedule.channel, 'beta')
+})
+
 test('updater selects beta metadata only when the persisted channel is beta', () => {
   const stable = createHarness()
   assert.equal(stable.controller.getChannel(), 'stable')

@@ -1358,6 +1358,7 @@
         "desktop-update-discovery-uses-available-official-feeds-and-validates-tag-metadata",
         "electron-updater-download-and-metadata-session-use-the-configured-update-proxy",
         "desktop-update-attempts-retain-their-original-channel-and-separate-cooldown-state",
+        "update-feed-switch-reuses-valid-results-and-releases-only-owned-cooldown",
         "routed-update-download-restores-the-provider-before-failure-admits-a-retry",
         "terminal-desktop-shutdown-blocks-update-checks-downloads-and-source-retries",
         "late-updater-errors-preserve-the-downloaded-install-action",

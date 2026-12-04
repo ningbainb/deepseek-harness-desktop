@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import fsPromises, { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
@@ -21,6 +22,8 @@ test('automatic update cooldown survives a process restart while manual policy s
     const first = new DesktopUpdateCheckStore({ path, now: () => clock, random: () => 0 })
     assert.equal(await first.shouldCheck('stable'), true)
     await first.recordAttempt('stable')
+    const persisted = JSON.parse(await readFile(path, 'utf8'))
+    assert.equal(persisted.channels.stable.nextAutomaticCheckAt, clock + UPDATE_CHECK_SUCCESS_INTERVAL_MS)
 
     const restarted = new DesktopUpdateCheckStore({ path, now: () => clock, random: () => 0 })
     assert.equal(await restarted.shouldCheck('stable'), false)
@@ -83,6 +86,49 @@ test('offline deferral does not count as a failed update attempt or expose arbit
   } finally {
     await rm(root, { recursive: true, force: true })
   }
+})
+
+test('an abandoned attempt releases only its own provisional cooldown', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-update-abandoned-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const options = { path: join(root, 'state.json'), now: () => 1_750_000_000_000, random: () => 0 }
+  const first = new DesktopUpdateCheckStore(options)
+  const second = new DesktopUpdateCheckStore(options)
+  const abandoned = randomUUID()
+  const later = randomUUID()
+  const previous = await first.recordFailure('stable', 'network')
+  await first.recordAttempt('stable', abandoned)
+  await second.recordAttempt('stable', later)
+  const stillPending = await first.abandonAttempt('stable', abandoned)
+  assert.equal(stillPending.nextAutomaticCheckAt, options.now() + UPDATE_CHECK_SUCCESS_INTERVAL_MS)
+  const restored = await second.abandonAttempt('stable', later)
+
+  assert.equal(restored.nextAutomaticCheckAt, previous.nextAutomaticCheckAt)
+  assert.equal(restored.consecutiveFailures, previous.consecutiveFailures)
+  assert.equal(restored.lastFailureType, previous.lastFailureType)
+  assert.deepEqual(await first.recordSuccess('stable', later), restored)
+  assert.deepEqual(await first.load('stable'), restored)
+})
+
+test('an older result cannot overwrite a newer settled result after reopening the store', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-update-attempt-owner-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const options = { path: join(root, 'state.json'), now: () => 1_750_000_000_000, random: () => 0 }
+  const store = new DesktopUpdateCheckStore(options)
+  const older = randomUUID()
+  const newer = randomUUID()
+  const empty = await store.load('stable')
+  assert.deepEqual(await store.recordFailure('stable', 'permission', older), empty)
+  await store.recordAttempt('stable', older)
+  await store.recordAttempt('stable', newer)
+  const success = await store.recordSuccess('stable', newer)
+
+  const restarted = new DesktopUpdateCheckStore(options)
+  assert.deepEqual(await restarted.recordFailure('stable', 'permission', older), success)
+  assert.deepEqual(await restarted.load('stable'), success)
+  const failedInstall = await restarted.recordFailure('stable', 'permission', newer)
+  assert.equal(failedInstall.lastFailureType, 'permission')
+  assert.deepEqual(await store.recordSuccess('stable', older), failedInstall)
 })
 
 test('invalid and cross-channel state fail open without carrying a stale cooldown', () => {

@@ -1,7 +1,8 @@
+import { randomUUID } from 'node:crypto'
 import { runOrderedFileTransaction, writePrivateJson } from './atomic-write-adapter.mjs'
 import { readJsonIfPresent } from './read-file-if-present.mjs'
 import { DEFAULT_UPDATE_CHANNEL, UPDATE_CHANNELS } from './release-channel-contract.mjs'
-import { isUpdateFailureType } from './update-diagnostics.mjs'
+import { isUpdateAttemptId, isUpdateFailureType } from './update-diagnostics.mjs'
 
 export const UPDATE_CHECK_SUCCESS_INTERVAL_MS = 6 * 60 * 60 * 1000
 export const UPDATE_CHECK_OFFLINE_RETRY_MS = 60 * 60 * 1000
@@ -39,17 +40,49 @@ function cadenceFields(value) {
   }
 }
 
-export function normalizeUpdateCheckState(value, channel = DEFAULT_UPDATE_CHANNEL) {
-  const safeChannel = CHANNELS.has(channel) ? channel : DEFAULT_UPDATE_CHANNEL
+function safeUpdateChannel(channel) {
+  return CHANNELS.has(channel) ? channel : DEFAULT_UPDATE_CHANNEL
+}
+
+function channelRecord(value, channel) {
   const record = value?.schemaVersion === 2
-    ? value.channels?.[safeChannel]
-    : value?.schemaVersion === 1 && value.channel === safeChannel ? value : undefined
+    ? value.channels?.[channel]
+    : value?.schemaVersion === 1 && value.channel === channel ? value : undefined
+  const cadence = cadenceFields(record)
+  const attempt = record?.attempt
+  if (!isUpdateAttemptId(attempt?.id)) return cadence
+  const { id, phase } = attempt
+  if (phase === 'pending') {
+    const settledCheckAt = timestamp(attempt.settledCheckAt)
+    if (settledCheckAt !== undefined) return { ...cadence, nextAutomaticCheckAt: settledCheckAt, attempt: { id, phase } }
+  }
+  if (phase === 'settled' || phase === 'abandoned') return { ...cadence, attempt: { id, phase } }
+  return cadence
+}
+
+function effectiveCadence(record) {
+  const cadence = cadenceFields(record)
+  const reservedUntil = record.attempt?.phase === 'pending' && cadence.lastAttemptAt !== null
+    ? timestamp(cadence.lastAttemptAt + UPDATE_CHECK_SUCCESS_INTERVAL_MS) ?? 0 : 0
+  return { ...cadence, nextAutomaticCheckAt: Math.max(cadence.nextAutomaticCheckAt, reservedUntil) }
+}
+
+function fileChannelRecord(record) {
+  const attempt = record.attempt?.phase === 'pending'
+    ? { ...record.attempt, settledCheckAt: timestamp(record.nextAutomaticCheckAt) ?? 0 }
+    : record.attempt
+  // Original v2 readers still see the effective deadline in its established field.
+  return { ...effectiveCadence(record), attempt }
+}
+
+function projectChannelRecord(record, channel) {
   // Keep the existing per-channel view while storing both channels together.
-  return Object.freeze({
-    schemaVersion: 1,
-    channel: safeChannel,
-    ...cadenceFields(record),
-  })
+  return Object.freeze({ schemaVersion: 1, channel, ...effectiveCadence(record) })
+}
+
+export function normalizeUpdateCheckState(value, channel = DEFAULT_UPDATE_CHANNEL) {
+  const safeChannel = safeUpdateChannel(channel)
+  return projectChannelRecord(channelRecord(value, safeChannel), safeChannel)
 }
 
 function backoffFor(errorType, consecutiveFailures) {
@@ -94,17 +127,24 @@ export class DesktopUpdateCheckStore {
     return this.now() >= state.nextAutomaticCheckAt
   }
 
-  recordAttempt(channel = DEFAULT_UPDATE_CHANNEL) {
+  recordAttempt(channel = DEFAULT_UPDATE_CHANNEL, attemptId = randomUUID()) {
+    if (!isUpdateAttemptId(attemptId)) throw new TypeError('invalid update attempt id')
     return this.#update(channel, (state, now) => ({
       ...state,
       lastAttemptAt: now,
-      nextAutomaticCheckAt: now + UPDATE_CHECK_SUCCESS_INTERVAL_MS,
+      attempt: { id: attemptId, phase: 'pending' },
       lastDeferralReason: null,
     }))
   }
 
-  recordSuccess(channel = DEFAULT_UPDATE_CHANNEL) {
-    return this.#update(channel, (state, now) => ({
+  abandonAttempt(channel, attemptId) {
+    return this.#update(channel, state => state.attempt?.phase === 'pending' && state.attempt.id === attemptId
+      ? { ...state, attempt: { id: attemptId, phase: 'abandoned' } }
+      : state)
+  }
+
+  recordSuccess(channel = DEFAULT_UPDATE_CHANNEL, attemptId) {
+    return this.#settle(channel, attemptId, (state, now) => ({
       ...state,
       consecutiveFailures: 0,
       lastSuccessAt: now,
@@ -114,9 +154,9 @@ export class DesktopUpdateCheckStore {
     }))
   }
 
-  recordFailure(channel = DEFAULT_UPDATE_CHANNEL, errorType = 'unknown') {
+  recordFailure(channel = DEFAULT_UPDATE_CHANNEL, errorType = 'unknown', attemptId) {
     const safeType = isUpdateFailureType(errorType) ? errorType : 'unknown'
-    return this.#update(channel, (state, now) => {
+    return this.#settle(channel, attemptId, (state, now) => {
       const consecutiveFailures = Math.min(100, state.consecutiveFailures + 1)
       const base = backoffFor(safeType, consecutiveFailures)
       const jitter = Math.floor(base * 0.15 * Math.max(0, Math.min(1, Number(this.random()) || 0)))
@@ -138,18 +178,30 @@ export class DesktopUpdateCheckStore {
     }))
   }
 
+  #settle(channel, attemptId, transform) {
+    if (attemptId !== undefined && !isUpdateAttemptId(attemptId)) throw new TypeError('invalid update attempt id')
+    return this.#update(channel, (state, now) => {
+      const owner = state.attempt
+      if (attemptId !== undefined && (owner?.id !== attemptId || owner.phase === 'abandoned')) return state
+      const id = attemptId ?? owner?.id
+      return { ...transform(state, now), attempt: id ? { id, phase: 'settled' } : undefined }
+    })
+  }
+
   #update(channel, transform) {
-    const safeChannel = CHANNELS.has(channel) ? channel : DEFAULT_UPDATE_CHANNEL
+    const safeChannel = safeUpdateChannel(channel)
     return runOrderedFileTransaction(this.path, async path => {
       const raw = await readCadence(path)
-      const current = normalizeUpdateCheckState(raw, safeChannel)
-      const next = normalizeUpdateCheckState(transform(current, this.now()), safeChannel)
-      const channels = Object.fromEntries(UPDATE_CHANNELS.map(candidate => [
-        candidate,
-        cadenceFields(candidate === safeChannel ? next : normalizeUpdateCheckState(raw, candidate)),
-      ]))
-      await writePrivateJson(path, { schemaVersion: 2, channels })
-      return next
+      const current = channelRecord(raw, safeChannel)
+      const next = transform(current, this.now())
+      if (next !== current) {
+        const channels = Object.fromEntries(UPDATE_CHANNELS.map(candidate => [
+          candidate,
+          fileChannelRecord(candidate === safeChannel ? next : channelRecord(raw, candidate)),
+        ]))
+        await writePrivateJson(path, { schemaVersion: 2, channels })
+      }
+      return projectChannelRecord(next, safeChannel)
     }, { dirMode: 0o700 })
   }
 }

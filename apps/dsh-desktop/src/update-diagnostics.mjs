@@ -56,6 +56,10 @@ const MESSAGE_CODES = [...Object.keys(CODE_TYPES), ...Object.keys(SDK_CODE_ALIAS
 const FIELDS = ['attempt_id', 'stage', 'error_type', 'error_code', 'source_version', 'target_version', 'source', 'source_attempt', 'update_channel', 'timestamp']
 export const UPDATE_DIAGNOSTIC_EVENTS = Object.freeze(['update_result', 'update_available', 'update_downloaded', 'update_install_requested', 'update_error', 'update_completed'])
 
+export function isUpdateAttemptId(id) {
+  return typeof id === 'string' && UUID.test(id)
+}
+
 export function isUpdateFailureType(type) {
   return FAILURE_TYPES.has(type)
 }
@@ -80,7 +84,7 @@ function validErrorFields({ error_type, error_code }) {
 export function validUpdateDiagnostic(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).length === FIELDS.length && FIELDS.every(key => Object.hasOwn(value, key))
-    && typeof value.attempt_id === 'string' && UUID.test(value.attempt_id)
+    && isUpdateAttemptId(value.attempt_id)
     && STAGES.includes(value.stage) && validErrorFields(value)
     && typeof value.source_version === 'string' && VERSION.test(value.source_version)
     && typeof value.target_version === 'string' && (value.target_version === 'unknown' || VERSION.test(value.target_version))

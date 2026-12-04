@@ -234,10 +234,16 @@ export class DesktopUpdateController extends EventEmitter {
     this.#appendDiagnostic(`[updater] checking from ${this.currentVersion}`)
     if (signal.aborted) return false
     this.#recordAttemptCadence('recordAttempt')
+    const pendingCheck = Promise.withResolvers()
+    this.pendingCheck = pendingCheck.promise
     try {
       signal.throwIfAborted()
-      this.pendingCheck = this.updater.checkForUpdates()
-      await this.pendingCheck
+      pendingCheck.resolve(this.updater.checkForUpdates())
+    } catch (error) {
+      pendingCheck.reject(error)
+    }
+    try {
+      await pendingCheck.promise
       return !signal.aborted
     } catch (error) {
       if (this.checking && this.updateAttempt === attempt) await this.#handleError(error)
@@ -247,17 +253,23 @@ export class DesktopUpdateController extends EventEmitter {
     }
   }
 
-  #retryChangedChannel() {
+  #reconcileChangedChannel(resume) {
+    if (!this.checking) return false
     const attempt = this.updateAttempt
-    if (!this.checking || attempt.channel === this.updateChannel) return false
+    if (attempt.deferredOutcome) return true
+    if (attempt.channel === this.updateChannel) return false
+    attempt.deferredOutcome = true
     // electron-updater shares its pending promise. Wait until it releases the old feed.
-    const retry = () => {
+    const reconcile = () => {
       if (!this.checking || this.updateAttempt !== attempt) return
+      attempt.deferredOutcome = false
+      if (attempt.channel === this.updateChannel) return resume()
+      this.#recordAttemptCadence('abandonAttempt')
       this.checking = false
       if (!this.manualCheck) this.#publish({ phase: 'idle', visible: false })
       void this.check({ manual: this.manualCheck })
     }
-    Promise.resolve(this.pendingCheck).then(retry, retry)
+    void Promise.resolve(this.pendingCheck).then(reconcile, reconcile)
     return true
   }
 
@@ -267,7 +279,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleAvailable(info) {
-    if (!this.checking || this.#retryChangedChannel()) return
+    if (!this.checking || this.#reconcileChangedChannel(() => this.#handleAvailable(info))) return
     const { signal } = this.#lifetime
     const attempt = this.updateAttempt
     const decision = evaluateUpdateForChannel({
@@ -323,7 +335,7 @@ export class DesktopUpdateController extends EventEmitter {
   }
 
   async #handleNotAvailable() {
-    if (!this.checking || this.#retryChangedChannel()) return
+    if (!this.checking || this.#reconcileChangedChannel(() => this.#handleNotAvailable())) return
     const manual = this.manualCheck
     this.checking = false
     this.manualCheck = false
@@ -439,7 +451,7 @@ export class DesktopUpdateController extends EventEmitter {
 
   async #handleError(error, forceVisible = false) {
     if (this.status.phase === 'ready' && !this.installing) return
-    if (this.#retryChangedChannel()) return
+    if (this.#reconcileChangedChannel(() => this.#handleError(error, forceVisible))) return
     const recoverInstall = this.installing
     const attemptInProgress = this.checking || this.downloading || recoverInstall
     this.installPreparationAbort?.abort(error)
@@ -535,7 +547,8 @@ export class DesktopUpdateController extends EventEmitter {
 
   #recordAttemptCadence(method, ...argumentsList) {
     // Cadence writes are best effort and never delay an updater transition.
-    if (this.updateAttempt) void this.#schedule(method, this.updateAttempt.channel, ...argumentsList)
+    const attempt = this.updateAttempt
+    if (attempt) void this.#schedule(method, attempt.channel, ...argumentsList, attempt.attemptId)
   }
 
   async #schedule(method, ...argumentsList) {
