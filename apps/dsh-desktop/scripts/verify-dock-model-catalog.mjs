@@ -13,8 +13,22 @@ import { isValueModeCatalogInitiator } from './model-catalog-origin-fixture.mjs'
 
 async function verifyValueModeSetup(page) {
   const preset = page.locator('button[aria-haspopup="menu"][title="选择新任务使用的 Agent 预设"]')
-  await preset.click()
-  await page.getByText('性价比模式', { exact: true }).filter({ visible: true }).last().click()
+  const menuItem = page.getByRole('menuitem').getByText('性价比模式', { exact: true }).filter({ visible: true }).last()
+  const deadline = performance.now() + 30_000
+  // Dismissing a first-run prompt can also close the already-open preset menu.
+  // Reopen it through the public button if that happens during startup.
+  for (;;) {
+    const remaining = deadline - performance.now()
+    assert.ok(remaining > 0, 'Value Mode did not appear in the preset menu')
+    const timeout = Math.min(2_500, remaining)
+    if (await preset.getAttribute('aria-expanded', { timeout }) !== 'true') await preset.click({ timeout })
+    try {
+      await menuItem.click({ timeout })
+      break
+    } catch (error) {
+      if (error.name !== 'TimeoutError' || performance.now() >= deadline) throw error
+    }
+  }
   const guide = page.locator('[data-value-mode-hero-onboarding]')
   const picker = page.locator('[data-value-mode-model-picker]')
   const modelButtons = guide.getByRole('button', { name: /^(更换|选择)$/u })
