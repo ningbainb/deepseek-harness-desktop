@@ -1,31 +1,16 @@
 import { isAlias, isMap, isSeq, parseDocument } from 'yaml'
-import { isMarketSkinId } from './desktop-market-skin-state.mjs'
+import { isMarketSkinId, LEGACY_DESKTOP_SKIN_PACKAGE_PREFIX, legacySkinLoaderId, legacySkinPackagePrefix } from './desktop-market-skin-state.mjs'
 import { somePatchAliasBinding } from './managed-profile-patch.mjs'
 
-const LEGACY_SKIN_PACKAGE_PREFIXES = [
-  '@deepseek-ai/dsh-client-ui-skin-',
-  '@linxin666/dsh-client-ui-skin-',
-]
-
-function legacyPackagePrefix(name) {
-  if (typeof name !== 'string') return undefined
-  return LEGACY_SKIN_PACKAGE_PREFIXES.find(prefix => name.startsWith(prefix) && name !== prefix + 'center')
-}
-
 export function isRetiredLegacySkinPackage(name) {
-  return legacyPackagePrefix(name) !== undefined
+  return legacySkinPackagePrefix(name) !== undefined
 }
 
 function legacyPackageSkinId(name) {
-  const prefix = legacyPackagePrefix(name)
+  const prefix = legacySkinPackagePrefix(name)
   if (!prefix) return undefined
   const id = name.slice(prefix.length)
   return /^[a-z0-9-]+$/u.test(id) ? id : undefined
-}
-
-function legacyLoaderSkinId(id) {
-  const skin = typeof id === 'string' ? /^ui-skin-([a-z0-9-]+)$/u.exec(id)?.[1] : undefined
-  return skin !== 'center' ? skin : undefined
 }
 
 function patchEntries(source) {
@@ -62,12 +47,12 @@ export function legacySkinSelection(source) {
   }
   const enabledIds = new Set()
   for (const { row } of rows) {
-    const id = legacyLoaderSkinId(row.get('id'))
+    const id = legacySkinLoaderId(row.get('id'))
     if (id && row.get('disabled') !== true) enabledIds.add(id)
   }
   if (enabledIds.size !== 1) return undefined
   const [skinId] = enabledIds
-  return { packageName: LEGACY_SKIN_PACKAGE_PREFIXES[1] + skinId, skinId }
+  return { packageName: LEGACY_DESKTOP_SKIN_PACKAGE_PREFIX + skinId, skinId }
 }
 
 function sequenceItemToken(entry, type) {
@@ -184,7 +169,7 @@ export function stripLegacySkinLoaderRows(source) {
     const { row, sequence } = entry
     if (!bySequence.has(sequence)) bySequence.set(sequence, [])
     bySequence.get(sequence).push(entry)
-    if (legacyPackageSkinId(row.get('name')) || legacyLoaderSkinId(row.get('id'))) retired.add(entry)
+    if (legacyPackageSkinId(row.get('name')) || legacySkinLoaderId(row.get('id'))) retired.add(entry)
   }
   if (!retired.size) return source
 

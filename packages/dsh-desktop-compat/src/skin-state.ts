@@ -133,7 +133,7 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
       throw new Error(`desktopSkinState: no market loader id for ${name}`)
     }
     const text = readText(this.patchPath)
-    const rows = readMarketSkinState(text)
+    const rows = readMarketSkinState(text, { managedOnly: true })
     for (const id of rows.keys()) rows.set(id, true)
     for (const themeName of themeNames) {
       if (!wiredPackages.has(themeName)) continue

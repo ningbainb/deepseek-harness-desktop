@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "desktopVersion": "6.2.0",
   "upstreamVersion": "0.2.3-alpha.2",
-  "lockfileSha256": "1d0e5043c3f6fd5f0ef274dbe4d178c60895ea2cc8f949b5a3889e74a0e301c8",
+  "lockfileSha256": "6be4cf6914ef1b1c64b5e005f7f43b848249fb373e9a570a60fbde2e38ea5d55",
   "policy": {
     "controlledImportPrefixes": [
       "shared/host/presets/preset-registry.ts",
@@ -19235,12 +19235,6 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/skin-state.spec.ts",
-      "line": 21,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "packages/dsh-desktop-compat/tests/skin-state.spec.ts",
       "line": 22,
       "operation": "profileDir"
     },
@@ -19253,13 +19247,19 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/skin-state.spec.ts",
-      "line": 28,
+      "line": 24,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/skin-state.spec.ts",
-      "line": 34,
+      "line": 29,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "packages/dsh-desktop-compat/tests/skin-state.spec.ts",
+      "line": 35,
       "operation": "profileDir"
     },
     {

@@ -1513,6 +1513,7 @@
         "legacy-skin-migration-preserves-home-and-profile-aliases-and-effective-override-order",
         "startup-preserves-unchanged-market-skin-patch-position-and-later-user-overrides",
         "startup-market-skin-migration-keeps-existing-override-order-when-new-rows-are-imported",
+        "explicit-market-skin-selection-preserves-authored-yaml-rows-and-aliases",
         "draft-close-guard",
         "centered-on-open",
         "synchronized-theme",

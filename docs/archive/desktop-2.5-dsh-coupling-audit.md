@@ -4,7 +4,7 @@ Authoritative Desktop version: 6.2.0.
 
 Stable DSH package version: 0.2.3-alpha.2.
 
-Lockfile SHA-256: `1d0e5043c3f6fd5f0ef274dbe4d178c60895ea2cc8f949b5a3889e74a0e301c8`.
+Lockfile SHA-256: `6be4cf6914ef1b1c64b5e005f7f43b848249fb373e9a570a60fbde2e38ea5d55`.
 
 Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.
 
@@ -2813,11 +2813,11 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-desktop-compat/tests/connector-registry.spec.ts | 566 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 303 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 304 | DSH_PROFILE |
-| profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 21 | profileDir |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 22 | profileDir |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 23 | profileDir |
-| profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 28 | profileDir |
-| profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 34 | profileDir |
+| profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 24 | profileDir |
+| profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 29 | profileDir |
+| profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 35 | profileDir |
 | profile-home | packages/dsh-desktop-compat/tests/web-change-watch-tool.spec.ts | 21 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/web-change-watch-tool.spec.ts | 22 | DSH_PROFILE |
 | profile-home | packages/dsh-doc-ingest/src/host/document.ts | 42 | DSH_HOME |

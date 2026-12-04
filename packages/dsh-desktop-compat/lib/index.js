@@ -16,6 +16,7 @@ import { Service, symbols } from "@deepseek-ai/cordis";
 import { BlockList, isIP } from "node:net";
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
+import { isMap, isScalar, isSeq, parseDocument } from "yaml";
 import { spawn } from "node:child_process";
 import { ToolExecutionPipeline } from "@deepseek-ai/dsh-tools/pipeline";
 import { fileURLToPath } from "node:url";
@@ -3629,59 +3630,103 @@ function managedSections(text, recoverIncomplete) {
 	closeIncomplete();
 	return sections;
 }
-/** @param {string} line */
-function readMarketSkinRowId(line) {
-	const id = /^-[ \t]+id:[ \t]*(["']?)([A-Za-z0-9._/@-]+)\1(?:[ \t]+#.*)?[ \t]*$/u.exec(line)?.[2];
-	return id !== void 0 && isMarketSkinId(id) ? id : void 0;
+const LEGACY_SKIN_PREFIXES = ["@deepseek-ai/dsh-client-ui-skin-", "@linxin666/dsh-client-ui-skin-"];
+/** @param {unknown} name */
+function legacySkinPackagePrefix(name) {
+	if (typeof name !== "string") return void 0;
+	return LEGACY_SKIN_PREFIXES.find((prefix) => name.startsWith(prefix) && name !== prefix + "center");
 }
-/** Read plain top-level disabled overrides from one managed market payload. @param {string} source */
-function readMarketSkinRows(source) {
-	/** @type {Map<string, boolean>} */
-	const rows = /* @__PURE__ */ new Map();
-	/** @type {string | undefined} */
-	let id;
-	/** @type {boolean | undefined} */
-	let disabled;
-	let fieldIndent = Infinity;
-	let named = false;
-	const commit = () => {
-		if (id !== void 0 && !named && disabled !== void 0) rows.set(id, disabled);
+/** @param {unknown} id */
+function legacySkinLoaderId(id) {
+	const skin = typeof id === "string" ? /^ui-skin-([a-z0-9-]+)$/u.exec(id)?.[1] : void 0;
+	return skin !== "center" ? skin : void 0;
+}
+/** @param {unknown} node */
+function scalarValue(node) {
+	return isScalar(node) && !node.tag ? node.value : void 0;
+}
+/** @param {unknown} node */
+function plainScalar(node) {
+	return isScalar(node) && !node.anchor ? scalarValue(node) : void 0;
+}
+/** @param {unknown} row */
+function retiredSkinInsert(row) {
+	if (!isMap(row) || row.anchor || row.tag || row.items.length !== 1 || plainScalar(row.items[0].key) !== "insert") return false;
+	const items = row.items[0].value;
+	if (!isSeq(items) || items.anchor || items.tag || items.items.length !== 1) return false;
+	const item = items.items[0];
+	if (!isMap(item) || item.anchor || item.tag || item.items.length !== 2 || item.items.some((pair) => typeof plainScalar(pair.key) !== "string")) return false;
+	const name = plainScalar(item.get("name", true));
+	const id = plainScalar(item.get("id", true));
+	if (typeof name !== "string" || typeof id !== "string") return false;
+	const prefix = legacySkinPackagePrefix(name);
+	return prefix !== void 0 && legacySkinLoaderId(id) === name.slice(prefix.length);
+}
+/** @param {string} text */
+function readPatch(text) {
+	const { contents, errors } = parseDocument(text);
+	if (errors.length || contents !== null && !isSeq(contents)) throw new Error("desktopSkinState: profile patch must be a valid YAML sequence");
+	return contents;
+}
+/** @param {string} suffix */
+function needsScalarBoundary(suffix) {
+	return /^(?:[ \t]*\r?\n|[ \t]+#)/u.test(suffix);
+}
+/** @param {string} text @param {number} start @param {number} end */
+function ownedRowEdit(text, start, end) {
+	if (text[end - 1] === "\n") return {
+		start,
+		end,
+		comment: needsScalarBoundary(text.slice(end)) ? text[end - 2] === "\r" ? "#\r\n" : "#\n" : ""
 	};
-	for (const line of source.split(/\r?\n/u)) {
-		const content = line.trim();
-		if (!content || content.startsWith("#")) continue;
-		const indent = /^[ \t]*/u.exec(line)?.[0].length ?? 0;
-		if (indent === 0) {
-			commit();
-			id = readMarketSkinRowId(line);
-			fieldIndent = Infinity;
-			disabled = void 0;
-			named = false;
-		} else if (id !== void 0 && indent <= fieldIndent) {
-			if (indent < fieldIndent) {
-				fieldIndent = indent;
-				disabled = void 0;
-				named = false;
-			}
-			const field = /^(["']?)([A-Za-z][\w-]*)\1[ \t]*:[ \t]*(.*)$/u.exec(content);
-			if (!field) continue;
-			if (field[2] === "name") named = true;
-			if (field[2] === "disabled" && disabled === void 0) {
-				const value = /^(true|false)(?:[ \t]+#.*)?[ \t]*$/u.exec(field[3])?.[1];
-				if (value !== void 0) disabled = value === "true";
-			}
-		}
-	}
-	commit();
-	return rows;
-}
-/** @param {string} text @param {{recoverIncomplete?: boolean}} [options] */
-function readMarketSkinState(text, { recoverIncomplete = false } = {}) {
-	return committedRows(text, managedSections(text, recoverIncomplete));
+	const nextLine = text.indexOf("\n", end);
+	const lineEnd = nextLine === -1 ? text.length : nextLine;
+	const tail = text.slice(end, lineEnd).trim();
+	if (tail && !tail.startsWith("#")) return void 0;
+	const newline = text[lineEnd - 1] === "\r" ? "\r\n" : "\n";
+	return {
+		start,
+		end: nextLine === -1 ? lineEnd : lineEnd + 1,
+		comment: (tail || "#") + newline
+	};
 }
 /** @param {string} text @param {ReturnType<typeof managedSections>} sections */
-function committedRows(text, sections) {
-	return new Map(sections.flatMap((section) => section.bodyEnd === void 0 ? [] : [...readMarketSkinRows(text.slice(section.bodyStart, section.bodyEnd))]));
+function marketRows(text, sections) {
+	const groups = new Map(sections.map((section) => [section, {
+		selections: [],
+		edits: []
+	}]));
+	if (groups.size === 0) return groups;
+	const sequence = readPatch(text);
+	if (!sequence || sequence.flow) return groups;
+	let sectionIndex = 0;
+	for (const row of sequence.items) {
+		if (!isMap(row) || !row.range) continue;
+		const start = text.lastIndexOf("\n", row.range[0] - 1) + 1;
+		while (sectionIndex < sections.length && sections[sectionIndex].end <= start) sectionIndex++;
+		const section = sections[sectionIndex];
+		if (section?.bodyEnd === void 0 || start < section.bodyStart || row.range[1] > section.bodyEnd) continue;
+		const group = groups.get(section);
+		if (!group) continue;
+		const idNode = row.get("id", true);
+		const disabledNode = row.get("disabled", true);
+		const id = scalarValue(idNode);
+		const disabled = scalarValue(disabledNode);
+		const recognized = row.items.length === 2 && typeof plainScalar(idNode) === "string" && typeof plainScalar(disabledNode) === "boolean" && row.items.every((pair) => typeof plainScalar(pair.key) === "string") && typeof id === "string" && (isMarketSkinId(id) || legacySkinLoaderId(id) !== void 0);
+		const edit = !row.anchor && !row.tag && /^-[ \t]*$/u.test(text.slice(start, row.range[0])) && (recognized || retiredSkinInsert(row)) ? ownedRowEdit(text, start, row.range[1]) : void 0;
+		const managed = edit !== void 0 && edit.end <= section.bodyEnd;
+		if (managed) group.edits.push(edit);
+		if (typeof id === "string" && isMarketSkinId(id) && typeof disabled === "boolean" && !row.has("name")) group.selections.push({
+			override: [id, disabled],
+			managed
+		});
+	}
+	return groups;
+}
+/** @param {string} text @param {{recoverIncomplete?: boolean, managedOnly?: boolean}} [options] */
+function readMarketSkinState(text, { recoverIncomplete = false, managedOnly = false } = {}) {
+	const groups = marketRows(text, managedSections(text, recoverIncomplete));
+	return new Map([...groups.values()].flatMap(({ selections }) => selections.filter((selection) => !managedOnly || selection.managed).map((selection) => selection.override)));
 }
 /** @param {string} id */
 function renderId(id) {
@@ -3691,36 +3736,55 @@ function renderId(id) {
 function renderRows(rows) {
 	return [...rows].filter(([id]) => isMarketSkinId(id)).sort(([left], [right]) => left.localeCompare(right)).map(([id, disabled]) => `- id: ${renderId(id)}\n  disabled: ${disabled ? "true" : "false"}`).join("\n");
 }
+/** @param {string} text */
+function withoutEmptyRoot(text) {
+	const root = readPatch(text);
+	if (!root?.flow || root.items.length || !root.range || root.anchor || root.tag) return text;
+	return text.slice(0, root.range[0]) + text.slice(root.range[1]);
+}
 /** @param {string} text @param {string} content */
 function appendMarketSection(text, content) {
 	if (!content) return text;
-	const retained = text.replace(/^\[\][ \t]*(?:\r?\n|$)/gmu, "");
+	const retained = text;
 	return `${retained}${retained && !retained.endsWith("\n") ? "\n" : ""}${MARKET_SKIN_STATE_START}\n${content}\n${MARKET_SKIN_STATE_END}\n`;
-}
-/** @param {string} text @param {ReturnType<typeof managedSections>} sections */
-function removeSections(text, sections) {
-	let retained = "";
-	let offset = 0;
-	for (const section of sections) {
-		retained += text.slice(offset, section.start);
-		if (section.bodyEnd === void 0) retained += text.slice(section.start, section.end).endsWith("\r\n") ? "#\r\n" : "#\n";
-		offset = section.end;
-	}
-	return retained + text.slice(offset);
 }
 /** @param {string} text @param {ReadonlyMap<string, boolean>} rows */
 function replaceMarketSkinState(text, rows) {
-	return appendMarketSection(removeSections(text, managedSections(text, false)), renderRows(rows));
+	const groups = marketRows(text, managedSections(text, false));
+	let retained = "";
+	let offset = 0;
+	for (const [section, { edits }] of groups) {
+		let body = "";
+		let from = section.bodyStart;
+		for (const { start, end, comment } of edits) {
+			body += text.slice(from, start) + comment;
+			from = end;
+		}
+		body += text.slice(from, section.bodyEnd);
+		retained += text.slice(offset, section.start);
+		const newline = text.slice(section.bodyStart - 2, section.bodyStart) === "\r\n" ? "\r\n" : "\n";
+		if (body.split("\n").some((line) => line.trim() && !line.trimStart().startsWith("#"))) retained += "#" + newline + body + "#" + newline;
+		else if (section.start > 0 && needsScalarBoundary(text.slice(section.end))) retained += "#" + newline;
+		offset = section.end;
+	}
+	retained += text.slice(offset);
+	const content = renderRows(rows);
+	const next = content ? appendMarketSection(withoutEmptyRoot(retained), content) : retained;
+	readPatch(next);
+	return next;
 }
 /** @param {string} text @param {Iterable<string>} ids */
 function appendDisabledMarketSkinRows(text, ids) {
 	const sections = managedSections(text, false);
-	const current = committedRows(text, sections);
+	const current = new Set([...marketRows(text, sections).values()].flatMap((group) => group.selections.map((row) => row.override[0])));
 	const additions = new Map([...new Set(ids)].filter((id) => isMarketSkinId(id) && !current.has(id)).map((id) => [id, true]));
 	if (additions.size === 0) return text;
-	const closing = sections.at(-1)?.bodyEnd;
-	if (closing === void 0) return appendMarketSection(text, renderRows(additions));
-	return `${text.slice(0, closing)}${renderRows(additions)}\n${text.slice(closing)}`;
+	const source = withoutEmptyRoot(text);
+	const closing = source === text ? sections.at(-1)?.bodyEnd : void 0;
+	const rows = renderRows(additions);
+	const next = closing === void 0 ? appendMarketSection(source, rows) : `${text.slice(0, closing)}${rows}\n${text.slice(closing)}`;
+	readPatch(next);
+	return next;
 }
 //#endregion
 //#region src/skin-state.ts
@@ -3829,7 +3893,7 @@ var DesktopSkinStateStore = class {
 		const targetId = this.loaderId(name, entryList);
 		if (targetId === null || !isMarketSkinId(targetId)) throw new Error(`desktopSkinState: no market loader id for ${name}`);
 		const text = readText(this.patchPath);
-		const rows = readMarketSkinState(text);
+		const rows = readMarketSkinState(text, { managedOnly: true });
 		for (const id of rows.keys()) rows.set(id, true);
 		for (const themeName of themeNames) {
 			if (!wiredPackages.has(themeName)) continue;

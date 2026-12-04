@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
+import { parse } from 'yaml'
 import { replaceMarketSkinState } from '../src/desktop-market-skin-state.mjs'
 import {
   DesktopSkinStateStore,
@@ -78,6 +79,69 @@ describe('desktop skin state', () => {
 
     const written = readFileSync(patch, 'utf8')
     expect(written.lastIndexOf('disabled: false')).toBeGreaterThan(written.indexOf('disabled: true'))
+  })
+
+  it('preserves authored rows inside market sections when activating or clearing a theme', () => {
+    const { patch, store } = fixture()
+    const mixedSetting = [
+      '- id: solarized',
+      '  disabled: false',
+      '  config: {palette: custom}',
+    ].join('\n')
+    const unrelated = [
+      '- id: independent-plugin',
+      '  disabled: true',
+      '  config: &userConfig {note: retained}',
+    ].join('\n')
+    const linkedSetting = '- id: another-plugin\n  config: *userConfig\n'
+    const original = [
+      SKIN_STATE_START,
+      '- id: liquid-glass',
+      '  disabled: true',
+      mixedSetting,
+      unrelated,
+      SKIN_STATE_END,
+      linkedSetting,
+    ].join('\n')
+    writeFileSync(patch, original)
+
+    store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass', 'dsh-solarized'], [])
+
+    const updated = readFileSync(patch, 'utf8')
+    expect(updated).toContain(mixedSetting)
+    expect(updated).toContain(unrelated)
+    expect(updated).toContain(linkedSetting)
+    expect(parse(updated).find((row: { id: string }) => row.id === 'another-plugin')?.config).toEqual({ note: 'retained' })
+    expect(store.disabledNames(['dsh-liquid-glass', 'dsh-solarized'], [])).toEqual(new Set(['dsh-solarized']))
+    expect(updated.match(/- id: independent-plugin/gu)).toHaveLength(1)
+    expect(updated.indexOf(linkedSetting)).toBeGreaterThan(updated.indexOf(unrelated))
+    expect(updated).not.toContain('- id: liquid-glass\n  disabled: true')
+    const cleared = replaceMarketSkinState(updated, new Map())
+    expect(cleared).toContain(mixedSetting)
+    expect(cleared).toContain(unrelated)
+    expect(cleared).toContain(linkedSetting)
+    expect(cleared).not.toContain(SKIN_STATE_START)
+  })
+
+
+  it('clears historical loader rows while retaining authored rows with a similar ID', () => {
+    const original = [
+      SKIN_STATE_START,
+      '- id: ui-skin-xp',
+      '  disabled: true',
+      '- id: ui-skin-center',
+      '  disabled: false',
+      '- id: ui-skin-qq98',
+      '  disabled: true',
+      '  config: {source: user}',
+      SKIN_STATE_END,
+      '',
+    ].join('\n')
+
+    expect(parse(replaceMarketSkinState(original, new Map()))).toEqual([
+      { id: 'ui-skin-center', disabled: false },
+      { id: 'ui-skin-qq98', disabled: true, config: { source: 'user' } },
+    ])
   })
 
   it('accepts a market theme wired only through profile dependencies', () => {
@@ -181,7 +245,11 @@ describe('desktop skin state', () => {
 
     store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])
 
-    expect(readFileSync(patch, 'utf8')).not.toMatch(/^- id: nested-(?:addon|config)$/mu)
+    const updated = readFileSync(patch, 'utf8')
+    const [retained, market] = updated.split(SKIN_STATE_START)
+    expect(retained).toContain('- insert:\n    - id: nested-addon\n      disabled: false')
+    expect(retained).toContain('- id: nested-config\n  "config":\n    disabled: true')
+    expect(market).not.toMatch(/^- id: nested-(?:addon|config)$/mu)
   })
 
   it('replaces an empty YAML list instead of appending a second root value', () => {
@@ -193,6 +261,67 @@ describe('desktop skin state', () => {
     const content = readFileSync(patch, 'utf8')
     expect(content).not.toContain('[]')
     expect(content).toContain('- id: liquid-glass\n  disabled: true')
+  })
+
+  it.each(['[]', '[] # retain inline note', '[ ]', '--- []'])(
+    'validates a default added to the empty list %s inside an old market section',
+    empty => {
+      const { patch, store } = fixture()
+      writeFileSync(patch, [SKIN_STATE_START, '# Keep this note.', empty, SKIN_STATE_END, ''].join('\n'))
+
+      store.migrateLegacy(['dsh-liquid-glass'], [])
+
+      const updated = readFileSync(patch, 'utf8')
+      expect(updated).toContain('# Keep this note.')
+      if (empty.includes('#')) expect(updated).toContain('# retain inline note')
+      expect(parse(updated)).toEqual([{ id: 'liquid-glass', disabled: true }])
+    },
+  )
+
+  it('keeps an authored mixed row as an existing selection when migrating defaults', () => {
+    const { patch, store } = fixture()
+    const original = [SKIN_STATE_START, '- id: liquid-glass', '  disabled: false',
+      '  config: {palette: custom}', SKIN_STATE_END, ''].join('\n')
+    writeFileSync(patch, original)
+
+    store.migrateLegacy(['dsh-liquid-glass'], [])
+
+    expect(readFileSync(patch, 'utf8')).toBe(original)
+    expect(store.disabledNames(['dsh-liquid-glass'], [])).toEqual(new Set())
+    writeFileSync(patch, original.replace('disabled: false', 'disabled: true'))
+    expect(store.disabledNames(['dsh-liquid-glass'], [])).toEqual(new Set(['dsh-liquid-glass']))
+  })
+
+  it('keeps a block scalar and the adjacent flow-row note unchanged when clearing', () => {
+    const original = [
+      SKIN_STATE_START, '- id: user-option', '  config: |+', '    retained',
+      '- {id: liquid-glass, disabled: true}    # keep adjacent note', SKIN_STATE_END, '',
+    ].join('\n')
+    const updated = replaceMarketSkinState(original, new Map())
+
+    expect(parse(updated)).toEqual([{ id: 'user-option', config: 'retained\n' }])
+    expect(updated).toContain('\n# keep adjacent note\n')
+  })
+
+  it.each(['\n', '\r\n'])('keeps a block scalar separate from an indented blank line when clearing (%j)', newline => {
+    const original = [
+      SKIN_STATE_START, '- id: user-option', '  config: |+', '    retained',
+      '- id: liquid-glass', '  disabled: true', '    ', SKIN_STATE_END, '',
+    ].join(newline)
+    const updated = replaceMarketSkinState(original, new Map())
+
+    expect(parse(updated)).toEqual(parse(original).slice(0, 1))
+  })
+
+  it.each(['    ', '    # authored'])('keeps the block scalar before a cleared section unchanged (%j)', trailingLine => {
+    const original = [
+      '- id: user-option', '  config: |+', '    retained',
+      SKIN_STATE_START, '- id: liquid-glass', '  disabled: true', SKIN_STATE_END, trailingLine, '',
+    ].join('\n')
+    const updated = replaceMarketSkinState(original, new Map())
+
+    expect(updated).toContain('\n' + trailingLine + '\n')
+    expect(parse(updated)).toEqual(parse(original).slice(0, 1))
   })
 
   it('drops a bare empty list even when comments surround it', () => {
