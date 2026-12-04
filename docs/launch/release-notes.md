@@ -17,8 +17,8 @@
 
 #### 隐私与权限
 
-- 默认禁止额外的 Session Log 随模型请求上传。用户主动发给所选模型的消息、附件及必要上下文仍按正常请求流程处理。
-- 默认关闭对话内容检测 DLP、敏感路径读取确认和严格离线模式。旧版自动写入且无人修改的默认值按新默认迁移，已有显式选择继续保留。
+- 延续 6.1.0 的默认设置，额外 Session Log 不随模型请求上传，严格离线模式默认关闭。用户主动发给所选模型的消息、附件及必要上下文仍按正常请求流程处理。
+- 6.2.0 将对话内容检测 DLP 和敏感路径读取确认改为按需启用。旧版自动写入且无人修改的默认值按新默认迁移，已有显式选择继续保留。
 - 环境变量名、代码里的环境变量引用和示例凭据占位符减少误报。开启保护后，已许可的后台 ACP 请求可以先遮盖敏感片段再继续。
 - 主动启用提醒或可逆脱敏时，无法交互确认的 ACP 路径仍使用遮盖后的结果。可逆脱敏在本地恢复回复里的占位符。
 - 隐私设置以 Runtime 实际应用和 Electron 读回为准。设置失败恢复上一份已生效策略，进程中断后只还原仍属于该次修改的字段。
@@ -71,6 +71,8 @@
 ### 验证
 
 Windows 定向验收通过 112 项隐私测试、217 项诊断与插件恢复回归，以及 54 项版本与发行说明测试。源码 Electron 使用本机模型夹具验证默认配置、主动输入、会话日志字段、保护设置变更和中断恢复。各平台的正式安装和发布由原生流水线分别验收。
+
+Runtime 支持矩阵的 `verifiedAt` 沿用锁定的上游 Runtime 和 SDK 的既有证据日期。6.2.0 的 Desktop 核验以本节及对应平台的发布记录为准。 [6.1.0 的历史验收](release-notes-6.1.0.md)
 
 ### 下载与校验
 
@@ -191,7 +193,7 @@ Desktop 6.2.0 focuses on reliability since the published 6.1.0 release. It revis
 
 ### Fixes and improvements since 6.1.0
 
-- **Privacy and permissions** Session-log uploads, conversation DLP, sensitive-path read prompts and strict offline mode are off by default. Explicit user preferences are retained. Enabled protection can redact unattended ACP requests and restore placeholders locally. Interrupted settings changes recover the last applied policy. Offline exceptions follow the active provider configuration.
+- **Privacy and permissions** Conversation DLP and sensitive-path read prompts are now opt-in. Session-log uploads and strict offline mode continue to default to off. Explicit user preferences are retained. Enabled protection can redact unattended ACP requests and restore placeholders locally. Interrupted settings changes recover the last applied policy. Offline exceptions follow the active provider configuration.
 - **Models and sessions** Desktop and mobile share model selection rules. Settings save only the fields users edited. Value Mode saves its choices together. ACP cancellation and streaming responses retain the correct turn owner.
 - **Plugins and presets** Registry concurrency, response sizes and cache usage are bounded across plugin operations. Preset candidates match exact versions and integrity before staging. Abandoned stages release their resources while published changes keep rollback archives.
 - **Recovery and diagnostics** Recovery snapshots read the manifest and lockfile as one published pair. Export reads already committed records without a writer lock, preserves available evidence on partial failures, and never refreshes a compatibility lock. Dock progress and system notification delivery cannot abort a transaction.
@@ -202,6 +204,8 @@ Desktop 6.2.0 focuses on reliability since the published 6.1.0 release. It revis
 ### Verification
 
 Focused Windows verification passed 112 privacy tests, 217 diagnostics and plugin recovery tests, and 54 version and release-note tests. Source Electron used a local model fixture to check intentional input, session-log fields, privacy policy changes, and interrupted policy recovery. The native release workflow supplies formal installation and release evidence for each platform.
+
+The Runtime support matrix retains the `verifiedAt` date of the existing pinned upstream Runtime and SDK evidence. This section and the platform release records track verification of Desktop 6.2.0. [6.1.0 verification history](release-notes-6.1.0.md)
 
 ### Download and verification
 
