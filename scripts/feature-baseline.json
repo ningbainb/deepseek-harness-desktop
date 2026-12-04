@@ -1346,6 +1346,7 @@
         "update-attempt-receipt-correlation",
         "product-analytics-profile-identity-is-stable-across-concurrent-initialization",
         "update-completion-receipt-is-consumed-once-without-removing-newer-requests",
+        "committed-update-receipt-survives-lock-cleanup-errors",
         "update-telemetry-remains-active-until-exit",
         "telemetry-drain-honors-consent-and-update-and-shutdown-deadlines",
         "desktop-and-worker-telemetry-share-batch-event-and-utf8-byte-limits",

@@ -138,3 +138,36 @@ test('receipt validates versions before writing fixed fields', async (context) =
     'updatedAt',
   ])
 })
+
+test('receipt lock cleanup preserves committed results and the original deletion error', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-receipt-lock-cleanup-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const path = join(root, 'receipt.json')
+  const lockPath = `${path}.lock`
+  const cleanupError = new Error('lock cleanup failed')
+  const deletionError = new Error('receipt deletion failed')
+  const cleanupErrors = []
+  const store = new UpdateAnalyticsReceiptStore({ path, onLockCleanupError: error => cleanupErrors.push(error) })
+  const realRm = fsPromises.rm
+  let failDeletion = false
+  const removal = t.mock.method(fsPromises, 'rm', async (target, options) => {
+    if (target === path && failDeletion) throw deletionError
+    await realRm(target, options)
+    if (target === lockPath) throw cleanupError
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.equal(await store.recordInstallRequested({ sourceVersion: '6.0.0', targetVersion: '6.0.2' }), true)
+    failDeletion = true
+    await assert.rejects(store.consumeCompleted('6.0.2'), error => error === deletionError)
+    failDeletion = false
+    const receipt = await store.consumeCompleted('6.0.2', { withReceipt: true })
+    assert.equal(receipt.sourceVersion, '6.0.0')
+    assert.equal(await store.consumeCompleted('6.0.2'), false)
+    await assert.rejects(access(path), { code: 'ENOENT' })
+    assert.deepEqual(cleanupErrors, [cleanupError, cleanupError, cleanupError])
+  } finally {
+    removal.mock.restore()
+    syncBuiltinESMExports()
+  }
+})

@@ -263,6 +263,7 @@
 | 修复结果与插件归档快照 | 修复流程或归档服务定义字段，immutable-snapshot.mjs 生成只读副本 | 支持由普通记录、数组和标量组成的数据。测试验证嵌套对象身份、深冻结和源对象可修改性。 |
 | 可选文件 | read-file-if-present.mjs | 路径缺失返回 undefined，其他错误向上传播。调用方决定读取 Buffer 或 UTF-8 文本、是否解析以及损坏后的恢复策略。 |
 | 私有桌面 JSON | atomic-write-adapter.mjs 的 writePrivateJson | 使用相同编码、文件权限 0600、创建目录权限 0700 的状态存储共用该入口。各状态所有者负责字段及读写时机，适配器提供同路径排序、文件锁和原子发布。 |
+| 应用内升级完成回执 | update-analytics-receipt.mjs | 写入和消费共用桌面锁结果处理。消费在已有本地队列内预读，再持锁比对原字节；已写入或已删除的结果在解锁失败时仍有效。 |
 | 其他已迁移文件 | 对应的状态所有者调用适配器的 writeFileAtomic | 窗口偏好、profile 和连接器目录缓存沿用默认文件权限 0666 再应用 umask。网关、更新偏好、连接器状态/密文与 QQ 配置明确指定 0600。保持现有目录创建规则和序列化字节。 |
 | 模型目录与设置选项目录 | value-mode 的 model-catalog 和 web-ui-settings 的 plugin-options-directory | 视图和加载器从数据所有者取得同一契约。原有视图子路径继续导出公开类型。 |
 | Git 分支选择器 | dsh-git-graph 的 BranchChip 与 slot-contracts | 工具栏使用当前会话的工作区。切换、创建、搜索分支和打开图谱沿用原宿主接口。历史源码类型仍从原位置导出。 |

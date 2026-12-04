@@ -867,6 +867,9 @@ export async function startElectronApp(metadata) {
   })
   const updateAnalyticsReceiptStore = new UpdateAnalyticsReceiptStore({
     path: join(userData, 'update-analytics-receipt.json'),
+    onLockCleanupError: error => logStore.append(
+      `[telemetry] update receipt lock cleanup failed: ${error instanceof Error ? error.name : 'unknown'}`,
+    ),
   })
   let completedInAppUpdate = false
   if (productTelemetry.enabled) {

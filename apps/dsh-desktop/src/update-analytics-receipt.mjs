@@ -1,5 +1,5 @@
 import { rm } from 'node:fs/promises'
-import { runOrderedFileOperation, runOrderedFileTransaction, withFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
+import { runOrderedFileOperation, runOrderedFileTransaction, withWritableFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
 import { readFileIfPresent } from './read-file-if-present.mjs'
 import { validUpdateDiagnostic } from './update-diagnostics.mjs'
 
@@ -50,12 +50,15 @@ function parseReceipt(text) {
 }
 
 export class UpdateAnalyticsReceiptStore {
-  constructor({ path, now = () => new Date() } = {}) {
+  #onLockCleanupError
+
+  constructor({ path, now = () => new Date(), onLockCleanupError } = {}) {
     if (typeof path !== 'string' || path.length === 0 || typeof now !== 'function') {
       throw new TypeError('update analytics receipt path and clock are required')
     }
     this.path = path
     this.now = now
+    this.#onLockCleanupError = onLockCleanupError
   }
 
   recordInstallRequested({ sourceVersion, targetVersion, update } = {}) {
@@ -77,7 +80,7 @@ export class UpdateAnalyticsReceiptStore {
         ...(hasDiagnostic ? { update } : {}),
       })
       return true
-    }, { dirMode: 0o700 })
+    }, { dirMode: 0o700, isCommitted: Boolean, onLockCleanupError: this.#onLockCleanupError })
   }
 
   consumeCompleted(currentVersion, { withReceipt = false } = {}) {
@@ -87,11 +90,11 @@ export class UpdateAnalyticsReceiptStore {
       const receipt = parseReceipt(text)
       if (receipt?.targetVersion !== currentVersion) return false
       // A concurrent install may publish a different receipt for the same version.
-      return withFileLock(path, async () => {
+      return withWritableFileLock(path, async () => {
         if (await readReceiptFile(path) !== text) return false
         await rm(path, { force: true })
         return withReceipt ? receipt : true
-      })
+      }, { createParent: false, isCommitted: Boolean, onLockCleanupError: this.#onLockCleanupError })
     })
   }
 }
