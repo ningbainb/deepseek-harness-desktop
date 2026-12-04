@@ -1,3 +1,5 @@
+import { SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
+
 export const DESKTOP_V41_MIGRATION_VERSION = 'desktop-v4.1.0'
 export const DESKTOP_V42_MIGRATION_VERSION = 'desktop-v4.2.0'
 export const DESKTOP_V53_MIGRATION_VERSION = 'desktop-v5.3.0'
@@ -17,7 +19,7 @@ export const DESKTOP_V41_BACKUP_FILES = Object.freeze([
 export const DESKTOP_V42_BACKUP_FILES = Object.freeze([
   'settings.yaml',
   'desktop-control-center.json',
-  'skin-center-active.json',
+  SKIN_CENTER_ACTIVE_FILENAME,
   'profiles/desktop/package.json',
   'profiles/desktop/cordis.yml',
   'profiles/desktop/cordis.patch.yml',

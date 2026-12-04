@@ -1518,6 +1518,7 @@
         "startup-market-skin-migration-keeps-existing-override-order-when-new-rows-are-imported",
         "explicit-market-skin-selection-preserves-authored-yaml-rows-and-aliases",
         "legacy-market-skin-writes-respect-desktop-profile-locks-across-processes",
+        "market-skin-keeps-v2-background-and-restores-owned-profile-on-selection-write-failure",
         "draft-close-guard",
         "centered-on-open",
         "synchronized-theme",

@@ -4,7 +4,8 @@ import { basename, dirname, join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { FileLockError } from '@deepseek-ai/dsh-atomic-write'
 import { appendDisabledMarketSkinRows, isMarketSkinId, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
-import { HOME_PATCH_PUBLICATION_FILENAME, PROFILE_PATCH_FILENAME } from './desktop-profile-patch-contract.mjs'
+import { HOME_PATCH_PUBLICATION_FILENAME, PROFILE_PATCH_FILENAME, SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
+import { isPlainRecord } from './plain-record.mjs'
 
 // This marker is owned only by the Desktop market state. Skin Center v2 owns
 // its active selection in skin-center-active.json and must never receive a
@@ -54,21 +55,66 @@ function withImmediateSdkFileLock<T>(path: string, perform: () => T): T {
   }
 }
 
-function writeAtomic(path: string, content: string): void {
+function readSkinFile(path: string): Buffer | undefined {
+  const entry = lstatSync(path, { throwIfNoEntry: false })
+  if (!entry) return undefined
+  if (!entry.isFile()) throw new Error('desktopSkinState: skin state must be a regular file')
+  return readFileSync(path)
+}
+
+function assertSkinSnapshot(path: string, expected: Buffer | undefined): void {
+  const current = readSkinFile(path)
+  if (expected === undefined ? current !== undefined : !current?.equals(expected)) {
+    throw new Error('desktopSkinState: settings changed during market skin selection')
+  }
+}
+
+function writeAtomic(path: string, content: Buffer, expected: Buffer | undefined): void {
   const parent = dirname(path)
   let mode = 0o600
   try { mode = statSync(path).mode & 0o777 } catch { /* first write */ }
   const temporaryDir = mkdtempSync(join(parent, `${basename(path)}.tmp-`))
   const temporary = join(temporaryDir, basename(path))
   try {
-    writeFileSync(temporary, content, { encoding: 'utf8', flag: 'wx' })
+    writeFileSync(temporary, content, { flag: 'wx' })
     chmodSync(temporary, mode)
+    if (!readFileSync(temporary).equals(content)) throw new Error('desktopSkinState: write verification failed')
+    assertSkinSnapshot(path, expected)
     renameSync(temporary, path)
   } finally {
-    rmSync(temporaryDir, { recursive: true, force: true })
+    try { rmSync(temporaryDir, { recursive: true, force: true }) } catch {
+      process.emitWarning('Market skin temporary file cleanup failed.', { code: 'DSH_SKIN_TEMP_CLEANUP' })
+    }
   }
-  if (readFileSync(path, 'utf8') !== content) {
-    throw new Error(`desktopSkinState: write verification failed: ${path}`)
+}
+
+function publishMarketSelection(patchPath: string, patchBefore: Buffer | undefined, patchAfter: Buffer, activePath: string): void {
+  const activeBefore = readSkinFile(activePath)
+  let state: unknown
+  try { state = activeBefore === undefined ? {} : JSON.parse(activeBefore.toString('utf8')) } catch { state = undefined }
+  if (!isPlainRecord(state)) throw new Error('desktopSkinState: invalid Skin Center selection document')
+  const activeAfter = state.active === null && state.initialized === true
+    ? undefined
+    : Buffer.from(JSON.stringify({ ...state, active: null, initialized: true }, null, 2) + '\n')
+
+  const patchChanged = !patchBefore?.equals(patchAfter)
+  if (patchChanged) writeAtomic(patchPath, patchAfter, patchBefore)
+  try {
+    if (activeAfter) writeAtomic(activePath, activeAfter, activeBefore)
+    else assertSkinSnapshot(activePath, activeBefore)
+  } catch (error) {
+    if (!patchChanged) throw error
+    try {
+      if (patchBefore === undefined) {
+        assertSkinSnapshot(patchPath, patchAfter)
+        rmSync(patchPath)
+      } else {
+        writeAtomic(patchPath, patchBefore, patchAfter)
+      }
+    } catch (rollbackError) {
+      throw new AggregateError([error, rollbackError], 'desktopSkinState: could not restore the market skin patch')
+    }
+    throw error
   }
 }
 
@@ -94,13 +140,6 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
       }
       return perform()
     }))
-  }
-
-  private readPatch(): string {
-    try { return readFileSync(this.patchPath, 'utf8') } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return ''
-      throw error
-    }
   }
 
   private wiredPackageNames(): Set<string> {
@@ -159,9 +198,10 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
     }
     return this.withProfileWrite(() => {
       const ids = resolveIds()
-      const text = this.readPatch()
+      const previous = readSkinFile(this.patchPath)
+      const text = previous?.toString('utf8') ?? ''
       const next = appendDisabledMarketSkinRows(text, ids.values())
-      if (next !== text) writeAtomic(this.patchPath, next)
+      if (next !== text) writeAtomic(this.patchPath, Buffer.from(next), previous)
       return new Set(ids.keys())
     })
   }
@@ -188,7 +228,8 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
       if (targetId === null || !isMarketSkinId(targetId)) {
         throw new Error(`desktopSkinState: no market loader id for ${name}`)
       }
-      const text = this.readPatch()
+      const previous = readSkinFile(this.patchPath)
+      const text = previous?.toString('utf8') ?? ''
       const rows = readMarketSkinState(text, { managedOnly: true })
       for (const id of rows.keys()) rows.set(id, true)
       for (const themeName of themeNames) {
@@ -197,9 +238,8 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
         if (id !== null && isMarketSkinId(id)) rows.set(id, themeName !== name)
       }
       rows.set(targetId, false)
-      writeAtomic(this.patchPath, replaceMarketSkinState(text, rows))
-      // An explicit market selection restores Skin Center v2 to stock.
-      rmSync(join(this.home, 'skin-center-active.json'), { force: true })
+      const next = Buffer.from(replaceMarketSkinState(text, rows))
+      publishMarketSelection(this.patchPath, previous, next, join(this.home, SKIN_CENTER_ACTIVE_FILENAME))
     })
   }
 }

@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { syncBuiltinESMExports } from 'node:module'
 import { dirname, join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { parse } from 'yaml'
 import { replaceMarketSkinState } from '../src/desktop-market-skin-state.mjs'
 import {
@@ -64,7 +65,7 @@ describe('desktop skin state', () => {
         expect(store.migrateLegacy(['dsh-solarized'], [])).toEqual(new Set(['dsh-solarized']))
         store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass', 'dsh-solarized'], [])
         expect(readFileSync(patch, 'utf8')).toContain(updatedByDesktop)
-        expect(existsSync(activeState)).toBe(false)
+        expect(JSON.parse(readFileSync(activeState, 'utf8'))).toEqual({ skin: 'blue-fantasy', active: null, initialized: true })
         expect(existsSync(`${patch}.lock`)).toBe(false)
         expect(existsSync(join(dirname(patch), 'package.json.lock'))).toBe(false)
       } finally {
@@ -435,14 +436,172 @@ describe('desktop skin state', () => {
     expect(readFileSync(patch, 'utf8')).toContain(userPatch)
   })
 
-  it('clears the Skin Center v2 selection when a market theme is activated', () => {
+  it('clears the Skin Center v2 selection while preserving the background and other preferences', () => {
     const { home, store } = fixture()
-    const activeSelection = join(home, 'skin-center-active.json')
-    writeFileSync(activeSelection, '{"active":"xp"}\\n')
+    try {
+      const activeSelection = join(home, 'skin-center-active.json')
+      const background = { imageId: 'fixture-artwork', blur: 2 }
+      const document = { active: 'xp', background, extension: { retained: true } }
+      writeFileSync(activeSelection, JSON.stringify(document) + '\n')
 
-    store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass', 'dsh-solarized'], [])
+      store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass', 'dsh-solarized'], [])
 
-    expect(() => readFileSync(activeSelection, 'utf8')).toThrow()
+      expect(JSON.parse(readFileSync(activeSelection, 'utf8'))).toEqual({ ...document, active: null, initialized: true })
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves the old market patch when the V2 state path is a directory', () => {
+    const { home, patch, store } = fixture()
+    try {
+      const activeSelection = join(home, 'skin-center-active.json')
+      mkdirSync(activeSelection)
+      const original = '- id: retained\n  disabled: false\n'
+      writeFileSync(patch, original)
+      expect(() => store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])).toThrow()
+      expect(readFileSync(patch, 'utf8')).toBe(original)
+      expect(fs.lstatSync(activeSelection).isDirectory()).toBe(true)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps invalid V2 bytes available for recovery before publishing market changes', () => {
+    const { home, patch, store } = fixture()
+    try {
+      const selected = join(home, 'skin-center-active.json')
+      const invalid = Buffer.from('{"active":')
+      writeFileSync(selected, invalid)
+      expect(() => store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], []))
+        .toThrow('invalid Skin Center selection document')
+      expect(readFileSync(selected)).toEqual(invalid)
+      expect(existsSync(patch)).toBe(false)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves a newer V2 write and rolls back the market selection when its snapshot changes', () => {
+    const { home, patch, store } = fixture()
+    try {
+      const activeSelection = join(home, 'skin-center-active.json')
+      const originalPatch = '- id: retained\n  disabled: true\n'
+      const newerState = { active: 'miku', initialized: true, background: { blur: 3 } }
+      writeFileSync(patch, originalPatch)
+      writeFileSync(activeSelection, '{"active":"xp"}\n')
+      const rename = fs.renameSync
+      let updated = false
+      const race = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        rename(from, to)
+        if (to === patch && !updated) {
+          updated = true
+          const next = join(home, 'v2-next.json')
+          writeFileSync(next, JSON.stringify(newerState) + '\n')
+          rename(next, activeSelection)
+        }
+      })
+      syncBuiltinESMExports()
+      try {
+        expect(() => store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], []))
+          .toThrow('settings changed during market skin selection')
+      } finally {
+        race.mockRestore()
+        syncBuiltinESMExports()
+      }
+      expect(updated).toBe(true)
+      expect(readFileSync(patch, 'utf8')).toBe(originalPatch)
+      expect(JSON.parse(readFileSync(activeSelection, 'utf8'))).toEqual(newerState)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  it('preserves the exact V2 bytes when stock was already explicitly selected', () => {
+    const { home, store } = fixture()
+    try {
+      const selected = join(home, 'skin-center-active.json')
+      const original = Buffer.from('{ "active":null, "initialized":true, "background":{"blur":5} }\r\n')
+      writeFileSync(selected, original)
+      store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])
+      expect(readFileSync(selected)).toEqual(original)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
+  for (const startsWithPatch of [true, false]) {
+    it(`restores the ${startsWithPatch ? 'existing' : 'absent'} market patch when the V2 state cannot be replaced`, () => {
+      const { home, patch, store } = fixture()
+      try {
+        const activeSelection = join(home, 'skin-center-active.json')
+        const originalState = Buffer.from('{"active":"xp","initialized":true}\n')
+        const originalPatch = Buffer.from('# retained desktop settings\r\n- id: retained\r\n  disabled: false\r\n')
+        if (startsWithPatch) writeFileSync(patch, originalPatch)
+        writeFileSync(activeSelection, originalState)
+        const failure = Object.assign(new Error('fixture failed to replace the V2 selection'), { code: 'EPERM' })
+        const rename = fs.renameSync
+        let attemptedWithMarketPatch = false
+        const fault = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+          if (to === activeSelection) {
+            attemptedWithMarketPatch = readFileSync(patch, 'utf8').includes('- id: liquid-glass')
+            throw failure
+          }
+          rename(from, to)
+        })
+        syncBuiltinESMExports()
+        try {
+          expect(() => store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])).toThrow(failure)
+          expect(attemptedWithMarketPatch).toBe(true)
+          if (startsWithPatch) expect(readFileSync(patch)).toEqual(originalPatch)
+          else expect(existsSync(patch)).toBe(false)
+          expect(readFileSync(activeSelection)).toEqual(originalState)
+        } finally {
+          fault.mockRestore()
+          syncBuiltinESMExports()
+        }
+
+        store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])
+        expect(readFileSync(patch, 'utf8')).toContain('- id: liquid-glass')
+        expect(JSON.parse(readFileSync(activeSelection, 'utf8'))).toEqual({ active: null, initialized: true })
+      } finally {
+        rmSync(home, { recursive: true, force: true })
+      }
+    })
+  }
+
+  it('reports a failed rollback and preserves a newer Profile write', () => {
+    const { home, patch, store } = fixture()
+    try {
+      const activeSelection = join(home, 'skin-center-active.json')
+      const originalState = '{"active":"xp"}\n'
+      const newerPatch = '- id: user-edit\n  disabled: true\n'
+      writeFileSync(patch, '- id: retained\n  disabled: false\n')
+      writeFileSync(activeSelection, originalState)
+      const failure = Object.assign(new Error('fixture failed to replace the V2 selection'), { code: 'EPERM' })
+      const rename = fs.renameSync
+      const fault = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+        if (to === activeSelection) {
+          writeFileSync(patch, newerPatch)
+          throw failure
+        }
+        rename(from, to)
+      })
+      syncBuiltinESMExports()
+      try {
+        expect(() => store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], []))
+          .toThrow(expect.objectContaining({
+            errors: [failure, expect.objectContaining({ message: 'desktopSkinState: settings changed during market skin selection' })],
+          }))
+      } finally {
+        fault.mockRestore()
+        syncBuiltinESMExports()
+      }
+      expect(readFileSync(patch, 'utf8')).toBe(newerPatch)
+      expect(readFileSync(activeSelection, 'utf8')).toBe(originalState)
+    } finally {
+      rmSync(home, { recursive: true, force: true })
+    }
   })
 
   it('refuses to persist a non-bundle skin through the market channel', () => {

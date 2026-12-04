@@ -21,6 +21,7 @@ import { isMap, parse } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
+import { SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
 import { isDesktopProfileName, updateDesktopPatchFiles } from './profile-patch-commit.mjs'
 import {
   LEGACY_MINIMAL_DEFAULTS,
@@ -838,7 +839,7 @@ async function migrateLegacySkinState({ profilePatch, homePatch, dshHome, profil
   if (home.retained !== homePatch) readPatchEmptiness(home.retained, 'migrated home patch')
 
   let changed = false
-  const activeStatePath = join(dshHome, 'skin-center-active.json')
+  const activeStatePath = join(dshHome, SKIN_CENTER_ACTIVE_FILENAME)
 
   if (selection !== undefined) {
     if (BUILTIN_SKIN_IDS.includes(selection.skinId)) {
@@ -1203,7 +1204,7 @@ async function planDesktopProfilePatch({ dshHome, profileDir, current, manifest,
     homePatch = migrated.home
     changed = legacySkinMigration.stateChanged || changed
     try {
-      await writeFile(join(dshHome, 'skin-center-active.json'),
+      await writeFile(join(dshHome, SKIN_CENTER_ACTIVE_FILENAME),
         JSON.stringify({ active: null, initialized: true }, null, 2) + '\n', { flag: 'wx' })
       changed = true
     } catch (error) {

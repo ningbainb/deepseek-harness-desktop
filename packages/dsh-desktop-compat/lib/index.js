@@ -3789,6 +3789,15 @@ function appendDisabledMarketSkinRows(text, ids) {
 //#endregion
 //#region src/desktop-profile-patch-contract.mjs
 const PROFILE_PATCH_FILENAME = "cordis.patch.yml";
+const SKIN_CENTER_ACTIVE_FILENAME = "skin-center-active.json";
+//#endregion
+//#region src/plain-record.mjs
+/** Accept ordinary records and dictionaries created with a null prototype. */
+function isPlainRecord(value) {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	const prototype = Object.getPrototypeOf(value);
+	return prototype === Object.prototype || prototype === null;
+}
 //#endregion
 //#region src/skin-state.ts
 const LOADER_ID_RE = /^[A-Za-z0-9._/@-]+$/;
@@ -3826,7 +3835,17 @@ function withImmediateSdkFileLock(path, perform) {
 		}
 	}
 }
-function writeAtomic(path, content) {
+function readSkinFile(path) {
+	const entry = lstatSync(path, { throwIfNoEntry: false });
+	if (!entry) return void 0;
+	if (!entry.isFile()) throw new Error("desktopSkinState: skin state must be a regular file");
+	return readFileSync(path);
+}
+function assertSkinSnapshot(path, expected) {
+	const current = readSkinFile(path);
+	if (expected === void 0 ? current !== void 0 : !current?.equals(expected)) throw new Error("desktopSkinState: settings changed during market skin selection");
+}
+function writeAtomic(path, content, expected) {
 	const parent = dirname(path);
 	let mode = 384;
 	try {
@@ -3835,19 +3854,53 @@ function writeAtomic(path, content) {
 	const temporaryDir = mkdtempSync(join(parent, `${basename(path)}.tmp-`));
 	const temporary = join(temporaryDir, basename(path));
 	try {
-		writeFileSync(temporary, content, {
-			encoding: "utf8",
-			flag: "wx"
-		});
+		writeFileSync(temporary, content, { flag: "wx" });
 		chmodSync(temporary, mode);
+		if (!readFileSync(temporary).equals(content)) throw new Error("desktopSkinState: write verification failed");
+		assertSkinSnapshot(path, expected);
 		renameSync(temporary, path);
 	} finally {
-		rmSync(temporaryDir, {
-			recursive: true,
-			force: true
-		});
+		try {
+			rmSync(temporaryDir, {
+				recursive: true,
+				force: true
+			});
+		} catch {
+			process.emitWarning("Market skin temporary file cleanup failed.", { code: "DSH_SKIN_TEMP_CLEANUP" });
+		}
 	}
-	if (readFileSync(path, "utf8") !== content) throw new Error(`desktopSkinState: write verification failed: ${path}`);
+}
+function publishMarketSelection(patchPath, patchBefore, patchAfter, activePath) {
+	const activeBefore = readSkinFile(activePath);
+	let state;
+	try {
+		state = activeBefore === void 0 ? {} : JSON.parse(activeBefore.toString("utf8"));
+	} catch {
+		state = void 0;
+	}
+	if (!isPlainRecord(state)) throw new Error("desktopSkinState: invalid Skin Center selection document");
+	const activeAfter = state.active === null && state.initialized === true ? void 0 : Buffer.from(JSON.stringify({
+		...state,
+		active: null,
+		initialized: true
+	}, null, 2) + "\n");
+	const patchChanged = !patchBefore?.equals(patchAfter);
+	if (patchChanged) writeAtomic(patchPath, patchAfter, patchBefore);
+	try {
+		if (activeAfter) writeAtomic(activePath, activeAfter, activeBefore);
+		else assertSkinSnapshot(activePath, activeBefore);
+	} catch (error) {
+		if (!patchChanged) throw error;
+		try {
+			if (patchBefore === void 0) {
+				assertSkinSnapshot(patchPath, patchAfter);
+				rmSync(patchPath);
+			} else writeAtomic(patchPath, patchBefore, patchAfter);
+		} catch (rollbackError) {
+			throw new AggregateError([error, rollbackError], "desktopSkinState: could not restore the market skin patch");
+		}
+		throw error;
+	}
 }
 var DesktopSkinStateStore = class {
 	home;
@@ -3870,14 +3923,6 @@ var DesktopSkinStateStore = class {
 			if (lstatSync(join(this.home, ".dsh-desktop-patch-publication.json"), { throwIfNoEntry: false })) throw new Error("desktopSkinState: Desktop Profile publication requires recovery");
 			return perform();
 		}));
-	}
-	readPatch() {
-		try {
-			return readFileSync(this.patchPath, "utf8");
-		} catch (error) {
-			if (error.code === "ENOENT") return "";
-			throw error;
-		}
 	}
 	wiredPackageNames() {
 		try {
@@ -3924,9 +3969,10 @@ var DesktopSkinStateStore = class {
 		}
 		return this.withProfileWrite(() => {
 			const ids = resolveIds();
-			const text = this.readPatch();
+			const previous = readSkinFile(this.patchPath);
+			const text = previous?.toString("utf8") ?? "";
 			const next = appendDisabledMarketSkinRows(text, ids.values());
-			if (next !== text) writeAtomic(this.patchPath, next);
+			if (next !== text) writeAtomic(this.patchPath, Buffer.from(next), previous);
 			return new Set(ids.keys());
 		});
 	}
@@ -3949,7 +3995,8 @@ var DesktopSkinStateStore = class {
 			const entryList = [...entries];
 			const targetId = this.loaderId(name, entryList);
 			if (targetId === null || !isMarketSkinId(targetId)) throw new Error(`desktopSkinState: no market loader id for ${name}`);
-			const text = this.readPatch();
+			const previous = readSkinFile(this.patchPath);
+			const text = previous?.toString("utf8") ?? "";
 			const rows = readMarketSkinState(text, { managedOnly: true });
 			for (const id of rows.keys()) rows.set(id, true);
 			for (const themeName of themeNames) {
@@ -3958,8 +4005,8 @@ var DesktopSkinStateStore = class {
 				if (id !== null && isMarketSkinId(id)) rows.set(id, themeName !== name);
 			}
 			rows.set(targetId, false);
-			writeAtomic(this.patchPath, replaceMarketSkinState(text, rows));
-			rmSync(join(this.home, "skin-center-active.json"), { force: true });
+			const next = Buffer.from(replaceMarketSkinState(text, rows));
+			publishMarketSelection(this.patchPath, previous, next, join(this.home, SKIN_CENTER_ACTIVE_FILENAME));
 		});
 	}
 };
@@ -4412,14 +4459,6 @@ function desktopJsonPost(capabilityToken, maxBodyBytes, handleBody) {
 		if (!(request.headers["content-type"] ?? "").toLowerCase().startsWith("application/json")) return reject(415, "invalid-content-type", "application/json is required");
 		await handleBody(await readJsonBody$2(request, maxBodyBytes), response);
 	};
-}
-//#endregion
-//#region src/plain-record.mjs
-/** Accept ordinary records and dictionaries created with a null prototype. */
-function isPlainRecord(value) {
-	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
-	const prototype = Object.getPrototypeOf(value);
-	return prototype === Object.prototype || prototype === null;
 }
 //#endregion
 //#region src/conversation-import-route.ts

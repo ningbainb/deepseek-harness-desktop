@@ -19,7 +19,6 @@ export declare class DesktopSkinStateStore implements DesktopSkinStateFace {
     private get patchPath();
     private get manifestPath();
     private withProfileWrite;
-    private readPatch;
     private wiredPackageNames;
     private loaderId;
     migrateLegacy(disabledNames: Iterable<string>, entries: Iterable<SkinLoaderEntry>): Set<string>;

@@ -5,6 +5,7 @@ import { parse as parseYaml } from 'yaml'
 import { runOrderedFileTransaction, writeFileAtomic } from './atomic-write-adapter.mjs'
 import { DESKTOP_DATA_LOCATION_FILE, parseDesktopDataLocation } from './desktop-data-location-schema.mjs'
 import { listMigrationSettingsBackups } from './desktop-migration-backup.mjs'
+import { SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
 import { lstatIfPresent } from './profile-files.mjs'
 import { publishExclusiveFile } from './publish-exclusive-file.mjs'
 
@@ -304,7 +305,7 @@ export async function recoverPowerLossStartupState({
       join('profiles', 'desktop', '.dsh-desktop-links.json'),
       join('profiles', 'desktop', '.dsh-desktop-runtime.json'),
       'desktop-control-center.json',
-      'skin-center-active.json',
+      SKIN_CENTER_ACTIVE_FILENAME,
     ]) {
       targets.push({
         label: rel,

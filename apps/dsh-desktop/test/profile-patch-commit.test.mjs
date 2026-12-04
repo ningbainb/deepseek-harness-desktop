@@ -60,6 +60,7 @@ test('the Runtime skin compatibility service respects a Desktop Profile transact
     { id: 'solarized', disabled: false },
   ])
   assert.deepEqual((await fs.readdir(profile)).sort(), ['cordis.patch.yml', 'package.json'])
+  assert.deepEqual(JSON.parse(await readFile(join(home, 'skin-center-active.json'), 'utf8')), { active: null, initialized: true })
 })
 
 test('a Profile mutation receives its rollback handle despite errors releasing all three locks', async t => {
