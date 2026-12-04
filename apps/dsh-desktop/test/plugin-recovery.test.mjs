@@ -1858,6 +1858,111 @@ test('stores reload committed recovery state before updating different fields', 
   assert.deepEqual(await reopened.getDisabledDependencies(), { '@fixture/addon': '1.0.0' })
 })
 
+test('a recovery snapshot returns its published receipt when releasing the state lock fails', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-recovery-unlock-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  await mkdir(profileDir)
+  await writeFile(join(profileDir, 'package.json'), '{"version":"1.0.0"}')
+  const reported = []
+  const store = new PluginRecoveryStore({
+    profileDir,
+    stateDir: join(root, 'recovery'),
+    onLockCleanupError: error => reported.push(error),
+  })
+  const cleanupError = Object.assign(new Error('fixture state unlock failure'), { code: 'EACCES' })
+  const remove = fsPromises.rm
+  const mock = t.mock.method(fsPromises, 'rm', async (path, options) => {
+    await remove(path, options)
+    if (path === store.statePath + '.lock') throw cleanupError
+  })
+  syncBuiltinESMExports()
+  let snapshot
+  try {
+    snapshot = await store.captureSnapshot()
+    assert.deepEqual((await store.getState()).snapshots.map(item => item.id), [snapshot.id])
+    await assert.rejects(store.captureSnapshot(), error => error === cleanupError)
+    assert.deepEqual(reported, [cleanupError, cleanupError])
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.equal((await store.readSnapshot(snapshot.id)).manifest, '{"version":"1.0.0"}')
+})
+
+test('throwing and rejecting recovery observers cannot hide a snapshot or block other observers', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'dsh-recovery-observers-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const profileDir = join(root, 'profile')
+  await mkdir(profileDir)
+  await writeFile(join(profileDir, 'package.json'), '{"version":"1.0.0"}')
+  const store = new PluginRecoveryStore({ profileDir, stateDir: join(root, 'recovery') })
+  store.once('change', () => { throw new Error('listener threw') })
+  store.once('change', async () => { throw new Error('listener rejected') })
+  const observed = []
+  store.on('change', state => observed.push(state.snapshots.map(item => item.id)))
+  const snapshot = await store.captureSnapshot()
+  assert.deepEqual(observed, [[snapshot.id]])
+  assert.equal((await store.readSnapshot(snapshot.id)).manifest, '{"version":"1.0.0"}')
+  assert.equal((await store.captureSnapshot()).id, snapshot.id)
+  assert.deepEqual(observed, [[snapshot.id]])
+})
+
+for (const [source, capture] of [
+  ['recovery store', async (profileDir, stateDir) => {
+    const store = new PluginRecoveryStore({ profileDir, stateDir })
+    return store.readSnapshot((await store.captureSnapshot()).id)
+  }],
+  ['plugin manager', profileDir => new PluginManager({ profileDir, pnpmCli: 'pnpm.mjs' }).captureSnapshot()],
+]) {
+  test(`the ${source} waits for the profile manifest and lockfile publication to finish`, async t => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-recovery-pair-'))
+    t.after(() => rm(root, { recursive: true, force: true }))
+    const profileDir = join(root, 'profile')
+    await mkdir(profileDir)
+    const manifest = join(profileDir, 'package.json')
+    const lockfile = join(profileDir, 'pnpm-lock.yaml')
+    await writeFile(manifest, '{"version":"1.0.0"}')
+    await writeFile(lockfile, 'old lockfile')
+    const manifestPublished = Promise.withResolvers()
+    const finish = Promise.withResolvers()
+    const writer = withFileLock(manifest, async () => {
+      await writeFile(manifest, '{"version":"2.0.0"}')
+      manifestPublished.resolve()
+      await finish.promise
+      await writeFile(lockfile, 'new lockfile')
+    })
+    await manifestPublished.promise
+    const approach = Promise.withResolvers()
+    const write = fsPromises.writeFile
+    const read = fsPromises.readFile
+    const observedWrite = t.mock.method(fsPromises, 'writeFile', async (path, ...options) => {
+      if (path === manifest + '.lock') approach.resolve('waited for publisher')
+      return write(path, ...options)
+    })
+    const observedRead = t.mock.method(fsPromises, 'readFile', async (path, ...options) => {
+      const contents = await read(path, ...options)
+      if (path === lockfile) approach.resolve('read during publication')
+      return contents
+    })
+    syncBuiltinESMExports()
+    try {
+      const snapshot = capture(profileDir, join(root, 'recovery'))
+      const pathTaken = await Promise.race([approach.promise, snapshot.then(() => 'returned without reading the profile')])
+      finish.resolve()
+      await writer
+      assert.deepEqual(await snapshot, { manifest: '{"version":"2.0.0"}', lock: 'new lockfile' })
+      assert.equal(pathTaken, 'waited for publisher')
+    } finally {
+      finish.resolve()
+      await writer
+      observedRead.mock.restore()
+      observedWrite.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+}
+
 test('a failed snapshot publication preserves the prior snapshot and can be retried', async t => {
   const root = await mkdtemp(join(tmpdir(), 'dsh-plugin-recovery-publish-'))
   t.after(() => rm(root, { recursive: true, force: true }))

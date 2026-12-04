@@ -7,7 +7,8 @@ import { dirname, join, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 
 import { PLUGIN_PACKAGE_MANIFEST_READ_ERROR } from './extensions/plugins.mjs'
-import { RestoreProfileConflict } from './profile-files.mjs'
+import { emitBestEffort, runBestEffort } from './best-effort-events.mjs'
+import { readPublishedProfileSnapshot, RestoreProfileConflict } from './profile-files.mjs'
 
 const STATE_VERSION = 1
 const RECOVERY_POLICY_VERSION = 4
@@ -238,6 +239,7 @@ export class PluginRecoveryStore extends EventEmitter {
     builtInBundles = [],
     maxSnapshots = 3,
     now = () => new Date(),
+    onLockCleanupError,
   }) {
     super()
     if (!profileDir || !stateDir) throw new TypeError('profileDir and stateDir are required')
@@ -248,6 +250,7 @@ export class PluginRecoveryStore extends EventEmitter {
     this.builtInBundles = new Set(builtInBundles)
     this.maxSnapshots = maxSnapshots
     this.now = now
+    this.onLockCleanupError = onLockCleanupError
   }
 
   async #readState(path, { writerLockHeld = false } = {}) {
@@ -266,7 +269,11 @@ export class PluginRecoveryStore extends EventEmitter {
     } catch {
       // Recovery changes the directory. Re-read after acquiring the writer lock
       // so we never quarantine a valid replacement committed since this read.
-      if (!writerLockHeld) return withWritableFileLock(path, () => this.#readState(path, { writerLockHeld: true }))
+      if (!writerLockHeld) {
+        return withWritableFileLock(path, () => this.#readState(path, { writerLockHeld: true }), {
+          onLockCleanupError: this.onLockCleanupError,
+        })
+      }
       const preserved = join(dirname(path), `state.corrupt-${Date.now()}-${randomUUID()}.json`)
       await rename(path, preserved)
       return defaultState()
@@ -280,22 +287,23 @@ export class PluginRecoveryStore extends EventEmitter {
   }
 
   #transaction(perform, alreadyCurrent) {
-    const update = async path => {
-      const state = await this.#readState(path, { writerLockHeld: true })
-      let published = false
-      const save = async () => {
-        await writeJsonAtomic(path, state)
-        published = true
-      }
-      try {
-        return await perform(state, save)
-      } finally {
-        if (published) this.emit('change', publicRecoveryState(state))
-      }
-    }
     return runOrderedFileOperation(this.statePath, async path => {
       if (alreadyCurrent && alreadyCurrent(await this.#readState(path))) return undefined
-      return withWritableFileLock(path, update)
+      let published
+      try {
+        return await withWritableFileLock(path, async () => {
+          const state = await this.#readState(path, { writerLockHeld: true })
+          return perform(state, async () => {
+            await writeJsonAtomic(path, state)
+            published = state
+          })
+        }, {
+          isCommitted: () => published !== undefined,
+          onLockCleanupError: this.onLockCleanupError,
+        })
+      } finally {
+        if (published) runBestEffort(() => emitBestEffort(this, 'change', [publicRecoveryState(published)]))
+      }
     })
   }
 
@@ -396,8 +404,7 @@ export class PluginRecoveryStore extends EventEmitter {
 
   captureSnapshot({ kind = 'manual', label = 'Profile 配置' } = {}) {
     return this.#transaction(async (state, save) => {
-      const manifest = await readFile(join(this.profileDir, 'package.json'), 'utf8')
-      const lock = await readFileIfPresent(join(this.profileDir, 'pnpm-lock.yaml'), 'utf8')
+      const { manifest, lock } = await readPublishedProfileSnapshot(this.profileDir)
       const hash = snapshotHash(manifest, lock)
       const hasLock = lock !== undefined
       const existing = state.snapshots.find(item => item.hash === hash && Boolean(item.hasLock) === hasLock)

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { access, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 import { _electron as electron } from 'playwright'
 
@@ -90,6 +91,25 @@ export async function runPresetDeepLinkE2E({ appDir, executablePath, electronPat
     console.log('verified .dshpreset preview-only ingress and queued dsh-community://extensions dispatch after Runtime readiness')
 
     if (verifyImport) {
+      const profileDir = join(dshHome, 'profiles', 'desktop')
+      const stateDir = join(userData, 'plugin-recovery')
+      const snapshotId = await app.evaluate(async (_electron, input) => {
+        const vm = process.getBuiltinModule('node:vm')
+        const { PluginRecoveryStore } = await vm.runInThisContext('import(' + JSON.stringify(input.moduleUrl) + ')', {
+          importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
+        })
+        const store = new PluginRecoveryStore({ profileDir: input.profileDir, stateDir: input.stateDir })
+        return (await store.captureSnapshot({ kind: 'before-mutation' })).id
+      }, { profileDir, stateDir, moduleUrl: pathToFileURL(join(appDir, 'src', 'plugin-recovery.mjs')).href })
+      assert.match(snapshotId, /^\d+-[a-f0-9]{8}$/u)
+      const recovery = await extensionPage.evaluate(() => window.dshDesktop.getPluginRecoveryState())
+      assert.ok(recovery.snapshots.some(snapshot => snapshot.id === snapshotId && snapshot.kind === 'before-mutation'))
+      assert.deepEqual(
+        await readFile(join(stateDir, 'snapshots', snapshotId, 'package.json')),
+        await readFile(join(profileDir, 'package.json')),
+      )
+      console.log('verified a source Electron recovery snapshot is readable through Extension Dock')
+
       await visitDockDestination(extensionPage, 'backup-tab')
       await extensionPage.locator('#presets-tab').click()
       const dockWindow = await app.browserWindow(extensionPage)

@@ -14,7 +14,7 @@ import {
 } from '../profile.mjs'
 import { DESKTOP_RUNTIME_PACKAGE_POLICY, PACKAGE_OWNERSHIP } from '../runtime-package-policy.mjs'
 import { LEGACY_NBFAST_PACKAGES, NBFAST_PACKAGE } from '../profile-nbfast-migration.mjs'
-import { RestoreProfileConflict, runProfileManifestPublication } from '../profile-files.mjs'
+import { captureProfileSnapshot, readPublishedProfileSnapshot, RestoreProfileConflict, runProfileManifestPublication } from '../profile-files.mjs'
 import { assertExternalPluginDescriptor, externalPluginInstallIdentity } from '../external-plugin-source.mjs'
 import { assessPluginCompatibility } from './plugin-compatibility.mjs'
 import { PluginRegistry } from './plugin-registry.mjs'
@@ -430,13 +430,6 @@ async function writeManifest(profileDir, manifest) {
   return writeJsonAtomic(join(profileDir, 'package.json'), manifest)
 }
 
-async function captureProfileSnapshot(profileDir) {
-  return Object.freeze({
-    manifest: await readFile(join(profileDir, 'package.json'), 'utf8'),
-    lock: await readFileIfPresent(join(profileDir, 'pnpm-lock.yaml'), 'utf8'),
-  })
-}
-
 function sameProfileSnapshot(left, right) {
   return left.manifest === right.manifest && left.lock === right.lock
 }
@@ -824,7 +817,7 @@ export class PluginManager {
   }
 
   captureSnapshot() {
-    return this.#enqueue(() => captureProfileSnapshot(this.profileDir))
+    return this.#enqueue(() => readPublishedProfileSnapshot(this.profileDir))
   }
 
   restoreSnapshot(snapshot, { reason = 'manual-restore', expectedProfile, onProfileWrite } = {}) {

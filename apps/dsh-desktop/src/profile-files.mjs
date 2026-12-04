@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { dirname, join } from 'node:path'
 import { runOrderedFileTransaction } from './atomic-write-adapter.mjs'
+import { readFileIfPresent } from './read-file-if-present.mjs'
 
 export class RestoreProfileConflict extends Error {}
 export const STAGED_PROFILE_CONFLICT = 'PLUGIN_STAGED_CONFIGURATION_CHANGED'
@@ -26,6 +27,19 @@ export function runProfileManifestPublication(profileDir, publish, onLockCleanup
     isCommitted: () => true,
     onLockCleanupError,
   })
+}
+
+export async function captureProfileSnapshot(profileDir) {
+  return Object.freeze({
+    manifest: await fs.readFile(join(profileDir, 'package.json'), 'utf8'),
+    lock: await readFileIfPresent(join(profileDir, 'pnpm-lock.yaml'), 'utf8'),
+  })
+}
+
+/** Read both files under the same lock used to publish the profile. */
+export function readPublishedProfileSnapshot(profileDir) {
+  return runOrderedFileTransaction(join(profileDir, 'package.json'),
+    () => captureProfileSnapshot(profileDir), { createParent: false })
 }
 
 /** Inspect the entry itself, including links whose targets are missing. */

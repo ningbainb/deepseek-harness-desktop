@@ -1764,6 +1764,9 @@ export async function startElectronApp(metadata) {
     profileDir: desktopProfileDir,
     stateDir: pluginRecoveryStateDir,
     builtInBundles: BUILTIN_BUNDLES,
+    onLockCleanupError: error => logStore.append(
+      `[plugins] recovery state lock cleanup failed: ${error instanceof Error ? error.name : 'unknown'}`,
+    ),
   })
   const pluginManager = new PluginManager({
     profileDir: desktopProfileDir,
