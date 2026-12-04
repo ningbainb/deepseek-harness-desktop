@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, utimes, writeFile } from 'node:fs/promises'
+import fsPromises, { copyFile, mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, utimes, writeFile } from 'node:fs/promises'
+import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -11,12 +12,9 @@ import { parse } from 'yaml'
 import {
   collectReleaseArtifactNames,
   collectWindowsExecutablePaths,
-  createReleaseManifest,
   defaultReleaseChannel,
   defaultReleaseMetadata,
   verifyReleaseManifest,
-  writeReleaseChecksums,
-  writeReleaseManifest,
   writeReleaseMetadata,
   verifyWindowsExecutableSignatures,
   verifyWindowsSignature,
@@ -63,16 +61,16 @@ const validSignature = async () => ({
   timestamp: 'CN=Test Timestamp Authority',
 })
 
+async function publishFixtureManifest(directory, releaseMetadata = metadata) {
+  const { manifestPath } = await writeReleaseMetadata({ directory, metadata: releaseMetadata, signatureVerifier: validSignature })
+  return JSON.parse(await readFile(manifestPath, 'utf8'))
+}
+
 test('release manifest hashes every publishable artifact and retains release compatibility evidence', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-manifest-'))
   try {
     const installer = await writeReleaseFiles(directory)
-    const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
-    await writeFile(
-      join(directory, 'SHA256SUMS.txt'),
-      `${manifest.files.find((entry) => entry.file === installer).sha256}  ${installer}\n`,
-    )
-    const finalManifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+    const finalManifest = await publishFixtureManifest(directory)
 
     assert.equal(finalManifest.schemaVersion, 1)
     assert.equal(finalManifest.version, '3.0.0')
@@ -102,15 +100,14 @@ test('release manifest writer regenerates SHA256SUMS before writing the manifest
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-checksums-'))
   try {
     const installer = await writeReleaseFiles(directory)
-    const checksumPath = await writeReleaseChecksums(directory)
+    const { checksumPath } = await writeReleaseMetadata({ directory, metadata, signatureVerifier: validSignature })
     assert.equal(checksumPath, join(directory, 'SHA256SUMS.txt'))
     await writeFile(checksumPath, 'stale checksum')
-    await writeReleaseChecksums(directory)
+    const manifest = await publishFixtureManifest(directory)
     const checksum = (await readFile(checksumPath, 'utf8')).trim()
     const expectedDigest = createHash('sha256').update(await readFile(join(directory, installer))).digest('hex')
     assert.equal(checksum, expectedDigest + '  ' + installer)
 
-    const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
     await verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
   } finally {
     await rm(directory, { recursive: true, force: true })
@@ -148,9 +145,7 @@ test('release manifest verification rejects a changed artifact and a required un
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-manifest-tamper-'))
   try {
     const installer = await writeReleaseFiles(directory)
-    const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
-    await writeFile(join(directory, 'SHA256SUMS.txt'), `${manifest.files.find((entry) => entry.file === installer).sha256}  ${installer}\n`)
-    const finalManifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+    const finalManifest = await publishFixtureManifest(directory)
     await writeFile(join(directory, installer), 'xnstaller bytes')
     await assert.rejects(
       verifyReleaseManifest({ directory, manifest: finalManifest, signatureVerifier: validSignature }),
@@ -175,15 +170,13 @@ test('release manifest verification rejects a stale but syntactically valid upda
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-manifest-updater-tamper-'))
   try {
     const installer = await writeReleaseFiles(directory)
-    const initialManifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
-    await writeFile(join(directory, 'SHA256SUMS.txt'), `${initialManifest.files.find((entry) => entry.file === installer).sha256}  ${installer}\n`)
     await writeFile(join(directory, 'latest.yml'), [
       'version: 3.0.0',
       `path: ${installer}`,
       `sha512: ${updaterSha512('other installer bytes')}`,
       '',
     ].join('\n'))
-    const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+    const manifest = await publishFixtureManifest(directory)
 
     await assert.rejects(
       verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature }),
@@ -198,13 +191,11 @@ test('beta release manifests require beta updater metadata rather than stable me
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-manifest-beta-'))
   try {
     const betaMetadata = { ...metadata, version: '3.1.0-beta.1', channel: 'beta' }
-    const installer = await writeReleaseFiles(directory, {
+    await writeReleaseFiles(directory, {
       version: betaMetadata.version,
       updateMetadataFile: 'beta.yml',
     })
-    const initialManifest = await createReleaseManifest({ directory, metadata: betaMetadata, signatureVerifier: validSignature })
-    await writeFile(join(directory, 'SHA256SUMS.txt'), `${initialManifest.files.find((entry) => entry.file === installer).sha256}  ${installer}\n`)
-    const manifest = await createReleaseManifest({ directory, metadata: betaMetadata, signatureVerifier: validSignature })
+    const manifest = await publishFixtureManifest(directory, betaMetadata)
 
     assert.ok(manifest.files.some((entry) => entry.file === 'beta.yml'))
     assert.ok(!manifest.files.some((entry) => entry.file === 'latest.yml'))
@@ -463,12 +454,9 @@ test('Windows release manifest rejects a stale Setup even when updater metadata 
     'sha512: ' + updaterSha512('installer bytes'),
     '',
   ].join('\n'))
-  await writeReleaseChecksums(directory)
-  const historical = await createReleaseManifest({
-    directory, metadata: { ...metadata, version: '2.9.0' }, signatureVerifier: validSignature,
-  })
+  const historical = await publishFixtureManifest(directory, { ...metadata, version: '2.9.0' })
   await assert.rejects(
-    createReleaseManifest({ directory, metadata, signatureVerifier: validSignature }),
+    publishFixtureManifest(directory),
     /Setup installer does not match release version/u,
   )
   await assert.rejects(
@@ -490,8 +478,7 @@ test('Windows release verification compares the current publishable directory wi
   t.after(() => rm(directory, { recursive: true, force: true }))
   const installer = await writeReleaseFiles(directory)
   await rm(join(directory, installer + '.blockmap'))
-  await writeReleaseChecksums(directory)
-  const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+  const manifest = await publishFixtureManifest(directory)
   const verify = () => verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
   await verify()
 
@@ -512,7 +499,6 @@ test('Windows release verification binds the updater file row to the same Setup 
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-updater-row-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const installer = await writeReleaseFiles(directory)
-  await writeReleaseChecksums(directory)
   const legacy = await readFile(join(directory, 'latest.yml'), 'utf8')
   const currentHash = updaterSha512('installer bytes')
   const currentSize = Buffer.byteLength('installer bytes')
@@ -520,7 +506,7 @@ test('Windows release verification binds the updater file row to the same Setup 
     await writeFile(join(directory, 'latest.yml'), legacy + [
       'files:', '  - url: ' + url, '    sha512: ' + hash, '    size: ' + size, '',
     ].join('\n'))
-    const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+    const manifest = await publishFixtureManifest(directory)
     return verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
   }
 
@@ -537,8 +523,7 @@ test('manifest creation and verification reject an installer changed during sign
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-changed-installer-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const installer = await writeReleaseFiles(directory)
-  await writeReleaseChecksums(directory)
-  const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+  const manifest = await publishFixtureManifest(directory)
   const compareAfterRewrite = async path => {
     assert.equal(path, join(directory, installer))
     await writeFile(path, 'rewritten bytes')
@@ -546,7 +531,7 @@ test('manifest creation and verification reject an installer changed during sign
     return validSignature()
   }
   await assert.rejects(
-    createReleaseManifest({ directory, metadata, signatureVerifier: compareAfterRewrite }),
+    writeReleaseMetadata({ directory, metadata, signatureVerifier: compareAfterRewrite }),
     /changed during read/u,
   )
   await writeFile(join(directory, installer), 'installer bytes')
@@ -561,8 +546,7 @@ test('Windows manifest checksums and updater digests agree across stream chunks'
   t.after(() => rm(directory, { recursive: true, force: true }))
   const installerContent = Buffer.concat([Buffer.alloc(1024 * 1024, 7), Buffer.from('last bytes')])
   const installer = await writeReleaseFiles(directory, { installerContent })
-  await writeReleaseChecksums(directory)
-  const manifest = await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature })
+  const manifest = await publishFixtureManifest(directory)
   const observed = manifest.files.find(artifact => artifact.file === installer)
   assert.equal(observed.size, installerContent.length)
   assert.equal(observed.sha256, createHash('sha256').update(installerContent).digest('hex'))
@@ -570,30 +554,59 @@ test('Windows manifest checksums and updater digests agree across stream chunks'
   await verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
 })
 
-test('combined release metadata matches the existing manifest and checksum bytes', async t => {
+test('combined release metadata publishes exact manifest and checksum bytes and preserves them on signature failure', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dsh-release-write-metadata-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
-  await writeReleaseFiles(directory)
-
-  const checksumPath = await writeReleaseChecksums(directory)
-  const manifestPath = await writeReleaseManifest(directory,
-    await createReleaseManifest({ directory, metadata, signatureVerifier: validSignature }))
+  const installer = await writeReleaseFiles(directory)
+  const checksumPath = join(directory, 'SHA256SUMS.txt')
+  const manifestPath = join(directory, 'release-manifest.json')
   const paths = [checksumPath, manifestPath]
-  const previous = await Promise.all(paths.map(path => readFile(path)))
-  await Promise.all(paths.map(path => rm(path)))
+  const installerBytes = await readFile(join(directory, installer))
+  const checksum = `${createHash('sha256').update(installerBytes).digest('hex')}  ${installer}\n`
+  const artifacts = [
+    { file: installer, bytes: installerBytes, signature: await validSignature() },
+    { file: installer + '.blockmap', bytes: Buffer.from('blockmap bytes') },
+    { file: 'latest.yml', bytes: await readFile(join(directory, 'latest.yml')) },
+    { file: 'SHA256SUMS.txt', bytes: Buffer.from(checksum) },
+  ]
+  const expectedManifest = {
+    schemaVersion: 1,
+    ...metadata,
+    files: artifacts.map(({ file, bytes, signature = { status: 'not-applicable' } }) => ({
+      file, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex'), signature,
+    })),
+  }
+  const expected = [Buffer.from(checksum), Buffer.from(`${JSON.stringify(expectedManifest, null, 2)}\n`)]
 
   assert.deepEqual(await writeReleaseMetadata({ directory, metadata, signatureVerifier: validSignature }), {
     checksumPath, manifestPath,
   })
-  assert.deepEqual(await Promise.all(paths.map(path => readFile(path))), previous)
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
-  await verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
+  const previous = await Promise.all(paths.map(path => readFile(path)))
+  assert.deepEqual(previous, expected)
+  await verifyReleaseManifest({ directory, manifest: expectedManifest, signatureVerifier: validSignature })
 
   const signingFailure = new Error('fixture: signature inspection failed')
-  await assert.rejects(writeReleaseMetadata({
+  const writeWithFailedSignature = () => writeReleaseMetadata({
     directory, metadata, signatureVerifier: async () => { throw signingFailure },
-  }), error => error === signingFailure)
+  })
+  await assert.rejects(writeWithFailedSignature(), error => error === signingFailure)
   assert.deepEqual(await Promise.all(paths.map(path => readFile(path))), previous)
+
+  const realRm = fsPromises.rm
+  const cleanupFailure = new Error('fixture: release metadata lock cleanup failed')
+  const lockRemoval = t.mock.method(fsPromises, 'rm', async (target, options) => {
+    await realRm(target, options)
+    if (target === `${manifestPath}.lock`) throw cleanupFailure
+  })
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(writeWithFailedSignature(), error => error === signingFailure)
+    await assert.rejects(writeReleaseMetadata({ directory, metadata, signatureVerifier: validSignature }), error => error === cleanupFailure)
+    assert.deepEqual(await Promise.all(paths.map(path => readFile(path))), previous)
+  } finally {
+    lockRemoval.mock.restore()
+    syncBuiltinESMExports()
+  }
 })
 
 test('failed manifest replacement rolls back the checksum file before releasing the write lock', async t => {
@@ -618,4 +631,12 @@ test('failed manifest replacement rolls back the checksum file before releasing 
   await write()
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
   await verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature })
+})
+
+test('release metadata writer leaves an unknown output directory absent', async t => {
+  const parent = await mkdtemp(join(tmpdir(), 'dsh-release-missing-output-'))
+  t.after(() => rm(parent, { recursive: true, force: true }))
+  const directory = join(parent, 'missing')
+  await assert.rejects(writeReleaseMetadata({ directory, metadata, signatureVerifier: validSignature }), { code: 'ENOENT' })
+  assert.deepEqual(await readdir(parent), [])
 })

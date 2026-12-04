@@ -6,9 +6,10 @@ import { promisify } from 'node:util'
 
 import { parseDocument } from 'yaml'
 
-import { withFileLock, writeFileAtomic, writeJsonAtomic } from './atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, writeFileAtomic, writeJsonAtomic } from './atomic-write-adapter.mjs'
 import { DESKTOP_API_VERSION } from './desktop-contract.mjs'
 import { desktopDistributionLayout, isWindowsSetupBlockmap, isWindowsSetupInstaller, windowsSetupBlockmapName } from './desktop-distribution-layout.mjs'
+import { readFileIfPresent } from './read-file-if-present.mjs'
 import { UPDATE_CHANNELS, defaultReleaseChannel, parseUpdateChannel, updaterMetadataFileFor } from './release-channel.mjs'
 import { assertSigningConfiguration } from './release-signing.mjs'
 import { describeReleaseBytes, readReleaseFileDigests } from './release-file-digests.mjs'
@@ -287,14 +288,6 @@ async function readReleaseArtifacts(directory, names, signatureVerifier) {
   }))
 }
 
-export async function createReleaseManifest({ directory, metadata, signatureVerifier = verifyWindowsSignature } = {}) {
-  const normalizedDirectory = resolve(nonEmptyText(directory, 'release directory'))
-  const normalized = normalizedMetadata(metadata)
-  const names = await collectReleaseArtifactNames(normalizedDirectory, { version: normalized.version })
-  const files = await readReleaseArtifacts(normalizedDirectory, names, signatureVerifier)
-  return validateReleaseManifest({ schemaVersion: RELEASE_MANIFEST_SCHEMA_VERSION, ...normalized, files })
-}
-
 function checksumRows(value) {
   const rows = new Map()
   for (const line of String(value).replace(/\r\n?/gu, '\n').split('\n')) {
@@ -369,18 +362,6 @@ function releaseChecksumBytes({ file, sha256 }) {
   return Buffer.from(`${sha256}  ${file}\n`, 'utf8')
 }
 
-/** Rebuild the publish checksum file from the single installer in the release directory. */
-export async function writeReleaseChecksums(directory, { version } = {}) {
-  const normalizedDirectory = resolve(nonEmptyText(directory, 'release directory'))
-  const path = join(normalizedDirectory, RELEASE_CHECKSUMS_NAME)
-  return withFileLock(join(normalizedDirectory, RELEASE_MANIFEST_NAME), async () => {
-    const names = await collectReleaseArtifactNames(normalizedDirectory, { version })
-    const file = names.find(isWindowsSetupInstaller)
-    const { sha256 } = await readReleaseFileDigests(join(normalizedDirectory, file))
-    await writeFileAtomic(path, releaseChecksumBytes({ file, sha256 }), { mode: 0o666 })
-    return path
-  })
-}
 /** Rehash artifacts and re-check signatures without trusting the release manifest itself. */
 export async function verifyReleaseManifest({
   directory,
@@ -432,14 +413,6 @@ export async function verifyReleaseManifest({
   return normalized
 }
 
-export async function writeReleaseManifest(directory, manifest) {
-  const normalizedDirectory = resolve(nonEmptyText(directory, 'release directory'))
-  const normalized = validateReleaseManifest(manifest)
-  const path = join(normalizedDirectory, RELEASE_MANIFEST_NAME)
-  await withFileLock(path, () => writeJsonAtomic(path, normalized))
-  return path
-}
-
 /** Generate the manifest and checksum together from the same installer digest. */
 export async function writeReleaseMetadata({ directory, metadata, signatureVerifier = verifyWindowsSignature } = {}) {
   const normalizedDirectory = resolve(nonEmptyText(directory, 'release directory'))
@@ -447,7 +420,7 @@ export async function writeReleaseMetadata({ directory, metadata, signatureVerif
   const manifestPath = join(normalizedDirectory, RELEASE_MANIFEST_NAME)
   const checksumPath = join(normalizedDirectory, RELEASE_CHECKSUMS_NAME)
 
-  return withFileLock(manifestPath, async () => {
+  return runOrderedFileTransaction(manifestPath, async () => {
     const names = await collectReleaseArtifactNames(normalizedDirectory, { version: normalized.version })
     const files = await readReleaseArtifacts(normalizedDirectory,
       names.filter(name => name !== RELEASE_CHECKSUMS_NAME), signatureVerifier)
@@ -456,10 +429,7 @@ export async function writeReleaseMetadata({ directory, metadata, signatureVerif
     files.push(describeReleaseBytes(RELEASE_CHECKSUMS_NAME, checksums))
     const manifest = validateReleaseManifest({ schemaVersion: RELEASE_MANIFEST_SCHEMA_VERSION, ...normalized, files })
 
-    const previous = await readFile(checksumPath).catch(error => {
-      if (error.code !== 'ENOENT') throw error
-      return undefined
-    })
+    const previous = await readFileIfPresent(checksumPath)
     await writeFileAtomic(checksumPath, checksums, { mode: 0o666 })
     try {
       await writeJsonAtomic(manifestPath, manifest)
@@ -473,7 +443,7 @@ export async function writeReleaseMetadata({ directory, metadata, signatureVerif
       throw error
     }
     return { checksumPath, manifestPath }
-  })
+  }, { createParent: false })
 }
 
 const DEFAULT_CHANNEL_FROM_ENV = process.env.DSH_DESKTOP_UPDATE_CHANNEL
