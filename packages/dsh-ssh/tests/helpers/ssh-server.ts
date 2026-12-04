@@ -1,7 +1,7 @@
 /**
  * Embedded ssh2 test server: password + publickey auth, a command shim
  * (echo / exit codes / hang), a shell that echoes input, TCP forwarding for
- * tunnel tests, and an in-memory SFTP download fixture. No external sshd required.
+ * tunnel tests, and an in-memory SFTP transfer fixture. No external sshd required.
  */
 
 import { execFileSync } from 'node:child_process'
@@ -13,14 +13,24 @@ import ssh2 from 'ssh2'
 import type { ClientChannel, Connection as ServerConnection, Server as SshServer, SFTPWrapper } from 'ssh2'
 
 const { Server, utils: ssh2Utils } = ssh2
-export const SFTP_DOWNLOAD = Buffer.alloc(80 * 1024, 0x41)
+export const SFTP_DOWNLOAD = Buffer.concat([
+  Buffer.alloc(32 * 1024, 0x41),
+  Buffer.alloc(32 * 1024, 0x42),
+  Buffer.alloc(16 * 1024, 0x43),
+])
 
-function serveSftpDownload(sftp: SFTPWrapper): void {
+function serveSftpTransfers(sftp: SFTPWrapper): void {
   const status = ssh2Utils.sftp.STATUS_CODE
-  const paths = ['/download.bin', '/interrupted.bin']
+  const paths = [
+    '/download.bin', '/interrupted.bin', '/closed-before-fstat.bin',
+    '/closed-after-fstat.bin', '/read-fails-with-pending.bin', '/empty-at-open.bin',
+    '/empty.bin', '/close-after-upload.bin',
+  ]
   const attributes = { mode: 0o100644, size: SFTP_DOWNLOAD.length, uid: 0, gid: 0, atime: 0, mtime: 0 }
+  const writeHandle = paths.length - 1
+  let written = 0
   sftp.on('STAT', (id, path) => {
-    if (paths.includes(path)) sftp.attrs(id, attributes)
+    if (paths.includes(path)) sftp.attrs(id, path === '/empty.bin' ? { ...attributes, size: 0 } : attributes)
     else sftp.status(id, status.NO_SUCH_FILE)
   })
   sftp.on('OPEN', (id, path) => {
@@ -28,12 +38,36 @@ function serveSftpDownload(sftp: SFTPWrapper): void {
     if (index === -1) sftp.status(id, status.NO_SUCH_FILE)
     else sftp.handle(id, Buffer.from([index]))
   })
-  sftp.on('FSTAT', id => sftp.attrs(id, attributes))
+  sftp.on('FSTAT', (id, handle) => {
+    const path = paths[handle[0]!]
+    if (path !== '/closed-before-fstat.bin') {
+      const empty = path === '/empty.bin' || path === '/empty-at-open.bin'
+      sftp.attrs(id, empty ? { ...attributes, size: 0 } : attributes)
+    }
+    if (path === '/closed-before-fstat.bin' || path === '/closed-after-fstat.bin') sftp.end()
+  })
   sftp.on('READ', (id, handle, offset, length) => {
-    if (handle[0] === 1 && offset > 0) sftp.status(id, status.FAILURE, 'fixture read interrupted')
+    const path = paths[handle[0]!]
+    if (path === '/read-fails-with-pending.bin') {
+      if (offset === 0) sftp.status(id, status.FAILURE, 'fixture first range failed')
+      return
+    }
+    if (path === '/interrupted.bin' && offset > 0) sftp.status(id, status.FAILURE, 'fixture read interrupted')
     else sftp.data(id, SFTP_DOWNLOAD.subarray(offset, offset + length))
   })
-  sftp.on('CLOSE', id => sftp.status(id, status.OK))
+  sftp.on('WRITE', (id, handle, offset, data) => {
+    if (handle[0] !== writeHandle || !data.equals(SFTP_DOWNLOAD.subarray(offset, offset + data.length))) {
+      sftp.status(id, status.FAILURE, 'fixture received unexpected upload bytes')
+      return
+    }
+    written += data.length
+    sftp.status(id, status.OK)
+  })
+  sftp.on('CLOSE', (id, handle) => {
+    if (handle[0] === writeHandle && written !== SFTP_DOWNLOAD.length) sftp.status(id, status.FAILURE, 'fixture upload is incomplete')
+    else sftp.status(id, status.OK)
+    if (handle[0] === writeHandle) sftp.end()
+  })
 }
 
 /** Test credentials. */
@@ -191,7 +225,7 @@ export class TestSshServer {
               try { stream.close() } catch { /* already closed */ }
             })
           })
-          session.on('sftp', acceptSftp => serveSftpDownload(acceptSftp()))
+          session.on('sftp', acceptSftp => serveSftpTransfers(acceptSftp()))
           session.on('subsystem', () => undefined)
         })
         client.on('tcpip', (acceptTcp, _rejectTcp, info) => {

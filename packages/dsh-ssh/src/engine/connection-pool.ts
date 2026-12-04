@@ -26,7 +26,7 @@ export interface EngineOptions {
   defaultExecTimeoutMs?: number
   /** Default cluster concurrency. */
   defaultMaxWorkers?: number
-  /** SFTP concurrent channel count for transfers. */
+  /** Number of file ranges SFTP can transfer in parallel on one channel. */
   sftpConcurrency?: number
 }
 

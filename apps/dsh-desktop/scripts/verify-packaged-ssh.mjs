@@ -203,9 +203,15 @@ async function exerciseDownload(application, page) {
   await panel.getByRole('combobox').selectOption(alias)
   const remotePath = panel.getByPlaceholder(/\/home\/user\/app\.tar\.gz/u)
   const downloadButton = panel.getByRole('button', { name: /^(?:下载|Download)$/u })
-  await remotePath.fill('/interrupted.bin')
-  await downloadButton.click()
-  await panel.getByText(/fixture read interrupted/u).waitFor({ state: 'visible', timeout: 15_000 })
+  for (const [path, message] of [
+    ['/interrupted.bin', /fixture read interrupted/u],
+    ['/closed-before-fstat.bin', /SFTP channel (?:closed|ended)/u],
+    ['/read-fails-with-pending.bin', /fixture first range failed/u],
+  ]) {
+    await remotePath.fill(path)
+    await downloadButton.click()
+    await panel.getByText(message).waitFor({ state: 'visible', timeout: 15_000 })
+  }
   // Substitute only the OS picker and let Electron save the actual download.
   const saved = join(temporary, 'verified-download.bin')
   await application.evaluate(({ BrowserWindow, dialog }, filePath) => {

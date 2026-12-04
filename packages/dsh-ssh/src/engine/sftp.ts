@@ -7,9 +7,11 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { dirname, join, relative, resolve as resolvePath } from 'node:path'
-import type { Client, SFTPWrapper } from 'ssh2'
+import type { FileEntryWithStats, Stats } from 'ssh2'
 import { reportTransferProgress, type RemoteDirEntry, type TransferProgress } from '../protocol.ts'
 import { withClient, type PoolEngine } from './connection-pool.ts'
+import { receiveSftpFile, sendSftpFile } from './sftp-copy.ts'
+import { withSftp, type SftpRequest, type SftpSession } from './sftp-session.ts'
 import { commitStagedDownload } from './staged-download.ts'
 
 /** Walk a local directory, collecting relative paths of every file. */
@@ -36,23 +38,24 @@ export async function upload(
   recursive: boolean,
   onProgress?: (progress: TransferProgress) => void,
 ): Promise<{ bytes: number; files: number }> {
-  // Remote paths must be absolute: the mkdir chain and fastPut must agree
+  // Remote paths must be absolute: directory creation and upload must agree
   // on one resolution (relative paths previously created dirs at the root).
   if (!remotePath.startsWith('/')) {
     throw new Error('remotePath must be an absolute path (got \'' + remotePath + '\')')
   }
   const local = resolvePath(localPath)
   if (!existsSync(local)) throw new Error('local path not found: \'' + localPath + '\'')
-  return withClient(engine, alias, (client) => withSftp(client, async (sftp) => {
+  return withClient(engine, alias, (client) => withSftp(client, async session => {
+    const { request } = session
     const stat = statSync(local)
     let files: string[]
     if (stat.isDirectory()) {
       if (!recursive) throw new Error('\'' + localPath + '\' is a directory — enable recursive upload')
       files = walkLocalDir(local)
-      await ensureRemoteDir(sftp, remotePath)
+      await ensureRemoteDir(request, remotePath)
     } else {
       files = ['']
-      await ensureRemoteDir(sftp, dirname(remotePath))
+      await ensureRemoteDir(request, dirname(remotePath))
     }
     let bytes = 0
     for (const rel of files) {
@@ -60,7 +63,7 @@ export async function upload(
       // Remote paths always use forward slashes; normalize any OS separators.
       const remoteRel = rel.split(/[\\/]/).join('/')
       const dst = rel === '' ? remotePath : remotePath.replace(/\/$/, '') + '/' + remoteRel
-      bytes += await uploadFile(sftp, src, dst, engine.opts.sftpConcurrency, onProgress)
+      bytes += await uploadFile(session, src, dst, engine.opts.sftpConcurrency, onProgress)
     }
     return { bytes, files: files.length }
   }))
@@ -74,21 +77,19 @@ export async function download(
   localPath: string,
   onProgress?: (progress: TransferProgress) => void,
 ): Promise<{ bytes: number }> {
-  return withClient(engine, alias, (client) => withSftp(client, async (sftp) => {
-    const remote = await new Promise<{ isDirectory: () => boolean; size: number }>((resolve, reject) => {
-      sftp.stat(remotePath, (error, stats) => error == null ? resolve(stats) : reject(error))
-    })
-    if (remote.isDirectory()) {
-      throw new Error('\'' + remotePath + '\' is a directory — directory download is not supported yet (download individual files)')
-    }
+  return withClient(engine, alias, (client) => withSftp(client, async session => {
+    const { request } = session
     const progress = transferMeter(remotePath, onProgress)
     try {
+      const remote = await request<Stats>((sftp, finish) => sftp.stat(remotePath, finish))
+      if (remote.isDirectory()) {
+        throw new Error('\'' + remotePath + '\' is a directory — directory download is not supported yet (download individual files)')
+      }
       const bytes = await commitStagedDownload(resolvePath(localPath), async stagedFile => {
-        await transfer(finish => sftp.fastGet(remotePath, stagedFile, { concurrency: engine.opts.sftpConcurrency, step: progress.step }, finish))
+        const received = await receiveSftpFile(session, remotePath, stagedFile, engine.opts.sftpConcurrency, progress.step)
         const bytes = (await stat(stagedFile)).size
-        const observed = progress.latest()
-        const expected = observed?.total ?? remote.size
-        if (bytes !== expected || (observed && bytes !== observed.transferred)) {
+        // A path that became empty between STAT and OPEN must not erase an existing download.
+        if (bytes !== received || (received === 0 && remote.size !== 0)) {
           throw new Error('SFTP download length did not match the remote transfer')
         }
         return bytes
@@ -104,101 +105,44 @@ export async function download(
 
 /** List a remote directory (file browser). */
 export async function ls(engine: PoolEngine, alias: string, path: string): Promise<RemoteDirEntry[]> {
-  return withClient(engine, alias, (client) => withSftp(client, async (sftp) => {
-    return await new Promise((resolve, reject) => {
-      sftp.readdir(path, (error, list) => {
-        if (error !== undefined) {
-          reject(error)
-          return
-        }
-        const entries: RemoteDirEntry[] = list.map(item => ({
-          name: item.filename,
-          type: item.attrs.isDirectory() ? 'dir' : item.attrs.isFile() ? 'file' : 'other',
-          size: item.attrs.size,
-          mtimeMs: item.attrs.mtime * 1000,
-          mode: item.attrs.mode,
-        }))
-        resolve(entries)
-      })
-    })
+  return withClient(engine, alias, (client) => withSftp(client, async ({ request }) => {
+    const list = await request<FileEntryWithStats[]>((sftp, finish) => sftp.readdir(path, finish))
+    return list.map(item => ({
+      name: item.filename,
+      type: item.attrs.isDirectory() ? 'dir' : item.attrs.isFile() ? 'file' : 'other',
+      size: item.attrs.size,
+      mtimeMs: item.attrs.mtime * 1000,
+      mode: item.attrs.mode,
+    }))
   }))
 }
 
-/**
- * Open one SFTP channel, run the operation, and release the channel exactly
- * once when the operation settles (success or error). ssh2 keeps each
- * subsystem channel open until end(); without this, every transfer leaks a
- * channel until sshd's MaxSessions cap makes all later opens fail.
- */
-async function withSftp<T>(client: Client, run: (sftp: SFTPWrapper) => Promise<T>): Promise<T> {
-  const sftp = await sftpChannel(client)
-  let ended = false
-  const endOnce = (): void => {
-    if (ended) return
-    ended = true
-    try { sftp.end() } catch { /* channel already closed */ }
-  }
-  // The channel can also close underneath us (peer reset, timeout); the
-  // guard makes the finally below a no-op instead of ending it twice.
-  sftp.once('close', endOnce)
-  try {
-    return await run(sftp)
-  } finally {
-    endOnce()
-  }
-}
-
-function sftpChannel(client: Client): Promise<SFTPWrapper> {
-  return new Promise((resolve, reject) => {
-    client.sftp((error, sftp) => error !== undefined ? reject(error) : resolve(sftp))
-  })
-}
-
 /** Create a remote directory chain (stat-then-mkdir per segment). */
-function ensureRemoteDir(sftp: SFTPWrapper, remote: string): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const segments = remote.replace(/^\/+/, '').split('/').filter(segment => segment !== '')
-    const walk = (index: number): void => {
-      if (index >= segments.length) {
-        resolve()
-        return
-      }
-      const current = '/' + segments.slice(0, index + 1).join('/')
-      sftp.stat(current, (statError) => {
-        if (statError === undefined) {
-          walk(index + 1)
-          return
-        }
-        // Statting a missing path fails; mkdir it (idempotent because the
-        // stat check runs first — some sftp servers throw on EEXIST).
-        sftp.mkdir(current, (mkdirError) => {
-          if (mkdirError !== undefined) {
-            reject(mkdirError)
-            return
-          }
-          walk(index + 1)
-        })
-      })
+async function ensureRemoteDir(request: SftpRequest, remote: string): Promise<void> {
+  let directory = ''
+  for (const segment of remote.split('/').filter(Boolean)) {
+    directory += '/' + segment
+    try {
+      await request<Stats>((sftp, finish) => sftp.stat(directory, finish))
+    } catch {
+      await request<void>((sftp, finish) => sftp.mkdir(directory, finish))
     }
-    walk(0)
-  })
-}
-
-function transfer(start: (finish: (error?: Error | null) => void) => void): Promise<void> {
-  return new Promise((resolve, reject) => start(error => error == null ? resolve() : reject(error)))
+  }
 }
 
 function transferMeter(file: string, onProgress?: (progress: TransferProgress) => void) {
-  let sample: { transferred: number; total: number } | undefined
   let lastBytes = 0
   let lastReported = performance.now()
+  let settled = false
   const emit = (frame: Omit<TransferProgress, 'file'>): void => reportTransferProgress(onProgress, { file, ...frame })
   return {
-    latest: () => sample,
-    start(total: number) { emit({ phase: 'transferring', transferred: 0, total, percent: 0 }) },
-    step(transferred: number, _chunk: number, total: number) {
-      sample = { transferred, total }
+    step(transferred: number, total: number) {
+      if (settled) return
       if (!onProgress) return
+      if (transferred === 0) {
+        emit({ phase: 'transferring', transferred: 0, total, percent: 0 })
+        return
+      }
       const now = performance.now()
       const elapsedMs = now - lastReported
       if (elapsedMs < 100 && transferred < total) return
@@ -208,18 +152,21 @@ function transferMeter(file: string, onProgress?: (progress: TransferProgress) =
       lastBytes = transferred
       lastReported = now
     },
-    done(bytes: number) { emit({ phase: 'done', transferred: bytes, total: bytes, percent: 100 }) },
-    failed(error: unknown) { emit({ phase: 'error', transferred: 0, total: 0, percent: 0, error: String(error) }) },
+    done(bytes: number) {
+      settled = true
+      emit({ phase: 'done', transferred: bytes, total: bytes, percent: 100 })
+    },
+    failed(error: unknown) {
+      settled = true
+      emit({ phase: 'error', transferred: 0, total: 0, percent: 0, error: String(error) })
+    },
   }
 }
 
-async function uploadFile(sftp: SFTPWrapper, src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void): Promise<number> {
+async function uploadFile(session: SftpSession, src: string, dst: string, concurrency: number, onProgress?: (progress: TransferProgress) => void): Promise<number> {
   const progress = transferMeter(dst, onProgress)
-  const initialBytes = (await stat(src)).size
-  progress.start(initialBytes)
   try {
-    await transfer(finish => sftp.fastPut(src, dst, { concurrency, step: progress.step }, finish))
-    const bytes = progress.latest()?.transferred ?? 0
+    const bytes = await sendSftpFile(session, src, dst, concurrency, progress.step)
     progress.done(bytes)
     return bytes
   } catch (error) {
