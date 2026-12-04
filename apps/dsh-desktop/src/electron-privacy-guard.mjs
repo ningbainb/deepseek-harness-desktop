@@ -1,15 +1,14 @@
 import { readFileSync, watchFile, unwatchFile } from 'node:fs'
 import { join } from 'node:path'
 import { parse } from 'yaml'
-import { defaultPrivacyPolicy, readAppliedPrivacyPolicy } from './runtime-privacy-policy.mjs'
+import { readAppliedPrivacyPolicy, unverifiedPrivacyPolicy } from './runtime-privacy-policy.mjs'
 import { createPrivacyAudit, mergePrivacyAudit, privacyNetworkStatus, providerHostsFromPatches } from './runtime-privacy-egress-guard.mjs'
 
 const POLICY_RETRY_MS = 1000
 
 export async function watchDesktopNetworkPolicy(home, communityAvailable = false, onConsentChange) {
   const lifetime = new AbortController()
-  let config = defaultPrivacyPolicy(false)
-  config.network.strictOfflineMode = true
+  let config = unverifiedPrivacyPolicy()
   let pending
   let dirty = false
   let ready = false

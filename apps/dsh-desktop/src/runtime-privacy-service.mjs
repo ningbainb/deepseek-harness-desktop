@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import http from 'node:http'
-import { applyPrivacyLaunchEnvironment, resetAnonymousId, restorePrivacyPolicy, runPrivacyPolicyApply, storePrivacyPolicy } from './runtime-privacy-policy.mjs'
+import { applyPrivacyLaunchEnvironment, applyRuntimePrivacyPolicy, resetAnonymousId } from './runtime-privacy-policy.mjs'
 import { filterChildEnvironment } from './runtime-privacy-environment.mjs'
 import { createPrivacyAudit, decisionForPrivacyHost, installNodePrivacyGuard, providerHostsFromPatches } from './runtime-privacy-egress-guard.mjs'
 import { createSubprocessPrivacyProxy } from './runtime-privacy-subprocess-proxy.mjs'
@@ -54,9 +54,8 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
     return { ...env, ...overlay }
   }
 
-  async function update(change) {
+  async function apply(next) {
     const previous = config
-    const next = await storePrivacyPolicy(home, change, communityTelemetryAvailable)
     recovered ||= next.recovered
     if (isDeepStrictEqual(config, next.config)) return
     config = next.config
@@ -67,20 +66,22 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
     } catch (error) {
       config = previous
       applyPrivacyLaunchEnvironment(process.env, previous, launchBaseline)
-      const restored = await restorePrivacyPolicy(home, next, communityTelemetryAvailable)
-      recovered ||= restored.recovered
-      config = restored.config
-      applyPrivacyLaunchEnvironment(process.env, config, launchBaseline)
-      await proxy.refresh()
-      await reload?.()
       throw error
     }
+  }
+
+  async function rollback(restored) {
+    recovered ||= restored.recovered
+    config = restored.config
+    applyPrivacyLaunchEnvironment(process.env, config, launchBaseline)
+    await proxy.refresh()
+    await reload?.()
   }
 
   const api = {
     state, record, getConfig, childEnvironment,
     update(change) {
-      return runPrivacyPolicyApply(home, () => update(change))
+      return applyRuntimePrivacyPolicy(home, change, communityTelemetryAvailable, apply, rollback)
     },
     async resetAnonymousId() { anonymousId = await resetAnonymousId(home) },
     clearAudit: () => audit.clear(),

@@ -802,6 +802,7 @@
         "privacy-tool-and-history-text-is-masked-without-repeated-approval",
         "privacy-update-rollback-preserves-other-committed-settings",
         "electron-privacy-readback-waits-for-runtime-apply-and-confirms-network-policy",
+        "interrupted-privacy-applications-restore-only-fields-still-owned-by-the-attempt",
         "privacy-dock-settings-and-audit",
         "test-data-path-guard-stays-within-managed-data-roots",
         "connector-secret-read-approval-is-confined-to-managed-credential-paths"

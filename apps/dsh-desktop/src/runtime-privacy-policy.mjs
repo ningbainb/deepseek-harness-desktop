@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { rename } from 'node:fs/promises'
+import { rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { runOrderedFileTransaction, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
@@ -31,6 +31,12 @@ export function defaultPrivacyPolicy(communityAvailable = false) {
     }, bypassForLoopbackModels: true },
     ui: { showDockBadge: true },
   }
+}
+
+export function unverifiedPrivacyPolicy() {
+  const config = defaultPrivacyPolicy(false)
+  config.network.strictOfflineMode = true
+  return config
 }
 
 const choices = {
@@ -135,45 +141,117 @@ export function readPrivacyPolicy(home, communityAvailable = false) {
   }
 }
 
-function updatePrivacyPolicyFile(home, communityAvailable, update) {
+function updatePrivacyPolicyFile(home, communityAvailable, update, { prepare, createParent = true } = {}) {
   const path = join(home, policyFilename)
   return runOrderedFileTransaction(path, async target => {
     const current = readPrivacyPolicy(home, communityAvailable)
     const { config, revisions, revision } = update(current)
-    if (current.recovered) await rename(target, target + '.corrupt.' + Date.now() + '.' + randomUUID())
+    const transaction = { config, previous: current.config, previousRevisions: current.revisions, revision, recovered: current.recovered }
     if (current.recovered || current.missing || current.needsRewrite
       || !isDeepStrictEqual(config, current.config) || !isDeepStrictEqual(revisions, current.revisions)) {
+      await prepare?.(transaction)
+      if (current.recovered) await rename(target, target + '.corrupt.' + Date.now() + '.' + randomUUID())
       await writePrivateJson(target, Object.keys(revisions).length ? { ...config, settingRevisions: revisions } : config)
     }
-    return { config, previous: current.config, previousRevisions: current.revisions, revision, recovered: current.recovered }
-  }, { dirMode: 0o700 })
+    return transaction
+  }, { dirMode: 0o700, createParent })
 }
 
 function privacyPolicyApplyPath(home) {
   return join(home, policyFilename + '.apply')
 }
 
+function pendingPrivacyApplicationPath(home) {
+  return privacyPolicyApplyPath(home) + '.json'
+}
+
+const invalidApplication = Symbol('invalid privacy application record')
+
+function readPendingPrivacyApplication(home) {
+  let raw
+  try { raw = readFileSync(pendingPrivacyApplicationPath(home), 'utf8') }
+  catch (error) {
+    if (error.code === 'ENOENT') return undefined
+    throw error
+  }
+  try {
+    const { version, revision, previous, previousRevisions, config } = JSON.parse(raw)
+    if (version !== 1 || typeof revision !== 'string' || revision === bootstrapRevision || !revisionId.test(revision)
+      || !isSettingGroup(previousRevisions)) return invalidApplication
+    for (const policy of [previous, config]) {
+      if (!isDeepStrictEqual(mergePrivacyPolicy(defaultPrivacyPolicy(), policy), policy)) return invalidApplication
+    }
+    const fields = new Set(settingFields(previous))
+    for (const [field, id] of Object.entries(previousRevisions)) {
+      if (!fields.has(field) || typeof id !== 'string' || !revisionId.test(id)) return invalidApplication
+    }
+    return { revision, previous, previousRevisions, config }
+  } catch {
+    return invalidApplication
+  }
+}
+
+function unverifiedPolicySnapshot(current) {
+  const config = unverifiedPrivacyPolicy()
+  const saved = current.config
+  config.network.blockedHosts = [...new Set([...config.network.blockedHosts, ...saved.network.blockedHosts])]
+  config.network.subprocessProxyEnabled = saved.network.subprocessProxyEnabled
+  config.network.subprocessAllowedHosts = []
+  config.environment.envFirewallMode = 'strict'
+  config.environment.protectSensitivePaths = true
+  config.environment.foldUserHomeInPrompts = true
+  config.environment.extraBlockedEnvPatterns = saved.environment.extraBlockedEnvPatterns
+  config.dlp.mode = saved.dlp.mode === 'warn-confirm' ? 'warn-confirm' : 'reversible-redact'
+  config.dlp.bypassForLoopbackModels = false
+  for (const rule of Object.keys(config.dlp.rules)) config.dlp.rules[rule] = true
+  return { config, recovered: true }
+}
+
+function projectPrivacyApplication(current, pending) {
+  if (pending === invalidApplication) return unverifiedPolicySnapshot(current)
+  return pending ? restoreOwnedPrivacyFields(current, pending) : current
+}
+
+// Read-only profiles can render the prior values without creating a lock file.
+// If a rollback moved the policy during this read, sample the new snapshot.
+export function readProjectedPrivacyPolicy(home, communityAvailable = false) {
+  let current = readPrivacyPolicy(home, communityAvailable)
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const pending = readPendingPrivacyApplication(home)
+    const confirmed = readPrivacyPolicy(home, communityAvailable)
+    if (isDeepStrictEqual(current, confirmed)) return projectPrivacyApplication(confirmed, pending)
+    current = confirmed
+  }
+  return unverifiedPolicySnapshot(current)
+}
+
 // Serialize applications while keeping the underlying file available for
 // independent preference writes and field-aware rollback.
-export function runPrivacyPolicyApply(home, operation) {
-  return runOrderedFileTransaction(privacyPolicyApplyPath(home), operation, { dirMode: 0o700 })
+export function runPrivacyPolicyApply(home, operation, { createParent = false } = {}) {
+  return runOrderedFileTransaction(privacyPolicyApplyPath(home), operation, { dirMode: 0o700, createParent })
 }
 
 // Electron publishes an applied policy only after an in-flight Runtime
 // operation has committed or restored its preferences.
 export function readAppliedPrivacyPolicy(home, communityAvailable, signal) {
-  return runOrderedFileTransaction(privacyPolicyApplyPath(home), () => readPrivacyPolicy(home, communityAvailable),
-    { createParent: false, signal, isCommitted: () => true })
+  return runOrderedFileTransaction(privacyPolicyApplyPath(home), () => {
+    const pending = readPendingPrivacyApplication(home)
+    return projectPrivacyApplication(readPrivacyPolicy(home, communityAvailable), pending)
+  }, { createParent: false, signal, isCommitted: () => true })
 }
 
 export function storePrivacyPolicy(home, change, communityAvailable = false) {
+  return writePrivacyPolicyChange(home, change, communityAvailable)
+}
+
+function writePrivacyPolicyChange(home, change, communityAvailable, options) {
   return updatePrivacyPolicyFile(home, communityAvailable, current => {
     const config = mergePrivacyPolicy(current.config, change)
     const revisions = { ...current.revisions }
     const revision = randomUUID()
     for (const field of settingFields(change)) revisions[field] = revision
     return { config, revisions, revision }
-  })
+  }, options)
 }
 
 function undoUnchangedSettings(current, previous, attempted, revisions, transaction, prefix = '') {
@@ -195,12 +273,52 @@ function undoUnchangedSettings(current, previous, attempted, revisions, transact
 
 // Runtime reload runs outside the file lock. A newer write takes ownership
 // of its fields even when it explicitly saves the same value.
+function restoreOwnedPrivacyFields(current, transaction) {
+  if (!transaction.revision || current.missing || current.recovered) return current
+  const revisions = { ...current.revisions }
+  const config = undoUnchangedSettings(current.config, transaction.previous, transaction.config, revisions, transaction)
+  return { ...current, config, revisions }
+}
+
 export function restorePrivacyPolicy(home, transaction, communityAvailable = false) {
-  return updatePrivacyPolicyFile(home, communityAvailable, current => {
-    if (!transaction.revision || current.missing || current.recovered) return current
-    const revisions = { ...current.revisions }
-    const config = undoUnchangedSettings(current.config, transaction.previous, transaction.config, revisions, transaction)
-    return { config, revisions }
+  return updatePrivacyPolicyFile(home, communityAvailable, current => restoreOwnedPrivacyFields(current, transaction), { createParent: false })
+}
+
+async function recoverPendingPrivacyApplication(home, communityAvailable, applyRecovered) {
+  const pending = readPendingPrivacyApplication(home)
+  if (!pending || pending === invalidApplication) return pending
+  const restored = await restorePrivacyPolicy(home, pending, communityAvailable)
+  await applyRecovered?.(restored)
+  await rm(pendingPrivacyApplicationPath(home), { force: true })
+  return restored
+}
+
+export function initializeRuntimePrivacyPolicy(home, communityAvailable = false) {
+  return runPrivacyPolicyApply(home, async () => {
+    const restored = await recoverPendingPrivacyApplication(home, communityAvailable)
+    if (restored === invalidApplication) return unverifiedPolicySnapshot(readPrivacyPolicy(home, communityAvailable))
+    return restored ?? storePrivacyPolicy(home, {}, communityAvailable)
+  }, { createParent: true })
+}
+
+export function applyRuntimePrivacyPolicy(home, change, communityAvailable, apply, rollback) {
+  return runPrivacyPolicyApply(home, async () => {
+    const restored = await recoverPendingPrivacyApplication(home, communityAvailable, rollback)
+    if (restored === invalidApplication) throw new Error('Privacy application recovery record is invalid.')
+    const pending = pendingPrivacyApplicationPath(home)
+    const attempt = await writePrivacyPolicyChange(home, change, communityAvailable, {
+      createParent: false,
+      prepare: ({ revision, previous, previousRevisions, config }) =>
+        writePrivateJson(pending, { version: 1, revision, previous, previousRevisions, config }),
+    })
+    try {
+      await apply(attempt)
+      await rm(pending, { force: true })
+    } catch (error) {
+      await rollback(await restorePrivacyPolicy(home, attempt, communityAvailable))
+      await rm(pending, { force: true })
+      throw error
+    }
   })
 }
 

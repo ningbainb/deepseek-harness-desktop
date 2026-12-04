@@ -13,7 +13,7 @@ import { emitBestEffort } from './best-effort-events.mjs'
 import { RUNTIME_CREDENTIAL_HANDOFF_ENV } from './connectors/runtime-credential-storage.mjs'
 import { createLogStreamSanitizer } from './log-redaction.mjs'
 import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
-import { preparePrivacyWorkerEnvironment, readPrivacyPolicy } from './runtime-privacy-policy.mjs'
+import { defaultPrivacyPolicy, preparePrivacyWorkerEnvironment } from './runtime-privacy-policy.mjs'
 import {
   createRuntimeShutdownControl, requestRuntimeShutdown, RUNTIME_SHUTDOWN_CONTROL_ENV,
   RUNTIME_SHUTDOWN_ACK_TIMEOUT_MS, WINDOWS_RUNTIME_FORCE_TIMEOUT_MS,
@@ -750,7 +750,7 @@ export class DshRuntimeController extends EventEmitter {
         credentialTicket = this.credentialHandoff?.()
         environment[RUNTIME_CREDENTIAL_HANDOFF_ENV] = credentialTicket?.value ?? ''
       }
-      if (desktopRuntimeEntry) preparePrivacyWorkerEnvironment(environment, readPrivacyPolicy(this.dshHome).config)
+      if (desktopRuntimeEntry) preparePrivacyWorkerEnvironment(environment, defaultPrivacyPolicy())
       if (desktopRuntimeEntry) readReadyUrl = createDesktopReadyUrlReader()
       const shutdownControl = this.platform === 'win32' && desktopRuntimeEntry
         ? createRuntimeShutdownControl(this.platform) : undefined

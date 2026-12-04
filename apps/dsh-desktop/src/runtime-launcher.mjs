@@ -46,7 +46,7 @@ import { adaptDesktopRemoteWebPatches } from './runtime-remote-web-patches.mjs'
 import { adaptRuntimeAgentTeamPatches } from './runtime-agent-team-migration.mjs'
 import { adaptDesktopBrowserComponentPatches } from './runtime-browser-component-patches.mjs'
 import { adaptRuntimeOptionalContextSafety } from './runtime-optional-context-safety.mjs'
-import { adaptDesktopPrivacyPatches, loadPrivacyLaunchEnvironment, readPrivacyPolicy, storePrivacyPolicy } from './runtime-privacy-policy.mjs'
+import { adaptDesktopPrivacyPatches, initializeRuntimePrivacyPolicy, loadPrivacyLaunchEnvironment, readProjectedPrivacyPolicy } from './runtime-privacy-policy.mjs'
 import { createDesktopPrivacyService } from './runtime-privacy-service.mjs'
 import { installChildPrivacyBoundaries } from './runtime-privacy-environment.mjs'
 import { adaptDesktopCommunityIndexPatches, installDesktopWorkshopIndexFetch, installDesktopWorkshopInventory } from './runtime-community-index.mjs'
@@ -226,7 +226,7 @@ async function run() {
 
   const communityAvailable = process.env.DSH_DESKTOP_COMMUNITY_TELEMETRY_AVAILABLE === '1'
   const initialPrivacy = invocation.dumpConfig || invocation.profile !== 'desktop'
-    ? readPrivacyPolicy(dshHome, communityAvailable) : await storePrivacyPolicy(dshHome, {}, communityAvailable)
+    ? readProjectedPrivacyPolicy(dshHome, communityAvailable) : await initializeRuntimePrivacyPolicy(dshHome, communityAvailable)
   const { environment, baseline: launchBaseline } = loadPrivacyLaunchEnvironment(process.env, initialPrivacy.config, () => loadLayeredEnv(NAME))
   const releaseProxy = await installProxyFromEnvironment(environment, message => {
     process.stderr.write(`${NAME}: ${message}\n`)

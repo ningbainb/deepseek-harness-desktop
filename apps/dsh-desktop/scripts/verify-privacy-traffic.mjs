@@ -1,21 +1,25 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { fork } from 'node:child_process'
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright'
 import electronPath from 'electron'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
+import { storePrivacyPolicy } from '../src/runtime-privacy-policy.mjs'
 
 const appDir = join(import.meta.dirname, '..')
 const root = await mkdtemp(join(tmpdir(), 'dsh-privacy-traffic-'))
 const home = join(root, 'home'), userData = join(root, 'user-data'), workspace = join(root, 'workspace')
 const logPath = join(root, 'probe.log')
+const pendingPolicyPath = join(home, 'privacy-shield.json.apply.json')
 const collector = 'dsh-otel-collector.deepseeksvc.com'
 const privacyProbe = 'privacy-settings-fixture.invalid'
 const marker = 'Privacy transport verification complete.'
@@ -58,8 +62,28 @@ const mock = createServer(async (req, res) => {
   res.end()
 })
 let app
+async function interruptPrivacyApplication() {
+  await storePrivacyPolicy(home, { communityTelemetry: { enabled: false } })
+  const worker = fork(fileURLToPath(new URL('../test/fixtures/privacy-apply-worker.mjs', import.meta.url)), [JSON.stringify({
+    home, change: { officialKernel: { blockSessionLogUpload: false }, dlp: { mode: 'warn-confirm' } },
+  })], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+  const exited = once(worker, 'exit')
+  try {
+    const [state] = await Promise.race([
+      once(worker, 'message', { signal: AbortSignal.timeout(10_000) }),
+      exited.then(() => { throw new Error('Privacy fixture exited before applying') }),
+    ])
+    assert.equal(state, 'applying')
+    await lstat(pendingPolicyPath)
+  } finally {
+    if (worker.exitCode === null && worker.signalCode === null) worker.kill('SIGKILL')
+    await exited
+  }
+}
+
 try {
   await Promise.all([home, userData, workspace].map(dir => mkdir(dir)))
+  await interruptPrivacyApplication()
   for (const server of [network, mock]) { server.listen(0, '127.0.0.1'); await once(server, 'listening') }
   await writeFile(join(home, 'settings.yaml'), JSON.stringify({ 'llm-deepseek': {
     baseURL: 'http://127.0.0.1:' + mock.address().port, apiKeyEnv: 'DSH_PRIVACY_FIXTURE_KEY',
@@ -83,6 +107,7 @@ try {
   const page = await app.firstWindow({ timeout: 120000 })
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 180000 })
   await page.waitForSelector('[data-dsh-frame]', { timeout: 60000 })
+  await assert.rejects(lstat(pendingPolicyPath), { code: 'ENOENT' })
   const workspaceId = await createFixtureWorkspace(page, workspace)
   const { sessionId } = await rpc(page, 'session.create', { workspaceId })
   const catalog = await page.evaluate(async () => {
@@ -167,6 +192,7 @@ try {
     return response.status
   }, privacyProbe)
   assert.equal(immediatePolicy, 204, 'Electron applies the network policy before acknowledging the settings response')
+  await assert.rejects(lstat(pendingPolicyPath), { code: 'ENOENT' })
   await closeIsolatedElectron(app)
   app = undefined
   const observations = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
@@ -177,7 +203,8 @@ try {
   assert.equal(collectorConnections, 0)
   await rm(root, { recursive: true, force: true })
   console.log(JSON.stringify({ modelRequests: requests.length, collectorConnections, feedbackRecorded: true,
-    hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, immediatePolicy, streamed, restored }))
+    hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, immediatePolicy,
+    interruptedPolicyRecovered: true, streamed, restored }))
 } catch (error) {
   console.error('Isolated privacy test home:', root)
   throw error
