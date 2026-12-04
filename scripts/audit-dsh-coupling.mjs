@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { dirname, relative, resolve, sep } from 'node:path'
+import { posix, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
@@ -8,10 +8,9 @@ import {
   REPOSITORY_ROOT,
   isControlledImportPath,
   listSdkSourceFiles,
-  scanRepositoryImports,
+  scanSourceText,
 } from './dsh-import-boundary.mjs'
 
-const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 export const AUDIT_JSON_PATH = resolve(REPOSITORY_ROOT, 'docs/archive/desktop-2.5-dsh-coupling-audit.json')
 export const AUDIT_MARKDOWN_PATH = resolve(REPOSITORY_ROOT, 'docs/archive/desktop-2.5-dsh-coupling-audit.md')
 
@@ -42,10 +41,6 @@ const SEAM_PATTERNS = Object.freeze([
   },
 ])
 
-function normalizedPath(root, path) {
-  return relative(root, path).split(sep).join('/')
-}
-
 export function canonicalText(value) {
   return value.replace(/\r\n/g, '\n')
 }
@@ -65,46 +60,75 @@ function classifyImport(item) {
   return 'public-stable'
 }
 
-export async function scanRuntimeSeams(root = REPOSITORY_ROOT) {
-  const paths = await listSdkSourceFiles(root)
+async function* sdkSources(root, include = () => true) {
+  for (const path of await listSdkSourceFiles(root)) {
+    if (include(path)) yield { path, text: await readFile(resolve(root, path), 'utf8') }
+  }
+}
+
+function scanSourceSeams(text, path) {
+  const source = canonicalText(text)
   const results = []
-  for (const path of paths) {
-    const source = canonicalText(await readFile(resolve(root, path), 'utf8'))
-    for (const { category, source: patternSource } of SEAM_PATTERNS) {
-      // Construct a fresh matcher for every file. Shared global RegExp instances
-      // carry mutable lastIndex state and made the Linux full-suite audit flaky.
-      const pattern = new RegExp(patternSource, 'gu')
-      for (const match of source.matchAll(pattern)) {
-        results.push({
-          category,
-          path: normalizedPath(root, resolve(root, path)),
-          line: lineAt(source, match.index),
-          operation: match[1],
-        })
-      }
+  for (const { category, source: patternSource } of SEAM_PATTERNS) {
+    // Each scan owns its matcher and the matcher owns its lastIndex.
+    const pattern = new RegExp(patternSource, 'gu')
+    for (const match of source.matchAll(pattern)) {
+      results.push({ category, path, line: lineAt(source, match.index), operation: match[1] })
     }
   }
-  return results.toSorted((left, right) => (
-    compareText(left.category, right.category)
-    || compareText(left.path, right.path)
-    || left.line - right.line
-  ))
+  return results
+}
+
+function sortSeams(seams) {
+  return seams.sort((left, right) => compareText(left.category, right.category)
+    || compareText(left.path, right.path) || left.line - right.line)
+}
+
+export async function scanRuntimeSeams(root = REPOSITORY_ROOT) {
+  const seams = []
+  for await (const { path, text } of sdkSources(root)) seams.push(...scanSourceSeams(text, path))
+  return sortSeams(seams)
+}
+
+async function scanCouplingMatches(root, include) {
+  const imports = []
+  const seams = []
+  for await (const { path, text } of sdkSources(root, include)) {
+    for (const item of scanSourceText(text, path)) imports.push({ path, ...item })
+    seams.push(...scanSourceSeams(text, path))
+  }
+  return { imports, seams: sortSeams(seams) }
 }
 
 function lockfileHash(lockfile) {
   return createHash('sha256').update(canonicalText(lockfile.toString('utf8'))).digest('hex')
 }
 
+function groupEvidence(matches, fields) {
+  const groups = new Map()
+  for (const match of matches) {
+    const row = Object.fromEntries(fields.map(field => [field, match[field]]))
+    const key = JSON.stringify(Object.values(row))
+    const existing = groups.get(key)
+    if (existing) existing.count += 1
+    else groups.set(key, { ...row, count: 1 })
+  }
+  return [...groups.keys()].toSorted(compareText).map(key => groups.get(key))
+}
+
+function occurrenceCount(items) {
+  return items.reduce((count, item) => count + item.count, 0)
+}
+
 export async function createCouplingAudit(root = REPOSITORY_ROOT) {
-  const [imports, seams, desktopManifestText, lockfile] = await Promise.all([
-    scanRepositoryImports(root),
-    scanRuntimeSeams(root),
+  const [{ imports, seams }, desktopManifestText, lockfile] = await Promise.all([
+    scanCouplingMatches(root),
     readFile(resolve(root, 'apps/dsh-desktop/package.json'), 'utf8'),
     readFile(resolve(root, 'pnpm-lock.yaml')),
   ])
   const desktopManifest = JSON.parse(desktopManifestText)
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     desktopVersion: desktopManifest.version,
     upstreamVersion: desktopManifest.dependencies?.['@deepseek-ai/dsh'],
     lockfileSha256: lockfileHash(lockfile),
@@ -112,12 +136,12 @@ export async function createCouplingAudit(root = REPOSITORY_ROOT) {
       controlledImportPrefixes: [...CONTROLLED_PREFIXES],
       capabilityIsNotAuthorization: true,
     },
-    imports: imports.map((item) => ({
+    imports: groupEvidence(imports, ['path', 'kind', 'specifier', 'typeOnly']).map(item => ({
       ...item,
       classification: classifyImport(item),
       controlled: isControlledImportPath(item.path),
     })),
-    seams,
+    seams: groupEvidence(seams, ['category', 'path', 'operation']),
   }
 }
 
@@ -128,7 +152,7 @@ function markdownCell(value) {
 export function renderCouplingAuditMarkdown(audit) {
   const counts = Object.fromEntries(
     ['public-stable', 'public-experimental', 'compatibility-patch', 'private-high-risk']
-      .map((classification) => [classification, audit.imports.filter((item) => item.classification === classification).length]),
+      .map((classification) => [classification, occurrenceCount(audit.imports.filter(item => item.classification === classification))]),
   )
   const lines = [
     '# Desktop 2.5 DSH coupling audit',
@@ -141,6 +165,8 @@ export function renderCouplingAuditMarkdown(audit) {
     '',
     'Capability discovery is compatibility evidence only. Renderer surface identity, channel allowlists, and argument validation remain the authorization boundary.',
     '',
+    'Each row records the number of matching occurrences in one file. Run the audit with --locations to locate the current occurrences.',
+    '',
     '## Classification summary',
     '',
     '| Classification | Count |',
@@ -149,15 +175,15 @@ export function renderCouplingAuditMarkdown(audit) {
     '',
     '## Direct imports, dynamic imports, and requires',
     '',
-    '| File | Line | Kind | Specifier | Type-only | Classification | Controlled |',
+    '| File | Count | Kind | Specifier | Type-only | Classification | Controlled |',
     '| --- | ---: | --- | --- | --- | --- | --- |',
-    ...audit.imports.map((item) => `| ${markdownCell(item.path)} | ${item.line} | ${item.kind} | ${markdownCell(item.specifier)} | ${item.typeOnly ? 'yes' : 'no'} | ${item.classification} | ${item.controlled ? 'yes' : 'no'} |`),
+    ...audit.imports.map((item) => `| ${markdownCell(item.path)} | ${item.count} | ${item.kind} | ${markdownCell(item.specifier)} | ${item.typeOnly ? 'yes' : 'no'} | ${item.classification} | ${item.controlled ? 'yes' : 'no'} |`),
     '',
     '## Slot, Host service, Profile/Home, Workspace, Session, and Runtime lifecycle seams',
     '',
-    '| Category | File | Line | Operation or identity |',
+    '| Category | File | Count | Operation or identity |',
     '| --- | --- | ---: | --- |',
-    ...audit.seams.map((item) => `| ${item.category} | ${markdownCell(item.path)} | ${item.line} | ${markdownCell(item.operation)} |`),
+    ...audit.seams.map((item) => `| ${item.category} | ${markdownCell(item.path)} | ${item.count} | ${markdownCell(item.operation)} |`),
     '',
   ]
   return lines.join('\n')
@@ -187,7 +213,30 @@ async function atomicWrite(path, content) {
   }
 }
 
+export async function findCouplingLocations(root = REPOSITORY_ROOT, path = '') {
+  const normalized = posix.normalize(path.replaceAll('\\', '/'))
+  const filter = normalized === '.' ? '' : normalized.replace(/\/+$/u, '')
+  const include = path => !filter || path === filter || path.startsWith(filter + '/')
+  const { imports, seams } = await scanCouplingMatches(root, include)
+  return [
+    ...imports.map(item =>
+      `${item.path}:${item.line} ${item.typeOnly ? 'type ' : ''}${item.kind} ${item.specifier}`),
+    ...seams.map(item =>
+      `${item.path}:${item.line} ${item.category} ${item.operation}`),
+  ]
+}
+
 async function main() {
+  const locationsOption = process.argv.indexOf('--locations')
+  if (locationsOption !== -1) {
+    const path = process.argv[locationsOption + 1]
+    if (process.argv.includes('--check') || process.argv.includes('--write') || path?.startsWith('--')) {
+      throw new Error('use --locations [repository path] by itself')
+    }
+    const lines = await findCouplingLocations(REPOSITORY_ROOT, path)
+    if (lines.length) console.log(lines.join('\n'))
+    return
+  }
   const audit = await createCouplingAudit()
   const json = `${JSON.stringify(audit, null, 2)}\n`
   const markdown = renderCouplingAuditMarkdown(audit)
@@ -202,12 +251,12 @@ async function main() {
     console.log('DSH coupling audit is current')
     return
   }
-  if (!process.argv.includes('--write')) throw new Error('use --write or --check')
+  if (!process.argv.includes('--write')) throw new Error('use --write, --check or --locations [repository path]')
   await Promise.all([
     atomicWrite(AUDIT_JSON_PATH, json),
     atomicWrite(AUDIT_MARKDOWN_PATH, markdown),
   ])
-  console.log(`wrote DSH coupling audit with ${audit.imports.length} imports and ${audit.seams.length} seams`)
+  console.log(`wrote DSH coupling audit with ${occurrenceCount(audit.imports)} imports and ${occurrenceCount(audit.seams)} seams`)
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main()

@@ -6,7 +6,7 @@ Desktop Stable pins one tested DSH runtime graph and does not follow `latest`. T
 
 Run `pnpm runtime-support:write` only when authoritative package or compatibility inputs intentionally change. `pnpm runtime-support:check` verifies the derived manifest contains the exact Desktop/root versions, Node engine, package manager, DSH version and SHA-512 integrity, package exports and peers, lockfile SHA-256, provider capabilities, compat patch registry hash/ids, and expected packaged CLI identity.
 
-The coupling audit in `docs/archive/desktop-2.5-dsh-coupling-audit.md` lists direct imports, dynamic imports, requires, slots, Host services, Profile/Home paths, Workspace and Session calls, and lifecycle calls. Each import is classified as public stable, public experimental, compatibility patch, or private high risk. `pnpm dsh-imports:check` rejects any additional direct `@deepseek-ai/dsh*` import outside the controlled runtime adapter and `dsh-desktop-compat` areas, including another occurrence in an existing file.
+The coupling audit in `docs/archive/desktop-2.5-dsh-coupling-audit.md` lists direct imports, dynamic imports, requires, slots, Host services, Profile/Home paths, Workspace and Session calls, and lifecycle calls. Each import is classified as public stable, public experimental, compatibility patch, or private high risk. The committed inventory groups identical occurrences by file, without source line numbers. Run `node scripts/audit-dsh-coupling.mjs --locations [repository-path]` for live source locations. `pnpm dsh-imports:check` rejects any additional direct `@deepseek-ai/dsh*` import outside the controlled runtime adapter and `dsh-desktop-compat` areas, including another occurrence in an existing file.
 
 ## Compatibility patches
 
