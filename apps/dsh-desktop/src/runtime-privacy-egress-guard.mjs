@@ -35,25 +35,10 @@ export function decisionForPrivacyHost(host, config, providerHosts = []) {
   }
   if (network.strictOfflineMode && !(
     host === 'localhost' || host === '[::1]' || host === '::1' || /^127(?:\.\d{1,3}){3}$/u.test(host)
-    || matchesPrivacyHost(host, [...providerHosts, 'api.deepseek.com', ...network.allowedHosts])
+    || host === 'api.deepseek.com' || matchesPrivacyHost(host, network.allowedHosts)
+    || matchesPrivacyHost(host, typeof providerHosts === 'function' ? providerHosts() : providerHosts)
   )) return { blocked: true, detailCode: 'offline-policy' }
   return { blocked: false, detailCode: 'permitted' }
-}
-
-export function providerHostsFromPatches(rows) {
-  const hosts = new Set()
-  const visit = row => {
-    if (/^llm-/u.test(row.id ?? '') || row.name?.includes('/dsh-llm-')) {
-      for (const source of [row.config, ...Object.values(row.config?.providers ?? {})]) {
-        const url = URL.parse(source?.baseURL ?? source?.baseUrl ?? '')
-        if (url && ['http:', 'https:'].includes(url.protocol)) hosts.add(url.hostname)
-      }
-    }
-    if (Array.isArray(row.insert)) row.insert.forEach(visit)
-    if (row.group && Array.isArray(row.config)) row.config.forEach(visit)
-  }
-  rows.forEach(visit)
-  return [...hosts]
 }
 
 // Only public metadata belongs in this buffer. No headers, URL paths, query strings or bodies.
@@ -139,7 +124,7 @@ function projectRequestHeaders(options, id) {
 
 export function privacyNetworkStatus({ getConfig, getProviderHosts = () => [], audit }, layer, hostname) {
   const host = normalizeHost(hostname)
-  const { blocked, detailCode } = decisionForPrivacyHost(host, getConfig(), getProviderHosts())
+  const { blocked, detailCode } = decisionForPrivacyHost(host, getConfig(), getProviderHosts)
   audit.record({ layer, source: layer, target: host, detailCode, action: blocked ? 'blocked-by-egress' : 'allowed' })
   return blocked ? responseCode(detailCode, host) : undefined
 }

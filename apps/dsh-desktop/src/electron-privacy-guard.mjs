@@ -1,8 +1,7 @@
-import { readFileSync, watchFile, unwatchFile } from 'node:fs'
+import { watchFile, unwatchFile } from 'node:fs'
 import { join } from 'node:path'
-import { parse } from 'yaml'
 import { readAppliedPrivacyPolicy, unverifiedPrivacyPolicy } from './runtime-privacy-policy.mjs'
-import { createPrivacyAudit, mergePrivacyAudit, privacyNetworkStatus, providerHostsFromPatches } from './runtime-privacy-egress-guard.mjs'
+import { createPrivacyAudit, decisionForPrivacyHost, mergePrivacyAudit, privacyNetworkStatus } from './runtime-privacy-egress-guard.mjs'
 
 const POLICY_RETRY_MS = 1000
 
@@ -51,25 +50,15 @@ export async function watchDesktopNetworkPolicy(home, communityAvailable = false
     })()
     return pending
   }
-  const patchFiles = [join(home, 'cordis.patch.yml'), join(home, 'profiles', 'desktop', 'cordis.patch.yml')]
-  let hosts = []
-  const reloadHosts = () => {
-    hosts = patchFiles.flatMap(path => {
-      try { return providerHostsFromPatches(parse(readFileSync(path, 'utf8')) ?? []) } catch { return [] }
-    })
-  }
-  reloadHosts()
   watchFile(policyFile, { persistent: false, interval: POLICY_RETRY_MS }, reloadPolicy)
-  for (const path of patchFiles) watchFile(path, { persistent: false, interval: 1000 }, reloadHosts)
   await reloadPolicy()
   ready = true
   return {
-    getConfig: () => config, getProviderHosts: () => hosts, reloadPolicy,
+    getConfig: () => config, reloadPolicy,
     close() {
       lifetime.abort()
       clearTimeout(retryTimer)
       unwatchFile(policyFile, reloadPolicy)
-      for (const path of patchFiles) unwatchFile(path, reloadHosts)
     },
   }
 }
@@ -95,10 +84,18 @@ export function installElectronPrivacyGuard(sessions, { getConfig, getProviderHo
       })
     })
     session.webRequest.onBeforeRequest({ urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] }, (details, reply) => {
-      const url = new URL(details.url)
-      const status = privacyNetworkStatus({ getConfig, getProviderHosts, audit }, 'electron-webrequest', url.hostname)
-      if (status === undefined) return reply({})
-      reply({ redirectURL: 'dsh-privacy://response/' + status })
+      const { hostname } = new URL(details.url)
+      const finish = (providers = []) => {
+        if (!registered.has(session)) return reply({ cancel: true })
+        const status = privacyNetworkStatus({ getConfig, getProviderHosts: () => providers, audit }, 'electron-webrequest', hostname)
+        return reply(status === undefined ? {} : { redirectURL: 'dsh-privacy://response/' + status })
+      }
+      const config = getConfig()
+      if (getProviderHosts && config.network.strictOfflineMode && decisionForPrivacyHost(hostname, config).detailCode === 'offline-policy') {
+        void Promise.resolve().then(getProviderHosts).then(finish, () => finish())
+        return
+      }
+      finish()
     })
     registered.add(session)
   }

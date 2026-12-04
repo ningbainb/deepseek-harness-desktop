@@ -22,13 +22,19 @@ const logPath = join(root, 'probe.log')
 const pendingPolicyPath = join(home, 'privacy-shield.json.apply.json')
 const collector = 'dsh-otel-collector.deepseeksvc.com'
 const privacyProbe = 'privacy-settings-fixture.invalid'
+const providerProbeHosts = ['old-model-fixture.invalid', 'new-model-fixture.invalid']
 const marker = 'Privacy transport verification complete.'
 const dlpFixture = 'sk-' + 'synthetic_fixture_'.repeat(3)
 const intentionalFixture = 'sk-' + 'intentional_fixture_'.repeat(3)
 const protectedReply = 'Restored local fixture: '
 const requests = []
 let collectorConnections = 0
-const network = createServer((_req, res) => res.writeHead(502).end())
+const providerProbes = []
+const network = createServer((req, res) => {
+  const url = URL.parse(req.url)
+  if (url?.pathname === '/privacy-host-probe') providerProbes.push(url.hostname)
+  res.writeHead(502).end()
+})
 network.on('connect', (req, socket) => {
   if (req.url.split(':')[0] === collector) collectorConnections++
   socket.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n')
@@ -62,6 +68,29 @@ const mock = createServer(async (req, res) => {
   res.end()
 })
 let app
+async function updateFixtureProvider(page, hostname) {
+  const providerId = 'privacy-fixture-routing'
+  const provider = { displayName: 'Privacy routing fixture', api: 'openai-completions',
+    baseURL: hostname && `http://${hostname}/v1`, apiKeyEnv: 'DSH_PRIVACY_FIXTURE_KEY',
+    models: [{ id: 'privacy-model', name: 'Privacy Model', contextWindow: 32_768, maxTokens: 4_096 }] }
+  const method = hostname ? 'settings/update' : 'settings/mutate'
+  const args = hostname ? { ns: 'llm-pi-ai', patch: { providers: { [providerId]: provider } } }
+    : { ns: 'llm-pi-ai', ops: [{ op: 'unset', path: ['providers', providerId] }] }
+  const result = await page.evaluate(async ({ method, args }) => {
+    const response = await fetch('/api/' + method, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ type: 'client-request', rpcId: crypto.randomUUID(), method, payload: { args } }) })
+    return (await response.json()).result
+  }, { method, args })
+  assert.equal(result?.ok, true, method + ' should save the fixture provider')
+}
+
+function requestProviderProbe(hostname) {
+  return app.evaluate(async ({ session }, host) => {
+    const response = await session.defaultSession.fetch(`http://${host}/privacy-host-probe`)
+    await response.text()
+    return response.status
+  }, hostname)
+}
 async function interruptPrivacyApplication() {
   await storePrivacyPolicy(home, { communityTelemetry: { enabled: false } })
   const worker = fork(fileURLToPath(new URL('../test/fixtures/privacy-apply-worker.mjs', import.meta.url)), [JSON.stringify({
@@ -193,6 +222,15 @@ try {
   }, privacyProbe)
   assert.equal(immediatePolicy, 204, 'Electron applies the network policy before acknowledging the settings response')
   await assert.rejects(lstat(pendingPolicyPath), { code: 'ENOENT' })
+  const [oldProvider, newProvider] = providerProbeHosts
+  await updateFixtureProvider(page, oldProvider)
+  assert.equal(await requestProviderProbe(oldProvider), 502, 'the registered model can reach the isolated fixture proxy')
+  await updateFixtureProvider(page, newProvider)
+  assert.equal(await requestProviderProbe(oldProvider), 204, 'the previous provider address lost its exception')
+  assert.equal(await requestProviderProbe(newProvider), 502, 'the current provider address reaches the isolated fixture proxy')
+  await updateFixtureProvider(page)
+  assert.equal(await requestProviderProbe(newProvider), 204, 'removing the provider also removes its exception')
+  assert.deepEqual(providerProbes, providerProbeHosts)
   await closeIsolatedElectron(app)
   app = undefined
   const observations = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
@@ -204,7 +242,7 @@ try {
   await rm(root, { recursive: true, force: true })
   console.log(JSON.stringify({ modelRequests: requests.length, collectorConnections, feedbackRecorded: true,
     hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, immediatePolicy,
-    interruptedPolicyRecovered: true, streamed, restored }))
+    interruptedPolicyRecovered: true, providerHostSwitchVerified: true, streamed, restored }))
 } catch (error) {
   console.error('Isolated privacy test home:', root)
   throw error

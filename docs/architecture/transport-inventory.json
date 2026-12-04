@@ -376,6 +376,22 @@
       "owner": "runtime-provider"
     },
     {
+      "pluginId": "desktop-privacy-provider-hosts",
+      "sourcePath": "apps/dsh-desktop/src/runtime-privacy-provider-hosts.mjs",
+      "endpoint": "http://dsh-shell.internal/privacy/provider-hosts",
+      "method": "GET",
+      "requestSchema": "no body; exact private shell authority",
+      "responseSchema": "active configured provider hostnames",
+      "kind": "JSON",
+      "authPrincipal": "desktop-main-generation over authenticated OS pipe",
+      "workspaceScope": "active Runtime profile",
+      "callerSurfaces": ["Electron strict offline egress guard"],
+      "cancellationAndLimits": "one in-flight read, queued batch coalescing, one-second read deadline and generation validation",
+      "v4Target": "private shell request on the authenticated Runtime carrier",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-privacy-traffic.mjs",
+      "owner": "desktop privacy and runtime provider"
+    },
+    {
       "pluginId": "official-client-modules",
       "sourcePath": "@deepseek-ai/dsh-client-modules",
       "endpoint": "/plugins/*",

@@ -6,8 +6,9 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
-  createPrivacyAudit, installNodePrivacyGuard, decisionForPrivacyHost, providerHostsFromPatches,
+  createPrivacyAudit, installNodePrivacyGuard, decisionForPrivacyHost,
 } from '../../../apps/dsh-desktop/src/runtime-privacy-egress-guard.mjs'
+import { activeModelProviderHosts } from '../../../apps/dsh-desktop/src/runtime-privacy-provider-hosts.mjs'
 import { createSubprocessPrivacyProxy } from '../../../apps/dsh-desktop/src/runtime-privacy-subprocess-proxy.mjs'
 import { defaultPrivacyPolicy } from '../../../apps/dsh-desktop/src/runtime-privacy-policy.mjs'
 import { installElectronPrivacyGuard } from '../../../apps/dsh-desktop/src/electron-privacy-guard.mjs'
@@ -75,9 +76,10 @@ describe('Runtime privacy transport', () => {
   it('recognizes configured model endpoints and matches only exact names or wildcard suffixes', () => {
     const context = fixture()
     context.config.network.strictOfflineMode = true
-    const hosts = providerHostsFromPatches([{ id: 'llm-pi-ai', config: {
-      providers: { custom: { baseURL: 'https://model.example/api' } },
-    } }])
+    const hosts = activeModelProviderHosts({
+      listProviders: () => [{ id: 'custom' }],
+      listConfigurableProviders: () => [{ provider: 'custom', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'custom'] }],
+    }, { get: () => ({ providers: { custom: { baseURL: 'https://model.example/api' } } }) })
     expect(decisionForPrivacyHost('model.example', context.config, hosts).blocked).toBe(false)
     expect(decisionForPrivacyHost('model.example.unlisted', context.config, hosts).blocked).toBe(true)
     expect(decisionForPrivacyHost('evil-sentry.io', fixture().config).blocked).toBe(false)

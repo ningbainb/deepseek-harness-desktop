@@ -45,16 +45,20 @@ test('runtime protocol forwards only the owned authority to the active provider'
     beforeFetch: async request => calls.push({ gated: request.url }),
   })
   const accepted = await handler(new Request('dsh-runtime://app/api/test?value=1', { method: 'POST', body: 'body' }))
+  const duplicateSlash = await handler(new Request('dsh-runtime://app//assets/image.png?version=1'))
   const rejected = await handler(new Request('dsh-runtime://other/api/test'))
   provider.status = { state: 'stopped' }
   const stopped = await handler(new Request('dsh-runtime://app/api/test'))
 
   assert.deepEqual(await accepted.json(), { ok: true })
+  assert.equal(duplicateSlash.status, 200)
   assert.equal(rejected.status, 404)
   assert.equal(stopped.status, 503)
   assert.deepEqual(calls, [
     { gated: 'http://dsh.internal/api/test?value=1' },
     { url: 'http://dsh.internal/api/test?value=1', method: 'POST', body: 'body' },
+    { gated: 'http://dsh.internal//assets/image.png?version=1' },
+    { url: 'http://dsh.internal//assets/image.png?version=1', method: 'GET', body: '' },
   ])
 })
 

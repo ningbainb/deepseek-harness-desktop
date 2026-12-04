@@ -48,6 +48,7 @@ import { adaptDesktopBrowserComponentPatches } from './runtime-browser-component
 import { adaptRuntimeOptionalContextSafety } from './runtime-optional-context-safety.mjs'
 import { adaptDesktopPrivacyPatches, initializeRuntimePrivacyPolicy, loadPrivacyLaunchEnvironment, readProjectedPrivacyPolicy } from './runtime-privacy-policy.mjs'
 import { createDesktopPrivacyService } from './runtime-privacy-service.mjs'
+import { activeModelProviderHosts, desktopProviderSnapshotResponse } from './runtime-privacy-provider-hosts.mjs'
 import { installChildPrivacyBoundaries } from './runtime-privacy-environment.mjs'
 import { adaptDesktopCommunityIndexPatches, installDesktopWorkshopIndexFetch, installDesktopWorkshopInventory } from './runtime-community-index.mjs'
 import { installDesktopContextPriceCatalogFetch } from './runtime-context-price-catalog.mjs'
@@ -100,7 +101,7 @@ function resolveFrontendDist() {
   return join(dirname(webAppRequire.resolve('@deepseek-ai/dsh-web-frontend/package.json')), 'dist')
 }
 
-function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie) {
+function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie, getProviderHosts) {
   const api = ctx.connection.createSharedFetchHandler('/api')
   const frontendFetch = createDesktopFrontendFetch({
     dist: resolveFrontendDist(),
@@ -110,6 +111,8 @@ function createDesktopPipeFetch(ctx, accountCallbackOrigin, sessionCookie) {
   })
   ctx.effect(() => ctx.webServer.registerFallback({ resource: frontendFetch }), 'desktop: private frontend resources')
   return async (sourceRequest) => {
+    const snapshot = desktopProviderSnapshotResponse(sourceRequest, getProviderHosts)
+    if (snapshot !== undefined) return snapshot
     const headers = new Headers(sourceRequest.headers)
     const sourceCookie = headers.get('cookie')
     const browserCookie = await sessionCookie()
@@ -296,7 +299,6 @@ async function run() {
   markStartup('legacy-settings')
   let migrationCommitted = false
   const startupPatches = adaptPrivacy(legacySettings.patches)
-  privacy.setProviderRows(composeEntries(startupPatches))
   const composeLive = () => {
     const current = loadProfileDirectory(NAME, profile.dir, installAnchor)
     const raw = adaptDesktopCommunityIndexPatches(
@@ -311,11 +313,13 @@ async function run() {
     })
     const adapted = adaptRuntimeLegacySettingsPatches(mapped)
     configurationGuard.record(raw, adapted)
-    const protectedPatches = adaptPrivacy(adapted)
-    privacy.setProviderRows(composeEntries(protectedPatches))
-    return protectedPatches
+    return adaptPrivacy(adapted)
   }
   let ctx
+  const getProviderHosts = () => {
+    try { return activeModelProviderHosts(ctx?.get('llm'), ctx?.get('settings')) }
+    catch { return [] }
+  }
   let pipeServer
   let accountCallback
   const eventStreams = createRuntimeEventStreamDrain()
@@ -369,7 +373,7 @@ async function run() {
       privacy.attach(() => hostCtx.get('loader'), async () => {
         await reloadDesktopProfile(hostCtx, rootConfig, composeLive)
         await hostCtx.get('settings')?.describe?.()
-      })
+      }, getProviderHosts)
       hostCtx.provide('desktopPrivacyShield', privacy.api)
       if (credentialStorage !== undefined) hostCtx.provide(DESKTOP_CREDENTIAL_SERVICE, credentialStorage)
       installChildPrivacyBoundaries(hostCtx, privacy.api, () => ({ ...process.env, ...proxyEnvironmentForChild() }))
@@ -413,7 +417,7 @@ async function run() {
         identity: pipeIdentity,
         runtimeVersion: runtimeManifest.version,
         profile: invocation.profile,
-        fetch: createDesktopPipeFetch(ctx, accountCallback.origin, sessionCookie),
+        fetch: createDesktopPipeFetch(ctx, accountCallback.origin, sessionCookie, getProviderHosts),
         openStream: (endpoint, payload, signal) => openDesktopWireStream(ctx, endpoint, payload, signal),
         openDuplex: (endpoint, payload, input, signal) => endpoint === 'websocket'
           ? openDesktopPipeWebSocket(ctx.webServer, endpoint, payload, input, signal, sessionCookie)

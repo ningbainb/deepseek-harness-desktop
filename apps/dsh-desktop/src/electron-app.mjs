@@ -1,5 +1,6 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
 import { installElectronPrivacyGuard, watchDesktopNetworkPolicy } from './electron-privacy-guard.mjs'
+import { createDesktopProviderHostReader } from './runtime-privacy-provider-hosts.mjs'
 import { spawnSync } from 'node:child_process'
 import { homedir, release as osRelease } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -841,7 +842,10 @@ export async function startElectronApp(metadata) {
     }
   }
   const networkPrivacyPolicy = await watchDesktopNetworkPolicy(dshHome, telemetryEndpoint !== undefined, () => productTelemetry.refreshConsent())
-  const rendererPrivacy = installElectronPrivacyGuard([electronSession.defaultSession], networkPrivacyPolicy)
+  let runtimeProvider
+  const rendererPrivacy = installElectronPrivacyGuard([electronSession.defaultSession], {
+    ...networkPrivacyPolicy, getProviderHosts: createDesktopProviderHostReader(() => runtimeProvider),
+  })
   const productTelemetry = new ProductTelemetryClient({
     endpoint: productAnalyticsIdentity === undefined ? undefined : telemetryEndpoint,
     consent: () => networkPrivacyPolicy.getConfig().communityTelemetry.enabled,
@@ -881,7 +885,6 @@ export async function startElectronApp(metadata) {
 
   const desktopProfileDir = join(dshHome, 'profiles', 'desktop')
   const primaryRuntimeBinDirectory = join(userData, 'runtime-bin')
-  let runtimeProvider
   let latestStartupAttempt
   let repairAvailabilityReason
   let repairRetry = async () => ({ accepted: false })

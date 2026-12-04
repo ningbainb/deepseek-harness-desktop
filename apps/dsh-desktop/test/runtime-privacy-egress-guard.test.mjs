@@ -23,3 +23,16 @@ test('privacy decisions identify the same host with or without an authority port
   assert.equal(decisionForPrivacyHost('::1', config).blocked, false)
   assert.equal(decisionForPrivacyHost('example.invalid:443', config).blocked, true)
 })
+
+test('offline decisions consult provider hosts only when no rule has already decided', () => {
+  const config = defaultPrivacyPolicy()
+  let reads = 0
+  const hosts = () => { reads++; return ['live-model.invalid'] }
+  assert.equal(decisionForPrivacyHost('unlisted.invalid', config, hosts).blocked, false)
+  config.network.strictOfflineMode = true
+  assert.equal(decisionForPrivacyHost('127.0.0.1', config, hosts).blocked, false)
+  assert.equal(decisionForPrivacyHost('sdk.sentry.io', config, hosts).blocked, true)
+  assert.equal(reads, 0)
+  assert.equal(decisionForPrivacyHost('live-model.invalid', config, hosts).blocked, false)
+  assert.equal(reads, 1)
+})

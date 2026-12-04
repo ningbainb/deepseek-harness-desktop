@@ -94,7 +94,7 @@ export function createSubprocessPrivacyProxy({
   const allowed = host => {
     const network = getConfig().network
     return network.subprocessProxyEnabled && matchesPrivacyHost(host, network.subprocessAllowedHosts)
-      && !decisionForPrivacyHost(host, getConfig(), getProviderHosts()).blocked
+      && !decisionForPrivacyHost(host, getConfig(), getProviderHosts).blocked
   }
   const record = (host, permit, detailCode) => audit.record({
     layer: 'subprocess-proxy', source: 'subprocess-proxy', target: host,

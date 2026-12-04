@@ -39,7 +39,9 @@ function runtimeRequest(request) {
   if (source.protocol !== `${DESKTOP_RUNTIME_SCHEME}:` || source.hostname !== 'app') {
     return undefined
   }
-  const target = new URL(`${source.pathname}${source.search}`, 'http://dsh.internal')
+  const target = new URL('http://dsh.internal')
+  target.pathname = source.pathname
+  target.search = source.search
   return new Request(target, request)
 }
 

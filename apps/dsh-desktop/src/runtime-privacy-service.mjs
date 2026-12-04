@@ -2,21 +2,21 @@ import { isDeepStrictEqual } from 'node:util'
 import http from 'node:http'
 import { applyPrivacyLaunchEnvironment, applyRuntimePrivacyPolicy, resetAnonymousId } from './runtime-privacy-policy.mjs'
 import { filterChildEnvironment } from './runtime-privacy-environment.mjs'
-import { createPrivacyAudit, decisionForPrivacyHost, installNodePrivacyGuard, providerHostsFromPatches } from './runtime-privacy-egress-guard.mjs'
+import { createPrivacyAudit, decisionForPrivacyHost, installNodePrivacyGuard } from './runtime-privacy-egress-guard.mjs'
 import { createSubprocessPrivacyProxy } from './runtime-privacy-subprocess-proxy.mjs'
 
 export async function createDesktopPrivacyService(home, initial, communityTelemetryAvailable, launchBaseline, proxyFor) {
   let config = initial.config
   let recovered = initial.recovered
   let anonymousId
-  let providerHosts = []
+  let getProviderHosts = () => []
   let loader
   let reload
   const audit = createPrivacyAudit()
   const getConfig = () => config
-  const proxy = createSubprocessPrivacyProxy({ getConfig, audit, proxyFor, getProviderHosts: () => providerHosts })
+  const proxy = createSubprocessPrivacyProxy({ getConfig, audit, proxyFor, getProviderHosts: () => getProviderHosts() })
   await proxy.refresh()
-  const disposeNode = installNodePrivacyGuard({ getConfig, audit, getProviderHosts: () => providerHosts, getAnonymousId: () => anonymousId })
+  const disposeNode = installNodePrivacyGuard({ getConfig, audit, getProviderHosts: () => getProviderHosts(), getAnonymousId: () => anonymousId })
   if (config.officialKernel.anonymousIdPolicy === 'per-launch') anonymousId = await resetAnonymousId(home)
   const record = (layer, action, target, detailCode) => audit.record({ layer, action, source: layer, target, detailCode })
 
@@ -89,7 +89,7 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
       const current = officialChecks()
       const probe = filterChildEnvironment({ PATH: 'system', PRIVACY_SELF_CHECK_TOKEN: 'fixture' }, config)
       const collector = 'dsh-otel-collector.deepseeksvc.com'
-      const egress = decisionForPrivacyHost(collector, config, providerHosts).blocked && await new Promise(resolve => {
+      const egress = decisionForPrivacyHost(collector, config, getProviderHosts).blocked && await new Promise(resolve => {
         // If the guard is missing, even a broken self-check cannot resolve a
         // name or connect to the network. Only the local synthetic reply passes.
         const request = http.get({ hostname: collector, agent: false, signal: AbortSignal.timeout(1000),
@@ -110,8 +110,11 @@ export async function createDesktopPrivacyService(home, initial, communityTeleme
   }
   return {
     api, getConfig,
-    setProviderRows(rows) { providerHosts = providerHostsFromPatches(rows) },
-    attach(getLoader, reloadPatches) { loader = getLoader; reload = reloadPatches },
+    attach(getLoader, reloadPatches, readProviderHosts) {
+      loader = getLoader
+      reload = reloadPatches
+      if (readProviderHosts) getProviderHosts = readProviderHosts
+    },
     async close() { await disposeNode(); await proxy.close() },
   }
 }
