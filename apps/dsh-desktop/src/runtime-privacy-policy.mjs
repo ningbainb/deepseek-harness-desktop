@@ -149,10 +149,21 @@ function updatePrivacyPolicyFile(home, communityAvailable, update) {
   }, { dirMode: 0o700 })
 }
 
-// Serialize Runtime applications, including reload and recovery. The separate
-// lock leaves the policy file available to readers and independent writes.
+function privacyPolicyApplyPath(home) {
+  return join(home, policyFilename + '.apply')
+}
+
+// Serialize applications while keeping the underlying file available for
+// independent preference writes and field-aware rollback.
 export function runPrivacyPolicyApply(home, operation) {
-  return runOrderedFileTransaction(join(home, policyFilename + '.apply'), operation, { dirMode: 0o700 })
+  return runOrderedFileTransaction(privacyPolicyApplyPath(home), operation, { dirMode: 0o700 })
+}
+
+// Electron publishes an applied policy only after an in-flight Runtime
+// operation has committed or restored its preferences.
+export function readAppliedPrivacyPolicy(home, communityAvailable, signal) {
+  return runOrderedFileTransaction(privacyPolicyApplyPath(home), () => readPrivacyPolicy(home, communityAvailable),
+    { createParent: false, signal, isCommitted: () => true })
 }
 
 export function storePrivacyPolicy(home, change, communityAvailable = false) {

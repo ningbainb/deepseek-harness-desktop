@@ -840,7 +840,7 @@ export async function startElectronApp(metadata) {
       )
     }
   }
-  const networkPrivacyPolicy = watchDesktopNetworkPolicy(dshHome, telemetryEndpoint !== undefined, () => productTelemetry.refreshConsent())
+  const networkPrivacyPolicy = await watchDesktopNetworkPolicy(dshHome, telemetryEndpoint !== undefined, () => productTelemetry.refreshConsent())
   const rendererPrivacy = installElectronPrivacyGuard([electronSession.defaultSession], networkPrivacyPolicy)
   const productTelemetry = new ProductTelemetryClient({
     endpoint: productAnalyticsIdentity === undefined ? undefined : telemetryEndpoint,

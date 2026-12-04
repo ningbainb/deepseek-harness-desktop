@@ -17,6 +17,7 @@ const root = await mkdtemp(join(tmpdir(), 'dsh-privacy-traffic-'))
 const home = join(root, 'home'), userData = join(root, 'user-data'), workspace = join(root, 'workspace')
 const logPath = join(root, 'probe.log')
 const collector = 'dsh-otel-collector.deepseeksvc.com'
+const privacyProbe = 'privacy-settings-fixture.invalid'
 const marker = 'Privacy transport verification complete.'
 const dlpFixture = 'sk-' + 'synthetic_fixture_'.repeat(3)
 const intentionalFixture = 'sk-' + 'intentional_fixture_'.repeat(3)
@@ -153,6 +154,19 @@ try {
   })
   assert.ok(state.recentAudit.some(entry => entry.layer === 'electron-webrequest'
     && entry.target === collector && entry.action === 'blocked-by-egress'))
+  const policyUpdate = await page.evaluate(async () => {
+    const headers = { 'x-dsh-privacy-shield': '1', 'content-type': 'application/json' }
+    const response = await fetch('/api/dsh-privacy-shield/config', {
+      method: 'PUT', headers, body: JSON.stringify({ network: { strictOfflineMode: true } }),
+    })
+    return { status: response.status, offline: (await response.json()).effectivePolicy.network.strictOfflineMode }
+  })
+  assert.deepEqual(policyUpdate, { status: 200, offline: true })
+  const immediatePolicy = await app.evaluate(async ({ session }, host) => {
+    const response = await session.defaultSession.fetch('http://' + host + '/check')
+    return response.status
+  }, privacyProbe)
+  assert.equal(immediatePolicy, 204, 'Electron applies the network policy before acknowledging the settings response')
   await closeIsolatedElectron(app)
   app = undefined
   const observations = (await readFile(logPath, 'utf8')).split(/\r?\n/u)
@@ -163,7 +177,7 @@ try {
   assert.equal(collectorConnections, 0)
   await rm(root, { recursive: true, force: true })
   console.log(JSON.stringify({ modelRequests: requests.length, collectorConnections, feedbackRecorded: true,
-    hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, streamed, restored }))
+    hardwareProbes: 0, sessionLogFields: 0, pluginInventoryFields: 0, rendererResponse: telemetry.status, immediatePolicy, streamed, restored }))
 } catch (error) {
   console.error('Isolated privacy test home:', root)
   throw error
