@@ -301,11 +301,8 @@ function parseUpdaterMetadata(content, metadataFile) {
   return value
 }
 
-async function verifyUpdaterMetadata(directory, manifest, { sha512: installerHash, size: installerSize }) {
+function verifyUpdaterMetadata(content, manifest, { sha512: installerHash, size: installerSize }) {
   const metadataFile = updaterMetadataFileFor(manifest.channel)
-  const updateMetadata = manifest.files.find((entry) => entry.file === metadataFile)
-  if (!updateMetadata) throw new Error(`release manifest is missing ${metadataFile}`)
-  const content = await readFile(join(directory, updateMetadata.file), 'utf8')
   const updater = parseUpdaterMetadata(content, metadataFile)
   if (updater.version !== manifest.version) {
     throw new Error(`${metadataFile} version does not match release manifest`)
@@ -339,10 +336,7 @@ async function verifyUpdaterMetadata(directory, manifest, { sha512: installerHas
   }
 }
 
-async function verifyChecksumFile(directory, manifest) {
-  const sums = manifest.files.find((entry) => entry.file === RELEASE_CHECKSUMS_NAME)
-  if (!sums) throw new Error('release manifest is missing SHA256SUMS.txt')
-  const checksums = await readFile(join(directory, sums.file), 'utf8')
+function verifyChecksumContent(checksums, manifest) {
   const rows = checksums.split(/\r\n?|\n/u).map(line => parseReleaseChecksumRow(line.trimEnd(), 'legacy'))
   for (const artifact of manifest.files.filter((entry) => entry.file.endsWith('.exe'))) {
     const matches = rows.filter(row => row?.file === artifact.file)
@@ -367,6 +361,8 @@ export async function verifyReleaseManifest({
   if (present.length !== recorded.length || present.some((file, index) => file !== recorded[index])) {
     throw new Error('release manifest inventory does not match the publishable files')
   }
+  const updaterFile = updaterMetadataFileFor(normalized.channel)
+  const metadata = new Map()
   let installerDigests
   for (const artifact of normalized.files) {
     const path = resolve(normalizedDirectory, artifact.file)
@@ -375,8 +371,10 @@ export async function verifyReleaseManifest({
       throw new Error(`release artifact escapes directory: ${artifact.file}`)
     }
     const executable = artifact.file.endsWith('.exe')
+    const captureMetadata = artifact.file === updaterFile || artifact.file === RELEASE_CHECKSUMS_NAME
     const digests = await readReleaseFileDigests(path, {
       includeSha512: executable,
+      captureSize: captureMetadata ? artifact.size : undefined,
       check: async ({ size, sha256 }) => {
         if (size !== artifact.size) throw new Error(`release artifact size mismatch: ${artifact.file}`)
         if (sha256 !== artifact.sha256) throw new Error(`release artifact sha256 mismatch: ${artifact.file}`)
@@ -396,11 +394,14 @@ export async function verifyReleaseManifest({
       },
     })
     if (executable) installerDigests = digests
+    if (captureMetadata) metadata.set(artifact.file, digests.bytes.toString('utf8'))
   }
-  await Promise.all([
-    verifyUpdaterMetadata(normalizedDirectory, normalized, installerDigests),
-    verifyChecksumFile(normalizedDirectory, normalized),
-  ])
+  const updaterContent = metadata.get(updaterFile)
+  const checksums = metadata.get(RELEASE_CHECKSUMS_NAME)
+  if (updaterContent === undefined) throw new Error(`release manifest is missing ${updaterFile}`)
+  if (checksums === undefined) throw new Error('release manifest is missing SHA256SUMS.txt')
+  verifyUpdaterMetadata(updaterContent, normalized, installerDigests)
+  verifyChecksumContent(checksums, normalized)
   return normalized
 }
 

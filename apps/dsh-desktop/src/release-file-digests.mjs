@@ -11,8 +11,8 @@ function sameFile(before, after) {
     && before.mtimeNs === after.mtimeNs && before.ctimeNs === after.ctimeNs
 }
 
-/** Stream the artifact once and reject changes across the read and optional signature check. */
-export async function readReleaseFileDigests(path, { includeSha512 = false, check } = {}) {
+/** Stream the artifact once. Capture raw bytes only when the caller provides their expected size. */
+export async function readReleaseFileDigests(path, { includeSha512 = false, captureSize, check } = {}) {
   const file = basename(path)
   const expected = await lstat(path, { bigint: true })
   if (!expected.isFile()) throw new Error(`${file}: expected a regular file`)
@@ -20,11 +20,19 @@ export async function readReleaseFileDigests(path, { includeSha512 = false, chec
   try {
     const original = await handle.stat({ bigint: true })
     if (!sameFile(expected, original)) throw new Error(`${file}: changed during read`)
+    if (captureSize !== undefined && original.size !== BigInt(captureSize)) {
+      throw new Error(`release artifact size mismatch: ${file}`)
+    }
+    const bytes = captureSize === undefined ? undefined : Buffer.alloc(captureSize)
 
     const sha256 = createHash('sha256')
     const sha512 = includeSha512 ? createHash('sha512') : undefined
     let size = 0
     for await (const chunk of handle.createReadStream({ autoClose: false })) {
+      if (bytes) {
+        if (size + chunk.length > bytes.length) throw new Error(`${file}: changed during read`)
+        bytes.set(chunk, size)
+      }
       size += chunk.length
       sha256.update(chunk)
       sha512?.update(chunk)
@@ -32,6 +40,7 @@ export async function readReleaseFileDigests(path, { includeSha512 = false, chec
     if (BigInt(size) !== original.size) throw new Error(`${file}: changed during read`)
     const digests = { size, sha256: sha256.digest('hex') }
     if (sha512) digests.sha512 = sha512.digest('base64')
+    if (bytes) digests.bytes = bytes
 
     await check?.(digests)
     const current = await lstat(path, { bigint: true })

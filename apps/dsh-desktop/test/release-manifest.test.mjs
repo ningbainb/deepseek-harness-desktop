@@ -662,3 +662,60 @@ test('Windows manifest verification accepts a combined receipt and rejects dupli
   await assert.rejects(verify(otherRow + `${'1'.repeat(64)}  ${installer}\r\n` + installerRow), /exactly one checksum/u)
   await assert.rejects(verify(otherRow + installerRow.repeat(2)), /exactly one checksum/u)
 })
+
+for (const [filename, invalidContent, expectedError] of [
+  ['latest.yml', content => content.replace('version: 3.0.0', 'version: 3.0.1'), /latest.yml version does not match/u],
+  ['SHA256SUMS.txt', content => content.replace(/^[a-f0-9]{64}/u, '0'.repeat(64)), /SHA256SUMS.txt does not match/u],
+]) {
+  test(`release verification checks the recorded bytes of ${filename}`, async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'dsh-release-metadata-snapshot-'))
+    t.after(() => rm(directory, { recursive: true, force: true }))
+    await writeReleaseFiles(directory)
+    const manifest = await publishFixtureManifest(directory)
+    const path = join(directory, filename)
+    const valid = await readFile(path, 'utf8')
+    const recorded = Buffer.from(invalidContent(valid))
+    const artifact = manifest.files.find(entry => entry.file === filename)
+    assert.notEqual(recorded.toString('utf8'), valid)
+    await writeFile(path, recorded)
+    artifact.sha256 = createHash('sha256').update(recorded).digest('hex')
+    artifact.size = recorded.length
+
+    // A later open must see different bytes regardless of which read API it uses.
+    const realOpen = fsPromises.open
+    let replaced = false
+    const opener = t.mock.method(fsPromises, 'open', async (target, ...options) => {
+      const handle = await realOpen(target, ...options)
+      if (target === path && !replaced) {
+        const close = handle.close.bind(handle)
+        handle.close = async () => {
+          await close()
+          await writeFile(path, valid)
+          replaced = true
+        }
+      }
+      return handle
+    })
+    syncBuiltinESMExports()
+    try {
+      await assert.rejects(verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature }), expectedError)
+      assert.ok(replaced)
+      assert.equal(await readFile(path, 'utf8'), valid)
+    } finally {
+      opener.mock.restore()
+      syncBuiltinESMExports()
+    }
+  })
+}
+
+test('verification reports missing checksum metadata before parsing recorded updater content', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-missing-checksum-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  await writeReleaseFiles(directory)
+  await writeFile(join(directory, 'latest.yml'), 'version: invalid\n')
+  const manifest = await publishFixtureManifest(directory)
+  manifest.files = manifest.files.filter(entry => entry.file !== 'SHA256SUMS.txt')
+  await rm(join(directory, 'SHA256SUMS.txt'))
+  await assert.rejects(verifyReleaseManifest({ directory, manifest, signatureVerifier: validSignature }),
+    /release manifest is missing SHA256SUMS.txt/u)
+})
