@@ -8,8 +8,8 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 6.1.0 retains the exact official Alpha.2 core', () => {
-  assert.equal(manifest.version, '6.1.0')
+test('Desktop 6.2.0 retains the exact official Alpha.2 core', () => {
+  assert.equal(manifest.version, '6.2.0')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.2.3-alpha.2')
@@ -17,11 +17,23 @@ test('Desktop 6.1.0 retains the exact official Alpha.2 core', () => {
 })
 
 test('the 6.0 upgrade guide pairs its topics by locale and retains the 5.7 privacy guide', () => {
-  const current = getReleaseGuide(manifest.version)
   const topics = ['workbench-and-modes', 'automation-and-nbfast', 'collab-knowledge-recovery', 'privacy-ssh-performance']
   for (const locale of ['zh', 'en']) {
-    assert.deepEqual(current[locale].items.map(item => item.id), topics)
+    assert.deepEqual(getReleaseGuide('6.0.0')[locale].items.map(item => item.id), topics)
+    assert.deepEqual(getReleaseGuide('6.1.0')[locale].items.map(item => item.id), topics)
     assert.ok(getReleaseGuide('5.7.0')[locale].items.some(item => item.id === 'privacy-audit'))
+  }
+})
+
+test('Desktop 6.2.0 presents the current fixes and retains the cumulative feature guide', () => {
+  const current = getReleaseGuide(manifest.version)
+  const previous = getReleaseGuide('6.1.0')
+  const topics = ['model-preferences', 'extension-recovery', 'desktop-updates', 'privacy-defaults']
+  for (const locale of ['zh', 'en']) {
+    assert.deepEqual(current[locale].items.map(item => item.id), topics)
+    const [releaseUpdates, ...historicalGroups] = current[locale].groups
+    assert.deepEqual(releaseUpdates.entries.map(entry => entry.id), topics)
+    assert.deepEqual(historicalGroups, previous[locale].groups)
   }
 })
 
