@@ -11855,8 +11855,10 @@ function registerAcpRoutes(ctx, manager) {
 				let decoder;
 				try {
 					let protectedPrompt = { text };
-					if (privacy) protectedPrompt = await privacy.protectAcpPrompt(text, () => source === "human-interactive" && !controller.signal.aborted ? requestHostApproval(sessionKey, "本次请求包含敏感内容。是否发送给当前 ACP 模型？", "prompt_privacy", "仅本次发送") : Promise.resolve(false));
-					else if (process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION) {
+					if (privacy) {
+						const approve = source === "human-interactive" ? () => controller.signal.aborted ? Promise.resolve(false) : requestHostApproval(sessionKey, "本次请求包含敏感内容。是否发送给当前 ACP 模型？", "prompt_privacy", "仅本次发送") : void 0;
+						protectedPrompt = await privacy.protectAcpPrompt(text, approve);
+					} else if (process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION) {
 						if ((ctx.get?.("desktopPrivacyShield", false))?.getConfig().dlp.mode !== "off") {
 							writeEvent({
 								type: "error",

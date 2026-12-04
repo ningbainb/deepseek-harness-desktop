@@ -393,15 +393,16 @@ export function registerAcpRoutes(ctx: Context, manager: AcpAgentManager): () =>
         }
         activeStreamWriters.set(sessionKey, writeEvent)
         const privacy = ctx.get?.('outboundPromptDlp' as never, false) as {
-          protectAcpPrompt(text: string, approve: () => Promise<boolean>): Promise<ProtectedPrompt | undefined>
+          protectAcpPrompt(text: string, approve?: () => Promise<boolean>): Promise<ProtectedPrompt | undefined>
         } | undefined
         let decoder: PromptDecoder | undefined
         try {
           let protectedPrompt: ProtectedPrompt | undefined = { text }
           if (privacy) {
-            protectedPrompt = await privacy.protectAcpPrompt(text, () => source === 'human-interactive' && !controller.signal.aborted
-              ? requestHostApproval(sessionKey, '本次请求包含敏感内容。是否发送给当前 ACP 模型？', 'prompt_privacy', '仅本次发送')
-              : Promise.resolve(false))
+            const approve = source === 'human-interactive' ? () => controller.signal.aborted
+              ? Promise.resolve(false)
+              : requestHostApproval(sessionKey, '本次请求包含敏感内容。是否发送给当前 ACP 模型？', 'prompt_privacy', '仅本次发送') : undefined
+            protectedPrompt = await privacy.protectAcpPrompt(text, approve)
           } else if (process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION) {
             const shield = ctx.get?.('desktopPrivacyShield' as never, false) as { getConfig(): { dlp: { mode: string } } } | undefined
             if (shield?.getConfig().dlp.mode !== 'off') {

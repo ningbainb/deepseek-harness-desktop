@@ -189,6 +189,10 @@ describe('Generic ACP v1 Adapter and Antigravity compliance', () => {
     const manager = new AcpAgentManager(ctx, { dshHome: workspace })
     vi.stubEnv(ACP_GESTURE_PUBLIC_KEY_ENV, publicKey.export({ format: 'der', type: 'spki' }).toString('base64'))
     try {
+      const protectAcpPrompt = vi.fn(async (text: string, approve?: () => Promise<boolean>) =>
+        ({ text: approve ? text : 'masked background prompt' }))
+      ctx.provide('outboundPromptDlp' as never, { protectAcpPrompt } as never)
+      const dispatch = vi.spyOn(manager, 'sendPrompt')
       registerAcpRoutes(ctx, manager)
       await manager.upsertCustomAgent({
         id: 'interactive-mock', name: 'Interactive Mock', command: process.execPath,
@@ -223,7 +227,19 @@ describe('Generic ACP v1 Adapter and Antigravity compliance', () => {
       const prompt = { sessionId: 'gesture-test', text: 'escape-read' }
       expect(await invoke('/session/prompt', prompt)).toBe(403)
       expect(await invoke('/session/prompt', prompt, signBody('start', prompt))).toBe(403)
+      expect(protectAcpPrompt).not.toHaveBeenCalled()
       expect(await invoke('/session/prompt', prompt, signBody('prompt', prompt))).toBe(200)
+      expect(protectAcpPrompt).toHaveBeenCalledWith(prompt.text, expect.any(Function))
+
+      await manager.upsertCustomAgent({
+        id: 'background-mock', name: 'Background Mock', command: process.execPath,
+        args: [mockServerPath], authMode: 'custom',
+      })
+      const background = { sessionId: 'background-test', text: 'clean up this synthetic report' }
+      expect(await invoke('/session/start', { agentId: 'background-mock', cwd: workspace, dshSessionId: background.sessionId })).toBe(200)
+      expect(await invoke('/session/prompt', background)).toBe(200)
+      expect(protectAcpPrompt).toHaveBeenLastCalledWith(background.text, undefined)
+      expect(dispatch).toHaveBeenLastCalledWith(expect.objectContaining({ text: 'masked background prompt', invocationSource: 'background' }))
     } finally {
       vi.unstubAllEnvs()
       await manager.dispose()

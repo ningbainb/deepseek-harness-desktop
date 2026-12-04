@@ -72,6 +72,22 @@ describe('global outbound prompt DLP', () => {
     expect(await guard.protectAcpPrompt(secret, async () => true)).toEqual({ text: secret })
   })
 
+  it('continues unattended ACP prompts with masked text and no restoration decoder', async () => {
+    const record = vi.fn()
+    const context = {
+      desktopPrivacyShield: { getConfig: () => ({ dlp: { mode: 'warn-confirm', rules: defaultRules } }), record },
+    } as unknown as Context
+    const guard = createOutboundPromptDlp(context)
+    const clean = 'Compare the reports and summarize the results.'
+    expect(await guard.protectAcpPrompt(clean)).toEqual({ text: clean })
+    const result = await guard.protectAcpPrompt('Review ' + secret + ' and continue comparing the reports.')
+    expect(result?.text).toMatch(/^Review \{\{DSH-SECRET-.+\}\} and continue comparing the reports\.$/u)
+    expect(result?.text).not.toContain(secret)
+    expect(result?.decoder).toBeUndefined()
+    expect(record).toHaveBeenCalledExactlyOnceWith('dlp', 'scrubbed', 'acp-request', 'outbound-background-redacted')
+    expect(await guard.protectAcpPrompt('a'.repeat(16 * 1024 * 1024 + 1))).toBeUndefined()
+  })
+
   it('projects a frozen tool result before provider dispatch and restores split tokens only in visible response', async () => {
     const tool = { role: 'tool', content: Object.freeze([Object.freeze({ type: 'text', text: secret })]) }
     const input = Object.freeze(request(Object.freeze([Object.freeze(tool)]) as unknown as unknown[]))

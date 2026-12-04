@@ -63,16 +63,21 @@ export function createOutboundPromptDlp(ctx) {
                 return { text: projected.request.system, decoder: createOutboundAnswerDecoder(projected.replacements) };
             }
             projected.replacements.clear();
-            if (mode === 'warn-confirm') {
+            if (mode === 'warn-confirm' && approve) {
                 shield.record('dlp', 'prompted', 'acp-request', 'outbound-confirmation');
                 if (await approve())
                     return { text };
             }
+            else if (mode === 'warn-confirm' && !projected.unprojectable) {
+                shield.record('dlp', 'scrubbed', 'acp-request', 'outbound-background-redacted');
+                return { text: projected.request.system };
+            }
             shield.record('dlp', 'blocked-by-config', 'acp-request', 'outbound-denied');
             return undefined;
         },
-        prepare(selection, texts) {
-            const policy = ctx.desktopPrivacyShield.getConfig().dlp;
+        prepare(selection, texts, { unattended = false } = {}) {
+            const shield = ctx.desktopPrivacyShield;
+            const policy = shield.getConfig().dlp;
             if (policy.mode === 'off' || (policy.bypassForLoopbackModels && loopback(ctx, selection)))
                 return texts;
             const findings = texts.map(text => scanDlp(text, policy.rules));
@@ -80,7 +85,7 @@ export function createOutboundPromptDlp(ctx) {
                 return texts;
             // These requests have no reviewed original-send grant. The replacement
             // map is short-lived and never enters a request, UI response or audit.
-            if (policy.mode !== 'reversible-redact')
+            if (!unattended && policy.mode !== 'reversible-redact')
                 return undefined;
             const replacements = new Map();
             const redacted = texts.map((text, index) => redactDlp(text, findings[index], replacements));
@@ -88,7 +93,10 @@ export function createOutboundPromptDlp(ctx) {
                 if (texts.some(text => text.includes(mark)))
                     replacements.delete(mark);
             }
-            pending.set(redacted, replacements);
+            if (unattended)
+                shield.record('dlp', 'scrubbed', 'model-request', 'outbound-background-redacted');
+            else
+                pending.set(redacted, replacements);
             return redacted;
         },
         restore(parts, answer) {

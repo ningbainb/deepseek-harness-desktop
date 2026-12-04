@@ -627,9 +627,12 @@ function createOutboundPromptDlp(ctx) {
 				};
 			}
 			projected.replacements.clear();
-			if (mode === "warn-confirm") {
+			if (mode === "warn-confirm" && approve) {
 				shield.record("dlp", "prompted", "acp-request", "outbound-confirmation");
 				if (await approve()) return { text };
+			} else if (mode === "warn-confirm" && !projected.unprojectable) {
+				shield.record("dlp", "scrubbed", "acp-request", "outbound-background-redacted");
+				return { text: projected.request.system };
 			}
 			shield.record("dlp", "blocked-by-config", "acp-request", "outbound-denied");
 		},

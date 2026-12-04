@@ -46,7 +46,7 @@ export function createOutboundPromptDlp(ctx: Context) {
       }
     },
     shouldRestore(sessionId: string): boolean { return !external.has(sessionId) },
-    async protectAcpPrompt(text: string, approve: () => Promise<boolean>) {
+    async protectAcpPrompt(text: string, approve?: () => Promise<boolean>) {
       const shield = ctx.desktopPrivacyShield
       const { mode, rules } = shield.getConfig().dlp
       if (mode === 'off') return { text }
@@ -57,9 +57,12 @@ export function createOutboundPromptDlp(ctx: Context) {
         return { text: projected.request.system!, decoder: createOutboundAnswerDecoder(projected.replacements) }
       }
       projected.replacements.clear()
-      if (mode === 'warn-confirm') {
+      if (mode === 'warn-confirm' && approve) {
         shield.record('dlp', 'prompted', 'acp-request', 'outbound-confirmation')
         if (await approve()) return { text }
+      } else if (mode === 'warn-confirm' && !projected.unprojectable) {
+        shield.record('dlp', 'scrubbed', 'acp-request', 'outbound-background-redacted')
+        return { text: projected.request.system! }
       }
       shield.record('dlp', 'blocked-by-config', 'acp-request', 'outbound-denied')
       return undefined
