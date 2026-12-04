@@ -1,5 +1,5 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
-import { lstatIfPresent, pathExists, syncDirectory, writeDurableJournal } from './profile-files.mjs'
+import { lstatIfPresent, pathExists, syncDirectory, writeDurableProfileFile } from './profile-files.mjs'
 import { immutableSnapshot } from './immutable-snapshot.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants as fsConstants, createReadStream } from 'node:fs'
@@ -80,6 +80,7 @@ export const USER_PLUGIN_ARCHIVE_PROFILE_ARTIFACTS = Object.freeze([
 const ID_PATTERN = /^[a-z0-9][a-z0-9-]{0,79}$/u
 const SHA256_PATTERN = /^[a-f0-9]{64}$/u
 const PHASES = new Set(USER_PLUGIN_ARCHIVE_PHASES)
+const TERMINAL_PHASES = new Set(['committed', 'rolled-back'])
 const NODE_MODULES_DIRECTORY = 'node_modules'
 const SNAPSHOTS_DIRECTORY = 'snapshots'
 const JOURNAL_DIRECTORY = 'journal'
@@ -660,7 +661,9 @@ export class UserPluginArchiveTransaction {
 }
 
 export class UserPluginArchive {
-  constructor({ profileDir, archiveDir, profileArtifacts = USER_PLUGIN_ARCHIVE_PROFILE_ARTIFACTS } = {}) {
+  #restoreProfilePaths
+
+  constructor({ profileDir, archiveDir, profileArtifacts = USER_PLUGIN_ARCHIVE_PROFILE_ARTIFACTS, restoreProfilePaths } = {}) {
     assertNonEmptyString(profileDir, 'profileDir')
     this.profileDir = resolve(profileDir)
     this.nodeModulesPath = join(this.profileDir, NODE_MODULES_DIRECTORY)
@@ -672,6 +675,11 @@ export class UserPluginArchive {
       throw new TypeError('archiveDir must not be a parent of profileDir')
     }
     this.profileArtifacts = normalizeProfileArtifacts(profileArtifacts)
+    if (restoreProfilePaths !== undefined && (!Array.isArray(restoreProfilePaths) || restoreProfilePaths.some(path =>
+      !this.profileArtifacts.some(artifact => artifact.relativePath === path)))) {
+      throw new TypeError('restoreProfilePaths must contain archived profile paths')
+    }
+    this.#restoreProfilePaths = restoreProfilePaths === undefined ? undefined : new Set(restoreProfilePaths)
     this.snapshotsDir = join(this.archiveDir, SNAPSHOTS_DIRECTORY)
     this.journalDir = join(this.archiveDir, JOURNAL_DIRECTORY)
     this.activeJournalPath = join(this.journalDir, ACTIVE_JOURNAL_FILE)
@@ -710,7 +718,7 @@ export class UserPluginArchive {
   async #writeJournal(journal) {
     const validated = assertJournal(journal)
     const path = this.#journalPath(validated.transactionId)
-    await writeDurableJournal(path, stableJson(validated))
+    await writeDurableProfileFile(path, stableJson(validated))
     return validated
   }
 
@@ -927,8 +935,10 @@ export class UserPluginArchive {
       updatedAt: new Date().toISOString(),
     }
     const written = await this.#writeJournal(next)
-    if (phase === 'committed' || phase === 'rolled-back') {
-      await this.#clearActiveJournal(written.transactionId)
+    if (TERMINAL_PHASES.has(phase)) {
+      // The terminal journal already records the outcome. Startup or the next
+      // mutation can retry releasing its marker without replaying the write.
+      await this.#clearActiveJournal(written.transactionId).catch(() => {})
     }
     return written
   }
@@ -941,7 +951,10 @@ export class UserPluginArchive {
     await this.#ensureArchiveLayout()
     const active = await this.#readActiveJournal()
     if (active !== undefined) {
-      throw new Error(`user plugin archive transaction is already active: ${active.transactionId}`)
+      if (!TERMINAL_PHASES.has(active.phase)) {
+        throw new Error(`user plugin archive transaction is already active: ${active.transactionId}`)
+      }
+      await this.#clearActiveJournal(active.transactionId)
     }
 
     const transactionId = makeTransactionId()
@@ -1034,8 +1047,14 @@ export class UserPluginArchive {
     await rm(result.staged, { recursive: true, force: true }).catch(() => {})
   }
 
-  async #restoreProfileArtifacts(snapshot) {
-    for (const entry of snapshot.metadata.profileArtifacts) {
+  #writeRestoredFile(path, bytes, mode) {
+    return this.#restoreProfilePaths === undefined
+      ? writeLeafAtomically(path, bytes, mode)
+      : writeDurableProfileFile(path, bytes, mode)
+  }
+
+  async #restoreProfileArtifacts(snapshot, entries) {
+    for (const entry of entries) {
       const target = join(this.profileDir, entry.relativePath)
       if (entry.kind === 'absent') {
         await removeLeaf(target)
@@ -1052,7 +1071,7 @@ export class UserPluginArchive {
           `user plugin archive profile artifact integrity check failed: ${entry.relativePath}`,
         )
       }
-      await writeLeafAtomically(target, bytes, entry.mode)
+      await this.#writeRestoredFile(target, bytes, entry.mode)
     }
   }
 
@@ -1064,7 +1083,7 @@ export class UserPluginArchive {
       } else if (entry.kind === 'symlink') {
         await writeLinkAtomically(target, entry.target)
       } else if (entry.kind === 'file') {
-        await writeLeafAtomically(target, entry.bytes, entry.mode)
+        await this.#writeRestoredFile(target, entry.bytes, entry.mode)
       } else {
         throw new Error('pre-restore profile artifact state is invalid')
       }
@@ -1073,11 +1092,13 @@ export class UserPluginArchive {
 
   async #restoreSnapshot(snapshot, transactionId) {
     await this.#verifySnapshot(snapshot)
-    const before = await captureCurrentProfileArtifacts(this.profileDir, snapshot.metadata.profileArtifacts)
+    const entries = snapshot.metadata.profileArtifacts.filter(entry =>
+      this.#restoreProfilePaths === undefined || this.#restoreProfilePaths.has(entry.relativePath))
+    const before = await captureCurrentProfileArtifacts(this.profileDir, entries)
     let nodes
     try {
       nodes = await this.#replaceNodeModules(snapshot, transactionId)
-      await this.#restoreProfileArtifacts(snapshot)
+      await this.#restoreProfileArtifacts(snapshot, entries)
       await this.#finalizeNodeModulesReplacement(nodes)
     } catch (error) {
       if (nodes !== undefined) await this.#undoNodeModulesReplacement(nodes).catch(() => {})
@@ -1108,7 +1129,7 @@ export class UserPluginArchive {
     await this.#ensureArchiveLayout()
     const journal = await this.#readActiveJournal()
     if (journal === undefined) return immutableSnapshot({ recovered: false })
-    if (journal.phase === 'committed' || journal.phase === 'rolled-back') {
+    if (TERMINAL_PHASES.has(journal.phase)) {
       await this.#clearActiveJournal(journal.transactionId)
       return immutableSnapshot({ recovered: false, transactionId: journal.transactionId, phase: journal.phase })
     }

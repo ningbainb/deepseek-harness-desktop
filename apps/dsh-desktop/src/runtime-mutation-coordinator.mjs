@@ -43,6 +43,8 @@
  * Desktop contract and its tests assert on it.
  */
 
+import { hasStagedProfileConflict } from './profile-files.mjs'
+
 const MAX_ERROR_MESSAGE_LENGTH = 1_000
 
 function boundedMessage(error, limit = MAX_ERROR_MESSAGE_LENGTH) {
@@ -131,15 +133,21 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
         recoveryErrors.push(recoveryError)
       }
     }
-    try {
-      await ensureProfile()
-    } catch (recoveryError) {
-      recoveryErrors.push(recoveryError)
-    }
-    try {
-      await controller.start()
-    } catch (recoveryError) {
-      recoveryErrors.push(recoveryError)
+    // An unowned edit must remain available for explicit repair. A full Profile
+    // preparation could recreate a manifest the user deleted or alter that edit.
+    if ([error, ...recoveryErrors].some(hasStagedProfileConflict)) {
+      if (recoveryErrors.length === 0) recoveryErrors.push(new Error('automatic restart deferred after a staged profile conflict'))
+    } else {
+      try {
+        await ensureProfile()
+      } catch (recoveryError) {
+        recoveryErrors.push(recoveryError)
+      }
+      try {
+        await controller.start()
+      } catch (recoveryError) {
+        recoveryErrors.push(recoveryError)
+      }
     }
 
     // Recovery is the one place where silence is actively harmful: if the
@@ -227,7 +235,13 @@ export function createRuntimeMutationCoordinator({ controller, ensureProfile, lo
     try {
       plan = normalizeMutationPlan(await apply(prepared))
       if (afterApply) await afterApply(prepared)
-      await ensureProfile()
+      const manifestOwners = plan?.transactions.filter(transaction => typeof transaction.recordManifestPublication === 'function') ?? []
+      if (manifestOwners.length === 0) await ensureProfile()
+      else await ensureProfile({
+        async beforeManifestWrite(change) {
+          for (const owner of manifestOwners) await owner.recordManifestPublication(change)
+        },
+      })
       for (const transaction of plan?.transactions ?? []) {
         await transaction.validateActivated?.()
       }

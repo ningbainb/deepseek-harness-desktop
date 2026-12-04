@@ -14,7 +14,7 @@ import { createFileOrganizationUndo } from './file-organization-undo.mjs'
 import { resolveDesktopVersion } from './app-version.mjs'
 import { createDesktopDataMigration } from './desktop-data-migration.mjs'
 import { resolveDesktopDataLocation } from './desktop-data-location.mjs'
-import { pathExists } from './profile-files.mjs'
+import { pathExists, STAGED_PROFILE_CONFLICT } from './profile-files.mjs'
 import { recoverPowerLossStartupState } from './startup-crash-recovery.mjs'
 import {
   CLOSE_BEHAVIORS,
@@ -1466,14 +1466,14 @@ export async function startElectronApp(metadata) {
     return undefined
   })
   let auditFullProfileIntegrity
-  const ensureProfileForMode = async (mode, { onManifestWrite } = {}) => {
+  const ensureProfileForMode = async (mode, { onManifestWrite, beforeManifestWrite } = {}) => {
     const profileStartedAt = performance.now()
     try {
       const repair = async () => {
         if (mode === 'full') await desktopMigrations.prepare()
         if (mode === 'builtins') await desktopMigrations.rollback({ resumeOnly: true })
         return ensureDesktopProfile({
-          dshHome, packageRoots: runtimePackages, mode, onManifestWrite,
+          dshHome, packageRoots: runtimePackages, mode, onManifestWrite, beforeManifestWrite,
           // While binding or unbinding, the service owns the in-flight patch state.
           resolveQqBotEnabled: () => qqBotBinding?.status().pending ? undefined : Boolean(qqBotCredentials),
         })
@@ -1690,6 +1690,7 @@ export async function startElectronApp(metadata) {
     }
   }
   if (stagedRecovery.blocked === true) {
+    if (stagedRecovery.code === STAGED_PROFILE_CONFLICT) desktopMigrations.deferRollbackForProfileConflict()
     blockedPluginArchiveRecovery = stagedRecovery
     await logStore.append(
       `[plugins] staged plugin transaction recovery blocked code=${stagedRecovery.code} phase=${stagedRecovery.phase}`,

@@ -216,6 +216,26 @@ test('startup diagnostics preserve safe boot and direct-attempt correlation sepa
   })
 })
 
+test('staged manifest conflicts appear in the sanitized recovery diagnosis', async () => {
+  const diagnostics = await collectStartupDiagnostics({
+    pluginArchiveRecovery: {
+      blocked: true,
+      code: 'PLUGIN_STAGED_CONFIGURATION_CHANGED',
+      phase: 'applied',
+      source: 'staged-plugin-transaction',
+      profilePath: 'private profile location',
+    },
+  })
+  assert.deepEqual(diagnostics.pluginArchiveRecovery, {
+    status: 'blocked',
+    stage: 'plugin-archive-recovery',
+    code: 'PLUGIN_STAGED_CONFIGURATION_CHANGED',
+    transactionPhase: 'applied',
+    source: 'staged-plugin-transaction',
+    userDataPreserved: true,
+  })
+})
+
 test('blocked plugin archive recovery exports only a fixed stage and reason code', async () => {
   const diagnostics = await collectStartupDiagnostics({
     pluginArchiveRecovery: {

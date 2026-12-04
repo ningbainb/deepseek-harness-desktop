@@ -31,9 +31,9 @@ function harness({ stop, start, ensureProfile } = {}) {
   }
   const coordinator = createRuntimeMutationCoordinator({
     controller,
-    ensureProfile: async () => {
+    ensureProfile: async options => {
       calls.push('ensureProfile')
-      if (ensureProfile) await ensureProfile()
+      if (ensureProfile) await ensureProfile(options)
     },
     log: (line) => logLines.push(line),
   })
@@ -52,6 +52,44 @@ function transaction(name, { failRollback = false, failCommit = false } = {}) {
     result: { name },
   }
 }
+
+test('mutation preparation records the manifest plan before continuing', async () => {
+  const phases = []
+  const change = { before: '{"state":"staged"}', after: '{"state":"prepared"}' }
+  const { coordinator } = harness({
+    ensureProfile: async options => {
+      await options.beforeManifestWrite(change)
+      phases.push('write')
+    },
+  })
+  await coordinator.run({
+    apply: async () => ({
+      transactions: [{
+        async recordManifestPublication(value) {
+          await Promise.resolve()
+          assert.deepEqual(value, change)
+          phases.push('record')
+        },
+        commit: async () => phases.push('commit'),
+      }],
+    }),
+  })
+  assert.deepEqual(phases, ['record', 'write', 'commit'])
+})
+
+test('staged profile ownership conflict suppresses automatic Profile rewrites and restart', async () => {
+  const ownershipError = Object.assign(new Error('configuration was edited outside the transaction'), {
+    code: 'PLUGIN_STAGED_CONFIGURATION_CHANGED',
+  })
+  const { coordinator, calls } = harness()
+  await assert.rejects(coordinator.run({
+    apply: async () => ({
+      transactions: [{ rollback: async () => { throw ownershipError } }],
+    }),
+    afterApply: async () => { throw new Error('synthetic failure after publication') },
+  }), /configuration was edited/u)
+  assert.deepEqual(calls, ['stop'])
+})
 
 describe('argument validation', () => {
   test('requires a controller with stop and start', () => {

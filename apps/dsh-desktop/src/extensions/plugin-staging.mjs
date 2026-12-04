@@ -19,7 +19,7 @@ import { isScalar, parseDocument, visit } from 'yaml'
 
 import { UserPluginArchive } from '../user-plugin-archive.mjs'
 import { writeFileAtomic } from '../atomic-write-adapter.mjs'
-import { lstatIfPresent, pathExists, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication, syncDirectory, writeDurableJournal } from '../profile-files.mjs'
+import { lstatIfPresent, pathExists, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication, STAGED_PROFILE_CONFLICT, syncDirectory, writeDurableProfileFile } from '../profile-files.mjs'
 
 export const PLUGIN_TRANSACTION_SCHEMA_VERSION = 1
 
@@ -79,10 +79,14 @@ const PROFILE_INPUTS = Object.freeze([
 ])
 const DIGEST_PATTERN = /^[a-f0-9]{64}$/u
 
+function digest(bytes) {
+  return createHash('sha256').update(bytes).digest('hex')
+}
+
 async function activationFileDigests(directory) {
   const hashes = await Promise.all(ACTIVATION_FILES.map(async name => {
     const bytes = await readRegularProfileFile(join(directory, name), 'plugin activation input must be a regular file', true)
-    return bytes === undefined ? null : createHash('sha256').update(bytes).digest('hex')
+    return bytes === undefined ? null : digest(bytes)
   }))
   return Object.fromEntries(ACTIVATION_FILES.map((name, index) => [name, hashes[index]]))
 }
@@ -212,6 +216,9 @@ function assertJournal(value) {
     || value.pluginIds.some((name) => typeof name !== 'string' || name.length === 0)
     || !PHASES.has(value.phase)
     || (value.activationBaseline !== undefined && !isActivationBaseline(value.activationBaseline))
+    || (value.publishedInputs !== undefined && (!value.activationBaseline || !isActivationBaseline(value.publishedInputs)))
+    || (value.preparedManifest !== undefined && (!value.publishedInputs || !value.preparedManifest
+      || !DIGEST_PATTERN.test(value.preparedManifest.before) || !DIGEST_PATTERN.test(value.preparedManifest.after)))
     || typeof value.createdAt !== 'string'
     || typeof value.updatedAt !== 'string'
   ) {
@@ -224,6 +231,8 @@ function assertJournal(value) {
     pluginIds: Object.freeze([...value.pluginIds]),
     phase: value.phase,
     ...(value.activationBaseline === undefined ? {} : { activationBaseline: Object.freeze({ ...value.activationBaseline }) }),
+    ...(value.publishedInputs === undefined ? {} : { publishedInputs: Object.freeze({ ...value.publishedInputs }) }),
+    ...(value.preparedManifest === undefined ? {} : { preparedManifest: Object.freeze({ ...value.preparedManifest }) }),
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
   })
@@ -340,10 +349,10 @@ export class PluginStagingManager {
     }
   }
 
-  async #writeJournal(journal) {
+  async #writeJournal(journal, { notify = true } = {}) {
     const validated = assertJournal(journal)
-    await writeDurableJournal(this.journalPath(validated.transactionId), stableJson(validated))
-    this.#notify(validated)
+    await writeDurableProfileFile(this.journalPath(validated.transactionId), stableJson(validated))
+    if (notify) this.#notify(validated)
     return validated
   }
 
@@ -421,7 +430,7 @@ export class PluginStagingManager {
     }
   }
 
-  async #advance(transactionId, phase, activationBaseline) {
+  async #advance(transactionId, phase, evidence = {}) {
     if (!PHASES.has(phase)) throw new TypeError('plugin transaction phase is invalid')
     const journal = await this.#readJournal(transactionId)
     const expected = LINEAR_NEXT.get(journal.phase)
@@ -436,7 +445,7 @@ export class PluginStagingManager {
     return this.#writeJournal({
       ...journal,
       phase,
-      ...(activationBaseline === undefined ? {} : { activationBaseline }),
+      ...evidence,
       updatedAt: new Date().toISOString(),
     })
   }
@@ -494,7 +503,7 @@ export class PluginStagingManager {
       }
       const activationBaseline = await activationFileDigests(stageDir)
       await normalizeLocalDependencyPaths(stageDir, this.profileDir)
-      const staged = await this.#advance(transactionId, 'STAGING_READY', activationBaseline)
+      const staged = await this.#advance(transactionId, 'STAGING_READY', { activationBaseline })
       return new StagedPluginTransaction(this, staged)
     } catch (error) {
       await this.#advance(transactionId, 'FAILED').catch(() => {})
@@ -527,6 +536,49 @@ export class PluginStagingManager {
     return this.#enqueue(() => this.#cancel(transactionId))
   }
 
+  #stagedArchive(transactionId) {
+    return new UserPluginArchive({
+      profileDir: this.profileDir,
+      archiveDir: this.backupDirectory(transactionId),
+      restoreProfilePaths: ACTIVATION_FILES,
+    })
+  }
+
+  #profileRestoreConflict(cause) {
+    return Object.assign(new RestoreProfileConflict('plugin profile changed after activation; archived configuration was preserved', { cause }),
+      { code: STAGED_PROFILE_CONFLICT })
+  }
+
+  #ownsProfileInput(journal, name, hash) {
+    return hash === journal.activationBaseline[name] || hash === journal.publishedInputs[name]
+      || (name === 'package.json' && [journal.preparedManifest?.before, journal.preparedManifest?.after].includes(hash))
+  }
+
+  // Called from Desktop preparation while it already owns the manifest lock.
+  async #recordManifestPublication(transactionId, { before, after }) {
+    const journal = await this.#readJournal(transactionId)
+    if (journal.phase !== 'NEW_ENV_ACTIVATED' || !journal.publishedInputs) throw this.#profileRestoreConflict()
+    const previous = typeof before === 'string' ? digest(before) : null
+    if (!this.#ownsProfileInput(journal, 'package.json', previous)) throw this.#profileRestoreConflict()
+    if (before === after) return
+    await this.#writeJournal({
+      ...journal, preparedManifest: { before: previous, after: digest(after) }, updatedAt: new Date().toISOString(),
+    }, { notify: false })
+  }
+
+  async #assertRestoreOwnership(journal) {
+    if (!journal.publishedInputs) return
+    let current
+    try {
+      current = await activationFileDigests(this.profileDir)
+    } catch (error) {
+      throw this.#profileRestoreConflict(error)
+    }
+    if (ACTIVATION_FILES.some(name => !this.#ownsProfileInput(journal, name, current[name]))) {
+      throw this.#profileRestoreConflict()
+    }
+  }
+
   async #publishStagedProfile(journal, stageDir) {
     const { transactionId, activationBaseline } = journal
     const stagedNodeModules = join(stageDir, 'node_modules')
@@ -538,13 +590,11 @@ export class PluginStagingManager {
     if (!activationBaseline || ACTIVATION_FILES.some(name => liveInputs[name] !== activationBaseline[name])) {
       throw new RestoreProfileConflict('plugin profile changed while the dependency update was being prepared; retry the plugin operation')
     }
-    await this.#advance(transactionId, 'RUNTIME_STOPPING')
+    const publishedInputs = await activationFileDigests(stageDir)
+    await this.#advance(transactionId, 'RUNTIME_STOPPING', { publishedInputs })
     let archiveTransaction
     try {
-      const transactionArchive = new UserPluginArchive({
-        profileDir: this.profileDir,
-        archiveDir: this.backupDirectory(transactionId),
-      })
+      const transactionArchive = this.#stagedArchive(transactionId)
       archiveTransaction = await transactionArchive.begin({
         operation: journal.operation,
         nodeModulesTransfer: 'move',
@@ -566,6 +616,7 @@ export class PluginStagingManager {
       if (archiveTransaction !== undefined) {
         await this.#advance(transactionId, 'ROLLING_BACK').catch(() => {})
         try {
+          await this.#assertRestoreOwnership(await this.#readJournal(transactionId))
           await archiveTransaction.rollback()
           await this.#advance(transactionId, 'ROLLED_BACK').catch(() => {})
           await this.#clearActive(transactionId).catch(() => {})
@@ -608,6 +659,7 @@ export class PluginStagingManager {
     return Object.freeze({
       result,
       transactionId,
+      recordManifestPublication: change => manager.#recordManifestPublication(transactionId, change),
       async validateActivated() {
         if (!active) return false
         if (validateActivated) await validateActivated(manager.profileDir)
@@ -644,15 +696,20 @@ export class PluginStagingManager {
         }
         return true
       },
-      async rollback() {
-        if (!active) return false
-        await manager.advance(transactionId, 'ROLLING_BACK')
-        await archiveTransaction.rollback()
-        await manager.advance(transactionId, 'ROLLED_BACK')
-        active = false
-        // Cleanup may be retried, but the live environment is already restored.
-        await manager.#discardTransactionFiles(transactionId).catch(() => {})
-        return true
+      rollback() {
+        return manager.#enqueue(async () => {
+          if (!active) return false
+          await runProfileManifestPublication(manager.profileDir, async () => {
+            const journal = await manager.#advance(transactionId, 'ROLLING_BACK')
+            await manager.#assertRestoreOwnership(journal)
+            await archiveTransaction.rollback()
+            await manager.#advance(transactionId, 'ROLLED_BACK')
+          }, manager.onLockCleanupError)
+          active = false
+          // Cleanup may be retried, but the live environment is already restored.
+          await manager.#discardTransactionFiles(transactionId).catch(() => {})
+          return true
+        })
       },
     })
   }
@@ -667,17 +724,25 @@ export class PluginStagingManager {
       const active = await this.#readActive()
       await this.#resumeRetiredCleanup(active?.transactionId)
       if (active === undefined) return Object.freeze({ recovered: false })
-      const transactionArchive = new UserPluginArchive({
-        profileDir: this.profileDir,
-        archiveDir: this.backupDirectory(active.transactionId),
-      })
+      const transactionArchive = this.#stagedArchive(active.transactionId)
       const transactionArchiveState = await transactionArchive.getState()
       const completedHealthy = ['RUNTIME_HEALTHY', 'COMMITTED'].includes(active.phase)
       if (transactionArchiveState.active !== undefined) {
         if (completedHealthy && transactionArchiveState.active.phase === 'applied') {
           await transactionArchive._commit(transactionArchiveState.active.transactionId)
         } else {
-          const archiveRecovery = await transactionArchive.recover()
+          let archiveRecovery
+          try {
+            archiveRecovery = await runProfileManifestPublication(this.profileDir, async () => {
+              if (['archived', 'applied'].includes(transactionArchiveState.active.phase)) {
+                await this.#assertRestoreOwnership(active)
+              }
+              return transactionArchive.recover()
+            }, this.onLockCleanupError)
+          } catch (error) {
+            if (error?.code !== STAGED_PROFILE_CONFLICT) throw error
+            archiveRecovery = { blocked: true, code: STAGED_PROFILE_CONFLICT, phase: transactionArchiveState.active.phase }
+          }
           if (archiveRecovery.blocked === true) {
             return Object.freeze({
               recovered: false,

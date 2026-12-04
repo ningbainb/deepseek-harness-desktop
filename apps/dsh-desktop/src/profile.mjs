@@ -1101,6 +1101,7 @@ export async function ensureDesktopProfile({
   profileName,
   mode = 'full',
   onManifestWrite,
+  beforeManifestWrite,
   resolveQqBotEnabled,
 } = {}) {
   if (typeof dshHome !== 'string' || dshHome.length === 0) {
@@ -1123,7 +1124,7 @@ export async function ensureDesktopProfile({
   }
   const profileDir = join(dshHome, 'profiles', selectedProfileName)
   return runOrderedFileTransaction(join(profileDir, 'package.json'), manifestPath =>
-    prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite, resolveQqBotEnabled }))
+    prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite, beforeManifestWrite, resolveQqBotEnabled }))
 }
 
 async function settleProfileWrites(operations) {
@@ -1201,7 +1202,7 @@ async function planDesktopProfilePatch({ dshHome, profileDir, current, manifest,
   return { profile: managedPatch, home: homePatch, changed }
 }
 
-async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite, resolveQqBotEnabled }) {
+async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite, beforeManifestWrite, resolveQqBotEnabled }) {
   const preserveUserProfile = mode === 'full'
   const recordPath = join(profileDir, '.dsh-desktop-links.json')
   const { value: storedRecords } = await readDesktopProfileJson(recordPath, 'link record')
@@ -1234,11 +1235,12 @@ async function prepareDesktopProfile({ dshHome, packageRoots, profileDir, manife
   )
   manifest.dependencies = sortedDependencies
 
+  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
+  if (beforeManifestWrite) await beforeManifestWrite({ before: previousManifest, after: manifestText })
   let changed = await writeIfChanged(join(profileDir, 'cordis.yml'), ROOT_CONFIG)
   changed = (await updateDesktopPatchFiles({ dshHome, profileDir, includeHome: preserveUserProfile }, current =>
     planDesktopProfilePatch({ dshHome, profileDir, current, manifest, existing, previousRecords, mode, resolveQqBotEnabled }))) || changed
   changed = (await writeIfChanged(join(profileDir, 'pnpm-workspace.yaml'), WORKSPACE_CONFIG)) || changed
-  const manifestText = `${JSON.stringify(manifest, null, 2)}\n`
   const before = await readFileIfPresent(manifestPath, 'utf8')
   if (before !== previousManifest) {
     throw new RestoreProfileConflict(onManifestWrite === undefined

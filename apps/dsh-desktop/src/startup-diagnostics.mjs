@@ -6,6 +6,7 @@ import { strToU8, zipSync } from 'fflate'
 import { writeOrderedFileAtomic } from './atomic-write-adapter.mjs'
 import { sanitizeLogLine } from './log-redaction.mjs'
 import { publicRepairStatus } from './ipc.mjs'
+import { STAGED_PROFILE_CONFLICT } from './profile-files.mjs'
 import { isStartupPhase } from './startup-phase.mjs'
 
 export const STARTUP_DIAGNOSTICS_SCHEMA_VERSION = 1
@@ -43,6 +44,7 @@ const PLUGIN_ARCHIVE_RECOVERY_CODES = new Set([
   'PLUGIN_ARCHIVE_RECOVERY_FAILED',
   'PLUGIN_ARCHIVE_SNAPSHOT_INCOMPLETE',
   'PLUGIN_ARCHIVE_SNAPSHOT_METADATA_INVALID',
+  STAGED_PROFILE_CONFLICT,
 ])
 const PLUGIN_ARCHIVE_RECOVERY_PHASES = new Set(['intent', 'archived', 'applied'])
 const PLUGIN_ARCHIVE_RECOVERY_SOURCES = new Set(['legacy-profile-archive', 'staged-plugin-transaction'])

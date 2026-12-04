@@ -11,7 +11,7 @@ import test from 'node:test'
 import { parse as parseYaml } from 'yaml'
 
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
-import { setAgentTeamProfileEnabled } from '../src/profile.mjs'
+import { ensureDesktopProfile, setAgentTeamProfileEnabled } from '../src/profile.mjs'
 import { USER_PLUGIN_ARCHIVE_RECOVERY_CODES, UserPluginArchive } from '../src/user-plugin-archive.mjs'
 
 async function fixture({ onPhase, onLockCleanupError } = {}) {
@@ -201,6 +201,111 @@ test('staged activation retains the rollback handle if the manifest lock cannot 
   assert.deepEqual(await value.manager.list(), [])
 })
 
+for (const mode of ['explicit rollback', 'startup recovery']) {
+  test(`staged ${mode} preserves settings outside the files it publishes`, async t => {
+    const value = await fixture()
+    t.after(() => rm(value.root, { recursive: true, force: true }))
+    const patchPath = join(value.profileDir, 'cordis.patch.yml')
+    const npmrc = join(value.profileDir, '.npmrc')
+    const manifest = join(value.profileDir, 'package.json')
+    const original = await readFile(manifest)
+    await writeFile(patchPath, '- id: original\n')
+    const transaction = await (await prepareChangedStage(value)).activate()
+    await writeFile(patchPath, '- id: saved-after-activation\n')
+    await writeFile(npmrc, '# created after activation\n')
+
+    if (mode === 'explicit rollback') assert.equal(await transaction.rollback(), true)
+    else assert.equal((await new PluginStagingManager({ profileDir: value.profileDir, transactionRoot: value.transactionRoot }).recover()).outcome, 'rolled-back')
+
+    assert.deepEqual(await readFile(manifest), original)
+    assert.equal(await readFile(patchPath, 'utf8'), '- id: saved-after-activation\n')
+    assert.equal(await readFile(npmrc, 'utf8'), '# created after activation\n')
+  })
+}
+
+for (const changedFile of ['package.json', 'pnpm-lock.yaml']) {
+  test(`staged rollback does not overwrite a later ${changedFile} edit`, async t => {
+    const value = await fixture()
+    t.after(() => rm(value.root, { recursive: true, force: true }))
+    const transaction = await (await prepareChangedStage(value)).activate()
+    const path = join(value.profileDir, changedFile)
+    const current = await readFile(path, 'utf8')
+    const newer = changedFile === 'package.json'
+      ? JSON.stringify({ ...JSON.parse(current), custom: 'saved-after-activation' })
+      : current + '# saved after activation\n'
+    await writeFile(path, newer)
+
+    await assert.rejects(transaction.rollback(), /plugin profile changed after activation/u)
+    const reopened = new PluginStagingManager({ profileDir: value.profileDir, transactionRoot: value.transactionRoot })
+    const result = await reopened.recover()
+    assert.equal(result.blocked, true)
+    assert.equal(result.code, 'PLUGIN_STAGED_CONFIGURATION_CHANGED')
+    assert.equal(await readFile(path, 'utf8'), newer)
+    assert.equal(JSON.parse(await readFile(join(value.profileDir, 'node_modules', 'community-plugin', 'package.json'), 'utf8')).version, '2.0.0')
+  })
+}
+
+test('startup recovery accepts a manifest written by recorded Desktop preparation', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const path = join(value.profileDir, 'package.json')
+  const original = await readFile(path, 'utf8')
+  const transaction = await (await prepareChangedStage(value)).activate()
+  const published = await readFile(path, 'utf8')
+
+  await ensureDesktopProfile({
+    dshHome: value.root,
+    packageRoots: new Map(),
+    beforeManifestWrite: transaction.recordManifestPublication,
+  })
+  assert.notEqual(await readFile(path, 'utf8'), published)
+
+  const reopened = new PluginStagingManager({ profileDir: value.profileDir, transactionRoot: value.transactionRoot })
+  const recovery = await reopened.recover()
+  assert.equal(recovery.outcome, 'rolled-back')
+  assert.equal(await readFile(path, 'utf8'), original)
+})
+
+test('a rollback conflict after health remains a rollback decision on restart', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const transaction = await (await prepareChangedStage(value)).activate()
+  await transaction.validateActivated()
+  await transaction.markRuntimeStarting()
+  await transaction.markRuntimeHealthy()
+  const path = join(value.profileDir, 'package.json')
+  const protectedEdit = '{"changedAfterHealth":true}\n'
+  await writeFile(path, protectedEdit)
+  await assert.rejects(transaction.rollback(), /plugin profile changed after activation/u)
+
+  const reopened = new PluginStagingManager({ profileDir: value.profileDir, transactionRoot: value.transactionRoot })
+  assert.equal((await reopened.list())[0].phase, 'ROLLING_BACK')
+  assert.equal((await reopened.recover()).blocked, true)
+  assert.equal(await readFile(path, 'utf8'), protectedEdit)
+  await assert.doesNotReject(lstat(reopened.backupDirectory(transaction.transactionId)))
+})
+
+test('staged rollback replaces its manifest without first moving the live file away', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const path = join(value.profileDir, 'package.json')
+  const original = await readFile(path)
+  const transaction = await (await prepareChangedStage(value)).activate()
+  const rename = fsPromises.rename
+  const fault = t.mock.method(fsPromises, 'rename', async (from, to) => {
+    assert.notEqual(from, path, 'the current manifest must remain visible until replacement')
+    return rename(from, to)
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.equal(await transaction.rollback(), true)
+    assert.deepEqual(await readFile(path), original)
+  } finally {
+    fault.mock.restore()
+    syncBuiltinESMExports()
+  }
+})
+
 test('staged activation commits only after post-activation validation and health', async () => {
   const value = await fixture()
   try {
@@ -225,6 +330,37 @@ test('staged activation commits only after post-activation validation and health
     assert.equal((await value.profileArchive.getState()).active, undefined)
   } finally {
     await rm(value.root, { recursive: true, force: true })
+  }
+})
+
+test('staged rollback keeps the restored result when the nested archive marker cannot be removed', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const manifest = join(value.profileDir, 'package.json')
+  const original = await readFile(manifest)
+  const transaction = await (await prepareChangedStage(value)).activate()
+  const archive = new UserPluginArchive({
+    profileDir: value.profileDir,
+    archiveDir: value.manager.backupDirectory(transaction.transactionId),
+  })
+  const remove = fsPromises.rm
+  let cleanupFailed = false
+  const fault = t.mock.method(fsPromises, 'rm', async (path, options) => {
+    if (path === archive.activeJournalPath) {
+      cleanupFailed = true
+      throw new Error('synthetic nested archive marker cleanup failure')
+    }
+    return remove(path, options)
+  })
+  syncBuiltinESMExports()
+  try {
+    assert.equal(await transaction.rollback(), true)
+    assert.equal(cleanupFailed, true)
+    assert.deepEqual(await readFile(manifest), original)
+    assert.equal(await transaction.rollback(), false)
+  } finally {
+    fault.mock.restore()
+    syncBuiltinESMExports()
   }
 })
 
