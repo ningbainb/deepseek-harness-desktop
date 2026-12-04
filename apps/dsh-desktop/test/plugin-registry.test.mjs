@@ -83,3 +83,12 @@ test('registry failures become bounded per-package unavailable results', async (
   const missing = new PluginRegistry({ fetchImpl: async () => response({}, false) })
   await assert.rejects(missing.fetchManifest('example'), /HTTP 404/u)
 })
+
+test('registry releases an unread error body without waiting for it to finish', async () => {
+  let cancelled = false
+  const registry = new PluginRegistry({
+    fetchImpl: async () => new Response(new ReadableStream({ cancel() { cancelled = true } }), { status: 503 }),
+  })
+  await assert.rejects(registry.fetchManifest('example'), /HTTP 503/u)
+  assert.equal(cancelled, true)
+})

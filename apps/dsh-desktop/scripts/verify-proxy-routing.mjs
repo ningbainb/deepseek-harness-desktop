@@ -6,6 +6,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { gzipSync } from 'node:zlib'
 
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
@@ -40,6 +41,7 @@ const authProxyRequests = []
 const pacRequests = []
 let completeProbeResponse
 let probeCancelled = false
+const discardedErrorBody = Promise.withResolvers()
 
 const target = createServer((request, response) => {
   targetRequests.push(request.url)
@@ -67,6 +69,28 @@ const proxy = createServer((request, response) => {
       probeCancelled = true
       completeProbeResponse?.()
     })
+    return
+  }
+  if (path === '/market-catalog') {
+    const etag = '"market-fixture"'
+    if (request.headers['if-none-match'] === etag) {
+      response.writeHead(304, { etag })
+      response.end()
+    } else {
+      response.writeHead(200, { etag, 'content-type': 'application/json', 'content-encoding': 'gzip' })
+      response.end(gzipSync('{"name":"market-fixture"}'))
+    }
+    return
+  }
+  if (path === '/market-http-error') {
+    response.writeHead(503, { 'content-type': 'text/plain', 'x-content-type-options': 'nosniff' })
+    response.write('unavailable')
+    response.once('close', () => discardedErrorBody.resolve(true))
+    return
+  }
+  if (path === '/git-manual-redirect') {
+    response.writeHead(302, { location: 'http://dsh-probe-cdn.invalid/git-redirect-target' })
+    response.end()
     return
   }
   response.writeHead(200, { 'content-type': 'text/plain' })
@@ -166,12 +190,12 @@ try {
   if (!packagedExecutable) {
     const isolatedProbe = await electronApp.evaluate(async ({ net, session }, input) => {
       const vm = process.getBuiltinModule('node:vm')
-      const { createElectronProbeFetch } = await vm.runInThisContext(`import(${JSON.stringify(input.moduleUrl)})`, {
+      const { createElectronSessionGet } = await vm.runInThisContext(`import(${JSON.stringify(input.moduleUrl)})`, {
         importModuleDynamically: vm.constants.USE_MAIN_CONTEXT_DEFAULT_LOADER,
       })
       const networkSession = session.fromPartition('dsh-proxy-probe-e2e', { cache: false })
       await networkSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${input.proxyPort}` })
-      const fetch = createElectronProbeFetch(net, networkSession)
+      const fetch = createElectronSessionGet(net, networkSession)
       const controller = new AbortController()
       const deadline = AbortSignal.timeout(5_000)
       const slow = await fetch('http://dsh-probe-route.invalid/probe-stalls', {
@@ -187,6 +211,18 @@ try {
       controller.abort(new Error('cancel stalled sample'))
       const chunks = [first.value]
       for (let sample = await healthyReader.read(); !sample.done; sample = await healthyReader.read()) chunks.push(sample.value)
+      const fixtureOrigin = 'http://dsh-probe-route.invalid'
+      const catalog = await fetch(fixtureOrigin + '/market-catalog', { redirect: 'error', signal: deadline })
+      const entry = await catalog.json()
+      const unchanged = await fetch(fixtureOrigin + '/market-catalog', {
+        redirect: 'error', headers: { 'if-none-match': catalog.headers.get('etag') }, signal: deadline,
+      })
+      const redirectUrl = fixtureOrigin + '/git-manual-redirect'
+      const manual = await fetch(redirectUrl, { redirect: 'manual', credentials: 'omit', signal: deadline })
+      const refused = await fetch(redirectUrl, { redirect: 'error', signal: deadline })
+        .then(response => { void response.body?.cancel(); return false }, () => !deadline.aborted)
+      const failed = await fetch(fixtureOrigin + '/market-http-error', { signal: deadline })
+      await failed.body.cancel()
       await networkSession.setProxy({ mode: 'fixed_servers', proxyRules: `http://127.0.0.1:${input.authProxyPort}` })
       let auth
       try {
@@ -196,11 +232,24 @@ try {
       } catch (error) {
         auth = error.code
       }
-      return { stopped: await stopped, status: healthy.status, body: Buffer.concat(chunks).toString(), auth }
+      return {
+        stopped: await stopped, status: healthy.status, body: Buffer.concat(chunks).toString(), auth, entry,
+        unchanged: unchanged.status, unchangedBody: unchanged.body,
+        manual: manual.status, location: manual.headers.get('location'), refused, failed: failed.status,
+      }
     }, { proxyPort, authProxyPort, moduleUrl: pathToFileURL(resolve(APP_DIR, 'src/network-proxy.mjs')).href })
-    assert.deepEqual(isolatedProbe, { stopped: true, status: 206, body: 'sample', auth: 'PROBE_PROXY_AUTH_REQUIRED' })
+    assert.deepEqual(isolatedProbe, {
+      stopped: true, status: 206, body: 'sample', auth: 'PROBE_PROXY_AUTH_REQUIRED', entry: { name: 'market-fixture' },
+      unchanged: 304, unchangedBody: null, manual: 302, location: 'http://dsh-probe-cdn.invalid/git-redirect-target',
+      refused: true, failed: 503,
+    })
     assert.equal(probeCancelled, true)
-    console.log('Update probe cancellation preserved another proxied response after a redirect')
+    assert.equal(proxyRequests.some(url => url.endsWith('/git-redirect-target')), false)
+    assert.equal(await Promise.race([
+      discardedErrorBody.promise,
+      new Promise(resolveDiscarded => setTimeout(() => resolveDiscarded(false), 1_000).unref()),
+    ]), true)
+    console.log('Request-local GET verified: cancellation, conditional catalog, JSON, and redirect policies')
   }
 
   const authRecovery = await electronApp.evaluate(async ({ net, session }, input) => {

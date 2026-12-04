@@ -2,6 +2,9 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import semver from 'semver'
 
+import { runBestEffort } from '../best-effort-events.mjs'
+import { PROBE_PROXY_AUTH_REQUIRED } from '../network-proxy.mjs'
+
 export const COMMUNITY_MARKET_URL = 'https://awesome-dsh-plugin.com/plugins.json'
 /**
  * dshmarket consumes this public registry for discovery. Desktop exposes that
@@ -241,7 +244,8 @@ function responseHeader(response, name) {
 
 function catalogUnavailable(error, signal) {
   if (signal.aborted) return new Error('community market catalog unavailable: timeout')
-  if (error instanceof Error && /^net::ERR_(?:PROXY_\w+|TUNNEL_CONNECTION_FAILED)$/u.test(error.message)) {
+  if (error?.code === PROBE_PROXY_AUTH_REQUIRED ||
+      error instanceof Error && /^net::ERR_(?:PROXY_\w+|TUNNEL_CONNECTION_FAILED)$/u.test(error.message)) {
     return new Error('community market catalog unavailable: proxy')
   }
   return new Error('community market catalog unavailable: network')
@@ -339,7 +343,10 @@ export function createCommunityMarketService({
         throw catalogUnavailable(error, controller.signal)
       }
       if (response.status !== 304) {
-        if (!response.ok) throw new Error(`community market catalog request failed with HTTP ${response.status}`)
+        if (!response.ok) {
+          runBestEffort(() => response.body?.cancel())
+          throw new Error(`community market catalog request failed with HTTP ${response.status}`)
+        }
         bytes = await readCatalogBytes(response, maxBytes, controller.signal)
       }
     } finally {

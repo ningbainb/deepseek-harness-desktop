@@ -1,14 +1,79 @@
 import assert from 'node:assert/strict'
+import { EventEmitter } from 'node:events'
+import { Readable } from 'node:stream'
 import test from 'node:test'
 
 import {
   applyElectronProxyConfiguration,
-  createAbortableElectronSessionFetch,
+  createElectronSessionGet,
   describeDesktopProxyConfiguration,
   resolveDesktopNetworkPlan,
   resolveScopedDesktopProxyConfiguration,
   runtimeProxyEnvironmentFor,
 } from '../src/network-proxy.mjs'
+
+test('request-local Electron GET supports conditional and streamed JSON responses', async () => {
+  const session = {}
+  const calls = []
+  const fetch = createElectronSessionGet({
+    request(options) {
+      calls.push(options)
+      return Object.assign(new EventEmitter(), {
+        end() {
+          const notModified = Boolean(options.headers?.['if-none-match'])
+          const response = Readable.from(notModified ? [] : [Buffer.from('{"name":"fixture"}')])
+          response.statusCode = notModified ? 304 : 200
+          response.headers = { etag: ['"fixture"'] }
+          this.emit('response', response)
+        },
+        abort() {},
+      })
+    },
+  }, session)
+
+  const initial = await fetch('https://catalog.example.invalid/plugins.json', { redirect: 'error' })
+  assert.equal(initial.headers.get('etag'), '"fixture"')
+  assert.deepEqual(await initial.json(), { name: 'fixture' })
+  const unchanged = await fetch('https://catalog.example.invalid/plugins.json', {
+    redirect: 'error', headers: { 'if-none-match': initial.headers.get('etag') },
+  })
+  assert.equal(unchanged.status, 304)
+  assert.equal(unchanged.body, null)
+  assert.equal(calls[0].session, session)
+  assert.equal(calls[0].redirect, 'error')
+})
+
+test('manual Git release redirects expose headers and abort the original request', async () => {
+  let options
+  let aborted = false
+  const session = {}
+  const fetch = createElectronSessionGet({
+    request(input) {
+      options = input
+      return Object.assign(new EventEmitter(), {
+        end() {
+          this.emit('redirect', 302, 'GET', 'https://release-assets.githubusercontent.com/archive.zip', {
+            location: ['https://release-assets.githubusercontent.com/archive.zip'],
+          })
+          if (!aborted) this.emit('error', new Error('manual redirect was ignored'))
+        },
+        abort() { aborted = true },
+      })
+    },
+  }, session)
+
+  const response = await fetch('https://github.com/owner/repository/releases/download/tag/archive.zip', {
+    redirect: 'manual', credentials: 'omit', cache: 'no-store', headers: { 'accept-encoding': 'identity' },
+  })
+  assert.equal(response.status, 302)
+  assert.equal(response.headers.get('location'), 'https://release-assets.githubusercontent.com/archive.zip')
+  assert.equal(response.body, null)
+  assert.equal(aborted, true)
+  assert.equal(options.session, session)
+  assert.equal(options.credentials, 'omit')
+  assert.equal(options.cache, 'no-store')
+  assert.equal(options.headers['accept-encoding'], 'identity')
+})
 
 test('scoped proxy settings are independent and preserve documented precedence', () => {
   const env = {
@@ -96,24 +161,30 @@ test('Electron proxy application is awaited and emits only credential-free routi
   assert.doesNotMatch(JSON.stringify({ failed, logs }), new RegExp(secret, 'u'))
 })
 
-test('abortable Electron fetch returns at caller cancellation and resets only its isolated Session', async () => {
+test('aborting one Electron GET promptly rejects it and leaves its shared Session alone', async () => {
   let closeCalls = 0
-  const session = {
-    fetch: async () => new Promise(() => {}),
-    closeAllConnections: async () => { closeCalls += 1 },
-  }
-  const fetch = createAbortableElectronSessionFetch(session)
+  let requests = 0
+  let aborted = 0
+  const session = { closeAllConnections: async () => { closeCalls += 1 } }
+  const fetch = createElectronSessionGet({
+    request() {
+      requests += 1
+      return Object.assign(new EventEmitter(), { end() {}, abort() { aborted += 1 } })
+    },
+  }, session)
   const controller = new AbortController()
   const operation = fetch('http://proxy-auth.example/frozen', { signal: controller.signal })
   controller.abort(new Error('bounded fixture timeout'))
   await assert.rejects(operation, /bounded fixture timeout/u)
   await new Promise((resolve) => setImmediate(resolve))
-  assert.equal(closeCalls, 1)
+  assert.equal(closeCalls, 0)
+  assert.equal(aborted, 1)
 
   const alreadyAborted = new AbortController()
   alreadyAborted.abort()
   await assert.rejects(fetch('http://proxy-auth.example/frozen', { signal: alreadyAborted.signal }), {
     name: 'AbortError',
   })
-  assert.equal(closeCalls, 1)
+  assert.equal(requests, 1)
+  assert.equal(aborted, 1)
 })

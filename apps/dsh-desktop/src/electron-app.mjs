@@ -92,8 +92,7 @@ import { createRelayBrowserReturn } from './relay-browser-return.mjs'
 import { createDesktopNetworkDiagnostics } from './network-diagnostics.mjs'
 import {
   applyElectronProxyConfiguration,
-  createAbortableElectronSessionFetch,
-  createElectronProbeFetch,
+  createElectronSessionGet,
   describeDesktopProxyConfiguration as describeProxyConfiguration,
   resolveDesktopNetworkPlan,
   resolveDesktopProxyConfiguration as resolveProxyConfiguration,
@@ -937,8 +936,8 @@ export async function startElectronApp(metadata) {
   const marketNetworkSession = electronSession.fromPartition('dsh-network-market', { cache: false })
   const updateProbeSession = electronSession.fromPartition('dsh-network-update-probe', { cache: false })
   for (const session of [mainWindow.webContents.session, marketNetworkSession, updateProbeSession]) rendererPrivacy.attach(session)
-  const marketFetch = createAbortableElectronSessionFetch(marketNetworkSession)
-  const updateProbeFetch = createElectronProbeFetch(electronNet, updateProbeSession)
+  const marketFetch = createElectronSessionGet(electronNet, marketNetworkSession)
+  const updateProbeFetch = createElectronSessionGet(electronNet, updateProbeSession)
   const runtimeProxyProjection = runtimeProxyEnvironmentFor(networkPlan.api)
   const marketChildProxyProjection = runtimeProxyEnvironmentFor(networkPlan.market)
   const [updateNetworkStatus, updateProbeNetworkStatus, marketNetworkStatus] = await Promise.all([

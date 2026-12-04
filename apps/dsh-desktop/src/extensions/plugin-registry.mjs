@@ -1,5 +1,6 @@
 import semver from 'semver'
 
+import { runBestEffort } from '../best-effort-events.mjs'
 import { packagePathSegments } from '../profile.mjs'
 
 export const NPM_REGISTRY_ORIGIN = 'https://registry.npmjs.org'
@@ -64,7 +65,10 @@ export class PluginRegistry {
         headers: { accept: 'application/json' },
         signal: controller.signal,
       })
-      if (!response?.ok) throw new Error(`registry request failed with HTTP ${String(response?.status ?? 'unknown')}`)
+      if (!response?.ok) {
+        runBestEffort(() => response?.body?.cancel())
+        throw new Error(`registry request failed with HTTP ${String(response?.status ?? 'unknown')}`)
+      }
       const manifest = await response.json()
       if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest)) {
         throw new Error('registry returned an invalid package manifest')

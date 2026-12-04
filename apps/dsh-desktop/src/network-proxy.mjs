@@ -242,101 +242,91 @@ function abortError(signal) {
 
 export const PROBE_PROXY_AUTH_REQUIRED = 'PROBE_PROXY_AUTH_REQUIRED'
 
-/** Fixed GET probes share a Session's proxy rules and cancel individual requests. */
-export function createElectronProbeFetch(net, session) {
-  return async function probeFetch(url, { headers, redirect = 'follow', cache = 'no-store', signal } = {}) {
+function responseHeaders(fields) {
+  const headers = new Headers()
+  for (const [key, value] of Object.entries(fields)) {
+    for (const text of Array.isArray(value) ? value : [value]) headers.append(key, text)
+  }
+  return headers
+}
+
+/** Desktop GET consumers share proxy rules and own cancellation per request. */
+export function createElectronSessionGet(net, session) {
+  return async function sessionGet(url, {
+    method = 'GET', headers, redirect = 'follow', cache = 'default', credentials = 'include', signal,
+  } = {}) {
+    if (method !== 'GET') throw new TypeError('Desktop Session transport accepts GET only')
     signal?.throwIfAborted()
     return new Promise((resolve, reject) => {
-      const request = net.request({ url, method: 'GET', headers, redirect, cache, session, credentials: 'include' })
+      const request = net.request({ url, method, headers, redirect, cache, session, credentials })
       let stopped = false
       let incoming
-      const stop = error => {
+      const cleanup = () => signal?.removeEventListener('abort', onAbort)
+      const stop = () => {
+        if (stopped) return
         stopped = true
         cleanup()
-        reject(error)
-        incoming?.destroy(error)
         request.abort()
       }
-      const onAbort = () => stop(abortError(signal))
-      const cleanup = () => signal?.removeEventListener('abort', onAbort)
-      signal?.addEventListener('abort', onAbort, { once: true })
-      request.once('error', error => {
-        cleanup()
+      const fail = error => {
         reject(error)
         incoming?.destroy(error)
-      })
+        stop()
+      }
+      const onAbort = () => fail(abortError(signal))
+      signal?.addEventListener('abort', onAbort, { once: true })
+      request.once('error', fail)
       request.once('login', (auth, respond) => {
         if (auth.isProxy) {
-          stop(Object.assign(new Error('Proxy authentication is required'), { code: PROBE_PROXY_AUTH_REQUIRED }))
+          fail(Object.assign(new Error('Proxy authentication is required'), { code: PROBE_PROXY_AUTH_REQUIRED }))
         } else {
           respond()
         }
       })
+      if (redirect === 'manual') {
+        request.once('redirect', (status, _method, location, fields) => {
+          if (stopped) return
+          try {
+            const redirectHeaders = responseHeaders(fields)
+            redirectHeaders.set('location', location)
+            resolve(new Response(null, { status, headers: redirectHeaders }))
+          } catch (error) {
+            reject(error)
+          }
+          stop()
+        })
+      }
       request.once('response', response => {
         if (stopped) {
           response.destroy()
           return
         }
         incoming = response
-        response.once('close', cleanup)
-        response.once('aborted', () => response.destroy(abortError(signal)))
-        const stream = Readable.toWeb(response, { strategy: { highWaterMark: 1 } })
-        const cancel = source => {
+        response.once('close', () => {
           cleanup()
-          const pending = source.cancel()
-          request.abort()
-          return pending
-        }
-        resolve({
-          status: response.statusCode,
-          ok: response.statusCode >= 200 && response.statusCode < 300,
-          headers: { get: name => response.headers[name.toLowerCase()] ?? null },
-          body: {
-            cancel: () => cancel(stream),
-            getReader() {
-              const reader = stream.getReader()
-              return { read: () => reader.read(), cancel: () => cancel(reader) }
-            },
-          },
+          if (!stopped && !response.readableEnded) stop()
         })
+        response.once('aborted', () => response.destroy(abortError(signal)))
+        response.once('error', fail)
+        try {
+          const { statusCode: status, statusMessage: statusText } = response
+          const init = { status, statusText, headers: responseHeaders(response.headers) }
+          if (status === 204 || status === 205 || status === 304) {
+            response.resume()
+            resolve(new Response(null, init))
+          } else {
+            resolve(new Response(Readable.toWeb(response, { strategy: { highWaterMark: 1 } }), init))
+          }
+        } catch (error) {
+          fail(error)
+        }
       })
       try {
         request.end()
       } catch (error) {
-        stop(error)
+        fail(error)
       }
     })
-  }
-}
-
-/**
- * Electron Session.fetch can remain pending while Chromium waits on a proxy
- * authentication challenge. Convert caller cancellation into a hard promise
- * boundary and reset only the caller-owned isolated Session connections.
- */
-export function createAbortableElectronSessionFetch(session, { closeConnectionsOnAbort = true } = {}) {
-  if (typeof session?.fetch !== 'function') throw new TypeError('Electron Session fetch API is unavailable')
-  if (typeof closeConnectionsOnAbort !== 'boolean') throw new TypeError('closeConnectionsOnAbort must be a boolean')
-  return async function abortableSessionFetch(input, init = {}) {
-    const signal = init?.signal
-    if (signal === undefined) return session.fetch(input, init)
-    if (typeof signal?.addEventListener !== 'function') throw new TypeError('request signal is invalid')
-    if (signal.aborted) throw abortError(signal)
-
-    let onAbort
-    const cancellation = new Promise((_, reject) => {
-      onAbort = () => {
-        if (closeConnectionsOnAbort) void Promise.resolve(session.closeAllConnections?.()).catch(() => {})
-        reject(abortError(signal))
-      }
-      signal.addEventListener('abort', onAbort, { once: true })
-    })
-    const request = Promise.resolve().then(() => session.fetch(input, init))
-    try {
-      return await Promise.race([request, cancellation])
-    } finally {
-      signal.removeEventListener('abort', onAbort)
-    }
   }
 }
 

@@ -243,6 +243,20 @@ test('community market deduplicates concurrent reads', async () => {
   assert.equal(calls, 1)
 })
 
+test('community market discards rejected HTTP bodies and preserves proxy authentication diagnostics', async () => {
+  let cancelled = false
+  const failed = createCommunityMarketService({
+    fetch: async () => new Response(new ReadableStream({ cancel() { cancelled = true } }), { status: 503 }),
+  })
+  await assert.rejects(failed.list(), /HTTP 503/u)
+  assert.equal(cancelled, true)
+
+  const challenge = createCommunityMarketService({
+    fetch: async () => { throw Object.assign(new Error('Chromium authentication challenge'), { code: 'PROBE_PROXY_AUTH_REQUIRED' }) },
+  })
+  await assert.rejects(challenge.list(), { message: 'community market catalog unavailable: proxy' })
+})
+
 test('community market rejects empty, malformed, and oversized catalogs', async () => {
   const empty = createCommunityMarketService({
     fetch: async () => jsonResponse({ updated: '2026-08-21', count: 1, categories: {}, plugins: [{ name: '../bad' }] }),
