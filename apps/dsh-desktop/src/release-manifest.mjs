@@ -12,6 +12,7 @@ import { desktopDistributionLayout, isWindowsSetupBlockmap, isWindowsSetupInstal
 import { readFileIfPresent } from './read-file-if-present.mjs'
 import { UPDATE_CHANNELS, defaultReleaseChannel, parseUpdateChannel, updaterMetadataFileFor } from './release-channel.mjs'
 import { assertSigningConfiguration } from './release-signing.mjs'
+import { formatReleaseChecksumRow, parseReleaseChecksumRow } from './release-checksum-rows.mjs'
 import { describeReleaseBytes, readReleaseFileDigests } from './release-file-digests.mjs'
 
 const executeFile = promisify(execFile)
@@ -288,15 +289,6 @@ async function readReleaseArtifacts(directory, names, signatureVerifier) {
   }))
 }
 
-function checksumRows(value) {
-  const rows = new Map()
-  for (const line of String(value).replace(/\r\n?/gu, '\n').split('\n')) {
-    const match = /^([a-f0-9]{64})\s+\*?(.+?)\s*$/iu.exec(line)
-    if (match) rows.set(match[2], match[1].toLowerCase())
-  }
-  return rows
-}
-
 function parseUpdaterMetadata(content, metadataFile) {
   const document = parseDocument(content, { uniqueKeys: true })
   if (document.errors.length > 0) {
@@ -350,16 +342,15 @@ async function verifyUpdaterMetadata(directory, manifest, { sha512: installerHas
 async function verifyChecksumFile(directory, manifest) {
   const sums = manifest.files.find((entry) => entry.file === RELEASE_CHECKSUMS_NAME)
   if (!sums) throw new Error('release manifest is missing SHA256SUMS.txt')
-  const rows = checksumRows(await readFile(join(directory, sums.file), 'utf8'))
+  const checksums = await readFile(join(directory, sums.file), 'utf8')
+  const rows = checksums.split(/\r\n?|\n/u).map(line => parseReleaseChecksumRow(line.trimEnd(), 'legacy'))
   for (const artifact of manifest.files.filter((entry) => entry.file.endsWith('.exe'))) {
-    if (rows.get(artifact.file) !== artifact.sha256) {
+    const matches = rows.filter(row => row?.file === artifact.file)
+    if (matches.length > 1) throw new Error(`SHA256SUMS.txt must contain exactly one checksum for ${artifact.file}`)
+    if (matches[0]?.sha256 !== artifact.sha256) {
       throw new Error(`SHA256SUMS.txt does not match ${artifact.file}`)
     }
   }
-}
-
-function releaseChecksumBytes({ file, sha256 }) {
-  return Buffer.from(`${sha256}  ${file}\n`, 'utf8')
 }
 
 /** Rehash artifacts and re-check signatures without trusting the release manifest itself. */
@@ -425,7 +416,7 @@ export async function writeReleaseMetadata({ directory, metadata, signatureVerif
     const files = await readReleaseArtifacts(normalizedDirectory,
       names.filter(name => name !== RELEASE_CHECKSUMS_NAME), signatureVerifier)
     const installer = files.find(artifact => isWindowsSetupInstaller(artifact.file))
-    const checksums = releaseChecksumBytes(installer)
+    const checksums = Buffer.from(formatReleaseChecksumRow(installer), 'utf8')
     files.push(describeReleaseBytes(RELEASE_CHECKSUMS_NAME, checksums))
     const manifest = validateReleaseManifest({ schemaVersion: RELEASE_MANIFEST_SCHEMA_VERSION, ...normalized, files })
 

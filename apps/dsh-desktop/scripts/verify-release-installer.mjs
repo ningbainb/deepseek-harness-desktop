@@ -12,6 +12,7 @@ import { parseDocument } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
 import { isExactStableDesktopVersion } from '../../../website/desktop-release-version.mjs'
 import { desktopDistributionLayout } from '../src/desktop-distribution-layout.mjs'
+import { parseReleaseChecksumRow } from '../src/release-checksum-rows.mjs'
 import { readReleaseFileDigests } from '../src/release-file-digests.mjs'
 import { runPackagedDesktop } from './packaged-smoke-runner.mjs'
 import { readSessionLogText } from './session-log-fixture.mjs'
@@ -256,11 +257,11 @@ export function assertDisposableInstallerRunner(platform, env) {
 
 export async function verifyPreviousInstallerChecksum(path, sums) {
   const file = basename(path)
-  const rows = sums.split(/\r?\n/u).map(row => /^([a-f0-9]{64})\s+\*?(.+)$/iu.exec(row)).filter(Boolean)
-  const matches = rows.filter(row => row[2] === file)
+  const rows = sums.split(/\r?\n/u).map(line => parseReleaseChecksumRow(line, 'legacy'))
+  const matches = rows.filter(row => row?.file === file)
   assert.equal(matches.length, 1, 'one exact installer checksum is required')
   const { sha256 } = await readReleaseFileDigests(path)
-  assert.equal(sha256, matches[0][1].toLowerCase(), 'downloaded installer must match its release receipt')
+  assert.equal(sha256, matches[0].sha256, 'downloaded installer must match its release receipt')
   return sha256
 }
 

@@ -136,11 +136,14 @@ test('native finalization rejects a partial platform checksum before editing pub
   assert.deepEqual(await readFile(join(fixture.nativeDirectory, 'release-manifest.json')), manifest)
   assert.equal(await readFile(join(fixture.nativeDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows[0])
   assert.deepEqual((await readdir(join(fixture.nativeDirectory, '..'))).toSorted(), ['native', 'qa'])
-  await writeFile(join(fixture.nativeDirectory, 'SHA256SUMS-macos.txt'), fixture.rows.slice(1, 3).join(''))
+  const macosChecksums = fixture.rows.slice(1, 3).map(row =>
+    row.replace(/^([a-f0-9]{64})  /u, (_, sha256) => `${sha256.toUpperCase()} *`)).join('')
+  await writeFile(join(fixture.nativeDirectory, 'SHA256SUMS-macos.txt'), macosChecksums)
   await runNode(process.execPath, [finalizeScript, 'native', fixture.nativeDirectory, version, fixture.outputDirectory], {
     env: { ...process.env, GITHUB_SHA: commit },
   })
   assert.equal(await readFile(join(fixture.outputDirectory, 'SHA256SUMS.txt'), 'utf8'), fixture.rows.join(''))
+  assert.equal(await readFile(join(fixture.outputDirectory, 'SHA256SUMS-macos.txt'), 'utf8'), macosChecksums)
 })
 
 test('promotion with corrupt archived checksums leaves the downloaded manifest and Windows checksums intact', async context => {

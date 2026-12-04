@@ -3,6 +3,7 @@ import { constants } from 'node:fs'
 import { copyFile, lstat, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { desktopDistributionLayout } from '../apps/dsh-desktop/src/desktop-distribution-layout.mjs'
+import { formatReleaseChecksumRow, parseReleaseChecksumRow } from '../apps/dsh-desktop/src/release-checksum-rows.mjs'
 import { describeReleaseBytes, readReleaseFileDigests } from '../apps/dsh-desktop/src/release-file-digests.mjs'
 import { updaterMetadataFileFor } from '../apps/dsh-desktop/src/release-channel-contract.mjs'
 import { classifyDesktopReleaseMetadata } from './desktop-release-metadata.mjs'
@@ -39,12 +40,12 @@ function verifyChecksumRows(bytes, receipt, files, { canonical = false } = {}) {
   const rows = bytes.toString('utf8').trimEnd().split(/\r?\n/u)
   assert.equal(rows.length, files.length, `${receipt}: native checksum entry count mismatch`)
   const remaining = new Map(files.map(entry => [entry.file, entry.sha256]))
-  const rowFormat = canonical ? /^([a-f0-9]{64})  (.+)$/u : /^([a-f0-9]{64}) [ *](.+)$/iu
-  for (const row of rows) {
-    const match = rowFormat.exec(row)
-    assert.ok(match && remaining.has(match[2]), `${receipt}: unexpected or duplicate checksum entry`)
-    assert.equal(match[1].toLowerCase(), remaining.get(match[2]), `${match[2]}: ${receipt} checksum mismatch`)
-    remaining.delete(match[2])
+  const format = canonical ? 'canonical' : 'native'
+  for (const line of rows) {
+    const row = parseReleaseChecksumRow(line, format)
+    assert.ok(row && remaining.has(row.file), `${receipt}: unexpected or duplicate checksum entry`)
+    assert.equal(row.sha256, remaining.get(row.file), `${row.file}: ${receipt} checksum mismatch`)
+    remaining.delete(row.file)
   }
 }
 
@@ -123,7 +124,7 @@ async function validateNativeReleaseAssets(directory, inventory, version, commit
     nativeReceipts.push(describeReleaseBytes(group.receipt, checksum))
     outputFiles.set(group.receipt, checksum)
   }
-  const combined = Buffer.from(files.map(({ file, sha256 }) => `${sha256}  ${file}\n`).join(''))
+  const combined = Buffer.from(files.map(formatReleaseChecksumRow).join(''))
   const manifest = await reconcileManifest(directory, version, files, windowsChecksum, combined, inventory.windowsFiles)
   const manifestBytes = Buffer.from(JSON.stringify(manifest, null, 2) + '\n')
   const evidence = { files, nativeReceipts, userInstallers: inventory.userInstallers, internalUpdaterFiles: inventory.internalUpdaterFiles,

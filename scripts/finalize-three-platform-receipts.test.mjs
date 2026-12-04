@@ -58,6 +58,23 @@ test('public receipt reconciliation rejects tampered native receipts, assets and
   }
 })
 
+test('combined checksums require canonical rows and unique artifact names', async t => {
+  const state = await fixture()
+  t.after(() => rm(state.directory, { recursive: true, force: true }))
+  const [first, second, ...rest] = state.combined.split('\n')
+  const [sha256, file] = first.split('  ')
+  for (const alteredRows of [
+    [`${sha256.toUpperCase()}  ${file}`, second],
+    [`${sha256} *${file}`, second],
+    [`${sha256}\t${file}`, second],
+    [first, first],
+  ]) {
+    await writeFile(join(state.directory, 'SHA256SUMS.txt'), [...alteredRows, ...rest].join('\n'))
+    await assert.rejects(finalizeThreePlatformReceipts(state.directory, '5.0.0', { legacyAppImage: true }),
+      /unexpected or duplicate checksum entry/u)
+  }
+})
+
 test('new receipt contract requires three user installers and the internal macOS ZIP, with legacy AppImage explicit', async t => {
   const state = await fixture()
   t.after(() => rm(state.directory, { recursive: true, force: true }))

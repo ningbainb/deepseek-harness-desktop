@@ -66,6 +66,7 @@ test('previous Setup receipt requires exactly one matching filename and streams 
   try {
     assert.equal(await verifyPreviousInstallerChecksum(path, receipt), digest)
     assert.equal(await verifyPreviousInstallerChecksum(path, `${digest.toUpperCase()} *${file}\n`), digest)
+    await assert.rejects(verifyPreviousInstallerChecksum(path, `${digest}  ${file} \n`), /one exact installer checksum/u)
     await assert.rejects(verifyPreviousInstallerChecksum(path, receipt.replace(file, `${file}.blockmap`)), /one exact installer checksum/u)
     await assert.rejects(verifyPreviousInstallerChecksum(path, receipt.repeat(2)), /one exact installer checksum/u)
     await writeFile(path, 'modified')

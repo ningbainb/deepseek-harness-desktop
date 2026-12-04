@@ -640,3 +640,25 @@ test('release metadata writer leaves an unknown output directory absent', async 
   await assert.rejects(writeReleaseMetadata({ directory, metadata, signatureVerifier: validSignature }), { code: 'ENOENT' })
   assert.deepEqual(await readdir(parent), [])
 })
+
+test('Windows manifest verification accepts a combined receipt and rejects duplicate Setup rows', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'dsh-release-checksum-rows-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const installer = await writeReleaseFiles(directory)
+  const manifest = await publishFixtureManifest(directory)
+  const digest = manifest.files.find(entry => entry.file === installer).sha256
+  const receiptName = 'SHA256SUMS.txt'
+  const otherRow = `${'0'.repeat(64)}  unrelated.zip\r\n`
+  const installerRow = `${digest.toUpperCase()}\t*${installer}  \r\n`
+  const verify = async receipt => {
+    const bytes = Buffer.from(receipt)
+    await writeFile(join(directory, receiptName), bytes)
+    const files = manifest.files.map(entry => entry.file === receiptName
+      ? { ...entry, size: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') }
+      : entry)
+    return verifyReleaseManifest({ directory, manifest: { ...manifest, files }, signatureVerifier: validSignature })
+  }
+  await verify(otherRow + installerRow)
+  await assert.rejects(verify(otherRow + `${'1'.repeat(64)}  ${installer}\r\n` + installerRow), /exactly one checksum/u)
+  await assert.rejects(verify(otherRow + installerRow.repeat(2)), /exactly one checksum/u)
+})
