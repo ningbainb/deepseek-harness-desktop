@@ -415,6 +415,8 @@ const CORE_SUITES = [
       'test/runtime-large-v0-history.test.mjs',
       'test/profile-settings-preservation.test.mjs',
       'test/plugin-staging.test.mjs',
+      'test/profile-patch-commit.test.mjs',
+      'test/qqbot.test.mjs',
       'test/plugin-recovery.test.mjs',
       'test/user-plugin-archive.test.mjs',
       'test/package-win-stages.test.mjs',

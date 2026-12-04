@@ -10097,25 +10097,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
-      "line": 117,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
-      "line": 117,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
-      "line": 117,
+      "line": 118,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
       "line": 118,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
+      "line": 118,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/src/extensions/qqbot-profile-patch.mjs",
+      "line": 119,
       "operation": "profileDir"
     },
     {
@@ -15689,14 +15689,8 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 14,
+      "line": 15,
       "operation": "ensureDesktopProfile"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 20,
-      "operation": "profileDir"
     },
     {
       "category": "profile-home",
@@ -15707,20 +15701,14 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 36,
+      "line": 22,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 77,
+      "line": 37,
       "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 77,
-      "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
@@ -15731,8 +15719,14 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 112,
+      "line": 78,
       "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 79,
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
@@ -15743,49 +15737,97 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 144,
+      "line": 114,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 158,
+      "line": 145,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
       "line": 159,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 160,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 162,
+      "line": 163,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 171,
+      "line": 172,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 184,
+      "line": 185,
       "operation": "ensureDesktopProfile"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
-      "line": 197,
-      "operation": "ensureDesktopProfile"
+      "line": 200,
+      "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
       "line": 202,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 207,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 215,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 221,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 231,
+      "operation": "ensureDesktopProfile"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 237,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 239,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/profile-patch-commit.test.mjs",
+      "line": 252,
       "operation": "ensureDesktopProfile"
     },
     {
@@ -17441,37 +17483,43 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 51,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
       "line": 52,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 55,
+      "line": 53,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 57,
+      "line": 54,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 62,
+      "line": 54,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 74,
+      "line": 58,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 61,
+      "operation": "profileDir"
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
+      "line": 66,
       "operation": "profileDir"
     },
     {
@@ -17483,49 +17531,25 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 76,
+      "line": 79,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 80,
+      "line": 91,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 92,
+      "line": 99,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 93,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 94,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 102,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 153,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 154,
+      "line": 150,
       "operation": "profileDir"
     },
     {
@@ -17537,49 +17561,31 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 160,
+      "line": 174,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 179,
+      "line": 178,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 180,
+      "line": 183,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 181,
+      "line": 188,
       "operation": "profileDir"
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 185,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 190,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 191,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 192,
+      "line": 193,
       "operation": "profileDir"
     },
     {
@@ -17597,43 +17603,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 203,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 204,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 208,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 213,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 214,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 215,
-      "operation": "profileDir"
-    },
-    {
-      "category": "profile-home",
-      "path": "apps/dsh-desktop/test/qqbot.test.mjs",
-      "line": 220,
+      "line": 207,
       "operation": "profileDir"
     },
     {

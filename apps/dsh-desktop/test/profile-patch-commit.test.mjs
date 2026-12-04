@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import test from 'node:test'
 import { parse } from 'yaml'
+import { applyQqBotProfileEnabled, readQqBotPatchEnabled } from '../src/extensions/qqbot-profile-patch.mjs'
 import { createDesktopStartupMigrations } from '../src/desktop-startup-migrations.mjs'
 import { DesktopV53Migration } from '../src/desktop-v42-migration.mjs'
 import { ensureDesktopProfile, isDesktopProfileWriteConflict, SKIN_PATCH_END, SKIN_PATCH_START } from '../src/profile.mjs'
@@ -194,6 +195,10 @@ test('a newer Home edit survives an interrupted migration and can be resolved be
   const edit = fixture.homeBefore + '- id: later-user-edit\n'
   await writeFile(fixture.homePath, edit)
 
+  const { dshHome } = fixture.options
+  await assert.rejects(applyQqBotProfileEnabled({
+    dshHome, profileDir: join(dshHome, 'profiles', 'desktop'), enabled: true,
+  }), isDesktopProfileWriteConflict)
   await assert.rejects(ensureDesktopProfile(fixture.options), isDesktopProfileWriteConflict)
   assert.equal(await readFile(fixture.homePath, 'utf8'), edit)
   assert.equal(await readFile(fixture.profilePath, 'utf8'), atFailure.profile)
@@ -202,4 +207,47 @@ test('a newer Home edit survives an interrupted migration and can be resolved be
   await ensureDesktopProfile(fixture.options)
   assert.equal(profileMoves(await readFile(fixture.profilePath, 'utf8')).length, 1)
   assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+})
+
+test('QQ Bot binding finishes an interrupted Home move before publishing enablement', async t => {
+  const fixture = await migrationFixture(t)
+  const { dshHome } = fixture.options
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  const journal = join(dshHome, '.dsh-desktop-patch-publication.json')
+  const atFailure = await terminateDuringPublication(t, fixture, fixture.homePath)
+  assert.equal(atFailure.home, fixture.homeBefore)
+  assert.equal(profileMoves(atFailure.profile).length, 1)
+
+  const rollback = await applyQqBotProfileEnabled({ dshHome, profileDir, enabled: true })
+
+  assert.equal(typeof rollback, 'function')
+  assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+  await assert.rejects(readFile(journal), { code: 'ENOENT' })
+  const activated = await readFile(fixture.profilePath, 'utf8')
+  assert.equal(readQqBotPatchEnabled(activated), true)
+  assert.equal(profileMoves(activated).length, 1)
+  assert.equal(await rollback(), true)
+  assert.equal(await readFile(fixture.profilePath, 'utf8'), atFailure.profile)
+  assert.equal((await ensureDesktopProfile(fixture.options)).changed, false)
+})
+
+test('QQ Bot rollback preserves a Home move that started after enablement', async t => {
+  const fixture = await migrationFixture(t)
+  const { dshHome } = fixture.options
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  const journal = join(dshHome, '.dsh-desktop-patch-publication.json')
+  const rollback = await applyQqBotProfileEnabled({ dshHome, profileDir, enabled: true })
+  assert.equal(typeof rollback, 'function')
+
+  const atFailure = await terminateDuringPublication(t, fixture, fixture.homePath)
+  assert.equal(atFailure.home, fixture.homeBefore)
+  assert.equal(readQqBotPatchEnabled(atFailure.profile), true)
+
+  assert.equal(await rollback(), true)
+  assert.deepEqual(parse(await readFile(fixture.homePath, 'utf8')), [{ id: 'keep-at-home' }])
+  await assert.rejects(readFile(journal), { code: 'ENOENT' })
+  const restored = await readFile(fixture.profilePath, 'utf8')
+  assert.equal(readQqBotPatchEnabled(restored), false)
+  assert.equal(profileMoves(restored).length, 1)
+  assert.equal((await ensureDesktopProfile(fixture.options)).changed, false)
 })

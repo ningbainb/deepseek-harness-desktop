@@ -64,12 +64,12 @@ test('profile preparation projects settled QQ Bot credentials and preserves a pe
   assert.equal(readQqBotPatchEnabled(await readFile(patchPath, 'utf8')), true)
 
   settledCredentials = undefined
-  await setQqBotProfileEnabled({ profileDir, enabled: false })
+  await setQqBotProfileEnabled({ dshHome, profileDir, enabled: false })
   await ensureDesktopProfile(options)
   assert.equal(readQqBotPatchEnabled(await readFile(patchPath, 'utf8')), false)
 
   settledCredentials = false
-  await setQqBotProfileEnabled({ profileDir, enabled: true })
+  await setQqBotProfileEnabled({ dshHome, profileDir, enabled: true })
   await ensureDesktopProfile(options)
   assert.equal(readQqBotPatchEnabled(await readFile(patchPath, 'utf8')), false)
 })

@@ -46,38 +46,37 @@ function createBindingService({ setProfileEnabled, ...options }) {
   })
 }
 
-test('QQ Bot patch state is isolated and preserves every other managed section', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'dsh-desktop-qqbot-patch-'))
-  const profileDir = join(root, 'profiles', 'desktop')
-  const patchPath = join(profileDir, 'cordis.patch.yml')
+async function createQqBotPatchFixture(t) {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-qqbot-patch-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const profileDir = join(dshHome, 'profiles', 'desktop')
+  await mkdir(profileDir, { recursive: true })
+  return { dshHome, profileDir, patchPath: join(profileDir, 'cordis.patch.yml') }
+}
+
+test('QQ Bot patch state is isolated and preserves every other managed section', async t => {
+  const { dshHome, profileDir, patchPath } = await createQqBotPatchFixture(t)
   const original = '# --- dsh-desktop managed (auto-generated; do not edit) ---\n- id: desktop\n# --- end dsh-desktop managed ---\n\n- id: community\n'
-  try {
-    await mkdir(profileDir, { recursive: true })
-    await writeFile(patchPath, original)
-    await setQqBotProfileEnabled({ profileDir, enabled: false })
-    let content = await readFile(patchPath, 'utf8')
-    assert.match(content, /id: im-qqbot\n  disabled: true/u)
-    assert.equal(readQqBotPatchEnabled(content), false)
-    assert.match(content, /id: community/u)
-    await setQqBotProfileEnabled({ profileDir, enabled: true })
-    content = await readFile(patchPath, 'utf8')
-    assert.match(content, /id: im-qqbot\n  disabled: false/u)
-    assert.equal(readQqBotPatchEnabled(content), true)
-    assert.equal(content.split(QQBOT_PATCH_START).length - 1, 1)
-    assert.equal(mergeQqBotPatch(content, true), content)
-  } finally {
-    await rm(root, { recursive: true, force: true })
-  }
+  await writeFile(patchPath, original)
+  await setQqBotProfileEnabled({ dshHome, profileDir, enabled: false })
+  let content = await readFile(patchPath, 'utf8')
+  assert.match(content, /id: im-qqbot\n  disabled: true/u)
+  assert.equal(readQqBotPatchEnabled(content), false)
+  assert.match(content, /id: community/u)
+  await setQqBotProfileEnabled({ dshHome, profileDir, enabled: true })
+  content = await readFile(patchPath, 'utf8')
+  assert.match(content, /id: im-qqbot\n  disabled: false/u)
+  assert.equal(readQqBotPatchEnabled(content), true)
+  assert.equal(content.split(QQBOT_PATCH_START).length - 1, 1)
+  assert.equal(mergeQqBotPatch(content, true), content)
 })
 
 test('QQ Bot waits for another patch writer and merges its committed settings', async t => {
-  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-desktop-qqbot-patch-lock-'))
-  t.after(() => rm(profileDir, { recursive: true, force: true }))
-  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const { dshHome, profileDir, patchPath } = await createQqBotPatchFixture(t)
   await writeFile(patchPath, '- id: original-plugin\n')
   let binding
   await withFileLock(patchPath, async () => {
-    binding = setQqBotProfileEnabled({ profileDir, enabled: true })
+    binding = setQqBotProfileEnabled({ dshHome, profileDir, enabled: true })
     const publishedEarly = await Promise.race([binding.then(() => true), delay(100, false)])
     await writeFile(patchPath, '- id: original-plugin\n- id: migrated-plugin\n')
     assert.equal(publishedEarly, false)
@@ -89,9 +88,7 @@ test('QQ Bot waits for another patch writer and merges its committed settings', 
 })
 
 async function failingBindingWithProfile(t, original, editDuringRestart) {
-  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-profile-rollback-'))
-  t.after(() => rm(profileDir, { recursive: true, force: true }))
-  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const { dshHome, profileDir, patchPath } = await createQqBotPatchFixture(t)
   if (original !== undefined) await writeFile(patchPath, original)
   let connector
   let restarts = 0
@@ -99,7 +96,7 @@ async function failingBindingWithProfile(t, original, editDuringRestart) {
   const service = createBindingService({
     credentialStore: { save: async () => {}, clear: async () => {} },
     startQrConnect: value => { connector = value; return () => {} },
-    applyProfileEnabled: enabled => applyQqBotProfileEnabled({ profileDir, enabled }),
+    applyProfileEnabled: enabled => applyQqBotProfileEnabled({ dshHome, profileDir, enabled }),
     setRuntimeCredentials: () => {},
     restartRuntime: async () => {
       if (++restarts !== 1) return
@@ -150,14 +147,12 @@ test('QQ patch rollback accepts the separator its own publication added', async 
 })
 
 test('QQ patch publication leaves shared anchors before existing YAML aliases', async t => {
-  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-patch-alias-'))
-  t.after(() => rm(profileDir, { recursive: true, force: true }))
-  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const { dshHome, profileDir, patchPath } = await createQqBotPatchFixture(t)
   const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true', '  config:',
     '    attributes: &shared { role: existing }', QQBOT_PATCH_END, '- id: dependent',
     '  config: *shared', ''].join('\n')
   await writeFile(patchPath, original)
-  const rollback = await applyQqBotProfileEnabled({ profileDir, enabled: true })
+  const rollback = await applyQqBotProfileEnabled({ dshHome, profileDir, enabled: true })
   const published = await readFile(patchPath, 'utf8')
   assert.equal(readQqBotPatchEnabled(published), true)
   assert.deepEqual(parse(published).find(row => row.id === 'dependent').config, { role: 'existing' })
@@ -176,48 +171,40 @@ test('QQ patch rollback restores the original BOM without discarding a later edi
 })
 
 test('QQ patch publication preserves an enabled flag shared by an unrelated alias', async t => {
-  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-patch-shared-flag-'))
-  t.after(() => rm(profileDir, { recursive: true, force: true }))
-  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const { dshHome, profileDir, patchPath } = await createQqBotPatchFixture(t)
   const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: &shared true',
     QQBOT_PATCH_END, '- id: dependent', '  disabled: *shared', ''].join('\n')
   await writeFile(patchPath, original)
-  await assert.rejects(applyQqBotProfileEnabled({ profileDir, enabled: true }), /flag is shared/u)
+  await assert.rejects(applyQqBotProfileEnabled({ dshHome, profileDir, enabled: true }), /flag is shared/u)
   assert.equal(await readFile(patchPath, 'utf8'), original)
 })
 
 test('QQ patch publication rejects a malformed row outside an anchored QQ section', async t => {
-  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-invalid-anchored-patch-'))
-  t.after(() => rm(profileDir, { recursive: true, force: true }))
-  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const { dshHome, profileDir, patchPath } = await createQqBotPatchFixture(t)
   const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: true',
     '  config: &shared { source: fixture }', QQBOT_PATCH_END, '- id: dependent', '  config: *shared',
     '- id: broken', '  config: [', ''].join('\n')
   await writeFile(patchPath, original)
-  await assert.rejects(applyQqBotProfileEnabled({ profileDir, enabled: true }), /valid YAML sequence/u)
+  await assert.rejects(applyQqBotProfileEnabled({ dshHome, profileDir, enabled: true }), /valid YAML sequence/u)
   assert.equal(await readFile(patchPath, 'utf8'), original)
 })
 
 test('QQ patch publication declines to change an alias of the whole QQ row', async t => {
-  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-shared-row-'))
-  t.after(() => rm(profileDir, { recursive: true, force: true }))
-  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const { dshHome, profileDir, patchPath } = await createQqBotPatchFixture(t)
   const original = [QQBOT_PATCH_START, '- &shared', '  id: im-qqbot', '  disabled: true',
     QQBOT_PATCH_END, '- id: dependent', '  config: *shared', ''].join('\n')
   await writeFile(patchPath, original)
-  await assert.rejects(applyQqBotProfileEnabled({ profileDir, enabled: true }), /flag is shared/u)
+  await assert.rejects(applyQqBotProfileEnabled({ dshHome, profileDir, enabled: true }), /flag is shared/u)
   assert.equal(await readFile(patchPath, 'utf8'), original)
 })
 
 test('QQ patch publication preserves a chained alias of the QQ flag', async t => {
-  const profileDir = await mkdtemp(join(tmpdir(), 'dsh-qqbot-chained-alias-'))
-  t.after(() => rm(profileDir, { recursive: true, force: true }))
-  const patchPath = join(profileDir, 'cordis.patch.yml')
+  const { dshHome, profileDir, patchPath } = await createQqBotPatchFixture(t)
   const original = [QQBOT_PATCH_START, '- id: im-qqbot', '  disabled: &flag true',
     '  config: &settings', '    enabled: *flag', QQBOT_PATCH_END, '- id: dependent',
     '  config: *settings', ''].join('\n')
   await writeFile(patchPath, original)
-  await assert.rejects(applyQqBotProfileEnabled({ profileDir, enabled: true }), /flag is shared/u)
+  await assert.rejects(applyQqBotProfileEnabled({ dshHome, profileDir, enabled: true }), /flag is shared/u)
   assert.equal(await readFile(patchPath, 'utf8'), original)
 })
 

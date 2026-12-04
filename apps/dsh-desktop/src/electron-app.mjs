@@ -1979,7 +1979,7 @@ export async function startElectronApp(metadata) {
     initialCredentials: qqBotCredentials,
     credentialStore: qqBotCredentialStore,
     startQrConnect: startQqBotConnector,
-    applyProfileEnabled: enabled => applyQqBotProfileEnabled({ profileDir: desktopProfileDir, enabled }),
+    applyProfileEnabled: enabled => applyQqBotProfileEnabled({ dshHome, profileDir: desktopProfileDir, enabled }),
     setRuntimeCredentials: (credentials) => { qqBotCredentials = credentials },
     restartRuntime: () => runtimeProvider.recover(),
     onEventError: (error) => logStore.append(`[qqbot] event delivery failed: ${error instanceof Error ? error.message : String(error)}`),

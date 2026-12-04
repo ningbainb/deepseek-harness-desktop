@@ -1,9 +1,9 @@
 import { rm } from 'node:fs/promises'
-import { join } from 'node:path'
 import { isMap, isScalar } from 'yaml'
-import { runOrderedFileTransaction, writeFileAtomic } from '../atomic-write-adapter.mjs'
+import { writeFileAtomic } from '../atomic-write-adapter.mjs'
 import { joinPatchFragments, managedPatchBounds, parseManagedPatch, reconcileManagedPatch, renderManagedPatch, somePatchAliasBinding } from '../managed-profile-patch.mjs'
 import { RestoreProfileConflict } from '../profile-files.mjs'
+import { withDesktopProfilePatchWriter } from '../profile-patch-commit.mjs'
 import { readFileIfPresent } from '../read-file-if-present.mjs'
 
 export const QQBOT_PATCH_START = '# --- dsh-desktop qqbot (auto-generated; do not edit) ---'
@@ -113,10 +113,11 @@ function restoreQqBotSection(original, published, current) {
 }
 
 /** Publish the QQ state and return a rollback scoped to that publication. */
-export async function applyQqBotProfileEnabled({ profileDir, enabled }) {
+export async function applyQqBotProfileEnabled({ dshHome, profileDir, enabled }) {
+  if (typeof dshHome !== 'string' || dshHome.length === 0) throw new TypeError('dshHome is required')
   if (typeof profileDir !== 'string' || profileDir.length === 0) throw new TypeError('profileDir is required')
-  const target = join(profileDir, 'cordis.patch.yml')
-  return runOrderedFileTransaction(target, async patchPath => {
+  const writeProfile = operation => withDesktopProfilePatchWriter(dshHome, profileDir, operation)
+  return writeProfile(async patchPath => {
     const previous = await readFileIfPresent(patchPath)
     const original = previous?.toString('utf8') ?? ''
     const published = mergeQqBotPatch(original, Boolean(enabled))
@@ -124,7 +125,7 @@ export async function applyQqBotProfileEnabled({ profileDir, enabled }) {
     const publishedBytes = Buffer.from(published)
     await writeFileAtomic(patchPath, publishedBytes, { mode: 0o600 })
 
-    return () => runOrderedFileTransaction(target, async lockedPath => {
+    return () => writeProfile(async lockedPath => {
       const current = await readFileIfPresent(lockedPath)
       if (current === undefined ? previous === undefined : previous?.equals(current)) return false
       if (current?.equals(publishedBytes)) {
@@ -139,8 +140,8 @@ export async function applyQqBotProfileEnabled({ profileDir, enabled }) {
         await writeFileAtomic(lockedPath, restored, { mode: 0o600 })
       }
       return true
-    }, { isCommitted: Boolean })
-  }, { isCommitted: Boolean })
+    })
+  })
 }
 
 export async function setQqBotProfileEnabled(options) {
