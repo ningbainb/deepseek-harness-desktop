@@ -32,6 +32,7 @@ type ApproveRule = (folders: { source: string; archive: string }) => Promise<boo
 
 interface WatchOptions {
   subscribe: WorkspaceWatchRegistry['subscribe']
+  subscribeState?: WorkspaceWatchRegistry['subscribe']
   onError?: () => void
 }
 
@@ -145,7 +146,10 @@ export class FolderWatchRules {
   private readonly problems = new Map<string, string>()
   private readonly scanOffsets = new Map<string, number>()
   private readonly observations = new Map<string, RuleObservation>()
-  private startupTimer?: ReturnType<typeof setTimeout>
+  private disposeStateWatch?: () => void
+  private refreshTimer?: { timer: ReturnType<typeof setTimeout>; deadline: number }
+  private refreshQueued = false
+  private scannedRevision?: symbol
   private started = false
   private stopped = false
 
@@ -157,21 +161,14 @@ export class FolderWatchRules {
   start(): void {
     if (!this.watch || this.started || this.stopped) return
     this.started = true
-    const initialize = () => {
-      this.startupTimer = undefined
-      void this.scan().catch(() => {
-        this.watch?.onError?.()
-        if (this.stopped) return
-        this.startupTimer = setTimeout(initialize, RECOVERY_MS)
-        this.startupTimer.unref()
-      })
-    }
-    initialize()
+    this.refreshRules()
   }
 
   stop(): void {
     this.stopped = true
-    clearTimeout(this.startupTimer)
+    clearTimeout(this.refreshTimer?.timer)
+    this.disposeStateWatch?.()
+    this.disposeStateWatch = undefined
     for (const id of this.observations.keys()) this.dropObservation(id)
   }
 
@@ -233,16 +230,60 @@ export class FolderWatchRules {
   }
 
   scan(): Promise<void> {
-    return this.enqueue(async () => {
+    return this.enqueue(() => this.scanRules())
+  }
+
+  private refreshRules(): void {
+    if (this.stopped || this.refreshQueued) return
+    this.refreshQueued = true
+    void this.enqueue(async () => {
+      this.refreshQueued = false
       if (this.stopped) return
-      const rules = await this.store.read()
-      const active = new Set(rules.map(rule => rule.id))
-      for (const id of this.observations.keys()) if (!active.has(id)) this.forgetRule(id)
-      for (const rule of rules) {
-        if (this.stopped) break
-        await this.inspect(rule)
+      const subscribeState = this.watch?.subscribeState
+      if (subscribeState && !this.disposeStateWatch) {
+        const dispose = await this.store.subscribe(subscribeState, () => this.scheduleRefresh(DEBOUNCE_MS), () => {
+          this.disposeStateWatch = undefined
+          this.scheduleRefresh(DEBOUNCE_MS)
+        })
+        if (this.stopped) {
+          dispose?.()
+          return
+        }
+        this.disposeStateWatch = dispose
       }
+      await this.scanRules(true)
+      if (subscribeState && !this.disposeStateWatch) this.scheduleRefresh(RECOVERY_MS)
+    }).catch(() => {
+      if (this.stopped) return
+      this.watch?.onError?.()
+      this.scheduleRefresh(RECOVERY_MS)
     })
+  }
+
+  private scheduleRefresh(delay: number): void {
+    const deadline = performance.now() + delay
+    if (this.stopped || this.refreshTimer && this.refreshTimer.deadline <= deadline) return
+    clearTimeout(this.refreshTimer?.timer)
+    const timer = setTimeout(() => {
+      this.refreshTimer = undefined
+      this.refreshRules()
+    }, delay)
+    this.refreshTimer = { timer, deadline }
+    timer.unref()
+  }
+
+  private async scanRules(skipUnchanged = false): Promise<void> {
+    if (this.stopped) return
+    const monitoring = this.started
+    const { rules, revision } = await this.store.readSnapshot()
+    if (skipUnchanged && revision === this.scannedRevision) return
+    const active = new Set(rules.map(rule => rule.id))
+    for (const id of this.observations.keys()) if (!active.has(id)) this.forgetRule(id)
+    for (const rule of rules) {
+      if (this.stopped) break
+      await this.inspect(rule)
+    }
+    if (monitoring) this.scannedRevision = revision
   }
 
   private schedule(rule: WatchRule, delay: number, reset = false): void {

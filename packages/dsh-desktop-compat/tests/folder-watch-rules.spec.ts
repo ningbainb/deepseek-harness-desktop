@@ -1,6 +1,7 @@
+import { existsSync } from 'node:fs'
 import { lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -31,6 +32,17 @@ async function fixture() {
   const resolveWorkspace = async (owner: string, workspaceId: string) =>
     owner === 'alice' && workspaceId === 'registered' ? workspace : undefined
   return { root, inbox, archive, file, resolveWorkspace }
+}
+
+function stateNotifications() {
+  type Change = (event: string, name: string | null) => void
+  const active = new Map<string, { change: Change; fault: () => void }>()
+  const subscribe = vi.fn((path: string, change: Change, fault: () => void) => {
+    if (!existsSync(path)) return undefined
+    active.set(path, { change, fault })
+    return () => { active.delete(path) }
+  })
+  return { active, subscribe }
 }
 
 describe('folder watcher', () => {
@@ -178,6 +190,112 @@ describe('folder watcher', () => {
     await rules.list('alice')
     await expect(readFile(join(archive, 'fresh.txt'), 'utf8')).resolves.toBe('ready for archive')
     await expect(readFile(join(newInbox, 'keep.txt'), 'utf8')).resolves.toBe('restored file')
+  })
+
+  it('reloads an idle rule after an atomic restore and archives the first file from its new folder', async () => {
+    const { root, inbox, archive, file, resolveWorkspace } = await fixture()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const newInbox = join(root, 'workspace', 'new-inbox')
+    await mkdir(newInbox)
+    const resolve = vi.fn(resolveWorkspace)
+    const state = stateNotifications()
+    const subscribe = vi.fn(() => () => {})
+    const rules = new FolderWatchRules(file, resolve, { subscribe, subscribeState: state.subscribe })
+    watchers.push(rules)
+    await rules.create('alice', 'registered', 'inbox', 'archive', new AbortController().signal)
+    await rules.scan()
+    expect(subscribe).not.toHaveBeenCalled()
+    rules.start()
+    await rules.list('alice')
+    expect(subscribe).toHaveBeenCalledOnce()
+    const { change: emitState } = state.active.get(dirname(file))!
+    expect(state.active.size).toBe(2)
+    resolve.mockClear()
+
+    emitState('change', 'folder-watch.json.lock')
+    emitState('rename', 'tasks-v3.sqlite-wal')
+    emitState('change', null)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(resolve).not.toHaveBeenCalled()
+
+    const document = JSON.parse(await readFile(file, 'utf8'))
+    const { dev, ino } = await lstat(newInbox, { bigint: true })
+    Object.assign(document[0], { source: 'new-inbox', sourceIdentity: `${dev}:${ino}` })
+    const restore = file + '.restoring'
+    await writeFile(restore, JSON.stringify(document))
+    await rename(restore, file)
+    await writeFile(join(newInbox, 'first.txt'), 'ready for archive')
+    await writeFile(join(inbox, 'left.txt'), 'stay here')
+    emitState('rename', 'FOLDER-WATCH.JSON')
+    emitState('change', 'FOLDER-WATCH.JSON')
+    await vi.advanceTimersByTimeAsync(1_000)
+    await rules.list('alice')
+    expect(subscribe).toHaveBeenCalledTimes(2)
+    expect(resolve).toHaveBeenCalledTimes(1)
+    await vi.advanceTimersByTimeAsync(15_000)
+    await rules.list('alice')
+    await expect(readFile(join(archive, 'first.txt'), 'utf8')).resolves.toBe('ready for archive')
+    await expect(readFile(join(inbox, 'left.txt'), 'utf8')).resolves.toBe('stay here')
+
+    emitState('change', 'folder-watch.json')
+    rules.stop()
+    emitState('change', 'folder-watch.json')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(state.active.size).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('resubscribes to rule changes after the native state handle is lost', async () => {
+    const { file, resolveWorkspace } = await fixture()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const state = stateNotifications()
+    const rules = new FolderWatchRules(file, resolveWorkspace, { subscribe: () => undefined, subscribeState: state.subscribe })
+    watchers.push(rules)
+    await mkdir(dirname(file))
+    rules.start()
+    await rules.list('alice')
+    const original = state.active.get(dirname(file))!
+    expect(state.active.size).toBe(2)
+
+    original.fault()
+    expect(state.active.size).toBe(0)
+    await vi.advanceTimersByTimeAsync(1_000)
+    await rules.list('alice')
+    expect(state.active.size).toBe(2)
+    expect(state.active.get(dirname(file))).not.toBe(original)
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('keeps watching for a restored rule directory without recreating it during the restore', async () => {
+    const { file, resolveWorkspace } = await fixture()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    const state = stateNotifications()
+    const rules = new FolderWatchRules(file, resolveWorkspace, { subscribe: () => () => {}, subscribeState: state.subscribe })
+    watchers.push(rules)
+    const directory = dirname(file)
+    const ancestor = dirname(directory)
+    const backup = directory + '-backup'
+    const rule = await rules.create('alice', 'registered', 'inbox', 'archive', new AbortController().signal)
+    rules.start()
+    await rules.list('alice')
+    const original = state.active.get(directory)!
+
+    await rename(directory, backup)
+    state.active.get(ancestor)!.change('rename', 'state')
+    await vi.advanceTimersByTimeAsync(1_000)
+    await expect(rules.list('alice')).resolves.toEqual([])
+    expect(state.active.has(directory)).toBe(false)
+    expect(existsSync(directory)).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+
+    await rename(backup, directory)
+    state.active.get(ancestor)!.change('rename', 'state')
+    await vi.advanceTimersByTimeAsync(1_000)
+    await expect(rules.list('alice')).resolves.toEqual([rule])
+    expect(state.active.get(directory)).toBeDefined()
+    expect(state.active.get(directory)).not.toBe(original)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('registers the existing tool through the locked SDK', async () => {

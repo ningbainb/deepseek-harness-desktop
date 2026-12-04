@@ -19,6 +19,7 @@ type ApproveRule = (folders: {
 }) => Promise<boolean>;
 interface WatchOptions {
     subscribe: WorkspaceWatchRegistry['subscribe'];
+    subscribeState?: WorkspaceWatchRegistry['subscribe'];
     onError?: () => void;
 }
 export declare class FolderWatchRules {
@@ -30,7 +31,10 @@ export declare class FolderWatchRules {
     private readonly problems;
     private readonly scanOffsets;
     private readonly observations;
-    private startupTimer?;
+    private disposeStateWatch?;
+    private refreshTimer?;
+    private refreshQueued;
+    private scannedRevision?;
     private started;
     private stopped;
     constructor(file: string, resolveWorkspace: ResolveWorkspace, watch?: WatchOptions | undefined);
@@ -41,6 +45,9 @@ export declare class FolderWatchRules {
     remove(owner: string, id: string, signal?: AbortSignal): Promise<boolean>;
     private requireActive;
     scan(): Promise<void>;
+    private refreshRules;
+    private scheduleRefresh;
+    private scanRules;
     private schedule;
     private observe;
     private dropObservation;

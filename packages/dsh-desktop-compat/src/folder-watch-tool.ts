@@ -1,13 +1,16 @@
+import { watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace'
-import { nativeWorkspaceWatch } from './folder-watch-native.ts'
+import { nativeWorkspaceWatch, WorkspaceWatchRegistry } from './folder-watch-native.ts'
 import { FolderWatchRules } from './folder-watch-rules.ts'
 import { desktopWorkspaceAllowed, routineScope } from './personal-routines.ts'
 
 const NAME = 'watcher_folder_rule'
+// Watch the state directory so replacing the rule file keeps the subscription live.
+const stateWatch = new WorkspaceWatchRegistry((path, _options, listener) => watch(path, { persistent: false }, listener))
 
 interface FolderWatchApproval {
   request(input: Pick<ToolRunContext, 'agent' | 'callId' | 'signal'> & {
@@ -30,6 +33,7 @@ export function registerFolderWatcher(ctx: Context): () => void {
     },
     {
       subscribe: (root, change, fault) => nativeWorkspaceWatch.subscribe(root, change, fault),
+      subscribeState: stateWatch.subscribe.bind(stateWatch),
       onError: () => ctx.logger?.warn?.('dsh-desktop-compat: folder watch state is unavailable'),
     },
   )

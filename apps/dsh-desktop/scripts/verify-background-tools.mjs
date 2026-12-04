@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { glob, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -25,6 +25,7 @@ const localAppData = join(root, 'local-app-data')
 const workspace = join(root, 'workspace')
 const incoming = join(workspace, 'incoming')
 const archive = join(workspace, 'archive')
+const restoredIncoming = join(workspace, 'restored-incoming')
 const provider = 'background-tools-fixture'
 const fixtureKey = 'synthetic-background-tools-key'
 const routineTool = 'schedule_personal_routine'
@@ -131,25 +132,48 @@ async function ledgerTask() {
   return result.tasks
 }
 
-async function archiveOutcome() {
+async function waitForArchive(source, name, contents) {
   const deadline = Date.now() + 45_000
-  const moved = join(archive, 'after-approval.txt')
-  const original = join(incoming, 'after-approval.txt')
+  const original = join(source, name)
   while (await lstat(original).then(() => true, error => {
     if (error.code !== 'ENOENT') throw error
     return false
   })) {
-    assert.ok(Date.now() < deadline, 'The folder watch did not move the new file')
+    assert.ok(Date.now() < deadline, 'The folder watch did not move ' + name)
     await delay(150)
   }
-  assert.equal(await readFile(moved, 'utf8'), 'new work item')
+  assert.equal(await readFile(join(archive, name), 'utf8'), contents)
+}
+
+async function archiveOutcome() {
+  await waitForArchive(incoming, 'after-approval.txt', 'new work item')
   assert.equal(await readFile(join(incoming, 'preexisting.txt'), 'utf8'), 'already here')
   assert.equal(await readFile(join(incoming, 'collision.txt'), 'utf8'), 'new item with existing name')
   assert.equal(await readFile(join(archive, 'collision.txt'), 'utf8'), 'original archive item')
 }
 
+async function restoreFolderRule() {
+  const files = await Array.fromAsync(glob('profiles/*/state/task-board/folder-watch.json', { cwd: home }))
+  assert.equal(files.length, 1)
+  const file = join(home, files[0])
+  const stored = JSON.parse(await readFile(file, 'utf8'))
+  const rule = stored.find(item => item.id === folderId)
+  assert.ok(rule)
+  const { dev, ino } = await lstat(restoredIncoming, { bigint: true })
+  Object.assign(rule, { source: 'restored-incoming', sourceIdentity: `${dev}:${ino}`, ignored: ['keep.txt'] })
+  const temp = file + '.restore'
+  await writeFile(temp, JSON.stringify(stored))
+  await writeFile(join(restoredIncoming, 'keep.txt'), 'excluded by restored rule')
+  await writeFile(join(restoredIncoming, 'after-restore.txt'), 'first restored directory item')
+  await rename(temp, file)
+  await waitForArchive(restoredIncoming, 'after-restore.txt', 'first restored directory item')
+  assert.equal(await readFile(join(restoredIncoming, 'keep.txt'), 'utf8'), 'excluded by restored rule')
+  assert.equal(await readFile(join(incoming, 'collision.txt'), 'utf8'), 'new item with existing name')
+  checks.add('folder-state-restore')
+}
+
 try {
-  await Promise.all([home, userData, userHome, appData, localAppData, incoming, archive].map(path => mkdir(path, { recursive: true })))
+  await Promise.all([home, userData, userHome, appData, localAppData, incoming, archive, restoredIncoming].map(path => mkdir(path, { recursive: true })))
   await Promise.all([
     writeFile(join(incoming, 'preexisting.txt'), 'already here'),
     writeFile(join(archive, 'collision.txt'), 'original archive item'),
@@ -223,7 +247,8 @@ try {
       ])
     }
   }
-  assert.deepEqual([...checks], attempts.map(check => check.id))
+  await restoreFolderRule()
+  assert.deepEqual([...checks], [...attempts.map(check => check.id), 'folder-state-restore'])
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', checks: [...checks] }))
 } catch (error) {
   console.error('Background tools fixture stage ' + (attempt?.id ?? 'startup'))

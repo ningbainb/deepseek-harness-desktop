@@ -1,7 +1,8 @@
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, mkdir, open } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import type { WorkspaceWatchRegistry } from './folder-watch-native.ts'
 import { runOrderedFileOperation } from './ordered-file-operation.mjs'
 import { readSizedFile } from './read-sized-file.ts'
 
@@ -21,6 +22,11 @@ interface RuleChange<Rule, Result> {
   beforePublish?: () => boolean | void
 }
 
+interface RuleSnapshot<Rule> {
+  readonly rules: readonly Rule[]
+  readonly revision: symbol
+}
+
 function sameFile(left: BigIntStats, right: BigIntStats): boolean {
   return right.isFile() && left.dev === right.dev && left.ino === right.ino && left.size === right.size
 }
@@ -29,23 +35,89 @@ function sameContents(left: Buffer | undefined, right: Buffer | undefined): bool
   return left === undefined ? right === undefined : right !== undefined && left.equals(right)
 }
 
+async function prepareParent(file: string): Promise<string> {
+  const directory = dirname(file)
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  return directory
+}
+
+function matchesEntry(candidate: string | null, name: string): boolean {
+  return candidate === null || candidate.toLowerCase() === name
+}
+
 /** Read and publish a profile's approved watch rules without overwriting another writer. */
 export class WatchRuleStore<Rule extends { id: string }> {
-  private cached?: { bytes: Buffer; rules: readonly Rule[] }
+  private cached: { bytes?: Buffer; snapshot: RuleSnapshot<Rule> } = { snapshot: { rules: [], revision: Symbol() } }
 
   constructor(private readonly file: string, private readonly format: RuleFormat<Rule>) {}
 
-  read(): Promise<readonly Rule[]> {
+  async read(): Promise<readonly Rule[]> {
+    return (await this.readSnapshot()).rules
+  }
+
+  readSnapshot(): Promise<RuleSnapshot<Rule>> {
     return runOrderedFileOperation(this.file, async target => this.decode(await this.readBytes(target)))
+  }
+
+  async subscribe(subscribeToDirectory: WorkspaceWatchRegistry['subscribe'], changed: () => void, lost: () => void):
+    Promise<(() => void) | undefined> {
+    const file = resolve(this.file)
+    const name = basename(file).toLowerCase()
+    const parent = dirname(file)
+    const directoryName = basename(parent).toLowerCase()
+    const ancestor = await prepareParent(parent)
+    let closed = false
+    let closeAncestor: (() => void) | undefined
+    let closeParent: (() => void) | undefined
+    const close = () => {
+      if (closed) return
+      closed = true
+      closeParent?.()
+      closeAncestor?.()
+    }
+    const invalidate = () => {
+      if (closed) return
+      close()
+      lost()
+    }
+    closeAncestor = subscribeToDirectory(ancestor, (event, candidate) => {
+      if (event === 'rename' && matchesEntry(candidate, directoryName)) invalidate()
+    }, invalidate)
+    if (closed) {
+      closeAncestor?.()
+      return undefined
+    }
+    if (!closeAncestor) return undefined
+    try {
+      closeParent = subscribeToDirectory(parent, (_event, candidate) => {
+        if (!closed && matchesEntry(candidate, name)) changed()
+      }, invalidate)
+      if (closed) {
+        closeParent?.()
+        return undefined
+      }
+      // If the directory is being restored, keep watching its entry without recreating it.
+      if (!closeParent && await lstat(parent).then(() => true, (error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error
+        return false
+      })) {
+        close()
+        return undefined
+      }
+      return closed ? undefined : close
+    } catch (error) {
+      close()
+      throw error
+    }
   }
 
   update<Result>(change: (current: readonly Rule[], isCurrent: () => Promise<boolean>) =>
     RuleChange<Rule, Result> | Promise<RuleChange<Rule, Result>>): Promise<Result> {
     return runOrderedFileOperation(this.file, async target => {
-      await mkdir(dirname(target), { recursive: true, mode: 0o700 })
+      await prepareParent(target)
       return withFileLock(target, async () => {
         const bytes = await this.readBytes(target)
-        const current = this.decode(bytes)
+        const { rules: current } = this.decode(bytes)
         const isCurrent = async () => sameContents(bytes, await this.readBytes(target))
         const { next, result, beforePublish } = await change(current, isCurrent)
         if (next !== undefined && next !== current) {
@@ -54,7 +126,6 @@ export class WatchRuleStore<Rule extends { id: string }> {
           if (!await isCurrent()) throw new Error('Watch rules changed during the update. Retry the operation.')
           if (beforePublish?.() === false) return result
           await writeFileAtomic(target, content, { mode: 0o600 })
-          this.cached = undefined
         }
         return result
       })
@@ -85,18 +156,20 @@ export class WatchRuleStore<Rule extends { id: string }> {
     }
   }
 
-  private decode(bytes: Buffer | undefined): readonly Rule[] {
+  private decode(bytes: Buffer | undefined): RuleSnapshot<Rule> {
+    if (sameContents(this.cached.bytes, bytes)) return this.cached.snapshot
     if (bytes === undefined) {
-      this.cached = undefined
-      return []
+      const snapshot = { rules: [], revision: Symbol() }
+      this.cached = { snapshot }
+      return snapshot
     }
-    if (this.cached?.bytes.equals(bytes)) return this.cached.rules
 
     let rules: unknown
     try { rules = this.format.decode(JSON.parse(bytes.toString('utf8'))) } catch { throw new Error(this.format.invalidState) }
     if (!Array.isArray(rules) || rules.length > this.format.maxRules || !rules.every(this.format.isRule)
       || new Set(rules.map(rule => rule.id)).size !== rules.length) throw new Error(this.format.invalidState)
-    this.cached = { bytes, rules }
-    return rules
+    const snapshot = { rules, revision: Symbol() }
+    this.cached = { bytes, snapshot }
+    return snapshot
   }
 }

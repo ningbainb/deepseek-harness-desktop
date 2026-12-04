@@ -7,8 +7,8 @@ import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, freezeMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
-import { homedir } from "node:os";
 import { accessSync, chmodSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
 import { withFileLock, writeFileAtomic } from "@deepseek-ai/dsh-atomic-write";
@@ -514,27 +514,90 @@ function sameFile$1(left, right) {
 function sameContents(left, right) {
 	return left === void 0 ? right === void 0 : right !== void 0 && left.equals(right);
 }
+async function prepareParent(file) {
+	const directory = dirname(file);
+	await mkdir(directory, {
+		recursive: true,
+		mode: 448
+	});
+	return directory;
+}
+function matchesEntry(candidate, name) {
+	return candidate === null || candidate.toLowerCase() === name;
+}
 /** Read and publish a profile's approved watch rules without overwriting another writer. */
 var WatchRuleStore = class {
 	file;
 	format;
-	cached;
+	cached = { snapshot: {
+		rules: [],
+		revision: Symbol()
+	} };
 	constructor(file, format) {
 		this.file = file;
 		this.format = format;
 	}
-	read() {
+	async read() {
+		return (await this.readSnapshot()).rules;
+	}
+	readSnapshot() {
 		return runOrderedFileOperation(this.file, async (target) => this.decode(await this.readBytes(target)));
+	}
+	async subscribe(subscribeToDirectory, changed, lost) {
+		const file = resolve(this.file);
+		const name = basename(file).toLowerCase();
+		const parent = dirname(file);
+		const directoryName = basename(parent).toLowerCase();
+		const ancestor = await prepareParent(parent);
+		let closed = false;
+		let closeAncestor;
+		let closeParent;
+		const close = () => {
+			if (closed) return;
+			closed = true;
+			closeParent?.();
+			closeAncestor?.();
+		};
+		const invalidate = () => {
+			if (closed) return;
+			close();
+			lost();
+		};
+		closeAncestor = subscribeToDirectory(ancestor, (event, candidate) => {
+			if (event === "rename" && matchesEntry(candidate, directoryName)) invalidate();
+		}, invalidate);
+		if (closed) {
+			closeAncestor?.();
+			return;
+		}
+		if (!closeAncestor) return void 0;
+		try {
+			closeParent = subscribeToDirectory(parent, (_event, candidate) => {
+				if (!closed && matchesEntry(candidate, name)) changed();
+			}, invalidate);
+			if (closed) {
+				closeParent?.();
+				return;
+			}
+			if (!closeParent && await lstat(parent).then(() => true, (error) => {
+				if (error.code !== "ENOENT") throw error;
+				return false;
+			})) {
+				close();
+				return;
+			}
+			return closed ? void 0 : close;
+		} catch (error) {
+			close();
+			throw error;
+		}
 	}
 	update(change) {
 		return runOrderedFileOperation(this.file, async (target) => {
-			await mkdir(dirname(target), {
-				recursive: true,
-				mode: 448
-			});
+			await prepareParent(target);
 			return withFileLock(target, async () => {
 				const bytes = await this.readBytes(target);
-				const current = this.decode(bytes);
+				const { rules: current } = this.decode(bytes);
 				const isCurrent = async () => sameContents(bytes, await this.readBytes(target));
 				const { next, result, beforePublish } = await change(current, isCurrent);
 				if (next !== void 0 && next !== current) {
@@ -543,7 +606,6 @@ var WatchRuleStore = class {
 					if (!await isCurrent()) throw new Error("Watch rules changed during the update. Retry the operation.");
 					if (beforePublish?.() === false) return result;
 					await writeFileAtomic(target, content, { mode: 384 });
-					this.cached = void 0;
 				}
 				return result;
 			});
@@ -569,11 +631,15 @@ var WatchRuleStore = class {
 		}
 	}
 	decode(bytes) {
+		if (sameContents(this.cached.bytes, bytes)) return this.cached.snapshot;
 		if (bytes === void 0) {
-			this.cached = void 0;
-			return [];
+			const snapshot = {
+				rules: [],
+				revision: Symbol()
+			};
+			this.cached = { snapshot };
+			return snapshot;
 		}
-		if (this.cached?.bytes.equals(bytes)) return this.cached.rules;
 		let rules;
 		try {
 			rules = this.format.decode(JSON.parse(bytes.toString("utf8")));
@@ -581,11 +647,15 @@ var WatchRuleStore = class {
 			throw new Error(this.format.invalidState);
 		}
 		if (!Array.isArray(rules) || rules.length > this.format.maxRules || !rules.every(this.format.isRule) || new Set(rules.map((rule) => rule.id)).size !== rules.length) throw new Error(this.format.invalidState);
+		const snapshot = {
+			rules,
+			revision: Symbol()
+		};
 		this.cached = {
 			bytes,
-			rules
+			snapshot
 		};
-		return rules;
+		return snapshot;
 	}
 };
 //#endregion
@@ -681,7 +751,10 @@ var FolderWatchRules = class {
 	problems = /* @__PURE__ */ new Map();
 	scanOffsets = /* @__PURE__ */ new Map();
 	observations = /* @__PURE__ */ new Map();
-	startupTimer;
+	disposeStateWatch;
+	refreshTimer;
+	refreshQueued = false;
+	scannedRevision;
 	started = false;
 	stopped = false;
 	constructor(file, resolveWorkspace, watch) {
@@ -699,20 +772,13 @@ var FolderWatchRules = class {
 	start() {
 		if (!this.watch || this.started || this.stopped) return;
 		this.started = true;
-		const initialize = () => {
-			this.startupTimer = void 0;
-			this.scan().catch(() => {
-				this.watch?.onError?.();
-				if (this.stopped) return;
-				this.startupTimer = setTimeout(initialize, RECOVERY_MS);
-				this.startupTimer.unref();
-			});
-		};
-		initialize();
+		this.refreshRules();
 	}
 	stop() {
 		this.stopped = true;
-		clearTimeout(this.startupTimer);
+		clearTimeout(this.refreshTimer?.timer);
+		this.disposeStateWatch?.();
+		this.disposeStateWatch = void 0;
 		for (const id of this.observations.keys()) this.dropObservation(id);
 	}
 	async create(owner, workspaceId, sourceInput, archiveInput, signal, approve) {
@@ -782,16 +848,60 @@ var FolderWatchRules = class {
 		if (this.stopped) throw new Error("Folder watcher is stopping.");
 	}
 	scan() {
-		return this.enqueue(async () => {
+		return this.enqueue(() => this.scanRules());
+	}
+	refreshRules() {
+		if (this.stopped || this.refreshQueued) return;
+		this.refreshQueued = true;
+		this.enqueue(async () => {
+			this.refreshQueued = false;
 			if (this.stopped) return;
-			const rules = await this.store.read();
-			const active = new Set(rules.map((rule) => rule.id));
-			for (const id of this.observations.keys()) if (!active.has(id)) this.forgetRule(id);
-			for (const rule of rules) {
-				if (this.stopped) break;
-				await this.inspect(rule);
+			const subscribeState = this.watch?.subscribeState;
+			if (subscribeState && !this.disposeStateWatch) {
+				const dispose = await this.store.subscribe(subscribeState, () => this.scheduleRefresh(DEBOUNCE_MS), () => {
+					this.disposeStateWatch = void 0;
+					this.scheduleRefresh(DEBOUNCE_MS);
+				});
+				if (this.stopped) {
+					dispose?.();
+					return;
+				}
+				this.disposeStateWatch = dispose;
 			}
+			await this.scanRules(true);
+			if (subscribeState && !this.disposeStateWatch) this.scheduleRefresh(RECOVERY_MS);
+		}).catch(() => {
+			if (this.stopped) return;
+			this.watch?.onError?.();
+			this.scheduleRefresh(RECOVERY_MS);
 		});
+	}
+	scheduleRefresh(delay) {
+		const deadline = performance.now() + delay;
+		if (this.stopped || this.refreshTimer && this.refreshTimer.deadline <= deadline) return;
+		clearTimeout(this.refreshTimer?.timer);
+		const timer = setTimeout(() => {
+			this.refreshTimer = void 0;
+			this.refreshRules();
+		}, delay);
+		this.refreshTimer = {
+			timer,
+			deadline
+		};
+		timer.unref();
+	}
+	async scanRules(skipUnchanged = false) {
+		if (this.stopped) return;
+		const monitoring = this.started;
+		const { rules, revision } = await this.store.readSnapshot();
+		if (skipUnchanged && revision === this.scannedRevision) return;
+		const active = new Set(rules.map((rule) => rule.id));
+		for (const id of this.observations.keys()) if (!active.has(id)) this.forgetRule(id);
+		for (const rule of rules) {
+			if (this.stopped) break;
+			await this.inspect(rule);
+		}
+		if (monitoring) this.scannedRevision = revision;
 	}
 	schedule(rule, delay, reset = false) {
 		if (!this.started || this.stopped) return;
@@ -1155,6 +1265,7 @@ function registerPersonalRoutineTool(ctx) {
 //#endregion
 //#region src/folder-watch-tool.ts
 const NAME = "watcher_folder_rule";
+const stateWatch = new WorkspaceWatchRegistry((path, _options, listener) => watch(path, { persistent: false }, listener));
 function registerFolderWatcher(ctx) {
 	const profile = process.env.DSH_PROFILE ?? "desktop";
 	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return () => {};
@@ -1164,6 +1275,7 @@ function registerFolderWatcher(ctx) {
 		return workspace !== void 0 && await workspace.status() === "ok" ? workspace.path : void 0;
 	}, {
 		subscribe: (root, change, fault) => nativeWorkspaceWatch.subscribe(root, change, fault),
+		subscribeState: stateWatch.subscribe.bind(stateWatch),
 		onError: () => ctx.logger?.warn?.("dsh-desktop-compat: folder watch state is unavailable")
 	});
 	const disposeApproval = ctx.on("tools/pre-execute", async (exec, next) => {

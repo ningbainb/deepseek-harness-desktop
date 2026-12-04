@@ -235,8 +235,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 2 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 3 | static-import | @deepseek-ai/dsh-host-webserver | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/encrypted-sync-scope.ts | 4 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/folder-watch-tool.ts | 4 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
-| packages/dsh-desktop-compat/src/folder-watch-tool.ts | 5 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/folder-watch-tool.ts | 5 | static-import | @deepseek-ai/dsh-tools | no | compatibility-patch | yes |
+| packages/dsh-desktop-compat/src/folder-watch-tool.ts | 6 | static-import | @deepseek-ai/dsh-workspace | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/index.ts | 2 | static-import | @deepseek-ai/dsh-agent | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/index.ts | 3 | static-import | @deepseek-ai/dsh-agent-default-model | yes | compatibility-patch | yes |
 | packages/dsh-desktop-compat/src/index.ts | 4 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | yes |
@@ -284,7 +284,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 5 | static-import | @deepseek-ai/dsh-session | yes | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/conversation-import-route.spec.ts | 6 | static-import | @deepseek-ai/dsh-llm | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/conversation-settings.spec.ts | 2 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | no |
-| packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 5 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | no |
+| packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 6 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/legacy-subagent-recovery.spec.ts | 7 | static-import | @deepseek-ai/dsh-session-format-catalog | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/legacy-subagent-recovery.spec.ts | 8 | static-import | @deepseek-ai/dsh-session | no | compatibility-patch | no |
 | packages/dsh-desktop-compat/tests/mcp-sync.spec.ts | 5 | static-import | @deepseek-ai/dsh-tools | yes | compatibility-patch | no |
@@ -956,7 +956,7 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | apps/dsh-desktop/scripts/verify-agent-wsl-real.mjs | 75 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-agent-wsl-real.mjs | 76 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-background-residency.mjs | 102 | DSH_HOME |
-| profile-home | apps/dsh-desktop/scripts/verify-background-tools.mjs | 174 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-background-tools.mjs | 198 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-bai-onboarding.mjs | 38 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-beta-usability.mjs | 95 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-capability-bridge.mjs | 131 | DSH_HOME |
@@ -2730,8 +2730,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 14 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/agent-wsl-permission.ts | 17 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/connectors/connector-registry-service.ts | 100 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 21 | DSH_PROFILE |
-| profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 23 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 24 | DSH_PROFILE |
+| profile-home | packages/dsh-desktop-compat/src/folder-watch-tool.ts | 26 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/mcp-sync/transaction.ts | 127 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 154 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/src/ningbaiuse-play-store.ts | 156 | DSH_HOME |
@@ -2746,8 +2746,8 @@ Capability discovery is compatibility evidence only. Renderer surface identity, 
 | profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 51 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/src/web-change-watch-tool.ts | 56 | DSH_HOME |
 | profile-home | packages/dsh-desktop-compat/tests/connector-registry.spec.ts | 412 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 185 | DSH_HOME |
-| profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 186 | DSH_PROFILE |
+| profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 303 | DSH_HOME |
+| profile-home | packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts | 304 | DSH_PROFILE |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 21 | profileDir |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 22 | profileDir |
 | profile-home | packages/dsh-desktop-compat/tests/skin-state.spec.ts | 23 | profileDir |

@@ -1975,7 +1975,7 @@
       "path": "packages/dsh-desktop-compat/src/folder-watch-tool.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 4,
+      "line": 5,
       "typeOnly": false,
       "classification": "compatibility-patch",
       "controlled": true
@@ -1984,7 +1984,7 @@
       "path": "packages/dsh-desktop-compat/src/folder-watch-tool.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-workspace",
-      "line": 5,
+      "line": 6,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": true
@@ -2416,7 +2416,7 @@
       "path": "packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-tools",
-      "line": 5,
+      "line": 6,
       "typeOnly": true,
       "classification": "compatibility-patch",
       "controlled": false
@@ -8090,7 +8090,7 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-background-tools.mjs",
-      "line": 174,
+      "line": 198,
       "operation": "DSH_HOME"
     },
     {
@@ -18734,13 +18734,13 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/src/folder-watch-tool.ts",
-      "line": 21,
+      "line": 24,
       "operation": "DSH_PROFILE"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/src/folder-watch-tool.ts",
-      "line": 23,
+      "line": 26,
       "operation": "DSH_HOME"
     },
     {
@@ -18830,13 +18830,13 @@
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts",
-      "line": 185,
+      "line": 303,
       "operation": "DSH_HOME"
     },
     {
       "category": "profile-home",
       "path": "packages/dsh-desktop-compat/tests/folder-watch-rules.spec.ts",
-      "line": 186,
+      "line": 304,
       "operation": "DSH_PROFILE"
     },
     {
