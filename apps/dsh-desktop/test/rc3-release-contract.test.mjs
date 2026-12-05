@@ -8,8 +8,8 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 6.2.1 retains the exact official Alpha.2 core', () => {
-  assert.equal(manifest.version, '6.2.1')
+test('Desktop 6.2.2 retains the exact official Alpha.2 core', () => {
+  assert.equal(manifest.version, '6.2.2')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.2.3-alpha.2')
@@ -38,13 +38,26 @@ test('Desktop 6.2.0 presents the current fixes and retains the cumulative featur
 })
 
 test('Desktop 6.2.1 presents its fixes with the complete previous guides', () => {
-  const current = getReleaseGuide(manifest.version)
+  const current = getReleaseGuide('6.2.1')
   const previous = getReleaseGuide('6.2.0')
   const topics = ['market-skin-preferences', 'profile-recovery', 'windows-update-verification']
   for (const locale of ['zh', 'en']) {
     assert.deepEqual(current[locale].items.map(item => item.id), topics)
     const [releaseUpdates, ...historicalGroups] = current[locale].groups
     assert.equal(releaseUpdates.id, 'desktop-6-2-1')
+    assert.deepEqual(releaseUpdates.entries.map(entry => entry.id), topics)
+    assert.deepEqual(historicalGroups, previous[locale].groups)
+  }
+})
+
+test('Desktop 6.2.2 preserves prior guides and presents its recovery fixes in both languages', () => {
+  const current = getReleaseGuide(manifest.version)
+  const previous = getReleaseGuide('6.2.1')
+  const topics = ['market-skin-interruption', 'market-skin-retry', 'profile-name-validation']
+  for (const locale of ['zh', 'en']) {
+    assert.deepEqual(current[locale].items.map(item => item.id), topics)
+    const [releaseUpdates, ...historicalGroups] = current[locale].groups
+    assert.equal(releaseUpdates.id, 'desktop-6-2-2')
     assert.deepEqual(releaseUpdates.entries.map(entry => entry.id), topics)
     assert.deepEqual(historicalGroups, previous[locale].groups)
   }

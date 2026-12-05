@@ -113,7 +113,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        previous: ['5.3.5', '5.5.0', '5.6.0', '6.0.0', '6.1.0', '6.2.0']
+        previous: ['5.3.5', '5.5.0', '5.6.0', '6.0.0', '6.1.0', '6.2.0', '6.2.1']
     env:
       DSH_DESKTOP_UPDATE_CHANNEL: stable
       DSH_DESKTOP_SMOKE_DIAGNOSTICS: ${{ github.workspace }}/.tmp/release-qa/packaged-smoke

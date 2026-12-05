@@ -12,7 +12,7 @@ DeepSeek Harness Desktop is a community-maintained, open-source workspace built 
 
 Fixes marketplace skin switching, profile recovery and Windows update verification. Uses the same DSH 0.2.3-alpha.2 runtime.
 
-[Release notes](docs/launch/release-notes.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47443331417)
+[Release notes](docs/launch/release-notes-6.2.1.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47443331417)
 
 ## 6.2.0 Stable Release
 

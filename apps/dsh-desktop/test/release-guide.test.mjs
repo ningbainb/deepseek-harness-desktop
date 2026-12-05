@@ -369,7 +369,7 @@ test('cumulative feature catalog preserves all core desktop pillars for ongoing 
   const guide = getReleaseGuide(RELEASE_GUIDE_VERSION)
   assert.ok(guide)
   const topicIds = guide.zh.groups.map(group => group.id)
-  assert.deepEqual(topicIds, ['desktop-6-2-1', 'desktop-6-2', 'workbench', 'devices', 'knowledge', 'nbfast', 'ningbaiuse', 'privacy', 'desktop', 'local-workflows'])
+  assert.deepEqual(topicIds, ['desktop-6-2-2', 'desktop-6-2-1', 'desktop-6-2', 'workbench', 'devices', 'knowledge', 'nbfast', 'ningbaiuse', 'privacy', 'desktop', 'local-workflows'])
   assert.deepEqual(guide.zh.groups[0].entries.map(entry => entry.id), guide.zh.items.map(item => item.id))
   const entryIds = new Set(guide.zh.groups.flatMap(group => group.entries.map(entry => entry.id)))
   for (const required of ['agents', 'relay', 'sidebar-pro-ui', 'activity', 'mobile', 'search', 'checkpoint', 'private-apps', 'find-follow', 'browser', 'audit', 'screenshot', 'skins-and-terminal', 'ssh-trust', 'council', 'organizer-undo', 'encrypted-backup']) {

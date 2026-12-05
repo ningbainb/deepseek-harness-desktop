@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.2.2 - 2026-12-05
+
+- 市场皮肤切换中断后，恢复未完成的配置修改，保留后来保存的设置。
+- 换肤重试和 Home 恢复可清理已退出进程遗留的文件锁，继续保护活跃操作。
+- 桌面启动、运行时、配置恢复和诊断共用 Profile 名称校验，延续现有配置兼容性。
+- 沿用官方 DSH 0.2.3-alpha.2，并把从 6.2.1 的 Windows 应用内更新加入正式验收。
+
+[发行说明 / Release notes](docs/launch/release-notes.md)
+
 ## 6.2.1 - 2026-12-05
 
 - 修复切换市场皮肤时清除皮肤中心背景和偏好的问题。
@@ -7,7 +16,7 @@
 - 保留已经完成的更新结果，统一校验 Windows 安装包和更新元数据。
 - 沿用 DSH 0.2.3-alpha.2，并将从 6.2.0 的 Windows 更新纳入正式发版验收。
 
-[发行说明 / Release notes](docs/launch/release-notes.md) · [安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47443331417)
+[发行说明 / Release notes](docs/launch/release-notes-6.2.1.md) · [安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47443331417)
 
 ## 6.2.0 - 2026-12-05
 
