@@ -58,6 +58,7 @@ test('Desktop 6.2.2 preserves prior guides and presents its recovery fixes in bo
     assert.deepEqual(current[locale].items.map(item => item.id), topics)
     const [releaseUpdates, ...historicalGroups] = current[locale].groups
     assert.equal(releaseUpdates.id, 'desktop-6-2-2')
+    assert.deepEqual(current[locale].items.flatMap(item => item.actionKind ?? []), ['dock', 'models'])
     assert.deepEqual(releaseUpdates.entries.map(entry => entry.id), topics)
     assert.deepEqual(historicalGroups, previous[locale].groups)
   }
