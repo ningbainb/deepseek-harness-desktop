@@ -1,5 +1,11 @@
 # DeepSeek Harness Desktop three-platform release workflow
 
+## 6.2.1 release record
+
+Commit 7e2c63dadecaa5de5d40a6e68816016b11521f17 passed Windows x64, macOS arm64 and Linux x64 on their native runners. Promotion published the preflight artifacts. All 13 public assets matched their GitHub digests, and the Windows installer matched the updater SHA-512. [Native preflight](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47443331417) · [Promotion](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47456578462) · [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1)
+
+The website uses GitHub download URLs for 6.2.1. Screenshots come from the isolated Windows source verification. [Screenshot provenance](../../website/assets/desktop-6.2.1-preview-provenance.json)
+
 ## 6.2.0 release record
 
 The exact Desktop 6.2.0 commit 5ec7b28c07b334a36d551d2b2c08b01780b13f2a passed native Windows x64, macOS arm64 and Linux x64 verification. The public release reused the verified preflight artifacts. All 13 asset sizes and SHA-256 digests were checked. The Windows updater metadata matched the installer SHA-512. [Native preflight](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47390671345) · [Promotion](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47399705660) · [Public release](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.0)

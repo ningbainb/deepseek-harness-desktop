@@ -6,7 +6,13 @@
 
 DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，用于对话、项目、插件和任务自动化。
 
-[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 国内加速 6.2.0（[Windows x64](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-Setup-6.2.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+[下载最新版 (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · 6.2.1 官方直链（[Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-Setup-6.2.1-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-amd64.deb)） · [项目官网](https://1521003.xyz/) · [使用文档](docs/desktop.md) · [更新日志](CHANGELOG.md)
+
+## 6.2.1 正式版
+
+修复市场皮肤切换、配置恢复和 Windows 更新核验。继续使用 DSH 0.2.3-alpha.2 内核。
+
+[发行说明](docs/launch/release-notes.md) · [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47443331417)
 
 ## 6.2.0 正式版
 

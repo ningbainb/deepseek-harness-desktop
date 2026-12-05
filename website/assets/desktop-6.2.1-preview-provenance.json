@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "version": "6.2.1",
+  "platform": "windows-x64",
+  "channel": "source-preview",
+  "sourceCommit": "7e2c63dadecaa5de5d40a6e68816016b11521f17",
+  "profile": "isolated temporary profile with synthetic acceptance data",
+  "script": "apps/dsh-desktop/scripts/verify-window-chrome.mjs",
+  "captures": [
+    {
+      "file": "desktop-6.2.1-highlights.webp",
+      "surface": "Light theme release highlights",
+      "width": 2558,
+      "height": 1504,
+      "sha256": "2ceb05dd67260e1819f6ce9796a6ba9b9f8dcedd8d0a4bea8bbd77c3a28eaafe",
+      "originalSha256": "b73ad4d40c09600e3a5153826bbcda1345009c1a9768922f07988f90b37a3cb0"
+    },
+    {
+      "file": "desktop-6.2.1-feature-index.webp",
+      "surface": "Dark theme cumulative feature index",
+      "width": 2558,
+      "height": 1504,
+      "sha256": "b194c3e065d49192705d53b28122beadc634a9a870d1d87a2e3f1ef470760005",
+      "originalSha256": "2467ba39ec379dde0d1954116ac43af616c7caeb191ab4c8a3abf9e413d9c6ce"
+    }
+  ]
+}

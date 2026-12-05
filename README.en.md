@@ -6,7 +6,13 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Mirror 6.2.0 ([Windows x64](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-Setup-6.2.0-x64.exe) / [macOS arm64 DMG](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-arm64.dmg) / [macOS ZIP](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-arm64.zip) / [Linux DEB](https://download.1521003.xyz/releases/desktop-v6.2.0/DeepSeek-Harness-Desktop-6.2.0-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 6.2.1 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-Setup-6.2.1-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+
+## 6.2.1 Stable Release
+
+Fixes marketplace skin switching, profile recovery and Windows update verification. Uses the same DSH 0.2.3-alpha.2 runtime.
+
+[Release notes](docs/launch/release-notes.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47443331417)
 
 ## 6.2.0 Stable Release
 

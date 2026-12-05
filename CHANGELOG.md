@@ -7,7 +7,7 @@
 - 保留已经完成的更新结果，统一校验 Windows 安装包和更新元数据。
 - 沿用 DSH 0.2.3-alpha.2，并将从 6.2.0 的 Windows 更新纳入正式发版验收。
 
-[发行说明 / Release notes](docs/launch/release-notes.md)
+[发行说明 / Release notes](docs/launch/release-notes.md) · [安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47443331417)
 
 ## 6.2.0 - 2026-12-05
 
