@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, copyFileSync, existsSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { desktopProfileDirectory } from './desktop-profile-identity.mjs';
 import { safeChildEnvironment } from "./safe-child-environment.js";
 import { BRIDGE_ROW_ID, PINNED_WINDOWS_MCP_VERSION, } from "../core/settings.js";
 import { resolveDshHome } from "./settings-store.js";
@@ -389,10 +390,10 @@ export function writeBridgeOverrideFile(profileDir, executable, settings, versio
     }
 }
 export function resolveActiveProfileDirectory(home = resolveDshHome()) {
-    const desktopProfile = join(home, 'profiles', 'desktop');
+    const desktopProfile = desktopProfileDirectory(home);
     if (existsSync(join(desktopProfile, 'package.json')))
         return desktopProfile;
-    const profilesDir = join(home, 'profiles');
+    const profilesDir = dirname(desktopProfile);
     try {
         const entries = readdirSync(profilesDir, { withFileTypes: true });
         for (const entry of entries) {

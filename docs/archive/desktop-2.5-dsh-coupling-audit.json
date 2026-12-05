@@ -9343,6 +9343,12 @@
     },
     {
       "category": "profile-home",
+      "path": "packages/dsh-local-search/tests/embeddings.spec.ts",
+      "operation": "DSH_PROFILE",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
       "path": "packages/dsh-pet/src/dsh-home.test.ts",
       "operation": "DSH_HOME",
       "count": 7

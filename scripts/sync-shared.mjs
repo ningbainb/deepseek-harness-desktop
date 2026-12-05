@@ -191,6 +191,8 @@ const MANIFEST = [
     targets: [
       'apps/dsh-desktop/src/desktop-profile-identity.mjs',
       'packages/dsh-desktop-compat/src/desktop-profile-identity.mjs',
+      'packages/dsh-local-search/src/host/desktop-profile-identity.mjs',
+      'packages/dsh-win-control/src/host/desktop-profile-identity.mjs',
     ],
   },
   {

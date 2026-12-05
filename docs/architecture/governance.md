@@ -270,6 +270,8 @@
 
 190. `startup-repair-coordinator.mjs` 持有启动重试和同 Home 内置回退，`automatic-repair-runner.mjs` 持有修复预算、候选验证和事务交接，`runtime-support-policy.mjs` 判定安装是否需要修复并返回固定指标类别。Electron 主进程将结果投影到既有启动界面。直接启动门禁运行这些实际入口的测试。
 
+191. 本地搜索与 Windows 控制各自从共享 Profile 身份模块生成包内副本，保持独立安装。可选本地向量引擎从默认桌面 Profile 解析。Windows 桥接优先使用默认桌面 Profile，继续支持旧 Home 的其他 Profile 发现和安装时的显式目录选择。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

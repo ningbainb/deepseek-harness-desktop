@@ -14,6 +14,7 @@ import {
   managedExecutable,
   parseProcessLines,
   processesUnder,
+  resolveActiveProfileDirectory,
   toolDirectoryFor,
   upsertBridgeOverride,
 } from '../src/host/toolchain.ts'
@@ -23,6 +24,24 @@ describe('dsh-win-control toolchain', () => {
 
   afterEach(() => {
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('prefers the Desktop Profile and retains standalone profile discovery', () => {
+    const home = mkdtempSync(join(tmpdir(), 'dsh-win-control-profile-'))
+    dirs.push(home)
+    const profiles = join(home, 'profiles')
+    const desktop = join(profiles, 'desktop')
+    const standalone = join(profiles, 'legacy profile')
+
+    expect(resolveActiveProfileDirectory(home)).toBeNull()
+    mkdirSync(join(profiles, 'incomplete'), { recursive: true })
+    expect(resolveActiveProfileDirectory(home)).toBe(desktop)
+    mkdirSync(standalone)
+    writeFileSync(join(standalone, 'package.json'), '{}')
+    expect(resolveActiveProfileDirectory(home)).toBe(standalone)
+    mkdirSync(desktop)
+    writeFileSync(join(desktop, 'package.json'), '{}')
+    expect(resolveActiveProfileDirectory(home)).toBe(desktop)
   })
 
   it('discovers executables and parses running process locks', () => {

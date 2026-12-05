@@ -14,6 +14,7 @@ const packages = fileURLToPath(new URL('../packages/', import.meta.url))
 function missingDeclarationSources(root) {
   const maps = execFileSync('git', ['ls-files', '-z', '--',
     ':(glob)packages/*/lib/**/*.d.ts.map', ':(glob)packages/skins/*/lib/**/*.d.ts.map',
+    ':(glob)packages/*/lib/**/*.d.mts.map',
   ], { cwd: root, encoding: 'utf8' }).split('\0').filter(Boolean)
   const missing = []
   for (const map of maps) {
@@ -72,6 +73,8 @@ const cases = [
   ['dsh-git-graph/tsconfig.client.json', ['src/client/chips/BranchChip.tsx', 'src/css-modules.d.ts']],
   ['dsh-tool-describe-image/tsconfig.host.json', ['src/model-capability.ts']],
   ['dsh-value-mode/tsconfig.host.json', ['src/preset-registry.ts', 'src/preset-schema.ts', 'src/sync.ts']],
+  ['dsh-local-search/tsconfig.host.json', ['src/host/embeddings.ts']],
+  ['dsh-win-control/tsconfig.host.json', ['src/host/toolchain.ts']],
 ]
 for (const [config, files] of cases) {
   test(`public source compiles on its own: ${config.split('/')[0]}/${files[0]}`, () => {

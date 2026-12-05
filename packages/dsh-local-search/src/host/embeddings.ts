@@ -2,6 +2,7 @@ import { createRequire } from 'node:module'
 import { isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { quantize, type SearchDocument } from '../core/search.ts'
+import { desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { digest } from './index-store.ts'
 
 export type EmbeddingConfig =
@@ -42,7 +43,7 @@ export class Embeddings {
       const model = this.config.modelPath
       this.pipeline ??= (async () => {
         // The model and its engine are provisioned locally by the user.
-        const hostRequire = createRequire(join(this.home, 'profiles', 'desktop', 'package.json'))
+        const hostRequire = createRequire(join(desktopProfileDirectory(this.home), 'package.json'))
         const enginePath = hostRequire.resolve('@huggingface/transformers')
         const engine = await import(pathToFileURL(enginePath).href) as {
           pipeline(task: string, model: string, config: object): Promise<Pipeline>

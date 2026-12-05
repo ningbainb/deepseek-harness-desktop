@@ -1,6 +1,31 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { expect, test, vi } from 'vitest'
 import type { SearchDocument } from '../src/core/search.ts'
 import { Embeddings } from '../src/host/embeddings.ts'
+
+test('loads the local engine from the managed Desktop Profile', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-local-engine-'))
+  const installFixture = async (profile: string, value: number) => {
+    const root = join(home, 'profiles', profile, 'node_modules', '@huggingface', 'transformers')
+    await mkdir(root, { recursive: true })
+    await writeFile(join(root, 'package.json'), JSON.stringify({ type: 'module', exports: './index.mjs' }))
+    await writeFile(join(root, 'index.mjs'), `export const pipeline = () => () => ({ tolist: () => [[${value}]] })\n`)
+  }
+  const options = { mode: 'local-onnx', modelPath: join(home, 'model') } as const
+
+  try {
+    await installFixture('custom', 11)
+    vi.stubEnv('DSH_PROFILE', 'custom')
+    expect(await new Embeddings(home, options).query('fixture')).toBeUndefined()
+    await installFixture('desktop', 27)
+    expect(await new Embeddings(home, options).query('fixture')).toEqual([27])
+  } finally {
+    vi.unstubAllEnvs()
+    await rm(home, { recursive: true, force: true })
+  }
+})
 
 test('rechecks access for every remote embedding batch', async () => {
   let allowed = true

@@ -284,7 +284,8 @@
         "latin-accent-keyword-parity-and-original-history-excerpts",
         "knowledge-search-keeps-markdown-code-examples-out-of-heading-metadata",
         "worker-sqlite-and-scoped-vec0-knn-preselect-authorized-rowids",
-        "knowledge-v2-sqlite-catalog-migrates-independent-of-the-derived-index"
+        "knowledge-v2-sqlite-catalog-migrates-independent-of-the-derived-index",
+        "optional-local-embedding-engine-resolves-from-the-managed-desktop-profile"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,
@@ -771,7 +772,8 @@
         "aggregate-and-standalone-bridge-disabled-by-default",
         "explicit-bridge-enable-preserves-transport-and-user-settings",
         "bridge-profile-sync-retry-retains-saved-preferences-and-unmanaged-profile-data",
-        "managed-toolchain-and-powershell-use-the-desktop-child-environment"
+        "managed-toolchain-and-powershell-use-the-desktop-child-environment",
+        "bridge-prefers-managed-desktop-profile-and-keeps-standalone-discovery"
       ],
       "requiredInAggregate": true,
       "requiredInCordisPatch": true,

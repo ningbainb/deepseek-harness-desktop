@@ -30,7 +30,7 @@ test('stripHeader accepts a Windows CRLF separator', () => {
 
 test('copies cover each client and host helper and its consuming plugins', () => {
   const entries = copyEntries()
-  assert.equal(entries.length, 136)
+  assert.equal(entries.length, 138)
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/publish-exclusive-file.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/publish-exclusive-file.mjs'),
     join(REPO_ROOT, 'packages/dsh-ssh/src/publish-exclusive-file.mjs'),
@@ -50,6 +50,8 @@ test('copies cover each client and host helper and its consuming plugins', () =>
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/desktop-profile-identity.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/desktop-profile-identity.mjs'),
     join(REPO_ROOT, 'packages/dsh-desktop-compat/src/desktop-profile-identity.mjs'),
+    join(REPO_ROOT, 'packages/dsh-local-search/src/host/desktop-profile-identity.mjs'),
+    join(REPO_ROOT, 'packages/dsh-win-control/src/host/desktop-profile-identity.mjs'),
   ])
   assert.deepEqual(entries.filter(entry => entry.sourceRel === 'shared/host/desktop-profile-patch-contract.mjs').map(entry => entry.target), [
     join(REPO_ROOT, 'apps/dsh-desktop/src/desktop-profile-patch-contract.mjs'),
@@ -161,7 +163,7 @@ test('copies cover each client and host helper and its consuming plugins', () =>
     join(REPO_ROOT, 'packages/dsh-aionui-panel/src/client/feature-telemetry.ts'),
   ])
   const hostCopies = entries.filter(entry => /[\\/]src[\\/]host[\\/]/.test(entry.target) || /[\\/]src[\\/]dsh-home\.ts$/.test(entry.target))
-  assert.equal(hostCopies.length, 41)
+  assert.equal(hostCopies.length, 43)
   for (const file of ['preset-schema.ts', 'preset-registry.ts', 'sync.ts']) {
     const copies = entries.filter(entry => entry.sourceRel === `shared/host/presets/${file}`)
     assert.deepEqual(copies.map(copy => copy.target), [

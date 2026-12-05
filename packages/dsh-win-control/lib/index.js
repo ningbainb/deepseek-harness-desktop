@@ -541,6 +541,15 @@ async function probeMirrors(options = {}) {
 		return (left.indexMs ?? Number.MAX_SAFE_INTEGER) - (right.indexMs ?? Number.MAX_SAFE_INTEGER);
 	});
 }
+const DESKTOP_PROFILE_NAME = Object.freeze({
+	full: "desktop",
+	builtins: "desktop-builtins",
+	repair: "desktop-repair"
+}).full;
+/** @param {string} home @param {string} [name] */
+function desktopProfileDirectory(home, name = DESKTOP_PROFILE_NAME) {
+	return join(home, "profiles", name);
+}
 //#endregion
 //#region src/host/toolchain.ts
 const UV_PYTHON_REQUIREMENT = ">=3.14,<3.15";
@@ -901,9 +910,9 @@ function writeBridgeOverrideFile(profileDir, executable, settings, version = PIN
 	}
 }
 function resolveActiveProfileDirectory(home = resolveSettingsHome()) {
-	const desktopProfile = join(home, "profiles", "desktop");
+	const desktopProfile = desktopProfileDirectory(home);
 	if (existsSync(join(desktopProfile, "package.json"))) return desktopProfile;
-	const profilesDir = join(home, "profiles");
+	const profilesDir = dirname(desktopProfile);
 	try {
 		const entries = readdirSync(profilesDir, { withFileTypes: true });
 		for (const entry of entries) if (entry.isDirectory() && existsSync(join(profilesDir, entry.name, "package.json"))) return join(profilesDir, entry.name);
