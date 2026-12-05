@@ -1519,6 +1519,7 @@
         "explicit-market-skin-selection-preserves-authored-yaml-rows-and-aliases",
         "legacy-market-skin-writes-respect-desktop-profile-locks-across-processes",
         "market-skin-keeps-v2-background-and-restores-owned-profile-on-selection-write-failure",
+        "interrupted-market-skin-activation-recovers-through-desktop-patch-publication",
         "draft-close-guard",
         "centered-on-open",
         "synchronized-theme",

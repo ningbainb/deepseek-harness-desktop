@@ -3787,16 +3787,39 @@ function appendDisabledMarketSkinRows(text, ids) {
 	return next;
 }
 //#endregion
-//#region src/desktop-profile-patch-contract.mjs
-const PROFILE_PATCH_FILENAME = "cordis.patch.yml";
-const SKIN_CENTER_ACTIVE_FILENAME = "skin-center-active.json";
-//#endregion
 //#region src/plain-record.mjs
 /** Accept ordinary records and dictionaries created with a null prototype. */
 function isPlainRecord(value) {
 	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
 	const prototype = Object.getPrototypeOf(value);
 	return prototype === Object.prototype || prototype === null;
+}
+//#endregion
+//#region src/desktop-profile-patch-contract.mjs
+const PROFILE_PATCH_FILENAME = "cordis.patch.yml";
+const HOME_PATCH_PUBLICATION_FILENAME = ".dsh-desktop-patch-publication.json";
+const SKIN_CENTER_ACTIVE_FILENAME = "skin-center-active.json";
+/** @param {unknown} name */
+function isDesktopProfileName(name) {
+	return typeof name === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(name);
+}
+/** @param {string | Uint8Array | undefined} bytes */
+function profilePatchDigest(bytes) {
+	return bytes === void 0 ? null : createHash("sha256").update(bytes).digest("hex");
+}
+/** @param {Buffer | undefined} bytes */
+function parseSkinCenterSelection(bytes) {
+	try {
+		const state = bytes === void 0 ? {} : JSON.parse(bytes.toString("utf8"));
+		return isPlainRecord(state) ? state : void 0;
+	} catch (error) {
+		if (error instanceof SyntaxError) return void 0;
+		throw error;
+	}
+}
+/** @param {Record<string, unknown> | undefined} state */
+function isSkinCenterStockSelection(state) {
+	return state?.active === null && state?.initialized === true;
 }
 //#endregion
 //#region src/skin-state.ts
@@ -3870,37 +3893,57 @@ function writeAtomic(path, content, expected) {
 		}
 	}
 }
-function publishMarketSelection(patchPath, patchBefore, patchAfter, activePath) {
+function publishMarketSelection(patchPath, patchBefore, patchAfter, activePath, journal, profile) {
 	const activeBefore = readSkinFile(activePath);
-	let state;
-	try {
-		state = activeBefore === void 0 ? {} : JSON.parse(activeBefore.toString("utf8"));
-	} catch {
-		state = void 0;
-	}
-	if (!isPlainRecord(state)) throw new Error("desktopSkinState: invalid Skin Center selection document");
-	const activeAfter = state.active === null && state.initialized === true ? void 0 : Buffer.from(JSON.stringify({
+	const state = parseSkinCenterSelection(activeBefore);
+	if (!state) throw new Error("desktopSkinState: invalid Skin Center selection document");
+	const activeAfter = isSkinCenterStockSelection(state) ? void 0 : Buffer.from(JSON.stringify({
 		...state,
 		active: null,
 		initialized: true
 	}, null, 2) + "\n");
-	const patchChanged = !patchBefore?.equals(patchAfter);
-	if (patchChanged) writeAtomic(patchPath, patchAfter, patchBefore);
-	try {
+	const publishActive = () => {
 		if (activeAfter) writeAtomic(activePath, activeAfter, activeBefore);
 		else assertSkinSnapshot(activePath, activeBefore);
-	} catch (error) {
-		if (!patchChanged) throw error;
+	};
+	if (patchBefore?.equals(patchAfter)) {
+		publishActive();
+		return;
+	}
+	const record = Buffer.from(JSON.stringify({
+		version: 2,
+		kind: "market-skin",
+		profile,
+		profileBefore: patchBefore?.toString("base64") ?? null,
+		profileAfter: profilePatchDigest(patchAfter)
+	}) + "\n");
+	writeAtomic(journal, record, void 0);
+	const removeRecord = () => {
 		try {
-			if (patchBefore === void 0) {
+			assertSkinSnapshot(journal, record);
+			rmSync(journal);
+		} catch {
+			process.emitWarning("Market skin publication record cleanup failed.", { code: "DSH_PROFILE_PUBLICATION_CLEANUP" });
+		}
+	};
+	let profilePublished = false;
+	try {
+		writeAtomic(patchPath, patchAfter, patchBefore);
+		profilePublished = true;
+		publishActive();
+	} catch (error) {
+		try {
+			if (profilePublished && patchBefore === void 0) {
 				assertSkinSnapshot(patchPath, patchAfter);
 				rmSync(patchPath);
-			} else writeAtomic(patchPath, patchBefore, patchAfter);
+			} else if (profilePublished && patchBefore !== void 0) writeAtomic(patchPath, patchBefore, patchAfter);
 		} catch (rollbackError) {
 			throw new AggregateError([error, rollbackError], "desktopSkinState: could not restore the market skin patch");
 		}
+		removeRecord();
 		throw error;
 	}
+	removeRecord();
 }
 var DesktopSkinStateStore = class {
 	home;
@@ -3918,11 +3961,13 @@ var DesktopSkinStateStore = class {
 	get manifestPath() {
 		return join(this.profileDir, "package.json");
 	}
-	withProfileWrite(perform) {
-		return withImmediateSdkFileLock(this.manifestPath, () => withImmediateSdkFileLock(this.patchPath, () => {
-			if (lstatSync(join(this.home, ".dsh-desktop-patch-publication.json"), { throwIfNoEntry: false })) throw new Error("desktopSkinState: Desktop Profile publication requires recovery");
-			return perform();
-		}));
+	withProfileWrite(perform, { writesJournal = false } = {}) {
+		const writeProfile = () => withImmediateSdkFileLock(this.patchPath, () => {
+			const journal = join(this.home, HOME_PATCH_PUBLICATION_FILENAME);
+			if (lstatSync(journal, { throwIfNoEntry: false })) throw new Error("desktopSkinState: Desktop Profile publication requires recovery");
+			return perform(journal);
+		});
+		return withImmediateSdkFileLock(this.manifestPath, () => writesJournal ? withImmediateSdkFileLock(join(this.home, PROFILE_PATCH_FILENAME), writeProfile) : writeProfile());
 	}
 	wiredPackageNames() {
 		try {
@@ -3989,7 +4034,8 @@ var DesktopSkinStateStore = class {
 	activateBundleTheme(name, themeNames, entries) {
 		const unwired = () => /* @__PURE__ */ new Error(`desktopSkinState: ${name} is not wired through the active profile`);
 		if (!existsSync(this.profileDir)) throw unwired();
-		this.withProfileWrite(() => {
+		if (!isDesktopProfileName(this.profile)) throw new Error("desktopSkinState: invalid Desktop Profile name");
+		this.withProfileWrite((journal) => {
 			const wiredPackages = this.wiredPackageNames();
 			if (!wiredPackages.has(name)) throw unwired();
 			const entryList = [...entries];
@@ -4006,8 +4052,8 @@ var DesktopSkinStateStore = class {
 			}
 			rows.set(targetId, false);
 			const next = Buffer.from(replaceMarketSkinState(text, rows));
-			publishMarketSelection(this.patchPath, previous, next, join(this.home, SKIN_CENTER_ACTIVE_FILENAME));
-		});
+			publishMarketSelection(this.patchPath, previous, next, join(this.home, SKIN_CENTER_ACTIVE_FILENAME), journal, this.profile);
+		}, { writesJournal: true });
 	}
 };
 var DesktopSkinStateService = class extends Service {

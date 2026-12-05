@@ -89,21 +89,24 @@ describe('desktop skin state', () => {
     }
   })
 
-  it('holds both SDK lock records while planning activation and releases them on failure', () => {
-    const { home, patch, store } = fixture()
+  it('holds all three SDK lock records while planning activation and releases them on failure', () => {
+    const { home, patch, globalPatch, store } = fixture()
     try {
       const manifestLock = join(dirname(patch), 'package.json.lock')
       const patchLock = `${patch}.lock`
+      const homeLock = `${globalPatch}.lock`
       const failure = new Error('theme enumeration failed')
       const themes = {
         [Symbol.iterator](): Iterator<string> {
           expect(readFileSync(manifestLock, 'utf8')).toBe(`${process.pid}\n`)
+          expect(readFileSync(homeLock, 'utf8')).toBe(`${process.pid}\n`)
           expect(readFileSync(patchLock, 'utf8')).toBe(`${process.pid}\n`)
           throw failure
         },
       }
       expect(() => store.activateBundleTheme('dsh-liquid-glass', themes, [])).toThrow(failure)
       expect(existsSync(manifestLock)).toBe(false)
+      expect(existsSync(homeLock)).toBe(false)
       expect(existsSync(patchLock)).toBe(false)
       expect(existsSync(patch)).toBe(false)
     } finally {

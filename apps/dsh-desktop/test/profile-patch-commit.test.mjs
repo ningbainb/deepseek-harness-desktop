@@ -19,12 +19,28 @@ import { ensureDesktopProfile, isDesktopProfileWriteConflict, SKIN_PATCH_END, SK
 import { WebProfileMigrationService } from '../src/profile-migration.mjs'
 import { resumeDesktopPatchPublication, withDesktopProfilePatchWriter } from '../src/profile-patch-commit.mjs'
 
-async function activateRuntimeSkin(home) {
+async function activateRuntimeSkin(home, interrupt = '') {
   const runtime = import.meta.resolve('@ningbainb/dsh-desktop-compat')
   const execute = promisify(execFile)
   const { stdout } = await execute(process.execPath, ['--input-type=module', '-e', `
-      const { DesktopSkinStateStore } = await import(process.argv[1])
-      const store = new DesktopSkinStateStore(process.argv[2], 'desktop')
+      import fs from 'node:fs'
+      import { syncBuiltinESMExports } from 'node:module'
+      import { join } from 'node:path'
+      const [runtime, home, interrupt] = process.argv.slice(1)
+      const active = join(home, 'skin-center-active.json')
+      const patch = join(home, 'profiles', 'desktop', 'cordis.patch.yml')
+      if (interrupt) {
+        const rename = fs.renameSync
+        fs.renameSync = (from, to) => {
+          if ((to === patch && interrupt === 'before-profile') || (to === active && interrupt === 'before-v2')) process.exit(73)
+          const result = rename(from, to)
+          if (to === active && interrupt === 'after-v2') process.exit(73)
+          return result
+        }
+        syncBuiltinESMExports()
+      }
+      const { DesktopSkinStateStore } = await import(runtime)
+      const store = new DesktopSkinStateStore(home, 'desktop')
       const entries = [{ options: { name: 'dsh-solarized', id: 'solarized' } }]
       try {
         store.activateBundleTheme('dsh-solarized', ['dsh-solarized'], entries)
@@ -34,7 +50,10 @@ async function activateRuntimeSkin(home) {
         else if (error.message === 'desktopSkinState: Desktop Profile publication requires recovery') console.log('pending publication')
         else throw error
       }
-  `, runtime, home], { timeout: 12_000, windowsHide: true })
+  `, runtime, home, interrupt], { timeout: 12_000, windowsHide: true }).catch(error => {
+    if (interrupt && error.code === 73) return { stdout: 'interrupted' }
+    throw error
+  })
   return stdout.trim()
 }
 
@@ -62,6 +81,79 @@ test('the Runtime skin compatibility service respects a Desktop Profile transact
   assert.deepEqual((await fs.readdir(profile)).sort(), ['cordis.patch.yml', 'package.json'])
   assert.deepEqual(JSON.parse(await readFile(join(home, 'skin-center-active.json'), 'utf8')), { active: null, initialized: true })
 })
+
+
+for (const scenario of [
+  { name: 'before Profile commit', stop: 'before-profile', restore: true },
+  { name: 'before V2 commit', stop: 'before-v2', restore: true },
+  { name: 'with a previously empty patch', stop: 'before-v2', restore: true, empty: true },
+  { name: 'before both can finish, then V2 is edited', stop: 'before-v2', restore: true, editV2: 'miku' },
+  { name: 'with a newly created Profile patch', stop: 'before-v2', restore: true, absent: true },
+  { name: 'after V2 commit', stop: 'after-v2', restore: false },
+  { name: 'after V2 commit followed by a background edit', stop: 'after-v2', restore: false, editV2: null },
+  { name: 'with a newer Profile patch', stop: 'before-v2', editProfile: true, conflict: true },
+  { name: 'after V2 commit followed by a Profile edit', stop: 'after-v2', editProfile: true },
+  { name: 'after V2 commit followed by a corrupt V2 edit', stop: 'after-v2', corruptV2: true, conflict: true },
+  { name: 'while V2 changes during rollback staging', stop: 'before-v2', v2DuringRecovery: true },
+]) {
+  test('startup recovers interrupted market activation ' + scenario.name, async t => {
+    const home = await mkdtemp(join(tmpdir(), 'dsh-market-skin-crash-'))
+    t.after(() => rm(home, { recursive: true, force: true }))
+    const profile = join(home, 'profiles', 'desktop')
+    const patch = join(profile, 'cordis.patch.yml')
+    const active = join(home, 'skin-center-active.json')
+    const journal = join(home, HOME_PATCH_PUBLICATION_FILENAME)
+    const previousPatch = scenario.empty ? Buffer.alloc(0) : Buffer.from('# 已有设置\r\n- id: another-plugin\r\n  disabled: true\r\n')
+    const previousV2 = { active: 'blue-fantasy', initialized: true, background: { blur: 7 } }
+    await fs.mkdir(profile, { recursive: true })
+    await writeFile(join(profile, 'package.json'), JSON.stringify({ dependencies: { 'dsh-solarized': '1.0.0' } }))
+    if (!scenario.absent) await writeFile(patch, previousPatch)
+    await writeFile(active, JSON.stringify(previousV2))
+
+    assert.equal(await activateRuntimeSkin(home, scenario.stop), 'interrupted')
+    const activated = await readFile(patch)
+    if (scenario.stop === 'before-profile') assert.deepEqual(activated, previousPatch)
+    else assert.match(activated.toString('utf8'), /id: solarized/u)
+    const v2AtExit = JSON.parse(await readFile(active))
+    assert.deepEqual(v2AtExit, scenario.stop === 'after-v2' ? { ...previousV2, active: null } : previousV2)
+    if ('editV2' in scenario) await writeFile(active, JSON.stringify({ ...previousV2, active: scenario.editV2, background: { blur: 3 } }))
+    if (scenario.editProfile) await writeFile(patch, '- id: edited-after-exit\n')
+    if (scenario.corruptV2) await writeFile(active, '{not-json')
+    let v2BeforeRecovery = await readFile(active)
+    const patchBeforeRecovery = await readFile(patch)
+
+    if (scenario.v2DuringRecovery) {
+      const originalRead = fs.readFile
+      const newV2 = Buffer.from(JSON.stringify({ ...previousV2, active: null }))
+      let v2Reads = 0
+      const reader = t.mock.method(fs, 'readFile', async (path, ...args) => {
+        if (path === active && ++v2Reads === 2) await writeFile(active, newV2)
+        return originalRead(path, ...args)
+      })
+      syncBuiltinESMExports()
+      try {
+        await assert.rejects(resumeDesktopPatchPublication(home), isDesktopProfileWriteConflict)
+      } finally {
+        reader.mock.restore()
+        syncBuiltinESMExports()
+      }
+      assert.deepEqual(await readFile(patch), activated)
+      v2BeforeRecovery = newV2
+    }
+    if (scenario.conflict) {
+      await assert.rejects(resumeDesktopPatchPublication(home), isDesktopProfileWriteConflict)
+      assert.deepEqual(await readFile(patch), patchBeforeRecovery)
+      assert.ok((await fs.lstat(journal)).isFile())
+    } else {
+      assert.equal(await resumeDesktopPatchPublication(home), scenario.stop !== 'before-profile')
+      if (scenario.absent) await assert.rejects(readFile(patch), { code: 'ENOENT' })
+      else assert.deepEqual(await readFile(patch), scenario.restore ? previousPatch : patchBeforeRecovery)
+      await assert.rejects(fs.lstat(journal), { code: 'ENOENT' })
+      assert.equal(await resumeDesktopPatchPublication(home), false)
+    }
+    assert.deepEqual(await readFile(active), v2BeforeRecovery)
+  })
+}
 
 test('a Profile mutation receives its rollback handle despite errors releasing all three locks', async t => {
   const fixture = await migrationFixture(t)
@@ -143,13 +235,18 @@ function profileMoves(text) {
   return parse(text).flatMap(row => row.insert ?? []).filter(row => row.id === 'move-once')
 }
 
-for (const kind of ['dangling link', 'directory', 'damaged JSON', 'invalid schema']) {
+for (const kind of ['dangling link', 'directory', 'damaged JSON', 'invalid schema', 'noncanonical market before-image']) {
   test(`a ${kind} Home publication record blocks Profile configuration writes and preserves recovery evidence`, async t => {
     const fixture = await migrationFixture(t)
     const home = fixture.options.dshHome
     const profile = join(home, 'profiles', 'desktop')
     const journal = join(home, HOME_PATCH_PUBLICATION_FILENAME)
-    const damaged = kind === 'invalid schema' ? '{"version":1,"profile":"../elsewhere"}' : '{"version":'
+    const invalidRecords = {
+      'invalid schema': '{"version":1,"profile":"../elsewhere"}',
+      'noncanonical market before-image': JSON.stringify({ version: 2, kind: 'market-skin', profile: 'desktop',
+        profileBefore: 'Y Q ==', profileAfter: 'a'.repeat(64) }),
+    }
+    const damaged = invalidRecords[kind] ?? '{"version":'
     const linkTarget = join(home, 'missing-journal-target')
     const rootConfig = join(profile, 'cordis.yml')
     const previousRootConfig = '# Preserve the saved root configuration while recovery is unresolved\n[]\n'
@@ -175,7 +272,7 @@ for (const kind of ['dangling link', 'directory', 'damaged JSON', 'invalid schem
     assert.equal(await readFile(rootConfig, 'utf8'), previousRootConfig)
     if (kind === 'dangling link') assert.equal(await fs.readlink(journal), linkTarget)
     if (kind === 'directory') assert.ok((await fs.lstat(journal)).isDirectory())
-    if (kind === 'damaged JSON' || kind === 'invalid schema') assert.equal(await readFile(journal, 'utf8'), damaged)
+    if (kind !== 'directory' && kind !== 'dangling link') assert.equal(await readFile(journal, 'utf8'), damaged)
 
     await fs.rename(journal, `${journal}.preserved`)
     await ensureDesktopProfile(fixture.options)

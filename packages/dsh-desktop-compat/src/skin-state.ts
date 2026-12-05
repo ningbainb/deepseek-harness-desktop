@@ -4,8 +4,10 @@ import { basename, dirname, join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { FileLockError } from '@deepseek-ai/dsh-atomic-write'
 import { appendDisabledMarketSkinRows, isMarketSkinId, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
-import { HOME_PATCH_PUBLICATION_FILENAME, PROFILE_PATCH_FILENAME, SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
-import { isPlainRecord } from './plain-record.mjs'
+import {
+  HOME_PATCH_PUBLICATION_FILENAME, PROFILE_PATCH_FILENAME, SKIN_CENTER_ACTIVE_FILENAME,
+  isDesktopProfileName, isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest,
+} from './desktop-profile-patch-contract.mjs'
 
 // This marker is owned only by the Desktop market state. Skin Center v2 owns
 // its active selection in skin-center-active.json and must never receive a
@@ -88,34 +90,58 @@ function writeAtomic(path: string, content: Buffer, expected: Buffer | undefined
   }
 }
 
-function publishMarketSelection(patchPath: string, patchBefore: Buffer | undefined, patchAfter: Buffer, activePath: string): void {
+function publishMarketSelection(
+  patchPath: string, patchBefore: Buffer | undefined, patchAfter: Buffer, activePath: string, journal: string, profile: string,
+): void {
   const activeBefore = readSkinFile(activePath)
-  let state: unknown
-  try { state = activeBefore === undefined ? {} : JSON.parse(activeBefore.toString('utf8')) } catch { state = undefined }
-  if (!isPlainRecord(state)) throw new Error('desktopSkinState: invalid Skin Center selection document')
-  const activeAfter = state.active === null && state.initialized === true
+  const state = parseSkinCenterSelection(activeBefore)
+  if (!state) throw new Error('desktopSkinState: invalid Skin Center selection document')
+  const activeAfter = isSkinCenterStockSelection(state)
     ? undefined
     : Buffer.from(JSON.stringify({ ...state, active: null, initialized: true }, null, 2) + '\n')
-
-  const patchChanged = !patchBefore?.equals(patchAfter)
-  if (patchChanged) writeAtomic(patchPath, patchAfter, patchBefore)
-  try {
+  const publishActive = () => {
     if (activeAfter) writeAtomic(activePath, activeAfter, activeBefore)
     else assertSkinSnapshot(activePath, activeBefore)
-  } catch (error) {
-    if (!patchChanged) throw error
+  }
+  if (patchBefore?.equals(patchAfter)) {
+    publishActive()
+    return
+  }
+
+  const record = Buffer.from(JSON.stringify({
+    version: 2, kind: 'market-skin', profile,
+    profileBefore: patchBefore?.toString('base64') ?? null,
+    profileAfter: profilePatchDigest(patchAfter),
+  }) + '\n')
+  writeAtomic(journal, record, undefined)
+  const removeRecord = () => {
     try {
-      if (patchBefore === undefined) {
+      assertSkinSnapshot(journal, record)
+      rmSync(journal)
+    } catch {
+      process.emitWarning('Market skin publication record cleanup failed.', { code: 'DSH_PROFILE_PUBLICATION_CLEANUP' })
+    }
+  }
+  let profilePublished = false
+  try {
+    writeAtomic(patchPath, patchAfter, patchBefore)
+    profilePublished = true
+    publishActive()
+  } catch (error) {
+    try {
+      if (profilePublished && patchBefore === undefined) {
         assertSkinSnapshot(patchPath, patchAfter)
         rmSync(patchPath)
-      } else {
+      } else if (profilePublished && patchBefore !== undefined) {
         writeAtomic(patchPath, patchBefore, patchAfter)
       }
     } catch (rollbackError) {
       throw new AggregateError([error, rollbackError], 'desktopSkinState: could not restore the market skin patch')
     }
+    removeRecord()
     throw error
   }
+  removeRecord()
 }
 
 export class DesktopSkinStateStore implements DesktopSkinStateFace {
@@ -131,15 +157,18 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
   private get patchPath(): string { return join(this.profileDir, PROFILE_PATCH_FILENAME) }
   private get manifestPath(): string { return join(this.profileDir, 'package.json') }
 
-  private withProfileWrite<T>(perform: () => T): T {
-    return withImmediateSdkFileLock(this.manifestPath, () => withImmediateSdkFileLock(this.patchPath, () => {
+  private withProfileWrite<T>(perform: (journal: string) => T, { writesJournal = false } = {}): T {
+    const writeProfile = () => withImmediateSdkFileLock(this.patchPath, () => {
       // Desktop plans and resumes the Home publication under the affected Profile patch lock.
       const journal = join(this.home, HOME_PATCH_PUBLICATION_FILENAME)
       if (lstatSync(journal, { throwIfNoEntry: false })) {
         throw new Error('desktopSkinState: Desktop Profile publication requires recovery')
       }
-      return perform()
-    }))
+      return perform(journal)
+    })
+    return withImmediateSdkFileLock(this.manifestPath, () => writesJournal
+      ? withImmediateSdkFileLock(join(this.home, PROFILE_PATCH_FILENAME), writeProfile)
+      : writeProfile())
   }
 
   private wiredPackageNames(): Set<string> {
@@ -220,7 +249,8 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
   activateBundleTheme(name: string, themeNames: Iterable<string>, entries: Iterable<SkinLoaderEntry>): void {
     const unwired = () => new Error(`desktopSkinState: ${name} is not wired through the active profile`)
     if (!existsSync(this.profileDir)) throw unwired()
-    this.withProfileWrite(() => {
+    if (!isDesktopProfileName(this.profile)) throw new Error('desktopSkinState: invalid Desktop Profile name')
+    this.withProfileWrite(journal => {
       const wiredPackages = this.wiredPackageNames()
       if (!wiredPackages.has(name)) throw unwired()
       const entryList = [...entries]
@@ -239,8 +269,8 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
       }
       rows.set(targetId, false)
       const next = Buffer.from(replaceMarketSkinState(text, rows))
-      publishMarketSelection(this.patchPath, previous, next, join(this.home, SKIN_CENTER_ACTIVE_FILENAME))
-    })
+      publishMarketSelection(this.patchPath, previous, next, join(this.home, SKIN_CENTER_ACTIVE_FILENAME), journal, this.profile)
+    }, { writesJournal: true })
   }
 }
 

@@ -21,8 +21,8 @@ import { isMap, parse } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
-import { SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
-import { isDesktopProfileName, updateDesktopPatchFiles } from './profile-patch-commit.mjs'
+import { isDesktopProfileName, SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
+import { updateDesktopPatchFiles } from './profile-patch-commit.mjs'
 import {
   LEGACY_MINIMAL_DEFAULTS,
   MINIMAL_PET_OVERRIDES,
