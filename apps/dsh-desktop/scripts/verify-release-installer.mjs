@@ -335,7 +335,7 @@ async function main() {
         if (scenario === 'previous-release-upgrade') {
           await install(previousInstaller, previousVersion)
           await runPackagedDesktop({ appPath: executable, userData, dshHome, requireStartupTimings: false })
-          if (['6.0.0', '6.1.0', '6.2.0', '6.2.1'].includes(previousVersion)) {
+          if (['6.0.0', '6.1.0', '6.2.0', '6.2.1', '6.2.2'].includes(previousVersion)) {
             // The old app may refresh its Profile when it runs. Download before
             // capturing the old Runtime and the Setup-only preservation snapshot.
             inAppDownload = await verifyInstalledUpdateDownload({ appPath: executable, userData, dshHome, setupEnvironment,

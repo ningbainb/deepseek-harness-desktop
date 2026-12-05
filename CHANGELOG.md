@@ -1,5 +1,14 @@
 # Changelog
 
+## 6.2.3 - 2026-12-05
+
+- **桌面和插件使用同一套配置目录规则** 桌面启动、运行时和恢复流程共用配置目录规则。独立运行的本地搜索和 Windows 控制插件也遵循这套默认规则。
+- **强化启动自动修复验证** 自动修复使用同一套运行时支持规则。新增场景覆盖实际的启动、修复和重试链路。
+- **记忆组件与源码保持同步** 补齐记忆组件在构建产物中的既有逻辑，并增加产物契约检查，避免安装包继续使用旧实现。
+- 沿用官方 DSH 0.2.3-alpha.2，正式验收包含从 6.2.2 的应用内更新。
+
+[发行说明 / Release notes](docs/launch/release-notes.md)
+
 ## 6.2.2 - 2026-12-05
 
 - 市场皮肤切换中断后，恢复未完成的配置修改，保留后来保存的设置。
@@ -7,7 +16,7 @@
 - 桌面启动、运行时、配置恢复和诊断共用 Profile 名称校验，延续现有配置兼容性。
 - 沿用官方 DSH 0.2.3-alpha.2，并把从 6.2.1 的 Windows 应用内更新加入正式验收。
 
-[发行说明 / Release notes](docs/launch/release-notes.md) · [安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47463320382)
+[发行说明 / Release notes](docs/launch/release-notes-6.2.2.md) · [安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47463320382)
 
 ## 6.2.1 - 2026-12-05
 

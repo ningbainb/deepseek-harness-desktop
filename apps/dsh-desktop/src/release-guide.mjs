@@ -573,45 +573,73 @@ const RELEASE_GUIDE_621 = Object.freeze({
   }),
 })
 
+const RELEASE_GUIDE_622 = Object.freeze({
+  zh: guideWithReleaseHighlights(RELEASE_GUIDE_621.zh, {
+    id: 'desktop-6-2-2',
+    title: 'DeepSeek Harness Desktop 6.2.2',
+    subtitle: '本次修复市场皮肤切换中断后的恢复和重试，并统一启动时的配置名称校验。',
+    topic: '6.2.2 修复与改进',
+    items: [
+      { id: 'market-skin-interruption', icon: 'layout', title: '换肤中断后保护现有设置',
+        description: '切换市场皮肤时意外退出，下次启动会恢复未完成的修改，并保留后来保存的设置。',
+        actionLabel: '打开拓展坞', actionKind: 'dock' },
+      { id: 'market-skin-retry', icon: 'sparkles', title: '重试换肤与配置恢复更可靠',
+        description: '恢复时可识别并清理已退出进程留下的文件锁，仍在使用的锁会继续保护配置。' },
+      { id: 'profile-name-validation', icon: 'terminal', title: '配置名称校验保持一致',
+        description: '桌面启动、内核运行、配置恢复和诊断使用同一套名称校验规则，兼容现有配置。',
+        actionLabel: '查看模型设置', actionKind: 'models' },
+    ],
+  }),
+  en: guideWithReleaseHighlights(RELEASE_GUIDE_621.en, {
+    id: 'desktop-6-2-2',
+    title: 'DeepSeek Harness Desktop 6.2.2',
+    subtitle: 'Improves recovery and retries after interrupted marketplace skin changes and unifies profile name validation.',
+    topic: '6.2.2 fixes and improvements',
+    items: [
+      { id: 'market-skin-interruption', icon: 'layout', title: 'Keep Settings After Interrupted Skin Changes',
+        description: 'After an unexpected exit during a marketplace skin change, startup recovers the unfinished change and preserves settings saved later.',
+        actionLabel: 'Open Extension Dock', actionKind: 'dock' },
+      { id: 'market-skin-retry', icon: 'sparkles', title: 'Reliable Skin Retries and Profile Recovery',
+        description: 'Recovery can clear file locks left behind by an exited process. Active locks continue to protect your settings.' },
+      { id: 'profile-name-validation', icon: 'terminal', title: 'Consistent Profile Name Validation',
+        description: 'Desktop startup, the runtime, profile recovery and diagnostics share the same name validation rules and continue to support existing profiles.',
+        actionLabel: 'Open Model Settings', actionKind: 'models' },
+    ],
+  }),
+})
+
+const RELEASE_GUIDE_623 = Object.freeze({
+  zh: guideWithReleaseHighlights(RELEASE_GUIDE_622.zh, {
+    id: 'desktop-6-2-3',
+    title: 'DeepSeek Harness Desktop 6.2.3',
+    subtitle: '本次统一配置目录规则、强化启动修复验证，并同步记忆组件构建产物。',
+    topic: '6.2.3 修复与改进',
+    items: [
+      { id: 'managed-profile-paths', icon: 'layout', title: '桌面和插件使用同一套配置目录规则', description: '桌面启动、运行时和恢复流程共用配置目录规则。独立运行的本地搜索和 Windows 控制插件也遵循这套默认规则。', actionLabel: '打开拓展坞', actionKind: 'dock' },
+      { id: 'startup-repair', icon: 'sparkles', title: '强化启动自动修复验证', description: '自动修复使用同一套运行时支持规则。新增场景覆盖实际的启动、修复和重试链路。', actionLabel: '查看模型设置', actionKind: 'models' },
+      { id: 'memory-runtime-build', icon: 'terminal', title: '记忆组件与源码保持同步', description: '补齐记忆组件在构建产物中的既有逻辑，并增加产物契约检查，避免安装包继续使用旧实现。' },
+    ],
+  }),
+  en: guideWithReleaseHighlights(RELEASE_GUIDE_622.en, {
+    id: 'desktop-6-2-3',
+    title: 'DeepSeek Harness Desktop 6.2.3',
+    subtitle: 'Consistent profile paths, stronger startup repair verification, and a current Memory build.',
+    topic: '6.2.3 fixes and improvements',
+    items: [
+      { id: 'managed-profile-paths', icon: 'layout', title: 'Consistent Profile Paths Across Desktop and Plugins', description: 'Startup, runtime and recovery share the same profile path rules. Standalone Local Search and Windows Control use the same defaults.', actionLabel: 'Open Extension Dock', actionKind: 'dock' },
+      { id: 'startup-repair', icon: 'sparkles', title: 'Stronger Startup Repair Verification', description: 'Automatic repair shares the runtime support rules. New scenarios cover the actual startup, repair and retry path.', actionLabel: 'Open Model Settings', actionKind: 'models' },
+      { id: 'memory-runtime-build', icon: 'terminal', title: 'Memory Build Matches Its Source', description: 'The packaged Memory component includes its existing source behavior. An artifact contract check guards against shipping an older implementation.' },
+    ],
+  }),
+})
+
 export const RELEASE_GUIDES = Object.freeze({
   ...HISTORICAL_RELEASE_GUIDES,
   '6.1.0': LATEST_CUMULATIVE_GUIDE,
   '6.2.0': RELEASE_GUIDE_620,
   '6.2.1': RELEASE_GUIDE_621,
-  '6.2.2': Object.freeze({
-    zh: guideWithReleaseHighlights(RELEASE_GUIDE_621.zh, {
-      id: 'desktop-6-2-2',
-      title: 'DeepSeek Harness Desktop 6.2.2',
-      subtitle: '本次修复市场皮肤切换中断后的恢复和重试，并统一启动时的配置名称校验。',
-      topic: '6.2.2 修复与改进',
-      items: [
-        { id: 'market-skin-interruption', icon: 'layout', title: '换肤中断后保护现有设置',
-          description: '切换市场皮肤时意外退出，下次启动会恢复未完成的修改，并保留后来保存的设置。',
-          actionLabel: '打开拓展坞', actionKind: 'dock' },
-        { id: 'market-skin-retry', icon: 'sparkles', title: '重试换肤与配置恢复更可靠',
-          description: '恢复时可识别并清理已退出进程留下的文件锁，仍在使用的锁会继续保护配置。' },
-        { id: 'profile-name-validation', icon: 'terminal', title: '配置名称校验保持一致',
-          description: '桌面启动、内核运行、配置恢复和诊断使用同一套名称校验规则，兼容现有配置。',
-          actionLabel: '查看模型设置', actionKind: 'models' },
-      ],
-    }),
-    en: guideWithReleaseHighlights(RELEASE_GUIDE_621.en, {
-      id: 'desktop-6-2-2',
-      title: 'DeepSeek Harness Desktop 6.2.2',
-      subtitle: 'Improves recovery and retries after interrupted marketplace skin changes and unifies profile name validation.',
-      topic: '6.2.2 fixes and improvements',
-      items: [
-        { id: 'market-skin-interruption', icon: 'layout', title: 'Keep Settings After Interrupted Skin Changes',
-          description: 'After an unexpected exit during a marketplace skin change, startup recovers the unfinished change and preserves settings saved later.',
-          actionLabel: 'Open Extension Dock', actionKind: 'dock' },
-        { id: 'market-skin-retry', icon: 'sparkles', title: 'Reliable Skin Retries and Profile Recovery',
-          description: 'Recovery can clear file locks left behind by an exited process. Active locks continue to protect your settings.' },
-        { id: 'profile-name-validation', icon: 'terminal', title: 'Consistent Profile Name Validation',
-          description: 'Desktop startup, the runtime, profile recovery and diagnostics share the same name validation rules and continue to support existing profiles.',
-          actionLabel: 'Open Model Settings', actionKind: 'models' },
-      ],
-    }),
-  }),
+  '6.2.2': RELEASE_GUIDE_622,
+  '6.2.3': RELEASE_GUIDE_623,
 })
 
 export function getReleaseGuide(version = RELEASE_GUIDE_VERSION) {

@@ -111,7 +111,7 @@ test('Windows release runs physical Setup acceptance and a checksum-pinned previ
   const setupJob = parsed.jobs['windows-setup-upgrade']
   assert.ok(setupJob.needs.includes('windows-build'), 'windows-setup-upgrade must run after windows-build')
   assert.ok(parsed.jobs['windows-build'].steps.some(step => step.run?.includes('pack:win')))
-  assert.deepEqual(setupJob.strategy.matrix.previous, ['5.3.5', '5.5.0', '5.6.0', '6.0.0', '6.1.0', '6.2.0', '6.2.1'])
+  assert.deepEqual(setupJob.strategy.matrix.previous, ['5.3.5', '5.5.0', '5.6.0', '6.0.0', '6.1.0', '6.2.0', '6.2.1', '6.2.2'])
   const previousAssets = setupJob.steps.find(step => step.id === 'previous-assets')
   const setup = setupJob.steps.find(step => step.name === 'Verify production Setup on the disposable Windows Runner')
   assert.ok(setupJob.steps.indexOf(previousAssets) < setupJob.steps.indexOf(setup))

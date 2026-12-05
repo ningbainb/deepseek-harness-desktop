@@ -1,10 +1,16 @@
-# DeepSeek Harness Desktop 6.2.2
+# DeepSeek Harness Desktop 6.2.3
 
 ## 中文
 
 ### 本次亮点
 
-从 6.2.1 升级可获得市场皮肤切换中断、配置恢复和启动校验的修复。本版沿用官方 DSH 0.2.3-alpha.2 内核。
+本版统一配置目录规则、强化启动自动修复验证，并同步记忆组件构建产物。继续使用官方 DSH 0.2.3-alpha.2 内核。
+
+#### 6.2.3 修复与改进
+
+- **桌面和插件使用同一套配置目录规则** 桌面启动、运行时和恢复流程共用配置目录规则。独立运行的本地搜索和 Windows 控制插件也遵循这套默认规则。
+- **强化启动自动修复验证** 自动修复使用同一套运行时支持规则。新增场景覆盖实际的启动、修复和重试链路。
+- **记忆组件与源码保持同步** 补齐记忆组件在构建产物中的既有逻辑，并增加产物契约检查，避免安装包继续使用旧实现。
 
 #### 6.2.2 修复与改进
 
@@ -119,11 +125,11 @@
 
 ### 验证
 
-本版由同一提交的 Windows x64、macOS arm64 和 Linux x64 原生流水线进行验收。Windows 验收覆盖从 6.2.1 下载更新、安装、重启和保留用户数据。发布流程验证各平台产物的 SHA-256，并核对 Windows 更新元数据中的实际安装包字节数和 SHA-512。
+本版由同一提交的 Windows x64、macOS arm64 和 Linux x64 原生流水线进行验收。Windows 验收覆盖从 6.2.2 下载更新、安装、重启和保留用户数据。发布流程验证各平台产物的 SHA-256，并核对 Windows 更新元数据中的实际安装包字节数和 SHA-512。
 
 ### 下载与校验
 
-Windows 可用应用内的「检查更新」升级，也可下载安装包覆盖安装。macOS arm64 提供 DMG 和 ZIP，Linux x64 提供 DEB。从同一个发行页获取安装包和 SHA256SUMS.txt 后核对摘要。 [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2)
+Windows 可用应用内的「检查更新」升级，也可下载安装包覆盖安装。macOS arm64 提供 DMG 和 ZIP，Linux x64 提供 DEB。从同一个发行页获取安装包和 SHA256SUMS.txt 后核对摘要。 [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.3)
 
 ### 说明
 
@@ -133,7 +139,13 @@ Windows 可用应用内的「检查更新」升级，也可下载安装包覆盖
 
 ### Highlights
 
-This maintenance release fixes interrupted marketplace skin changes, profile recovery and startup validation. It uses the same official DSH 0.2.3-alpha.2 runtime as Desktop 6.2.1.
+This maintenance release aligns profile paths, strengthens startup repair verification and updates the packaged Memory component. It retains the official DSH 0.2.3-alpha.2 runtime.
+
+#### 6.2.3 fixes and improvements
+
+- **Consistent Profile Paths Across Desktop and Plugins** Startup, runtime and recovery share the same profile path rules. Standalone Local Search and Windows Control use the same defaults.
+- **Stronger Startup Repair Verification** Automatic repair shares the runtime support rules. New scenarios cover the actual startup, repair and retry path.
+- **Memory Build Matches Its Source** The packaged Memory component includes its existing source behavior. An artifact contract check guards against shipping an older implementation.
 
 #### 6.2.2 fixes and improvements
 
@@ -248,11 +260,11 @@ This maintenance release fixes interrupted marketplace skin changes, profile rec
 
 ### Verification
 
-The native release workflow verifies Windows x64, macOS arm64 and Linux x64 against the same source commit. The Windows upgrade suite checks the download from Desktop 6.2.1, installation, restart and user data preservation. Release verification checks SHA-256 for the distributed artifacts and compares Windows updater metadata against the actual installer size and SHA-512.
+The native release workflow verifies Windows x64, macOS arm64 and Linux x64 against the same source commit. The Windows upgrade suite checks the download from Desktop 6.2.2, installation, restart and user data preservation. Release verification checks SHA-256 for the distributed artifacts and compares Windows updater metadata against the actual installer size and SHA-512.
 
 ### Download and verification
 
-On Windows, use Check for Updates or run the installer over the existing installation. macOS arm64 users can download a DMG or ZIP. Linux x64 users can download a DEB. Verify the installer against SHA256SUMS.txt from the same release. [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2)
+On Windows, use Check for Updates or run the installer over the existing installation. macOS arm64 users can download a DMG or ZIP. Linux x64 users can download a DEB. Verify the installer against SHA256SUMS.txt from the same release. [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.3)
 
 ### Notice
 

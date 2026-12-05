@@ -8,8 +8,8 @@ import { getReleaseGuide } from '../src/release-guide.mjs'
 const manifest = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)))
 const rootManifest = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url)))
 
-test('Desktop 6.2.2 retains the exact official Alpha.2 core', () => {
-  assert.equal(manifest.version, '6.2.2')
+test('Desktop 6.2.3 retains the exact official Alpha.2 core', () => {
+  assert.equal(manifest.version, '6.2.3')
   assert.equal(rootManifest.version, manifest.version)
   assert.equal(manifest.dependencies['@deepseek-ai/dsh'], '0.2.3-alpha.2')
   assert.equal(manifest.dependencies['@deepseek-ai/dsh-web-app'], '0.2.3-alpha.2')
@@ -51,7 +51,7 @@ test('Desktop 6.2.1 presents its fixes with the complete previous guides', () =>
 })
 
 test('Desktop 6.2.2 preserves prior guides and presents its recovery fixes in both languages', () => {
-  const current = getReleaseGuide(manifest.version)
+  const current = getReleaseGuide('6.2.2')
   const previous = getReleaseGuide('6.2.1')
   const topics = ['market-skin-interruption', 'market-skin-retry', 'profile-name-validation']
   for (const locale of ['zh', 'en']) {
@@ -61,6 +61,20 @@ test('Desktop 6.2.2 preserves prior guides and presents its recovery fixes in bo
     assert.deepEqual(current[locale].items.flatMap(item => item.actionKind ?? []), ['dock', 'models'])
     assert.deepEqual(releaseUpdates.entries.map(entry => entry.id), topics)
     assert.deepEqual(historicalGroups, previous[locale].groups)
+  }
+})
+
+test('Desktop 6.2.3 adds bilingual maintenance highlights and preserves the feature catalog', () => {
+  const current = getReleaseGuide(manifest.version)
+  const previous = getReleaseGuide('6.2.2')
+  const topics = ['managed-profile-paths', 'startup-repair', 'memory-runtime-build']
+  for (const locale of ['zh', 'en']) {
+    assert.deepEqual(current[locale].items.map(item => item.id), topics)
+    assert.deepEqual(current[locale].items.filter(item => item.actionKind).map(item => item.actionKind), ['dock', 'models'])
+    const [latest, ...history] = current[locale].groups
+    assert.equal(latest.id, 'desktop-6-2-3')
+    assert.deepEqual(latest.entries.map(item => item.id), topics)
+    assert.deepEqual(history, previous[locale].groups)
   }
 })
 

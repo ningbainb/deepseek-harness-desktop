@@ -12,7 +12,7 @@ DeepSeek Harness Desktop 是基于官方 DSH 的社区开源桌面工作台，�
 
 修复市场换肤中断后的恢复和重试，统一配置名称校验。继续使用 DSH 0.2.3-alpha.2 内核。
 
-[发行说明](docs/launch/release-notes.md) · [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47463320382)
+[发行说明](docs/launch/release-notes-6.2.2.md) · [正式安装包](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2) · [三端验收](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47463320382)
 
 ## 6.2.1 正式版
 

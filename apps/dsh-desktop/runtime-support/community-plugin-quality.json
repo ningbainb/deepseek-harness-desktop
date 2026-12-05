@@ -7,7 +7,7 @@
     "normalStartupNetwork": false
   },
   "verifiedAt": "2026-09-10",
-  "desktopVersion": "6.2.2",
+  "desktopVersion": "6.2.3",
   "upstreamVersion": "0.2.3-alpha.2",
   "entries": [
     {
@@ -27,7 +27,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-blue-fantasy build",
@@ -70,7 +70,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-center build",
@@ -113,7 +113,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-dragon-heir build",
@@ -156,7 +156,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-harbor build",
@@ -199,7 +199,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-miku build",
@@ -242,7 +242,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-minecraft build",
@@ -285,7 +285,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-qq2006 build",
@@ -328,7 +328,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-qq98 build",
@@ -371,7 +371,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-ths build",
@@ -414,7 +414,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-trading build",
@@ -457,7 +457,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-whale-song build",
@@ -500,7 +500,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-client-ui-skin-xp build",
@@ -543,7 +543,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-particle-theme build",
@@ -587,7 +587,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @linxin666/dsh-skins build"
@@ -629,7 +629,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-agent-inbox build",
@@ -673,7 +673,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-chat-artifacts build",
@@ -717,7 +717,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-checkpoints build",
@@ -782,7 +782,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-aionui-panel build",
@@ -826,7 +826,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-git-graph build",
@@ -870,7 +870,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-mode-switcher build",
@@ -914,7 +914,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-model-preferences build",
@@ -976,7 +976,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-task-board build",
@@ -1020,7 +1020,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-client-ui-web-ui-settings build",
@@ -1059,7 +1059,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-council build",
@@ -1103,7 +1103,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-data-location build",
@@ -1142,7 +1142,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-desktop-client-hmr build",
@@ -1186,7 +1186,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-desktop-compat build",
@@ -1230,7 +1230,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-desktop-repair build",
@@ -1274,7 +1274,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-doc-ingest build",
@@ -1318,7 +1318,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-im-hub build",
@@ -1362,7 +1362,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-liangshen build",
@@ -1406,7 +1406,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-live-stats build",
@@ -1450,7 +1450,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-llm-antigravity build",
@@ -1494,7 +1494,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-local-search build",
@@ -1538,7 +1538,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-memory build",
@@ -1582,7 +1582,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-personal-prompt build",
@@ -1626,7 +1626,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-pet build",
@@ -1670,7 +1670,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-privacy-shield build",
@@ -1709,7 +1709,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-release-plugin-adapter build",
@@ -1753,7 +1753,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-remote-web-ui build",
@@ -1797,7 +1797,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-ssh build",
@@ -1841,7 +1841,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-tool-describe-image build",
@@ -1885,7 +1885,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-user-scope build",
@@ -1929,7 +1929,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-utility-kit build",
@@ -1973,7 +1973,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-value-mode build",
@@ -2017,7 +2017,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-web-ui-all build",
@@ -2060,7 +2060,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/dsh-win-control build",
@@ -2104,7 +2104,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/nbfast build",
@@ -2143,7 +2143,7 @@
         "status": "not-recorded"
       },
       "testCombination": {
-        "desktopVersion": "6.2.2",
+        "desktopVersion": "6.2.3",
         "upstreamVersion": "0.2.3-alpha.2",
         "commands": [
           "pnpm --filter @ningbainb/ningbainbdsh build",
