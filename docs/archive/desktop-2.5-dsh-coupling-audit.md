@@ -1034,7 +1034,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/src/profile-baseline-quarantine.mjs | 20 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile-files.mjs | 8 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile-migration.mjs | 4 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile-patch-commit.mjs | 6 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile-patch-commit.mjs | 11 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 1 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 40 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 1 | resolveDshCliPath |
@@ -1098,7 +1098,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/plugins.test.mjs | 217 | profileDir |
 | profile-home | apps/dsh-desktop/test/preset-service.test.mjs | 2 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/preset-service.test.mjs | 12 | profileDir |
-| profile-home | apps/dsh-desktop/test/profile-patch-commit.test.mjs | 16 | ensureDesktopProfile |
+| profile-home | apps/dsh-desktop/test/profile-patch-commit.test.mjs | 17 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/profile-patch-commit.test.mjs | 11 | profileDir |
 | profile-home | apps/dsh-desktop/test/profile.test.mjs | 5 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/profile.test.mjs | 81 | ensureDesktopProfile |

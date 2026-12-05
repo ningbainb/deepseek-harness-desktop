@@ -1,12 +1,14 @@
 import { lstat, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
-import { runOrderedFileTransaction, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
+import { runOrderedFileTransaction, withFileLock, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
 import {
   HOME_PATCH_PUBLICATION_FILENAME as journalFilename, PROFILE_PATCH_FILENAME as patchFilename, SKIN_CENTER_ACTIVE_FILENAME,
   isDesktopProfileName, isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest as digest,
 } from './desktop-profile-patch-contract.mjs'
 import { isPlainRecord } from './plain-record.mjs'
-import { InvalidProfileFile, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication, publishProfileFile } from './profile-files.mjs'
+import {
+  InvalidProfileFile, lstatIfPresent, publishProfileFile, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication,
+} from './profile-files.mjs'
 import { readFileIfPresent } from './read-file-if-present.mjs'
 
 const digestFormat = /^[a-f0-9]{64}$/u
@@ -106,11 +108,25 @@ async function recoverMarketSelection(dshHome, profile, journal, publication) {
   return true
 }
 
+/** Let the SDK recover a departed manifest holder without waiting under Home. */
+async function recoverExitedManifestLock(profileDir) {
+  const manifest = join(profileDir, 'package.json')
+  if (!(await lstatIfPresent(manifest + '.lock'))?.isFile()) return
+  try {
+    // The SDK attempts dead-PID takeover before honoring the zero wait.
+    // A live manifest holder can be waiting for Home in the opposite order.
+    await withFileLock(manifest, async () => {}, { waitMs: 0 })
+  } catch (error) {
+    if (error?.code !== 'FILE_LOCK_TIMEOUT') throw error
+  }
+}
+
 async function recoverPublication(dshHome, home, journal) {
   const publication = await readPublication(journal)
   if (publication === undefined) return false
-  const path = join(dshHome, 'profiles', publication.profile, patchFilename)
-  return runOrderedFileTransaction(path, async profile => {
+  const profileDir = join(dshHome, 'profiles', publication.profile)
+  await recoverExitedManifestLock(profileDir)
+  return runOrderedFileTransaction(join(profileDir, patchFilename), async profile => {
     if (publication.version === 2) return recoverMarketSelection(dshHome, profile, journal, publication)
     const savedHome = digest(await readFileIfPresent(home))
     const savedProfile = digest(await readFileIfPresent(profile))

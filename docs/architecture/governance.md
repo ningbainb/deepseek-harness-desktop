@@ -258,6 +258,8 @@
 
 184. 显式市场激活按清单、Home、Profile 的顺序加锁，在改写 Profile 前使用现有 Home 发布记录保存原字节及本次补丁摘要。Desktop 启动沿用 Home、Profile 锁恢复历史 Home 迁移和未完成的市场切换。若 V2 已明确选择原生外观，结束记录并保留后写的背景和 Profile。若仍需补偿，发布前核对两处状态，只恢复仍属于该次激活的 Profile。遇到较新 Profile 或异常 V2 状态时保留当前文件和记录。独立的 V2 写入方继续管理自己的文件。
 
+185. Home 发布恢复处理记录所指向的 Profile 清单锁，包括启动另一套 Profile 的情形。恢复持有 Home 锁时直接通过 SDK 做零等待获取，SDK 判定持有进程已退出时回收残留锁。此调用不排队，也不写清单内容，因此已有清单持有者可以继续等待 Home。仍在使用或无法判定的锁交由原持有者和既有锁处理路径。普通 I/O 故障在删除恢复记录前保留诊断。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。
