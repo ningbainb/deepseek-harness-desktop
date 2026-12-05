@@ -6,7 +6,13 @@
 
 DeepSeek Harness Desktop is a community-maintained, open-source workspace built on official DSH for chats, projects, plugins and automated tasks.
 
-[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 6.2.1 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-Setup-6.2.1-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+[Download (GitHub)](https://github.com/ningbainb/deepseek-harness-desktop/releases/latest) · Official 6.2.2 downloads ([Windows x64](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-Setup-6.2.2-x64.exe) / [macOS arm64 DMG](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-arm64.dmg) / [macOS ZIP](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-arm64.zip) / [Linux DEB](https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-amd64.deb)) · [Website](https://1521003.xyz/) · [Documentation](docs/desktop.md) · [Changelog](CHANGELOG.md)
+
+## 6.2.2 Stable Release
+
+Recovers interrupted marketplace skin changes, clears stale profile locks and validates profile names consistently. Uses DSH 0.2.3-alpha.2.
+
+[Release notes](docs/launch/release-notes.md) · [Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47463320382)
 
 ## 6.2.1 Stable Release
 

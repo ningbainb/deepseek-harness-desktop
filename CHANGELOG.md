@@ -7,7 +7,7 @@
 - 桌面启动、运行时、配置恢复和诊断共用 Profile 名称校验，延续现有配置兼容性。
 - 沿用官方 DSH 0.2.3-alpha.2，并把从 6.2.1 的 Windows 应用内更新加入正式验收。
 
-[发行说明 / Release notes](docs/launch/release-notes.md)
+[发行说明 / Release notes](docs/launch/release-notes.md) · [安装包 / Downloads](https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2) · [Native verification](https://github.com/ningbainb/deepseek-harness-desktop/actions/runs/47463320382)
 
 ## 6.2.1 - 2026-12-05
 

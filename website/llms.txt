@@ -1,19 +1,19 @@
 # DeepSeek Harness Desktop
 
-> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 6.2.1 includes the official DSH 0.2.3-alpha.2 runtime and Cordis 4.2.0-alpha.1.
+> DeepSeek Harness Desktop is an open-source, community-maintained AI workspace for conversations, projects, plugins and local memory. Desktop 6.2.2 includes the official DSH 0.2.3-alpha.2 runtime and Cordis 4.2.0-alpha.1.
 
-## Desktop 6.2.1
+## Desktop 6.2.2
 
-- Release tag: desktop-v6.2.1
+- Release tag: desktop-v6.2.2
 - Published: 2026-12-05
-- Source commit: 7e2c63dadecaa5de5d40a6e68816016b11521f17
+- Source commit: 76857ecee3dcefe046ef8728be31f317731cf930
 - Platforms: Windows 10/11 x64, macOS 13+ on Apple Silicon (Preview), Linux x64 (Preview)
 - License: BSD-3-Clause
 
 ### Highlights
 
 - Conversation DLP and sensitive path prompts are opt-in by default. Explicit user preferences remain in effect.
-- This release preserves Skin Center preferences, protects profile files during recovery and verifies Windows update artifacts.
+- This release recovers interrupted marketplace skin changes, clears stale profile locks, and uses consistent profile name validation.
 
 - Switch between local AI assistants (Gemini / Antigravity CLI, Codex, OpenCode) per conversation or side by side in the right panel, with `/acp` support.
 - Faster, token-saving code inspection and edits (`nbfast`) with live token savings shown in the bottom usage bar.
@@ -29,11 +29,11 @@
 - Repository: https://github.com/ningbainb/deepseek-harness-desktop
 - Chinese README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.md
 - English README: https://github.com/ningbainb/deepseek-harness-desktop/blob/main/README.en.md
-- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.1
-- Windows x64: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-Setup-6.2.1-x64.exe
-- macOS arm64 DMG: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-arm64.dmg
-- Linux x64 DEB: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/DeepSeek-Harness-Desktop-6.2.1-amd64.deb
-- SHA-256 checksums: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/SHA256SUMS.txt
-- Manifest and signing status: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.1/release-manifest.json
-- Windows screenshot provenance: https://1521003.xyz/assets/desktop-6.2.1-preview-provenance.json
+- Release notes and GitHub fallback: https://github.com/ningbainb/deepseek-harness-desktop/releases/tag/desktop-v6.2.2
+- Windows x64: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-Setup-6.2.2-x64.exe
+- macOS arm64 DMG: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-arm64.dmg
+- Linux x64 DEB: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/DeepSeek-Harness-Desktop-6.2.2-amd64.deb
+- SHA-256 checksums: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/SHA256SUMS.txt
+- Manifest and signing status: https://github.com/ningbainb/deepseek-harness-desktop/releases/download/desktop-v6.2.2/release-manifest.json
+- Windows screenshot provenance: https://1521003.xyz/assets/desktop-6.2.2-preview-provenance.json
 - Privacy: https://1521003.xyz/privacy.html
