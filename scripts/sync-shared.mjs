@@ -186,6 +186,14 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'desktop-profile-identity.mjs',
+    source: 'shared/host/desktop-profile-identity.mjs',
+    targets: [
+      'apps/dsh-desktop/src/desktop-profile-identity.mjs',
+      'packages/dsh-desktop-compat/src/desktop-profile-identity.mjs',
+    ],
+  },
+  {
     file: 'desktop-profile-patch-contract.mjs',
     source: 'shared/host/desktop-profile-patch-contract.mjs',
     targets: [

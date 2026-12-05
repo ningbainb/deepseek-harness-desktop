@@ -216,6 +216,21 @@ test('startup diagnostics preserve safe boot and direct-attempt correlation sepa
   })
 })
 
+
+test('diagnostics trim safe Profile names and omit invalid names', async () => {
+  for (const [profileName, expected] of [
+    [' Capital_01 ', 'Capital_01'],
+    ['\u212a-session', '\u212a-session'],
+    ['../outside', undefined],
+    ['x'.repeat(65), undefined],
+  ]) {
+    const diagnostics = await collectStartupDiagnostics({ startupAttempt: { startupAttempt: 1, profileName } })
+    const attempt = diagnostics.startup.attempt
+    assert.equal(attempt.profileName, expected)
+    if (expected === undefined) assert.equal(Object.hasOwn(attempt, 'profileName'), false)
+  }
+})
+
 test('dependency swap conflicts appear in the sanitized recovery diagnosis', async () => {
   const diagnostics = await collectStartupDiagnostics({
     pluginArchiveRecovery: {

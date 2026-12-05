@@ -264,6 +264,8 @@
 
 187. Runtime 的同步锁入口统一按调用方顺序获取，并反向释放。支持硬链接的文件系统先写完整 SDK PID 记录，再独占发布到锁路径。其余文件系统保留兼容的独占创建。释放失败后，下一次操作依据原设备、文件身份和 PID 原文重试。活动锁、替换的同 PID 锁和被改写的 PID 记录继续归当前持有者。
 
+188. Desktop Profile 名称格式和默认名由共享的 `desktop-profile-identity.mjs` 持有。Profile 创建、补丁恢复、Runtime 调用、实际启动器、Provider 和兼容皮肤写入使用同一校验。诊断导出继续先去除首尾空白，再决定是否保留字段。启动事件按原值校验并回退到 `unknown`。安装器只确认符合小写命令行格式的旧进程，属于独立的进程归属判断。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

@@ -372,6 +372,29 @@ test('runtime launch accepts a validated session profile without changing the de
   }
 })
 
+
+test('the material Runtime launcher preserves the Profile grammar before touching DSH Home', () => {
+  const launcher = fileURLToPath(new URL('../src/runtime-launcher.mjs', import.meta.url))
+  for (const [profile, diagnostic] of [
+    ['Capital_01', /DSH_HOME is required/u],
+    ['\u212a-session', /DSH_HOME is required/u],
+    ['x'.repeat(64), /DSH_HOME is required/u],
+    ['x'.repeat(65), /profile name is invalid/u],
+    [' desktop ', /profile name is invalid/u],
+    ['../desktop', /profile name is invalid/u],
+    ['', /--profile needs a value/u],
+  ]) {
+    const result = spawnSync(process.execPath, [launcher, '--profile', profile, '--dump-config'], {
+      env: { ...process.env, DSH_HOME: '', [RUNTIME_SHUTDOWN_CONTROL_ENV]: '' },
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: 15_000,
+    })
+    assert.equal(result.status, 1, result.error?.message ?? result.stderr)
+    assert.match(result.stderr, diagnostic)
+  }
+})
+
 test('hidden Windows runtime wrapper preserves runtime output and exit status', {
   skip: process.platform !== 'win32',
 }, () => {
@@ -536,7 +559,7 @@ test('Windows packaged controller preserves the private graceful shutdown channe
       await mkdir(sdkScope, { recursive: true })
       await symlink(dirname(desktopRequire.resolve('@deepseek-ai/dsh-atomic-write/package.json')), join(sdkScope, 'dsh-atomic-write'), 'junction')
       await mkdir(join(sourceRoot, 'connectors'))
-      for (const name of ['runtime-controller.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'file-lock-receipt.mjs', 'ordered-file-operation.mjs', 'log-redaction.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs', 'connectors/runtime-credential-storage.mjs', 'read-file-if-present.mjs', 'safe-storage-envelope.mjs']) {
+      for (const name of ['runtime-controller.mjs', 'desktop-profile-identity.mjs', 'runtime-privacy-policy.mjs', 'atomic-write-adapter.mjs', 'file-lock-receipt.mjs', 'ordered-file-operation.mjs', 'log-redaction.mjs', 'runtime-readiness.mjs', 'best-effort-events.mjs', 'runtime-shutdown-control.mjs', 'startup-phase.mjs', 'runtime-pipe.mjs', 'runtime-pipe-framing.mjs', 'connectors/runtime-credential-storage.mjs', 'read-file-if-present.mjs', 'safe-storage-envelope.mjs']) {
         await copyFile(new URL(`../src/${name}`, import.meta.url), join(sourceRoot, name))
       }
       const packaged = await import(pathToFileURL(join(sourceRoot, 'runtime-controller.mjs')).href)

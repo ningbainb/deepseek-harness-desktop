@@ -21,7 +21,8 @@ import { isMap, parse } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
-import { isDesktopProfileName, SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
+import { DESKTOP_PROFILE_NAME, isDesktopProfileName } from './desktop-profile-identity.mjs'
+import { SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
 import { updateDesktopPatchFiles } from './profile-patch-commit.mjs'
 import {
   LEGACY_MINIMAL_DEFAULTS,
@@ -1152,7 +1153,7 @@ export async function ensureDesktopProfile({
     throw new TypeError('desktop profile mode must be full, builtins, or repair')
   }
   const managedProfileName = {
-    full: 'desktop',
+    full: DESKTOP_PROFILE_NAME,
     builtins: 'desktop-builtins',
     repair: 'desktop-repair',
   }[mode]

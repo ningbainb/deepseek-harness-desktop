@@ -28,6 +28,7 @@ import {
   RUNTIME_PIPE_TOKEN_ENV,
 } from './runtime-pipe.mjs'
 import { createDesktopPipeSessionCookie, installLegacyConnectionAdmission, mergeDesktopPipeCookies, openDesktopPipeWebSocket } from './runtime-cookie.mjs'
+import { isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { desktopLocalPath } from './desktop-remote-path.mjs'
 import {
   consumeRuntimeShutdownControl, listenRuntimeShutdownControl, WINDOWS_RUNTIME_CLEANUP_TIMEOUT_MS,
@@ -161,7 +162,7 @@ function parseArguments(argv) {
     result.args.push(argument)
   }
   if (result.profile === undefined) throw new Error('--profile needs a value')
-  if (!/^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(result.profile)) throw new Error('profile name is invalid')
+  if (!isDesktopProfileName(result.profile)) throw new Error('profile name is invalid')
   return result
 }
 

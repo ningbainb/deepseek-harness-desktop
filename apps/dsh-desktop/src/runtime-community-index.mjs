@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { statSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 import { DESKTOP_COMMUNITY_INDEX_URL } from './dock-pages.mjs'
 import { presentWorkbenchBundles } from './workbench-bundle-presentation.mjs'
 
@@ -20,8 +21,8 @@ function* rows(entries) {
 }
 
 /** In-memory Desktop projection only. The official SDK retains lazy index reads and installation ownership. */
-export function adaptDesktopCommunityIndexPatches(patches, { layers, userPatches = layers?.slice(1).flat() ?? [], profileName = 'desktop', enableWorkshop = false } = {}) {
-  if (profileName !== 'desktop') return patches
+export function adaptDesktopCommunityIndexPatches(patches, { layers, userPatches = layers?.slice(1).flat() ?? [], profileName = DESKTOP_PROFILE_NAME, enableWorkshop = false } = {}) {
+  if (profileName !== DESKTOP_PROFILE_NAME) return patches
   const additions = []
   let effective = patches
   let composed = [...rows(composeEntries(effective))]

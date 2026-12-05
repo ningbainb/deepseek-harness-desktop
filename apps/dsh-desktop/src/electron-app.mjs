@@ -152,6 +152,7 @@ import { ProductTelemetryClient } from './telemetry-client.mjs'
 import { resolveTelemetryEndpoint } from './telemetry-config.mjs'
 import { normalizeProductContext } from './telemetry-events.mjs'
 import { parseValueModeRuntimeTelemetryLine } from './value-mode-telemetry.mjs'
+import { isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { DEFAULT_STARTUP_TIMEOUT_MS, DshRuntimeController, resolveDesktopRuntimeHost } from './runtime-controller.mjs'
 import { ActiveRuntimeProvider, DshRuntimeProvider, RUNTIME_PROVIDER_ID } from './runtime-provider.mjs'
 import {
@@ -3126,10 +3127,7 @@ export async function startElectronApp(metadata) {
     },
     classifyFailure: (error) => classifyDesktopProfileBootstrapFailure(error),
     publishAttempt: async (detail) => {
-      const safeProfile = typeof detail?.profileName === 'string'
-        && /^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(detail.profileName)
-        ? detail.profileName
-        : 'unknown'
+      const safeProfile = isDesktopProfileName(detail?.profileName) ? detail.profileName : 'unknown'
       const safeEvent = ['started', 'failed', 'ready'].includes(detail?.event) ? detail.event : 'unknown'
       const safePhase = ['full', 'full-repaired', 'builtins'].includes(detail?.phase) ? detail.phase : 'unknown'
       const safeFailureCategory = Object.values(DESKTOP_PROFILE_FAILURE_CATEGORIES).includes(detail?.failureCategory)

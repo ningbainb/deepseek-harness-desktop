@@ -1,3 +1,4 @@
+import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 import { watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -21,7 +22,7 @@ interface FolderWatchApproval {
 }
 
 export function registerFolderWatcher(ctx: Context): () => void {
-  const profile = process.env.DSH_PROFILE ?? 'desktop'
+  const profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return () => {}
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   const rules = new FolderWatchRules(

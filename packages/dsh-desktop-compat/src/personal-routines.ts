@@ -1,3 +1,4 @@
+import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 import { createHash } from 'node:crypto'
 import { lstat, mkdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -45,7 +46,7 @@ export function createPersonalRoutineWorkspaceResolver(ctx: Context): (owner: st
   return async owner => {
     const authority = getService<DesktopUserScope>(ctx, 'userScope')
     if (authority?.availabilityState() !== 'ready' || authority.localPrincipal().id !== owner) return undefined
-    const profile = process.env.DSH_PROFILE ?? 'desktop'
+    const profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return undefined
     const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
     const key = createHash('sha256').update(profile).update('\u0000').update(owner).digest('hex')

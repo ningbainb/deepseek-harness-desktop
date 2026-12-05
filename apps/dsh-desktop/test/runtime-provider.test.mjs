@@ -70,6 +70,19 @@ function createProvider(overrides = {}) {
   return { controller, profileCalls, provider }
 }
 
+
+test('provider preserves valid Profile names and reports invalid configuration without normalization', () => {
+  for (const name of ['Capital_01', '\u212a-session', 'x'.repeat(64)]) {
+    assert.equal(createProvider({ profileName: name }).provider.profileName, name)
+  }
+  for (const name of [null, 23, ' desktop ', '../desktop', 'x'.repeat(65)]) {
+    assert.throws(() => createProvider({ profileName: name }), {
+      code: RUNTIME_PROVIDER_ERROR_CODES.INVALID_CONFIGURATION,
+      message: 'runtime provider profile name is invalid',
+    })
+  }
+})
+
 test('current provider reports a stable capability snapshot without exposing host objects', () => {
   const { provider } = createProvider()
   assert.deepEqual(provider.probe(), {

@@ -8960,6 +8960,12 @@
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
+      "operation": "DSH_HOME",
+      "count": 4
+    },
+    {
+      "category": "profile-home",
+      "path": "apps/dsh-desktop/test/runtime-controller.test.mjs",
       "operation": "DSH_PROFILE",
       "count": 1
     },

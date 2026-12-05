@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { isAbsolute, join } from 'node:path'
+import { DESKTOP_PROFILE_NAME, isDesktopProfileName } from './desktop-profile-identity.mjs'
 
 export const RUNTIME_PROVIDER_ID = 'dsh-cli-provider-v1'
 export const RUNTIME_PROVIDER_API_VERSION = 2
@@ -73,7 +74,7 @@ export class DshRuntimeProvider {
     controller,
     ensureProfile,
     dshHome,
-    profileName = 'desktop',
+    profileName = DESKTOP_PROFILE_NAME,
     upstreamVersion,
     desktopVersion,
     runtimeIdentity = {},
@@ -102,7 +103,7 @@ export class DshRuntimeProvider {
     if (typeof dshHome !== 'string' || dshHome.length === 0 || !isAbsolute(dshHome)) {
       throw invalidConfiguration('runtime provider home must be an absolute path')
     }
-    if (typeof profileName !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(profileName)) {
+    if (!isDesktopProfileName(profileName)) {
       throw invalidConfiguration('runtime provider profile name is invalid')
     }
     if (typeof upstreamVersion !== 'string' || upstreamVersion.length === 0) {
@@ -311,7 +312,7 @@ export class DshRuntimeProvider {
 
 /** Stable facade whose active concrete provider can move between same-Home profiles. */
 export class ActiveRuntimeProvider extends EventEmitter {
-  constructor({ providers, activeProfileName = 'desktop' } = {}) {
+  constructor({ providers, activeProfileName = DESKTOP_PROFILE_NAME } = {}) {
     super()
     if (!Array.isArray(providers) || providers.length === 0) {
       throw invalidConfiguration('active runtime provider requires at least one provider')

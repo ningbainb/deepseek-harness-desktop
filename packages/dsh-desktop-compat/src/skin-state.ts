@@ -3,9 +3,10 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { appendDisabledMarketSkinRows, isMarketSkinId, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
+import { DESKTOP_PROFILE_NAME, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import {
   HOME_PATCH_PUBLICATION_FILENAME, PROFILE_PATCH_FILENAME, SKIN_CENTER_ACTIVE_FILENAME,
-  isDesktopProfileName, isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest,
+  isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest,
 } from './desktop-profile-patch-contract.mjs'
 import { withImmediateSdkFileLocks } from './immediate-sdk-file-lock.ts'
 
@@ -122,7 +123,7 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
   readonly home: string
   readonly profile: string
 
-  constructor(home = process.env.DSH_HOME ?? join(homedir(), '.dsh'), profile = process.env.DSH_PROFILE ?? 'desktop') {
+  constructor(home = process.env.DSH_HOME ?? join(homedir(), '.dsh'), profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME) {
     this.home = home
     this.profile = profile
   }

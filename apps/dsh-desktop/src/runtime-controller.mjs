@@ -11,6 +11,7 @@ import {
 } from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import { emitBestEffort } from './best-effort-events.mjs'
 import { RUNTIME_CREDENTIAL_HANDOFF_ENV } from './connectors/runtime-credential-storage.mjs'
+import { DESKTOP_PROFILE_NAME, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { createLogStreamSanitizer } from './log-redaction.mjs'
 import { RUNTIME_HTTP_READY_LINE } from './runtime-readiness.mjs'
 import { defaultPrivacyPolicy, preparePrivacyWorkerEnvironment } from './runtime-privacy-policy.mjs'
@@ -38,7 +39,7 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1'])
 // Cold dependency/profile reads on a mechanical disk can exceed three minutes
 // while making progress. Keep a bounded deadline without restarting that work.
 export const DEFAULT_STARTUP_TIMEOUT_MS = 600_000
-export const DESKTOP_PROFILE_NAME = 'desktop'
+export { DESKTOP_PROFILE_NAME }
 export const DESKTOP_REMOTE_HOST_ENV = 'DSH_DESKTOP_REMOTE_HOST'
 export const DESKTOP_RUNTIME_TRANSPORTS = Object.freeze(['http', 'pipe'])
 export const DESKTOP_PIPE_RUNTIME_URL = 'dsh-runtime://app/'
@@ -46,7 +47,6 @@ const RUNTIME_HOSTS = new Set(['127.0.0.1', '0.0.0.0'])
 const STABLE_RUNTIME_RESET_MS = 60_000
 const WINDOWS_CONSOLE_PRELOAD_PATH = fileURLToPath(new URL('./windows-console-preload.cjs', import.meta.url))
 const DESKTOP_RUNTIME_LAUNCHER_PATH = materializeRuntimeLauncherPath(fileURLToPath(new URL('./runtime-launcher.mjs', import.meta.url)))
-const PROFILE_NAME_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/iu
 const shutdownControls = new WeakMap()
 
 /** The 1.1.5 CLI reserves `desktop`; Electron boots that profile through the public SDK. */
@@ -77,7 +77,7 @@ export function resolveDesktopRuntimeHost(value = process.env[DESKTOP_REMOTE_HOS
 }
 
 function validateRuntimeProfileName(value) {
-  if (typeof value !== 'string' || !PROFILE_NAME_PATTERN.test(value)) {
+  if (!isDesktopProfileName(value)) {
     throw new TypeError('runtime profile name is invalid')
   }
   return value

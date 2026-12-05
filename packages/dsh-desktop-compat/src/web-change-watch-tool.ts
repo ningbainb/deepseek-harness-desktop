@@ -1,3 +1,4 @@
+import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { symbols, type Context } from '@deepseek-ai/cordis'
@@ -48,7 +49,7 @@ export function registerWebChangeWatcher(ctx: Context, runtime?: { fetcher: Publ
   const get = <T,>(name: string) => ctx.get(name as never, false) as T | undefined
   const fetcher = runtime?.fetcher ?? get<PublicWebWatchFetch>('publicWebWatchFetch')
   const ticks = runtime?.ticks ?? get<HostTicks>('taskBoardHostTicks')
-  const profile = process.env.DSH_PROFILE ?? 'desktop'
+  const profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME
   if (!fetcher || !ticks || !get<Approval>('approval') || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return () => {}
   const fetcherIdentity = serviceIdentity(fetcher)
   const ticksIdentity = serviceIdentity(ticks)

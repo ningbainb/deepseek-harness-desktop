@@ -1113,6 +1113,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/repair-workspace.test.mjs | 23 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-candidate-policy.test.mjs | 6 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/runtime-config-editor.test.mjs | 8 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-controller.test.mjs | 4 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/runtime-controller.test.mjs | 1 | DSH_PROFILE |
 | profile-home | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 2 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 2 | resolveDshCliPath |

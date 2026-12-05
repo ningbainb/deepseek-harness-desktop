@@ -1,9 +1,10 @@
 import { lstat, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { runOrderedFileTransaction, withFileLock, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
+import { isDesktopProfileName } from './desktop-profile-identity.mjs'
 import {
   HOME_PATCH_PUBLICATION_FILENAME as journalFilename, PROFILE_PATCH_FILENAME as patchFilename, SKIN_CENTER_ACTIVE_FILENAME,
-  isDesktopProfileName, isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest as digest,
+  isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest as digest,
 } from './desktop-profile-patch-contract.mjs'
 import { isPlainRecord } from './plain-record.mjs'
 import {

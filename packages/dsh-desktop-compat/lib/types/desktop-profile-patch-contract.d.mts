@@ -1,5 +1,3 @@
-/** @param {unknown} name */
-export function isDesktopProfileName(name: unknown): boolean;
 /** @param {string | Uint8Array | undefined} bytes */
 export function profilePatchDigest(bytes: string | Uint8Array | undefined): string | null;
 /** @param {Buffer | undefined} bytes */

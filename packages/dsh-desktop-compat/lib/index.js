@@ -392,6 +392,10 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 		}
 	});
 }
+/** @param {unknown} name */
+function isDesktopProfileName(name) {
+	return typeof name === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(name);
+}
 //#endregion
 //#region src/folder-watch-native.ts
 /** One non-persistent native handle per canonical workspace in this host. */
@@ -3799,10 +3803,6 @@ function isPlainRecord(value) {
 const PROFILE_PATCH_FILENAME = "cordis.patch.yml";
 const HOME_PATCH_PUBLICATION_FILENAME = ".dsh-desktop-patch-publication.json";
 const SKIN_CENTER_ACTIVE_FILENAME = "skin-center-active.json";
-/** @param {unknown} name */
-function isDesktopProfileName(name) {
-	return typeof name === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(name);
-}
 /** @param {string | Uint8Array | undefined} bytes */
 function profilePatchDigest(bytes) {
 	return bytes === void 0 ? null : createHash("sha256").update(bytes).digest("hex");

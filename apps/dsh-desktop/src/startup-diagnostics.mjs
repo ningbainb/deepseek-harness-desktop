@@ -5,6 +5,7 @@ import { strToU8, zipSync } from 'fflate'
 
 import { writeOrderedFileAtomic } from './atomic-write-adapter.mjs'
 import { runBestEffort } from './best-effort-events.mjs'
+import { isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { sanitizeLogLine } from './log-redaction.mjs'
 import { publicRepairStatus } from './ipc.mjs'
 import { STAGED_PROFILE_CONFLICT } from './profile-files.mjs'
@@ -29,7 +30,6 @@ const PRIVATE_DIAGNOSTIC_FIELD = /(?:^|[-_.])(technicaldetails|stack|stacktrace|
 const SAFE_PLUGIN_NAME = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/iu
 const SAFE_VERSION = /^v?[0-9]+(?:\.[0-9]+){0,3}(?:[-+][0-9a-z.-]+)?$/iu
 const SAFE_BOOT_ID = /^[a-f0-9]{16}$/u
-const SAFE_PROFILE_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/iu
 const SAFE_DIAGNOSTIC_CODE = /^[a-z0-9][a-z0-9._-]{0,127}$/iu
 const MAX_SAFE_PID = 0x7fffffff
 const STARTUP_FAILURE_CATEGORIES = new Set([
@@ -333,7 +333,8 @@ function projectSessionRecovery(value) {
 function projectStartupAttempt(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
   const bootId = safeIdentifier(value.bootId, SAFE_BOOT_ID, 16)
-  const profileName = safeIdentifier(value.profileName, SAFE_PROFILE_NAME, 64)
+  const trimmedProfileName = typeof value.profileName === 'string' ? value.profileName.trim() : undefined
+  const profileName = isDesktopProfileName(trimmedProfileName) ? trimmedProfileName : undefined
   const phase = ['full', 'full-repaired', 'builtins'].includes(value.phase) ? value.phase : undefined
   const event = ['started', 'failed', 'ready'].includes(value.event) ? value.event : undefined
   const failureCategory = STARTUP_FAILURE_CATEGORIES.has(value.failureCategory)
