@@ -8487,7 +8487,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/profile-patch-commit.mjs",
       "operation": "profileDir",
-      "count": 11
+      "count": 9
     },
     {
       "category": "profile-home",

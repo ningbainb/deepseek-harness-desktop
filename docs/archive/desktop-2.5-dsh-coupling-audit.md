@@ -1034,7 +1034,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/src/profile-baseline-quarantine.mjs | 20 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile-files.mjs | 8 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile-migration.mjs | 4 | profileDir |
-| profile-home | apps/dsh-desktop/src/profile-patch-commit.mjs | 11 | profileDir |
+| profile-home | apps/dsh-desktop/src/profile-patch-commit.mjs | 9 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 1 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 40 | profileDir |
 | profile-home | apps/dsh-desktop/src/profile.mjs | 1 | resolveDshCliPath |

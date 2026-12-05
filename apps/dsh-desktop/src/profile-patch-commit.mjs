@@ -7,9 +7,10 @@ import {
 } from './desktop-profile-patch-contract.mjs'
 import { isPlainRecord } from './plain-record.mjs'
 import {
-  InvalidProfileFile, lstatIfPresent, publishProfileFile, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication,
+  InvalidProfileFile, publishProfileFile, readRegularProfileFile, RestoreProfileConflict, runProfileManifestPublication,
 } from './profile-files.mjs'
 import { readFileIfPresent } from './read-file-if-present.mjs'
+import { recoverExitedFileLock } from './sdk-file-lock-recovery.mjs'
 
 const digestFormat = /^[a-f0-9]{64}$/u
 
@@ -108,24 +109,12 @@ async function recoverMarketSelection(dshHome, profile, journal, publication) {
   return true
 }
 
-/** Let the SDK recover a departed manifest holder without waiting under Home. */
-async function recoverExitedManifestLock(profileDir) {
-  const manifest = join(profileDir, 'package.json')
-  if (!(await lstatIfPresent(manifest + '.lock'))?.isFile()) return
-  try {
-    // The SDK attempts dead-PID takeover before honoring the zero wait.
-    // A live manifest holder can be waiting for Home in the opposite order.
-    await withFileLock(manifest, async () => {}, { waitMs: 0 })
-  } catch (error) {
-    if (error?.code !== 'FILE_LOCK_TIMEOUT') throw error
-  }
-}
-
 async function recoverPublication(dshHome, home, journal) {
   const publication = await readPublication(journal)
   if (publication === undefined) return false
   const profileDir = join(dshHome, 'profiles', publication.profile)
-  await recoverExitedManifestLock(profileDir)
+  // A live manifest holder can be waiting for Home in the opposite order.
+  await recoverExitedFileLock(join(profileDir, 'package.json'), withFileLock)
   return runOrderedFileTransaction(join(profileDir, patchFilename), async profile => {
     if (publication.version === 2) return recoverMarketSelection(dshHome, profile, journal, publication)
     const savedHome = digest(await readFileIfPresent(home))

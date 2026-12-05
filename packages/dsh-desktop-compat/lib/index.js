@@ -3822,6 +3822,21 @@ function isSkinCenterStockSelection(state) {
 	return state?.active === null && state?.initialized === true;
 }
 //#endregion
+//#region src/sdk-file-lock-recovery.mjs
+/**
+* Ask the SDK to reclaim a departed holder without joining a writer queue.
+* @param {string} path
+* @param {(path: string, run: () => Promise<void>, options: { waitMs: number }) => Promise<void>} withFileLock
+*/
+async function recoverExitedFileLock(path, withFileLock) {
+	try {
+		if (!(await lstat(path + ".lock")).isFile()) return;
+		await withFileLock(path, async () => {}, { waitMs: 0 });
+	} catch (error) {
+		if (error?.code !== "ENOENT" && error?.code !== "FILE_LOCK_TIMEOUT") throw error;
+	}
+}
+//#endregion
 //#region src/skin-state.ts
 const LOADER_ID_RE = /^[A-Za-z0-9._/@-]+$/;
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
@@ -3833,14 +3848,17 @@ function readText(path) {
 	}
 }
 /** The legacy Cordis API completes synchronously, so it cannot wait for a JS lock holder. */
-function withImmediateSdkFileLock(path, perform) {
+function withImmediateSdkFileLock(path, perform, onContention) {
 	const lock = `${path}.lock`;
 	let handle;
 	try {
 		handle = openSync(lock, "wx", 384);
 	} catch (error) {
 		const { code } = error;
-		if (code === "EEXIST" || code === "EPERM" && existsSync(lock)) throw new FileLockError(lock);
+		if (code === "EEXIST" || code === "EPERM" && existsSync(lock)) {
+			onContention();
+			throw new FileLockError(lock);
+		}
 		throw error;
 	}
 	try {
@@ -3948,6 +3966,7 @@ function publishMarketSelection(patchPath, patchBefore, patchAfter, activePath, 
 var DesktopSkinStateStore = class {
 	home;
 	profile;
+	pendingLockRecoveries = /* @__PURE__ */ new Set();
 	constructor(home = process.env.DSH_HOME ?? join(homedir(), ".dsh"), profile = process.env.DSH_PROFILE ?? "desktop") {
 		this.home = home;
 		this.profile = profile;
@@ -3962,12 +3981,25 @@ var DesktopSkinStateStore = class {
 		return join(this.profileDir, "package.json");
 	}
 	withProfileWrite(perform, { writesJournal = false } = {}) {
+		const homePatch = writesJournal ? join(this.home, PROFILE_PATCH_FILENAME) : void 0;
+		const onContention = () => {
+			if (!isDesktopProfileName(this.profile)) return;
+			const paths = [this.manifestPath, this.patchPath];
+			if (homePatch) paths.push(homePatch);
+			for (const path of paths) {
+				if (this.pendingLockRecoveries.has(path)) continue;
+				this.pendingLockRecoveries.add(path);
+				recoverExitedFileLock(path, withFileLock).catch(() => {
+					process.emitWarning("Market skin profile lock recovery failed.", { code: "DSH_PROFILE_LOCK_RECOVERY" });
+				}).finally(() => this.pendingLockRecoveries.delete(path));
+			}
+		};
 		const writeProfile = () => withImmediateSdkFileLock(this.patchPath, () => {
 			const journal = join(this.home, HOME_PATCH_PUBLICATION_FILENAME);
 			if (lstatSync(journal, { throwIfNoEntry: false })) throw new Error("desktopSkinState: Desktop Profile publication requires recovery");
 			return perform(journal);
-		});
-		return withImmediateSdkFileLock(this.manifestPath, () => writesJournal ? withImmediateSdkFileLock(join(this.home, PROFILE_PATCH_FILENAME), writeProfile) : writeProfile());
+		}, onContention);
+		return withImmediateSdkFileLock(this.manifestPath, () => homePatch ? withImmediateSdkFileLock(homePatch, writeProfile, onContention) : writeProfile(), onContention);
 	}
 	wiredPackageNames() {
 		try {

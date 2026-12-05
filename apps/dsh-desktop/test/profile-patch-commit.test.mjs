@@ -19,20 +19,23 @@ import { ensureDesktopProfile, isDesktopProfileWriteConflict, SKIN_PATCH_END, SK
 import { WebProfileMigrationService } from '../src/profile-migration.mjs'
 import { resumeDesktopPatchPublication, withDesktopProfilePatchWriter } from '../src/profile-patch-commit.mjs'
 
-async function activateRuntimeSkin(home, interrupt = '', profile = 'desktop') {
+async function activateRuntimeSkin(home, interrupt = '', profile = 'desktop', retryExitedLocks = '') {
   const runtime = import.meta.resolve('@ningbainb/dsh-desktop-compat')
   const execute = promisify(execFile)
   const { stdout } = await execute(process.execPath, ['--input-type=module', '-e', `
       import fs from 'node:fs'
       import { syncBuiltinESMExports } from 'node:module'
       import { join } from 'node:path'
-      const [runtime, home, interrupt, profile] = process.argv.slice(1)
+      import { setTimeout as delay } from 'node:timers/promises'
+      const [runtime, home, interrupt, profile, retryExitedLocks, journalName] = process.argv.slice(1)
       const active = join(home, 'skin-center-active.json')
       const patch = join(home, 'profiles', profile, 'cordis.patch.yml')
+      const journal = join(home, journalName)
       if (interrupt) {
         const rename = fs.renameSync
         fs.renameSync = (from, to) => {
-          if ((to === patch && interrupt === 'before-profile') || (to === active && interrupt === 'before-v2')) process.exit(73)
+          if ((to === journal && interrupt === 'before-journal') || (to === patch && interrupt === 'before-profile')
+            || (to === active && interrupt === 'before-v2')) process.exit(73)
           const result = rename(from, to)
           if (to === active && interrupt === 'after-v2') process.exit(73)
           return result
@@ -42,15 +45,33 @@ async function activateRuntimeSkin(home, interrupt = '', profile = 'desktop') {
       const { DesktopSkinStateStore } = await import(runtime)
       const store = new DesktopSkinStateStore(home, profile)
       const entries = [{ options: { name: 'dsh-solarized', id: 'solarized' } }]
-      try {
-        store.activateBundleTheme('dsh-solarized', ['dsh-solarized'], entries)
-        console.log('activated')
-      } catch (error) {
-        if (error.code === 'FILE_LOCK_TIMEOUT') console.log(error.code)
-        else if (error.message === 'desktopSkinState: Desktop Profile publication requires recovery') console.log('pending publication')
-        else throw error
+      const activate = () => {
+        try {
+          store.activateBundleTheme('dsh-solarized', ['dsh-solarized'], entries)
+          return 'activated'
+        } catch (error) {
+          if (error.code === 'FILE_LOCK_TIMEOUT') return error.code
+          if (error.message === 'desktopSkinState: Desktop Profile publication requires recovery') return 'pending publication'
+          throw error
+        }
       }
-  `, runtime, home, interrupt, profile], { timeout: 12_000, windowsHide: true }).catch(error => {
+      const first = activate()
+      console.log(first)
+      if (retryExitedLocks && first === 'FILE_LOCK_TIMEOUT') {
+        const locks = [join(home, 'profiles', profile, 'package.json'), join(home, 'cordis.patch.yml'), patch].map(path => path + '.lock')
+        const deadline = Date.now() + 3_000
+        while (locks.some(path => fs.existsSync(path))) {
+          if (Date.now() >= deadline) throw new Error('Runtime did not clear the exited Profile locks')
+          await delay(20)
+        }
+        let result = activate()
+        while (result === 'FILE_LOCK_TIMEOUT' && Date.now() < deadline) {
+          await delay(20)
+          result = activate()
+        }
+        console.log(result)
+      }
+  `, runtime, home, interrupt, profile, retryExitedLocks, HOME_PATCH_PUBLICATION_FILENAME], { timeout: 12_000, windowsHide: true }).catch(error => {
     if (interrupt && error.code === 73) return { stdout: 'interrupted' }
     throw error
   })
@@ -69,6 +90,9 @@ test('the Runtime skin compatibility service respects a Desktop Profile transact
   await writeFile(patch, original)
   await withDesktopProfilePatchWriter(home, profile, async () => {
     assert.equal(await activateRuntimeSkin(home), 'FILE_LOCK_TIMEOUT')
+    for (const path of [join(profile, 'package.json'), join(home, 'cordis.patch.yml'), patch]) {
+      assert.equal(await readFile(path + '.lock', 'utf8'), String(process.pid) + '\n')
+    }
     assert.equal(await readFile(patch, 'utf8'), original)
     await writeFile(patch, updated)
   })
@@ -203,6 +227,39 @@ for (const preserveLiveLock of [false, true]) {
     assert.match(await readFile(patch, 'utf8'), /id: solarized/u)
   })
 }
+
+
+test('a Runtime retry clears exited market locks before any Home publication record exists', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-market-lock-before-journal-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const profile = 'secondary'
+  const dir = join(home, 'profiles', profile)
+  const patch = join(dir, 'cordis.patch.yml')
+  const active = join(home, 'skin-center-active.json')
+  const manifest = join(dir, 'package.json')
+  const journal = join(home, HOME_PATCH_PUBLICATION_FILENAME)
+  const priorProfile = '- id: saved-plugin\n  disabled: true\n'
+  const priorActive = JSON.stringify({ active: 'blue-fantasy', initialized: true, background: { blur: 7 } })
+  await fs.mkdir(dir, { recursive: true })
+  await writeFile(patch, priorProfile)
+  await writeFile(active, priorActive)
+  await writeFile(manifest, JSON.stringify({ dependencies: { 'dsh-solarized': '1.0.0' } }))
+
+  assert.equal(await activateRuntimeSkin(home, 'before-journal', profile), 'interrupted')
+  await assert.rejects(readFile(journal), { code: 'ENOENT' })
+  assert.equal(await readFile(patch, 'utf8'), priorProfile)
+  assert.equal(await readFile(active, 'utf8'), priorActive)
+  const locks = [manifest, join(home, 'cordis.patch.yml'), patch].map(path => path + '.lock')
+  const holders = await Promise.all(locks.map(path => readFile(path, 'utf8')))
+  assert.match(holders[0], /^\d+\n$/u)
+  assert.ok(holders.every(pid => pid === holders[0]))
+  assert.notEqual(holders[0], String(process.pid) + '\n')
+
+  assert.deepEqual((await activateRuntimeSkin(home, '', profile, 'retry')).split(/\r?\n/u), ['FILE_LOCK_TIMEOUT', 'activated'])
+  for (const path of [...locks, journal]) await assert.rejects(readFile(path), { code: 'ENOENT' })
+  assert.match(await readFile(patch, 'utf8'), /id: solarized/u)
+  assert.deepEqual(JSON.parse(await readFile(active, 'utf8')), { active: null, initialized: true, background: { blur: 7 } })
+})
 
 test('a Profile mutation receives its rollback handle despite errors releasing all three locks', async t => {
   const fixture = await migrationFixture(t)

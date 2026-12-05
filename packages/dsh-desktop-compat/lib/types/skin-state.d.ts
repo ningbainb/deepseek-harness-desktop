@@ -14,6 +14,7 @@ export interface DesktopSkinStateFace {
 export declare class DesktopSkinStateStore implements DesktopSkinStateFace {
     readonly home: string;
     readonly profile: string;
+    private readonly pendingLockRecoveries;
     constructor(home?: string, profile?: string);
     private get profileDir();
     private get patchPath();

@@ -160,6 +160,11 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'sdk-file-lock-recovery.mjs',
+    source: 'shared/host/sdk-file-lock-recovery.mjs',
+    targets: ['apps/dsh-desktop/src/sdk-file-lock-recovery.mjs', 'packages/dsh-desktop-compat/src/sdk-file-lock-recovery.mjs'],
+  },
+  {
     file: 'file-lock-receipt.mjs',
     source: 'shared/host/file-lock-receipt.mjs',
     targets: ['apps/dsh-desktop/src/file-lock-receipt.mjs', 'packages/dsh-desktop-compat/src/file-lock-receipt.mjs'],
