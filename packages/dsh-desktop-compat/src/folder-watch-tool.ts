@@ -1,4 +1,4 @@
-import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
+import { DESKTOP_PROFILE_NAME, desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { watch } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -26,7 +26,7 @@ export function registerFolderWatcher(ctx: Context): () => void {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return () => {}
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   const rules = new FolderWatchRules(
-    join(home, 'profiles', profile, 'state', 'task-board', 'folder-watch.json'),
+    join(desktopProfileDirectory(home, profile), 'state', 'task-board', 'folder-watch.json'),
     async (owner, workspaceId) => {
       if (!desktopWorkspaceAllowed(ctx, owner, workspaceId)) return undefined
       const workspace = ctx.workspaceRegistry.get(workspaceId as WorkspaceId)

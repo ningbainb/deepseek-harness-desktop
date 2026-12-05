@@ -1,4 +1,4 @@
-import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
+import { DESKTOP_PROFILE_NAME, desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { symbols, type Context } from '@deepseek-ai/cordis'
@@ -55,7 +55,7 @@ export function registerWebChangeWatcher(ctx: Context, runtime?: { fetcher: Publ
   const ticksIdentity = serviceIdentity(ticks)
   let active = true
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
-  const rules = new WebChangeWatchRules(join(home, 'profiles', profile, 'state', 'task-board', 'web-change-watch.json'), fetcher, owner => {
+  const rules = new WebChangeWatchRules(join(desktopProfileDirectory(home, profile), 'state', 'task-board', 'web-change-watch.json'), fetcher, owner => {
     if (!active || (!runtime && (serviceIdentity(get<PublicWebWatchFetch>('publicWebWatchFetch')) !== fetcherIdentity
       || serviceIdentity(get<HostTicks>('taskBoardHostTicks')) !== ticksIdentity))) return false
     const authority = get<DesktopOwner>('userScope')

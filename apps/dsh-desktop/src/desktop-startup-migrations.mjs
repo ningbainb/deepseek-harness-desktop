@@ -1,3 +1,4 @@
+import { desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { withWritableFileLock, writePrivateJson } from './atomic-write-adapter.mjs'
@@ -75,7 +76,7 @@ export function createDesktopStartupMigrations(migrations, log = () => {}) {
   }
 
   async function finishRollback(markers, pending) {
-    await withDesktopProfilePatchWriter(home, join(home, 'profiles', 'desktop'), async () => {
+    await withDesktopProfilePatchWriter(home, desktopProfileDirectory(home), async () => {
       // Every layer covers settings.yaml. Validate all remaining backups before writing live files.
       const restores = await plan(markers, (migration, marker) => migration.prepareRollback(marker))
       if (!pending) await writePrivateJson(rollbackPath, { version: 1, markers })

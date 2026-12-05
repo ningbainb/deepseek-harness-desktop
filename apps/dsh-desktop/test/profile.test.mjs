@@ -13,6 +13,7 @@ import { composeEntries } from '../src/skill-market-sdk-adapter.mjs'
 import { replaceMarketSkinState } from '../src/desktop-market-skin-state.mjs'
 import { runtimeEntryPath } from '../src/runtime-controller.mjs'
 import { desktopFamilyPackage, desktopPackageAliases } from '../src/desktop-package-identity.mjs'
+import { desktopCandidateProfileName } from '../src/desktop-profile-identity.mjs'
 import { RestoreProfileConflict } from '../src/profile-files.mjs'
 import { withFileLock } from '../src/atomic-write-adapter.mjs'
 import { readQqBotPatchEnabled, setQqBotProfileEnabled } from '../src/extensions/qqbot.mjs'
@@ -692,8 +693,29 @@ test('profile mode names are bounded and repair mode has its own managed directo
       ensureDesktopProfile({ dshHome, packageRoots: new Map(), mode: 'isolated' }),
       /profile mode/u,
     )
+    for (const mode of ['builtins', 'repair']) {
+      await assert.rejects(
+        ensureDesktopProfile({ dshHome, packageRoots: new Map(), mode, profileName: 'desktop' }),
+        /managed fallback profile name cannot be overridden/u,
+      )
+    }
   } finally {
     await rm(dshHome, { recursive: true, force: true })
+  }
+})
+
+test('repair candidate fingerprints name an isolated full profile on disk', async t => {
+  const dshHome = await mkdtemp(join(tmpdir(), 'dsh-desktop-profile-candidate-'))
+  t.after(() => rm(dshHome, { recursive: true, force: true }))
+  const fingerprint = '0123456789abcdef'.repeat(4)
+  const profileName = desktopCandidateProfileName(fingerprint)
+  assert.equal(profileName, 'desktop-candidate-0123456789abcdef')
+  const result = await ensureDesktopProfile({ dshHome, packageRoots: new Map(), mode: 'full', profileName })
+  assert.equal(result.profileDir, join(dshHome, 'profiles', 'desktop-candidate-0123456789abcdef'))
+  assert.deepEqual(result.manifest.dsh.profile.bundles, BUILTIN_BUNDLES)
+  await assert.rejects(readFile(join(dshHome, 'profiles', 'desktop', 'package.json')), { code: 'ENOENT' })
+  for (const invalid of [fingerprint.slice(0, 15), fingerprint.toUpperCase(), '../' + fingerprint]) {
+    assert.throws(() => desktopCandidateProfileName(invalid), /candidate profile name is invalid/u)
   }
 })
 

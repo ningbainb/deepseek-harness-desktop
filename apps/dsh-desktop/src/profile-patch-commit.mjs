@@ -1,7 +1,7 @@
 import { lstat, rm } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { runOrderedFileTransaction, withFileLock, writeFileAtomic, writePrivateJson } from './atomic-write-adapter.mjs'
-import { isDesktopProfileName } from './desktop-profile-identity.mjs'
+import { desktopProfileDirectory, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import {
   HOME_PATCH_PUBLICATION_FILENAME as journalFilename, PROFILE_PATCH_FILENAME as patchFilename, SKIN_CENTER_ACTIVE_FILENAME,
   isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest as digest,
@@ -113,7 +113,7 @@ async function recoverMarketSelection(dshHome, profile, journal, publication) {
 async function recoverPublication(dshHome, home, journal) {
   const publication = await readPublication(journal)
   if (publication === undefined) return false
-  const profileDir = join(dshHome, 'profiles', publication.profile)
+  const profileDir = desktopProfileDirectory(dshHome, publication.profile)
   // A live manifest holder can be waiting for Home in the opposite order.
   await recoverExitedFileLock(join(profileDir, 'package.json'), withFileLock)
   return runOrderedFileTransaction(join(profileDir, patchFilename), async profile => {

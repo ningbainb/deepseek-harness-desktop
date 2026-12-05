@@ -1,3 +1,4 @@
+import { desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { readFileIfPresent, readJsonIfPresent } from './read-file-if-present.mjs'
 import { writeFileAtomic } from './atomic-write-adapter.mjs'
 import { withDesktopProfilePatchWriter } from './profile-patch-commit.mjs'
@@ -232,7 +233,7 @@ export class WebProfileMigrationService {
     }
     this.dshHome = dshHome
     this.webProfileDir = join(dshHome, 'profiles', 'web')
-    this.desktopProfileDir = join(dshHome, 'profiles', 'desktop')
+    this.desktopProfileDir = desktopProfileDirectory(dshHome)
     this.pluginManager = pluginManager
     this.now = now
     this.plans = new Map()

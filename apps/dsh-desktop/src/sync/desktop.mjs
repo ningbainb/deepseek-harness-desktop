@@ -6,6 +6,7 @@ import {
   isDesktopWorkspaceFileOpenToken,
 } from '@ningbainb/dsh-desktop-compat/workspace-file-open-policy'
 import { DESKTOP_SURFACES } from '../desktop-contract.mjs'
+import { DESKTOP_PROFILE_NAME } from '../desktop-profile-identity.mjs'
 import { desktopRuntimeEndpoint, desktopRuntimeOrigin } from '../runtime-origin.mjs'
 import { isRecord, SyncError } from './envelope.mjs'
 import { EncryptedSyncService } from './service.mjs'
@@ -71,7 +72,7 @@ export function registerDesktopEncryptedSync({ ipcMain, BrowserWindow, dialog, s
     const status = runtime?.status
     const profile = runtime?.profileName
     const origin = desktopRuntimeOrigin(status?.url, { loopbackOnly: true })
-    if (profile !== 'desktop' || status?.state !== 'ready' || !origin
+    if (profile !== DESKTOP_PROFILE_NAME || status?.state !== 'ready' || !origin
       || desktopRuntimeOrigin(event.senderFrame.url, { loopbackOnly: true }) !== origin) throw unavailable()
     const home = getHome()
     return { runtime, pid: status.pid, url: status.url, profile, home, origin, sessionId,

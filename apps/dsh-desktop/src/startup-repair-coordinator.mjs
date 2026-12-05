@@ -1,7 +1,4 @@
-const PROFILE_MODES = Object.freeze({
-  desktop: 'full',
-  'desktop-builtins': 'builtins',
-})
+import { MANAGED_DESKTOP_PROFILE_NAMES } from './desktop-profile-identity.mjs'
 
 function assertProvider(provider, profileName) {
   if (
@@ -70,8 +67,9 @@ export class StartupRepairCoordinator {
     return this.operation
   }
 
-  async #provider(profileName) {
-    const provider = await this.createProvider({ profileName, mode: PROFILE_MODES[profileName] })
+  async #provider(mode) {
+    const profileName = MANAGED_DESKTOP_PROFILE_NAMES[mode]
+    const provider = await this.createProvider({ profileName, mode })
     return assertProvider(provider, profileName)
   }
 
@@ -172,7 +170,7 @@ export class StartupRepairCoordinator {
   }
 
   async #startBuiltins(full, { fullAttempts, rollbackFailed = false, recoveryBlocked = false }) {
-    const builtins = await this.#provider('desktop-builtins')
+    const builtins = await this.#provider('builtins')
     if (builtins.dshHome !== full.dshHome) {
       throw new Error('fallback Runtime must use the same DSH Home')
     }
@@ -206,7 +204,7 @@ export class StartupRepairCoordinator {
   }
 
   async #run({ builtinsOnly }) {
-    const full = await this.#provider('desktop')
+    const full = await this.#provider('full')
     if (builtinsOnly) {
       return this.#startBuiltins(full, { fullAttempts: 0, recoveryBlocked: true })
     }

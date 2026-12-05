@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import { appendDisabledMarketSkinRows, isMarketSkinId, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
-import { DESKTOP_PROFILE_NAME, isDesktopProfileName } from './desktop-profile-identity.mjs'
+import { DESKTOP_PROFILE_NAME, desktopProfileDirectory, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import {
   HOME_PATCH_PUBLICATION_FILENAME, PROFILE_PATCH_FILENAME, SKIN_CENTER_ACTIVE_FILENAME,
   isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest,
@@ -128,7 +128,7 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
     this.profile = profile
   }
 
-  private get profileDir(): string { return join(this.home, 'profiles', this.profile) }
+  private get profileDir(): string { return desktopProfileDirectory(this.home, this.profile) }
   private get patchPath(): string { return join(this.profileDir, PROFILE_PATCH_FILENAME) }
   private get manifestPath(): string { return join(this.profileDir, 'package.json') }
 

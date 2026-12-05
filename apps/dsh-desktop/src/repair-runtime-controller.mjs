@@ -1,5 +1,6 @@
 import { lstat, readFile } from 'node:fs/promises'
 import { dirname, isAbsolute, resolve } from 'node:path'
+import { MANAGED_DESKTOP_PROFILE_NAMES } from './desktop-profile-identity.mjs'
 
 const RESULT_STATUSES = new Set(['candidate-ready', 'model-unavailable', 'failed', 'timed-out'])
 
@@ -103,7 +104,7 @@ export class RepairRuntimeController {
     const paths = assertIncidentPaths(jobPath, resultPath)
     await this.ensureProfile()
     const controller = this.createController({
-      profileName: 'desktop-repair',
+      profileName: MANAGED_DESKTOP_PROFILE_NAMES.repair,
       preferredPort: 0,
       patchFiles: [],
       environment: Object.freeze({

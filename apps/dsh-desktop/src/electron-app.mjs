@@ -152,7 +152,7 @@ import { ProductTelemetryClient } from './telemetry-client.mjs'
 import { resolveTelemetryEndpoint } from './telemetry-config.mjs'
 import { normalizeProductContext } from './telemetry-events.mjs'
 import { parseValueModeRuntimeTelemetryLine } from './value-mode-telemetry.mjs'
-import { isDesktopProfileName } from './desktop-profile-identity.mjs'
+import { DESKTOP_PROFILE_NAME, MANAGED_DESKTOP_PROFILE_NAMES, desktopCandidateProfileName, desktopProfileDirectory, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { DEFAULT_STARTUP_TIMEOUT_MS, DshRuntimeController, resolveDesktopRuntimeHost } from './runtime-controller.mjs'
 import { ActiveRuntimeProvider, DshRuntimeProvider, RUNTIME_PROVIDER_ID } from './runtime-provider.mjs'
 import {
@@ -726,7 +726,7 @@ export async function startElectronApp(metadata) {
     userData,
     forbidden: app.isPackaged ? [dirname(app.getPath('exe')), process.resourcesPath] : [dirname(SOURCE_DIR)],
     available: () => runtimeProvider?.status?.state === 'ready',
-    requiredReadiness: () => runtimeProvider.profileName === 'desktop' ? 'ready-full' : 'ready-builtins',
+    requiredReadiness: () => runtimeProvider.profileName === DESKTOP_PROFILE_NAME ? 'ready-full' : 'ready-builtins',
     choose: async home => {
       const result = await dialog.showOpenDialog(mainWindow, {
         title: '选择数据迁移目录', defaultPath: home, properties: ['openDirectory', 'createDirectory'],
@@ -888,7 +888,7 @@ export async function startElectronApp(metadata) {
     if (completedInAppUpdate.update) void logStore.append(`[update-diagnostic] ${JSON.stringify({ ...completedInAppUpdate.update, phase: 'completed', stage: 'complete', timestamp: new Date().toISOString() })}`).catch(() => {})
   }
 
-  const desktopProfileDir = join(dshHome, 'profiles', 'desktop')
+  const desktopProfileDir = desktopProfileDirectory(dshHome)
   const primaryRuntimeBinDirectory = join(userData, 'runtime-bin')
   let latestStartupAttempt
   let repairAvailabilityReason
@@ -1522,7 +1522,7 @@ export async function startElectronApp(metadata) {
       }
       if ((mode === 'builtins' || mode === 'repair') && !isDesktopProfileWriteConflict(error)) {
         await logStore.append(`[startup] profile init for ${mode} failed: ${error.message}; attempting clean rebuild`).catch(() => {})
-        const targetProfileDir = join(dshHome, 'profiles', mode === 'repair' ? 'desktop-repair' : 'desktop-builtins')
+        const targetProfileDir = desktopProfileDirectory(dshHome, MANAGED_DESKTOP_PROFILE_NAMES[mode])
         const corruptedBackup = `${targetProfileDir}.corrupt-${Date.now()}`
         try {
           await rename(targetProfileDir, corruptedBackup).catch(() => {})
@@ -1863,13 +1863,13 @@ export async function startElectronApp(metadata) {
         },
       }),
     }
-  const rawRuntimeController = createPrimaryRuntimeController('desktop')
-  const builtinsRuntimeController = createPrimaryRuntimeController('desktop-builtins')
+  const rawRuntimeController = createPrimaryRuntimeController(DESKTOP_PROFILE_NAME)
+  const builtinsRuntimeController = createPrimaryRuntimeController(MANAGED_DESKTOP_PROFILE_NAMES.builtins)
   const fullRuntimeProvider = new DshRuntimeProvider({
     controller: rawRuntimeController,
     ensureProfile,
     dshHome,
-    profileName: 'desktop',
+    profileName: DESKTOP_PROFILE_NAME,
     upstreamVersion: runtimeVersion,
     desktopVersion,
     runtimeIdentity,
@@ -1880,7 +1880,7 @@ export async function startElectronApp(metadata) {
     controller: builtinsRuntimeController,
     ensureProfile: () => ensureProfileForMode('builtins'),
     dshHome,
-    profileName: 'desktop-builtins',
+    profileName: MANAGED_DESKTOP_PROFILE_NAMES.builtins,
     upstreamVersion: runtimeVersion,
     desktopVersion,
     runtimeIdentity,
@@ -1889,7 +1889,7 @@ export async function startElectronApp(metadata) {
   })
   runtimeProvider = new ActiveRuntimeProvider({
     providers: [fullRuntimeProvider, builtinsRuntimeProvider],
-    activeProfileName: 'desktop',
+    activeProfileName: DESKTOP_PROFILE_NAME,
   })
   lanGateway = new DesktopLanGateway({
     store: lanGatewayStore,
@@ -2575,12 +2575,12 @@ export async function startElectronApp(metadata) {
   const preflightFeatureMutation = async (feature) => {
     const audit = await auditFullProfileIntegrity()
     const activeProfile = runtimeProvider.profileName
-    if (activeProfile === 'desktop' && runtimeProvider.status?.state === 'ready' && audit.status === 'healthy') return
+    if (activeProfile === DESKTOP_PROFILE_NAME && runtimeProvider.status?.state === 'ready' && audit.status === 'healthy') return
     const safeFeature = ['agent-team', 'browser', 'computer'].includes(feature) ? feature : 'unknown'
     const reason = typeof audit.reasonCode === 'string' && /^[A-Z][A-Z0-9_]{0,79}$/u.test(audit.reasonCode)
       ? audit.reasonCode
       : 'UNKNOWN'
-    await logStore.append(`[features] ${safeFeature} switch deferred profile=${activeProfile === 'desktop' ? 'full' : 'fallback'} audit=${audit.status} reason=${reason}`).catch(() => {})
+    await logStore.append(`[features] ${safeFeature} switch deferred profile=${activeProfile === DESKTOP_PROFILE_NAME ? 'full' : 'fallback'} audit=${audit.status} reason=${reason}`).catch(() => {})
     const error = new Error('插件环境尚未就绪，请先到拓展坞的「诊断与恢复」修复插件环境，再重试开关。当前运行不会被中断。')
     error.code = 'FEATURE_MUTATION_REPAIR_REQUIRED'
     throw error
@@ -2854,11 +2854,8 @@ export async function startElectronApp(metadata) {
     }),
   })
   const createCandidateProbe = async ({ fingerprint, staged }) => {
-    const candidateProfileName = `desktop-candidate-${fingerprint.slice(0, 16)}`
-    if (!/^desktop-candidate-[a-f0-9]{16}$/u.test(candidateProfileName)) {
-      throw new Error('candidate profile name is invalid')
-    }
-    const candidateProfileDir = join(dshHome, 'profiles', candidateProfileName)
+    const candidateProfileName = desktopCandidateProfileName(fingerprint)
+    const candidateProfileDir = desktopProfileDirectory(dshHome, candidateProfileName)
     const cleanup = async () => rm(candidateProfileDir, { recursive: true, force: true })
     await cleanup()
     await ensureDesktopProfile({

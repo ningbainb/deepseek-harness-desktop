@@ -36,12 +36,16 @@ function fakeProvider({ profileName, dshHome = 'C:\\same-home', failures = 0, ca
 test('full startup retries once then reaches same-home builtins without a model', async () => {
   const calls = []
   const states = []
+  const providerRequests = []
   const full = fakeProvider({ profileName: 'desktop', failures: 2, calls })
   const builtins = fakeProvider({ profileName: 'desktop-builtins', calls })
   const providers = new Map([[full.profileName, full], [builtins.profileName, builtins]])
   let repairCalls = 0
   const coordinator = new StartupRepairCoordinator({
-    createProvider: ({ profileName }) => providers.get(profileName),
+    createProvider: (request) => {
+      providerRequests.push(request)
+      return providers.get(request.profileName)
+    },
     canRepair: async () => false,
     runRepair: async () => { repairCalls += 1; return { status: 'unavailable' } },
     publishState: (state) => states.push(state),
@@ -52,6 +56,10 @@ test('full startup retries once then reaches same-home builtins without a model'
   assert.equal(result.state, 'ready-builtins')
   assert.equal(result.provider, builtins)
   assert.equal(full.dshHome, builtins.dshHome)
+  assert.deepEqual(providerRequests, [
+    { profileName: 'desktop', mode: 'full' },
+    { profileName: 'desktop-builtins', mode: 'builtins' },
+  ])
   assert.deepEqual(calls, [
     ['ensure', 'desktop'],
     ['start', 'desktop'],

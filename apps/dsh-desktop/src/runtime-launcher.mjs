@@ -28,7 +28,7 @@ import {
   RUNTIME_PIPE_TOKEN_ENV,
 } from './runtime-pipe.mjs'
 import { createDesktopPipeSessionCookie, installLegacyConnectionAdmission, mergeDesktopPipeCookies, openDesktopPipeWebSocket } from './runtime-cookie.mjs'
-import { isDesktopProfileName } from './desktop-profile-identity.mjs'
+import { DESKTOP_PROFILE_NAME, desktopProfileDirectory, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { desktopLocalPath } from './desktop-remote-path.mjs'
 import {
   consumeRuntimeShutdownControl, listenRuntimeShutdownControl, WINDOWS_RUNTIME_CLEANUP_TIMEOUT_MS,
@@ -229,14 +229,14 @@ async function run() {
   process.env.DSH_CLIENT_VERSION ??= require('../package.json').version
 
   const communityAvailable = process.env.DSH_DESKTOP_COMMUNITY_TELEMETRY_AVAILABLE === '1'
-  const initialPrivacy = invocation.dumpConfig || invocation.profile !== 'desktop'
+  const initialPrivacy = invocation.dumpConfig || invocation.profile !== DESKTOP_PROFILE_NAME
     ? readProjectedPrivacyPolicy(dshHome, communityAvailable) : await initializeRuntimePrivacyPolicy(dshHome, communityAvailable)
   const { environment, baseline: launchBaseline } = loadPrivacyLaunchEnvironment(process.env, initialPrivacy.config, () => loadLayeredEnv(NAME))
   const releaseProxy = await installProxyFromEnvironment(environment, message => {
     process.stderr.write(`${NAME}: ${message}\n`)
   })
-  const releaseWorkshop = invocation.profile === 'desktop' ? installDesktopWorkshopIndexFetch() : undefined
-  const releaseContextPrices = invocation.profile === 'desktop' ? installDesktopContextPriceCatalogFetch() : undefined
+  const releaseWorkshop = invocation.profile === DESKTOP_PROFILE_NAME ? installDesktopWorkshopIndexFetch() : undefined
+  const releaseContextPrices = invocation.profile === DESKTOP_PROFILE_NAME ? installDesktopContextPriceCatalogFetch() : undefined
   const privacy = invocation.dumpConfig ? undefined : await createDesktopPrivacyService(dshHome, initialPrivacy, communityAvailable, launchBaseline, url => {
     const route = proxyRouteFor(url)
     return route.proxied ? route.proxy : undefined
@@ -244,7 +244,7 @@ async function run() {
   const adaptPrivacy = patches => adaptDesktopPrivacyPatches(patches, privacy?.getConfig() ?? initialPrivacy.config, composeEntries, launchBaseline)
   const disposeProxy = async () => { await privacy?.close(); releaseContextPrices?.(); releaseWorkshop?.(); await releaseProxy() }
   markStartup('environment')
-  const profileDir = join(dshHome, 'profiles', invocation.profile)
+  const profileDir = desktopProfileDirectory(dshHome, invocation.profile)
   const installAnchor = resolveInstallAnchor(invocation.dshCliPath)
   const runtimeManifest = JSON.parse(readFileSync(installAnchor, 'utf8'))
   process.env.DSH_DESKTOP_EMBEDDED_RUNTIME_VERSION = runtimeManifest.version
@@ -383,7 +383,7 @@ async function run() {
       if (pipeIdentity !== undefined) hostCtx.provide('desktopAgentInbox', true)
       hostCtx.provide(DSH_LAUNCH_ENVIRONMENT_KEY, environment)
       await hostCtx.plugin(PluginPackages, { resolution })
-      if (invocation.profile === 'desktop') installDesktopWorkshopInventory(hostCtx, profile.dir)
+      if (invocation.profile === DESKTOP_PROFILE_NAME) installDesktopWorkshopInventory(hostCtx, profile.dir)
       installLegacyConnectionAdmission(hostCtx)
       installDesktopSubagentListCompatibility(hostCtx)
       installDesktopMarketTeamCompatibility(hostCtx)

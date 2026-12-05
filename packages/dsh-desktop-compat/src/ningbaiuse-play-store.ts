@@ -1,4 +1,4 @@
-import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
+import { DESKTOP_PROFILE_NAME, desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { createHmac, randomUUID } from 'node:crypto'
 import { link, lstat, mkdir, open, opendir, rename, unlink } from 'node:fs/promises'
 import type { BigIntStats } from 'node:fs'
@@ -154,7 +154,7 @@ export class NingbaiusePlayStore {
   constructor(root?: string) {
     const profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return
-    this.root = root ?? join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'profiles', profile, 'state', 'ningbaiuse')
+    this.root = root ?? join(desktopProfileDirectory(process.env.DSH_HOME ?? join(homedir(), '.dsh'), profile), 'state', 'ningbaiuse')
   }
 
   private folder(scope: string): string {

@@ -266,6 +266,8 @@
 
 188. Desktop Profile 名称格式和默认名由共享的 `desktop-profile-identity.mjs` 持有。Profile 创建、补丁恢复、Runtime 调用、实际启动器、Provider 和兼容皮肤写入使用同一校验。诊断导出继续先去除首尾空白，再决定是否保留字段。启动事件按原值校验并回退到 `unknown`。安装器只确认符合小写命令行格式的旧进程，属于独立的进程归属判断。
 
+189. `desktop-profile-identity.mjs` 持有当前完整、内置回退、修复 Profile 的名称、数据目录和临时候选命名。启动协调器按运行模式取得 Profile，建档、Runtime 装载和恢复入口共用目录规则。迁移快照、旧 Home 识别和安装前预检保留各自已发布路径契约。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

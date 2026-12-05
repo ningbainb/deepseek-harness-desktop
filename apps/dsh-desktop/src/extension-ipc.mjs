@@ -1,3 +1,4 @@
+import { desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { lstat, mkdir, readFile, readdir, rename, rm, statfs, writeFile } from 'node:fs/promises'
 import { parse, stringify } from 'yaml'
 import { basename, dirname, extname, join } from 'node:path'
@@ -1057,13 +1058,13 @@ export function registerExtensionIpc({
     return shell.openPath(root)
   })
   handleExtension('extensions:profile-dir-open', async () => {
-    const profileDir = join(dshHome, 'profiles', 'desktop')
+    const profileDir = desktopProfileDirectory(dshHome)
     await mkdir(profileDir, { recursive: true })
     return shell.openPath(profileDir)
   })
   handleExtension('extensions:logs-open', () => openLogs())
   handleExtension('extensions:profile-reset-preview', async () => {
-    const profileDir = join(dshHome, 'profiles', 'desktop')
+    const profileDir = desktopProfileDirectory(dshHome)
     return createProfileResetPreview(profileDir, Date.now(), getProfileResetAvailableBytes)
   })
   const preserveProfileConfiguration = async (backupDir, profileDir) => {
@@ -1152,7 +1153,7 @@ export function registerExtensionIpc({
       throw new TypeError('invalid profile reset preview')
     }
     const timestamp = requestedTimestamp ?? Date.now()
-    const profileDir = join(dshHome, 'profiles', 'desktop')
+    const profileDir = desktopProfileDirectory(dshHome)
     const preview = await createProfileResetPreview(profileDir, timestamp, getProfileResetAvailableBytes)
     if (!preview.spaceSufficient) {
       throw new Error(`desktop profile reset requires ${preview.requiredFreeBytes} free bytes but only ${preview.availableBytes} are available`)

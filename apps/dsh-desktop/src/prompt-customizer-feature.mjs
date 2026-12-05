@@ -1,3 +1,4 @@
+import { desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
@@ -73,7 +74,7 @@ function replaceChecked(path, next, expected) {
 export function createPromptCustomizerFeature({ dshHome, runMutation, verifyHealth, stopRuntime } = {}) {
   if (typeof dshHome !== 'string' || !isAbsolute(dshHome) || typeof runMutation !== 'function'
     || typeof verifyHealth !== 'function' || typeof stopRuntime !== 'function') throw new TypeError('invalid P2 feature arguments')
-  const profileDir = join(dshHome, 'profiles', 'desktop')
+  const profileDir = desktopProfileDirectory(dshHome)
   const manifestPath = join(profileDir, 'package.json')
   const patchPath = join(profileDir, 'cordis.patch.yml')
   const readState = async () => {

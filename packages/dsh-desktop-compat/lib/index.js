@@ -392,6 +392,15 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 		}
 	});
 }
+const DESKTOP_PROFILE_NAME = Object.freeze({
+	full: "desktop",
+	builtins: "desktop-builtins",
+	repair: "desktop-repair"
+}).full;
+/** @param {string} home @param {string} [name] */
+function desktopProfileDirectory(home, name = DESKTOP_PROFILE_NAME) {
+	return join(home, "profiles", name);
+}
 /** @param {unknown} name */
 function isDesktopProfileName(name) {
 	return typeof name === "string" && /^[a-z0-9][a-z0-9._-]{0,63}$/iu.test(name);
@@ -1155,7 +1164,7 @@ function createPersonalRoutineWorkspaceResolver(ctx) {
 	return async (owner) => {
 		const authority = getService(ctx, "userScope");
 		if (authority?.availabilityState() !== "ready" || authority.localPrincipal().id !== owner) return void 0;
-		const profile = process.env.DSH_PROFILE ?? "desktop";
+		const profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME;
 		if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return void 0;
 		const home = process.env.DSH_HOME ?? join(homedir(), ".dsh");
 		const key = createHash("sha256").update(profile).update("\0").update(owner).digest("hex");
@@ -1272,9 +1281,9 @@ function registerPersonalRoutineTool(ctx) {
 const NAME = "watcher_folder_rule";
 const stateWatch = new WorkspaceWatchRegistry((path, _options, listener) => watch(path, { persistent: false }, listener));
 function registerFolderWatcher(ctx) {
-	const profile = process.env.DSH_PROFILE ?? "desktop";
+	const profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME;
 	if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return () => {};
-	const rules = new FolderWatchRules(join(process.env.DSH_HOME ?? join(homedir(), ".dsh"), "profiles", profile, "state", "task-board", "folder-watch.json"), async (owner, workspaceId) => {
+	const rules = new FolderWatchRules(join(desktopProfileDirectory(process.env.DSH_HOME ?? join(homedir(), ".dsh"), profile), "state", "task-board", "folder-watch.json"), async (owner, workspaceId) => {
 		if (!desktopWorkspaceAllowed(ctx, owner, workspaceId)) return void 0;
 		const workspace = ctx.workspaceRegistry.get(workspaceId);
 		return workspace !== void 0 && await workspace.status() === "ok" ? workspace.path : void 0;
@@ -1801,12 +1810,12 @@ function registerWebChangeWatcher(ctx, runtime) {
 	const get = (name) => ctx.get(name, false);
 	const fetcher = runtime?.fetcher ?? get("publicWebWatchFetch");
 	const ticks = runtime?.ticks ?? get("taskBoardHostTicks");
-	const profile = process.env.DSH_PROFILE ?? "desktop";
+	const profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME;
 	if (!fetcher || !ticks || !get("approval") || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return () => {};
 	const fetcherIdentity = serviceIdentity(fetcher);
 	const ticksIdentity = serviceIdentity(ticks);
 	let active = true;
-	const rules = new WebChangeWatchRules(join(process.env.DSH_HOME ?? join(homedir(), ".dsh"), "profiles", profile, "state", "task-board", "web-change-watch.json"), fetcher, (owner) => {
+	const rules = new WebChangeWatchRules(join(desktopProfileDirectory(process.env.DSH_HOME ?? join(homedir(), ".dsh"), profile), "state", "task-board", "web-change-watch.json"), fetcher, (owner) => {
 		if (!active || !runtime && (serviceIdentity(get("publicWebWatchFetch")) !== fetcherIdentity || serviceIdentity(get("taskBoardHostTicks")) !== ticksIdentity)) return false;
 		const authority = get("userScope");
 		if (authority?.availabilityState() !== "ready" || authority.localPrincipal().id !== owner) return false;
@@ -4054,12 +4063,12 @@ function publishMarketSelection(patchPath, patchBefore, patchAfter, activePath, 
 var DesktopSkinStateStore = class {
 	home;
 	profile;
-	constructor(home = process.env.DSH_HOME ?? join(homedir(), ".dsh"), profile = process.env.DSH_PROFILE ?? "desktop") {
+	constructor(home = process.env.DSH_HOME ?? join(homedir(), ".dsh"), profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME) {
 		this.home = home;
 		this.profile = profile;
 	}
 	get profileDir() {
-		return join(this.home, "profiles", this.profile);
+		return desktopProfileDirectory(this.home, this.profile);
 	}
 	get patchPath() {
 		return join(this.profileDir, PROFILE_PATCH_FILENAME);
@@ -6676,9 +6685,9 @@ var NingbaiusePlayStore = class {
 	root;
 	writes = /* @__PURE__ */ new Map();
 	constructor(root) {
-		const profile = process.env.DSH_PROFILE ?? "desktop";
+		const profile = process.env.DSH_PROFILE ?? DESKTOP_PROFILE_NAME;
 		if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u.test(profile)) return;
-		this.root = root ?? join(process.env.DSH_HOME ?? join(homedir(), ".dsh"), "profiles", profile, "state", "ningbaiuse");
+		this.root = root ?? join(desktopProfileDirectory(process.env.DSH_HOME ?? join(homedir(), ".dsh"), profile), "state", "ningbaiuse");
 	}
 	folder(scope) {
 		if (!this.root) throw new Error("Replay storage is unavailable.");

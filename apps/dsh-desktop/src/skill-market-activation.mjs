@@ -1,3 +1,4 @@
+import { desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -73,7 +74,7 @@ function replaceChecked(path, bytes, expected) {
   })
 }
 
-export function createSkillMarketActivation({ dshHome, profileDir = join(dshHome, 'profiles', 'desktop'), agentsHome,
+export function createSkillMarketActivation({ dshHome, profileDir = desktopProfileDirectory(dshHome), agentsHome,
   runtimeCwd = process.cwd(), runMutation, verifyHealth, stopRuntime } = {}) {
   if (typeof dshHome !== 'string' || !isAbsolute(dshHome) || typeof runMutation !== 'function'
     || typeof verifyHealth !== 'function' || typeof stopRuntime !== 'function') throw new TypeError('invalid market activation service arguments')

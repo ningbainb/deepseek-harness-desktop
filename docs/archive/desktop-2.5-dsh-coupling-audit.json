@@ -8889,13 +8889,13 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "operation": "ensureDesktopProfile",
-      "count": 81
+      "count": 83
     },
     {
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/profile.test.mjs",
       "operation": "profileDir",
-      "count": 152
+      "count": 153
     },
     {
       "category": "profile-home",

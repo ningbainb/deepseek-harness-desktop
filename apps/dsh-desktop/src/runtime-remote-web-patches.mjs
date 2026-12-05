@@ -1,5 +1,6 @@
 import { composeEntries } from '@deepseek-ai/dsh-app-boot'
 import { canonicalDesktopPackage } from './desktop-package-identity.mjs'
+import { DESKTOP_PROFILE_NAME } from './desktop-profile-identity.mjs'
 
 export { composeEntries }
 
@@ -10,7 +11,7 @@ const family = '@ningbainb/dsh-remote-web-ui'
 /** Keep the original profile row, enable switch and options. The SDK discovers
  * the native browser half only for a Loader entry that names the family package. */
 export function adaptDesktopRemoteWebPatches(patches, profile) {
-  if (profile !== 'desktop') return patches
+  if (profile !== DESKTOP_PROFILE_NAME) return patches
   const flat = entries => entries.flatMap(row => row.group && Array.isArray(row.config) ? [row, ...flat(row.config)] : [row])
   const entries = flat(composeEntries(patches, () => {}))
   const remote = entries.find(row => row.id === rowId)

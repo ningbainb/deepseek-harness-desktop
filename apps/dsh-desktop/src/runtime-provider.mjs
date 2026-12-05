@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events'
 import { isAbsolute, join } from 'node:path'
-import { DESKTOP_PROFILE_NAME, isDesktopProfileName } from './desktop-profile-identity.mjs'
+import { DESKTOP_PROFILE_NAME, desktopProfileDirectory, isDesktopProfileName } from './desktop-profile-identity.mjs'
 
 export const RUNTIME_PROVIDER_ID = 'dsh-cli-provider-v1'
 export const RUNTIME_PROVIDER_API_VERSION = 2
@@ -222,7 +222,7 @@ export class DshRuntimeProvider {
   }
 
   resolveProfilePaths() {
-    const profileDir = join(this.dshHome, 'profiles', this.profileName)
+    const profileDir = desktopProfileDirectory(this.dshHome, this.profileName)
     return {
       homeDir: this.dshHome,
       profileName: this.profileName,

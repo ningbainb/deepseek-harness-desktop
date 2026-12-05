@@ -1,3 +1,4 @@
+import { desktopProfileDirectory } from './desktop-profile-identity.mjs'
 import { randomUUID } from 'node:crypto'
 import { chmod, lstat, mkdtemp, readdir, readFile, rename, rmdir, unlink, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -300,10 +301,11 @@ export async function recoverPowerLossStartupState({
   }
 
   if (typeof dshHome === 'string' && dshHome.length > 0) {
+    const profilePath = desktopProfileDirectory('.')
     for (const rel of [
-      join('profiles', 'desktop', '.desktop-managed-packages.json'),
-      join('profiles', 'desktop', '.dsh-desktop-links.json'),
-      join('profiles', 'desktop', '.dsh-desktop-runtime.json'),
+      join(profilePath, '.desktop-managed-packages.json'),
+      join(profilePath, '.dsh-desktop-links.json'),
+      join(profilePath, '.dsh-desktop-runtime.json'),
       'desktop-control-center.json',
       SKIN_CENTER_ACTIVE_FILENAME,
     ]) {
@@ -315,8 +317,8 @@ export async function recoverPowerLossStartupState({
       })
     }
     targets.push({
-      label: join('profiles', 'desktop', 'package.json'),
-      path: join(dshHome, 'profiles', 'desktop', 'package.json'),
+      label: join(profilePath, 'package.json'),
+      path: join(desktopProfileDirectory(dshHome), 'package.json'),
       validate: isValidJsonObjectBytes,
       onlyRecoverPowerLossBytes: true,
       quarantineIfCorrupt: false,
@@ -329,7 +331,7 @@ export async function recoverPowerLossStartupState({
       quarantineIfCorrupt: false,
       extraBackupPaths: () => listMigrationSettingsBackups(dshHome),
     })
-    for (const rel of ['cordis.patch.yml', join('profiles', 'desktop', 'cordis.patch.yml')]) {
+    for (const rel of ['cordis.patch.yml', join(profilePath, 'cordis.patch.yml')]) {
       targets.push({
         label: rel,
         path: join(dshHome, rel),

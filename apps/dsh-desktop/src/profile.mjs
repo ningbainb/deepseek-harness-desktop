@@ -21,7 +21,7 @@ import { isMap, parse } from 'yaml'
 
 import { ControlCenterStore, createDefaultControlCenterConfiguration } from './control-center.mjs'
 import { createProfileDirectoryPreparer } from './profile-directory-preparation.mjs'
-import { DESKTOP_PROFILE_NAME, isDesktopProfileName } from './desktop-profile-identity.mjs'
+import { MANAGED_DESKTOP_PROFILE_NAMES, desktopProfileDirectory, isDesktopProfileName } from './desktop-profile-identity.mjs'
 import { SKIN_CENTER_ACTIVE_FILENAME } from './desktop-profile-patch-contract.mjs'
 import { updateDesktopPatchFiles } from './profile-patch-commit.mjs'
 import {
@@ -1149,14 +1149,10 @@ export async function ensureDesktopProfile({
   if (typeof dshHome !== 'string' || dshHome.length === 0) {
     throw new TypeError('dshHome must be a non-empty absolute path')
   }
-  if (!['full', 'builtins', 'repair'].includes(mode)) {
+  if (typeof mode !== 'string' || !Object.hasOwn(MANAGED_DESKTOP_PROFILE_NAMES, mode)) {
     throw new TypeError('desktop profile mode must be full, builtins, or repair')
   }
-  const managedProfileName = {
-    full: DESKTOP_PROFILE_NAME,
-    builtins: 'desktop-builtins',
-    repair: 'desktop-repair',
-  }[mode]
+  const managedProfileName = MANAGED_DESKTOP_PROFILE_NAMES[mode]
   const selectedProfileName = profileName ?? managedProfileName
   if (!isDesktopProfileName(selectedProfileName)) {
     throw new TypeError('desktop profile name is invalid')
@@ -1164,7 +1160,7 @@ export async function ensureDesktopProfile({
   if (mode !== 'full' && profileName !== undefined && profileName !== managedProfileName) {
     throw new TypeError('managed fallback profile name cannot be overridden')
   }
-  const profileDir = join(dshHome, 'profiles', selectedProfileName)
+  const profileDir = desktopProfileDirectory(dshHome, selectedProfileName)
   return runOrderedFileTransaction(join(profileDir, 'package.json'), manifestPath =>
     prepareDesktopProfile({ dshHome, packageRoots, profileDir, manifestPath, mode, onManifestWrite, beforeManifestWrite, resolveQqBotEnabled }))
 }
