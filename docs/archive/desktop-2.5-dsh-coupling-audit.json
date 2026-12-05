@@ -1981,6 +1981,15 @@
       "controlled": true
     },
     {
+      "path": "packages/dsh-desktop-compat/src/immediate-sdk-file-lock.ts",
+      "kind": "static-import",
+      "specifier": "@deepseek-ai/dsh-atomic-write",
+      "typeOnly": false,
+      "count": 1,
+      "classification": "compatibility-patch",
+      "controlled": true
+    },
+    {
       "path": "packages/dsh-desktop-compat/src/index.ts",
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-agent",
@@ -2273,15 +2282,6 @@
       "kind": "static-import",
       "specifier": "@deepseek-ai/dsh-session-projection-cache",
       "typeOnly": true,
-      "count": 1,
-      "classification": "compatibility-patch",
-      "controlled": true
-    },
-    {
-      "path": "packages/dsh-desktop-compat/src/skin-state.ts",
-      "kind": "static-import",
-      "specifier": "@deepseek-ai/dsh-atomic-write",
-      "typeOnly": false,
       "count": 1,
       "classification": "compatibility-patch",
       "controlled": true

@@ -1,14 +1,13 @@
-import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
-import { FileLockError, withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { appendDisabledMarketSkinRows, isMarketSkinId, readMarketSkinState, replaceMarketSkinState } from './desktop-market-skin-state.mjs'
 import {
   HOME_PATCH_PUBLICATION_FILENAME, PROFILE_PATCH_FILENAME, SKIN_CENTER_ACTIVE_FILENAME,
   isDesktopProfileName, isSkinCenterStockSelection, parseSkinCenterSelection, profilePatchDigest,
 } from './desktop-profile-patch-contract.mjs'
-import { recoverExitedFileLock } from './sdk-file-lock-recovery.mjs'
+import { withImmediateSdkFileLocks } from './immediate-sdk-file-lock.ts'
 
 // This marker is owned only by the Desktop market state. Skin Center v2 owns
 // its active selection in skin-center-active.json and must never receive a
@@ -30,35 +29,6 @@ export interface DesktopSkinStateFace {
 
 function readText(path: string): string {
   try { return readFileSync(path, 'utf8') } catch { return '' }
-}
-
-/** The legacy Cordis API completes synchronously, so it cannot wait for a JS lock holder. */
-function withImmediateSdkFileLock<T>(path: string, perform: () => T, onContention: () => void): T {
-  const lock = `${path}.lock`
-  let handle: number
-  try {
-    handle = openSync(lock, 'wx', 0o600)
-  } catch (error) {
-    const { code } = error as NodeJS.ErrnoException
-    if (code === 'EEXIST' || code === 'EPERM' && existsSync(lock)) {
-      onContention()
-      throw new FileLockError(lock)
-    }
-    throw error
-  }
-  try {
-    try {
-      // Match the SDK's PID record so its asynchronous contenders can recover a dead holder.
-      writeFileSync(handle, `${process.pid}\n`, 'utf8')
-    } finally {
-      closeSync(handle)
-    }
-    return perform()
-  } finally {
-    try { rmSync(lock, { force: true }) } catch {
-      process.emitWarning('Market skin profile lock cleanup failed.', { code: 'DSH_PROFILE_LOCK_CLEANUP' })
-    }
-  }
 }
 
 function readSkinFile(path: string): Buffer | undefined {
@@ -151,7 +121,6 @@ function publishMarketSelection(
 export class DesktopSkinStateStore implements DesktopSkinStateFace {
   readonly home: string
   readonly profile: string
-  private readonly pendingLockRecoveries = new Set<string>()
 
   constructor(home = process.env.DSH_HOME ?? join(homedir(), '.dsh'), profile = process.env.DSH_PROFILE ?? 'desktop') {
     this.home = home
@@ -163,32 +132,17 @@ export class DesktopSkinStateStore implements DesktopSkinStateFace {
   private get manifestPath(): string { return join(this.profileDir, 'package.json') }
 
   private withProfileWrite<T>(perform: (journal: string) => T, { writesJournal = false } = {}): T {
-    const homePatch = writesJournal ? join(this.home, PROFILE_PATCH_FILENAME) : undefined
-    const onContention = () => {
-      if (!isDesktopProfileName(this.profile)) return
-      const paths = [this.manifestPath, this.patchPath]
-      if (homePatch) paths.push(homePatch)
-      for (const path of paths) {
-        if (this.pendingLockRecoveries.has(path)) continue
-        this.pendingLockRecoveries.add(path)
-        // The synchronous call still returns its lock error. The SDK handles
-        // exited holders before a later attempt, without blocking this process.
-        void recoverExitedFileLock(path, withFileLock).catch(() => {
-          process.emitWarning('Market skin profile lock recovery failed.', { code: 'DSH_PROFILE_LOCK_RECOVERY' })
-        }).finally(() => this.pendingLockRecoveries.delete(path))
-      }
-    }
-    const writeProfile = () => withImmediateSdkFileLock(this.patchPath, () => {
+    const paths = [this.manifestPath]
+    if (writesJournal) paths.push(join(this.home, PROFILE_PATCH_FILENAME))
+    paths.push(this.patchPath)
+    return withImmediateSdkFileLocks(paths, () => {
       // Desktop plans and resumes the Home publication under the affected Profile patch lock.
       const journal = join(this.home, HOME_PATCH_PUBLICATION_FILENAME)
       if (lstatSync(journal, { throwIfNoEntry: false })) {
         throw new Error('desktopSkinState: Desktop Profile publication requires recovery')
       }
       return perform(journal)
-    }, onContention)
-    return withImmediateSdkFileLock(this.manifestPath, () => homePatch
-      ? withImmediateSdkFileLock(homePatch, writeProfile, onContention)
-      : writeProfile(), onContention)
+    }, { recoverOnContention: isDesktopProfileName(this.profile) })
   }
 
   private wiredPackageNames(): Set<string> {

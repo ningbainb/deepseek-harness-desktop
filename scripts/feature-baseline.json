@@ -1522,6 +1522,7 @@
         "interrupted-market-skin-activation-recovers-through-desktop-patch-publication",
         "profile-publication-recovers-exited-manifest-locks-without-waiting-on-active-writers",
         "runtime-market-skin-retries-recover-exited-locks-before-publication-record-exists",
+        "runtime-market-skin-publishes-complete-pid-locks-and-retries-owned-release",
         "draft-close-guard",
         "centered-on-open",
         "synchronized-theme",

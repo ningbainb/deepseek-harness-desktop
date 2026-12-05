@@ -7,7 +7,7 @@ import { installModelSelection } from "@deepseek-ai/dsh-agent";
 import { MessageId, freezeMessage } from "@deepseek-ai/dsh-llm";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { defineTool, validateJsonSchemaValue } from "@deepseek-ai/dsh-tools";
-import { accessSync, chmodSync, closeSync, constants, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, linkSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, statSync, watch, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { access, chmod, copyFile, link, lstat, mkdir, open, opendir, readFile, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { TextDecoder as TextDecoder$1, isDeepStrictEqual } from "node:util";
@@ -3837,6 +3837,123 @@ async function recoverExitedFileLock(path, withFileLock) {
 	}
 }
 //#endregion
+//#region src/immediate-sdk-file-lock.ts
+const pidRecord = String(process.pid) + "\n";
+const failedReleases = /* @__PURE__ */ new Map();
+const linkUnsupported = /* @__PURE__ */ new Set([
+	"EPERM",
+	"ENOTSUP",
+	"EOPNOTSUPP",
+	"ENOSYS"
+]);
+function sameLockFile(current, owned) {
+	return Boolean(current?.isFile() && owned.ino !== 0n && current.ino === owned.ino && current.dev === owned.dev && current.birthtimeNs === owned.birthtimeNs);
+}
+function retryRelease(lock) {
+	const owned = failedReleases.get(lock);
+	if (!owned) return;
+	try {
+		const inspect = () => lstatSync(lock, {
+			bigint: true,
+			throwIfNoEntry: false
+		});
+		if (sameLockFile(inspect(), owned) && readFileSync(lock, "utf8") === pidRecord && sameLockFile(inspect(), owned)) rmSync(lock, { force: true });
+		failedReleases.delete(lock);
+	} catch (error) {
+		if (error.code === "ENOENT") failedReleases.delete(lock);
+	}
+}
+function release(lock, owned) {
+	try {
+		rmSync(lock, { force: true });
+	} catch {
+		if (owned && owned.ino !== 0n) failedReleases.set(lock, owned);
+		process.emitWarning("Market skin profile lock cleanup failed.", { code: "DSH_PROFILE_LOCK_CLEANUP" });
+	}
+}
+function publishWithoutLink(lock) {
+	const handle = openSync(lock, "wx", 384);
+	let owned;
+	let complete = false;
+	try {
+		try {
+			owned = fstatSync(handle, { bigint: true });
+			writeFileSync(handle, pidRecord, "utf8");
+			complete = true;
+		} finally {
+			closeSync(handle);
+		}
+		return owned;
+	} catch (error) {
+		release(lock, complete ? owned : void 0);
+		throw error;
+	}
+}
+function publishLock(lock) {
+	const record = join(dirname(lock), ".dsh-profile-lock-" + randomUUID());
+	const handle = openSync(record, "wx", 384);
+	try {
+		let owned;
+		try {
+			writeFileSync(handle, pidRecord, "utf8");
+			owned = fstatSync(handle, { bigint: true });
+		} finally {
+			closeSync(handle);
+		}
+		try {
+			linkSync(record, lock);
+			return owned;
+		} catch (error) {
+			const { code } = error;
+			if (code === "EEXIST" || code === "EPERM" && lstatSync(lock, { throwIfNoEntry: false })) throw error;
+			if (!linkUnsupported.has(code ?? "") && !(process.platform === "win32" && code === "EISDIR")) throw error;
+			return publishWithoutLink(lock);
+		}
+	} finally {
+		try {
+			rmSync(record, { force: true });
+		} catch {
+			process.emitWarning("Market skin lock staging cleanup failed.", { code: "DSH_SKIN_TEMP_CLEANUP" });
+		}
+	}
+}
+const pendingRecoveries = /* @__PURE__ */ new Set();
+function recoverAfterContention(paths) {
+	for (const path of paths) {
+		if (pendingRecoveries.has(path)) continue;
+		pendingRecoveries.add(path);
+		recoverExitedFileLock(path, withFileLock).catch(() => {
+			process.emitWarning("Market skin profile lock recovery failed.", { code: "DSH_PROFILE_LOCK_RECOVERY" });
+		}).finally(() => pendingRecoveries.delete(path));
+	}
+}
+/** Acquire the SDK-compatible lock paths in caller order and release them in reverse. */
+function withImmediateSdkFileLocks(paths, perform, { recoverOnContention = true } = {}) {
+	const targets = paths.map((path) => resolve(path));
+	const acquired = [];
+	try {
+		for (const path of targets) {
+			const lock = path + ".lock";
+			retryRelease(lock);
+			try {
+				const owned = publishLock(lock);
+				acquired.push({
+					lock,
+					owned
+				});
+			} catch (error) {
+				const { code } = error;
+				if (code !== "EEXIST" && !(code === "EPERM" && lstatSync(lock, { throwIfNoEntry: false }))) throw error;
+				if (recoverOnContention) recoverAfterContention(targets);
+				throw new FileLockError(lock);
+			}
+		}
+		return perform();
+	} finally {
+		for (const { lock, owned } of acquired.reverse()) release(lock, owned);
+	}
+}
+//#endregion
 //#region src/skin-state.ts
 const LOADER_ID_RE = /^[A-Za-z0-9._/@-]+$/;
 const PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
@@ -3845,35 +3962,6 @@ function readText(path) {
 		return readFileSync(path, "utf8");
 	} catch {
 		return "";
-	}
-}
-/** The legacy Cordis API completes synchronously, so it cannot wait for a JS lock holder. */
-function withImmediateSdkFileLock(path, perform, onContention) {
-	const lock = `${path}.lock`;
-	let handle;
-	try {
-		handle = openSync(lock, "wx", 384);
-	} catch (error) {
-		const { code } = error;
-		if (code === "EEXIST" || code === "EPERM" && existsSync(lock)) {
-			onContention();
-			throw new FileLockError(lock);
-		}
-		throw error;
-	}
-	try {
-		try {
-			writeFileSync(handle, `${process.pid}\n`, "utf8");
-		} finally {
-			closeSync(handle);
-		}
-		return perform();
-	} finally {
-		try {
-			rmSync(lock, { force: true });
-		} catch {
-			process.emitWarning("Market skin profile lock cleanup failed.", { code: "DSH_PROFILE_LOCK_CLEANUP" });
-		}
 	}
 }
 function readSkinFile(path) {
@@ -3966,7 +4054,6 @@ function publishMarketSelection(patchPath, patchBefore, patchAfter, activePath, 
 var DesktopSkinStateStore = class {
 	home;
 	profile;
-	pendingLockRecoveries = /* @__PURE__ */ new Set();
 	constructor(home = process.env.DSH_HOME ?? join(homedir(), ".dsh"), profile = process.env.DSH_PROFILE ?? "desktop") {
 		this.home = home;
 		this.profile = profile;
@@ -3981,25 +4068,14 @@ var DesktopSkinStateStore = class {
 		return join(this.profileDir, "package.json");
 	}
 	withProfileWrite(perform, { writesJournal = false } = {}) {
-		const homePatch = writesJournal ? join(this.home, PROFILE_PATCH_FILENAME) : void 0;
-		const onContention = () => {
-			if (!isDesktopProfileName(this.profile)) return;
-			const paths = [this.manifestPath, this.patchPath];
-			if (homePatch) paths.push(homePatch);
-			for (const path of paths) {
-				if (this.pendingLockRecoveries.has(path)) continue;
-				this.pendingLockRecoveries.add(path);
-				recoverExitedFileLock(path, withFileLock).catch(() => {
-					process.emitWarning("Market skin profile lock recovery failed.", { code: "DSH_PROFILE_LOCK_RECOVERY" });
-				}).finally(() => this.pendingLockRecoveries.delete(path));
-			}
-		};
-		const writeProfile = () => withImmediateSdkFileLock(this.patchPath, () => {
+		const paths = [this.manifestPath];
+		if (writesJournal) paths.push(join(this.home, PROFILE_PATCH_FILENAME));
+		paths.push(this.patchPath);
+		return withImmediateSdkFileLocks(paths, () => {
 			const journal = join(this.home, HOME_PATCH_PUBLICATION_FILENAME);
 			if (lstatSync(journal, { throwIfNoEntry: false })) throw new Error("desktopSkinState: Desktop Profile publication requires recovery");
 			return perform(journal);
-		}, onContention);
-		return withImmediateSdkFileLock(this.manifestPath, () => homePatch ? withImmediateSdkFileLock(homePatch, writeProfile, onContention) : writeProfile(), onContention);
+		}, { recoverOnContention: isDesktopProfileName(this.profile) });
 	}
 	wiredPackageNames() {
 		try {

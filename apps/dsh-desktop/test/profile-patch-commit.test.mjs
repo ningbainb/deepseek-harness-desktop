@@ -32,6 +32,11 @@ async function activateRuntimeSkin(home, interrupt = '', profile = 'desktop', re
       const patch = join(home, 'profiles', profile, 'cordis.patch.yml')
       const journal = join(home, journalName)
       if (interrupt) {
+        const write = fs.writeFileSync
+        fs.writeFileSync = (target, contents, ...options) => {
+          if (interrupt === 'before-lock-record' && String(contents) === String(process.pid) + '\\n') process.exit(73)
+          return write(target, contents, ...options)
+        }
         const rename = fs.renameSync
         fs.renameSync = (from, to) => {
           if ((to === journal && interrupt === 'before-journal') || (to === patch && interrupt === 'before-profile')
@@ -228,6 +233,26 @@ for (const preserveLiveLock of [false, true]) {
   })
 }
 
+
+
+test('interrupting a market writer before its PID write leaves no published lock', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'dsh-market-lock-pid-'))
+  t.after(() => rm(home, { recursive: true, force: true }))
+  const profile = join(home, 'profiles', 'desktop')
+  const manifest = join(profile, 'package.json')
+  const patch = join(profile, 'cordis.patch.yml')
+  await fs.mkdir(profile, { recursive: true })
+  await writeFile(manifest, JSON.stringify({ dependencies: { 'dsh-solarized': '1.0.0' } }))
+  const original = '- id: saved-plugin\n  disabled: true\n'
+  await writeFile(patch, original)
+
+  assert.equal(await activateRuntimeSkin(home, 'before-lock-record'), 'interrupted')
+  assert.equal(await readFile(patch, 'utf8'), original)
+  for (const path of [manifest, join(home, 'cordis.patch.yml'), patch]) {
+    await assert.rejects(readFile(path + '.lock'), { code: 'ENOENT' })
+  }
+  assert.equal(await activateRuntimeSkin(home), 'activated')
+})
 
 test('a Runtime retry clears exited market locks before any Home publication record exists', async t => {
   const home = await mkdtemp(join(tmpdir(), 'dsh-market-lock-before-journal-'))

@@ -74,6 +74,84 @@ describe('desktop skin state', () => {
     })
   }
 
+
+  for (const [scenario, title] of [
+    ['retry', 'retries releasing its own lock before a later operation'],
+    ['replace', 'preserves a replacement lock carrying the same PID'],
+    ['change-pid', 'preserves a lock whose PID changed in place'],
+  ]) {
+    it(title, () => {
+      const { home, patch, store } = fixture()
+      const lock = join(dirname(patch), 'package.json.lock')
+      const realRemove = fs.rmSync
+      const cleanup = Object.assign(new Error('fixture lock is temporarily busy'), { code: 'EBUSY' })
+      let didFail = false
+      const remove = vi.spyOn(fs, 'rmSync').mockImplementation((path, options) => {
+        if (path === lock && !didFail) {
+          didFail = true
+          throw cleanup
+        }
+        return realRemove(path, options)
+      })
+      const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => {})
+      syncBuiltinESMExports()
+      try {
+        expect(store.activateBundleTheme('dsh-liquid-glass', ['dsh-liquid-glass'], [])).toBeUndefined()
+        expect(existsSync(lock)).toBe(true)
+        expect(warn).toHaveBeenCalledWith(expect.any(String), { code: 'DSH_PROFILE_LOCK_CLEANUP' })
+        const retry = () => new DesktopSkinStateStore(home, 'desktop')
+          .activateBundleTheme('dsh-solarized', ['dsh-liquid-glass', 'dsh-solarized'], [])
+        if (scenario !== 'retry') {
+          let currentRecord = String(process.pid) + '\n'
+          if (scenario === 'replace') {
+            fs.renameSync(lock, lock + '.original')
+            writeFileSync(lock, currentRecord, { flag: 'wx', mode: 0o600 })
+          } else {
+            currentRecord = '0\n'
+            writeFileSync(lock, currentRecord)
+          }
+          expect(retry).toThrow(expect.objectContaining({ code: 'FILE_LOCK_TIMEOUT' }))
+          expect(readFileSync(lock, 'utf8')).toBe(currentRecord)
+          expect(readFileSync(patch, 'utf8')).toContain('- id: liquid-glass\n  disabled: false')
+        } else {
+          expect(retry).not.toThrow()
+          expect(existsSync(lock)).toBe(false)
+          expect(readFileSync(patch, 'utf8')).toContain('- id: solarized\n  disabled: false')
+        }
+      } finally {
+        remove.mockRestore()
+        warn.mockRestore()
+        syncBuiltinESMExports()
+        rmSync(home, { recursive: true, force: true })
+      }
+    })
+  }
+
+
+  it('keeps the SDK PID record on filesystems without hard links', () => {
+    const { home, patch, globalPatch, store } = fixture()
+    const link = vi.spyOn(fs, 'linkSync').mockImplementation(() => {
+      throw Object.assign(new Error('fixture filesystem has no hard links'), { code: 'ENOTSUP' })
+    })
+    syncBuiltinESMExports()
+    try {
+      const paths = [join(dirname(patch), 'package.json'), globalPatch, patch]
+      const themes = {
+        *[Symbol.iterator]() {
+          for (const path of paths) expect(readFileSync(path + '.lock', 'utf8')).toBe(String(process.pid) + '\n')
+          yield 'dsh-solarized'
+        },
+      }
+      store.activateBundleTheme('dsh-solarized', themes, [])
+      expect(readFileSync(patch, 'utf8')).toContain('- id: solarized\n  disabled: false')
+      for (const path of paths) expect(existsSync(path + '.lock')).toBe(false)
+    } finally {
+      link.mockRestore()
+      syncBuiltinESMExports()
+      rmSync(home, { recursive: true, force: true })
+    }
+  })
+
   it('keeps the synchronous migration contract for an absent profile', () => {
     const home = mkdtempSync(join(tmpdir(), 'dsh-uninitialized-skin-profile-'))
     const store = new DesktopSkinStateStore(home, 'desktop')
