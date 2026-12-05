@@ -335,6 +335,7 @@
         "memory-read-failures-invalidate-cached-prompt-recall",
         "memory-sqlite-migration-preserves-legacy-owner-snapshots-with-utf8-bom",
         "memory-suggestion-confirms-only-once-across-overlapping-windows",
+        "checked-in-memory-runtime-artifacts-match-package-source",
         "memory-l0-l1-l2-disclosure-is-bounded-and-scoped-to-the-current-session",
         "new-profile-memory-defaults-on-with-passive-suggestions-off-and-preserves-explicit-choice"
       ],

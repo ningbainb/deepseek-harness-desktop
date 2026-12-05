@@ -272,6 +272,8 @@
 
 191. 本地搜索与 Windows 控制各自从共享 Profile 身份模块生成包内副本，保持独立安装。可选本地向量引擎从默认桌面 Profile 解析。Windows 桥接优先使用默认桌面 Profile，继续支持旧 Home 的其他 Profile 发现和安装时的显式目录选择。
 
+192. `dsh-memory` 的运行时代码、分块和浏览器映射由源码及现有 tsdown 配置生成。脚本门禁在仓库同盘的临时目录重建，核对 Git 索引文件集合、代码和映射内容。映射内嵌源码允许 Windows 与 LF 检出的换行差异。
+
 依赖图中的 `duplicateFunctions` 保留所有物理重复位置。`independentDuplicateFunctions` 将同一源码和受管副本折算为一个修改位置，`mirroredDuplicateFunctions` 给出已匹配的源与目标。只有同步清单和函数体同时匹配才能折算。从另一代皮肤移植的像素绘制和行情函数仍作为独立实现列出。
 
 当前变更批次、证据及后续核查记录在[治理进度与任务池](governance-progress.md)。[5.7 治理记录](../archive/architecture-governance-5.7.md)保留已验证的历史批次。

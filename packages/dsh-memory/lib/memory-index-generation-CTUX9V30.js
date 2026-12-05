@@ -172,7 +172,7 @@ function toPublicMemoryItem(item) {
 //#region src/core/rank.ts
 function tokens(value) {
 	const result = /* @__PURE__ */ new Set();
-	const matches = value.normalize("NFKC").slice(0, 4e3).match(/[\p{Script=Han}]+|[\p{L}\p{N}_]+/gu) ?? [];
+	const matches = value.normalize("NFKC").slice(0, 4e3).match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}_])+/gu) ?? [];
 	for (const token of matches) if (/^\p{Script=Han}+$/u.test(token)) {
 		const characters = [...token];
 		for (let index = 0; index < characters.length - 1; index++) {

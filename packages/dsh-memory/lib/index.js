@@ -1,4 +1,4 @@
-import { A as createMemoryItem, C as MEMORY_SCHEMA_VERSION, D as assertMemoryItem, E as MemoryValidationError, F as normalizeMemorySnapshot, I as toPublicMemoryItem, M as isMemoryScope, N as isMemorySource, O as assertMemorySnapshot, P as isSafeMemoryId, S as MAX_PENDING_MEMORY_SUGGESTIONS, T as MEMORY_SETTINGS_NAMESPACE, _ as MAX_MEMORY_INJECTION_LENGTH, a as findRecallRecord, b as MAX_MEMORY_TAGS, c as renderMemoryRecall, d as memoryScopeMatches, f as rankMemories, g as MAX_MEMORY_INJECTION_ITEMS, h as MAX_MEMORY_ID_LENGTH, i as MAX_MEMORY_L1_SUMMARY_LENGTH, j as emptyMemorySnapshot, k as containsSensitiveMemoryContent, l as summarizeRecall, m as MAX_MEMORY_CONTENT_LENGTH, n as MAX_MEMORY_L0_INJECTION_LENGTH, o as matchesRecallScope, p as renderMemoryItems, r as MAX_MEMORY_L0_SUMMARY_LENGTH, s as rankIndexedMemories, t as memoryIndexGeneration, u as MEMORY_PROMPT_SECTION_TEMPLATE, v as MAX_MEMORY_ITEMS, w as MEMORY_SENSITIVE_MESSAGE, x as MAX_MEMORY_TAG_LENGTH, y as MAX_MEMORY_QUERY_LENGTH } from "./memory-index-generation-Dwsiuf8W.js";
+import { A as createMemoryItem, C as MEMORY_SCHEMA_VERSION, D as assertMemoryItem, E as MemoryValidationError, F as normalizeMemorySnapshot, I as toPublicMemoryItem, M as isMemoryScope, N as isMemorySource, O as assertMemorySnapshot, P as isSafeMemoryId, S as MAX_PENDING_MEMORY_SUGGESTIONS, T as MEMORY_SETTINGS_NAMESPACE, _ as MAX_MEMORY_INJECTION_LENGTH, a as findRecallRecord, b as MAX_MEMORY_TAGS, c as renderMemoryRecall, d as memoryScopeMatches, f as rankMemories, g as MAX_MEMORY_INJECTION_ITEMS, h as MAX_MEMORY_ID_LENGTH, i as MAX_MEMORY_L1_SUMMARY_LENGTH, j as emptyMemorySnapshot, k as containsSensitiveMemoryContent, l as summarizeRecall, m as MAX_MEMORY_CONTENT_LENGTH, n as MAX_MEMORY_L0_INJECTION_LENGTH, o as matchesRecallScope, p as renderMemoryItems, r as MAX_MEMORY_L0_SUMMARY_LENGTH, s as rankIndexedMemories, t as memoryIndexGeneration, u as MEMORY_PROMPT_SECTION_TEMPLATE, v as MAX_MEMORY_ITEMS, w as MEMORY_SENSITIVE_MESSAGE, x as MAX_MEMORY_TAG_LENGTH, y as MAX_MEMORY_QUERY_LENGTH } from "./memory-index-generation-CTUX9V30.js";
 import { carrierKeyOf } from "@deepseek-ai/dsh-scope";
 import z from "@deepseek-ai/schemastery";
 import { createHash, randomUUID } from "node:crypto";
@@ -249,7 +249,7 @@ var MemoryStore = class {
 		if (raw === void 0) return { snapshot: emptyMemorySnapshot() };
 		let value;
 		try {
-			value = JSON.parse(raw);
+			value = JSON.parse(raw.replace(/^\uFEFF/u, ""));
 		} catch {
 			await this.backupCorruptFile(filename, raw);
 			throw new MemoryStoreError("memory snapshot is corrupt", "corrupt", filename);
@@ -507,6 +507,7 @@ var MemoryService = class {
 	generations = /* @__PURE__ */ new Map();
 	recalls = /* @__PURE__ */ new Map();
 	pending = /* @__PURE__ */ new Map();
+	confirming = /* @__PURE__ */ new WeakSet();
 	activity = /* @__PURE__ */ new Map();
 	ignored = /* @__PURE__ */ new Map();
 	constructor(options) {
@@ -741,6 +742,7 @@ var MemoryService = class {
 				value: toPublicMemoryItem(item)
 			};
 		} catch {
+			this.invalidateIfCurrent(owner, generation);
 			return this.denied("store-unavailable");
 		}
 	}
@@ -802,6 +804,7 @@ var MemoryService = class {
 				value: visible
 			};
 		} catch {
+			this.invalidateIfCurrent(owner, generation);
 			return this.denied("store-unavailable");
 		}
 	}
@@ -1035,8 +1038,9 @@ var MemoryService = class {
 	async listManaged(context, refresh = false) {
 		if (!this.isLocalManager(context)) return this.denied("access-denied");
 		if (refresh) {
-			await this.loading.get(context.scope.principalId);
-			this.invalidate(context.scope.principalId);
+			const owner = context.scope.principalId;
+			await this.loading.get(owner);
+			if (!this.loading.has(owner)) this.invalidate(owner);
 		}
 		const snapshot = await this.loadPrincipal(context.scope.principalId);
 		if (!snapshot) return this.denied("store-unavailable");
@@ -1192,25 +1196,36 @@ var MemoryService = class {
 	async confirm(context, id, replacement) {
 		if (!isSafeMemoryId(id)) throw new MemoryNotFoundError();
 		if (!this.authorizedContext(context)) throw new MemoryAccessError("access-denied");
-		const pending = this.pending.get(context.scope.principalId)?.get(id);
+		const pending = this.pendingDecision(context.scope.principalId, id);
 		if (pending === void 0) throw new MemoryNotFoundError();
-		const saved = await this.save(context, {
-			id: replacement?.id ?? pending.id,
-			...replacement ? { expectedUpdatedAt: replacement.updatedAt } : {},
-			scope: pending.scope,
-			...pending.workspaceId === void 0 ? {} : { workspaceId: pending.workspaceId },
-			...pending.sessionId === void 0 ? {} : { sessionId: pending.sessionId },
-			content: pending.content,
-			tags: pending.tags,
-			pinned: pending.pinned,
-			...pending.expiresAt === void 0 ? {} : { expiresAt: pending.expiresAt }
-		}, "confirmed-suggestion");
-		this.pending.get(context.scope.principalId)?.delete(id);
-		return saved;
+		this.confirming.add(pending);
+		try {
+			const saved = await this.save(context, {
+				id: replacement?.id ?? pending.id,
+				...replacement ? { expectedUpdatedAt: replacement.updatedAt } : {},
+				scope: pending.scope,
+				...pending.workspaceId === void 0 ? {} : { workspaceId: pending.workspaceId },
+				...pending.sessionId === void 0 ? {} : { sessionId: pending.sessionId },
+				content: pending.content,
+				tags: pending.tags,
+				pinned: pending.pinned,
+				...pending.expiresAt === void 0 ? {} : { expiresAt: pending.expiresAt }
+			}, "confirmed-suggestion");
+			this.pending.get(context.scope.principalId)?.delete(id);
+			return saved;
+		} finally {
+			this.confirming.delete(pending);
+		}
 	}
 	cancel(context, id) {
 		if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false;
-		return this.pending.get(context.scope.principalId)?.delete(id) ?? false;
+		const owner = context.scope.principalId;
+		return this.pendingDecision(owner, id) !== void 0 && this.pending.get(owner).delete(id);
+	}
+	pendingDecision(owner, id) {
+		const item = this.pending.get(owner)?.get(id);
+		if (item && this.confirming.has(item)) throw new MemoryValidationError("memory suggestion confirmation in progress", "conflict");
+		return item;
 	}
 	toPublic(items) {
 		return items.map(toPublicMemoryItem);
@@ -1264,16 +1279,15 @@ var MemoryService = class {
 		if (cached !== void 0 && this.now() - (this.loadedAt.get(principalId) ?? 0) <= MEMORY_CACHE_TTL_MS) return cached;
 		const active = this.loading.get(principalId);
 		if (active !== void 0) return active;
-		const generation = this.generations.get(principalId) ?? 0;
+		const generation = this.generations.get(principalId);
 		const request = this.store.load(principalId).then((snapshot) => {
-			if ((this.generations.get(principalId) ?? 0) !== generation) return this.cache.get(principalId);
-			this.cache.set(principalId, snapshot);
-			this.loadedAt.set(principalId, this.now());
+			if (this.generations.get(principalId) !== generation) return this.cache.get(principalId);
+			if (cached ? this.indexGeneration(cached).revision !== this.indexGeneration(snapshot).revision : [...this.recalls.values()].some((entry) => entry.owner === principalId)) this.invalidate(principalId);
+			this.cacheSnapshot(principalId, snapshot);
 			return snapshot;
-		}).catch((error) => {
-			if ((this.generations.get(principalId) ?? 0) === generation) this.cache.delete(principalId);
-			if (error instanceof MemoryStoreError) this.report("store-unavailable");
-			else this.report("store-unavailable");
+		}).catch(() => {
+			this.invalidateIfCurrent(principalId, generation);
+			this.report("store-unavailable");
 		}).finally(() => {
 			this.loading.delete(principalId);
 		});
@@ -1285,10 +1299,29 @@ var MemoryService = class {
 		this.cache.delete(principalId);
 		this.clearRecall(principalId);
 	}
-	publish(principalId, snapshot) {
-		this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1);
+	invalidateIfCurrent(principalId, generation) {
+		if (this.generations.get(principalId) === generation) this.invalidate(principalId);
+	}
+	cacheSnapshot(principalId, snapshot) {
 		this.cache.set(principalId, snapshot);
 		this.loadedAt.set(principalId, this.now());
+		if (!this.activity.size && !this.ignored.size) return;
+		const live = new Set(snapshot.items.map((item) => item.id));
+		for (const entry of this.activity.values()) {
+			if (entry.context.scope.principalId !== principalId) continue;
+			entry.matches = entry.matches.filter((match) => live.has(match.id));
+		}
+		for (const [key, ids] of this.ignored) {
+			if (JSON.parse(key)[0] !== principalId) continue;
+			const remaining = [...ids].filter((id) => live.has(id));
+			if (remaining.length === ids.size) continue;
+			if (remaining.length) this.ignored.set(key, new Set(remaining));
+			else this.ignored.delete(key);
+		}
+	}
+	publish(principalId, snapshot) {
+		this.generations.set(principalId, (this.generations.get(principalId) ?? 0) + 1);
+		this.cacheSnapshot(principalId, snapshot);
 		this.clearRecall(principalId);
 		const scope = this.currentScope();
 		if (scope?.principalId === principalId) this.primeIndex({ scope }, snapshot);

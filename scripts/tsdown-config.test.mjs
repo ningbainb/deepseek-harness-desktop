@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { mkdtemp, readdir, readFile, mkdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative, resolve } from 'node:path'
@@ -88,5 +89,53 @@ test('production client compression preserves factory exports, names and source 
     if (previousMode === undefined) delete process.env.NODE_ENV
     else process.env.NODE_ENV = previousMode
     await rm(root, { recursive: true, force: true })
+  }
+})
+
+function normalizedMemoryOutput(filename, text) {
+  if (!filename.endsWith('.map')) return text.replaceAll('\r\n', '\n')
+  // Embedded sources can carry the checkout's line endings on Windows.
+  const map = JSON.parse(text)
+  map.sourcesContent = map.sourcesContent.map(source => typeof source === 'string' ? source.replaceAll('\r\n', '\n') : source)
+  return JSON.stringify(map)
+}
+
+test('tracked Memory runtime artifacts match the package source build', async () => {
+  const { build } = await import('tsdown')
+  const packagePath = 'packages/dsh-memory'
+  const packageRoot = join(repositoryRoot, packagePath)
+  const lib = `${packagePath}/lib`
+  const { default: config } = await import(pathToFileURL(join(packageRoot, 'tsdown.config.ts')).href)
+  // Keep output on the checkout volume so Windows source map paths stay relative.
+  const parent = join(repositoryRoot, '.tmp')
+  await mkdir(parent, { recursive: true })
+  const outDir = await mkdtemp(join(parent, 'dsh-memory-artifacts-'))
+  const previousCwd = process.cwd()
+  const previousMode = process.env.NODE_ENV
+  try {
+    process.chdir(packageRoot)
+    process.env.NODE_ENV = 'production'
+    for (const face of config({ env: {} })) {
+      await build({ ...face, config: false, cwd: packageRoot, outDir, logLevel: 'silent' })
+    }
+    // Install and prepare can already have refreshed lib in the working tree.
+    const indexed = execFileSync('git', ['ls-files', '-z', '--', `:(glob)${lib}/*.js`, `:(glob)${lib}/*.js.map`], {
+      cwd: repositoryRoot, encoding: 'utf8',
+    }).split('\0').filter(Boolean).map(path => path.slice(lib.length + 1)).toSorted()
+    const built = (await readdir(outDir)).toSorted()
+    const instructions = 'Run pnpm --filter @ningbainb/dsh-memory build and stage the updated runtime entries, maps and referenced chunks.'
+    assert.deepEqual(indexed, built, instructions)
+    const differing = []
+    for (const filename of built) {
+      const tracked = execFileSync('git', ['show', `:${lib}/${filename}`], { cwd: repositoryRoot, encoding: 'utf8' })
+      const generated = await readFile(join(outDir, filename), 'utf8')
+      if (normalizedMemoryOutput(filename, tracked) !== normalizedMemoryOutput(filename, generated)) differing.push(filename)
+    }
+    assert.deepEqual(differing, [], instructions)
+  } finally {
+    process.chdir(previousCwd)
+    if (previousMode === undefined) delete process.env.NODE_ENV
+    else process.env.NODE_ENV = previousMode
+    await rm(outDir, { recursive: true, force: true })
   }
 })
