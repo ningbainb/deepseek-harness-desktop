@@ -402,6 +402,8 @@ const CORE_SUITES = [
     args: [
       'test/packaged-direct-start-matrix.test.mjs',
       'test/repair-state.test.mjs',
+      'test/startup-repair-coordinator.test.mjs',
+      'test/runtime-support-policy.test.mjs',
       'test/startup-surface.test.mjs',
       'test/startup-diagnostics.test.mjs',
       'test/log-store.test.mjs',

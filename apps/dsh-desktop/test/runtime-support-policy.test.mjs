@@ -11,6 +11,7 @@ import {
   normalizeRuntimeSupportMatrix,
   readRuntimePackageVersion,
   readRuntimeSupportMatrix,
+  runtimeInstallationRepairDetail,
   runtimeSupportStartupLogDetails,
   verifyRuntimeFileEvidence,
 } from '../src/runtime-support-policy.mjs'
@@ -74,6 +75,32 @@ test('runtime support policy admits only matching Stable matrix entries', () => 
   })
   assert.equal(result.status, 'known-good')
   assert.equal(result.entry.requiredPatches[0], 'test-patch')
+  assert.equal(runtimeInstallationRepairDetail({
+    assessment: result, isPackaged: true, cliPath: 'fixture-cli.js', runtimeVersion: '0.1.0-rc.7',
+  }), undefined)
+})
+
+test('installation repair uses the packaged support decision before missing Runtime checks', () => {
+  const resolved = { cliPath: 'fixture-cli.js', runtimeVersion: '0.1.0-rc.7' }
+  const unsupported = { status: 'blocked', reason: 'runtime-version-not-in-matrix' }
+  const valid = { status: 'supported' }
+  for (const reason of [
+    'runtime-matrix-unavailable',
+    'runtime-integrity-not-in-matrix',
+    'runtime-lockfile-not-in-matrix',
+    'runtime-file-integrity-not-in-matrix',
+    'runtime-patch-evidence-not-in-matrix',
+  ]) {
+    const assessment = { status: 'blocked', reason }
+    assert.equal(runtimeInstallationRepairDetail({ ...resolved, isPackaged: true, assessment }), 'integrity-failed', reason)
+    assert.equal(runtimeInstallationRepairDetail({ isPackaged: true, assessment }), 'integrity-failed', reason)
+  }
+  assert.equal(runtimeInstallationRepairDetail({ ...resolved, isPackaged: true, assessment: unsupported }), 'unsupported')
+  assert.equal(runtimeInstallationRepairDetail({ ...resolved, isPackaged: false, assessment: unsupported }), undefined)
+  for (const missing of [{ cliPath: undefined }, { runtimeVersion: undefined }]) {
+    assert.equal(runtimeInstallationRepairDetail({ ...resolved, ...missing, isPackaged: true, assessment: valid }), 'unsupported')
+    assert.equal(runtimeInstallationRepairDetail({ ...resolved, ...missing, isPackaged: false, assessment: valid }), 'runtime-missing')
+  }
 })
 
 test('runtime support policy accepts the validated matrix returned by its file reader', async () => {

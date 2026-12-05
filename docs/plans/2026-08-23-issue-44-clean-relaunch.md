@@ -1,5 +1,7 @@
 # Issue 44 Clean Relaunch Implementation Plan
 
+> Historical plan. The direct-startup test in the original commands now lives in the [startup coordinator tests](../../apps/dsh-desktop/test/startup-repair-coordinator.test.mjs).
+
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** Ensure a genuinely clean Windows installation can exit and relaunch without entering repair, while allowing users to select an installation directory during an upgrade.

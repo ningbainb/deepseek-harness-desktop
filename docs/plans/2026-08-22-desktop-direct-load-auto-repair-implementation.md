@@ -1,5 +1,7 @@
 # Desktop Direct Load and Automatic Repair Implementation Plan
 
+> Historical plan. Current startup behavior is covered by the [startup coordinator tests](../../apps/dsh-desktop/test/startup-repair-coordinator.test.mjs), [repair runner tests](../../apps/dsh-desktop/test/automatic-repair-runner.test.mjs), and [Runtime support policy tests](../../apps/dsh-desktop/test/runtime-support-policy.test.mjs).
+
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
 **Goal:** 将 Desktop 3.0.1 的启动恢复壳和全局迁移准入替换为零点击直接启动；完整 Profile 真实失败后，自动调用用户已配置模型修复用户插件或配置，验证失败则回滚并以同一 `DSH_HOME` 的内置 Profile 进入应用。

@@ -174,6 +174,7 @@ import {
   readKnownGoodRuntimeEvidence,
   readRuntimePackageVersion,
   readRuntimeSupportMatrix,
+  runtimeInstallationRepairDetail,
   runtimeSupportStartupLogDetails,
   verifyRuntimeFileEvidence,
 } from './runtime-support-policy.mjs'
@@ -401,25 +402,6 @@ export async function prepareDesktopRuntimeInputs({
     credentialsPromise,
   ])
   return { profile, credentials }
-}
-
-const RUNTIME_INTEGRITY_REPAIR_REASONS = new Set([
-  'runtime-matrix-unavailable',
-  'runtime-integrity-not-in-matrix',
-  'runtime-lockfile-not-in-matrix',
-  'runtime-file-integrity-not-in-matrix',
-  'runtime-patch-evidence-not-in-matrix',
-])
-
-/**
- * A support-policy denial is never rendered verbatim. The local shell only
- * needs a stable repair category; detailed, potentially path-bearing parser
- * failures remain in main-process logs and diagnostics.
- */
-export function runtimeSupportRepairCategory(assessment) {
-  return RUNTIME_INTEGRITY_REPAIR_REASONS.has(assessment?.reason)
-    ? 'runtime-integrity-failed'
-    : 'runtime-unavailable'
 }
 
 /**
@@ -1628,29 +1610,26 @@ export async function startElectronApp(metadata) {
       upstreamVersion: runtimeVersion,
     })
   }
-  const runtimeUnavailable = runtimeSupportAssessment.status === 'blocked'
-    || dshCliPath === undefined
-    || runtimeVersion === undefined
-  if (app.isPackaged && runtimeUnavailable) {
-    const diagnostic = runtimeSupportStartupLogDetails({
-      reason: runtimeSupportAssessment.reason,
-      stage: runtimeSupportStage,
-      desktopVersion,
-      runtimeVersion,
-      error: runtimeSupportFailure,
-    })
-    await logStore.append(
-      `[runtime] packaged support assessment blocked stage=${diagnostic.stage} desktop=${diagnostic.desktopVersion} runtime=${diagnostic.runtimeVersion} reason=${diagnostic.reason} errorCode=${diagnostic.errorCode} error=${diagnostic.errorName} message=${diagnostic.errorMessage}`,
-    ).catch(() => {})
-    const repairCategory = runtimeSupportRepairCategory(runtimeSupportAssessment)
-    productMetrics.recordInstallationRepairRequired(
-      repairCategory === 'runtime-integrity-failed' ? 'integrity-failed' : 'unsupported',
-    )
-    await showDirectStartupState('installation-repair-required')
-    return
-  }
-  if (dshCliPath === undefined || runtimeVersion === undefined) {
-    productMetrics.recordInstallationRepairRequired('runtime-missing')
+  const installationRepairDetail = runtimeInstallationRepairDetail({
+    assessment: runtimeSupportAssessment,
+    isPackaged: app.isPackaged,
+    cliPath: dshCliPath,
+    runtimeVersion,
+  })
+  if (installationRepairDetail !== undefined) {
+    if (app.isPackaged) {
+      const diagnostic = runtimeSupportStartupLogDetails({
+        reason: runtimeSupportAssessment.reason,
+        stage: runtimeSupportStage,
+        desktopVersion,
+        runtimeVersion,
+        error: runtimeSupportFailure,
+      })
+      await logStore.append(
+        `[runtime] packaged support assessment blocked stage=${diagnostic.stage} desktop=${diagnostic.desktopVersion} runtime=${diagnostic.runtimeVersion} reason=${diagnostic.reason} errorCode=${diagnostic.errorCode} error=${diagnostic.errorName} message=${diagnostic.errorMessage}`,
+      ).catch(() => {})
+    }
+    productMetrics.recordInstallationRepairRequired(installationRepairDetail)
     await showDirectStartupState('installation-repair-required')
     return
   }

@@ -8,6 +8,9 @@ test('direct startup projection has no buttons, choices, or raw failures', () =>
   const state = projectDirectStartupState({
     state: 'repairing',
     error: 'OPENAI_API_KEY=secret C:\\Users\\alice\\plugin\\index.js',
+    repairBudget: 'force',
+    repairOutcome: 'execute-shell',
+    actions: ['execute-shell'],
   })
 
   assert.deepEqual(state, {

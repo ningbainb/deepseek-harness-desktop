@@ -114,7 +114,8 @@ test('healthy full startup never creates a fallback provider or calls repair', a
     publishState: (state) => states.push(state),
   })
 
-  const result = await coordinator.start()
+  assert.throws(() => coordinator.start({ builtinsOnly: 'force' }), /builtinsOnly must be a boolean/u)
+  const result = await coordinator.start({ fullAttempts: -1, repairBudget: 'force', repairOutcome: 'execute-shell' })
   assert.equal(result.state, 'ready-full')
   assert.deepEqual(calls, [['ensure', 'desktop'], ['start', 'desktop']])
   assert.equal(repairCalls, 0)

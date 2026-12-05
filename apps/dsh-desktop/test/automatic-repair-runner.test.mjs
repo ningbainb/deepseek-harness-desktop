@@ -3,16 +3,18 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { setImmediate as nextTurn } from 'node:timers/promises'
 
 import { AutomaticRepairRunner } from '../src/automatic-repair-runner.mjs'
 import { RepairIncidentStore } from '../src/repair-incident-store.mjs'
+import { StartupRepairCoordinator } from '../src/startup-repair-coordinator.mjs'
 
 const FIXTURE_HOME = resolve('test-fixtures', 'repair-home')
 const FIXTURE_PROFILE = join(FIXTURE_HOME, 'profiles', 'desktop')
 const FIXTURE_INCIDENTS = resolve('test-fixtures', 'repair-incidents')
 const FIXTURE_STAGING = resolve('test-fixtures', 'repair-staging')
 
-function fixture({ modelStatus = 'candidate-ready', verification = { ok: true, status: 'verified' } } = {}) {
+function fixture({ modelStatus = 'candidate-ready', verification = { ok: true, status: 'verified' }, onVerify } = {}) {
   const calls = []
   const writeJobInputs = []
   const incident = { fingerprint: 'a'.repeat(64) }
@@ -70,11 +72,95 @@ function fixture({ modelStatus = 'candidate-ready', verification = { ok: true, s
       },
     },
     createVerifier: () => ({
-      async verify(input) { calls.push(['verify-candidate', input.checksRequested]); return verification },
+      async verify(input) {
+        calls.push(['verify-candidate', input.checksRequested])
+        onVerify?.()
+        const result = await verification
+        calls.push(['verify-complete'])
+        return result
+      },
     }),
   })
   return { runner, calls, transaction, writeJobInputs }
 }
+
+function startThroughCoordinator({ runner, calls }) {
+  let fullAttempts = 0
+  const states = []
+  const publishState = state => states.push(state)
+  runner.publishState = publishState
+  const coordinator = new StartupRepairCoordinator({
+    createProvider: ({ profileName }) => ({
+      profileName,
+      dshHome: FIXTURE_HOME,
+      async ensureProfile() {},
+      async start() {
+        calls.push(['start', profileName])
+        if (profileName === 'desktop' && ++fullAttempts <= 2) throw new Error('fixture plugin failure')
+      },
+      async stop() { calls.push(['stop', profileName]) },
+    }),
+    canRepair: async () => true,
+    runRepair: input => runner.run(input),
+    publishState,
+  })
+  return { startup: coordinator.start(), states }
+}
+
+test('direct startup waits for candidate verification before restarting the full Profile', { timeout: 10_000 }, async () => {
+  const verifying = Promise.withResolvers()
+  const decision = Promise.withResolvers()
+  const repair = fixture({ verification: decision.promise, onVerify: verifying.resolve })
+  const { startup, states } = startThroughCoordinator(repair)
+
+  try {
+    await Promise.race([
+      verifying.promise,
+      startup.then(() => { throw new Error('startup completed before candidate verification began') }),
+    ])
+    await nextTurn()
+    assert.deepEqual(states, ['starting-full', 'retrying-full', 'repairing', 'verifying'])
+    assert.deepEqual(repair.calls.filter(([op]) => op === 'start'), [['start', 'desktop'], ['start', 'desktop']])
+    assert.equal(repair.transaction.phase, 'staged')
+  } finally {
+    decision.resolve({ ok: true, status: 'verified' })
+  }
+
+  const result = await startup
+  assert.equal(result.state, 'ready-full')
+  assert.equal(result.fullAttempts, 3)
+  assert.equal(result.repaired, true)
+  assert.equal(result.provider.dshHome, FIXTURE_HOME)
+  assert.deepEqual(repair.calls.filter(([op]) => ['verify-candidate', 'verify-complete', 'apply', 'start', 'commit'].includes(op)), [
+    ['start', 'desktop'], ['start', 'desktop'], ['verify-candidate', ['test']], ['verify-complete'],
+    ['apply'], ['start', 'desktop'], ['commit'],
+  ])
+})
+
+test('unavailable models, unsuccessful repairs and spent budgets start same-Home builtins', async (t) => {
+  for (const [name, options] of [
+    ['unavailable model', { modelStatus: 'model-unavailable' }],
+    ['failed repair', { modelStatus: 'failed' }],
+    ['rejected candidate', { verification: { ok: false, status: 'failed', category: 'check-failed' } }],
+    ['spent budget', {}],
+  ]) {
+    await t.test(name, async () => {
+      const repair = fixture(options)
+      if (name === 'spent budget') repair.runner.incidentStore.claim = async () => ({ claimed: false })
+      const { startup } = startThroughCoordinator(repair)
+
+      const result = await startup
+      assert.equal(result.state, 'ready-builtins')
+      assert.equal(result.fullAttempts, 2)
+      assert.equal(result.provider.dshHome, FIXTURE_HOME)
+      assert.deepEqual(repair.calls.filter(([op]) => op === 'start'), [
+        ['start', 'desktop'], ['start', 'desktop'], ['start', 'desktop-builtins'],
+      ])
+      assert.equal(repair.calls.some(([op]) => op === 'apply' || op === 'commit'), false)
+      assert.equal(repair.transaction.phase, name === 'spent budget' ? 'created' : 'rolled-back')
+    })
+  }
+})
 
 test('automatic repair applies a verified candidate and defers commit until full startup succeeds', async () => {
   const { runner, calls, transaction } = fixture()
@@ -85,7 +171,7 @@ test('automatic repair applies a verified candidate and defers commit until full
   assert.equal(transaction.phase, 'applied')
   assert.deepEqual(calls.map(call => call[0]), [
     'claim', 'transition', 'stage', 'model-runtime', 'model', 'action',
-    'verify-transaction', 'verify-candidate', 'transition', 'apply',
+    'verify-transaction', 'verify-candidate', 'verify-complete', 'transition', 'apply',
   ])
   await repaired.commit()
   assert.equal(transaction.phase, 'committed')

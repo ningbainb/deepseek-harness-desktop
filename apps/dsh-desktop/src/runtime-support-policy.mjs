@@ -35,10 +35,26 @@ const RUNTIME_SUPPORT_LOG_STAGES = new Set([
   'file-evidence',
   'assess',
 ])
+const RUNTIME_INTEGRITY_REPAIR_REASONS = new Set([
+  'runtime-matrix-unavailable',
+  'runtime-integrity-not-in-matrix',
+  'runtime-lockfile-not-in-matrix',
+  'runtime-file-integrity-not-in-matrix',
+  'runtime-patch-evidence-not-in-matrix',
+])
 const SAFE_RUNTIME_SUPPORT_LOG_MESSAGE = /^[A-Za-z0-9 .,:;_@=()'-]{1,240}$/u
 const SAFE_RUNTIME_SUPPORT_LOG_VERSION = /^[0-9A-Za-z.-]{1,64}$/u
 const PATCH_ID = /^[a-z0-9]+(?:-[a-z0-9]+)*$/u
 const RELATIVE_ARTIFACT_PATH = /^(?![\\/])(?!(?:.*(?:^|[\\/])\.\.(?:[\\/]|$)))[A-Za-z0-9@._/\\-]+$/u
+
+/** A fixed installation-repair metric when startup cannot proceed. */
+export function runtimeInstallationRepairDetail({ assessment, isPackaged, cliPath, runtimeVersion }) {
+  const runtimeResolved = cliPath !== undefined && runtimeVersion !== undefined
+  if (isPackaged && (!runtimeResolved || assessment.status === 'blocked')) {
+    return RUNTIME_INTEGRITY_REPAIR_REASONS.has(assessment.reason) ? 'integrity-failed' : 'unsupported'
+  }
+  return runtimeResolved ? undefined : 'runtime-missing'
+}
 
 function exactVersion(value, label) {
   if (typeof value !== 'string' || semver.valid(value) === null) {
