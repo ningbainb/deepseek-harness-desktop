@@ -1,12 +1,12 @@
-import { isConfigured } from "./config.js";
+import { isCompleteModelRoute, isConfigured } from "./config.js";
 export function isRouteConfigured(route) {
-    return (typeof route?.provider === 'string' &&
-        route.provider.trim().length > 0 &&
-        typeof route?.model === 'string' &&
-        route.model.trim().length > 0);
+    return isCompleteModelRoute(route);
 }
 export async function checkRouteAvailability(llm, route) {
-    if (!isRouteConfigured(route)) {
+    return readRouteAvailability(llm, route);
+}
+function readRouteAvailability(llm, route) {
+    if (!isCompleteModelRoute(route)) {
         return 'unconfigured';
     }
     if (!llm) {
@@ -14,19 +14,16 @@ export async function checkRouteAvailability(llm, route) {
         return 'ready';
     }
     try {
-        const providers = llm.listProviders();
-        const providerExists = providers.some((p) => p.id === route.provider);
-        if (!providerExists) {
-            return 'unavailable';
-        }
-        // Catalog is advisory, but if adapter is present, resolveModelInfo can verify
-        return 'ready';
+        return llm.listProviders().some(provider => provider.id === route.provider) ? 'ready' : 'unavailable';
     }
     catch {
         return 'unavailable';
     }
 }
 export async function assessValueModeHealth(config, llm) {
+    return readValueModeHealth(config, llm);
+}
+export function readValueModeHealth(config, llm) {
     if (!config || !config.enabled) {
         const configured = isConfigured(config);
         return {
@@ -36,8 +33,8 @@ export async function assessValueModeHealth(config, llm) {
             reason: configured ? undefined : 'Models not yet configured',
         };
     }
-    const executorHealth = await checkRouteAvailability(llm, config.executor);
-    const expertHealth = await checkRouteAvailability(llm, config.expert);
+    const executorHealth = readRouteAvailability(llm, config.executor);
+    const expertHealth = readRouteAvailability(llm, config.expert);
     if (executorHealth === 'unconfigured' || expertHealth === 'unconfigured') {
         return {
             status: 'unconfigured',

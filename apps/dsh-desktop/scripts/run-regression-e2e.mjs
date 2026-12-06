@@ -218,6 +218,11 @@ const CORE_SUITES = [
     script: 'scripts/verify-dock-model-catalog.mjs',
     args: [],
   },
+  ...(SOURCE_ONLY ? [{
+    name: 'Value Mode Model Routing and Reasoning Compatibility',
+    script: 'scripts/verify-value-mode-routing.mjs',
+    args: [],
+  }] : []),
   {
     name: 'Network Proxy Routing & Recovery',
     script: 'scripts/verify-proxy-routing.mjs',

@@ -1005,6 +1005,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/scripts/verify-terminal.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-update-shutdown.mjs | 2 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-utility-kit.mjs | 1 | DSH_HOME |
+| profile-home | apps/dsh-desktop/scripts/verify-value-mode-routing.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-window-chrome.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workshop-lifecycle.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/scripts/verify-workshop-lifecycle.mjs | 1 | profileDir |

@@ -115,7 +115,7 @@ export const ModelPicker = ({ title, current, onSelect, onClose, fetchModels }) 
                 return;
             const groups = (result.groups ?? []).map(group => group.id === BAI_PROVIDER_ID
                 ? { ...group, models: group.models.filter(model => !isPendingBaiModel({ provider: group.id, model: model.id })) }
-                : group);
+                : group).filter(group => group.models.length > 0);
             setGroups(sortValueModeProviderGroups(groups));
             setFailures(result.failures ?? []);
             setLoading(false);

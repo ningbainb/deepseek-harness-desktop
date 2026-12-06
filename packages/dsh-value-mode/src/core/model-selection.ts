@@ -1,6 +1,6 @@
 import type { LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { ModelRouteSelection, ValueModeConfig } from './config.ts'
-import { isConfigured, resolveResolvedConfig } from './config.ts'
+import { isCompleteModelRoute, isConfigured } from './config.ts'
 
 export type ModelHealthStatus = 'ready' | 'unconfigured' | 'unavailable'
 
@@ -12,19 +12,21 @@ export interface ValueModeHealth {
 }
 
 export function isRouteConfigured(route?: ModelRouteSelection): boolean {
-  return (
-    typeof route?.provider === 'string' &&
-    route.provider.trim().length > 0 &&
-    typeof route?.model === 'string' &&
-    route.model.trim().length > 0
-  )
+  return isCompleteModelRoute(route)
 }
 
 export async function checkRouteAvailability(
   llm: LlmRuntime | undefined,
   route?: ModelRouteSelection,
 ): Promise<ModelHealthStatus> {
-  if (!isRouteConfigured(route)) {
+  return readRouteAvailability(llm, route)
+}
+
+function readRouteAvailability(
+  llm: LlmRuntime | undefined,
+  route?: ModelRouteSelection,
+): ModelHealthStatus {
+  if (!isCompleteModelRoute(route)) {
     return 'unconfigured'
   }
   if (!llm) {
@@ -32,13 +34,7 @@ export async function checkRouteAvailability(
     return 'ready'
   }
   try {
-    const providers = llm.listProviders()
-    const providerExists = providers.some((p) => p.id === route!.provider)
-    if (!providerExists) {
-      return 'unavailable'
-    }
-    // Catalog is advisory, but if adapter is present, resolveModelInfo can verify
-    return 'ready'
+    return llm.listProviders().some(provider => provider.id === route.provider) ? 'ready' : 'unavailable'
   } catch {
     return 'unavailable'
   }
@@ -48,6 +44,13 @@ export async function assessValueModeHealth(
   config: ValueModeConfig | undefined,
   llm: LlmRuntime | undefined,
 ): Promise<ValueModeHealth> {
+  return readValueModeHealth(config, llm)
+}
+
+export function readValueModeHealth(
+  config: ValueModeConfig | undefined,
+  llm: LlmRuntime | undefined,
+): ValueModeHealth {
   if (!config || !config.enabled) {
     const configured = isConfigured(config)
     return {
@@ -58,8 +61,8 @@ export async function assessValueModeHealth(
     }
   }
 
-  const executorHealth = await checkRouteAvailability(llm, config.executor)
-  const expertHealth = await checkRouteAvailability(llm, config.expert)
+  const executorHealth = readRouteAvailability(llm, config.executor)
+  const expertHealth = readRouteAvailability(llm, config.expert)
 
   if (executorHealth === 'unconfigured' || expertHealth === 'unconfigured') {
     return {

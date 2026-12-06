@@ -165,3 +165,15 @@ it('keeps the original picker deadline across automatic refreshes and ignores la
   expect(document.querySelector('[data-model-id="obsolete-model"]')).toBeNull()
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it('shows the empty state when the only catalog entry requires bai sign-in', async () => {
+  const fetchModels = vi.fn().mockResolvedValue({
+    groups: [{ id: 'project-relay', name: 'bai', models: [{ id: '__bai_login_required__', name: 'Sign in' }] }],
+  })
+  const container = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(container)
+  roots.push(root)
+  await act(async () => root.render(<ModelPicker title="Models" onClose={() => {}} onSelect={() => {}} fetchModels={fetchModels} />))
+  expect(document.body.textContent).toContain('暂无已配置的模型')
+  expect(document.querySelector('[data-model-id="__bai_login_required__"]')).toBeNull()
+})

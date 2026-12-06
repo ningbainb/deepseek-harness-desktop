@@ -7,6 +7,24 @@ import type { LlmCallConfig } from '@deepseek-ai/dsh-llm'
 describe('ValueMode Request Routing', () => {
   let ctx: Context
 
+  async function request(
+    payload: { agent: { id: string; session: { header: object } }; turn: number; step: number; signal: AbortSignal },
+    next: () => Promise<LlmCallConfig | { provider: string; model: string; reasoningEffort?: string }>,
+  ) {
+    const { provider, model, reasoningEffort, ...controls } = await next()
+    let selection = { provider, model, ...(reasoningEffort ? { reasoningEffort } : {}) }
+    const agent = { ...payload.agent, model: {
+      current: () => selection,
+      select: (next: typeof selection) => { selection = next },
+    } }
+    await ctx.serial('agent/created', { agent, source: 'create', signal: payload.signal } as never)
+    ctx.emit('agent/status', { agent, status: 'running' } as never)
+    const prepared = { ...controls, ...selection }
+    const routed = await ctx.bail('agent/request', { ...payload, agent } as never, async () => prepared as LlmCallConfig)
+    expect(routed).toEqual(prepared)
+    return routed
+  }
+
   beforeEach(() => {
     ctx = new Context()
     valueModeState.resetAll()
@@ -24,7 +42,9 @@ describe('ValueMode Request Routing', () => {
         { id: 'deepseek', displayName: 'DeepSeek' },
         { id: 'openai', displayName: 'OpenAI' },
       ]),
-      listModels: vi.fn().mockResolvedValue([]),
+      resolveModelInfo: async (provider: string, model: string) => ({
+        provider, id: model, name: model, reasoning: { efforts: [{ id: 'low', name: 'Low' }, { id: 'high', name: 'High' }] },
+      }),
     } as never
   })
 
@@ -47,7 +67,7 @@ describe('ValueMode Request Routing', () => {
       signal: new AbortController().signal,
     }
 
-    const result = await ctx.bail('agent/request', payload as never, async () => initialConfig)
+    const result = await request(payload, async () => initialConfig)
     expect(result.provider).toBe('default-prov')
     expect(result.model).toBe('default-model')
   })
@@ -71,7 +91,7 @@ describe('ValueMode Request Routing', () => {
       signal: new AbortController().signal,
     }
 
-    const result = await ctx.bail('agent/request', payload as never, async () => initialConfig)
+    const result = await request(payload, async () => initialConfig)
     expect(result.provider).toBe('openai')
     expect(result.model).toBe('gpt-4o')
     expect(result.reasoningEffort).toBe('low')
@@ -88,12 +108,12 @@ describe('ValueMode Request Routing', () => {
       expert: { provider: 'openai', model: 'gpt-4o' },
     })
 
-    const result = await ctx.bail('agent/request', {
+    const result = await request({
       agent: { id: 'child-1', session: { header: { agentPreset: 'value-mode', origin: 'subagent' } } },
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'default-prov', model: 'default-model' }))
+    }, async () => ({ provider: 'default-prov', model: 'default-model' }))
 
     expect(result.provider).toBe('deepseek')
     expect(result.model).toBe('deepseek-chat')
@@ -111,12 +131,12 @@ describe('ValueMode Request Routing', () => {
       executor: { provider: 'deepseek', model: 'deepseek-chat' },
     })
 
-    const result = await ctx.bail('agent/request', {
+    const result = await request({
       agent: { id: 'default-expert', session: { header: { agentPreset: 'value-mode' } } },
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'default-prov', model: 'default-model' }))
+    }, async () => ({ provider: 'default-prov', model: 'default-model' }))
 
     expect(result.provider).toBe('deepseek')
     expect(result.model).toBe('deepseek-reasoner')
@@ -124,17 +144,18 @@ describe('ValueMode Request Routing', () => {
   })
 
   it.each(['controller', 'subagent'])('does not carry source effort into an undeclared %s target', async role => {
+    ctx.llm.resolveModelInfo = (async (provider: string, model: string) => ({ provider, id: model, name: model })) as never
     apply(ctx, {
       enabled: true,
       executor: { provider: 'deepseek', model: 'deepseek-chat' },
       expert: { provider: 'openai', model: 'gpt-4o' },
     })
     const source = Object.freeze({ provider: 'source', model: 'reasoner', reasoningEffort: 'high', temperature: 0.3 })
-    const result = await ctx.bail('agent/request', {
+    const result = await request({
       agent: { id: `effort-${role}`, session: { header: {
         agentPreset: 'value-mode', ...(role === 'subagent' ? { origin: 'subagent' } : {}),
       } } }, turn: 1, step: 1, signal: new AbortController().signal,
-    } as never, async () => source as LlmCallConfig)
+    }, async () => source as LlmCallConfig)
     expect(result.provider).toBe(role === 'subagent' ? 'deepseek' : 'openai')
     expect(result.model).toBe(role === 'subagent' ? 'deepseek-chat' : 'gpt-4o')
     expect(Object.hasOwn(result, 'reasoningEffort')).toBe(false)
@@ -151,20 +172,20 @@ describe('ValueMode Request Routing', () => {
       reasoning: { efforts: efforts.map(id => ({ id, name: id })) } }) as never
     apply(ctx, { enabled: true, executor: { provider: 'deepseek', model: 'deepseek-chat' },
       expert: { provider: 'openai', model: 'gpt-4o' } })
-    const result = await ctx.bail('agent/request', {
+    const result = await request({
       agent: { id: 'declared-effort', session: { header: { agentPreset: 'value-mode' } } },
       turn: 1, step: 1, signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'source', model: 'reasoner', reasoningEffort: 'high' }))
+    }, async () => ({ provider: 'source', model: 'reasoner', reasoningEffort: 'high' }))
     expect(result.reasoningEffort).toBe(want)
   })
 
   it('preserves effort when the resolved request already has the exact target route', async () => {
     apply(ctx, { enabled: true, executor: { provider: 'deepseek', model: 'deepseek-chat' },
       expert: { provider: 'openai', model: 'gpt-4o' } })
-    const result = await ctx.bail('agent/request', {
+    const result = await request({
       agent: { id: 'same-route', session: { header: { agentPreset: 'value-mode' } } },
       turn: 1, step: 1, signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'openai', model: 'gpt-4o', reasoningEffort: 'high' }))
+    }, async () => ({ provider: 'openai', model: 'gpt-4o', reasoningEffort: 'high' }))
     expect(result.reasoningEffort).toBe('high')
   })
 
@@ -192,7 +213,7 @@ describe('ValueMode Request Routing', () => {
       signal: new AbortController().signal,
     }
 
-    const result = await ctx.bail('agent/request', payload as never, async () => initialConfig)
+    const result = await request(payload, async () => initialConfig)
     expect(result.provider).toBe('default-prov')
     expect(result.model).toBe('default-model')
   })
@@ -204,12 +225,12 @@ describe('ValueMode Request Routing', () => {
       expert: { provider: 'openai', model: 'gpt-4o' },
     })
 
-    const result = await ctx.bail('agent/request', {
+    const result = await request({
       agent: { id: 'standard-session', session: { header: { agentPreset: 'standard' } } },
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'default-prov', model: 'default-model' }))
+    }, async () => ({ provider: 'default-prov', model: 'default-model' }))
 
     expect(result.provider).toBe('default-prov')
     expect(result.model).toBe('default-model')
@@ -236,12 +257,12 @@ describe('ValueMode Request Routing', () => {
       provider: 'default-prov',
       model: 'default-model',
     }
-    const result = await ctx.bail('agent/request', {
+    const result = await request({
       agent: { id: 'restricted-expert', session: { header: { agentPreset: 'value-mode' } } },
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => initialConfig)
+    }, async () => initialConfig)
     expect(result.provider).toBe('default-prov')
     expect(result.model).toBe('default-model')
 
@@ -250,12 +271,12 @@ describe('ValueMode Request Routing', () => {
       executor: { provider: 'antigravity-cli', model: 'gemini-flash' },
       expert: { provider: 'deepseek', model: 'deepseek-reasoner' },
     })
-    const subResult = await ctx.bail('agent/request', {
+    const subResult = await request({
       agent: { id: 'restricted-subagent', session: { header: { agentPreset: 'value-mode', origin: 'subagent' } } },
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => initialConfig)
+    }, async () => initialConfig)
     expect(subResult.provider).toBe('default-prov')
     expect(subResult.model).toBe('default-model')
   })
@@ -278,12 +299,12 @@ describe('ValueMode Request Routing', () => {
     const switchInAgent = { id: 'switch-in', session: { header: { agentPreset: 'standard' } } }
     ;(ctx as unknown as { emit: (event: string, ...args: unknown[]) => void }).emit('agent-preset/selected', 'switch-in', 'value-mode')
 
-    const switchedInResult = await ctx.bail('agent/request', {
+    const switchedInResult = await request({
       agent: switchInAgent,
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'default-prov', model: 'default-model' }))
+    }, async () => ({ provider: 'default-prov', model: 'default-model' }))
     expect(switchedInResult.provider).toBe('openai')
     expect(switchedInResult.model).toBe('gpt-4o')
     expect(sectionText?.({ agent: switchInAgent })).not.toBe('')
@@ -292,12 +313,12 @@ describe('ValueMode Request Routing', () => {
     const switchOutAgent = { id: 'switch-out', session: { header: { agentPreset: 'value-mode' } } }
     ;(ctx as unknown as { emit: (event: string, ...args: unknown[]) => void }).emit('agent-preset/selected', 'switch-out', 'standard')
 
-    const switchedOutResult = await ctx.bail('agent/request', {
+    const switchedOutResult = await request({
       agent: switchOutAgent,
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'default-prov', model: 'default-model' }))
+    }, async () => ({ provider: 'default-prov', model: 'default-model' }))
     expect(switchedOutResult.provider).toBe('default-prov')
     expect(switchedOutResult.model).toBe('default-model')
     expect(sectionText?.({ agent: switchOutAgent })).toBe('')
@@ -324,24 +345,24 @@ describe('ValueMode Request Routing', () => {
     const restoredOutSession = { header: { agentPreset: 'value-mode' } }
     projectedPresets.set(restoredOutSession, 'standard')
     const restoredOutAgent = { id: 'restored-out', session: restoredOutSession }
-    const outRes = await ctx.bail('agent/request', {
+    const outRes = await request({
       agent: restoredOutAgent,
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'default-prov', model: 'default-model' }))
+    }, async () => ({ provider: 'default-prov', model: 'default-model' }))
     expect(outRes.provider).toBe('default-prov')
     expect(sectionText?.({ agent: restoredOutAgent })).toBe('')
 
     const restoredInSession = { header: { agentPreset: 'standard' } }
     projectedPresets.set(restoredInSession, 'value-mode')
     const restoredInAgent = { id: 'restored-in', session: restoredInSession }
-    const inRes = await ctx.bail('agent/request', {
+    const inRes = await request({
       agent: restoredInAgent,
       turn: 1,
       step: 1,
       signal: new AbortController().signal,
-    } as never, async () => ({ provider: 'default-prov', model: 'default-model' }))
+    }, async () => ({ provider: 'default-prov', model: 'default-model' }))
     expect(inRes.provider).toBe('openai')
     expect(sectionText?.({ agent: restoredInAgent })).not.toBe('')
   })

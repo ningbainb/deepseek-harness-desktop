@@ -1,9 +1,7 @@
 # value-mode agent composition
 # Standard-equivalent preset: identical tool surface to the builtin Standard
-# preset. The dsh-value-mode host plugin intercepts agent/request for sessions
-# running this preset and routes top-level turns through the expert controller
-# model. Sessions created by subagent/fork/workflow providers are routed to the
-# configured executor model.
+# preset. The Value Mode host selects the expert controller before the SDK
+# prepares each incoming turn. Its delegated sessions use the executor model.
 
 # ── identity ────────────────────────────────────────────────────────────────
 

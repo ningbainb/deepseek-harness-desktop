@@ -716,19 +716,24 @@ function createSessionControlTools(ctx, source) {
 //#endregion
 //#region src/core/model-selection.ts
 function isRouteConfigured(route) {
-	return typeof route?.provider === "string" && route.provider.trim().length > 0 && typeof route?.model === "string" && route.model.trim().length > 0;
+	return isCompleteModelRoute(route);
 }
 async function checkRouteAvailability(llm, route) {
-	if (!isRouteConfigured(route)) return "unconfigured";
+	return readRouteAvailability(llm, route);
+}
+function readRouteAvailability(llm, route) {
+	if (!isCompleteModelRoute(route)) return "unconfigured";
 	if (!llm) return "ready";
 	try {
-		if (!llm.listProviders().some((p) => p.id === route.provider)) return "unavailable";
-		return "ready";
+		return llm.listProviders().some((provider) => provider.id === route.provider) ? "ready" : "unavailable";
 	} catch {
 		return "unavailable";
 	}
 }
 async function assessValueModeHealth(config, llm) {
+	return readValueModeHealth(config, llm);
+}
+function readValueModeHealth(config, llm) {
 	if (!config || !config.enabled) {
 		const configured = isConfigured(config);
 		return {
@@ -738,8 +743,8 @@ async function assessValueModeHealth(config, llm) {
 			reason: configured ? void 0 : "Models not yet configured"
 		};
 	}
-	const executorHealth = await checkRouteAvailability(llm, config.executor);
-	const expertHealth = await checkRouteAvailability(llm, config.expert);
+	const executorHealth = readRouteAvailability(llm, config.executor);
+	const expertHealth = readRouteAvailability(llm, config.expert);
 	if (executorHealth === "unconfigured" || expertHealth === "unconfigured") return {
 		status: "unconfigured",
 		executorHealth,
@@ -760,28 +765,59 @@ async function assessValueModeHealth(config, llm) {
 }
 //#endregion
 //#region src/core/routed-call.ts
-/** Reapply source reasoning controls only when the exact destination supports them. */
-async function routedCallConfig(source, route, llm, signal) {
-	signal?.throwIfAborted();
-	const result = {
-		...source,
+function sameModel(left, right) {
+	return left?.provider === right.provider && left.model === right.model;
+}
+function sameSelection(left, right) {
+	return sameModel(left, right) && left?.reasoningEffort === right.reasoningEffort;
+}
+/** A selection on this model can override its saved default. Validate every candidate against the destination. */
+function selectRoutedModel(source, route, reasoning) {
+	const candidates = [
+		sameModel(source, route) ? source?.reasoningEffort : void 0,
+		route.reasoningEffort?.trim(),
+		source?.reasoningEffort
+	];
+	for (const candidate of candidates) {
+		const effort = reasoning?.efforts.find((item) => item.id === candidate);
+		if (effort) return {
+			provider: route.provider,
+			model: route.model,
+			reasoningEffort: effort.id
+		};
+	}
+	return {
 		provider: route.provider,
 		model: route.model
 	};
-	if (route.reasoningEffort) {
-		result.reasoningEffort = route.reasoningEffort;
-		return result;
-	}
-	if (source.reasoningEffort === void 0 || source.provider === route.provider && source.model === route.model) return result;
-	delete result.reasoningEffort;
-	try {
-		const info = await llm.resolveModelInfo(route.provider, route.model, signal);
-		signal?.throwIfAborted();
-		if (info.reasoning?.efforts.some((effort) => effort.id === source.reasoningEffort)) result.reasoningEffort = source.reasoningEffort;
-	} catch {
-		signal?.throwIfAborted();
-	}
-	return result;
+}
+const MAX_CACHED_ROUTES = 64;
+const REASONING_LOOKUP_TIMEOUT_MS = 3e3;
+/** Prime exact capability reads for the synchronous SDK events that precede step preparation. */
+function createRouteReasoningCache(llm) {
+	const entries = /* @__PURE__ */ new Map();
+	const keyFor = (route) => JSON.stringify([route.provider, route.model]);
+	return {
+		clear: () => entries.clear(),
+		read: (route) => entries.get(keyFor(route))?.reasoning,
+		warm(route) {
+			const key = keyFor(route);
+			const existing = entries.get(key);
+			if (existing) return existing.task;
+			const task = Promise.resolve().then(() => llm.resolveModelInfo(route.provider, route.model, AbortSignal.timeout(REASONING_LOOKUP_TIMEOUT_MS))).then((info) => {
+				const current = entries.get(key);
+				if (current?.task === task) current.reasoning = info.reasoning;
+			}, () => {
+				if (entries.get(key)?.task === task) entries.delete(key);
+			});
+			entries.set(key, { task });
+			if (entries.size > MAX_CACHED_ROUTES) {
+				const oldest = entries.keys().next().value;
+				if (oldest !== void 0) entries.delete(oldest);
+			}
+			return task;
+		}
+	};
 }
 //#endregion
 //#region src/core/runtime-telemetry.ts
@@ -1344,29 +1380,78 @@ function apply(ctx, initialConfig = {}) {
 			return buildSystemPromptGuidance(config, { role: assembly.agent?.session.header?.origin === "subagent" ? "subagent" : "controller" });
 		}
 	});
+	const reasoningCache = createRouteReasoningCache(ctx.llm);
+	const appliedModels = /* @__PURE__ */ new WeakMap();
+	const effectiveConfigFor = (agent) => resolveEffectiveConfig(resolveSessionConfig(currentSource(), valueModeState.getSessionOverride(agent.id)), readDefaultExpert(ctx));
+	function routeFor(agent, config) {
+		if (resolveSessionAgentPreset(ctx, agent, presetBySessionId) !== "value-mode" || readValueModeHealth(config, ctx.llm).status !== "active") return void 0;
+		const isSubagent = agent.session.header.origin === "subagent";
+		if (!isSubagent && valueModeState.getDepth(agent.id) > 0) return void 0;
+		const route = isSubagent ? config.executor : config.expert;
+		if (!isCompleteModelRoute(route) || VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) return void 0;
+		return route;
+	}
+	function selectModelForStep(agent) {
+		const applied = appliedModels.get(agent);
+		const route = routeFor(agent, effectiveConfigFor(agent));
+		if (!route && !applied) return;
+		const current = agent.model.current();
+		const previous = applied && sameSelection(current, applied.selected) ? applied.previous : current;
+		if (!route) {
+			if (previous && !sameSelection(current, previous)) agent.model.select(previous);
+			appliedModels.delete(agent);
+			return;
+		}
+		reasoningCache.warm(route);
+		const selected = selectRoutedModel(previous, route, reasoningCache.read(route));
+		if (!sameSelection(current, selected)) agent.model.select(selected);
+		appliedModels.set(agent, {
+			previous,
+			selected
+		});
+	}
+	function warmConfiguredModels() {
+		const config = resolveEffectiveConfig(currentSource(), readDefaultExpert(ctx));
+		if (!config.enabled) return;
+		for (const route of [config.expert, config.executor]) if (isCompleteModelRoute(route) && !VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) reasoningCache.warm(route);
+	}
+	warmConfiguredModels();
+	ctx.on("llm/adapters-updated", () => {
+		reasoningCache.clear();
+		warmConfiguredModels();
+	});
+	ctx.on("settings/document-updated", (namespace) => {
+		if (namespace === "ui-value-mode" || namespace === "value-mode" || namespace === "agent-default-model") warmConfiguredModels();
+	});
+	ctx.on("agent/created", async ({ agent, signal }) => {
+		const route = routeFor(agent, effectiveConfigFor(agent));
+		if (route) {
+			await reasoningCache.warm(route);
+			if (!signal?.aborted) selectModelForStep(agent);
+		}
+	});
+	ctx.on("agent/status", ({ agent, status }) => {
+		if (status === "running") selectModelForStep(agent);
+	});
+	ctx.on("agent/inbox/claimed", ({ agent }) => selectModelForStep(agent));
 	ctx.on("agent/request", async (payload, next) => {
 		const resolved = await next();
-		if (resolveSessionAgentPreset(ctx, payload.agent, presetBySessionId) !== "value-mode") return resolved;
-		const globalConfig = currentSource();
-		const sessionId = payload.agent?.id || "default";
-		const effectiveConfig = resolveEffectiveConfig(resolveSessionConfig(globalConfig, valueModeState.getSessionOverride(sessionId)), readDefaultExpert(ctx));
-		if (!isEffectivelyActive(effectiveConfig)) return resolved;
-		if ((await assessValueModeHealth(effectiveConfig, ctx.llm)).status !== "active") return resolved;
-		const isSubagent = payload.agent.session?.header?.origin === "subagent";
-		if (!isSubagent && valueModeState.getDepth(sessionId) > 0) return resolved;
-		const route = isSubagent ? effectiveConfig.executor : effectiveConfig.expert;
-		if (!isCompleteModelRoute(route) || VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) return resolved;
-		if (isSubagent) valueModeState.recordSubagentCall(sessionId);
-		else valueModeState.recordControllerCall(sessionId);
+		const { agent, signal } = payload;
+		const config = effectiveConfigFor(agent);
+		const route = routeFor(agent, config);
+		if (!route || !sameModel(resolved, route) || signal.aborted) return resolved;
+		const isSubagent = agent.session.header.origin === "subagent";
+		if (isSubagent) valueModeState.recordSubagentCall(agent.id);
+		else valueModeState.recordControllerCall(agent.id);
 		const key = requestKey(payload);
-		const params = routeParameters(isSubagent ? "subagent" : "main", effectiveConfig.strategy ?? "balanced", route.model);
+		const params = routeParameters(isSubagent ? "subagent" : "main", config.strategy ?? "balanced", resolved.model);
 		if (key !== void 0) {
 			const now = Date.now();
 			pruneRoutedRequestAttempts(now);
 			routedRequestAttempts.set(key, {
 				timestamp: now,
 				params,
-				sessionId
+				sessionId: agent.id
 			});
 		}
 		emitValueModeRuntimeTelemetry({
@@ -1374,7 +1459,7 @@ function apply(ctx, initialConfig = {}) {
 			params,
 			timestamp: (/* @__PURE__ */ new Date()).toISOString()
 		});
-		return routedCallConfig(resolved, route, ctx.llm, payload.signal);
+		return resolved;
 	});
 	ctx.on("agent/request-error", async (payload, next) => {
 		const key = requestKey(payload);
@@ -1433,4 +1518,4 @@ function apply(ctx, initialConfig = {}) {
 	});
 }
 //#endregion
-export { BAI_PROVIDER_ID, Config, DEFAULT_ALLOW_REVIEW, DEFAULT_AUTO_REVIEW_KEYWORDS, DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD, DEFAULT_MAX_CONTEXT_CHARS, DEFAULT_MAX_DEPTH, DEFAULT_MAX_EXPERT_CALLS_PER_TURN, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_SHOW_EXPERT_ACTIVITY, DEFAULT_STRATEGY, VALUE_MODE_RUNTIME_TELEMETRY_PREFIX, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, VALUE_MODE_SETTINGS_NAMESPACE, apply, assessValueModeHealth, buildExpertSystemPrompt, buildSystemPromptGuidance, bundledPresetsRoot, checkRouteAvailability, consultExpertCallView, createConsultExpertTool, dshHome, emitValueModeRuntimeTelemetry, hasExplicitModelRoutes, inject, isCompleteModelRoute, isConfigured, isEffectivelyActive, isPendingBaiModel, isRouteConfigured, name, parseExpertResponse, resolveEffectiveConfig, resolveExpertRoute, resolveResolvedConfig, resolveSessionAgentPreset, resolveSessionConfig, routeErrorType, routeParameters, valueModeState };
+export { BAI_PROVIDER_ID, Config, DEFAULT_ALLOW_REVIEW, DEFAULT_AUTO_REVIEW_KEYWORDS, DEFAULT_CONSECUTIVE_FAILURES_THRESHOLD, DEFAULT_MAX_CONTEXT_CHARS, DEFAULT_MAX_DEPTH, DEFAULT_MAX_EXPERT_CALLS_PER_TURN, DEFAULT_MAX_OUTPUT_TOKENS, DEFAULT_SHOW_EXPERT_ACTIVITY, DEFAULT_STRATEGY, VALUE_MODE_RUNTIME_TELEMETRY_PREFIX, VALUE_MODE_SECTION_NAME, VALUE_MODE_SECTION_ORDER, VALUE_MODE_SETTINGS_NAMESPACE, apply, assessValueModeHealth, buildExpertSystemPrompt, buildSystemPromptGuidance, bundledPresetsRoot, checkRouteAvailability, consultExpertCallView, createConsultExpertTool, dshHome, emitValueModeRuntimeTelemetry, hasExplicitModelRoutes, inject, isCompleteModelRoute, isConfigured, isEffectivelyActive, isPendingBaiModel, isRouteConfigured, name, parseExpertResponse, readValueModeHealth, resolveEffectiveConfig, resolveExpertRoute, resolveResolvedConfig, resolveSessionAgentPreset, resolveSessionConfig, routeErrorType, routeParameters, valueModeState };

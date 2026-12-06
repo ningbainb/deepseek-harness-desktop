@@ -1,33 +1,66 @@
-import type { LlmCallConfig, LlmRuntime } from '@deepseek-ai/dsh-llm'
+import type { LlmCallConfig, LlmModelReasoningInfo, LlmRuntime } from '@deepseek-ai/dsh-llm'
 import type { ModelRouteSelection } from './config.ts'
 
-/** Reapply source reasoning controls only when the exact destination supports them. */
-export async function routedCallConfig(
-  source: LlmCallConfig,
-  route: ModelRouteSelection & { provider: string; model: string },
-  llm: LlmRuntime,
-  signal?: AbortSignal,
-): Promise<LlmCallConfig> {
-  signal?.throwIfAborted()
-  const result = { ...source, provider: route.provider, model: route.model }
-  if (route.reasoningEffort) {
-    result.reasoningEffort = route.reasoningEffort as LlmCallConfig['reasoningEffort']
-    return result
-  }
-  if (source.reasoningEffort === undefined
-    || (source.provider === route.provider && source.model === route.model)) return result
+export type AgentModelSelection = Pick<LlmCallConfig, 'provider' | 'model' | 'reasoningEffort'>
+export type ConfiguredRoute = ModelRouteSelection & { provider: string; model: string }
 
-  delete result.reasoningEffort
-  try {
-    const info = await llm.resolveModelInfo(route.provider, route.model, signal)
-    signal?.throwIfAborted()
-    if (info.reasoning?.efforts.some(effort => effort.id === source.reasoningEffort)) {
-      result.reasoningEffort = source.reasoningEffort
-    }
-  } catch {
-    // Missing/advisory catalog metadata must not reintroduce a source-model effort.
-    // Explicit destination effort is retained above for normal SDK validation.
-    signal?.throwIfAborted()
+export function sameModel(left: ModelRouteSelection | undefined, right: ConfiguredRoute): boolean {
+  return left?.provider === right.provider && left.model === right.model
+}
+
+export function sameSelection(left: AgentModelSelection | undefined, right: AgentModelSelection): boolean {
+  return sameModel(left, right) && left?.reasoningEffort === right.reasoningEffort
+}
+
+/** A selection on this model can override its saved default. Validate every candidate against the destination. */
+export function selectRoutedModel(
+  source: AgentModelSelection | undefined,
+  route: ConfiguredRoute,
+  reasoning: LlmModelReasoningInfo | undefined,
+): AgentModelSelection {
+  const candidates = [
+    sameModel(source, route) ? source?.reasoningEffort : undefined,
+    route.reasoningEffort?.trim(),
+    source?.reasoningEffort,
+  ]
+  for (const candidate of candidates) {
+    const effort = reasoning?.efforts.find(item => item.id === candidate)
+    if (effort) return { provider: route.provider, model: route.model, reasoningEffort: effort.id }
   }
-  return result
+  return { provider: route.provider, model: route.model }
+}
+
+const MAX_CACHED_ROUTES = 64
+const REASONING_LOOKUP_TIMEOUT_MS = 3_000
+
+/** Prime exact capability reads for the synchronous SDK events that precede step preparation. */
+export function createRouteReasoningCache(llm: LlmRuntime) {
+  const entries = new Map<string, { task: Promise<void>; reasoning?: LlmModelReasoningInfo }>()
+  const keyFor = (route: ConfiguredRoute) => JSON.stringify([route.provider, route.model])
+
+  return {
+    clear: () => entries.clear(),
+    read: (route: ConfiguredRoute) => entries.get(keyFor(route))?.reasoning,
+    warm(route: ConfiguredRoute): Promise<void> {
+      const key = keyFor(route)
+      const existing = entries.get(key)
+      if (existing) return existing.task
+
+      const task = Promise.resolve()
+        .then(() => llm.resolveModelInfo(route.provider, route.model, AbortSignal.timeout(REASONING_LOOKUP_TIMEOUT_MS)))
+        .then(info => {
+          const current = entries.get(key)
+          if (current?.task === task) current.reasoning = info.reasoning
+        }, () => {
+          // A transient lookup failure uses the adapter's default. Retry on the next input.
+          if (entries.get(key)?.task === task) entries.delete(key)
+        })
+      entries.set(key, { task })
+      if (entries.size > MAX_CACHED_ROUTES) {
+        const oldest = entries.keys().next().value
+        if (oldest !== undefined) entries.delete(oldest)
+      }
+      return task
+    },
+  }
 }

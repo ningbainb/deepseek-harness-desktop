@@ -117,7 +117,7 @@ export const ModelPicker: React.FC<ModelPickerProps> = ({ title, current, onSele
       if (!result) return
       const groups = (result.groups ?? []).map(group => group.id === BAI_PROVIDER_ID
         ? { ...group, models: group.models.filter(model => !isPendingBaiModel({ provider: group.id, model: model.id })) }
-        : group)
+        : group).filter(group => group.models.length > 0)
       setGroups(sortValueModeProviderGroups(groups))
       setFailures(result.failures ?? [])
       setLoading(false)

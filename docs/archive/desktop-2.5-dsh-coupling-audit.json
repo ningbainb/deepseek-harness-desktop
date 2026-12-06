@@ -8311,6 +8311,12 @@
     },
     {
       "category": "profile-home",
+      "path": "apps/dsh-desktop/scripts/verify-value-mode-routing.mjs",
+      "operation": "DSH_HOME",
+      "count": 1
+    },
+    {
+      "category": "profile-home",
       "path": "apps/dsh-desktop/scripts/verify-window-chrome.mjs",
       "operation": "DSH_HOME",
       "count": 1

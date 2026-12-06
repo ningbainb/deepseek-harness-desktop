@@ -12,9 +12,17 @@ function fixture(origin?: string) {
   ctx.settings = { installSection: vi.fn((_ctx, _namespace, _schema, config, options) => options.setSource(() => config)) } as never
   ctx.llm = { listProviders: () => [{id:'deepseek'}], listModels: async () => [] } as never
   apply(ctx, {enabled:true,strategy:'saver',expert:{provider:'deepseek',model:'deepseek-reasoner'},executor:{provider:'deepseek',model:'deepseek-chat'}})
-  const agent = {id:'private-session',session:{header:{agentPreset:'value-mode',origin}}}
-  const payload = {agent,turn:1,step:1,signal:new AbortController().signal}
-  return {ctx,agent,payload,request:()=>ctx.bail('agent/request',payload as never,async()=>({provider:'ordinary',model:'ordinary'}))}
+  let selection = { provider: 'ordinary', model: 'ordinary' }
+  const agent = {
+    id: 'private-session', session: { header: { agentPreset: 'value-mode', origin } },
+    model: { current: () => selection, select: (next: typeof selection) => { selection = next } },
+  }
+  const payload = { agent, turn: 1, step: 1, signal: new AbortController().signal }
+  async function request() {
+    ctx.emit('agent/inbox/claimed', { agent, turn: payload.turn } as never)
+    return ctx.bail('agent/request', payload as never, async () => selection)
+  }
+  return { ctx, agent, payload, request }
 }
 describe('route settlement telemetry through official SDK events',()=>{
   beforeEach(()=>vi.mocked(emitValueModeRuntimeTelemetry).mockClear())

@@ -1,0 +1,161 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { zstdDecompressSync } from 'node:zlib'
+import electronPath from 'electron'
+import { _electron as electron } from 'playwright'
+import { stringify } from 'yaml'
+import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
+import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
+import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
+import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
+import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import { rpc } from './runtime-rpc-fixture.mjs'
+import { createSettingsRpcRequest } from './verify-runtime-settings-reload.mjs'
+
+const appDir = fileURLToPath(new URL('..', import.meta.url))
+const root = await mkdtemp(join(tmpdir(), 'dsh-value-mode-routing-'))
+const home = join(root, 'dsh-home')
+const userData = join(root, 'user-data')
+const workspace = join(root, 'workspace')
+const provider = 'value-routing-fixture'
+const checks = [
+  { model: 'native', effort: 'max', prompt: 'Check the ordinary model effort.', reply: 'Ordinary max verified.' },
+  { model: 'controller', effort: 'high', prompt: 'Check the Value Mode effort.', reply: 'Value Mode fallback verified.' },
+  { model: 'controller', effort: 'max', prompt: 'Check max on the resumed Value Mode model.', reply: 'Resumed Value Mode max verified.' },
+]
+const observed = new Map()
+const server = createServer(async (request, response) => {
+  if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
+    response.writeHead(404).end()
+    return
+  }
+  try {
+    const chunks = []
+    for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    const check = checks.findLast(item => body.messages.some(message => message.role === 'user'
+      && JSON.stringify(message.content).includes(item.prompt)))
+    if (check && body.tools?.length) observed.set(check.prompt, { model: body.model, effort: body.reasoning_effort })
+    writeFixtureCompletion(response, { id: randomUUID(), model: body.model },
+      { role: 'assistant', content: check?.reply ?? 'Fixture ready.' }, 'stop')
+  } catch {
+    response.writeHead(400).end()
+  }
+})
+
+let app
+let failed = false
+async function launch() {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(?:DSH_|ELECTRON_|DEEPSEEK|OPENAI|ANTHROPIC|CLAUDE|CODEX|XDG_|NODE_OPTIONS$|NODE_PATH$)/iu.test(key)
+    && !/(?:API_KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL)/iu.test(key)))
+  app = await electron.launch({
+    executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: 120_000,
+    env: { ...env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(root, 'agents'),
+      DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
+      DSH_VALUE_ROUTING_FIXTURE_KEY: 'synthetic-value-routing-key' },
+  })
+  const page = await app.firstWindow()
+  await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
+  await dismissFirstRunModelChooserWhenShown(page)
+  return page
+}
+
+async function prompt(page, sessionId, check) {
+  const accepted = await rpc(page, 'session/prompt', { sessionId, requestId: randomUUID(), mode: 'queue',
+    content: [{ type: 'text', text: check.prompt }] })
+  assert.equal(accepted.accepted, true)
+  const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
+  await conversation.getByText(check.reply, { exact: true }).waitFor({ timeout: 25_000 })
+  assert.deepEqual(observed.get(check.prompt), { model: check.model, effort: check.effort })
+}
+
+try {
+  await Promise.all([home, userData, workspace].map(path => mkdir(path, { recursive: true })))
+  await seedPrimaryRuntimePermissionForTest({ userData })
+  await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
+  await new Promise((ready, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', ready) })
+  await writeFile(join(home, 'settings.yaml'), JSON.stringify({
+    'agent-default-model': { provider, model: 'native', reasoningEffort: 'max' },
+    'llm-pi-ai': { providers: { [provider]: {
+      baseURL: 'http://127.0.0.1:' + server.address().port + '/v1',
+      apiKeyEnv: 'DSH_VALUE_ROUTING_FIXTURE_KEY', api: 'openai-completions', displayName: 'Value Routing Fixture',
+      reasoning: 'high',
+      models: [
+        { id: 'native', name: 'Native Max', reasoningEfforts: { high: 'high', max: 'max' } },
+        { id: 'controller', name: 'Value Controller', reasoningEfforts: { high: 'high' } },
+        { id: 'worker', name: 'Value Worker', reasoningEfforts: { high: 'high' } },
+      ],
+    } } },
+  }))
+  await writeFile(join(home, 'cordis.patch.yml'), stringify([{
+    id: 'ui-value-mode',
+    config: { enabled: true, expert: { provider, model: 'controller', reasoningEffort: 'max' }, executor: { provider, model: 'worker' } },
+  }]))
+  const page = await launch()
+  const workspaceId = await createFixtureWorkspace(page, workspace)
+  let valueSessionId
+  for (const [index, agentPreset] of ['standard', 'value-mode'].entries()) {
+    const created = await rpc(page, 'session/create', { workspaceId, agentPreset })
+    assert.equal(created.agentPreset, agentPreset)
+    await rpc(page, 'session/selectModel', { sessionId: created.sessionId, provider, model: 'native', reasoningEffort: 'max' })
+    await navigateNativeBrowserSession(await app.browserWindow(page), created.sessionId)
+    await prompt(page, created.sessionId, checks[index])
+    if (agentPreset === 'value-mode') valueSessionId = created.sessionId
+  }
+  assert.ok(valueSessionId)
+  const update = createSettingsRpcRequest('settings/mutate', {
+    ns: 'llm-pi-ai',
+    ops: [{ op: 'set', path: ['providers', provider, 'models', '1', 'reasoningEfforts', 'max'], value: 'max' }],
+  })
+  const changed = await page.evaluate(async request => {
+    const response = await fetch('/api/' + request.method, { method: 'POST',
+      headers: { 'content-type': 'application/json' }, body: JSON.stringify(request) })
+    return (await response.json()).result
+  }, update)
+  assert.equal(changed?.ok, true, JSON.stringify(changed))
+  assert.equal(changed.value.value.providers[provider].models[1].reasoningEfforts.max, 'max')
+  await closeIsolatedElectron(app)
+  app = undefined
+  const resumed = await launch()
+  await navigateNativeBrowserSession(await app.browserWindow(resumed), valueSessionId)
+  await prompt(resumed, valueSessionId, checks[2])
+  console.log(JSON.stringify({ passed: true, checks: [...observed.values()] }))
+} catch (error) {
+  failed = true
+  const log = await readFile(resolve(userData, 'logs/runtime.log'), 'utf8').catch(() => '')
+  for (const line of log.split(/\r?\n/u).filter(line => /agent\/request proposed|UNSUPPORTED_REASONING_EFFORT/u.test(line)).slice(-5)) {
+    console.error(line)
+  }
+  console.error('Provider calls:', JSON.stringify([...observed.values()]))
+  throw error
+} finally {
+  try { await closeIsolatedElectron(app) }
+  finally {
+    server.closeAllConnections()
+    await new Promise(resolve => server.close(resolve))
+    if (failed) {
+      const sessions = join(home, 'sessions')
+      for (const file of await readdir(sessions, { recursive: true }).catch(() => [])) {
+        if (!file.endsWith('.jsonl.zstd')) continue
+        try {
+          const bytes = await readFile(join(sessions, file))
+          const entries = zstdDecompressSync(bytes).toString().trim().split('\n').map(line => JSON.parse(line))
+          for (const entry of entries) {
+            if (entry.type === 'turn/end' && entry.data.reason?.kind === 'error') console.error(entry.data.reason.error)
+          }
+        } catch {
+          // The original failure remains authoritative if the session did not flush a complete frame.
+        }
+      }
+    }
+    await rm(root, { recursive: true, force: true, maxRetries: 3 })
+  }
+}

@@ -1,8 +1,18 @@
-import type { LlmCallConfig, LlmRuntime } from '@deepseek-ai/dsh-llm';
+import type { LlmCallConfig, LlmModelReasoningInfo, LlmRuntime } from '@deepseek-ai/dsh-llm';
 import type { ModelRouteSelection } from './config.ts';
-/** Reapply source reasoning controls only when the exact destination supports them. */
-export declare function routedCallConfig(source: LlmCallConfig, route: ModelRouteSelection & {
+export type AgentModelSelection = Pick<LlmCallConfig, 'provider' | 'model' | 'reasoningEffort'>;
+export type ConfiguredRoute = ModelRouteSelection & {
     provider: string;
     model: string;
-}, llm: LlmRuntime, signal?: AbortSignal): Promise<LlmCallConfig>;
+};
+export declare function sameModel(left: ModelRouteSelection | undefined, right: ConfiguredRoute): boolean;
+export declare function sameSelection(left: AgentModelSelection | undefined, right: AgentModelSelection): boolean;
+/** A selection on this model can override its saved default. Validate every candidate against the destination. */
+export declare function selectRoutedModel(source: AgentModelSelection | undefined, route: ConfiguredRoute, reasoning: LlmModelReasoningInfo | undefined): AgentModelSelection;
+/** Prime exact capability reads for the synchronous SDK events that precede step preparation. */
+export declare function createRouteReasoningCache(llm: LlmRuntime): {
+    clear: () => void;
+    read: (route: ConfiguredRoute) => LlmModelReasoningInfo | undefined;
+    warm(route: ConfiguredRoute): Promise<void>;
+};
 //# sourceMappingURL=routed-call.d.ts.map

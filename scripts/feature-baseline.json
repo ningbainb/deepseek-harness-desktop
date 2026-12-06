@@ -1470,6 +1470,9 @@
       "e2eScript": "scripts/verify-dock-settings.mjs",
       "features": [
         "routed-inherited-reasoning-effort-revalidated-against-exact-destination",
+        "controller-and-worker-model-selection-precedes-sdk-step-preparation",
+        "unsupported-saved-effort-follows-target-adapter-default",
+        "model-picker-empty-state-when-bai-requires-sign-in",
         "canonical-cost-mode-events",
         "dock-only-collaboration-details-preserve-direct-model-controls-and-ordinary-settings-presentation",
         "official-sdk-persona-prefix-suffix",

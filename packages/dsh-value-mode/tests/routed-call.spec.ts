@@ -1,41 +1,65 @@
 import { describe, expect, it } from 'vitest'
-import { routedCallConfig } from '../src/core/routed-call.ts'
+import { createRouteReasoningCache, selectRoutedModel } from '../src/core/routed-call.ts'
 
-type LlmCallConfig = Parameters<typeof routedCallConfig>[0]
-type LlmRuntime = Parameters<typeof routedCallConfig>[2]
+type LlmRuntime = Parameters<typeof createRouteReasoningCache>[0]
+type Selection = NonNullable<Parameters<typeof selectRoutedModel>[0]>
+type Reasoning = NonNullable<Parameters<typeof selectRoutedModel>[2]>
 
-const source = { provider: 'source', model: 'reasoner', reasoningEffort: 'high', temperature: 0.2 } as LlmCallConfig
+const source = { provider: 'source', model: 'reasoner', reasoningEffort: 'high' } as Selection
 const route = { provider: 'target', model: 'plain' }
+const reasoning = (...efforts: string[]): Reasoning => ({
+  efforts: efforts.map(id => ({ id: id as Reasoning['efforts'][number]['id'], name: id })),
+})
 
-describe('Value Mode destination request controls', () => {
-  it('retains explicit destination effort for normal SDK validation', async () => {
-    const result = await routedCallConfig(source, { ...route, reasoningEffort: 'unsupported-explicit' }, {} as LlmRuntime)
-    expect(result).toEqual({ provider: 'target', model: 'plain', reasoningEffort: 'unsupported-explicit', temperature: 0.2 })
+describe('Value Mode destination model selection', () => {
+  it('uses a supported destination effort in preference to an effort from another model', () => {
+    expect(selectRoutedModel(source, { ...route, reasoningEffort: 'low' }, reasoning('low', 'high')))
+      .toEqual({ ...route, reasoningEffort: 'low' })
   })
 
-  it('drops a foreign effort when advisory model lookup fails', async () => {
-    const llm = { resolveModelInfo: async () => { throw new Error('catalog unavailable') } } as unknown as LlmRuntime
-    expect(await routedCallConfig(source, route, llm)).toEqual({ provider: 'target', model: 'plain', temperature: 0.2 })
+  it('keeps a supported max selected on the same model over its saved default', () => {
+    const native = { ...route, reasoningEffort: 'max' } as Selection
+    expect(selectRoutedModel(native, { ...route, reasoningEffort: 'high' }, reasoning('high', 'max'))).toEqual(native)
+  })
+
+  it('omits a stale max from both the same-model selection and saved route', () => {
+    const saved = { ...route, reasoningEffort: 'max' }
+    expect(selectRoutedModel(saved as Selection, saved, reasoning('high'))).toEqual(route)
   })
 
   it.each([
-    ['declared by the target', { efforts: [{ id: 'high', name: 'High' }] }, 'high'],
-    ['different on the target', { efforts: [{ id: 'low', name: 'Low' }] }, undefined],
+    ['declared by the target', reasoning('high'), 'high'],
+    ['different on the target', reasoning('low'), undefined],
     ['undeclared on the target', undefined, undefined],
-  ] as const)('filters source effort when it is %s', async (_name, reasoning, expected) => {
-    const llm = { resolveModelInfo: async () => ({ id: route.model, name: 'Target', reasoning }) } as unknown as LlmRuntime
-    const result = await routedCallConfig(source, route, llm)
-    expect(result).toMatchObject({ ...route, temperature: source.temperature })
+  ] as const)('filters a foreign source effort when it is %s', (_name, supported, expected) => {
+    const result = selectRoutedModel(source, route, supported)
+    expect(result).toMatchObject(route)
     expect(result.reasoningEffort).toBe(expected)
     expect(Object.hasOwn(result, 'reasoningEffort')).toBe(expected !== undefined)
   })
 
-  it('propagates cancellation even when metadata lookup completes after abort', async () => {
-    const controller = new AbortController()
-    const llm = { resolveModelInfo: async () => {
-      controller.abort(new Error('route cancelled'))
-      return { id: 'plain', name: 'Plain', reasoning: { efforts: [{ id: 'high', name: 'High' }] } }
-    } } as unknown as LlmRuntime
-    await expect(routedCallConfig(source, route, llm, controller.signal)).rejects.toThrow('route cancelled')
+  it('lets the SDK choose the default while exact model information is unavailable', async () => {
+    const llm = { resolveModelInfo: async () => { throw new Error('catalog unavailable') } } as unknown as LlmRuntime
+    const cache = createRouteReasoningCache(llm)
+    await cache.warm(route)
+    expect(selectRoutedModel(source, { ...route, reasoningEffort: 'max' }, cache.read(route))).toEqual(route)
+  })
+
+  it('does not reuse a capability result from before an adapter update', async () => {
+    const before = Promise.withResolvers<{ reasoning: Reasoning }>()
+    const after = Promise.withResolvers<{ reasoning: Reasoning }>()
+    const pending = [before, after]
+    const llm = { resolveModelInfo: () => pending.shift()!.promise } as unknown as LlmRuntime
+    const cache = createRouteReasoningCache(llm)
+    const stale = cache.warm(route)
+    await Promise.resolve()
+    cache.clear()
+    const fresh = cache.warm(route)
+    after.resolve({ reasoning: reasoning('high') })
+    await fresh
+    before.resolve({ reasoning: reasoning('max') })
+    await stale
+    const requested = { ...route, reasoningEffort: 'max' }
+    expect(selectRoutedModel(requested as Selection, requested, cache.read(route))).toEqual(route)
   })
 })

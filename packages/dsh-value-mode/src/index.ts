@@ -15,7 +15,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import type {} from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 
 import {
   isConfigured,
@@ -37,8 +37,8 @@ import {
 import { createConsultExpertTool } from './core/expert.ts'
 import { valueModeState } from './core/state.ts'
 import { createSessionControlTools, createSessionUsage } from './core/session-controls.ts'
-import { assessValueModeHealth } from './core/model-selection.ts'
-import { routedCallConfig } from './core/routed-call.ts'
+import { readValueModeHealth } from './core/model-selection.ts'
+import { createRouteReasoningCache, sameModel, sameSelection, selectRoutedModel, type AgentModelSelection } from './core/routed-call.ts'
 import { emitValueModeRuntimeTelemetry, routeErrorType, routeParameters, type RouteParameters } from './core/runtime-telemetry.ts'
 import { dshHome } from './dsh-home.ts'
 import { syncPresetTrees } from './sync.ts'
@@ -255,57 +255,103 @@ export function apply(ctx: Context, initialConfig: ValueModeConfig = {}): void {
     },
   })
 
-  // Route top-level controller turns to the expert model and delegated child
-  // sessions to the cheaper executor model.
+  const reasoningCache = createRouteReasoningCache(ctx.llm)
+  const appliedModels = new WeakMap<Agent, { previous: AgentModelSelection | undefined; selected: AgentModelSelection }>()
+
+  const effectiveConfigFor = (agent: Agent) => resolveEffectiveConfig(
+    resolveSessionConfig(currentSource(), valueModeState.getSessionOverride(agent.id)),
+    readDefaultExpert(ctx),
+  )
+
+  function routeFor(agent: Agent, config: ValueModeConfig) {
+    if (resolveSessionAgentPreset(ctx, agent, presetBySessionId) !== 'value-mode'
+      || readValueModeHealth(config, ctx.llm).status !== 'active') return undefined
+    const isSubagent = agent.session.header.origin === 'subagent'
+    if (!isSubagent && valueModeState.getDepth(agent.id) > 0) return undefined
+    const route = isSubagent ? config.executor : config.expert
+    if (!isCompleteModelRoute(route) || VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) return undefined
+    return route
+  }
+
+  function selectModelForStep(agent: Agent): void {
+    const applied = appliedModels.get(agent)
+    const config = effectiveConfigFor(agent)
+    const route = routeFor(agent, config)
+    if (!route && !applied) return
+
+    const current = agent.model.current()
+    const previous = applied && sameSelection(current, applied.selected) ? applied.previous : current
+    if (!route) {
+      if (previous && !sameSelection(current, previous)) agent.model.select(previous)
+      appliedModels.delete(agent)
+      return
+    }
+
+    void reasoningCache.warm(route)
+    const selected = selectRoutedModel(previous, route, reasoningCache.read(route))
+    if (!sameSelection(current, selected)) agent.model.select(selected)
+    appliedModels.set(agent, { previous, selected })
+  }
+
+  function warmConfiguredModels(): void {
+    const config = resolveEffectiveConfig(currentSource(), readDefaultExpert(ctx))
+    if (!config.enabled) return
+    for (const route of [config.expert, config.executor]) {
+      if (isCompleteModelRoute(route) && !VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) {
+        void reasoningCache.warm(route)
+      }
+    }
+  }
+
+  warmConfiguredModels()
+  ctx.on('llm/adapters-updated', () => {
+    reasoningCache.clear()
+    warmConfiguredModels()
+  })
+  ctx.on('settings/document-updated', namespace => {
+    if (namespace === 'ui-value-mode' || namespace === 'value-mode' || namespace === 'agent-default-model') {
+      warmConfiguredModels()
+    }
+  })
+  ctx.on('agent/created', async ({ agent, signal }) => {
+    const route = routeFor(agent, effectiveConfigFor(agent))
+    if (route) {
+      await reasoningCache.warm(route)
+      if (!signal?.aborted) selectModelForStep(agent)
+    }
+    return undefined
+  })
+
+  // Both events run synchronously before the loop captures its model selection.
+  // Claimed input also covers queued turns while the driver is already running.
+  ctx.on('agent/status', ({ agent, status }) => {
+    if (status === 'running') selectModelForStep(agent)
+  })
+  ctx.on('agent/inbox/claimed', ({ agent }) => selectModelForStep(agent))
+
+  // The SDK fixes model and effort before this event. Observe the actual route
+  // for telemetry without changing the selection that tools and prompts used.
   ctx.on('agent/request', async (payload, next) => {
     const resolved = await next()
-    if (resolveSessionAgentPreset(ctx, payload.agent as SessionAwareAgent | undefined, presetBySessionId) !== 'value-mode') {
-      return resolved
-    }
-    const globalConfig = currentSource()
-    const sessionId = payload.agent?.id || 'default'
-    const effectiveConfig = resolveEffectiveConfig(
-      resolveSessionConfig(globalConfig, valueModeState.getSessionOverride(sessionId)),
-      readDefaultExpert(ctx),
-    )
+    const { agent, signal } = payload
+    const config = effectiveConfigFor(agent)
+    const route = routeFor(agent, config)
+    if (!route || !sameModel(resolved, route) || signal.aborted) return resolved
 
-    if (!isEffectivelyActive(effectiveConfig)) {
-      return resolved
-    }
-
-    const health = await assessValueModeHealth(effectiveConfig, ctx.llm)
-    if (health.status !== 'active') {
-      // Degraded or unconfigured: fall back safely to ordinary DSH model selection
-      return resolved
-    }
-
-    const isSubagent = payload.agent.session?.header?.origin === 'subagent'
-
-    // A direct consult_expert stream is already in flight; preserve its
-    // original request rather than recursively overriding the same session.
-    if (!isSubagent && valueModeState.getDepth(sessionId) > 0) {
-      return resolved
-    }
-
-    const route = isSubagent ? effectiveConfig.executor : effectiveConfig.expert
-    if (!isCompleteModelRoute(route) || VALUE_MODE_RESTRICTED_PROVIDERS.has(route.provider.trim())) {
-      return resolved
-    }
-
-    if (isSubagent) valueModeState.recordSubagentCall(sessionId)
-    else valueModeState.recordControllerCall(sessionId)
+    const isSubagent = agent.session.header.origin === 'subagent'
+    if (isSubagent) valueModeState.recordSubagentCall(agent.id)
+    else valueModeState.recordControllerCall(agent.id)
     const key = requestKey(payload)
-    const params = routeParameters(isSubagent ? 'subagent' : 'main', effectiveConfig.strategy ?? 'balanced', route.model)
+    const params = routeParameters(isSubagent ? 'subagent' : 'main', config.strategy ?? 'balanced', resolved.model)
     if (key !== undefined) {
       const now = Date.now()
       pruneRoutedRequestAttempts(now)
-      routedRequestAttempts.set(key, { timestamp: now, params, sessionId })
+      routedRequestAttempts.set(key, { timestamp: now, params, sessionId: agent.id })
     }
     emitValueModeRuntimeTelemetry({
       event: 'cost_mode_route', params, timestamp: new Date().toISOString(),
     })
-
-    return routedCallConfig(resolved, route, ctx.llm, payload.signal)
+    return resolved
   })
 
   ctx.on('agent/request-error', async (payload, next) => {
