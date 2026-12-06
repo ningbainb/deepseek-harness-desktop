@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import test from 'node:test'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 
@@ -10,6 +10,9 @@ import { createHostCompatibility } from '../src/extensions/plugin-compatibility.
 import { PluginStagingManager } from '../src/extensions/plugin-staging.mjs'
 import { PluginManager } from '../src/extensions/plugins.mjs'
 import { UserPluginArchive } from '../src/user-plugin-archive.mjs'
+import { createRuntimeBaseline } from '../src/runtime-baseline.mjs'
+import { createRuntimePackagePolicy } from '../src/runtime-package-policy.mjs'
+import { validateProtectedRuntimeGraph } from '../src/runtime-graph-validator.mjs'
 
 const hostCompatibility = createHostCompatibility({
   desktopVersion: '3.5.0',
@@ -523,4 +526,50 @@ test('a production manager cannot fall back to direct Live Profile mutation', as
   } finally {
     if (value) await rm(value.root, { recursive: true, force: true })
   }
+})
+
+test('registry plugin staging restores a missing protected link before activating the verified graph', async t => {
+  const packageManifest = candidate('@community/market-plugin', '1.0.0')
+  const name = 'protected-runtime'
+  const policy = createRuntimePackagePolicy({ desktopRuntime: [name] })
+  let baseline
+  const value = await fixture({
+    registry: { fetchManifest: async () => packageManifest },
+    async runner({ args, profileDir }) {
+      if (args[0] === 'add') await materializePackage(profileDir, packageManifest)
+    },
+    runtimeGraphValidator: (profileDir, options) => validateProtectedRuntimeGraph({
+      profileDir, baseline, policy, ...options,
+    }),
+  })
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const source = join(value.root, 'application-runtime')
+  const target = join(value.profileDir, 'node_modules', name)
+  const profileManifest = join(value.profileDir, 'package.json')
+  await mkdir(source)
+  await writeFile(join(source, 'package.json'), JSON.stringify({ name, version: '1.0.0' }))
+  await symlink(source, target, process.platform === 'win32' ? 'junction' : 'dir')
+  const profile = JSON.parse(await readFile(profileManifest, 'utf8'))
+  profile.dependencies[name] = 'link:' + source.split(sep).join('/')
+  await writeFile(profileManifest, JSON.stringify(profile))
+  baseline = await createRuntimeBaseline({
+    desktopVersion: '6.2.2',
+    runtimeVersion: '0.2.3-alpha.2',
+    packageRoots: new Map([[name, source]]),
+    policy,
+  })
+
+  const prepared = await value.manager.prepare(packageManifest.name)
+  assert.equal(await realpath(join(prepared.staging.stageDir, 'node_modules', name)), await realpath(source))
+  assert.deepEqual(JSON.parse(await readFile(profileManifest, 'utf8')), profile)
+
+  const transaction = await value.manager.applyPrepared(prepared)
+  await transaction.validateActivated()
+  await transaction.markRuntimeStarting()
+  await transaction.markRuntimeHealthy()
+  await transaction.commit()
+
+  assert.equal(await realpath(target), await realpath(source))
+  const installed = JSON.parse(await readFile(profileManifest, 'utf8'))
+  assert.equal(installed.dependencies[packageManifest.name], packageManifest.version)
 })

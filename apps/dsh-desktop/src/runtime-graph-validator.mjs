@@ -1,12 +1,13 @@
 import { readFileIfPresent } from './read-file-if-present.mjs'
 import { createHash } from 'node:crypto'
-import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, readFile, readdir, realpath, symlink } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 import semver from 'semver'
 
 import { packagePathSegments } from './profile.mjs'
 import { PnpmLockGraph } from './pnpm-lock-graph.mjs'
+import { lstatIfPresent } from './profile-files.mjs'
 
 function graphError(code, message, details = {}) {
   const error = new Error(message)
@@ -178,12 +179,64 @@ async function inspectProtectedVirtualStore({
   return protectedNodes.toSorted((left, right) => left.name.localeCompare(right.name) || left.realPath.localeCompare(right.realPath))
 }
 
-/** Validate only manifests, lock nodes, and protected top-level links. */
+function protectedPackageReadError(name, error) {
+  const cause = error?.code
+  if (cause === 'ENOENT') {
+    return graphError('PROTECTED_PACKAGE_MISSING', 'a protected Desktop package is missing', { name, cause })
+  }
+  const code = ['EACCES', 'EPERM', 'EBUSY', 'ENOTDIR'].includes(cause) ? cause : 'PROTECTED_PACKAGE_UNREADABLE'
+  return graphError(code, 'a protected Desktop package is unreadable', { name, cause })
+}
+
+async function restoreAbsentManagedLink(profileDir, root, source, name) {
+  const directories = new Set([profileDir, join(profileDir, 'node_modules'), dirname(root)])
+  try {
+    for (const path of directories) {
+      const entry = await lstatIfPresent(path)
+      if (!entry?.isDirectory() || entry.isSymbolicLink()) return
+    }
+    // An occupied path, including a dangling link, must still pass the
+    // original identity and source checks. Never replace it here.
+    if (await lstatIfPresent(root)) return
+    await symlink(source, root, process.platform === 'win32' ? 'junction' : 'dir')
+  } catch (error) {
+    if (error?.code !== 'EEXIST') throw protectedPackageReadError(name, error)
+  }
+}
+
+async function readProtectedPackage({ profileDir, root, expected, name, read, inspectPath, restoreMissingManagedLinks }) {
+  const path = join(root, 'package.json')
+  const readMetadata = async () => {
+    const content = await read(path, 'utf8')
+    await inspectPath(root)
+    return content
+  }
+  let content
+  try {
+    content = await readMetadata()
+  } catch (error) {
+    if (!restoreMissingManagedLinks || error?.code !== 'ENOENT') throw protectedPackageReadError(name, error)
+    await restoreAbsentManagedLink(profileDir, root, expected.resolvedPath, name)
+    try {
+      content = await readMetadata()
+    } catch (retryError) {
+      throw protectedPackageReadError(name, retryError)
+    }
+  }
+  try {
+    return JSON.parse(content)
+  } catch {
+    throw graphError('PROTECTED_PACKAGE_IDENTITY_INVALID', 'a protected Desktop package has an invalid manifest', { name })
+  }
+}
+
+/** Prove the profile graph. Only explicit preparation may restore an absent managed link. */
 export async function validateProtectedRuntimeGraph({
   profileDir,
   baseline,
   policy,
   managedPackageNames = policy?.names,
+  restoreMissingManagedLinks = false,
   read = readFile,
   resolveRealPath = realpath,
   inspectPath = lstat,
@@ -215,13 +268,9 @@ export async function validateProtectedRuntimeGraph({
       throw graphError('PROTECTED_PACKAGE_SOURCE_CONFLICT', 'a protected Desktop package no longer points to the application Runtime', { name })
     }
     const root = join(profileDir, 'node_modules', ...packagePathSegments(name))
-    let installed
-    try {
-      installed = JSON.parse(await read(join(root, 'package.json'), 'utf8'))
-      await inspectPath(root)
-    } catch (error) {
-      throw graphError('PROTECTED_PACKAGE_MISSING', 'a protected Desktop package is missing', { name, cause: error?.code })
-    }
+    const installed = await readProtectedPackage({
+      profileDir, root, expected, name, read, inspectPath, restoreMissingManagedLinks,
+    })
     if (installed?.name !== name || semver.valid(installed?.version) === null) {
       throw graphError('PROTECTED_PACKAGE_IDENTITY_INVALID', 'a protected Desktop package has an invalid identity', { name })
     }
@@ -232,7 +281,12 @@ export async function validateProtectedRuntimeGraph({
         actual: installed.version,
       })
     }
-    const actualRealPath = await resolveRealPath(root)
+    let actualRealPath
+    try {
+      actualRealPath = await resolveRealPath(root)
+    } catch (error) {
+      throw protectedPackageReadError(name, error)
+    }
     if (actualRealPath !== expected.realPath) {
       throw graphError('PROTECTED_PACKAGE_SOURCE_CONFLICT', 'a protected Desktop package no longer comes from the application Runtime', { name })
     }

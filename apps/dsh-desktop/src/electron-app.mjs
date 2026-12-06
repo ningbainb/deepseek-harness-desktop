@@ -1469,7 +1469,11 @@ export async function startElectronApp(metadata) {
         })
       }
       const migration = mode === 'full' && auditFullProfileIntegrity !== undefined
-        ? await migrateLegacyRuntimeIntegrity({ audit: auditFullProfileIntegrity, repair })
+        ? await migrateLegacyRuntimeIntegrity({
+          audit: auditFullProfileIntegrity,
+          repair,
+          verify: () => auditFullProfileIntegrity({ afterRepair: true }),
+        })
         : undefined
       const result = migration?.repairResult ?? await repair()
       if (
@@ -1690,17 +1694,36 @@ export async function startElectronApp(metadata) {
   let builtinsFallbackDetail = blockedPluginArchiveRecovery === undefined
     ? 'full-retry-failed'
     : 'plugin-archive-blocked'
-  const validateDesktopPluginGraph = (profileDir) => validateProtectedRuntimeGraph({
-    profileDir,
-    baseline: runtimeBaseline,
-    policy: DESKTOP_RUNTIME_PACKAGE_POLICY,
-    managedPackageNames: [...runtimePackages.keys()].filter(name => DESKTOP_RUNTIME_PACKAGE_POLICY.owns(name)),
-  })
-  auditFullProfileIntegrity = () => auditRuntimeIntegrity({
+  let lastPluginGraphFailure
+  const managedPackageNames = [...runtimePackages.keys()].filter(name => DESKTOP_RUNTIME_PACKAGE_POLICY.owns(name))
+  const validateDesktopPluginGraph = async (profileDir, { restoreMissingManagedLinks = false, phase } = {}) => {
+    try {
+      return await validateProtectedRuntimeGraph({
+        profileDir,
+        baseline: runtimeBaseline,
+        policy: DESKTOP_RUNTIME_PACKAGE_POLICY,
+        managedPackageNames,
+        restoreMissingManagedLinks,
+      })
+    } catch (error) {
+      const packageName = error?.details?.name
+      if (typeof packageName === 'string' && DESKTOP_RUNTIME_PACKAGE_POLICY.owns(packageName)) {
+        lastPluginGraphFailure = Object.freeze({
+          phase: phase ?? (profileDir === desktopProfileDir ? 'activated' : 'staging'),
+          code: error.code,
+          packageName,
+          ...(typeof error.details.cause === 'string' ? { filesystemCode: error.details.cause } : {}),
+        })
+      }
+      throw error
+    }
+  }
+  auditFullProfileIntegrity = ({ afterRepair = false } = {}) => auditRuntimeIntegrity({
     profileDir: desktopProfileDir,
-    baseline: runtimeBaseline,
-    policy: DESKTOP_RUNTIME_PACKAGE_POLICY,
-    managedPackageNames: [...runtimePackages.keys()].filter(name => DESKTOP_RUNTIME_PACKAGE_POLICY.owns(name)),
+    validate: ({ profileDir }) => validateDesktopPluginGraph(profileDir, {
+      restoreMissingManagedLinks: afterRepair,
+      phase: afterRepair ? 'after-repair' : 'audit',
+    }),
   })
   let primaryFullUserPermission
   try {
@@ -2096,6 +2119,7 @@ export async function startElectronApp(metadata) {
     legacyPluginRecovery,
     pluginManager,
     pluginArchiveRecovery: blockedPluginArchiveRecovery,
+    pluginGraphFailure: lastPluginGraphFailure,
     logStore,
     updateChannel: updateController?.getChannel?.() ?? 'stable',
     installation: {

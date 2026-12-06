@@ -1019,7 +1019,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/src/desktop-data-migration.mjs | 3 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 2 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 6 | ensureDesktopProfile |
-| profile-home | apps/dsh-desktop/src/electron-app.mjs | 13 | profileDir |
+| profile-home | apps/dsh-desktop/src/electron-app.mjs | 16 | profileDir |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 2 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 2 | resolveRuntimePackages |
 | profile-home | apps/dsh-desktop/src/electron-app.mjs | 2 | runtimeHome |
@@ -1047,7 +1047,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/src/runtime-community-index.mjs | 2 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-controller.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-controller.mjs | 1 | DSH_PROFILE |
-| profile-home | apps/dsh-desktop/src/runtime-graph-validator.mjs | 13 | profileDir |
+| profile-home | apps/dsh-desktop/src/runtime-graph-validator.mjs | 19 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-integrity-audit.mjs | 2 | profileDir |
 | profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 2 | DSH_HOME |
 | profile-home | apps/dsh-desktop/src/runtime-launcher.mjs | 2 | profileDir |
@@ -1090,7 +1090,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/migration-runtime-environment.test.mjs | 1 | DSH_HOME |
 | profile-home | apps/dsh-desktop/test/packaged-direct-start-matrix.test.mjs | 3 | profileDir |
 | profile-home | apps/dsh-desktop/test/plugin-compatibility.test.mjs | 3 | profileDir |
-| profile-home | apps/dsh-desktop/test/plugin-manager-staging.test.mjs | 81 | profileDir |
+| profile-home | apps/dsh-desktop/test/plugin-manager-staging.test.mjs | 87 | profileDir |
 | profile-home | apps/dsh-desktop/test/plugin-recovery.test.mjs | 4 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/plugin-recovery.test.mjs | 195 | profileDir |
 | profile-home | apps/dsh-desktop/test/plugin-staging.test.mjs | 2 | ensureDesktopProfile |
@@ -1118,7 +1118,7 @@ Each row records the number of matching occurrences in one file. Run the audit w
 | profile-home | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 2 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 2 | resolveDshCliPath |
 | profile-home | apps/dsh-desktop/test/runtime-frontend-assets.test.mjs | 2 | resolveRuntimePackages |
-| profile-home | apps/dsh-desktop/test/runtime-graph-validator.test.mjs | 16 | profileDir |
+| profile-home | apps/dsh-desktop/test/runtime-graph-validator.test.mjs | 19 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 4 | ensureDesktopProfile |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 10 | profileDir |
 | profile-home | apps/dsh-desktop/test/runtime-integration.test.mjs | 4 | resolveDshCliPath |

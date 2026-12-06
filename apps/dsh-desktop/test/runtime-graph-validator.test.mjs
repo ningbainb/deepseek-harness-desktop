@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -266,4 +266,47 @@ test('a lockless legacy plugin cannot hide a second singleton source', async () 
   } finally {
     await rm(value.root, { recursive: true, force: true })
   }
+})
+
+test('market preparation restores an omitted managed dependency from the verified application root', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const target = join(value.profileDir, 'node_modules', 'protected-runtime')
+  await rm(target, { recursive: true })
+  const inputs = { ...value, resolveRealPath: realpath }
+
+  await assert.rejects(() => validateProtectedRuntimeGraph(inputs), { code: 'PROTECTED_PACKAGE_MISSING' })
+  await assert.rejects(() => realpath(target), { code: 'ENOENT' })
+  const verified = await validateProtectedRuntimeGraph({ ...inputs, restoreMissingManagedLinks: true })
+
+  assert.equal(verified.valid, true)
+  assert.equal(await realpath(target), value.baseline.packages['protected-runtime'].realPath)
+  assert.equal((await validateProtectedRuntimeGraph(inputs)).fingerprint, verified.fingerprint)
+})
+
+test('market preparation preserves an occupied managed path with an invalid package manifest', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const manifest = join(value.profileDir, 'node_modules', 'protected-runtime', 'package.json')
+  await writeFile(manifest, '{broken')
+
+  await assert.rejects(() => validateProtectedRuntimeGraph({ ...value, restoreMissingManagedLinks: true }), {
+    code: 'PROTECTED_PACKAGE_IDENTITY_INVALID',
+  })
+  assert.equal(await readFile(manifest, 'utf8'), '{broken')
+})
+
+test('market preparation does not restore a link through a redirected node_modules', async t => {
+  const value = await fixture()
+  t.after(() => rm(value.root, { recursive: true, force: true }))
+  const modules = join(value.profileDir, 'node_modules')
+  const outside = join(value.root, 'unowned')
+  await rm(modules, { recursive: true })
+  await mkdir(outside)
+  await symlink(outside, modules, process.platform === 'win32' ? 'junction' : 'dir')
+
+  await assert.rejects(() => validateProtectedRuntimeGraph({ ...value, restoreMissingManagedLinks: true }), {
+    code: 'PROTECTED_PACKAGE_MISSING',
+  })
+  await assert.rejects(() => realpath(join(outside, 'protected-runtime')), { code: 'ENOENT' })
 })

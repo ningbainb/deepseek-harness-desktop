@@ -632,9 +632,9 @@ export class PluginManager {
     })
   }
 
-  async #validateRuntimeGraph(profileDir) {
+  async #validateRuntimeGraph(profileDir, options) {
     if (this.runtimeGraphValidator === undefined) return undefined
-    return this.runtimeGraphValidator(profileDir)
+    return this.runtimeGraphValidator(profileDir, options)
   }
 
   async #verifyExactInstall(profileDir, items) {
@@ -685,7 +685,7 @@ export class PluginManager {
       setProfileBundles(manifest, bundles)
       await writeManifest(staged.stageDir, manifest)
       await staged.markDependenciesResolved()
-      await this.#validateRuntimeGraph(staged.stageDir)
+      await this.#validateRuntimeGraph(staged.stageDir, { restoreMissingManagedLinks: true })
       await staged.markGraphValidated()
       return staged
     } catch (error) {
@@ -1375,7 +1375,7 @@ export class PluginManager {
         setProfileBundles(manifest, getProfileBundles(manifest).filter(bundle => bundle !== name))
         await writeManifest(staged.stageDir, manifest)
         await staged.markDependenciesResolved()
-        await this.#validateRuntimeGraph(staged.stageDir)
+        await this.#validateRuntimeGraph(staged.stageDir, { restoreMissingManagedLinks: true })
         await staged.markGraphValidated()
         return Object.freeze({
           name,
@@ -1548,7 +1548,7 @@ export class PluginManager {
       try {
         const { name, version } = await this.#materializeExternalPackage(staged.stageDir, external, identity, { expectedName, enabled })
         await staged.markDependenciesResolved()
-        await this.#validateRuntimeGraph(staged.stageDir)
+        await this.#validateRuntimeGraph(staged.stageDir, { restoreMissingManagedLinks: true })
         await staged.markGraphValidated()
         const previous = await readInstalledManifest(this.profileDir, name)
         return Object.freeze({

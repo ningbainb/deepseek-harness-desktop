@@ -17,6 +17,8 @@ const repairReasons = new Map([
   ['COMMUNITY_PACKAGE_MISSING', '已安装的社区插件缺少文件。'],
   ['COMMUNITY_PACKAGE_INVALID', '已安装的社区插件清单无效。'],
   ['PROTECTED_PACKAGE_MISSING', '桌面运行时缺少受保护的依赖。'],
+  ['PROTECTED_PACKAGE_UNREADABLE', '桌面运行时依赖文件无法读取。'],
+  ['PROTECTED_PACKAGE_IDENTITY_INVALID', '桌面运行时依赖清单无效。'],
   ['PROTECTED_PACKAGE_SOURCE_CONFLICT', '桌面运行时依赖的来源与当前安装不一致。'],
   ['PROTECTED_PACKAGE_VERSION_CONFLICT', '桌面运行时依赖的版本与当前安装不一致。'],
   ['PROTECTED_TRANSITIVE_VERSION_CONFLICT', '插件依赖的运行时版本与当前桌面版冲突。'],
@@ -86,8 +88,8 @@ function repairRequiredError(audit, cause) {
  * Run the existing managed-link reconciliation, then prove the resulting
  * dependency graph against the immutable application baseline.
  */
-export async function migrateLegacyRuntimeIntegrity({ audit, repair } = {}) {
-  if (typeof audit !== 'function' || typeof repair !== 'function') {
+export async function migrateLegacyRuntimeIntegrity({ audit, repair, verify = audit } = {}) {
+  if (typeof audit !== 'function' || typeof repair !== 'function' || typeof verify !== 'function') {
     throw new TypeError('runtime integrity migration requires audit and repair callbacks')
   }
   const before = await audit()
@@ -97,7 +99,7 @@ export async function migrateLegacyRuntimeIntegrity({ audit, repair } = {}) {
   } catch (error) {
     throw repairRequiredError(before, error)
   }
-  const after = await audit()
+  const after = await verify()
   if (after.status !== 'healthy') throw repairRequiredError(after)
   return Object.freeze({
     before,

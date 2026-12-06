@@ -32,6 +32,7 @@ const SAFE_VERSION = /^v?[0-9]+(?:\.[0-9]+){0,3}(?:[-+][0-9a-z.-]+)?$/iu
 const SAFE_BOOT_ID = /^[a-f0-9]{16}$/u
 const SAFE_DIAGNOSTIC_CODE = /^[a-z0-9][a-z0-9._-]{0,127}$/iu
 const MAX_SAFE_PID = 0x7fffffff
+const PLUGIN_GRAPH_FAILURE_PHASES = new Set(['audit', 'staging', 'activated', 'after-repair'])
 const STARTUP_FAILURE_CATEGORIES = new Set([
   'PROFILE_REPAIRABLE',
   'INSTALLATION_FAILURE',
@@ -368,6 +369,20 @@ function projectStartupAttempt(value) {
   })
 }
 
+function projectPluginGraphFailure(value) {
+  if (!PLUGIN_GRAPH_FAILURE_PHASES.has(value?.phase)) return undefined
+  const code = safeIdentifier(value.code, SAFE_DIAGNOSTIC_CODE)
+  const packageName = safeIdentifier(value.packageName, SAFE_PLUGIN_NAME, 214)
+  if (code === undefined || packageName === undefined) return undefined
+  const filesystemCode = safeIdentifier(value.filesystemCode, SAFE_DIAGNOSTIC_CODE)
+  return {
+    phase: value.phase,
+    code,
+    packageName,
+    ...(filesystemCode === undefined ? {} : { filesystemCode }),
+  }
+}
+
 function projectPluginArchiveRecovery(value) {
   if (value === null || typeof value !== 'object' || Array.isArray(value) || value.blocked !== true) {
     return undefined
@@ -426,6 +441,7 @@ export async function collectStartupDiagnostics({
   pluginRecovery,
   pluginManager,
   pluginArchiveRecovery,
+  pluginGraphFailure,
   logStore,
   now = () => new Date(),
   redactionRoots = [],
@@ -482,6 +498,7 @@ export async function collectStartupDiagnostics({
   ])
   const startupAttemptSummary = projectStartupAttempt(startupAttempt)
   const pluginArchiveRecoverySummary = projectPluginArchiveRecovery(pluginArchiveRecovery)
+  const pluginGraphFailureSummary = projectPluginGraphFailure(pluginGraphFailure)
   // The real phase history: what ran, in what order, how long each phase took
   // and how it ended. It lives in memory, so this is synchronous, and a
   // failure here must never turn a completed export into an error.
@@ -520,6 +537,7 @@ export async function collectStartupDiagnostics({
     ...(pluginArchiveRecoverySummary === undefined
       ? {}
       : { pluginArchiveRecovery: pluginArchiveRecoverySummary }),
+    ...(pluginGraphFailureSummary === undefined ? {} : { pluginGraphFailure: pluginGraphFailureSummary }),
     sessionRecovery: projectSessionRecovery(sessionRecovery),
     plugins: projectPluginInventory(inventory),
     taskScheduler: {

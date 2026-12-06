@@ -8397,7 +8397,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/electron-app.mjs",
       "operation": "profileDir",
-      "count": 13
+      "count": 16
     },
     {
       "category": "profile-home",
@@ -8565,7 +8565,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/src/runtime-graph-validator.mjs",
       "operation": "profileDir",
-      "count": 13
+      "count": 19
     },
     {
       "category": "profile-home",
@@ -8823,7 +8823,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/plugin-manager-staging.test.mjs",
       "operation": "profileDir",
-      "count": 81
+      "count": 87
     },
     {
       "category": "profile-home",
@@ -8991,7 +8991,7 @@
       "category": "profile-home",
       "path": "apps/dsh-desktop/test/runtime-graph-validator.test.mjs",
       "operation": "profileDir",
-      "count": 16
+      "count": 19
     },
     {
       "category": "profile-home",

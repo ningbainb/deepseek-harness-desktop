@@ -104,3 +104,21 @@ test('market diagnostics distinguish an unresolved rollback and never expose arb
   assert.doesNotMatch(diagnostic, /private|token/)
   assert.equal(pluginEnvironmentFailureMessage(new Error('ordinary install error')), undefined)
 })
+
+test('post-repair verification can restore an omitted link without mutating the initial audit', async () => {
+  const calls = []
+  const result = await migrateLegacyRuntimeIntegrity({
+    audit: async () => {
+      calls.push('read')
+      return { status: 'repairable', reasonCode: 'PROTECTED_PACKAGE_MISSING' }
+    },
+    repair: async () => { calls.push('repair') },
+    verify: async () => {
+      calls.push('verify')
+      return { status: 'healthy', fingerprint: 'a'.repeat(64) }
+    },
+  })
+  assert.deepEqual(calls, ['read', 'repair', 'verify'])
+  assert.equal(result.repaired, true)
+  assert.equal(result.after.status, 'healthy')
+})

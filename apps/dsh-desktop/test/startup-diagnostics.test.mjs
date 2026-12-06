@@ -683,3 +683,20 @@ test('diagnostics can replace an existing export with a long but valid filename'
   assert.deepEqual(await readFile(target), contents)
   assert.deepEqual(await readdir(directory), [filename])
 })
+
+test('diagnostics identify a rejected managed link without exporting paths or raw errors', async () => {
+  const failure = {
+    phase: 'after-repair',
+    code: 'PROTECTED_PACKAGE_MISSING',
+    packageName: '@deepseek-ai/dsh-settings',
+    filesystemCode: 'ENOENT',
+  }
+  const diagnostics = await collectStartupDiagnostics({
+    pluginGraphFailure: { ...failure, error: 'D:/private/credential.json' },
+  })
+  assert.deepEqual(diagnostics.pluginGraphFailure, failure)
+  assert.doesNotMatch(JSON.stringify(diagnostics), /private|credential\.json/u)
+  assert.equal((await collectStartupDiagnostics({
+    pluginGraphFailure: { ...failure, packageName: 'D:/private/credential.json' },
+  })).pluginGraphFailure, undefined)
+})
