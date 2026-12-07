@@ -74,6 +74,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "3.20.0-alpha.1",
+    "saxes": "6.0.0",
     "schemastery": "^3.18.0"
   },
   "devDependencies": {

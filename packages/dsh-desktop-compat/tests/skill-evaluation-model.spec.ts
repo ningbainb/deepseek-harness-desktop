@@ -189,7 +189,8 @@ function toolEnd(raw: string, index = 1): StreamChunk {
   return { type: 'block-end', index, block: { type: 'tool-call', id: callId, name: 'utility_kit', arguments: raw } }
 }
 
-async function calendarFixture(chunks: readonly StreamChunk[], compare = false) {
+async function toolFixture(chunks: readonly StreamChunk[],
+  sample: { prompt: string; grader: 'calendar-ics' | 'book-epub' }, skill?: string) {
   const requests: GenerateOptions[] = []
   class FixtureAdapter extends LlmAdapter {
     async listModels(provider: string) { return [{ provider, id: 'chosen', name: 'Fixture model' }] }
@@ -205,13 +206,16 @@ async function calendarFixture(chunks: readonly StreamChunk[], compare = false) 
     ctx.llm.registerAdapter(['configured'], new FixtureAdapter())
     const model = createSkillEvaluationModel(ctx)
     const evaluation = await model.prepare('configured', 'chosen', 384, signal)
-    const sample = { prompt: 'Plan release review', grader: 'calendar-ics', signal } as const
-    const baseline = await evaluation.complete(sample)
-    const candidate = compare ? await evaluation.complete({ ...sample, skill: savedCalendarSkill }) : undefined
+    const baseline = await evaluation.complete({ ...sample, signal })
+    const candidate = skill === undefined ? undefined : await evaluation.complete({ ...sample, signal, skill })
     return { requests, baseline, candidate }
   } finally {
     await ctx.fiber.dispose()
   }
+}
+
+function calendarFixture(chunks: readonly StreamChunk[], compare = false) {
+  return toolFixture(chunks, { prompt: 'Plan release review', grader: 'calendar-ics' }, compare ? savedCalendarSkill : undefined)
 }
 
 it('captures the saved calendar skill’s Utility Kit call through the SDK with identical tools and provider controls', async () => {
@@ -294,4 +298,77 @@ it('preserves the truncated outcome and usage without returning a completed bloc
   const { baseline } = await calendarFixture([toolEnd(calendarArguments), { type: 'usage', usage: calendarUsage },
     { type: 'finish', reason: { kind: 'max-tokens' } }])
   expect(baseline).toEqual({ outcome: 'truncated', usage: calendarUsage, controlsDigest: expect.any(String) })
+})
+
+const epubBook = {
+  title: 'Pocket field guide', author: 'Ada', language: 'en-US',
+  chapters: [{ title: 'Essentials', body: 'Pack a map.\n\nWrite down the route.' }],
+}
+const epubInput = { operation: 'epub', book: epubBook, filename: 'field-guide.epub' }
+const epubArguments = JSON.stringify(epubInput)
+const epubSample = { prompt: 'Make a pocket field guide', grader: 'book-epub' } as const
+
+it('captures the original arguments of one EPUB-only call under the same controls for both paired requests', async () => {
+  const skill = 'Use utility_kit with operation epub and one chapter per topic.'
+  const { baseline, candidate, requests } = await toolFixture([
+    { type: 'text-delta', index: 0, text: 'I can prepare this book.' },
+    toolStart,
+    { type: 'tool-call-delta', index: 1, id: callId, name: 'utility_kit', argumentsDelta: ` ${epubArguments.slice(0, 31)}` },
+    { type: 'tool-call-delta', index: 1, id: callId, argumentsDelta: epubArguments.slice(31) },
+    toolEnd(epubArguments),
+    { type: 'usage', usage: calendarUsage },
+    toolFinish,
+  ], epubSample, skill)
+  expect(baseline).toStrictEqual({ outcome: 'stop', epubArguments: ` ${epubArguments}`, usage: calendarUsage,
+    controlsDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+  expect(candidate).toStrictEqual(baseline)
+  expect(requests).toHaveLength(2)
+  const [withoutSkill, withSkill] = requests
+  expect(withoutSkill).toMatchObject({ provider: 'configured', model: 'chosen', maxTokens: 384,
+    purpose: 'community-skill-evaluation', messages: [{ role: 'user', content: [{ type: 'text', text: epubSample.prompt }] }],
+    tools: [{ name: 'utility_kit', parameters: {
+      type: 'object', required: ['operation', 'book'], additionalProperties: false,
+      properties: {
+        operation: { type: 'string', enum: ['epub'] }, filename: { type: 'string', maxLength: 240 },
+        book: { type: 'object', required: ['title', 'chapters'], additionalProperties: false, properties: {
+          title: { type: 'string', maxLength: 512 }, author: { type: 'string', maxLength: 512 },
+          language: { type: 'string', maxLength: 48 },
+          chapters: { type: 'array', minItems: 1, maxItems: 4, items: {
+            type: 'object', required: ['title', 'body'], additionalProperties: false,
+            properties: { title: { type: 'string', maxLength: 512 }, body: { type: 'string', maxLength: 4096 } },
+          } },
+        } },
+      },
+    } }],
+  })
+  expect(withoutSkill).not.toHaveProperty('system')
+  expect(withoutSkill).not.toHaveProperty('sessionId')
+  expect(withSkill).toEqual({ ...withoutSkill, system: skill, signal: expect.any(AbortSignal) })
+})
+
+it.each([
+  ['a different operation', calendarArguments],
+  ['a workspace destination', JSON.stringify({ ...epubInput, destination: 'output' })],
+  ['an oversized filename', JSON.stringify({ ...epubInput, filename: `${'书'.repeat(80)}.epub` })],
+  ['a nested extra field', JSON.stringify({ ...epubInput, book: { ...epubBook, cover: 'workspace.png' } })],
+  ['a missing chapter body', JSON.stringify({ ...epubInput, book: { ...epubBook, chapters: [{ title: 'Essentials' }] } })],
+  ['too many chapters', JSON.stringify({ ...epubInput, book: { ...epubBook, chapters: Array(5).fill(epubBook.chapters[0]) } })],
+  ['an oversized chapter body', JSON.stringify({ ...epubInput, book: { ...epubBook, chapters: [{ title: 'Essentials', body: 'x'.repeat(4097) }] } })],
+  ['an oversized raw payload', epubArguments.padEnd(16_385)],
+])('rejects EPUB output with %s', async (_label, raw) => {
+  const { baseline, requests } = await toolFixture([toolEnd(raw), toolFinish], epubSample)
+  expect(baseline).toStrictEqual({ outcome: 'failed', usage: undefined, controlsDigest: expect.any(String) })
+  expect(requests).toHaveLength(1)
+})
+
+it('invalidates paired controls when an EPUB comparison switches to the calendar grader', async () => {
+  const { model, stream } = fixture()
+  stream.mockImplementation(async function* () { yield toolEnd(epubArguments); yield toolFinish })
+  expect(model.artifactGraders).toEqual(['calendar-ics', 'book-epub'])
+  const signal = new AbortController().signal
+  const evaluation = await model.prepare('configured', 'chosen', 384, signal)
+  await expect(evaluation.complete({ ...epubSample, signal })).resolves.toMatchObject({ outcome: 'stop', epubArguments })
+  await expect(evaluation.complete({ ...epubSample, grader: 'calendar-ics', signal })).resolves.toEqual({ outcome: 'failed' })
+  expect(evaluation.invalidated.aborted).toBe(true)
+  expect(stream).toHaveBeenCalledTimes(1)
 })

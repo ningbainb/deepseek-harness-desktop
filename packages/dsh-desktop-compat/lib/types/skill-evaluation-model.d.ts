@@ -5,20 +5,24 @@ declare module '@deepseek-ai/dsh-llm/types' {
         'community-skill-evaluation': true;
     }
 }
+declare const artifactGraders: readonly ["calendar-ics", "book-epub"];
+type ArtifactGrader = typeof artifactGraders[number];
 interface EvaluationSample {
     prompt: string;
     skill?: string;
-    grader?: 'calendar-ics';
+    grader?: ArtifactGrader;
     signal: AbortSignal;
 }
 interface EvaluationCompletion {
     outcome: 'stop' | 'truncated' | 'failed' | 'cancelled';
     text?: string;
     calendarArguments?: string;
+    epubArguments?: string;
     usage?: TokenUsage;
     controlsDigest?: string;
 }
 export declare function createSkillEvaluationModel(ctx: Context): {
+    artifactGraders: readonly ["calendar-ics", "book-epub"];
     providers: () => string[];
     models: (provider: string, signal?: AbortSignal) => Promise<string[]>;
     authorizationKey: (provider: string, model: string) => string | undefined;

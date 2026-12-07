@@ -2681,6 +2681,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: 3.20.0-alpha.1
         version: 3.20.0-alpha.1
+      saxes:
+        specifier: 6.0.0
+        version: 6.0.0
       schemastery:
         specifier: ^3.18.0
         version: 3.18.0

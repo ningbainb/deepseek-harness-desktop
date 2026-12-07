@@ -46,6 +46,56 @@ test('the calendar preview service serializes events without workspace services'
   }
 })
 
+async function epubPreview(t) {
+  const ctx = new Context()
+  const plugin = ctx.plugin({ apply: utilityKit.apply })
+  t.after(() => plugin.dispose())
+  await plugin
+  const preview = ctx.get('utilityKitEpubPreview', false)
+  assert.ok(preview)
+  return preview
+}
+
+const sampleBook = { title: 'Field notes', chapters: [{ title: 'First chapter', body: 'Check <map> & record notes.' }] }
+
+test('the EPUB preview renders and unpacks the actual artifact without workspace services', async t => {
+  const preview = await epubPreview(t)
+  const signal = new AbortController().signal
+  const archive = await preview.generate(sampleBook, 'notes.epub', signal)
+  const original = archive.slice()
+  const entries = await preview.unpack(archive, signal)
+  assert.deepEqual(archive, original)
+  const text = path => new TextDecoder().decode(entries.find(entry => entry.path === path)?.bytes)
+  assert.equal(text('mimetype'), 'application/epub+zip')
+  assert.match(text('META-INF/container.xml'), /OEBPS\/content\.opf/u)
+  assert.match(text('OEBPS/content.opf'), /Field notes/u)
+  assert.match(text('OEBPS/content.opf'), /Anonymous/u)
+  assert.match(text('OEBPS/content.opf'), /zh-CN/u)
+  assert.match(text('OEBPS/chapter-1.xhtml'), /Check &lt;map&gt; &amp; record notes\./u)
+})
+
+test('the EPUB preview applies its smaller evaluation limits and portable filename rules', async t => {
+  const preview = await epubPreview(t)
+  const signal = new AbortController().signal
+  await assert.rejects(preview.generate(sampleBook, 'folder/notes.epub', signal), /filename/u)
+  const chapter = sampleBook.chapters[0]
+  await assert.rejects(preview.generate({ ...sampleBook, chapters: Array(5).fill(chapter) }, undefined, signal), /chapter/u)
+  await assert.rejects(preview.generate({ ...sampleBook, chapters: [{ ...chapter, body: 'a'.repeat(4097) }] }, undefined, signal), /chapter/u)
+  await assert.rejects(preview.generate({ ...sampleBook, chapters: Array(4).fill({ ...chapter, body: '书'.repeat(1500) }) }, undefined, signal), /16 KiB/u)
+})
+
+test('the EPUB preview stops an aborted worker request and accepts a later request', async t => {
+  const preview = await epubPreview(t)
+  const controller = new AbortController()
+  const pending = preview.generate(sampleBook, undefined, controller.signal)
+  await Promise.resolve()
+  controller.abort(new Error('cancel preview'))
+  await assert.rejects(pending, /cancel preview/u)
+  const archive = await preview.generate(sampleBook, undefined, new AbortController().signal)
+  await assert.rejects(preview.unpack(archive, controller.signal), /cancel preview/u)
+  assert.ok(archive.byteLength > 0)
+})
+
 test('ICS emits RFC 5545 UTC and DATE values, UTF-8 folding and escaped text', () => {
   const summary = '中文会议'.repeat(15)
   const output = calendar([

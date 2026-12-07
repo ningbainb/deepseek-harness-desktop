@@ -9,10 +9,13 @@ declare module '@deepseek-ai/dsh-llm/types' {
   }
 }
 
+const artifactGraders = Object.freeze(['calendar-ics', 'book-epub'] as const)
+type ArtifactGrader = typeof artifactGraders[number]
+
 interface EvaluationSample {
   prompt: string
   skill?: string
-  grader?: 'calendar-ics'
+  grader?: ArtifactGrader
   signal: AbortSignal
 }
 
@@ -20,14 +23,17 @@ interface EvaluationCompletion {
   outcome: 'stop' | 'truncated' | 'failed' | 'cancelled'
   text?: string
   calendarArguments?: string
+  epubArguments?: string
   usage?: TokenUsage
   controlsDigest?: string
 }
 
-const CALENDAR_PREVIEW_MAX_BYTES = 16 * 1024
+const TOOL_PREVIEW_MAX_BYTES = 16 * 1024
 const CALENDAR_PREVIEW_MAX_EVENTS = 4
-const CALENDAR_PREVIEW_MAX_FILENAME = 240
-const calendarEventFields: Record<string, { type: 'string'; maxLength: number }> = {
+const EPUB_PREVIEW_MAX_CHAPTERS = 4
+const TOOL_PREVIEW_MAX_FILENAME = 240
+type BoundedStringFields = Record<string, { type: 'string'; maxLength: number }>
+const calendarEventFields: BoundedStringFields = {
   summary: { type: 'string', maxLength: 512 },
   start: { type: 'string', maxLength: 32 },
   end: { type: 'string', maxLength: 32 },
@@ -41,7 +47,7 @@ const calendarPreview: ToolSchema = {
     type: 'object', additionalProperties: false, required: ['operation', 'events'],
     properties: {
       operation: { type: 'string', enum: ['ics'] },
-      filename: { type: 'string', maxLength: CALENDAR_PREVIEW_MAX_FILENAME, description: 'A single filename ending in .ics.' },
+      filename: { type: 'string', maxLength: TOOL_PREVIEW_MAX_FILENAME, description: 'A single filename ending in .ics.' },
       events: {
         type: 'array', minItems: 1, maxItems: CALENDAR_PREVIEW_MAX_EVENTS,
         items: {
@@ -49,6 +55,33 @@ const calendarPreview: ToolSchema = {
           properties: calendarEventFields,
         },
       },
+    },
+  },
+}
+
+const epubBookFields: BoundedStringFields = {
+  title: { type: 'string', maxLength: 512 },
+  author: { type: 'string', maxLength: 512 },
+  language: { type: 'string', maxLength: 48 },
+}
+const epubChapterFields: BoundedStringFields = {
+  title: { type: 'string', maxLength: 512 },
+  body: { type: 'string', maxLength: 4096 },
+}
+const epubPreview: ToolSchema = {
+  name: 'utility_kit',
+  description: 'Create an EPUB 3 book preview in one call. The local evaluation captures the generated book and ends with that call. Supply the chapter titles and their complete plain text in reading order. Use a BCP 47 language tag when specified.',
+  parameters: {
+    type: 'object', additionalProperties: false, required: ['operation', 'book'],
+    properties: {
+      operation: { type: 'string', enum: ['epub'] },
+      filename: { type: 'string', maxLength: TOOL_PREVIEW_MAX_FILENAME, description: 'A single filename ending in .epub.' },
+      book: { type: 'object', additionalProperties: false, required: ['title', 'chapters'], properties: {
+        ...epubBookFields,
+        chapters: { type: 'array', minItems: 1, maxItems: EPUB_PREVIEW_MAX_CHAPTERS,
+          items: { type: 'object', additionalProperties: false, required: ['title', 'body'], properties: epubChapterFields },
+        },
+      } },
     },
   },
 }
@@ -110,23 +143,53 @@ async function collectEvaluation(
   return { outcome, text: invalidOutput ? undefined : text, usage, controlsDigest }
 }
 
+function hasBoundedStringFields(value: unknown, fields: BoundedStringFields, required: readonly string[]): boolean {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && required.every(key => Object.hasOwn(value, key))
+    && Object.entries(value).every(([key, field]) => Object.hasOwn(fields, key)
+      && typeof field === 'string' && field.length <= fields[key]!.maxLength)
+}
+
+function hasPreviewFilename(value: object): boolean {
+  return !('filename' in value) || (typeof value.filename === 'string' && Buffer.byteLength(value.filename) <= TOOL_PREVIEW_MAX_FILENAME)
+}
+
 function hasCalendarCallShape(value: unknown): boolean {
   if (typeof value !== 'object' || value === null || !('operation' in value) || value.operation !== 'ics' || !('events' in value)
     || Object.keys(value).some(key => key !== 'operation' && key !== 'events' && key !== 'filename')) return false
-  if ('filename' in value && (typeof value.filename !== 'string' || Buffer.byteLength(value.filename) > CALENDAR_PREVIEW_MAX_FILENAME)) return false
+  if (!hasPreviewFilename(value)) return false
   const { events } = value
   return Array.isArray(events) && events.length >= 1 && events.length <= CALENDAR_PREVIEW_MAX_EVENTS
-    && events.every((event: unknown) => typeof event === 'object' && event !== null
-      && Object.hasOwn(event, 'summary') && Object.hasOwn(event, 'start')
-      && Object.entries(event).every(([key, field]) => Object.hasOwn(calendarEventFields, key)
-        && typeof field === 'string' && field.length <= calendarEventFields[key]!.maxLength))
+    && events.every((event: unknown) => hasBoundedStringFields(event, calendarEventFields, ['summary', 'start']))
 }
 
-function calendarCallArguments(completed: string, deltas: string): string | undefined {
-  if (Buffer.byteLength(completed) > CALENDAR_PREVIEW_MAX_BYTES) return undefined
+function hasEpubCallShape(value: unknown): boolean {
+  if (typeof value !== 'object' || value === null || !('operation' in value) || value.operation !== 'epub' || !('book' in value)
+    || Object.keys(value).some(key => key !== 'operation' && key !== 'book' && key !== 'filename') || !hasPreviewFilename(value)) return false
+  const { book } = value
+  if (typeof book !== 'object' || book === null || !('chapters' in book)) return false
+  const { chapters, ...metadata } = book
+  return hasBoundedStringFields(metadata, epubBookFields, ['title'])
+    && Array.isArray(chapters) && chapters.length >= 1 && chapters.length <= EPUB_PREVIEW_MAX_CHAPTERS
+    && chapters.every((chapter: unknown) => hasBoundedStringFields(chapter, epubChapterFields, ['title', 'body']))
+}
+
+interface ToolPreview {
+  schema: ToolSchema
+  argumentsField: 'calendarArguments' | 'epubArguments'
+  hasCallShape(value: unknown): boolean
+}
+
+const toolPreviews: Record<ArtifactGrader, ToolPreview> = {
+  'calendar-ics': { schema: calendarPreview, argumentsField: 'calendarArguments', hasCallShape: hasCalendarCallShape },
+  'book-epub': { schema: epubPreview, argumentsField: 'epubArguments', hasCallShape: hasEpubCallShape },
+}
+
+function toolCallArguments(completed: string, deltas: string, hasCallShape: ToolPreview['hasCallShape']): string | undefined {
+  if (Buffer.byteLength(completed) > TOOL_PREVIEW_MAX_BYTES) return undefined
   try {
     const value: unknown = JSON.parse(completed)
-    if (!hasCalendarCallShape(value)) return undefined
+    if (!hasCallShape(value)) return undefined
     if (deltas === '') return completed
     // Some SDK adapters re-serialize arguments at block end. Preserve the original
     // JSON for grading only when it agrees with the completed block.
@@ -144,8 +207,8 @@ function evaluationBlockType(chunk: Exclude<StreamChunk, { type: 'usage' | 'fini
   }
 }
 
-async function collectCalendarEvaluation(
-  prepared: PreparedLlmCall, sample: EvaluationSample, signal: AbortSignal, controlsDigest: string,
+async function collectToolEvaluation(
+  prepared: PreparedLlmCall, sample: EvaluationSample, signal: AbortSignal, controlsDigest: string, preview: ToolPreview,
 ): Promise<EvaluationCompletion> {
   let usage: TokenUsage | undefined
   let finish: FinishReason['kind'] | undefined
@@ -154,7 +217,7 @@ async function collectCalendarEvaluation(
   const otherIndexes = new Set<number>()
   try {
     signal.throwIfAborted()
-    for await (const chunk of evaluationStream(prepared, sample, signal, [structuredClone(calendarPreview)])) {
+    for await (const chunk of evaluationStream(prepared, sample, signal, [structuredClone(preview.schema)])) {
       if (chunk.type === 'usage') usage = chunk.usage
       signal.throwIfAborted()
       if (finish !== undefined) {
@@ -183,19 +246,19 @@ async function collectCalendarEvaluation(
       }
       call ??= { index, deltas: '' }
       if (chunk.type === 'tool-call-delta') {
-        if ((chunk.name !== undefined && chunk.name !== calendarPreview.name)
+        if ((chunk.name !== undefined && chunk.name !== preview.schema.name)
           || (call.id !== undefined && chunk.id !== '' && call.id !== chunk.id)
-          || call.deltas.length + chunk.argumentsDelta.length > CALENDAR_PREVIEW_MAX_BYTES) {
+          || call.deltas.length + chunk.argumentsDelta.length > TOOL_PREVIEW_MAX_BYTES) {
           invalidOutput = true
           continue
         }
         if (chunk.id !== '') call.id = chunk.id
         call.deltas += chunk.argumentsDelta
-        if (Buffer.byteLength(call.deltas) > CALENDAR_PREVIEW_MAX_BYTES) invalidOutput = true
+        if (Buffer.byteLength(call.deltas) > TOOL_PREVIEW_MAX_BYTES) invalidOutput = true
       } else if (chunk.type === 'block-end' && chunk.block.type === 'tool-call') {
         const { block } = chunk
-        if (block.name !== calendarPreview.name || !block.id || (call.id !== undefined && call.id !== block.id)) invalidOutput = true
-        else call.completed = calendarCallArguments(block.arguments, call.deltas)
+        if (block.name !== preview.schema.name || !block.id || (call.id !== undefined && call.id !== block.id)) invalidOutput = true
+        else call.completed = toolCallArguments(block.arguments, call.deltas, preview.hasCallShape)
         if (call.completed === undefined) invalidOutput = true
       }
     }
@@ -204,7 +267,7 @@ async function collectCalendarEvaluation(
   if (finish === 'aborted') return { outcome: 'cancelled', usage, controlsDigest }
   if (finish === 'max-tokens') return { outcome: 'truncated', usage, controlsDigest }
   if (invalidOutput || finish !== 'tool-calls' || call?.completed === undefined) return { outcome: 'failed', usage, controlsDigest }
-  return { outcome: 'stop', calendarArguments: call.completed, usage, controlsDigest }
+  return { outcome: 'stop', [preview.argumentsField]: call.completed, usage, controlsDigest }
 }
 
 interface EvaluationProviderGeneration {
@@ -310,18 +373,18 @@ export function createSkillEvaluationModel(ctx: Context) {
     const preparedAuthorization = authorizationKey(provider, model)
     preparing.throwIfAborted()
     const frozenControls = controlDigest(first.config)
-    let calendarMode: boolean | undefined
+    let comparisonMode: ArtifactGrader | 'text' | undefined
     return { invalidated, authorizationKey: preparedAuthorization, async complete(sample: EvaluationSample): Promise<EvaluationCompletion> {
       const active = AbortSignal.any([sample.signal, invalidated])
       try {
         if (currentGeneration(provider) !== generation) changed.abort()
         active.throwIfAborted()
-        const calendar = sample.grader === 'calendar-ics'
-        if (calendarMode !== undefined && calendar !== calendarMode) {
+        const mode = sample.grader ?? 'text'
+        if (comparisonMode !== undefined && mode !== comparisonMode) {
           changed.abort()
           return { outcome: 'failed' }
         }
-        calendarMode = calendar
+        comparisonMode = mode
         const prepared = first ?? await llm.prepareCall(config, active)
         first = undefined
         if (currentGeneration(provider) !== generation) changed.abort()
@@ -330,14 +393,15 @@ export function createSkillEvaluationModel(ctx: Context) {
           changed.abort()
           return { outcome: 'failed' }
         }
-        if (calendar) {
-          const calendarControls = createHash('sha256').update(JSON.stringify([frozenControls, calendarPreview])).digest('hex')
-          return await collectCalendarEvaluation(prepared, sample, active, calendarControls)
+        if (mode !== 'text') {
+          const preview = toolPreviews[mode]
+          const toolControls = createHash('sha256').update(JSON.stringify([frozenControls, preview.schema])).digest('hex')
+          return await collectToolEvaluation(prepared, sample, active, toolControls, preview)
         }
         return await collectEvaluation(prepared, sample, active, frozenControls)
       } catch { return { outcome: active.aborted ? 'cancelled' : 'failed' } }
     } }
   }
 
-  return { providers, models, authorizationKey, prepare }
+  return { artifactGraders, providers, models, authorizationKey, prepare }
 }

@@ -8,7 +8,7 @@ import { leaf, MAX_ARCHIVE_BYTES, MAX_ENTRIES, safePath, type ArtifactEntry } fr
 import { MAX_QR_IMAGE_BYTES } from './qr.ts'
 import { MANIFEST, MAX_MANIFEST_BYTES, parseManifest } from './volumes.ts'
 import { UtilityWorker } from './worker.ts'
-import type { Book } from './worker-protocol.ts'
+import type { Book, Work } from './worker-protocol.ts'
 import { Workspace } from './workspace.ts'
 
 export const name = 'utility-kit'
@@ -77,6 +77,38 @@ function bookValue(value: unknown): Book {
   })
   if (chapters.reduce((sum, chapter) => sum + Buffer.byteLength(chapter.body), 0) > 512 * 1024) throw new Error('EPUB chapter text exceeds 512 KiB.')
   return { title: textValue(book.title, 'book title', 512), author: optional(book.author, 'author', 512), language, chapters }
+}
+
+function epubRequest(book: unknown, filename: unknown): Extract<Work, { kind: 'epub' }> {
+  return { kind: 'epub', book: bookValue(book), name: outputName(filename, 'book.epub', '.epub') }
+}
+
+function epubPreview(worker: UtilityWorker) {
+  return {
+    async generate(book: Book, filename: string | undefined, signal: AbortSignal): Promise<Uint8Array> {
+      signal.throwIfAborted()
+      const request = epubRequest(book, filename)
+      if (request.book.chapters.length > 4 || request.book.chapters.some(chapter => chapter.body.length > 4096)) {
+        throw new Error('An EPUB preview supports up to four chapters and 4096 characters per chapter.')
+      }
+      if (Buffer.byteLength(JSON.stringify({ operation: 'epub', book: request.book, filename })) > 16 * 1024) {
+        throw new Error('EPUB preview input exceeds 16 KiB.')
+      }
+      const { files: [archive] } = await worker.run(request, signal)
+      signal.throwIfAborted()
+      if (!archive?.bytes?.byteLength) throw new Error('EPUB preview did not return an archive.')
+      return archive.bytes
+    },
+    async unpack(bytes: Uint8Array, signal: AbortSignal): Promise<readonly ArtifactEntry[]> {
+      signal.throwIfAborted()
+      if (!(bytes instanceof Uint8Array) || !bytes.byteLength || bytes.byteLength > MAX_ARCHIVE_BYTES) {
+        throw new Error('EPUB preview archive is missing or exceeds the size limit.')
+      }
+      const { files } = await worker.run({ kind: 'unzip', bytes: Uint8Array.from(bytes), encoding: 'auto' }, signal)
+      signal.throwIfAborted()
+      return files
+    },
+  }
 }
 
 const operations = ['zip', 'unzip', 'zip-split', 'zip-join', 'epub', 'ics', 'qr-generate', 'qr-recognize', 'skill-draft'] as const
@@ -159,7 +191,7 @@ async function runOperation(operation: Operation, args: Record<string, unknown>,
       for (const part of manifest.parts) parts.push(await workspace.readFile(posix.join(posix.dirname(path), part.name), part.bytes))
       return worker.run({ kind: 'join', manifest, parts }, signal)
     }
-    case 'epub': return worker.run({ kind: 'epub', book: bookValue(args.book), name: outputName(args.filename, 'book.epub', '.epub') }, signal)
+    case 'epub': return worker.run(epubRequest(args.book, args.filename), signal)
     case 'ics': {
       const events = list(args.events, 50).map(value => {
         const event = record(value)
@@ -304,6 +336,7 @@ export async function readSkillDraftArchive(path: string): Promise<{ name: strin
 declare module '@deepseek-ai/cordis' {
   interface Context {
     utilityKitCalendarPreview?: typeof calendarPreview
+    utilityKitEpubPreview?: ReturnType<typeof epubPreview>
     utilityKitSkillDraftArchive?: typeof buildSkillDraftArchive
     utilityKitSkillDraftArtifacts?: typeof skillDraftArtifacts
   }
@@ -311,6 +344,14 @@ declare module '@deepseek-ai/cordis' {
 
 export function apply(ctx: Context): void {
   ctx.effect(() => ctx.provide('utilityKitCalendarPreview', calendarPreview), 'utility-kit: local calendar preview')
+  ctx.effect(() => {
+    const worker = new UtilityWorker()
+    const dispose = ctx.provide('utilityKitEpubPreview', epubPreview(worker))
+    return () => {
+      dispose()
+      void worker.dispose()
+    }
+  }, 'utility-kit: local EPUB preview')
   ctx.effect(() => ctx.provide('utilityKitSkillDraftArchive', buildSkillDraftArchive), 'utility-kit: local skill draft archive')
   ctx.effect(() => ctx.provide('utilityKitSkillDraftArtifacts', skillDraftArtifacts), 'utility-kit: local skill draft artifacts')
   ctx.inject(['tools', 'sessions', 'workspaceRegistry', 'sandboxPolicy', 'userScope', 'attachments'], scope => {
