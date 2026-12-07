@@ -14,6 +14,8 @@
 
 在 **本机成长概览 → 对话成长证据** 选择 **已启用**。此后会记录已完成对话中明确纠正和记忆请求的本机来源，比如以「纠正一下」或「请记住」开头的直接表达。**已暂停** 保留近期记录，**已关闭** 清除证据。用 **刷新成长概览** 查看近 30 天的计数。
 
+桌面重启后会继续核对已经接收的回合。只有原始会话记录和当前授权都通过核验，才会计入成长概览。
+
 ### 空闲时整理明确记忆请求
 
 启用桌面后台自动化和 **对话成长证据**。勾选 **空闲时从明确记忆请求生成建议** 后，接通电源并空闲时会逐条整理本机已记录的请求。打开 **记忆 → 待确认建议**，选择 **确认保存** 或 **忽略**。取消勾选会清除这项复盘的待确认建议。
@@ -79,6 +81,8 @@ Choose **Pin Growth Center to sidebar** to open the growth summary in **Personal
 ### Enable conversation growth evidence
 
 Under **Local growth summary → Conversation growth evidence**, select **Active**. Completed conversations can then contribute local references to explicit corrections and memory requests, such as direct statements beginning with “Correction” or “Please remember”. **Paused** keeps recent records, and **Off** clears them. Select **Refresh growth summary** for counts from the last 30 days.
+
+Desktop resumes verification of pending turns after a restart. A turn counts towards the growth summary once its original session record and current authorization have been verified.
 
 ### Review explicit memory requests while idle
 
