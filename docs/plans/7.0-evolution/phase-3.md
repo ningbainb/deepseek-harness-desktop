@@ -67,6 +67,10 @@
 
 Windows 源码 `38510ea6` 使用两个冻结用例分别核对带时区时间、全天排他结束日、中文标题、多行说明和地点。基线通过 0/4，候选通过 4/4。独立核对八份产物的内容摘要和重启后的 SQLite 回执，同时验证自动试用、稳定及回滚。评测试验使用八次环回 SDK 请求，付费请求和生成的命名文件均为零。回执为 `windows-calendar-artifact-evaluation-38510ea6.json`。另有旧文本路径的额度耗尽、重启后 429 和同 ID 重试回读回执 `windows-exact-skill-budget-with-artifact-evaluation.json`。
 
-- [ ] 自动挑选低风险候选、从获授权来源读取留出样本、实际供应商费用判断、更多真实工具任务和反思优化仍待完成。
+- [x] 日历评测可从至少两个互相独立的实际产物失败定位等量 UTC 偏移或全天结束日早一天的问题。SQLite 按规范化输入摘要隔离普通评测与冻结用例。候选编辑器预览一条本机核对规则，所有者确认保存后记录原版本及来源回执。变更仅适用于同一所有者、同一已验收任务下的最新版本。自动试用在花费额度前和发布事务内复核实际使用的冻结用例是否具备输入独立性证据。早期日历冻结用例可用于普通配对评测。
+
+Windows 源码 `377a3e5e` 核对两个独立训练用例的四次请求。预览建议、填写修订说明及保存候选共使用零次额外模型请求。独立冻结用例的八次 SDK 请求使基线通过 2/4、候选通过 4/4，并验证稳定生效、回滚和重启后的来源回执。供应商为本机固定环回服务，付费请求为零。日历评测沿用的普通路径也通过独立桌面回归。验收回执为 `windows-calendar-skill-reflection-377a3e5e.json` 和 `windows-calendar-evaluation-regression-377a3e5e.json`。任务看板全包 640 项测试、类型检查和构建通过。
+
+- [ ] 自动挑选低风险候选、从获授权来源读取留出样本、实际供应商费用判断和更多真实工具任务的反思优化仍待完成。
 
 Windows 复验使用当前仓库依赖和基线工作树里的 `apps/dsh-desktop/src/extensions/skills.mjs`。先加载 `scripts/use-build-env.ps1 -Mode test`，再调用 `node scripts/benchmark-evolution-skill-catalog.mjs <基线模块绝对路径> <新证据目录>`。比较器接收该目录的 `manifest.json` 和 `evidence.json`。触发权限与日历文件验收使用 `node scripts/benchmark-evolution-skill-invocation.mjs <新证据目录>`。
