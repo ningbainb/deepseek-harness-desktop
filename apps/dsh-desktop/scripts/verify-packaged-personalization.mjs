@@ -230,13 +230,13 @@ async function verifyRestoredMemoryExpiry(memory, row) {
   return { restoredLocalTime: true, expiredRemainsEditable: true, cleared: true }
 }
 
-async function pinGrowthShortcut(dock, page) {
+async function pinGrowthShortcut(settings, page) {
   const shortcut = page.locator('[data-dsh-growth-shortcut]')
-  const unpinned = dock.getByRole('button', { name: '将成长中心固定到侧栏', exact: true })
+  const unpinned = settings.getByRole('button', { name: '将成长中心固定到侧栏', exact: true })
   await unpinned.waitFor({ state: 'visible', timeout: 20_000 })
   assert.equal(await shortcut.count(), 0, 'the default does not pin the shortcut')
   await unpinned.click()
-  await dock.getByRole('button', { name: '从侧栏取消固定成长中心', exact: true }).waitFor({ state: 'visible' })
+  await settings.getByRole('button', { name: '从侧栏取消固定成长中心', exact: true }).waitFor({ state: 'visible' })
   await shortcut.waitFor({ state: 'visible' })
 }
 
@@ -324,7 +324,7 @@ try {
   app = first.instance
   const firstSettings = await openSettings(first.page)
   const promptPass = await savePrompt(firstSettings.prompt)
-  if (verifyGrowthShortcut) await pinGrowthShortcut(firstSettings.settings, first.page)
+  if (verifyGrowthShortcut) await pinGrowthShortcut(firstSettings.prompt.page(), first.page)
   await openDockSetting(app, first.page, 'memory')
   const memoryPass = await saveMemory(firstSettings.memory)
   const writtenTasks = await taskLedger(first.page, true)
