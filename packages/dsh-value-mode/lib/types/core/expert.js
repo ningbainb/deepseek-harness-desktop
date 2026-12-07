@@ -119,7 +119,8 @@ export function createConsultExpertTool(ctx, getConfig) {
         async execute(rawArgs, exec) {
             const args = rawArgs;
             const globalConfig = getConfig();
-            const sessionId = exec?.sessionId || 'default';
+            const legacySessionId = exec?.sessionId;
+            const sessionId = exec?.agent?.session.id ?? (legacySessionId || 'default');
             const effectiveConfig = resolveEffectiveConfig(resolveSessionConfig(globalConfig, valueModeState.getSessionOverride(sessionId)), readDefaultExpert(ctx));
             const resolved = resolveResolvedConfig(effectiveConfig);
             // Guardrail 1: Check if Value Mode is effectively active

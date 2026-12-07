@@ -76,28 +76,54 @@ export function NativeSidebarReturn({ getSidebar, isCurrent }: NativeSidebarRetu
   useEffect(() => {
     let pending: number | undefined
     let disposed = false
+    const controlBoxes = new Map<Element, boolean>()
     const inspect = () => {
       pending = undefined
       if (disposed) return
       const sidebar = getSidebar()
-      if (!isCurrent() || !sidebar || sidebar.isExpanded()) {
-        setVisible(false)
+      const collapsed = isCurrent() && sidebar != null && !sidebar.isExpanded()
+      const controls = collapsed
+        ? [...document.querySelectorAll<HTMLElement>('[data-sidebar-right-expand]')].filter(button => !host.current?.contains(button))
+        : []
+      if (!resize) {
+        setVisible(collapsed && !controls.some(button => button.getClientRects().length > 0))
         return
       }
-      const hasHeaderControl = [...document.querySelectorAll<HTMLElement>('[data-sidebar-right-expand]')]
-        .some(button => !host.current?.contains(button) && button.getClientRects().length > 0)
-      setVisible(!hasHeaderControl)
+      const liveControls = new Set<Element>(controls)
+      for (const button of controlBoxes.keys()) {
+        if (liveControls.has(button)) continue
+        resize.unobserve(button)
+        controlBoxes.delete(button)
+      }
+      for (const button of liveControls) {
+        if (controlBoxes.has(button)) continue
+        // Let a newly mounted native control keep ownership until its layout is observed.
+        controlBoxes.set(button, true)
+        resize.observe(button, { box: 'border-box' })
+      }
+      setVisible(collapsed && !controls.some(button => controlBoxes.get(button) === true))
     }
-    // History arrives in many DOM batches. Read native control visibility once
-    // before painting, not after every mutation where it can force layout.
+    // Batch DOM updates without forcing layout on a growing conversation.
     const schedule = () => {
       if (!disposed && pending === undefined) pending = requestAnimationFrame(inspect)
     }
+    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(entries => {
+      let changed = false
+      for (const entry of entries) {
+        if (!controlBoxes.has(entry.target)) continue
+        const box = entry.borderBoxSize?.[0]
+        const visible = box === undefined
+          ? entry.contentRect.width > 0 || entry.contentRect.height > 0
+          : box.inlineSize > 0 || box.blockSize > 0
+        if (controlBoxes.get(entry.target) === visible) continue
+        controlBoxes.set(entry.target, visible)
+        changed = true
+      }
+      if (changed) schedule()
+    }) : undefined
     const observer = new MutationObserver(schedule)
     observer.observe(document.body, { childList: true, subtree: true, attributes: true,
       attributeFilter: ['class', 'style', 'hidden', 'data-sidebar-right-expand'] })
-    const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : undefined
-    resize?.observe(document.body)
     window.addEventListener('resize', schedule)
     document.addEventListener('visibilitychange', schedule)
     inspect()

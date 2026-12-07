@@ -128,6 +128,48 @@ describe('consult_expert Tool', () => {
     expect(result.fallbackNote).toContain('Maximum consultation depth')
   })
 
+  it('uses the SDK agent session for routing, depth and usage across concurrent consultations', async () => {
+    const started = Promise.withResolvers<void>()
+    const release = Promise.withResolvers<void>()
+    const models: string[] = []
+    ctx.llm = {
+      stream: vi.fn(async function* ({ model }: { model: string }) {
+        models.push(model)
+        if (models.length === 1) {
+          started.resolve()
+          await release.promise
+        }
+        yield { type: 'text-delta', text: 'Qualified result.' }
+        yield { type: 'usage', usage: { inputTokens: 7, outputTokens: 3 } }
+      }),
+    } as never
+    valueModeState.setSessionOverride('session-a', { expert: { provider: 'prov2', model: 'session-expert' } })
+    const tool = createConsultExpertTool(ctx, () => config)
+    const args = { purpose: 'review', question: 'Review the result', context: '' }
+    const execute = (id: string) => tool.execute(args, {
+      signal: new AbortController().signal, agent: { session: { id } },
+    } as never)
+
+    const first = execute('session-a')
+    try {
+      await started.promise
+      expect((await execute('session-a')).fallbackNote).toContain('Maximum consultation depth')
+      expect((await execute('session-b')).success).toBe(true)
+    } finally {
+      release.resolve()
+      await first
+    }
+    expect((await first).success).toBe(true)
+    expect(models).toEqual(['session-expert', 'expert-model'])
+    for (const id of ['session-a', 'session-b']) {
+      expect(valueModeState.getSessionMetrics(id)).toMatchObject({
+        expertCalls: 1, consultationsCount: 1, expertTokens: { inputTokens: 7, outputTokens: 3 },
+      })
+      expect(valueModeState.getDepth(id)).toBe(0)
+    }
+    expect(valueModeState.getSessionMetrics('default').expertCalls).toBe(0)
+  })
+
   it('gracefully handles LLM stream error without throwing', async () => {
     ctx.llm = {
       stream: vi.fn().mockImplementation(() => {

@@ -154,7 +154,8 @@ export function createConsultExpertTool(
     async execute(rawArgs, exec) {
       const args = rawArgs as ConsultExpertArgs
       const globalConfig = getConfig()
-      const sessionId = (exec as unknown as { sessionId?: string })?.sessionId || 'default'
+      const legacySessionId = (exec as typeof exec & { sessionId?: string })?.sessionId
+      const sessionId = exec?.agent?.session.id ?? (legacySessionId || 'default')
       const effectiveConfig = resolveEffectiveConfig(
         resolveSessionConfig(globalConfig, valueModeState.getSessionOverride(sessionId)),
         readDefaultExpert(ctx),

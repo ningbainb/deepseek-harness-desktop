@@ -46,11 +46,17 @@ const expertChecks = [
   { model: 'controller', effort: 'max', prompt: 'Check a rejected expert consultation.', reply: 'Expert fallback verified.',
     question: 'Fixture expert rejection', outcome: 'rejected' },
   { model: 'controller', effort: 'max', prompt: 'Check expert consultation after a rejection.', reply: 'Expert recovery verified.',
-    question: 'Fixture expert recovery', outcome: 'recovered' },
+    question: 'Fixture expert recovery', outcome: 'recovered', advice: 'Recovered expert advice.' },
+  { model: 'controller', effort: 'max', prompt: 'Hold an expert consultation in the first session.', reply: 'Held consultation verified.',
+    question: 'Fixture expert held consultation', outcome: 'held', advice: 'Held expert advice.' },
+  { model: 'controller', effort: 'max', prompt: 'Consult the expert from a different session.', reply: 'Independent consultation verified.',
+    question: 'Fixture expert parallel consultation', outcome: 'parallel', advice: 'Independent expert advice.' },
 ]
 const pendingChecks = [...checks, ...(verifyUsageMetering ? [withoutUsage] : []), ...(verifyExpertTerminal ? expertChecks : [])]
 const expertTrips = []
 const expertResults = []
+const heldExpertStarted = Promise.withResolvers()
+const releaseHeldExpert = Promise.withResolvers()
 const observed = new Map()
 let fixtureFailure
 const server = createServer(async (request, response) => {
@@ -73,7 +79,11 @@ const server = createServer(async (request, response) => {
         response.writeHead(400, { 'content-type': 'application/json' })
           .end(JSON.stringify({ error: { message: 'synthetic expert provider response detail', type: 'invalid_request_error' } }))
       } else {
-        writeFixtureCompletion(response, completion, { role: 'assistant', content: 'Recovered expert advice.' }, 'stop')
+        if (expert.outcome === 'held') {
+          heldExpertStarted.resolve()
+          await releaseHeldExpert.promise
+        }
+        writeFixtureCompletion(response, completion, { role: 'assistant', content: expert.advice }, 'stop')
       }
       return
     }
@@ -98,7 +108,7 @@ const server = createServer(async (request, response) => {
         assert.match(content, /Expert provider ended the response with an error/u)
         assert.doesNotMatch(content, /synthetic expert provider response detail/u)
       } else {
-        assert.match(content, /Recovered expert advice/u)
+        assert.ok(content.includes(check.advice), content)
       }
       expertResults.push(check.outcome)
     }
@@ -129,13 +139,44 @@ async function launch() {
   return page
 }
 
-async function prompt(page, sessionId, check) {
+async function submitPrompt(page, sessionId, check) {
   const accepted = await rpc(page, 'session/prompt', { sessionId, requestId: randomUUID(), mode: 'queue',
     content: [{ type: 'text', text: check.prompt }] })
   assert.equal(accepted.accepted, true)
+}
+
+async function expectReply(page, sessionId, check) {
   const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
   await conversation.getByText(check.reply, { exact: true }).waitFor({ timeout: 25_000 })
   assert.deepEqual(observed.get(check.prompt), { model: check.model, effort: check.effort })
+}
+
+async function prompt(page, sessionId, check) {
+  await submitPrompt(page, sessionId, check)
+  await expectReply(page, sessionId, check)
+}
+
+async function verifyIndependentConsultation(page, workspaceId, sessionId, held, parallel) {
+  const peer = await rpc(page, 'session/create', { workspaceId, agentPreset: 'value-mode' })
+  assert.equal(peer.agentPreset, 'value-mode')
+  assert.notEqual(peer.sessionId, sessionId)
+  await rpc(page, 'session/selectModel', { sessionId: peer.sessionId, provider, model: 'native', reasoningEffort: 'max' })
+  await submitPrompt(page, sessionId, held)
+  let timer
+  try {
+    await Promise.race([
+      heldExpertStarted.promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('First session did not reach its expert')), 25_000) }),
+    ])
+    await navigateNativeBrowserSession(await app.browserWindow(page), peer.sessionId)
+    await prompt(page, peer.sessionId, parallel)
+    assert.ok(!expertResults.includes(held.outcome))
+  } finally {
+    clearTimeout(timer)
+    releaseHeldExpert.resolve()
+  }
+  await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  await expectReply(page, sessionId, held)
 }
 
 try {
@@ -209,9 +250,12 @@ try {
     assert.deepEqual(reported, { providerTokens: 126, cacheReadTokens: 21, cacheWriteTokens: 9, reasoningReported: false })
   }
   if (verifyExpertTerminal) {
-    for (const check of expertChecks) await prompt(resumed, valueSessionId, check)
-    assert.deepEqual(expertTrips, ['rejected', 'recovered'])
-    assert.deepEqual(expertResults, expertTrips)
+    const [rejected, recovered, held, parallel] = expertChecks
+    await prompt(resumed, valueSessionId, rejected)
+    await prompt(resumed, valueSessionId, recovered)
+    await verifyIndependentConsultation(resumed, workspaceId, valueSessionId, held, parallel)
+    assert.deepEqual(expertTrips, ['rejected', 'recovered', 'held', 'parallel'])
+    assert.deepEqual(expertResults, ['rejected', 'recovered', 'parallel', 'held'])
   }
   if (fixtureFailure) throw fixtureFailure
   console.log(JSON.stringify({ passed: true, checks: [...observed.values()], ...(usage === undefined ? {} : { usage }),

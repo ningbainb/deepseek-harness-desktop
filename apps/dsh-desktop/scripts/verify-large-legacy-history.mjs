@@ -22,6 +22,7 @@ const input = resolve(process.argv[2])
 const output = process.argv[3] ? resolve(process.argv[3]) : undefined
 const navigateHistory = process.argv.includes('--navigate-history')
 const profileNavigation = process.argv.includes('--profile-navigation')
+const profileColdOpen = process.argv.includes('--profile-cold-open')
 const profileHostReads = process.argv.includes('--profile-host-reads')
 const withoutLayoutAddons = process.argv.includes('--without-layout-addons')
 const withoutLayoutSettings = process.argv.includes('--without-layout-settings')
@@ -30,6 +31,7 @@ const containFlowControl = process.argv.includes('--contain-flow-control')
 const noScrollAnchorControl = process.argv.includes('--no-scroll-anchor-control')
 const settleTurnControl = process.argv.includes('--settle-turn-control')
 assert.ok(!withoutLayoutSettings || withoutLayoutAddons, 'settings control requires the layout-addon control')
+assert.ok(!(profileNavigation && profileColdOpen), 'Profile one navigation phase per run')
 // Diagnostic control only: no product manifest or installed profile is changed.
 const layoutAddons = [
   { id: 'ui-web-ui-compat', name: '@ningbainb/dsh-web-ui-all' },
@@ -39,7 +41,7 @@ const layoutAddons = [
 ]
 if (withoutLayoutSettings) layoutAddons.push({ id: 'ui-web-ui-settings', name: '@ningbainb/dsh-client-ui-web-ui-settings' })
 const hostProbeEpoch = Date.now()
-const profileSources = profileNavigation ? [...resolveRuntimePackages()].map(([label, root]) => ({
+const profileSources = profileNavigation || profileColdOpen ? [...resolveRuntimePackages()].map(([label, root]) => ({
   label, markers: [label, root.replaceAll('\\', '/')],
 })).sort((left, right) => right.label.length - left.label.length) : []
 const source = await readFile(input)
@@ -158,6 +160,12 @@ async function finalizeProfileSources() {
     generatedHotspots: top(positions, 30).map(({ name, ms }) => ({ ...JSON.parse(name), ms })),
     unmappedUrlShapes: top(unmapped, 20).map(({ name, ms }) => ({ ...JSON.parse(name), ms })) })
 }
+async function startProfiler(page) {
+  profiler = await app.context().newCDPSession(page)
+  await profiler.send('Profiler.enable')
+  await profiler.send('Profiler.start')
+}
+
 async function finishProfiler() {
   if (!profiler) return
   const session = profiler
@@ -348,6 +356,7 @@ try {
       } }).observe({ type: 'longtask', buffered: false })
     })
     const initiallyRenderedUsers = await page.locator('[data-chat-flow-kind="user"]').count()
+    if (profileColdOpen && run === 0) await startProfiler(page)
     const openStart = stamp()
     stage = `click-history-${run + 1}`
     // A restart can restore the selected history before the test reaches the
@@ -364,6 +373,12 @@ try {
     }))
     await page.locator('[data-chat-flow-kind="user"]').first().waitFor({ timeout: 120000 })
     const firstMessageMs = Math.round(stamp() - openStart)
+    if (profileColdOpen && run === 0) {
+      await finishProfiler()
+      await finalizeProfileSources().catch(() => { report.sourceAttributionUnavailable = true })
+      report.coldOpenProfile = report.navigationProfile
+      delete report.navigationProfile
+    }
     stage = `interact-${run + 1}`
     const settingsStart = stamp()
     await page.getByRole('button', { name: '账号菜单', exact: true }).click()
@@ -405,9 +420,7 @@ try {
       report.navigation.totalTurns = turns.length
       const jumps = report.navigation.jumps
       if (profileNavigation) {
-        profiler = await app.context().newCDPSession(page)
-        await profiler.send('Profiler.enable')
-        await profiler.send('Profiler.start')
+        await startProfiler(page)
       }
       for (const turn of selected) {
         activeNavigationTurn = turn

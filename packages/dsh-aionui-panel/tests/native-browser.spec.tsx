@@ -51,13 +51,16 @@ it('uses the native controller only while no visible native header control exist
   } finally { act(() => renderer.unmount()); peer.remove() }
 })
 
-it('coalesces repeated history mutations and resize notifications into one layout read per frame', async () => {
+it('coalesces history changes and keeps the return control in sync with observed header size without a layout read', async () => {
   const frame = frameQueue()
-  let resized: () => void = () => {}
+  let resized: (entries: ResizeObserverEntry[]) => void = () => {}
+  const observe = vi.fn()
+  const unobserve = vi.fn()
   const disconnect = vi.fn()
   vi.stubGlobal('ResizeObserver', class {
-    constructor(callback: () => void) { resized = callback }
-    observe() {}
+    constructor(callback: typeof resized) { resized = callback }
+    observe = observe
+    unobserve = unobserve
     disconnect = disconnect
   })
   const host = document.createElement('div'), history = document.createElement('div'), peer = document.createElement('button')
@@ -67,19 +70,32 @@ it('coalesces repeated history mutations and resize notifications into one layou
   document.body.append(host, history, peer)
   const renderer = createRoot(host)
   const sidebar = { isExpanded: () => false, toggleExpanded: vi.fn() }
+  const reportSize = (width: number) => act(() => resized([
+    { target: peer, borderBoxSize: [{ inlineSize: width, blockSize: width }], contentRect: { width, height: width } } as ResizeObserverEntry,
+  ]))
   try {
     await act(async () => renderer.render(<NativeSidebarReturn getSidebar={() => sidebar} isCurrent={() => true} />))
-    frame.flush(); rectangles.mockClear()
+    frame.flush()
+    expect(observe.mock.calls).toEqual([[peer, { box: 'border-box' }]])
+    expect(host.querySelector('button')).toBeNull()
     for (let index = 0; index < 100; index++) {
       await act(async () => { history.style.width = `${index}px` })
-      resized()
+      reportSize(20)
     }
     expect(rectangles).not.toHaveBeenCalled()
     expect(frame.frames.size).toBe(1)
     frame.flush()
-    expect(rectangles).toHaveBeenCalledOnce()
+    expect(rectangles).not.toHaveBeenCalled()
     expect(host.querySelector('button')).toBeNull()
-    resized()
+    reportSize(0); frame.flush()
+    expect(host.querySelector('button')).not.toBeNull()
+    reportSize(20); frame.flush()
+    expect(host.querySelector('button')).toBeNull()
+    await act(async () => { peer.remove() })
+    frame.flush()
+    expect(unobserve).toHaveBeenCalledWith(peer)
+    expect(host.querySelector('button')).not.toBeNull()
+    window.dispatchEvent(new Event('resize'))
     const stale = [...frame.frames.values()][0]!
     act(() => renderer.unmount())
     expect(disconnect).toHaveBeenCalledOnce()
@@ -88,7 +104,7 @@ it('coalesces repeated history mutations and resize notifications into one layou
     window.dispatchEvent(new Event('resize'))
     document.dispatchEvent(new Event('visibilitychange'))
     expect(frame.frames.size).toBe(0)
-    expect(rectangles).toHaveBeenCalledOnce()
+    expect(rectangles).not.toHaveBeenCalled()
   } finally { act(() => renderer.unmount()); history.remove(); peer.remove() }
 })
 
