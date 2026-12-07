@@ -34,6 +34,12 @@
 
 可为当前版本冻结一组独立的日历用例，再用其他日历任务运行普通配对评测。至少两个不同输入出现同类时间偏移或全天结束日期错误时，打开 **按评测建议修订** 可在原草案末尾预览一条具体核对规则。可以编辑内容并确认保存。生成和保存建议只使用本机已存的评测证据，无需额外模型请求。此类候选的自动试用要求所选冻结用例能核对输入独立性。较早的冻结用例可继续用于普通评测。
 
+### 授权一次空闲优化
+
+启用桌面后台运行和本机任务复盘。在当前试用版本的 **候选评测** 中，找到通过独立日历失败生成的修订建议，选择 **空闲时自动优化**。填回为该版本冻结的用例，选择供应商和模型，核对本次请求上限后选择 **授权一次空闲优化**。
+
+桌面接电空闲且额度充足时会保存修订，并用原版与修订版各执行两轮配对评测。通过质量和用量门禁的修订可自动进入试用，并沿用原有的稳定与回滚规则。可刷新查看进度，或选择 **取消空闲优化** 停止后续请求。授权与当前模型配置和运行时绑定。用例只在待运行或运行期间保留，任务结束或过期后清除。
+
 ### 试用和恢复已评测的版本
 
 使用 **当前试用版** 作为评测基线，首次启用时选 **无技能基线**。候选通过完整配对评测后，可选 **启用试用** 并确认。之后在自己尚未共享的桌面会话中输入 `/技能名称`。试用正文只在该次模型请求中加载。同名技能按已有会话的发现规则优先使用。选 **停用试用** 可结束试用，打开启用过的旧版本并选 **恢复此版本** 可回滚。启用与回滚记录显示版本变化和时间。
@@ -67,6 +73,12 @@ To keep several versions, enter a reason and choose **Save candidate version**. 
 ### Run a paired evaluation
 
 Open **Candidate evaluation** in a saved version. Choose a configured text model and a baseline. Enter inputs and expected answers, check the request limit, and approve the calls. Both sides use the same input and model settings. Your current privacy rules apply to instructions and inputs sent to the provider. Expected answers are graded locally. Stop an evaluation to cancel further calls, then refresh the receipt history to see recorded results and reported token usage.
+
+### Authorize one idle optimization
+
+Enable Desktop background activity and Local task review. Open **Candidate evaluation** for the current trial version. When independent calendar failures support a suggested revision, choose **Optimize while idle**. Reenter the frozen cases for that version, select the provider and model, review the request limit, and choose **Authorize one idle optimization**.
+
+When the desktop is idle on power and has enough request allowance, it saves the revision and runs two paired comparisons per case. A revision that passes quality and usage checks can enter the existing trial and rollback workflow. Refresh to view progress or choose **Cancel idle optimization** to stop further calls. Approval is bound to the current model configuration and runtime. The local ledger clears the cases after the run ends or the approval expires.
 
 ### Try or restore an evaluated version
 

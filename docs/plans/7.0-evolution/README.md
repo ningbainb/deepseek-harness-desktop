@@ -51,6 +51,8 @@
 
 同版本刷新导致排队编辑误报冲突的用例已从失败转为通过，较新账本拒绝旧草稿的检查仍通过。对重跑验收的独立诊断也曾记录到界面冲突与 Host 中已保存的回执，原生偶发冲突和同版本刷新错误是否同源仍待证实。诊断及回归见 `skill-product-eval-native-trace.log` 和 `task-ledger-unchanged-refresh-{red,green}.log`。
 
+源码 `00984a87` 的两项并行日历回归在成果验收前超时。Host 已提交成功记录并返回 200 回执，草稿冲突时界面缺少验收区。确定性回归复现了同一执行在提交记录中结束于 7、在本地草稿中结束于 8 的情况。源码 `11c362e9` 以已提交执行核对回执，保留有冲突的草稿。两项 Windows 原生并行复验通过。失败回执和诊断为 `windows-idle-skill-optimization-00984a87.json`、`windows-manual-skill-reflection-00984a87.json` 和 `windows-task-review-conflict-00984a87-diagnostic.json`。 [日历评测与空闲优化](phase-3.md#评测与优化)
+
 源码 `ba8b725c` 的任务看板重复验收和性价比模式 Windows 源码回归通过，回执为 `windows-skill-trial-ba8b725c.json` 和 `windows-value-mode-ba8b725c.json`。`2025bc30` 修复本地草稿冲突遮住 Host 已核实的验收结果。加入多项试用技能的发送前权限复核后，`6e9a9fd4` 再次通过任务看板回归，核对四次试用状态变更、七次对话请求和重启续聊，回执为 `windows-skill-trial-6e9a9fd4.json`。 [技能试用和版本回滚](phase-3.md#评测与优化)
 
 源码 `34f47a59` 的 Windows 原生定向回归通过性价比模式推理兼容和实际并行委派。首次任务看板回归在进入技能检查前等待验收面板超时，保留回执 `windows-skill-trial-budget-34f47a59.json`。增加 Host 响应和界面状态诊断后，`88ae6103` 通过同一回归，验证冷会话首次读取试用目录，以及评测额度填满、重启和重试。超时未在该次运行重现。通过回执为 `windows-skill-trial-budget-88ae6103.json`。 [评测及试用](phase-3.md#评测与优化) · [并行委派](phase-5.md#性价比模式的并行委派)

@@ -10,7 +10,7 @@
 - [x] Windows 源码 Electron 从已保存的记忆打开编辑区并看到来源位置。回执为 `source-versioned-memory-turn-reference.log`。隔离试验中，`4bf691ad` 的编译记忆模块仍可读写该 v1 SQLite，升级代码随后读出原来源位置。回执为 `old-memory-runtime-turn-source-compatibility.json`。
 - [x] Windows 源码 Electron 复现点击当前记忆导致草稿丢失。修复后重复选中保留草稿，切换条目和新建均允许明确保留或放弃。90 项记忆测试、类型检查和构建通过。桌面个性化回归同时验证保存、重启、确认清空与损坏文件保护，页面错误为零。回执为 `windows-memory-draft-switching-native.log`。
 - [ ] 扩展正式记忆的更新和过期治理。分层召回引用权威来源，保持已有记忆的读写与导出兼容。
-- [ ] 将 Micro 和 Daily Dream 扩展到任务验收以外的已授权来源。后续接入受预算约束的 Deep Dream。
+- [ ] 将 Micro 和 Daily Dream 扩展到任务验收以外的已授权来源。将[受预算约束的日历技能空闲优化](phase-3.md#评测与优化)扩展到更多技能和证据来源。
 
 ## 满容量快照读取
 

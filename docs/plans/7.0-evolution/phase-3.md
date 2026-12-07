@@ -71,6 +71,11 @@ Windows 源码 `38510ea6` 使用两个冻结用例分别核对带时区时间、
 
 Windows 源码 `377a3e5e` 核对两个独立训练用例的四次请求。预览建议、填写修订说明及保存候选共使用零次额外模型请求。独立冻结用例的八次 SDK 请求使基线通过 2/4、候选通过 4/4，并验证稳定生效、回滚和重启后的来源回执。供应商为本机固定环回服务，付费请求为零。日历评测沿用的普通路径也通过独立桌面回归。验收回执为 `windows-calendar-skill-reflection-377a3e5e.json` 和 `windows-calendar-evaluation-regression-377a3e5e.json`。任务看板全包 640 项测试、类型检查和构建通过。
 
-- [ ] 自动挑选低风险候选、从获授权来源读取留出样本、实际供应商费用判断和更多真实工具任务的反思优化仍待完成。
+- [x] 当前试用的日历技能有相互独立的失败证据时，可在原有评测面板批准一次空闲优化。授权绑定原版本、冻结用例、供应商、模型和当前 Runtime 的模型配置。设备接电空闲且共享请求额度充足时，调度器生成确定性的日历修订，并对两版分别执行两轮配对。每笔派发和自动试用都会在 SQLite 中重查授权。取消、过期或完成后清除账本中的原始用例，已认领的请求在重启后保留结算状态。
+- [ ] 将自动修订扩展到更多真实工具任务，引入获授权的留出样本自动发现，并核对实际供应商费用和投入产出比。
+
+Windows 源码 `00984a87` 的隔离回归从真实桌面面板授权。活跃和电池状态均延后派发，接电空闲后八次请求全部由本机环回模型完成。冻结用例的基线通过 2/4，修订版通过 4/4。自动试用、稳定、回滚和重启后的完成状态均已核对，原始用例字段已清除，实际付费请求为零。验收回执为 `windows-idle-skill-optimization-00984a87-isolated.json` 和 `windows-idle-skill-optimization-00984a87-detail.json`。
+
+源码 `11c362e9` 的两项 Windows 并行复验均通过。手动路径仍可评测、修订和回滚。空闲路径再次核对八笔请求、稳定所需的两次通过验收、两次待修改触发回滚，以及重启读取。两轮页面错误和付费请求均为零。任务看板 667 项单测与桌面兼容层 508 项单测通过。回执为 `windows-idle-skill-optimization-11c362e9.json`、`windows-manual-skill-reflection-11c362e9.json` 和 `windows-calendar-optimization-11c362e9-detail.json`。
 
 Windows 复验使用当前仓库依赖和基线工作树里的 `apps/dsh-desktop/src/extensions/skills.mjs`。先加载 `scripts/use-build-env.ps1 -Mode test`，再调用 `node scripts/benchmark-evolution-skill-catalog.mjs <基线模块绝对路径> <新证据目录>`。比较器接收该目录的 `manifest.json` 和 `evidence.json`。触发权限与日历文件验收使用 `node scripts/benchmark-evolution-skill-invocation.mjs <新证据目录>`。
