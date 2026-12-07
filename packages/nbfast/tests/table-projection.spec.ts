@@ -23,6 +23,19 @@ it('resumes after the visible preview or at the first oversized cell without res
   }
 })
 
+it.each([512, 1024])('keeps the spill cursor in the built package entry at %s preview bytes', async maxInlineBytes => {
+  const built = await import('@ningbainb/nbfast')
+  const cache = new built.ResultCache()
+  const scope = { sessionId: 'compiled-session', principalId: 'owner' }
+  await writeFile(join(root, 'compiled.csv'), ['id,value', ...Array.from({ length: 6 }, (_, index) => index + ',' + 'x'.repeat(700))].join('\n'))
+  const result = await built.readTableFile(root, { path: 'compiled.csv', offset: 1, limit: 3 }, { ...scope, cache, maxInlineBytes })
+  if (!('ref' in result) || result.ref === undefined) throw new Error('expected a built table reference')
+  const first = maxInlineBytes === 512 ? 1 : 2
+  expect(result.nextOffset).toBe(first)
+  const remainder = cache.page({ ...scope, refId: result.ref.refId, offset: result.nextOffset!, fields: ['id'] })
+  expect([...result.rows.map(row => row.id), ...remainder.items!.map(row => row.id)]).toEqual(['1', '2', '3', '4', '5'])
+})
+
 it('projects ordinary and special column names in request order using the first duplicate header', async () => {
   await writeFile(join(root, 'values.csv'), 'id,name,__proto__,name,ignore\r\n1,first,proto,last,"skip\r\nthis"\r\n2,"two, ""quoted""",second,other,end\r\n3,short')
   const result = await readTableFile(root, { path: 'values.csv', offset: 1, limit: 1, columns: ['__proto__', 'unknown', 'name', 'name'] })

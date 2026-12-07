@@ -1081,12 +1081,14 @@ export async function readTableFile(rootDir, params, options = {}) {
         if (!ref)
             return { ok: false, error: 'result-exceeds-cache-capacity', rows: [], totalRows };
         options.onPageSpill?.(bytes);
+        const rows = previewWithinBudget(sliced, 10, maxInlineBytes);
         return {
             ok: true,
             path: resolved.relativePath,
             headers: wantedCols,
             totalRows,
-            rows: previewWithinBudget(sliced, 10, maxInlineBytes),
+            rows,
+            nextOffset: offset + rows.length < totalRows ? offset + rows.length : null,
             ref,
             spilled: true,
         };

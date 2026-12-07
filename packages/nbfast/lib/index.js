@@ -2095,12 +2095,14 @@ async function readTableFile(rootDir, params, options = {}) {
 			totalRows
 		};
 		options.onPageSpill?.(bytes);
+		const rows = previewWithinBudget(sliced, 10, maxInlineBytes);
 		return {
 			ok: true,
 			path: resolved.relativePath,
 			headers: wantedCols,
 			totalRows,
-			rows: previewWithinBudget(sliced, 10, maxInlineBytes),
+			rows,
+			nextOffset: offset + rows.length < totalRows ? offset + rows.length : null,
 			ref,
 			spilled: true
 		};
@@ -3181,6 +3183,7 @@ async function analyzeTableFile(root, params, signal) {
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024;
 const MAX_TEXT_ROW_BYTES = 480;
 const FILTER_STRIDE = 64;
+const ASCII_JSON_BYTES = Uint8Array.from(Array.from({ length: 128 }, (_, point) => jsonCodePointBytes(point)));
 function encodeRows(items) {
 	const snapshot = JSON.stringify(items);
 	return {
@@ -3358,7 +3361,9 @@ var ResultCache = class {
 	}
 	/** Preserve exact content while keeping every row within the smallest supported page. */
 	putText(params) {
-		if (Buffer.byteLength(params.text, "utf8") > MAX_TOTAL_BYTES) return void 0;
+		const { text } = params;
+		const sourceBytes = Buffer.byteLength(text, "utf8");
+		if (sourceBytes > MAX_TOTAL_BYTES) return void 0;
 		const items = [];
 		const rowOverhead = Buffer.byteLength("{\"text\":\"\"}", "utf8");
 		let accounted = 2;
@@ -3367,20 +3372,25 @@ var ResultCache = class {
 		const append = (end) => {
 			accounted += rowBytes + (items.length ? 1 : 0);
 			if (accounted > MAX_TOTAL_BYTES) return false;
-			items.push({ text: params.text.slice(rowStart, end) });
+			items.push({ text: text.slice(rowStart, end) });
 			rowStart = end;
 			rowBytes = rowOverhead;
 			return true;
 		};
-		for (let i = 0; i < params.text.length;) {
-			const codePoint = params.text.codePointAt(i);
+		if (sourceBytes === text.length) for (let i = 0; i < text.length; i++) {
+			const bytes = ASCII_JSON_BYTES[text.charCodeAt(i)];
+			if (rowBytes + bytes > MAX_TEXT_ROW_BYTES && !append(i)) return void 0;
+			rowBytes += bytes;
+		}
+		else for (let i = 0; i < text.length;) {
+			const codePoint = text.codePointAt(i);
 			const width = codePoint > 65535 ? 2 : 1;
 			const bytes = jsonCodePointBytes(codePoint);
 			if (rowBytes + bytes > MAX_TEXT_ROW_BYTES && !append(i)) return void 0;
 			rowBytes += bytes;
 			i += width;
 		}
-		if (!append(params.text.length)) return void 0;
+		if (!append(text.length)) return void 0;
 		return this.store(params, {
 			snapshot: items,
 			totalItems: items.length,
@@ -3637,7 +3647,7 @@ const SPECIALIZED_CATALOG = {
 		keywords: "bulk replace 跨文件 替换"
 	},
 	fast_read_table: {
-		description: "Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.",
+		description: "Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging. When spilled, continue in fast_result with ref.refId and offset=nextOffset, even for an empty preview. A null nextOffset means EOF.",
 		keywords: "spreadsheet table columns 表格 读表 列 行"
 	},
 	fast_analyze_table: {

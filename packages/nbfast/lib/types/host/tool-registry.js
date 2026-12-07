@@ -33,7 +33,7 @@ const SPECIALIZED_CATALOG = {
         keywords: 'bulk replace 跨文件 替换',
     },
     fast_read_table: {
-        description: 'Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging.',
+        description: 'Parse RFC-4180 CSV/TSV files with quoted fields, column projection, and row paging. When spilled, continue in fast_result with ref.refId and offset=nextOffset, even for an empty preview. A null nextOffset means EOF.',
         keywords: 'spreadsheet table columns 表格 读表 列 行',
     },
     fast_analyze_table: {

@@ -2,6 +2,26 @@ import { describe, expect, it } from 'vitest'
 import { ResultCache } from '../src/host/result-cache.ts'
 
 describe('nbfast ResultCache', () => {
+  it.each(['', '路径\u{20000}\ud800'])('preserves text row boundaries and byte accounting with prefix %j', prefix => {
+    const cache = new ResultCache()
+    const text = ('x'.repeat(468) + '"' + 'y'.repeat(450) + '\\' + prefix + '\t\n\x1b\x7f' + 'z'.repeat(510)).repeat(5)
+    const expected: { text: string }[] = []
+    let row = ''
+    for (const character of text) {
+      if (Buffer.byteLength(JSON.stringify({ text: row + character })) > 480) {
+        expected.push({ text: row })
+        row = character
+      } else row += character
+    }
+    expected.push({ text: row })
+    const ref = cache.putText({ sessionId: 's', principalId: 'owner', producerTool: 'command_exec', ttlMs: 0, text })
+    expect(ref?.totalItems).toBe(expected.length)
+    expect(ref?.totalBytes).toBe(Buffer.byteLength(JSON.stringify(expected)))
+    expect(cache.page({ sessionId: 's', principalId: 'owner', refId: ref!.refId, limit: 512, maxBytes: 16_384 })).toMatchObject({
+      ok: true, items: expected, complete: true,
+    })
+  })
+
   it('measures scoped lookups and counts each automatic eviction once across Host diagnostics', () => {
     let now = 1000
     const cache = new ResultCache({ now: () => now, getMaxRefs: () => 2 })

@@ -32,3 +32,10 @@
 | 173 个历史任务中的三次重启对账结算 | 7 → 1 | 3,294,101 → 470,960 | 754.4 → 100.6 ms |
 
 每组最终任务和审核证据的摘要完全一致。原有任务历史、独立 profile 的哨兵和指令隐私检查通过。同版本对照的两组写入次数和请求字节均一致。CLI 复算与首轮比较报告一致，重复测量通过最终账本摘要的强制校验。脚本为 `scripts/benchmark-evolution-task-settlement.mjs`，回执为 `task-settlement-holdout-v1/{manifest,evidence,comparison,comparison-cli}.json`、`task-settlement-holdout-control/comparison.json` 和 `task-settlement-holdout-validation/comparison.json`。
+
+## nbfast 原始输出与表格续读
+
+- [x] 原始控制台结果使用已有转义规则生成 ASCII 字节表，复用逐行预算。对四组样本执行七次交替比较，逐行摘要、总 JSON 字节计数和原文回读一致。ASCII 日志约 5 MiB，中位耗时为 41.3 → 30.6 毫秒，短 ASCII 分段为 19.2 → 12.7 毫秒。第一版分段扫描在密集转义样本中变慢，最终采用字节表。脚本和回执为 `benchmark-nbfast-terminal-cache.mjs`、`nbfast-terminal-cache-baseline.json`、`nbfast-terminal-cache-comparison.json` 和 `nbfast-terminal-cache-lookup-comparison.json`。
+- [x] 发布入口的表格分支遗漏已有源码修复 `7719ea8c` 的溢出续读偏移。同步对应构建文件，并从包入口增加空预览和非空预览两种回归。测试样本从偏移 1 开始，预览为空时游标为 1，包含一行时为 2。两条路径均可按顺序读完剩余 5 或 4 行，其他主体的读取被拒绝。回执为 `nbfast-compiled-table-cursor.json`。
+- [x] nbfast 178 项测试、类型检查和构建通过。
+- [x] Windows 源码 Electron 复验 5,242,910 字节的工具输出和 5,242,916 字节的历史正文。三次会话切换、重启和续聊均保留原文。重启原生快照为 22,901,264 字节，回执为 `nbfast-terminal-large-native-source.log`。

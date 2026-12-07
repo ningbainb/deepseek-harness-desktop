@@ -5,6 +5,7 @@ import { isDeepStrictEqual } from 'node:util'
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024
 const MAX_TEXT_ROW_BYTES = 480
 const FILTER_STRIDE = 64
+const ASCII_JSON_BYTES = Uint8Array.from(Array.from({ length: 128 }, (_, point) => jsonCodePointBytes(point)))
 
 export interface StorageReference {
   readonly refId: string
@@ -270,7 +271,9 @@ export class ResultCache {
 
   /** Preserve exact content while keeping every row within the smallest supported page. */
   putText(params: CacheOwner & { text: string }): StorageReference | undefined {
-    if (Buffer.byteLength(params.text, 'utf8') > MAX_TOTAL_BYTES) return undefined
+    const { text } = params
+    const sourceBytes = Buffer.byteLength(text, 'utf8')
+    if (sourceBytes > MAX_TOTAL_BYTES) return undefined
     const items: { text: string }[] = []
     const rowOverhead = Buffer.byteLength('{"text":""}', 'utf8')
     let accounted = 2
@@ -279,20 +282,29 @@ export class ResultCache {
     const append = (end: number) => {
       accounted += rowBytes + (items.length ? 1 : 0)
       if (accounted > MAX_TOTAL_BYTES) return false
-      items.push({ text: params.text.slice(rowStart, end) })
+      items.push({ text: text.slice(rowStart, end) })
       rowStart = end
       rowBytes = rowOverhead
       return true
     }
-    for (let i = 0; i < params.text.length;) {
-      const codePoint = params.text.codePointAt(i)!
-      const width = codePoint > 0xffff ? 2 : 1
-      const bytes = jsonCodePointBytes(codePoint)
-      if (rowBytes + bytes > MAX_TEXT_ROW_BYTES && !append(i)) return undefined
-      rowBytes += bytes
-      i += width
+    // ASCII is the only text whose UTF-8 byte count equals its UTF-16 length.
+    if (sourceBytes === text.length) {
+      for (let i = 0; i < text.length; i++) {
+        const bytes = ASCII_JSON_BYTES[text.charCodeAt(i)]
+        if (rowBytes + bytes > MAX_TEXT_ROW_BYTES && !append(i)) return undefined
+        rowBytes += bytes
+      }
+    } else {
+      for (let i = 0; i < text.length;) {
+        const codePoint = text.codePointAt(i)!
+        const width = codePoint > 0xffff ? 2 : 1
+        const bytes = jsonCodePointBytes(codePoint)
+        if (rowBytes + bytes > MAX_TEXT_ROW_BYTES && !append(i)) return undefined
+        rowBytes += bytes
+        i += width
+      }
     }
-    if (!append(params.text.length)) return undefined
+    if (!append(text.length)) return undefined
     return this.store(params, { snapshot: items, totalItems: items.length, totalBytes: accounted })
   }
 

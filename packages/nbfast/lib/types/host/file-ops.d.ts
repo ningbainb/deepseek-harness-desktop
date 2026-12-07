@@ -1295,9 +1295,9 @@ export declare function readTableFile(rootDir: string, params: {
     headers?: undefined;
     totalRows?: undefined;
     rows?: undefined;
+    nextOffset?: undefined;
     ref?: undefined;
     spilled?: undefined;
-    nextOffset?: undefined;
 } | {
     ok: boolean;
     path: string;
@@ -1305,9 +1305,9 @@ export declare function readTableFile(rootDir: string, params: {
     totalRows: number;
     rows: never[];
     error?: undefined;
+    nextOffset?: undefined;
     ref?: undefined;
     spilled?: undefined;
-    nextOffset?: undefined;
 } | {
     ok: boolean;
     error: string;
@@ -1315,19 +1315,19 @@ export declare function readTableFile(rootDir: string, params: {
     totalRows: number;
     path?: undefined;
     headers?: undefined;
+    nextOffset?: undefined;
     ref?: undefined;
     spilled?: undefined;
-    nextOffset?: undefined;
 } | {
     ok: boolean;
     path: string;
     headers: any[];
     totalRows: number;
     rows: Record<string, string>[];
+    nextOffset: number | null;
     ref: StorageReference;
     spilled: boolean;
     error?: undefined;
-    nextOffset?: undefined;
 } | {
     ok: boolean;
     path: string;
