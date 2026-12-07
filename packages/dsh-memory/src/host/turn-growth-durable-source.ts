@@ -6,6 +6,7 @@ import { extractDirectUserText } from '../core/query.ts'
 import { MAX_MEMORY_QUERY_LENGTH } from '../core/schema.ts'
 
 export type GrowthCapturePersistence = Pick<SessionPersistence, 'open'>
+type GrowthSourceHandle = Awaited<ReturnType<GrowthCapturePersistence['open']>>
 
 interface GrowthInputEvidence {
   kind: GrowthObservationSource['kind']
@@ -57,11 +58,35 @@ export function readGrowthInputEvidence(event: SessionEvent): GrowthInputEvidenc
   return { kind, seq: event.seq, time: event.time, digest }
 }
 
+export async function openStoredGrowthSource(
+  persistence: GrowthCapturePersistence, id: SessionId, signal?: AbortSignal,
+): Promise<GrowthSourceHandle | undefined> {
+  const handle = signal === undefined
+    ? await persistence.open(id, 'read')
+    : await persistence.open(id, 'read', { signal })
+  if (handle.id === id && handle.header.id === id && handle.access === 'read'
+    && handle.inheritedEventCount === 0 && isNormalGrowthSessionHeader(handle.header)) return handle
+  await handle.close()
+  return undefined
+}
+
+export async function readExactStoredGrowthEvent(
+  handle: GrowthSourceHandle, seq: number, time: number, signal?: AbortSignal,
+): Promise<SessionEvent | 'missing' | 'invalid'> {
+  const { events } = signal === undefined
+    ? await handle.read(seq, 1)
+    : await handle.read(seq, 1, { signal })
+  if (events.length === 0) return 'missing'
+  const [event] = events
+  return events.length === 1 && event?.seq === seq && event.time === time ? event : 'invalid'
+}
+
 /** Verify the original durable source at exact positions. The backend owns physical log validation. */
 export async function verifyDurableGrowthCapture(
   persistence: GrowthCapturePersistence,
   reference: GrowthCaptureReference,
   isCurrent: () => boolean | Promise<boolean>,
+  checkpointLiveSession?: (id: SessionId) => Promise<boolean>,
 ): Promise<'verified' | 'invalid' | 'retry'> {
   const capture = parseGrowthCaptureReference(reference)
   if (capture === undefined) return 'invalid'
@@ -69,18 +94,19 @@ export async function verifyDurableGrowthCapture(
 
   try {
     if (!await isCurrent()) return 'invalid'
-    const handle = await persistence.open(SessionId(source.sessionId), 'read')
+    const id = SessionId(source.sessionId)
+    if (checkpointLiveSession !== undefined) {
+      // A live SDK prefix can be readable before the write handle has flushed it.
+      if (!await checkpointLiveSession(id)) return 'retry'
+      if (!await isCurrent()) return 'invalid'
+    }
+    const handle = await openStoredGrowthSource(persistence, id)
+    if (handle === undefined) return 'invalid'
     try {
-      if (handle.id !== source.sessionId || handle.header.id !== source.sessionId
-        || handle.access !== 'read' || handle.inheritedEventCount !== 0 || !isNormalGrowthSessionHeader(handle.header)) return 'invalid'
-
-      async function readPosition(seq: number, time: number): Promise<SessionEvent | 'retry' | 'invalid'> {
+      const readPosition = async (seq: number, time: number): Promise<SessionEvent | 'retry' | 'invalid'> => {
         if (!await isCurrent()) return 'invalid'
-        const { events } = await handle.read(seq, 1)
-        if (events.length === 0) return 'retry'
-        const [event] = events
-        if (events.length !== 1 || event?.seq !== seq || event.time !== time) return 'invalid'
-        return event
+        const event = await readExactStoredGrowthEvent(handle, seq, time)
+        return event === 'missing' ? 'retry' : event
       }
 
       const start = await readPosition(startSeq, startTime)

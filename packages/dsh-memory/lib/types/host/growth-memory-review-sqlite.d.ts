@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import type { GrowthMemoryReviewCandidate, GrowthMemoryReviewDecision, GrowthMemoryReviewState, GrowthMemoryReviewWork } from '../core/growth-memory-review.ts';
+import { type GrowthMemoryReviewCandidate, type GrowthMemoryReviewDecision, type GrowthMemoryReviewState, type GrowthMemoryReviewWork } from '../core/growth-memory-review.ts';
 export declare function initializeGrowthMemoryReview(db: DatabaseSync): void;
 export declare function openGrowthMemoryReview(db: DatabaseSync, onDismissed: (now: number) => void): {
     state: (now: number) => GrowthMemoryReviewState;

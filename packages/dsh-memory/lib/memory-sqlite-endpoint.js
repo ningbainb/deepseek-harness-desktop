@@ -1,4 +1,4 @@
-import { F as assertMemorySnapshot, H as normalizeMemorySnapshot, P as assertMemoryItem, a as isMemoryReviewMode, c as memoryIndexGeneration, f as findRecallRecord, g as summarizeRecall, i as DEFAULT_MEMORY_REVIEW_STATS, n as parseGrowthCaptureReference, o as TURN_CANDIDATE_RETENTION_MS, r as parseGrowthObservationSource, s as parseTurnSource, t as DEFAULT_GROWTH_OBSERVATION_STATE } from "./growth-observations-D13Gzd80.js";
+import { G as normalizeMemorySnapshot, L as assertMemoryItem, R as assertMemorySnapshot, a as parseGrowthCaptureReference, c as isMemoryReviewMode, d as memoryIndexGeneration, h as findRecallRecord, i as DEFAULT_GROWTH_OBSERVATION_STATE, l as TURN_CANDIDATE_RETENTION_MS, n as sameGrowthMemoryReviewCandidate, o as parseGrowthObservationSource, r as sameGrowthMemoryReviewSource, s as DEFAULT_MEMORY_REVIEW_STATS, u as parseTurnSource, y as summarizeRecall } from "./growth-memory-review-r4AjQKbN.js";
 import { createRequire } from "node:module";
 import { createHash, randomUUID } from "node:crypto";
 import { basename, dirname, join } from "node:path";
@@ -602,9 +602,6 @@ function readSource(row) {
 	if (source?.kind !== "memory-request") throw new Error("Invalid memory review source");
 	return source;
 }
-function sameSource(left, right) {
-	return left.sessionId === right.sessionId && left.workspaceId === right.workspaceId && left.seq === right.seq && left.time === right.time && left.inputSeq === right.inputSeq && left.inputTime === right.inputTime && left.kind === right.kind;
-}
 function readCandidate(row) {
 	const source = readSource(row);
 	const key = sourceKey(source);
@@ -756,7 +753,7 @@ function openGrowthMemoryReview(db, onDismissed) {
 			reviewRevision: work.reviewRevision,
 			growthRevision: work.growthRevision
 		});
-		return row && sameSource(readSource(row), source) ? row : void 0;
+		return row && sameGrowthMemoryReviewSource(readSource(row), source) ? row : void 0;
 	}
 	function findCandidate(id, now) {
 		retireExpired(now);
@@ -769,7 +766,7 @@ function openGrowthMemoryReview(db, onDismissed) {
 	function isCurrentCandidate(candidate, now) {
 		if (!candidate?.source || typeof candidate.id !== "string" || !validTime(now)) return false;
 		const current = findCandidate(candidate.id, now);
-		return current !== void 0 && current.key === candidate.key && current.reviewRevision === candidate.reviewRevision && current.createdAt === candidate.createdAt && current.contentDigest === candidate.contentDigest && sameSource(current.source, candidate.source);
+		return current !== void 0 && sameGrowthMemoryReviewCandidate(current, candidate);
 	}
 	function dismiss(digest, now) {
 		if (confirmed.get(digest) || dismissed.get(digest)) return false;

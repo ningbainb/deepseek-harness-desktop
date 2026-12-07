@@ -83,10 +83,7 @@ export function createGrowthTurnObserver(options: GrowthTurnObserverOptions): (s
     if (durable) {
       if (await durable.admit(context, {
         source, startSeq: live.seq, startTime: live.time, turn: live.turn, inputDigest: input.digest,
-      }, revision, isCurrent)) {
-        try { if (isCurrent()) await options.flush(session) }
-        finally { durable.wake() }
-      }
+      }, revision, isCurrent)) durable.wake()
       return
     }
 

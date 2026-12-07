@@ -37,7 +37,7 @@ import type { MemoryActivity, MemoryMatchReason } from './activity.ts'
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts'
 import { isMemoryReviewMode, type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts'
 import type { GrowthCaptureReference, GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts'
-import type { GrowthMemoryReviewCandidate, GrowthMemoryReviewState } from './growth-memory-review.ts'
+import { sameGrowthMemoryReviewCandidate, type GrowthMemoryReviewCandidate, type GrowthMemoryReviewState } from './growth-memory-review.ts'
 import { isGrowthReportWindow, type GrowthReportSnapshot, type GrowthReportWindow, type MemoryGrowthReport } from './growth-report.ts'
 import type { GrowthMemoryReviewRead } from '../host/growth-memory-review.ts'
 
@@ -1114,19 +1114,28 @@ export class MemoryService {
     if (!this.authorizedContext(context)) throw new MemoryAccessError()
     const queue = await this.store.readTurnQueue(context.scope.principalId, this.now())
     if (!this.authorizedContext(context)) throw new MemoryAccessError()
-    const retained = queue.candidates.filter(candidate => this.targetContext(context, candidate.item) !== undefined)
-      .map(candidate => this.publicSuggestion(candidate.item))
     const growth: PendingMemorySuggestion[] = []
     const growthKeys = new Set<string>()
     if (includeGrowth) {
+      const materialized: { reference: GrowthMemoryReviewCandidate; candidate: RetainedTurnCandidate }[] = []
       for (const reference of await this.growthMemoryReferences(context)) {
         const candidate = await this.materializeGrowthMemory(context, reference)
-        if (candidate) {
+        if (candidate) materialized.push({ reference, candidate })
+      }
+      if (materialized.length > 0) {
+        // A later source read can outlive a dismissal, confirmation or grant change.
+        const current = new Map((await this.growthMemoryReferences(context)).map(reference => [reference.id, reference]))
+        for (const { reference, candidate } of materialized) {
+          const latest = current.get(reference.id)
+          if (!latest || !sameGrowthMemoryReviewCandidate(latest, reference) || !this.canReviewGrowthSource(context, latest.source)) continue
           growth.push(this.publicSuggestion(candidate.item))
           growthKeys.add(candidate.key)
         }
       }
     }
+    if (!this.authorizedContext(context)) throw new MemoryAccessError()
+    const retained = queue.candidates.filter(candidate => this.targetContext(context, candidate.item) !== undefined)
+      .map(candidate => this.publicSuggestion(candidate.item))
     const pending = this.pending.get(context.scope.principalId)
     const ephemeral = this.listPending(context).filter(({ id }) => !growthKeys.has(pending?.get(id)?.turnReceipt ?? ''))
     return {

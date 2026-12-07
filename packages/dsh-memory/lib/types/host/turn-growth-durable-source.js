@@ -44,8 +44,27 @@ export function readGrowthInputEvidence(event) {
     const digest = createHash('sha256').update(JSON.stringify([id, rpcId, kind, rawInput]), 'utf8').digest('hex');
     return { kind, seq: event.seq, time: event.time, digest };
 }
+export async function openStoredGrowthSource(persistence, id, signal) {
+    const handle = signal === undefined
+        ? await persistence.open(id, 'read')
+        : await persistence.open(id, 'read', { signal });
+    if (handle.id === id && handle.header.id === id && handle.access === 'read'
+        && handle.inheritedEventCount === 0 && isNormalGrowthSessionHeader(handle.header))
+        return handle;
+    await handle.close();
+    return undefined;
+}
+export async function readExactStoredGrowthEvent(handle, seq, time, signal) {
+    const { events } = signal === undefined
+        ? await handle.read(seq, 1)
+        : await handle.read(seq, 1, { signal });
+    if (events.length === 0)
+        return 'missing';
+    const [event] = events;
+    return events.length === 1 && event?.seq === seq && event.time === time ? event : 'invalid';
+}
 /** Verify the original durable source at exact positions. The backend owns physical log validation. */
-export async function verifyDurableGrowthCapture(persistence, reference, isCurrent) {
+export async function verifyDurableGrowthCapture(persistence, reference, isCurrent, checkpointLiveSession) {
     const capture = parseGrowthCaptureReference(reference);
     if (capture === undefined)
         return 'invalid';
@@ -53,22 +72,24 @@ export async function verifyDurableGrowthCapture(persistence, reference, isCurre
     try {
         if (!await isCurrent())
             return 'invalid';
-        const handle = await persistence.open(SessionId(source.sessionId), 'read');
-        try {
-            if (handle.id !== source.sessionId || handle.header.id !== source.sessionId
-                || handle.access !== 'read' || handle.inheritedEventCount !== 0 || !isNormalGrowthSessionHeader(handle.header))
+        const id = SessionId(source.sessionId);
+        if (checkpointLiveSession !== undefined) {
+            // A live SDK prefix can be readable before the write handle has flushed it.
+            if (!await checkpointLiveSession(id))
+                return 'retry';
+            if (!await isCurrent())
                 return 'invalid';
-            async function readPosition(seq, time) {
+        }
+        const handle = await openStoredGrowthSource(persistence, id);
+        if (handle === undefined)
+            return 'invalid';
+        try {
+            const readPosition = async (seq, time) => {
                 if (!await isCurrent())
                     return 'invalid';
-                const { events } = await handle.read(seq, 1);
-                if (events.length === 0)
-                    return 'retry';
-                const [event] = events;
-                if (events.length !== 1 || event?.seq !== seq || event.time !== time)
-                    return 'invalid';
-                return event;
-            }
+                const event = await readExactStoredGrowthEvent(handle, seq, time);
+                return event === 'missing' ? 'retry' : event;
+            };
             const start = await readPosition(startSeq, startTime);
             if (typeof start === 'string')
                 return start;

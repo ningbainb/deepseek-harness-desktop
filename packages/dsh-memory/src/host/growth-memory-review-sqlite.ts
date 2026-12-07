@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
-import type { GrowthMemoryReviewCandidate, GrowthMemoryReviewDecision, GrowthMemoryReviewState, GrowthMemoryReviewWork } from '../core/growth-memory-review.ts'
+import { sameGrowthMemoryReviewCandidate, sameGrowthMemoryReviewSource,
+  type GrowthMemoryReviewCandidate, type GrowthMemoryReviewDecision, type GrowthMemoryReviewState, type GrowthMemoryReviewWork } from '../core/growth-memory-review.ts'
 import { parseGrowthObservationSource, type GrowthObservationSource } from '../core/growth-observations.ts'
 import { MAX_PENDING_MEMORY_SUGGESTIONS } from '../core/schema.ts'
 import { parseTurnSource, TURN_CANDIDATE_RETENTION_MS } from '../core/turn-queue.ts'
@@ -35,11 +36,6 @@ function readSource(row: Row): GrowthObservationSource {
   })
   if (source?.kind !== 'memory-request') throw new Error('Invalid memory review source')
   return source
-}
-
-function sameSource(left: GrowthObservationSource, right: GrowthObservationSource): boolean {
-  return left.sessionId === right.sessionId && left.workspaceId === right.workspaceId && left.seq === right.seq
-    && left.time === right.time && left.inputSeq === right.inputSeq && left.inputTime === right.inputTime && left.kind === right.kind
 }
 
 function readCandidate(row: Row): GrowthMemoryReviewCandidate {
@@ -183,7 +179,7 @@ export function openGrowthMemoryReview(db: DatabaseSync, onDismissed: (now: numb
       ...observationWindow(now), sessionId: source.sessionId, seq: source.seq,
       reviewRevision: work.reviewRevision, growthRevision: work.growthRevision,
     })
-    return row && sameSource(readSource(row), source) ? row : undefined
+    return row && sameGrowthMemoryReviewSource(readSource(row), source) ? row : undefined
   }
 
   function findCandidate(id: string, now: number) {
@@ -195,8 +191,7 @@ export function openGrowthMemoryReview(db: DatabaseSync, onDismissed: (now: numb
   function isCurrentCandidate(candidate: GrowthMemoryReviewCandidate, now: number): boolean {
     if (!candidate?.source || typeof candidate.id !== 'string' || !validTime(now)) return false
     const current = findCandidate(candidate.id, now)
-    return current !== undefined && current.key === candidate.key && current.reviewRevision === candidate.reviewRevision
-      && current.createdAt === candidate.createdAt && current.contentDigest === candidate.contentDigest && sameSource(current.source, candidate.source)
+    return current !== undefined && sameGrowthMemoryReviewCandidate(current, candidate)
   }
 
   function dismiss(digest: string, now: number): boolean {

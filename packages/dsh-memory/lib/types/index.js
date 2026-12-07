@@ -65,14 +65,21 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         return config.enabled && config.suggestAfterTurns === true;
     };
     let passiveRevision = 0;
+    const readAuthorizedGrowthRequest = (source, isAllowed, signal) => {
+        const persistence = sessionPersistence;
+        return readGrowthMemoryRequest(source, {
+            persistence,
+            isAllowed: async () => persistence === sessionPersistence && await isAllowed() && persistence === sessionPersistence,
+            readEvent: (request, requestSignal) => ctx.sessionQuery.readEvent(request, requestSignal),
+            signal,
+        });
+    };
     const service = new MemoryService({
         store: new MemoryStore({ storage: 'sqlite' }),
         userScope,
         search: () => searchBridge,
         resolveWorkspaceForSession: sessionId => workspaceForSession(workspaceRegistry, sessionId),
-        readGrowthMemoryRequest: (source, isAllowed) => readGrowthMemoryRequest(source, {
-            isAllowed, readEvent: request => ctx.sessionQuery.readEvent(request),
-        }),
+        readGrowthMemoryRequest: readAuthorizedGrowthRequest,
         validateRetainedTurn: async ({ key }) => {
             const [sessionId, seq, time] = JSON.parse(key);
             try {
@@ -104,7 +111,11 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
                 return 'retry';
             return verifyDurableGrowthCapture(persistence, job, async () => {
                 return persistence === sessionPersistence && isCurrent()
-                    && await service.store.isGrowthCaptureCurrent(owner, job, job.revision, Date.now()) && isCurrent();
+                    && await service.store.isGrowthCaptureCurrent(owner, job, job.revision, Date.now())
+                    && persistence === sessionPersistence && isCurrent();
+            }, async (id) => {
+                const session = ctx.sessions.get(id);
+                return session === undefined || await ctx.sessions.flush(session);
             });
         },
         settle: (owner, job, disposition) => service.store.settleGrowthCapture(owner, job, job.revision, Date.now(), disposition),
@@ -154,9 +165,11 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         return () => { workspaceRegistry = undefined; };
     });
     ctx.inject(['sessionPersistence'], persistenceCtx => {
-        sessionPersistence = persistenceCtx.sessionPersistence;
+        const persistence = persistenceCtx.sessionPersistence;
+        sessionPersistence = persistence;
         captureRunner.wake();
-        return () => { sessionPersistence = undefined; };
+        return () => { if (sessionPersistence === persistence)
+            sessionPersistence = undefined; };
     });
     ctx.on('loader/volatile-update', () => {
         if (currentConfig().enabled)
@@ -194,7 +207,7 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         const controller = new AbortController();
         const reviewWhenIdle = createIdleGrowthMemoryReview({
             signal: controller.signal,
-            readEvent: request => ctx.sessionQuery.readEvent(request),
+            read: readAuthorizedGrowthRequest,
             async next() {
                 const owner = service.desktopScope()?.principalId;
                 if (owner === undefined || !currentConfig().enabled || !service.hasActiveGrowthObservationGrant())

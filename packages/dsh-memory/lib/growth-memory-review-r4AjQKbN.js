@@ -452,4 +452,17 @@ function parseGrowthCaptureReference(value) {
 	};
 }
 //#endregion
-export { MEMORY_SCHEMA_VERSION as A, isMemorySource as B, MAX_MEMORY_INJECTION_ITEMS as C, MAX_MEMORY_TAGS as D, MAX_MEMORY_QUERY_LENGTH as E, assertMemorySnapshot as F, normalizeMemorySnapshot as H, containsSensitiveMemoryContent as I, createMemoryItem as L, MEMORY_SETTINGS_NAMESPACE as M, MemoryValidationError as N, MAX_MEMORY_TAG_LENGTH as O, assertMemoryItem as P, emptyMemorySnapshot as R, MAX_MEMORY_ID_LENGTH as S, MAX_MEMORY_ITEMS as T, toPublicMemoryItem as U, isSafeMemoryId as V, MEMORY_PROMPT_SECTION_TEMPLATE as _, isMemoryReviewMode as a, renderMemoryItems as b, memoryIndexGeneration as c, MAX_MEMORY_L1_SUMMARY_LENGTH as d, findRecallRecord as f, summarizeRecall as g, renderMemoryRecall as h, DEFAULT_MEMORY_REVIEW_STATS as i, MEMORY_SENSITIVE_MESSAGE as j, MAX_PENDING_MEMORY_SUGGESTIONS as k, MAX_MEMORY_L0_INJECTION_LENGTH as l, rankIndexedMemories as m, parseGrowthCaptureReference as n, TURN_CANDIDATE_RETENTION_MS as o, matchesRecallScope as p, parseGrowthObservationSource as r, parseTurnSource as s, DEFAULT_GROWTH_OBSERVATION_STATE as t, MAX_MEMORY_L0_SUMMARY_LENGTH as u, memoryScopeMatches as v, MAX_MEMORY_INJECTION_LENGTH as w, MAX_MEMORY_CONTENT_LENGTH as x, rankMemories as y, isMemoryScope as z };
+//#region src/core/growth-memory-review.ts
+function sameGrowthMemoryReviewSource(left, right) {
+	return left.sessionId === right.sessionId && left.workspaceId === right.workspaceId && left.seq === right.seq && left.time === right.time && left.inputSeq === right.inputSeq && left.inputTime === right.inputTime && left.kind === right.kind;
+}
+function sameGrowthMemoryReviewCandidate(left, right) {
+	return left.id === right.id && left.key === right.key && left.reviewRevision === right.reviewRevision && left.createdAt === right.createdAt && left.contentDigest === right.contentDigest && sameGrowthMemoryReviewSource(left.source, right.source);
+}
+const DEFAULT_GROWTH_MEMORY_REVIEW_STATE = {
+	enabled: false,
+	revision: 0,
+	pending: 0
+};
+//#endregion
+export { MAX_MEMORY_TAGS as A, createMemoryItem as B, renderMemoryItems as C, MAX_MEMORY_INJECTION_LENGTH as D, MAX_MEMORY_INJECTION_ITEMS as E, MEMORY_SETTINGS_NAMESPACE as F, normalizeMemorySnapshot as G, isMemoryScope as H, MemoryValidationError as I, toPublicMemoryItem as K, assertMemoryItem as L, MAX_PENDING_MEMORY_SUGGESTIONS as M, MEMORY_SCHEMA_VERSION as N, MAX_MEMORY_ITEMS as O, MEMORY_SENSITIVE_MESSAGE as P, assertMemorySnapshot as R, rankMemories as S, MAX_MEMORY_ID_LENGTH as T, isMemorySource as U, emptyMemorySnapshot as V, isSafeMemoryId as W, rankIndexedMemories as _, parseGrowthCaptureReference as a, MEMORY_PROMPT_SECTION_TEMPLATE as b, isMemoryReviewMode as c, memoryIndexGeneration as d, MAX_MEMORY_L0_INJECTION_LENGTH as f, matchesRecallScope as g, findRecallRecord as h, DEFAULT_GROWTH_OBSERVATION_STATE as i, MAX_MEMORY_TAG_LENGTH as j, MAX_MEMORY_QUERY_LENGTH as k, TURN_CANDIDATE_RETENTION_MS as l, MAX_MEMORY_L1_SUMMARY_LENGTH as m, sameGrowthMemoryReviewCandidate as n, parseGrowthObservationSource as o, MAX_MEMORY_L0_SUMMARY_LENGTH as p, sameGrowthMemoryReviewSource as r, DEFAULT_MEMORY_REVIEW_STATS as s, DEFAULT_GROWTH_MEMORY_REVIEW_STATE as t, parseTurnSource as u, renderMemoryRecall as v, MAX_MEMORY_CONTENT_LENGTH as w, memoryScopeMatches as x, summarizeRecall as y, containsSensitiveMemoryContent as z };

@@ -1,11 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { GrowthObservationSource } from '../src/core/growth-observations.ts'
 import { createIdleGrowthMemoryReview, readGrowthMemoryRequest } from '../src/host/growth-memory-review.ts'
+import type { GrowthCapturePersistence } from '../src/host/turn-growth-durable-source.ts'
 import type { MemorySessionLifecycle } from '../src/index.ts'
 
 type Event = MemorySessionLifecycle['event']
 type EventWindow = Awaited<ReturnType<MemorySessionLifecycle['readEvent']>>
 type SessionHeader = MemorySessionLifecycle['session']['header']
+type ReadHandle = Awaited<ReturnType<GrowthCapturePersistence['open']>>
 
 const source = {
   sessionId: 'growth-review-session', workspaceId: 'growth-review-workspace',
@@ -14,6 +16,7 @@ const source = {
 
 const workspaceRequest = '请记住：这个项目使用 pnpm。'
 const work = { source, growthRevision: 2, reviewRevision: 4, owner: 'desktop-owner' }
+const sessionHeader = { id: source.sessionId, isSeeded: false } as SessionHeader
 
 function fixture(text = workspaceRequest, author: object = { kind: 'user', rpcId: 'desktop-input' }) {
   const input = {
@@ -23,8 +26,7 @@ function fixture(text = workspaceRequest, author: object = { kind: 'user', rpcId
   const end = {
     type: 'turn/end', seq: source.seq, time: source.time, data: { turn: 91, reason: { kind: 'completed' } },
   } as Event
-  const header = { id: source.sessionId, isSeeded: false } as SessionHeader
-  const scope = { inherited: 0, header, input, end }
+  const scope = { inherited: 0, header: sessionHeader, input, end }
   const readEvent = vi.fn<MemorySessionLifecycle['readEvent']>(async ({ seq }) => {
     const target = seq === source.seq ? scope.end : scope.input
     return {
@@ -34,6 +36,25 @@ function fixture(text = workspaceRequest, author: object = { kind: 'user', rpcId
   })
   const isAllowed = vi.fn(() => true)
   return { scope, readEvent, isAllowed }
+}
+
+function durableFixture(overrides: Partial<ReadHandle> = {}) {
+  const sdk = fixture()
+  const events = new Map<number, readonly Event[]>([
+    [source.seq, [sdk.scope.end]], [source.inputSeq, [sdk.scope.input]],
+  ])
+  const read = vi.fn<ReadHandle['read']>(async offset => ({ eventState: 'detached', events: events.get(offset ?? 0) ?? [] }))
+  const close = vi.fn(async () => {})
+  const handle: ReadHandle = {
+    id: sessionHeader.id, header: sdk.scope.header, inheritedEventCount: 0 as ReadHandle['inheritedEventCount'], access: 'read',
+    read, close,
+    async append() { throw new Error('test read handle cannot append') },
+    async flush() { throw new Error('test read handle cannot flush') },
+    [Symbol.asyncDispose]: close,
+    ...overrides,
+  }
+  const open = vi.fn<GrowthCapturePersistence['open']>(async () => handle)
+  return { ...sdk, events, handle, open, read, close, persistence: { open } }
 }
 
 describe('conversation memory request revalidation', () => {
@@ -111,14 +132,112 @@ describe('conversation memory request revalidation', () => {
   })
 })
 
+describe('durable conversation memory request revalidation', () => {
+  it('reads only the two exact positions through one read-only persistence handle', async () => {
+    const sdk = durableFixture()
+    const { signal } = new AbortController()
+    const result = await readGrowthMemoryRequest(source, { ...sdk, signal })
+    expect(result).toEqual({ kind: 'ready', content: '这个项目使用 pnpm。', contentDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) })
+    expect(sdk.open).toHaveBeenCalledExactlyOnceWith(source.sessionId, 'read', { signal })
+    expect(sdk.read.mock.calls).toEqual([[source.seq, 1, { signal }], [source.inputSeq, 1, { signal }]])
+    expect(sdk.close).toHaveBeenCalledOnce()
+    expect(sdk.readEvent).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, Partial<ReadHandle>]>([
+    ['different handle session', { id: 'other-session' as ReadHandle['id'] }],
+    ['different header session', { header: { ...sessionHeader, id: 'other-session' as ReadHandle['id'] } }],
+    ['inherited events', { inheritedEventCount: 1 as ReadHandle['inheritedEventCount'] }],
+    ['forked session', { header: { ...sessionHeader, parentSession: 'parent-session' as ReadHandle['id'] } }],
+  ])('rejects a handle with %s before reading event data', async (_label, overrides) => {
+    const sdk = durableFixture(overrides)
+    expect(await readGrowthMemoryRequest(source, sdk)).toEqual({ kind: 'unusable' })
+    expect(sdk.read).not.toHaveBeenCalled()
+    expect(sdk.close).toHaveBeenCalledOnce()
+    expect(sdk.readEvent).not.toHaveBeenCalled()
+  })
+
+  it.each<[string, number, (scope: ReturnType<typeof fixture>['scope']) => readonly Event[]]>([
+    ['wrong end timestamp', source.seq, ({ end }) => [{ ...end, time: source.time + 1 }]],
+    ['wrong input sequence', source.inputSeq, ({ input }) => [{ ...input, seq: (source.inputSeq + 1) as Event['seq'] }]],
+    ['missing input position', source.inputSeq, () => []],
+    ['multiple events at the requested position', source.inputSeq, ({ input, end }) => [input, end]],
+  ])('rejects a durable read with %s', async (_label, position, invalidEvents) => {
+    const sdk = durableFixture()
+    sdk.events.set(position, invalidEvents(sdk.scope))
+    expect(await readGrowthMemoryRequest(source, sdk)).toEqual({ kind: 'unusable' })
+    expect(sdk.close).toHaveBeenCalledOnce()
+    expect(sdk.readEvent).not.toHaveBeenCalled()
+  })
+
+  it('closes a handle resolved after cancellation without reading events', async () => {
+    const sdk = durableFixture()
+    const lifetime = new AbortController()
+    const pending = Promise.withResolvers<ReadHandle>()
+    sdk.open.mockImplementationOnce(() => pending.promise)
+    const reading = readGrowthMemoryRequest(source, { ...sdk, signal: lifetime.signal })
+    await vi.waitFor(() => expect(sdk.open).toHaveBeenCalledOnce())
+    lifetime.abort()
+    pending.resolve(sdk.handle)
+    expect(await reading).toEqual({ kind: 'deferred' })
+    expect(sdk.read).not.toHaveBeenCalled()
+    expect(sdk.close).toHaveBeenCalledOnce()
+    expect(sdk.readEvent).not.toHaveBeenCalled()
+  })
+
+  it('closes the handle when cancelled during the end read without reading the user input', async () => {
+    const sdk = durableFixture()
+    const lifetime = new AbortController()
+    const pending = Promise.withResolvers<Awaited<ReturnType<ReadHandle['read']>>>()
+    sdk.read.mockImplementationOnce(() => pending.promise)
+    const reading = readGrowthMemoryRequest(source, { ...sdk, signal: lifetime.signal })
+    await vi.waitFor(() => expect(sdk.read).toHaveBeenCalledExactlyOnceWith(source.seq, 1, { signal: lifetime.signal }))
+    lifetime.abort()
+    pending.resolve({ eventState: 'detached', events: [sdk.scope.end] })
+    expect(await reading).toEqual({ kind: 'deferred' })
+    expect(sdk.read).toHaveBeenCalledOnce()
+    expect(sdk.close).toHaveBeenCalledOnce()
+    expect(sdk.readEvent).not.toHaveBeenCalled()
+  })
+
+  it('withholds the request body when authority is lost while closing the handle', async () => {
+    const sdk = durableFixture()
+    const pending = Promise.withResolvers<void>()
+    sdk.close.mockImplementationOnce(() => pending.promise)
+    const reading = readGrowthMemoryRequest(source, sdk)
+    await vi.waitFor(() => expect(sdk.close).toHaveBeenCalledOnce())
+    sdk.isAllowed.mockReturnValue(false)
+    pending.resolve()
+    expect(await reading).toEqual({ kind: 'deferred' })
+    expect(sdk.readEvent).not.toHaveBeenCalled()
+  })
+
+  it('treats missing persistence and temporary I/O failures differently without falling back to the live query', async () => {
+    const sdk = durableFixture()
+    sdk.open.mockRejectedValueOnce(Object.assign(new Error('fixture source missing'), { name: 'SessionPersistenceNotFoundError' }))
+    expect(await readGrowthMemoryRequest(source, sdk)).toEqual({ kind: 'unusable' })
+    expect(sdk.read).not.toHaveBeenCalled()
+
+    sdk.read.mockRejectedValueOnce(new Error('fixture I/O failure'))
+    expect(await readGrowthMemoryRequest(source, sdk)).toEqual({ kind: 'retry' })
+    expect(sdk.close).toHaveBeenCalledOnce()
+    expect(sdk.readEvent).not.toHaveBeenCalled()
+  })
+})
+
 describe('idle conversation memory review', () => {
+  function requestReader(readEvent: MemorySessionLifecycle['readEvent']) {
+    return (source: GrowthObservationSource, isAllowed: () => boolean | Promise<boolean>, signal?: AbortSignal) =>
+      readGrowthMemoryRequest(source, { readEvent, isAllowed, signal })
+  }
+
   function idleFixture() {
     const sdk = fixture()
     const next = vi.fn(async () => work)
     const verify = vi.fn((candidate: typeof work) => candidate.owner === 'desktop-owner')
     const hasSourceAccess = vi.fn(() => true)
     const finish = vi.fn(async () => true)
-    const run = createIdleGrowthMemoryReview({ ...sdk, next, verify, hasSourceAccess, finish })
+    const run = createIdleGrowthMemoryReview({ read: requestReader(sdk.readEvent), next, verify, hasSourceAccess, finish })
     return { sdk, run, next, verify, hasSourceAccess, finish }
   }
 
@@ -134,7 +253,7 @@ describe('idle conversation memory review', () => {
     const permitsIdle = vi.fn(() => true)
     const verify = vi.fn(() => true)
     const finish = vi.fn(async () => true)
-    const run = createIdleGrowthMemoryReview({ ...sdk, next: async () => undefined, verify, hasSourceAccess: () => true, finish })
+    const run = createIdleGrowthMemoryReview({ read: requestReader(sdk.readEvent), next: async () => undefined, verify, hasSourceAccess: () => true, finish })
     expect(await run(permitsIdle)).toBe(false)
     expect(permitsIdle).not.toHaveBeenCalled()
     expect(verify).not.toHaveBeenCalled()

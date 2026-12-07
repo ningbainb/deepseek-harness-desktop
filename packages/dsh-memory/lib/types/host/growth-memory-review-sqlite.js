@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { sameGrowthMemoryReviewCandidate, sameGrowthMemoryReviewSource } from "../core/growth-memory-review.js";
 import { parseGrowthObservationSource } from "../core/growth-observations.js";
 import { MAX_PENDING_MEMORY_SUGGESTIONS } from "../core/schema.js";
 import { parseTurnSource, TURN_CANDIDATE_RETENTION_MS } from "../core/turn-queue.js";
@@ -26,10 +27,6 @@ function readSource(row) {
     if (source?.kind !== 'memory-request')
         throw new Error('Invalid memory review source');
     return source;
-}
-function sameSource(left, right) {
-    return left.sessionId === right.sessionId && left.workspaceId === right.workspaceId && left.seq === right.seq
-        && left.time === right.time && left.inputSeq === right.inputSeq && left.inputTime === right.inputTime && left.kind === right.kind;
 }
 function readCandidate(row) {
     const source = readSource(row);
@@ -163,7 +160,7 @@ export function openGrowthMemoryReview(db, onDismissed) {
             ...observationWindow(now), sessionId: source.sessionId, seq: source.seq,
             reviewRevision: work.reviewRevision, growthRevision: work.growthRevision,
         });
-        return row && sameSource(readSource(row), source) ? row : undefined;
+        return row && sameGrowthMemoryReviewSource(readSource(row), source) ? row : undefined;
     }
     function findCandidate(id, now) {
         retireExpired(now);
@@ -174,8 +171,7 @@ export function openGrowthMemoryReview(db, onDismissed) {
         if (!candidate?.source || typeof candidate.id !== 'string' || !validTime(now))
             return false;
         const current = findCandidate(candidate.id, now);
-        return current !== undefined && current.key === candidate.key && current.reviewRevision === candidate.reviewRevision
-            && current.createdAt === candidate.createdAt && current.contentDigest === candidate.contentDigest && sameSource(current.source, candidate.source);
+        return current !== undefined && sameGrowthMemoryReviewCandidate(current, candidate);
     }
     function dismiss(digest, now) {
         if (confirmed.get(digest) || dismissed.get(digest))

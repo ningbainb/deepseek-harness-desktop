@@ -71,14 +71,13 @@ function fixture(input = userInput(explicitCorrection), header?: Partial<Session
 }
 
 describe('local conversation growth evidence', () => {
-  it('commits a reference before flushing the source and leaves verification to the durable drain', async () => {
-    const admit = vi.fn(async () => true)
+  it('commits a reference before waking the durable drain that checkpoints and verifies the source', async () => {
+    const admission = Promise.withResolvers<boolean>()
+    const admit = vi.fn(() => admission.promise)
     const wake = vi.fn()
     const run = fixture(undefined, undefined, { admit, wake })
-    const checkpoint = Promise.withResolvers<boolean>()
-    run.flush.mockReturnValue(checkpoint.promise)
     run.deliver(start, run.input, finish)
-    await vi.waitFor(() => expect(run.flush).toHaveBeenCalledOnce())
+    await vi.waitFor(() => expect(admit).toHaveBeenCalledOnce())
     expect(admit).toHaveBeenCalledExactlyOnceWith(target, {
       source: {
         sessionId: target.sessionId, workspaceId: target.workspaceId, kind: 'correction',
@@ -86,11 +85,12 @@ describe('local conversation growth evidence', () => {
       },
       startSeq: start.seq, startTime: start.time, turn: start.data.turn, inputDigest: expect.stringMatching(/^[0-9a-f]{64}$/u),
     }, 4, expect.any(Function))
-    expect(admit.mock.invocationCallOrder[0]).toBeLessThan(run.flush.mock.invocationCallOrder[0]!)
     expect(JSON.stringify(admit.mock.calls)).not.toContain(explicitCorrection)
     expect(wake).not.toHaveBeenCalled()
-    checkpoint.resolve(false)
+    expect(run.flush).not.toHaveBeenCalled()
+    admission.resolve(true)
     await vi.waitFor(() => expect(wake).toHaveBeenCalledOnce())
+    expect(run.flush).not.toHaveBeenCalled()
     expect(run.readEvent).not.toHaveBeenCalled()
     expect(run.record).not.toHaveBeenCalled()
   })

@@ -43,15 +43,8 @@ export function createGrowthTurnObserver(options) {
         if (durable) {
             if (await durable.admit(context, {
                 source, startSeq: live.seq, startTime: live.time, turn: live.turn, inputDigest: input.digest,
-            }, revision, isCurrent)) {
-                try {
-                    if (isCurrent())
-                        await options.flush(session);
-                }
-                finally {
-                    durable.wake();
-                }
-            }
+            }, revision, isCurrent))
+                durable.wake();
             return;
         }
         // A Host that only serves the session query contract can still verify a live turn.

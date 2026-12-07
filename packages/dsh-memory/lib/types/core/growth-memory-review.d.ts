@@ -17,6 +17,8 @@ export interface GrowthMemoryReviewCandidate {
     contentDigest: string;
     reviewRevision: number;
 }
+export declare function sameGrowthMemoryReviewSource(left: GrowthObservationSource, right: GrowthObservationSource): boolean;
+export declare function sameGrowthMemoryReviewCandidate(left: GrowthMemoryReviewCandidate, right: GrowthMemoryReviewCandidate): boolean;
 export type GrowthMemoryReviewDecision = {
     kind: 'ready';
     contentDigest: string;

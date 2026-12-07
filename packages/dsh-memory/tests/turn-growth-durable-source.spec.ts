@@ -51,6 +51,34 @@ describe('durable growth source', () => {
     expect(run.close).toHaveBeenCalledOnce()
   })
 
+  it('waits for the live durability checkpoint before opening an accepted log prefix', async () => {
+    const run = fixture()
+    const checkpoint = Promise.withResolvers<boolean>()
+    const flush = vi.fn(() => checkpoint.promise)
+    const capture = verifyDurableGrowthCapture(run.persistence, reference, () => true, flush)
+    await vi.waitFor(() => expect(flush).toHaveBeenCalledExactlyOnceWith(id))
+    expect(run.open).not.toHaveBeenCalled()
+    checkpoint.resolve(true)
+    await expect(capture).resolves.toBe('verified')
+    expect(run.open).toHaveBeenCalledOnce()
+  })
+
+  it('does not read an accepted live prefix after a failed durability checkpoint', async () => {
+    const run = fixture()
+    const flush = vi.fn().mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('flush failed'))
+    await expect(verifyDurableGrowthCapture(run.persistence, reference, () => true, flush)).resolves.toBe('retry')
+    await expect(verifyDurableGrowthCapture(run.persistence, reference, () => true, flush)).resolves.toBe('retry')
+    expect(run.open).not.toHaveBeenCalled()
+  })
+
+  it('rechecks permission after a successful live durability checkpoint', async () => {
+    const run = fixture()
+    let current = true
+    const flush = async () => { current = false; return true }
+    await expect(verifyDurableGrowthCapture(run.persistence, reference, () => current, flush)).resolves.toBe('invalid')
+    expect(run.open).not.toHaveBeenCalled()
+  })
+
   it.each([start.seq, input.seq, end.seq])('retries if the durable prefix has not reached sequence %i', async seq => {
     const run = fixture()
     run.events.delete(seq)

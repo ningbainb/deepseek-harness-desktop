@@ -33,7 +33,7 @@ import type { MemorySyncService } from './core/memory-sync.ts'
 import { createGrowthTurnObserver } from './host/turn-growth-observer.ts'
 import { createGrowthCaptureRunner } from './host/growth-capture-runner.ts'
 import { verifyDurableGrowthCapture, type GrowthCapturePersistence } from './host/turn-growth-durable-source.ts'
-import { createIdleGrowthMemoryReview, readGrowthMemoryRequest } from './host/growth-memory-review.ts'
+import { createIdleGrowthMemoryReview, readGrowthMemoryRequest, type ReadGrowthMemoryRequest } from './host/growth-memory-review.ts'
 import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE } from './core/growth-memory-idle.ts'
 import { GROWTH_REPORT_MEMORY_SERVICE, type GrowthReportMemorySource } from './core/growth-report.ts'
 
@@ -127,14 +127,21 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
   }
   let passiveRevision = 0
 
+  const readAuthorizedGrowthRequest: ReadGrowthMemoryRequest = (source, isAllowed, signal) => {
+    const persistence = sessionPersistence
+    return readGrowthMemoryRequest(source, {
+      persistence,
+      isAllowed: async () => persistence === sessionPersistence && await isAllowed() && persistence === sessionPersistence,
+      readEvent: (request, requestSignal) => ctx.sessionQuery.readEvent(request, requestSignal),
+      signal,
+    })
+  }
   const service = new MemoryService({
     store: new MemoryStore({ storage: 'sqlite' }),
     userScope,
     search: () => searchBridge,
     resolveWorkspaceForSession: sessionId => workspaceForSession(workspaceRegistry, sessionId),
-    readGrowthMemoryRequest: (source, isAllowed) => readGrowthMemoryRequest(source, {
-      isAllowed, readEvent: request => ctx.sessionQuery.readEvent(request),
-    }),
+    readGrowthMemoryRequest: readAuthorizedGrowthRequest,
     validateRetainedTurn: async ({ key }) => {
       const [sessionId, seq, time] = JSON.parse(key) as [SessionId, SessionSeq, number]
       try {
@@ -162,7 +169,11 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
       if (!persistence || owner === undefined || !isCurrent()) return 'retry'
       return verifyDurableGrowthCapture(persistence, job, async () => {
         return persistence === sessionPersistence && isCurrent()
-          && await service.store.isGrowthCaptureCurrent(owner, job, job.revision, Date.now()) && isCurrent()
+          && await service.store.isGrowthCaptureCurrent(owner, job, job.revision, Date.now())
+          && persistence === sessionPersistence && isCurrent()
+      }, async id => {
+        const session = ctx.sessions.get(id)
+        return session === undefined || await ctx.sessions.flush(session)
       })
     },
     settle: (owner, job, disposition) => service.store.settleGrowthCapture(owner, job, job.revision, Date.now(), disposition),
@@ -211,9 +222,10 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
   })
 
   ctx.inject(['sessionPersistence'], persistenceCtx => {
-    sessionPersistence = persistenceCtx.sessionPersistence
+    const persistence = persistenceCtx.sessionPersistence
+    sessionPersistence = persistence
     captureRunner.wake()
-    return () => { sessionPersistence = undefined }
+    return () => { if (sessionPersistence === persistence) sessionPersistence = undefined }
   })
   ctx.on('loader/volatile-update', () => {
     if (currentConfig().enabled) captureRunner.wake()
@@ -249,7 +261,7 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
     const controller = new AbortController()
     const reviewWhenIdle = createIdleGrowthMemoryReview({
       signal: controller.signal,
-      readEvent: request => ctx.sessionQuery.readEvent(request),
+      read: readAuthorizedGrowthRequest,
       async next() {
         const owner = service.desktopScope()?.principalId
         if (owner === undefined || !currentConfig().enabled || !service.hasActiveGrowthObservationGrant()) return undefined

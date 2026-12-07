@@ -66,6 +66,25 @@ it('materializes scoped references only with an authenticated desktop request', 
   expect(store.update).not.toHaveBeenCalled()
 })
 
+it('omits an earlier candidate dismissed while a later source is being read', async () => {
+  const { service, store, readGrowthMemoryRequest } = fixture()
+  const later: GrowthMemoryReviewCandidate = {
+    ...candidate, id: 'review-candidate-2', key: JSON.stringify(['review-session', 10, 950]),
+    source: { ...candidate.source, seq: 10, time: 950, inputSeq: 7, inputTime: 925 },
+  }
+  let dismissed = false
+  store.growthMemoryReviewCandidates.mockImplementation(async () => dismissed ? [later] : [candidate, later])
+  readGrowthMemoryRequest.mockResolvedValueOnce({
+    kind: 'ready', content: 'Team meetings start on Wednesday.', contentDigest: candidate.contentDigest,
+  }).mockImplementationOnce(async () => {
+    dismissed = true
+    return { kind: 'ready', content: 'Team reviews start on Friday.', contentDigest: later.contentDigest }
+  })
+
+  const result = await service.listReviewableSuggestions(service.localContext()!, true)
+  expect(result.items).toMatchObject([{ id: later.id, item: { content: 'Team reviews start on Friday.' } }])
+})
+
 it('reuses exact turn confirmation and denies a withdrawn reference', async () => {
   const { service, store, revoke } = fixture()
   const context = service.localContext()!

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { parseGrowthObservationSource } from "../core/growth-observations.js";
 import { containsSensitiveMemoryContent } from "../core/schema.js";
-import { directGrowthMemoryRequestBody, readExactGrowthEvent } from "./turn-growth-observer.js";
+import { directGrowthMemoryRequestBody, openStoredGrowthSource, readExactStoredGrowthEvent } from "./turn-growth-durable-source.js";
+import { readExactGrowthEvent } from "./turn-growth-observer.js";
 const MAX_REQUEST_BODY_CHARACTERS = 320;
 const QUOTED_BODY = /^[「『《〖【>~]/u;
 const ROLE_INSTRUCTIONS = /^(?:system|developer|assistant|tool|系统|开发者|助手|工具)\s*[:：]|<\/?(?:system|developer|assistant|tool|system-reminder|skill_content)\b/iu;
@@ -14,6 +15,8 @@ function safeBody(content) {
         && !containsSensitiveMemoryContent(normalized);
 }
 function readFailure(error) {
+    if (error instanceof Error && error.name === 'SessionPersistenceNotFoundError')
+        return { kind: 'unusable' };
     const code = typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
     if (code === 'SESSION_QUERY_EVENT_NOT_FOUND' || code === 'SESSION_QUERY_SESSION_NOT_FOUND')
         return { kind: 'unusable' };
@@ -22,7 +25,7 @@ function readFailure(error) {
     return { kind: 'retry' };
 }
 /** Recover the authorized exact request body for this review only. */
-export async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, signal }) {
+export async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, persistence, signal }) {
     const source = parseGrowthObservationSource(evidence);
     if (source?.kind !== 'memory-request')
         return { kind: 'unusable' };
@@ -37,13 +40,14 @@ export async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, 
     if (!await canRead())
         return { kind: 'deferred' };
     const sessionId = source.sessionId;
-    try {
-        const end = await readExactGrowthEvent(readEvent, sessionId, source.seq, source.time, signal);
+    const { seq, time, inputSeq, inputTime } = source;
+    async function readPositions(read) {
+        const end = await read(seq, time);
         if (!await canRead())
             return { kind: 'deferred' };
         if (end?.type !== 'turn/end' || end.data.reason.kind !== 'completed')
             return { kind: 'unusable' };
-        const input = await readExactGrowthEvent(readEvent, sessionId, source.inputSeq, source.inputTime, signal);
+        const input = await read(inputSeq, inputTime);
         if (!await canRead())
             return { kind: 'deferred' };
         if (input?.type !== 'user/message')
@@ -52,16 +56,37 @@ export async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, 
         if (content === undefined || !safeBody(content))
             return { kind: 'unusable' };
         const contentDigest = createHash('sha256')
-            .update(JSON.stringify(['growth-memory-request-v1', source.sessionId, source.inputSeq, source.inputTime, content]))
+            .update(JSON.stringify(['growth-memory-request-v1', sessionId, inputSeq, inputTime, content]))
             .digest('hex');
         return { kind: 'ready', content, contentDigest };
     }
+    try {
+        if (persistence === undefined) {
+            return await readPositions((position, timestamp) => readExactGrowthEvent(readEvent, sessionId, position, timestamp, signal));
+        }
+        const handle = await openStoredGrowthSource(persistence, sessionId, signal);
+        if (handle === undefined)
+            return await canRead() ? { kind: 'unusable' } : { kind: 'deferred' };
+        let result;
+        try {
+            if (!await canRead())
+                return { kind: 'deferred' };
+            result = await readPositions(async (position, timestamp) => {
+                const event = await readExactStoredGrowthEvent(handle, position, timestamp, signal);
+                return typeof event === 'string' ? undefined : event;
+            });
+        }
+        finally {
+            await handle.close();
+        }
+        return await canRead() ? result : { kind: 'deferred' };
+    }
     catch (error) {
-        return signal?.aborted ? { kind: 'deferred' } : readFailure(error);
+        return await canRead() ? readFailure(error) : { kind: 'deferred' };
     }
 }
 /** Process one due source using the existing idle lease and the ledger's atomic publication. */
-export function createIdleGrowthMemoryReview({ readEvent, next, verify, hasSourceAccess, finish, signal, }) {
+export function createIdleGrowthMemoryReview({ read, next, verify, hasSourceAccess, finish, signal, }) {
     let running = false;
     return async (allowsIdleWork) => {
         if (running || signal?.aborted)
@@ -79,7 +104,7 @@ export function createIdleGrowthMemoryReview({ readEvent, next, verify, hasSourc
                 return await finish(work, { kind: 'unusable' });
             }
             const isAllowed = async () => await canProcess() && await hasSourceAccess(work) && !signal?.aborted;
-            const evidence = await readGrowthMemoryRequest(work.source, { readEvent, isAllowed, signal });
+            const evidence = await read(work.source, isAllowed, signal);
             if (evidence.kind === 'deferred' || !await isAllowed())
                 return false;
             const decision = evidence.kind === 'ready' ? { kind: 'ready', contentDigest: evidence.contentDigest } : evidence;

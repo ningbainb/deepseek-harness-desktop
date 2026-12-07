@@ -8,6 +8,7 @@ import { parseSyncPayload, safeSyncRecord, sameSyncTarget, toSyncRecord } from "
 import { renderMemoryItems } from "./rank.js";
 import { MAX_MEMORY_INJECTION_LENGTH } from "./schema.js";
 import { isMemoryReviewMode } from "./review-stats.js";
+import { sameGrowthMemoryReviewCandidate } from "./growth-memory-review.js";
 import { isGrowthReportWindow } from "./growth-report.js";
 export class MemoryAccessError extends Error {
     code;
@@ -1081,19 +1082,31 @@ export class MemoryService {
         const queue = await this.store.readTurnQueue(context.scope.principalId, this.now());
         if (!this.authorizedContext(context))
             throw new MemoryAccessError();
-        const retained = queue.candidates.filter(candidate => this.targetContext(context, candidate.item) !== undefined)
-            .map(candidate => this.publicSuggestion(candidate.item));
         const growth = [];
         const growthKeys = new Set();
         if (includeGrowth) {
+            const materialized = [];
             for (const reference of await this.growthMemoryReferences(context)) {
                 const candidate = await this.materializeGrowthMemory(context, reference);
-                if (candidate) {
+                if (candidate)
+                    materialized.push({ reference, candidate });
+            }
+            if (materialized.length > 0) {
+                // A later source read can outlive a dismissal, confirmation or grant change.
+                const current = new Map((await this.growthMemoryReferences(context)).map(reference => [reference.id, reference]));
+                for (const { reference, candidate } of materialized) {
+                    const latest = current.get(reference.id);
+                    if (!latest || !sameGrowthMemoryReviewCandidate(latest, reference) || !this.canReviewGrowthSource(context, latest.source))
+                        continue;
                     growth.push(this.publicSuggestion(candidate.item));
                     growthKeys.add(candidate.key);
                 }
             }
         }
+        if (!this.authorizedContext(context))
+            throw new MemoryAccessError();
+        const retained = queue.candidates.filter(candidate => this.targetContext(context, candidate.item) !== undefined)
+            .map(candidate => this.publicSuggestion(candidate.item));
         const pending = this.pending.get(context.scope.principalId);
         const ephemeral = this.listPending(context).filter(({ id }) => !growthKeys.has(pending?.get(id)?.turnReceipt ?? ''));
         return {
