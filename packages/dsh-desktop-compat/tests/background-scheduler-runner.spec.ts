@@ -23,6 +23,7 @@ function fixture({
   workspace = true,
   workspaceStatus = 'ok',
   model = true,
+  isModelConfigured = () => model,
   persisted = false,
   persistenceError = undefined as Error | undefined,
   persistedPrompt = false,
@@ -112,7 +113,7 @@ function fixture({
         return { agent, dispose: async () => { calls.dispose.push(true) } }
       },
     } as never,
-    defaultModel: { currentSelection: () => model ? ({ provider: 'deepseek', model: 'deepseek-chat',
+    defaultModel: { currentSelection: () => isModelConfigured() ? ({ provider: 'deepseek', model: 'deepseek-chat',
       ...(reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(reasoningEffort) }),
     }) : ({ provider: '', model: '' }) } as never,
     sessions: { flush: async (value: unknown) => { calls.flush.push(value); return true } } as never,
@@ -345,6 +346,38 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(calls.list).toEqual([])
   })
 
+  it('reconciles an already completed schedule when the current default model was removed after admission', async () => {
+    let modelAvailable = true
+    const { calls, runner } = fixture({ persisted: true, persistedPrompt: true, isModelConfigured: () => modelAvailable })
+
+    expect(await runner.canOwnTask(input)).toBe(true)
+    modelAvailable = false
+    expect(await runner.run(input)).toMatchObject({ outcome: 'succeeded', sessionId: 'task-board-session-1' })
+    expect(calls.create).toEqual([])
+    expect(calls.resume).toEqual([])
+    expect(calls.followup).toEqual([])
+  })
+
+  it('reconciles completed personal work without sending anything through a changed outbound policy', async () => {
+    const personalWorkspace = async () => ({ id: 'profile-routines', path: 'C:\\workspace' })
+    const personal = { ...input, task: { ...input.task, personalRoutineOwner: 'owner-1' }, project: undefined }
+    const initial = fixture({ personalWorkspace })
+    await initial.runner.run(personal)
+    const session = createScheduledSessionFixture()
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', initial.calls.followup[0] as UserMessage, { surfaceOp: 'append' })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const policyChecks: string[] = []
+    const restarted = fixture({ personalWorkspace, persisted: true, replayedEvents: session.snapshotEvents(),
+      preparePersonalPrompt: (_selection, prompt) => { policyChecks.push(prompt); return undefined },
+    })
+
+    expect(await restarted.runner.run(personal)).toMatchObject({ outcome: 'succeeded', sessionId: 'task-board-session-1' })
+    expect(policyChecks).toEqual([])
+    expect(restarted.calls.followup).toEqual([])
+    expect(restarted.calls.resume).toEqual([])
+  })
+
   it('does not open or create a scheduled session when its storage lookup fails', async () => {
     const { calls, runner } = fixture({ persistenceError: new Error('session metadata unavailable') })
 
@@ -549,12 +582,13 @@ describe('Desktop Task Board Host scheduler runner', () => {
   it('rejects automation-restricted providers in both eligibility and run', async () => {
     const restricted = createDesktopTaskBoardHostScheduleRunner({
       agents: {
+        get: () => undefined,
         create: async () => { throw new Error('should not spawn') },
         resume: async () => { throw new Error('should not resume') },
       } as never,
       defaultModel: { currentSelection: () => ({ provider: 'antigravity-cli', model: 'gemini-pro' }) } as never,
       sessions: { flush: async () => true } as never,
-      sessionPersistence: { list: async () => [] } as never,
+      sessionPersistence: { stat: async () => undefined } as never,
       sessionQuery: { readSession: async () => ({ session: { id: 'x' }, inheritedEventCount: 0, events: [] }) } as never,
       workspaceRegistry: { get: () => ({ path: 'C:\\workspace', status: async () => 'ok' }) } as never,
     })

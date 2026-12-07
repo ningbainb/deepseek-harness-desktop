@@ -321,12 +321,6 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 			if (!personal && options.workspaceRegistry.get(project.workspaceId) === void 0) return failure$2(input, "scheduled task workspace is no longer registered");
 			const workspace = await resolveScheduledWorkspace(input, options);
 			if (!workspace) return failure$2(input, personal ? "personal routine workspace is unavailable" : "scheduled task workspace directory is unavailable");
-			const selection = options.defaultModel.currentSelection();
-			const provider = selection.provider.trim();
-			if (provider === "" || selection.model.trim() === "") return failure$2(input, "no default DSH model is configured for background automation");
-			if (AUTOMATION_RESTRICTED_PROVIDERS.has(provider)) return failure$2(input, `provider "${provider}" is not permitted for unattended background scheduling`);
-			const prompt = personal && options.preparePersonalPrompt !== void 0 ? options.preparePersonalPrompt(selection, approvedPrompt) : approvedPrompt;
-			if (prompt === void 0) return failure$2(input, "personal routine prompt was blocked by the outbound privacy policy");
 			let handle;
 			let savedSession;
 			try {
@@ -339,7 +333,7 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 				let queuedId;
 				if (previous) {
 					savedSession = sessionId;
-					const legacy = { prompt: personal ? void 0 : prompt };
+					const legacy = { prompt: personal ? void 0 : approvedPrompt };
 					const submission = findScheduledSubmission(previous.events, messageId, legacy);
 					const inbox = typeof submission === "object" ? void 0 : observeScheduledInbox(previous.events, messageId, legacy);
 					const cwd = previous.session.cwd;
@@ -356,6 +350,12 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 					if (!sameWorkspace) throw new Error("scheduled task is no longer configured for its original workspace");
 					queuedId = inbox?.kind === "queued" ? inbox.id : void 0;
 				}
+				const selection = options.defaultModel.currentSelection();
+				const provider = selection.provider.trim();
+				if (provider === "" || selection.model.trim() === "") return failure$2(input, "no default DSH model is configured for background automation");
+				if (AUTOMATION_RESTRICTED_PROVIDERS.has(provider)) return failure$2(input, `provider "${provider}" is not permitted for unattended background scheduling`);
+				const prompt = personal && options.preparePersonalPrompt !== void 0 ? options.preparePersonalPrompt(selection, approvedPrompt) : approvedPrompt;
+				if (prompt === void 0) return failure$2(input, "personal routine prompt was blocked by the outbound privacy policy");
 				const agentOptions = {
 					provider: selection.provider,
 					model: selection.model,
