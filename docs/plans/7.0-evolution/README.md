@@ -38,3 +38,5 @@
 第三个隔离快照 `559d4a55e2015a2c92f81573dac8325b8fae7c03` 的 64 项核心套件全部通过，共 3,271.5 秒。发布插件和 MCP Apps 桥接套件各使用一次复跑。回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/windows-source-core-559d4a55.json`。后续技能、专家咨询和设备状态变更以各阶段的定向回执为准。
 
 第四个隔离快照 `73809da64636bd53cb10ebc5510290bc39e59ea6` 完成全部 65 项源码核心套件，64 项通过，总耗时 3,360.0 秒。唯一失败项为 SSH 验证脚本在覆盖发行目录时查找无扩展名的 Electron。修复 `938f2ee8` 后，Windows 源码 Electron 定向通过指纹确认、密码认证、终端交互、SFTP 校验下载、旧凭据迁移和重启。全量及定向回执分别为 `windows-source-core-73809da6.json` 和 `windows-source-ssh-path-native.log`。
+
+第五个隔离快照 `6ecbe8af7b4577a753084c8cd192959a070f329b` 完成全部 65 项 Windows 源码核心套件，64 项通过，总耗时 3,222.4 秒。SSH 套件通过。唯一失败项为原生界面 Beta 套件，两次分别记录到指针离开上下文浮层触发器和流式帧耗时 P95 为 41.6 毫秒。整轮结束后用同一提交、同一 Electron 和原 35 毫秒门槛单独复测，该套件通过。流式帧 P95 为 16.6 毫秒，收到 85 次文本更新。整轮结果保留失败状态，全量及独立回执分别为 `windows-source-core-6ecbe8af.json` 和 `beta-usability-6ecbe8af-isolated/result.json`，首次诊断保存在 `beta-usability-6ecbe8af-integrated-attempts/`。
