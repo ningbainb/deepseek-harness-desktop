@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict'
 import { existsSync, writeFileSync } from 'node:fs'
-import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { calendar, skillDraft } from '../src/calendar-skill.ts'
-import { utilityTool } from '../src/index.ts'
+import * as utilityKit from '../src/index.ts'
 import { requireDistinctPaths, safePath } from '../src/paths.ts'
 import { joinVolumes, parseManifest, splitVolumes } from '../src/volumes.ts'
 import { UtilityWorker } from '../src/worker.ts'
 import { Workspace } from '../src/workspace.ts'
+import { strToU8, zipSync } from 'fflate'
+
+const { utilityTool } = utilityKit
 
 const bytes = text => new TextEncoder().encode(text)
 
@@ -53,6 +56,22 @@ test('SKILL draft has matching directory and plain YAML strings', () => {
     assert.throws(() => skillDraft({ name, description: 'draft', body: 'Use the draft.' }))
   }
   assert.throws(() => skillDraft({ name: 'draft', description: 'first\nextra: field', body: '# Draft' }))
+})
+
+test('reads exported skill drafts as one Markdown file and rejects unrelated archive entries', async t => {
+  const directory = await fixture(t)
+  const archive = join(directory, 'sample-draft.zip')
+  const input = { name: 'sample-draft', description: 'Local archive fixture', body: 'Follow the local checklist.' }
+  const expected = skillDraft(input)
+  await writeFile(archive, utilityKit.buildSkillDraftArchive(input))
+  const draft = await utilityKit.readSkillDraftArchive(archive)
+  assert.equal(draft.name, input.name)
+  assert.equal(new TextDecoder().decode(draft.manifest), expected.text)
+
+  for (const extra of ['sample-draft/script.cmd', 'another-skill/SKILL.md']) {
+    await writeFile(archive, zipSync({ [expected.path]: strToU8(expected.text), [extra]: strToU8('Unused fixture') }))
+    await assert.rejects(utilityKit.readSkillDraftArchive(archive), /one SKILL\.md/u)
+  }
 })
 
 test('portable path validation catches traversal, link aliases, and file-directory collisions', () => {

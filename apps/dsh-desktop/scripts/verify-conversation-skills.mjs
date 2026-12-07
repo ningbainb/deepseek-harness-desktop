@@ -35,21 +35,41 @@ async function importFixtureSkill(app, dock) {
   await mkdir(source)
   await writeFile(resolve(source, 'SKILL.md'), manifest)
   await writeFile(resolve(source, 'reference.md'), 'Skill import retains supporting files.\n')
-  await visitDockDestination(dock, 'skills-local-tab')
-  await app.evaluate(({ dialog }, directory) => {
+  await importFromPicker(app, dock, source, 'openDirectory', '#import-skill', name)
+  const installed = resolve(dshHome, 'skills', name)
+  assert.equal(await readFile(resolve(installed, 'SKILL.md'), 'utf8'), manifest)
+  assert.equal(await readFile(resolve(installed, 'reference.md'), 'utf8'), 'Skill import retains supporting files.\n')
+  return { name, description: 'Imported by the local directory fixture' }
+}
+
+async function importFixtureDraft(app, dock) {
+  const { buildSkillDraftArchive } = await import('@ningbainb/dsh-utility-kit')
+  const draft = { name: 'desktop-verified-draft-import', description: 'Imported from a standard skill draft ZIP',
+    body: 'Check the fixture result before accepting it.',
+  }
+  const archive = resolve(temporary, 'fixture-skill-draft.zip')
+  await writeFile(archive, buildSkillDraftArchive(draft))
+  await importFromPicker(app, dock, archive, 'openFile', '#import-skill-draft', draft.name)
+  const manifest = await readFile(resolve(dshHome, 'skills', draft.name, 'SKILL.md'), 'utf8')
+  assert.equal(manifest, `---\nname: '${draft.name}'\ndescription: '${draft.description}'\n---\n\n${draft.body}\n`)
+  return { name: draft.name, description: draft.description }
+}
+
+async function importFromPicker(app, dock, path, property, button, name) {
+  await app.evaluate(({ dialog }, { path, property }) => {
     globalThis.originalLocalSkillDialog = dialog.showOpenDialog
-    dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] })
-  }, source)
+    dialog.showOpenDialog = async (_window, options) => {
+      if (options.properties?.length !== 1 || options.properties[0] !== property) throw new Error('unexpected skill picker')
+      if (property === 'openFile' && options.filters?.[0]?.extensions?.[0] !== 'zip') throw new Error('missing ZIP filter')
+      return { canceled: false, filePaths: [path] }
+    }
+  }, { path, property })
   try {
-    await dock.locator('#import-skill').click()
+    await dock.locator(button).click()
     await dock.getByText(name, { exact: true }).first().waitFor({ state: 'visible', timeout: 30_000 })
   } finally {
     await app.evaluate(({ dialog }) => { dialog.showOpenDialog = globalThis.originalLocalSkillDialog })
   }
-  const installed = resolve(dshHome, 'skills', name)
-  assert.equal(await readFile(resolve(installed, 'SKILL.md'), 'utf8'), manifest)
-  assert.equal(await readFile(resolve(installed, 'reference.md'), 'utf8'), 'Skill import retains supporting files.\n')
-  return name
 }
 
 try {
@@ -279,8 +299,9 @@ try {
   await dockWindow.locator('#skills[role="tabpanel"]').waitFor({ state: 'visible' })
   assert.equal(await dockWindow.locator('#skills-tab').getAttribute('aria-selected'), 'true')
   if (verifyImport) {
-    const importedSkill = await importFixtureSkill(electronApp, dockWindow)
-    const installed = await waitForAsyncPageFunction(page, async name => {
+    await visitDockDestination(dockWindow, 'skills-local-tab')
+    const importedSkills = [await importFixtureSkill(electronApp, dockWindow), await importFixtureDraft(electronApp, dockWindow)]
+    const installed = await waitForAsyncPageFunction(page, async names => {
       const row = document.querySelector('[data-row-key^="session:"][aria-selected="true"]')
       const sessionId = row?.getAttribute('data-row-key')?.slice('session:'.length)
       if (!sessionId) return undefined
@@ -293,10 +314,12 @@ try {
       })
       if (!response.ok) return undefined
       const { result } = await response.json()
-      return result?.ok ? result.value.skills.find(skill => skill.name === name) : undefined
-    }, importedSkill, { timeout: 30_000, polling: 250 })
-    assert.equal(installed.description, 'Imported by the local directory fixture')
-    console.log('Verified local skill import and SDK discovery in the running session')
+      if (!result?.ok) return undefined
+      const hits = names.map(name => result.value.skills.find(skill => skill.name === name))
+      return hits.every(Boolean) ? hits.map(({ name, description }) => ({ name, description })) : undefined
+    }, importedSkills.map(skill => skill.name), { timeout: 30_000, polling: 250 })
+    assert.deepEqual(installed, importedSkills)
+    console.log('Verified local directory and skill draft ZIP import and SDK discovery in the running session')
   }
   console.log(`verified conversation Skills menu at ${page.url()}`)
   verified = true

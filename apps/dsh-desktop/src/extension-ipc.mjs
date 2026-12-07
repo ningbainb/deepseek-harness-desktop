@@ -6,7 +6,7 @@ import semver from 'semver'
 
 import { COMMUNITY_PLUGIN_CATALOG, resolveCommunityPluginUrl } from './extensions/community-catalog.mjs'
 import { createPluginUIStates } from './extensions/plugin-ui-state.mjs'
-import { defaultSkillRoots, discoverSkills, importSkill } from './extensions/skills.mjs'
+import { defaultSkillRoots, discoverSkills, importSkill, importSkillDraft } from './extensions/skills.mjs'
 import { DESKTOP_ERROR_CODES, DesktopContractError } from './desktop-contract.mjs'
 import { assertExternalPluginDescriptor } from './external-plugin-source.mjs'
 import { desktopDeepLink } from './distribution-identity.mjs'
@@ -1038,14 +1038,21 @@ export function registerExtensionIpc({
       throw error
     }
   })
-  handleExtension('extensions:skill-import', async () => {
-    const result = await dialog.showOpenDialog(getWindow(), {
+  handleExtension('extensions:skill-import', async (_event, source = 'directory') => {
+    if (source !== 'directory' && source !== 'draft') throw new TypeError('invalid skill import source')
+    const result = await dialog.showOpenDialog(getWindow(), source === 'draft' ? {
+      title: '选择技能草案 ZIP / Select skill draft ZIP',
+      properties: ['openFile'],
+      filters: [{ name: 'Skill draft ZIP', extensions: ['zip'] }],
+    } : {
       title: '选择技能目录 / Select skill folder',
       properties: ['openDirectory'],
     })
     if (result.canceled || result.filePaths.length !== 1) return { canceled: true }
     const targetRoot = join(dshHome, 'skills')
-    const imported = await importSkill({ sourceDirectory: result.filePaths[0], targetRoot })
+    const imported = source === 'draft'
+      ? await importSkillDraft({ archivePath: result.filePaths[0], targetRoot })
+      : await importSkill({ sourceDirectory: result.filePaths[0], targetRoot })
     return { canceled: false, skill: { name: imported.name, description: imported.description } }
   })
   handleExtension('extensions:skill-open', async (_event, id) => {

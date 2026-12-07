@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 
 import {
   defaultSkillRoots,
   discoverSkills,
   importSkill,
+  importSkillDraft,
   parseSkillFrontmatter,
 } from '../src/extensions/skills.mjs'
 
@@ -142,6 +144,36 @@ test('skill import rejects a linked source and publishes one complete concurrent
     assert.deepEqual(discovered.skills.map(item => item.name), [skill])
     assert.deepEqual(discovered.diagnostics, [])
     assert.deepEqual((await readdir(root)).sort(), ['first', 'folder-alias', 'second', 'skills'])
+  } finally {
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+test('draft ZIP import preserves the manifest and refuses a mismatched or already installed name', async () => {
+  const parent = await realpath(tmpdir())
+  const root = await realpath(await mkdtemp(join(parent, 'dsh-desktop-skill-draft-')))
+  assert.equal(dirname(root), parent)
+  try {
+    const { buildSkillDraftArchive } = await import('@ningbainb/dsh-utility-kit')
+    const require = createRequire(import.meta.url)
+    const utilityRequire = createRequire(require.resolve('@ningbainb/dsh-utility-kit/package.json'))
+    const { zipSync, strToU8 } = utilityRequire('fflate')
+    const targetRoot = join(root, 'skills')
+    const archivePath = join(root, 'local-fixture.zip')
+    const name = 'local-draft'
+    const draft = { name, description: 'Draft exported on this device', body: 'Check the fixture results.' }
+    await writeFile(archivePath, buildSkillDraftArchive(draft))
+    const imported = await importSkillDraft({ archivePath, targetRoot })
+    assert.equal(imported.name, name)
+    assert.equal(imported.description, draft.description)
+    const saved = await readFile(imported.path, 'utf8')
+    assert.equal(saved, `---\nname: '${name}'\ndescription: '${draft.description}'\n---\n\n${draft.body}\n`)
+    await assert.rejects(importSkillDraft({ archivePath, targetRoot }), /already exists/u)
+
+    await writeFile(archivePath, zipSync({ 'foreign-folder/SKILL.md': strToU8(saved) }))
+    await assert.rejects(importSkillDraft({ archivePath, targetRoot }), /match the draft directory/u)
+    assert.deepEqual(await readdir(targetRoot), [name])
+    assert.equal(await readFile(imported.path, 'utf8'), saved)
   } finally {
     await rm(root, { recursive: true, force: true })
   }

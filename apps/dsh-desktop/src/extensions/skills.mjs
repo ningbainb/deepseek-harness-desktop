@@ -1,5 +1,5 @@
-import { cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
+import { cp, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, rmdir, stat, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, relative } from 'node:path'
 
 import { parse } from 'yaml'
@@ -191,5 +191,22 @@ export async function importSkill({ sourceDirectory, targetRoot }) {
     return { ...metadata, path: join(container, 'SKILL.md'), container, sourceName: basename(sourceDirectory) }
   } finally {
     await rm(staging, { recursive: true, force: true }).catch(() => {})
+  }
+}
+
+export async function importSkillDraft({ archivePath, targetRoot }) {
+  const { readSkillDraftArchive } = await import('@ningbainb/dsh-utility-kit')
+  const { name, manifest } = await readSkillDraftArchive(archivePath)
+  const content = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(manifest)
+  if (parseSkillFrontmatter(content).name !== name) throw new Error('skill name must match the draft directory')
+  const staged = await mkdtemp(join(tmpdir(), 'dsh-skill-draft-'))
+  const stagedManifest = join(staged, 'SKILL.md')
+  try {
+    await writeFile(stagedManifest, manifest, { flag: 'wx' })
+    const imported = await importSkill({ sourceDirectory: staged, targetRoot })
+    return { ...imported, sourceName: basename(archivePath) }
+  } finally {
+    await rm(stagedManifest, { force: true }).catch(() => {})
+    await rmdir(staged).catch(() => {})
   }
 }

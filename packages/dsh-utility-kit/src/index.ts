@@ -1,4 +1,5 @@
-import { isAbsolute, posix, relative } from 'node:path'
+import { realpath } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, posix, relative } from 'node:path'
 import type { Context, FileAttachmentRef, ToolDefinition, ToolRunContext } from './sdk-adapter.ts'
 import type { SessionId, WorkspaceId } from '@ningbainb/dsh-user-scope'
 import { calendar, skillDraft, textValue, type SkillDraft } from './calendar-skill.ts'
@@ -268,6 +269,26 @@ export function utilityTool(ctx: Context, worker: UtilityWorker): ToolDefinition
 export function buildSkillDraftArchive(input: SkillDraft): Uint8Array {
   const draft = skillDraft(input)
   return zipSync({ [draft.path]: strToU8(draft.text) }, { mtime: new Date(2000, 0, 1) })
+}
+
+/** Read the single-file draft format from a user-selected local ZIP. */
+export async function readSkillDraftArchive(path: string): Promise<{ name: string; manifest: Uint8Array<ArrayBuffer> }> {
+  if (!isAbsolute(path)) throw new Error('Select a local skill draft ZIP.')
+  const signal = new AbortController().signal
+  const selection = await Workspace.capture(await realpath(dirname(path)), () => {}, signal)
+  const bytes = await selection.readFile(basename(path), MAX_ARCHIVE_BYTES)
+  const worker = new UtilityWorker()
+  try {
+    const { files } = await worker.run({ kind: 'unzip', bytes, encoding: 'auto' }, signal)
+    const manifest = files.find(file => file.bytes !== undefined)
+    const name = /^([a-z0-9]+(?:-[a-z0-9]+)*)\/SKILL\.md$/u.exec(manifest?.path ?? '')?.[1]
+    if (!name || !manifest?.bytes || files.some(file => file !== manifest && (file.path !== name || file.bytes !== undefined))) {
+      throw new Error('A skill draft archive must contain one SKILL.md in its named skill directory.')
+    }
+    return { name, manifest: manifest.bytes }
+  } finally {
+    await worker.dispose()
+  }
 }
 
 declare module '@deepseek-ai/cordis' {

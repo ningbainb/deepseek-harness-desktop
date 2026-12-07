@@ -46,7 +46,7 @@ const api = Object.freeze({
   openCommunityPlugin: (id) => ipcRenderer.invoke('extensions:community-open', id),
   listCommunityMarket: (force = false, source = 'community') => ipcRenderer.invoke('extensions:market-list', force, source),
   installMarketPlugin: (id, allowIncompatible = false) => ipcRenderer.invoke('extensions:market-install', { id, allowIncompatible }),
-  importSkill: () => ipcRenderer.invoke('extensions:skill-import'),
+  importSkill: source => ipcRenderer.invoke('extensions:skill-import', source),
   getSkillMarketStatus: () => ipcRenderer.invoke('extensions:skill-market-status'),
   activateSkillMarket: (expectedRevision) => ipcRenderer.invoke('extensions:skill-market-activate', { expectedRevision }),
   openSkill: (id) => ipcRenderer.invoke('extensions:skill-open', id),

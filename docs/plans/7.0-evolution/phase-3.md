@@ -22,6 +22,8 @@
 - [x] 在多次通过验收的任务条目中打开技能草案表单。生成 ZIP 前校验当前本地主体、复盘授权修订和重复验收状态。标准 `SKILL.md` 复用 Utility Kit 的序列化器，由用户录入触发描述、执行步骤和验收条件。HTTP 响应按私有下载处理，归档含一个标准技能目录内的 `SKILL.md`。
 - [x] 324 项任务看板测试和 15 项 Utility Kit 测试通过，覆盖跨站请求拒绝、授权修订和撤销。两包类型检查和构建通过。Windows 源码 Electron 先完成两次重跑的真实验收，再经正常控件保存 ZIP。归档的清单和正文与表单一致，草案的发布沿用单独的技能导入流程。回执为 `scoped-skill-draft-export-native-source.log`。
 - [x] 切换任务、打开任务详情或关闭复盘时，未导出的草案需要确认才能丢弃。复盘授权关闭后可在当前窗口复制已填写的文字，导出请求会取消。329 项任务看板测试、类型检查和构建通过。Windows 源码 Electron 在两次任务验收后取消关闭，再导出并核对草案 ZIP 的正文和清单。回执为 `skill-draft-navigation-package.log` 和 `skill-draft-navigation-native.log`。
+- [x] 技能中心可选取导出的草案 ZIP。复用 Utility Kit 的文件读取和 ZIP 验证，检查归档内单一 `SKILL.md` 及名称一致后，经既有暂存流程发布。16 项 Utility Kit 测试、构建和 97 项桌面定向测试通过。回执为 `skill-draft-zip-import-utility-green.log` 和 `skill-draft-zip-import-desktop-tests.log`。
+- [ ] Windows 源码 Electron 经技能中心分别导入目录和草案 ZIP，核对原文件内容及运行中 SDK 的技能列表。
 
 ## 评测与优化
 

@@ -2161,10 +2161,10 @@ document.querySelector('#run-network-diagnostics').addEventListener('click', () 
   })
 })
 
-document.querySelector('#import-skill').addEventListener('click', async () => {
+async function importLocalSkill(source) {
   await extensionOperations.run(async () => {
     try {
-      const result = await window.dshDesktop.importSkill()
+      const result = await window.dshDesktop.importSkill(source)
       if (!result.canceled) {
         notify(`${result.skill.name} 已导入`)
         showActivation(`${result.skill.name} 已导入。技能 watcher 会自动加载，也可手动刷新确认。`, { mode: 'refresh' })
@@ -2174,7 +2174,9 @@ document.querySelector('#import-skill').addEventListener('click', async () => {
       notify(error.message, true)
     }
   })
-})
+}
+document.querySelector('#import-skill').addEventListener('click', () => importLocalSkill('directory'))
+document.querySelector('#import-skill-draft').addEventListener('click', () => importLocalSkill('draft'))
 document.querySelector('#open-skill-root').addEventListener('click', () => {
   void extensionOperations.run(async () => {
     try {
