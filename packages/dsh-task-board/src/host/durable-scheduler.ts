@@ -449,7 +449,8 @@ export class HostDurableScheduler {
         const nextRunAt = currentNext !== undefined && currentNext <= now
           ? nextRunAtMsInTimeZone(schedule.cron, now, timezone)
           : currentNext
-        document.tasks[index] = withSchedule(task, { ...patchBase, nextRunAt }, now)
+        const updatedAt = nextRunAt === schedule.nextRunAt ? task.updatedAt : now
+        document.tasks[index] = withSchedule(task, { ...patchBase, nextRunAt }, updatedAt)
         return { result: { kind: 'none' }, changed: true }
       }
       return this.dispatchClaim(document, index, schedule.queuedAt, now, patchBase, true)
@@ -461,7 +462,8 @@ export class HostDurableScheduler {
       return { result: { kind: 'none' }, changed: true }
     }
     if (schedule.nextRunAt > now) {
-      document.tasks[index] = withSchedule(task, patchBase, now)
+      // Lease bookkeeping alone does not change the modification time on the task card.
+      document.tasks[index] = withSchedule(task, patchBase, task.updatedAt)
       return { result: { kind: 'none' }, changed: true }
     }
 

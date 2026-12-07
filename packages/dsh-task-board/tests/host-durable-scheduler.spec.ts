@@ -362,7 +362,7 @@ describe('HostDurableScheduler', () => {
   })
 
   it('persists all eligible lease changes in one ledger revision per tick', async () => {
-    const now = at(9, 0)
+    const now = at(9, 1)
     const first = scheduledTask({ nextRunAt: at(11, 0) })
     const second = scheduledTask({ id: 'second-task', nextRunAt: at(11, 0) })
     const store = await makeStore([first, second], () => now)
@@ -374,6 +374,7 @@ describe('HostDurableScheduler', () => {
     const after = await store.load()
     expect(after.revision).toBe(before.revision + 1)
     expect(after.tasks.every(task => task.schedule?.lease !== undefined)).toBe(true)
+    expect(after.tasks.map(task => task.updatedAt)).toEqual(before.tasks.map(task => task.updatedAt))
   })
 
   it('rechecks eligibility after a concurrent ledger edit before claiming the task', async () => {
@@ -434,13 +435,17 @@ describe('HostDurableScheduler', () => {
     expect((await store.load()).tasks[0]?.schedule?.lease).toMatchObject({ ownerId: 'host-a', acquiredAt: now, expiresAt: now + 1_000 })
     now += 500
     await first.tick()
-    expect((await store.load()).tasks[0]?.schedule?.lease?.expiresAt).toBe(now + 1_000)
+    const renewed = (await store.load()).tasks[0]
+    expect(renewed?.schedule?.lease?.expiresAt).toBe(now + 1_000)
+    expect(renewed?.updatedAt).toBe(at(9, 0))
     now += 501
     await second.tick()
     expect((await store.load()).tasks[0]?.schedule?.lease?.ownerId).toBe('host-a')
     now += 500
     await second.tick()
-    expect((await store.load()).tasks[0]?.schedule?.lease?.ownerId).toBe('host-b')
+    const takenOver = (await store.load()).tasks[0]
+    expect(takenOver?.schedule?.lease?.ownerId).toBe('host-b')
+    expect(takenOver?.updatedAt).toBe(at(9, 0))
     expect(firstCalls).toHaveLength(0)
     expect(secondCalls).toHaveLength(0)
   })
@@ -479,9 +484,17 @@ describe('HostDurableScheduler', () => {
     const queue = new HostDurableScheduler({ store: queueStore, ownerId: 'host-queue', now: () => now, runner: runner(queueCalls) })
     await queue.tick()
     expect((await queueStore.load()).tasks[0]?.schedule).toMatchObject({ nextRunAt: at(10, 1), queuedAt: at(10, 0) })
+    const queuedAt = now
+    now = at(10, 0, 40)
+    await queue.tick()
+    const waiting = (await queueStore.load()).tasks[0]
+    expect(waiting?.updatedAt).toBe(queuedAt)
+    expect(waiting?.schedule?.lease?.renewedAt).toBe(now)
     now = at(10, 3, 10)
     await queue.tick()
-    expect((await queueStore.load()).tasks[0]?.schedule).toMatchObject({ nextRunAt: at(10, 4), queuedAt: at(10, 0) })
+    const advanced = (await queueStore.load()).tasks[0]
+    expect(advanced?.schedule).toMatchObject({ nextRunAt: at(10, 4), queuedAt: at(10, 0) })
+    expect(advanced?.updatedAt).toBe(now)
     await queueStore.mutate(document => {
       document.tasks = document.tasks.map(task => {
         if (task.id !== 'task-1') return task

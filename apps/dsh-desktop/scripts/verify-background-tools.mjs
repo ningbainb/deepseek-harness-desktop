@@ -146,13 +146,18 @@ async function ledgerTask() {
   return result.tasks
 }
 
-async function verifyScheduledRoutine() {
-  const task = await watch(waitForAsyncPageFunction(page, async taskId => {
+function waitForRoutineState(state, timeout) {
+  return watch(waitForAsyncPageFunction(page, async ({ taskId, state }) => {
     const response = await fetch('/api/dsh-task-board/v3')
     if (!response.ok) throw new Error('Scheduled routine ledger read failed: ' + response.status)
     const row = (await response.json()).tasks.find(item => item.id === taskId)
+    if (state === 'idle-lease') return row?.schedule?.lease && !row.runs?.length ? row : undefined
     return row?.runs?.some(run => run.finishedAt !== undefined) ? row : undefined
-  }, routineId, { timeout: 180_000, polling: 1_000 }))
+  }, { taskId: routineId, state }, { timeout, polling: 1_000 }))
+}
+
+async function verifyScheduledRoutine(initialLease) {
+  const task = await waitForRoutineState('settled', 180_000)
   assert.equal(task.runs.length, 1, 'the approved slot must produce one run')
   const [run] = task.runs
   assert.equal(run.resultStatus, 'awaiting-review', JSON.stringify(task.schedule.lastFailure ?? run))
@@ -164,7 +169,7 @@ async function verifyScheduledRoutine() {
   const sessionTitle = items.find(session => session.sessionId === run.sessionId)?.projections?.values?.title
   assert.equal(sessionTitle, routine.title, 'the approved title must be readable from the official session projection')
   checks.add('routine-executed')
-  return { resultStatus: run.resultStatus, executionRequests: routineRequests, automaticTitleRequests: routineTitleRequests, sessionTitle }
+  return { resultStatus: run.resultStatus, executionRequests: routineRequests, automaticTitleRequests: routineTitleRequests, sessionTitle, initialLease }
 }
 
 async function waitForArchive(source, name, contents) {
@@ -249,6 +254,7 @@ try {
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
   const conversation = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]')
   const composer = conversation.locator('[data-composer-card]')
+  let initialLease
   for (const check of attempts) {
     attempt = check
     if (check.tool === routineTool) {
@@ -277,6 +283,13 @@ try {
       assert.equal(stored[0].prompt, routine.prompt)
       assert.equal(stored[0].schedule.timezone, 'UTC')
       assert.equal(stored[0].schedule.enabled, true)
+      if (verifyRoutineExecution) {
+        const waiting = await waitForRoutineState('idle-lease', 75_000)
+        const leaseRenewedAt = waiting.schedule.lease.renewedAt
+        assert.ok(leaseRenewedAt > waiting.createdAt, 'the Host changed the lease after task creation')
+        assert.equal(waiting.updatedAt, waiting.createdAt, 'a lease-only write does not refresh the task modification time')
+        initialLease = { leaseRenewedAt, taskUpdatedAt: waiting.updatedAt }
+      }
     }
     if (check.id === 'folder-create') {
       await Promise.all([
@@ -286,7 +299,7 @@ try {
     }
   }
   await restoreFolderRule()
-  const scheduledRoutine = verifyRoutineExecution ? await verifyScheduledRoutine() : undefined
+  const scheduledRoutine = verifyRoutineExecution ? await verifyScheduledRoutine(initialLease) : undefined
   assert.deepEqual([...checks], [...attempts.map(check => check.id), 'folder-state-restore',
     ...(verifyRoutineExecution ? ['routine-executed'] : [])])
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', checks: [...checks], scheduledRoutine }))
