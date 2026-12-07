@@ -589,7 +589,7 @@ async function fetchMemoryReviewState({ path, expected }) {
 }
 
 function readMemoryReviewState() {
-  return page.evaluate(fetchMemoryReviewState, { path: growthMemoryReviewPath, expected: {} })
+  return waitForMemoryReviewState({})
 }
 
 function waitForMemoryReviewState(expected) {
