@@ -58,3 +58,5 @@
 源码 `a88fc0c9` 在 Windows 通过技能试用及评测额度定向回归。用真实界面在 v2 建立前冻结 v1 用例，随后对照 v1 完成带留出集来源的 v2 评测。实际任务请求通过 SDK ID 关联验收，改判后只保留当前决定。同一会话后续试用和停用后的对话未增加验收计数。该轮使用本地环回模型，付费请求为零。回执为 `windows-skill-holdout-and-usage-a88fc0c9.json`。 [冻结用例与试用表现](phase-3.md#评测与优化)
 
 源码 `a9f918aa` 新增授权后的自动试用、稳定和退化回滚。首次 Windows 原生验证已恢复 v1，随后因摘要与历史使用相同的回滚文案触发严格定位失败。`c4a51d7b` 分别核对两处显示，自动生命周期套件通过。回执为 `windows-automatic-skill-lifecycle-c4a51d7b.json`。同一提交的原手动试用与评测定向套件通过，复核 48 次额度、重启后的拒绝、幂等回执和手动回滚，回执为 `windows-skill-evaluation-manual-and-budget-c4a51d7b.json`。 [自动试用与回滚](phase-3.md#评测与优化)
+
+源码 `fd90b299` 的两条 Windows 定向回归均通过。两次真实执行并通过验收后，任务看板提示技能机会，保存草案后收起提示。原生设置与内嵌成长概览均显示 v2 稳定时的验收计数和恢复到 v1 的记录。手动试用及 48 次评测额度的重启验收继续通过。两轮付费请求与页面错误均为零。回执分别为 `windows-automatic-skill-growth-fd90b299.json` 和 `windows-skill-opportunity-and-budget-fd90b299.json`。 [任务验收来源](phase-3.md#多次通过验收的任务) · [本机成长概览](phase-6.md#本机成长概览)
