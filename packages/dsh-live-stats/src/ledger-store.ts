@@ -16,6 +16,17 @@ export interface ModelUsageStats {
   turns: number
 }
 
+interface MeteredTokens {
+  providerTokens: number
+  estimatedTokens: number
+  /** Explicitly reported subset of output tokens, absent when unavailable. */
+  reasoningTokens?: number
+}
+
+export interface UsageCoverage extends MeteredTokens {
+  unclassifiedTokens: number
+}
+
 export interface DailyUsageRecord {
   date: string // YYYY-MM-DD
   totalTokens: number
@@ -28,6 +39,7 @@ export interface DailyUsageRecord {
   /** Savings from cache reads priced against uncached input at record time. */
   cacheSavedCost: number
   byModel: Record<string, ModelUsageStats>
+  meteredTokens?: MeteredTokens
 }
 
 export interface HeatmapDay {
@@ -59,6 +71,7 @@ export interface UsageStatsSummary {
   models: ModelBreakdownEntry[]
   recentDays: DailyUsageRecord[]
   heatmap: HeatmapDay[]
+  usageCoverage?: UsageCoverage
 }
 
 export interface RecordUsageOptions {
@@ -67,6 +80,8 @@ export interface RecordUsageOptions {
   outputTokens: number
   cacheReadTokens?: number
   cacheWriteTokens?: number
+  tokenSource?: 'provider' | 'estimated'
+  reasoningTokens?: number
   /** Auxiliary requests contribute real tokens without adding a conversational step. */
   countTurn?: boolean
   /** Maximum rolling one-second streamed-output rate for this step. */
@@ -224,6 +239,18 @@ export class LedgerStore {
     rec.outputTokens += output
     rec.cacheReadTokens += cacheRead
     rec.cacheWriteTokens += cacheWrite
+    if (options.tokenSource === 'provider' || options.tokenSource === 'estimated') {
+      const meter = rec.meteredTokens ??= { providerTokens: 0, estimatedTokens: 0 }
+      if (options.tokenSource === 'estimated') {
+        meter.estimatedTokens += total
+      } else {
+        meter.providerTokens += total
+        const reasoning = options.reasoningTokens
+        if (typeof reasoning === 'number' && Number.isSafeInteger(reasoning) && reasoning >= 0 && reasoning <= output) {
+          meter.reasoningTokens = (meter.reasoningTokens ?? 0) + reasoning
+        }
+      }
+    }
     rec.estimatedCost += cost
     rec.cacheSavedCost += cacheSaved
     const steps = options.countTurn === false ? 0 : 1
@@ -256,6 +283,7 @@ export class LedgerStore {
     let totalTurns = 0
     let cacheSavedTokens = 0
     let cacheSavedCost = 0
+    const usageCoverage: UsageCoverage = { providerTokens: 0, estimatedTokens: 0, unclassifiedTokens: 0 }
 
     const modelTotals: Record<string, { tokens: number; cost: number; turns: number }> = Object.create(null)
 
@@ -265,6 +293,14 @@ export class LedgerStore {
       totalTurns += rec.turns
       cacheSavedTokens += rec.cacheReadTokens
       cacheSavedCost += rec.cacheSavedCost
+      const meter = rec.meteredTokens
+      if (meter) {
+        usageCoverage.providerTokens += meter.providerTokens
+        usageCoverage.estimatedTokens += meter.estimatedTokens
+        if (meter.reasoningTokens !== undefined) {
+          usageCoverage.reasoningTokens = (usageCoverage.reasoningTokens ?? 0) + meter.reasoningTokens
+        }
+      }
 
       for (const [model, stats] of Object.entries(rec.byModel)) {
         if (!modelTotals[model]) {
@@ -275,6 +311,7 @@ export class LedgerStore {
         modelTotals[model].turns += stats.turns
       }
     }
+    usageCoverage.unclassifiedTokens = totalTokens - usageCoverage.providerTokens - usageCoverage.estimatedTokens
 
     const emptyDay = (date: string): DailyUsageRecord => ({
       date,
@@ -342,6 +379,7 @@ export class LedgerStore {
       models,
       recentDays,
       heatmap,
+      usageCoverage,
     }
   }
 }

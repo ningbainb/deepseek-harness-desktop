@@ -154,6 +154,8 @@ export async function apply(
         outputTokens: last.buckets.outputTokens,
         cacheReadTokens: last.buckets.cacheReadTokens,
         cacheWriteTokens: last.buckets.cacheWriteTokens,
+        tokenSource: last.estimated ? 'estimated' : 'provider',
+        ...(last.reasoningTokens === undefined ? {} : { reasoningTokens: last.reasoningTokens }),
         ...(last.peakTokensPerSecond === undefined ? {} : { peakTps: last.peakTokensPerSecond }),
         dedupeKey: `${session.id}:${watermark}`,
       })
@@ -187,4 +189,4 @@ export { resolveEstimatorConfig } from './estimator.ts'
 export { estimateTokenCost, resolvePricePeriod, resolvePricingConfig } from './pricing.ts'
 export type { EstimatorConfig, EstimatorSpec } from './estimator.ts'
 export type { PriceMode, PricePeriod, PricingConfig, PricingSpec, TokenCostEstimate, TokenUsageBuckets } from './pricing.ts'
-export type { DailyUsageRecord, HeatmapDay, ModelBreakdownEntry, UsageStatsSummary } from './ledger-store.ts'
+export type { DailyUsageRecord, HeatmapDay, ModelBreakdownEntry, UsageCoverage, UsageStatsSummary } from './ledger-store.ts'

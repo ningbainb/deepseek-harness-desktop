@@ -87,6 +87,7 @@ interface ActiveStep {
   step: number
   buckets: TokenUsageProjection
   exact: boolean
+  reasoningTokens?: number
   blocks: Record<string, OutputBlock>
   /** Running sum of the per-block estimates of every non-undefined block. */
   pricedTokens: number
@@ -109,6 +110,7 @@ interface SettledSample {
   step: number
   buckets: TokenUsageProjection
   estimated: boolean
+  reasoningTokens?: number
   /** Last measured throughput; carried across rate-less steps. */
   tokensPerSecond?: number
   /** Maximum rolling one-second output rate observed in this step. */
@@ -181,6 +183,7 @@ const activeStepSchema = z.object({
   step: z.number().int().nonnegative(),
   buckets: tokenBucketsSchema,
   exact: z.boolean(),
+  reasoningTokens: z.number().int().nonnegative().optional(),
   blocks: blockTableSchema,
   pricedTokens: z.number().int().nonnegative(),
   pricedBlocks: z.number().int().nonnegative(),
@@ -196,6 +199,7 @@ const settledSampleSchema = z.object({
   step: z.number().int().nonnegative(),
   buckets: tokenBucketsSchema,
   estimated: z.boolean(),
+  reasoningTokens: z.number().int().nonnegative().optional(),
   tokensPerSecond: z.number().nonnegative().optional(),
   peakTokensPerSecond: z.number().nonnegative().optional(),
   rateAlgorithmVersion: z.number().int().positive().optional(),
@@ -400,10 +404,17 @@ function addRollingOutputSample(step: ActiveStep, time: number, tokens: number):
 }
 
 function exactStep(step: ActiveStep, usage: TokenUsage): ActiveStep {
+  const buckets = bucketsFrom(usage)
+  const counts = Object.values(buckets)
+  // Some adapters emit zero-filled usage when the provider sent no counters.
+  if (counts.every(count => count === 0) || counts.some(count => !Number.isSafeInteger(count) || count < 0)) return step
+  const reasoning = usage.reasoningTokens
   return {
     ...step,
-    buckets: bucketsFrom(usage),
+    buckets,
     exact: true,
+    reasoningTokens: typeof reasoning === 'number' && Number.isSafeInteger(reasoning)
+      && reasoning >= 0 && reasoning <= usage.outputTokens ? reasoning : undefined,
     // The exact usage supersedes every block priced from streamed deltas;
     // retain only the exact buckets so later deltas cannot re-estimate.
     blocks: {},
@@ -610,6 +621,7 @@ export function createLiveTokenUsageProjectionDefinition(
             step: active.step,
             buckets: active.buckets,
             estimated: !active.exact,
+            ...(active.reasoningTokens === undefined ? {} : { reasoningTokens: active.reasoningTokens }),
             // Carry the last measured rate across a rate-less step instead of
             // clobbering it: the row stays resident (see view()).
             ...(resident === undefined ? {} : { tokensPerSecond: resident }),
@@ -639,6 +651,6 @@ export function createLiveTokenUsageProjectionDefinition(
       viewSchema: projectionSchema,
       view: state => view(state, pricing, showCost),
     },
-    stateVersion: 5,
+    stateVersion: 6,
   }
 }

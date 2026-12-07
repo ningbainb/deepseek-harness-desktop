@@ -12,6 +12,7 @@ import { stringify } from 'yaml'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
+import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { dismissFirstRunModelChooserWhenShown } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
@@ -25,11 +26,22 @@ const home = join(root, 'dsh-home')
 const userData = join(root, 'user-data')
 const workspace = join(root, 'workspace')
 const provider = 'value-routing-fixture'
+const verifyUsageMetering = process.argv.includes('--verify-usage-metering')
+const fixtureUsage = {
+  prompt_tokens: 31, completion_tokens: 11, total_tokens: 42,
+  prompt_tokens_details: { cached_tokens: 7, cache_write_tokens: 3 },
+  completion_tokens_details: { reasoning_tokens: 4 },
+}
 const checks = [
   { model: 'native', effort: 'max', prompt: 'Check the ordinary model effort.', reply: 'Ordinary max verified.' },
   { model: 'controller', effort: 'high', prompt: 'Check the Value Mode effort.', reply: 'Value Mode fallback verified.' },
   { model: 'controller', effort: 'max', prompt: 'Check max on the resumed Value Mode model.', reply: 'Resumed Value Mode max verified.' },
 ]
+const withoutUsage = {
+  model: 'controller', effort: 'max',
+  prompt: 'Check a reply from a provider without usage counters.', reply: 'Reply without meters verified.',
+}
+const pendingChecks = verifyUsageMetering ? [...checks, withoutUsage] : checks
 const observed = new Map()
 const server = createServer(async (request, response) => {
   if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
@@ -40,11 +52,13 @@ const server = createServer(async (request, response) => {
     const chunks = []
     for await (const chunk of request) chunks.push(chunk)
     const body = JSON.parse(Buffer.concat(chunks).toString())
-    const check = checks.findLast(item => body.messages.some(message => message.role === 'user'
+    const check = pendingChecks.findLast(item => body.messages.some(message => message.role === 'user'
       && JSON.stringify(message.content).includes(item.prompt)))
-    if (check && body.tools?.length) observed.set(check.prompt, { model: body.model, effort: body.reasoning_effort })
+    const actualTurn = check && body.tools?.length
+    if (actualTurn) observed.set(check.prompt, { model: body.model, effort: body.reasoning_effort })
     writeFixtureCompletion(response, { id: randomUUID(), model: body.model },
-      { role: 'assistant', content: check?.reply ?? 'Fixture ready.' }, 'stop')
+      { role: 'assistant', content: check?.reply ?? 'Fixture ready.' }, 'stop',
+      verifyUsageMetering && actualTurn && check !== withoutUsage ? fixtureUsage : undefined)
   } catch {
     response.writeHead(400).end()
   }
@@ -127,7 +141,27 @@ try {
   const resumed = await launch()
   await navigateNativeBrowserSession(await app.browserWindow(resumed), valueSessionId)
   await prompt(resumed, valueSessionId, checks[2])
-  console.log(JSON.stringify({ passed: true, checks: [...observed.values()] }))
+  if (verifyUsageMetering) await prompt(resumed, valueSessionId, withoutUsage)
+  const usage = verifyUsageMetering ? await waitForAsyncPageFunction(resumed, async expected => {
+    const response = await fetch('/api/live-stats/stats')
+    if (!response.ok) throw new Error('Usage stats are unavailable')
+    const { stats } = await response.json()
+    const coverage = stats?.usageCoverage
+    if (!coverage || coverage.providerTokens < expected || coverage.estimatedTokens === 0) return undefined
+    return {
+      providerTokens: coverage.providerTokens,
+      estimatedTokens: coverage.estimatedTokens,
+      cacheReadTokens: stats.recentDays.reduce((sum, day) => sum + day.cacheReadTokens, 0),
+      cacheWriteTokens: stats.recentDays.reduce((sum, day) => sum + day.cacheWriteTokens, 0),
+      reasoningReported: Object.hasOwn(coverage, 'reasoningTokens'),
+    }
+  }, checks.length * fixtureUsage.total_tokens, { timeout: 30_000, polling: 200 }) : undefined
+  if (usage) {
+    const { estimatedTokens, ...reported } = usage
+    assert.ok(estimatedTokens > 0)
+    assert.deepEqual(reported, { providerTokens: 126, cacheReadTokens: 21, cacheWriteTokens: 9, reasoningReported: false })
+  }
+  console.log(JSON.stringify({ passed: true, checks: [...observed.values()], ...(usage === undefined ? {} : { usage }) }))
 } catch (error) {
   failed = true
   const log = await readFile(resolve(userData, 'logs/runtime.log'), 'utf8').catch(() => '')

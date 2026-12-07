@@ -558,7 +558,7 @@ describe('liveTokenUsage projection', () => {
     append('one', 'append')
     expect(() => { append('bad', { op: 'replace', startSeq: 5, endSeq: 2 }) }).not.toThrow()
     expect(definition.wire.view(state).estimated).toBe(true)
-    expect(definition.stateVersion).toBe(5)
+    expect(definition.stateVersion).toBe(6)
   })
 
   it('incremental output pricing matches a straight rescan on a large sparse block index space', async () => {
@@ -801,6 +801,32 @@ describe('liveTokenUsage projection', () => {
 })
 
 describe('ledger bridge', () => {
+  it('persists SDK usage and estimates separately and keeps reasoning within output', async () => {
+    const { ctx, session, ledgerFilePath } = await harness()
+    const { LedgerStore } = await import('../src/ledger-store.ts')
+    try {
+      session.append('step/start', { turn: 1, step: 1 })
+      usageChunk(session, { inputTokens: 12, outputTokens: 8, cacheReadTokens: 5, cacheWriteTokens: 2, reasoningTokens: 3 })
+      session.append('step/end', { turn: 1, step: 1 })
+      const recorded = () => new LedgerStore({ filePath: ledgerFilePath }).getSummary()
+      expect(recorded()).toMatchObject({
+        totalTokens: 27,
+        usageCoverage: { providerTokens: 27, estimatedTokens: 0, unclassifiedTokens: 0, reasoningTokens: 3 },
+      })
+      session.append('step/start', { turn: 1, step: 2 })
+      session.append('assistant/chunk', { turn: 1, step: 2, chunk: { type: 'text-delta', index: 0, text: 'estimated without usage' } })
+      session.append('assistant/chunk', { turn: 1, step: 2, chunk: { type: 'usage', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } } })
+      session.append('step/end', { turn: 1, step: 2 })
+      const summary = recorded()
+      expect(summary.totalTokens).toBeGreaterThan(27)
+      expect(summary.usageCoverage).toEqual({
+        providerTokens: 27, estimatedTokens: summary.totalTokens - 27, unclassifiedTokens: 0, reasoningTokens: 3,
+      })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps disabled settlements out of the ledger across disable and re-enable handoffs', async () => {
     const config = { enabled: true }
     const { ctx, session, ledgerFilePath } = await harness(config)

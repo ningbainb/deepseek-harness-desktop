@@ -68,6 +68,18 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
 
   const stats = state.stats
   const isOfficialBalanceAvailable = state.totalBalance !== '--' && !state.error
+  const totalDetails: MetricSub[] = [{ text: `共 ${stats?.totalTurns ?? 0} 轮对话` }]
+  const coverage = stats?.usageCoverage
+  if (coverage && stats.totalTokens > 0) {
+    const sources = [
+      { label: t('stats.providerTokens'), tokens: coverage.providerTokens },
+      { label: t('stats.estimatedTokens'), tokens: coverage.estimatedTokens },
+      { label: t('stats.unclassifiedTokens'), tokens: coverage.unclassifiedTokens },
+    ].filter(source => source.tokens > 0).map(source => `${source.label} ${formatTokens(source.tokens)}`)
+    totalDetails.push({ text: sources.join(' · ') })
+    const reasoning = coverage.reasoningTokens === undefined ? t('balance.unknown') : formatTokens(coverage.reasoningTokens)
+    totalDetails.push({ text: `${t('stats.reportedReasoning')} ${reasoning}` })
+  }
 
   return (
     <div className={css.surfaceContainer} data-testid="llm-balance-overview">
@@ -133,7 +145,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
               label="累计 Tokens"
               value={formatTokens(stats?.totalTokens ?? 0)}
               valueTitle={`${(stats?.totalTokens ?? 0).toLocaleString()} tokens`}
-              subs={[{ text: `共 ${stats?.totalTurns ?? 0} 轮对话` }]}
+              subs={totalDetails}
             />
             <MetricCard
               label="缓存节省"
@@ -163,7 +175,7 @@ export function BalanceOverviewView({ controller, onClose, t = key => zh[key] }:
                 <line x1="12" y1="8" x2="12.01" y2="8" />
               </svg>
             </span>
-            已开启全模型通用 Token 审计：即使使用无余额接口的第三方/本地模型，系统也将持续精确记录 Token 消耗、缓存命中与预估成本。
+            {t('stats.overviewNotice')}
           </div>
 
           {state.error ? (

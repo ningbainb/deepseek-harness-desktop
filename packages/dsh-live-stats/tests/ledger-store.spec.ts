@@ -88,19 +88,26 @@ describe('LedgerStore', () => {
     const store = new LedgerStore({ filePath: tempFile })
     expect(store.getSummary().peakTps).toBe(0)
     expect(store.getSummary().totalTokens).toBe(7)
+    expect(store.getSummary().usageCoverage).toEqual({ providerTokens: 0, estimatedTokens: 0, unclassifiedTokens: 7 })
 
     expect(store.recordUsage({
       model: 'new-model',
       inputTokens: 1,
       outputTokens: 1,
       peakTps: 12.4,
+      tokenSource: 'provider',
+      reasoningTokens: 0,
       timestamp: Date.now(),
     })).toBe(true)
     expect(store.getSummary().peakTps).toBe(12.4)
 
     const persisted = JSON.parse(readFileSync(tempFile, 'utf-8')) as { peakTpsVersion?: number }
     expect(persisted.peakTpsVersion).toBe(2)
-    expect(new LedgerStore({ filePath: tempFile }).getSummary().peakTps).toBe(12.4)
+    expect(new LedgerStore({ filePath: tempFile }).getSummary()).toMatchObject({
+      peakTps: 12.4,
+      totalTokens: 9,
+      usageCoverage: { providerTokens: 2, estimatedTokens: 0, unclassifiedTokens: 7, reasoningTokens: 0 },
+    })
 
     if (existsSync(tempFile)) unlinkSync(tempFile)
   })

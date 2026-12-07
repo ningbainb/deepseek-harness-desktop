@@ -662,6 +662,8 @@
         "provider-key-cache-isolation",
         "rc2-host-settings-read-with-ordinary-credential-references",
         "relay-balance-and-site-quota",
+        "metering-distinguishes-provider-tokens-fallback-estimates-and-unclassified-history",
+        "reported-reasoning-is-counted-within-output-and-remains-unknown-when-absent",
         "projection-v5-invalid-history-replace-degrades-without-blocking"
       ]
     },

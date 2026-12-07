@@ -105,6 +105,17 @@ describe('balance overview surface', () => {
     expect(text).toContain('¥45.60')
   })
 
+  it('shows reported and estimated usage with unknown reasoning kept explicit', () => {
+    const stats = {
+      ...stubStats,
+      totalTokens: 27,
+      usageCoverage: { providerTokens: 21, estimatedTokens: 4, unclassifiedTokens: 2 },
+    }
+    const view = render(<BalanceOverviewView controller={stubController({ stats })} />)
+    expect(view.getByText('供应商回报 21 · 本地估算 4 · 来源未知 2')).toBeTruthy()
+    expect(view.getByText('已报告推理 Token 未知')).toBeTruthy()
+  })
+
   it('exposes the sidebar entry styles consumed by balance-sidebar', () => {
     expect(css.sidebarEntry).toBeTruthy()
     expect(css.sidebarIcon).toBeTruthy()

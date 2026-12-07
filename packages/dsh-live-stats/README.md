@@ -19,6 +19,8 @@ The sidebar keeps Today spending as its single usage entry when that card is mou
 
 The usage center keeps three measurements distinct. Account balance or site quota follows the current session's selected provider; the interface labels wallet funds and quota separately. An unsupported provider, missing record or failed request is labeled unknown and never filled with zero. The `≈` cost is a local estimate using the selected peak/off-peak price period, not an account balance or invoice. Rolling speed is the most recent one-second streamed-output sample; step peak is its maximum for the measured step. Neither is the native whole-session average or a billing rate.
 
+The cumulative card shows token counts by source. Historical records without attribution show an unknown source. Zero-filled adapter usage leaves the local estimate available. Reported reasoning tokens are a subset of the output total. Reasoning stays unknown when the SDK supplies no count.
+
 ## Installation
 
 The published npm bundle is `@linxin666/dsh-web-ui-all`. To install only this plugin, use the package name below.
