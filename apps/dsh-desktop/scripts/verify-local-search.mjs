@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import { glob, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
@@ -20,6 +21,9 @@ import { disableNativePromptPrediction } from './native-prompt-prediction-fixtur
 import { rpc } from './runtime-rpc-fixture.mjs'
 import { readSessionLogText, waitForSessionLog } from './session-log-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
+import {
+  inspectEvolutionPreviousDesktop, launchEvolutionPreviousDesktop, readEvolutionScopedMemories, saveEvolutionScopedMemory,
+} from './evolution-roundtrip-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 
 const appDir = fileURLToPath(new URL('..', import.meta.url))
@@ -54,6 +58,10 @@ const literalSamples = [
 const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
 const verifyConversationGrowth = process.argv.includes('--verify-conversation-growth')
 const verifyConversationMemoryReview = process.argv.includes('--verify-conversation-memory-review')
+const previousDesktopPath = process.argv.find(arg => arg.startsWith('--previous-desktop='))?.slice('--previous-desktop='.length)
+if (previousDesktopPath !== undefined && (!previousDesktopPath || !verifyConversationMemoryReview)) {
+  throw new Error('--previous-desktop=PATH requires --verify-conversation-memory-review')
+}
 const useGrowthModelFixture = verifyConversationGrowth || verifyConversationMemoryReview
 const growthPath = '/api/dsh-memory/growth-observations'
 const growthMemoryReviewPath = '/api/dsh-memory/growth-memory-review'
@@ -74,7 +82,8 @@ const memoryReviewTurns = {
   revoke: { content: '本工作区的校对记录放在专用目录。', reply: 'Received the proofreading folder note.' },
 }
 for (const turn of Object.values(memoryReviewTurns)) turn.prompt = `请记住：${turn.content}`
-const explicitGrowthTurns = verifyConversationMemoryReview ? memoryReviewTurns : growthTurns
+const explicitGrowthTurns = previousDesktopPath ? { confirm: memoryReviewTurns.confirm }
+  : verifyConversationMemoryReview ? memoryReviewTurns : growthTurns
 const growthRequests = []
 const growthTitleRequests = new Set()
 const growthPageErrors = []
@@ -572,12 +581,87 @@ async function decideGrowthCandidate(content, label) {
   await card.waitFor({ state: 'detached', timeout })
 }
 
-async function verifyIdleConversationMemoryReview(relaunch) {
+function roundTripLedger() {
+  return readMemoryDatabase(db => ({
+    capture: { ...db.prepare('SELECT * FROM memory_growth_mode_v1').get() },
+    review: { ...db.prepare('SELECT * FROM memory_growth_review_policy_v1').get() },
+    sources: db.prepare('SELECT * FROM memory_growth_observation_v1 ORDER BY session_id,event_seq').all().map(row => ({ ...row })),
+    work: db.prepare('SELECT * FROM memory_growth_review_work_v1 ORDER BY session_id,event_seq').all().map(row => ({ ...row })),
+    memoryRevision: db.prepare('SELECT revision FROM memory_snapshot WHERE id=1').get()?.revision,
+    schemaVersion: db.prepare('PRAGMA user_version').get().user_version,
+  }))
+}
+
+function stableMemoryRecord(item) {
+  const { id, scope, sessionId, content, source, createdAt, updatedAt } = item
+  return { id, scope, sessionId, content, source, createdAt, updatedAt }
+}
+
+async function verifyRoundTripMemory(sessionId, expected) {
+  assert.deepEqual((await readEvolutionScopedMemories(page, sessionId)).map(stableMemoryRecord), [stableMemoryRecord(expected)])
+}
+
+async function openPreviousDesktop(roundTrip) {
+  const previous = await launchEvolutionPreviousDesktop(roundTrip.artifact, { environment: roundTrip.environment, home, userData })
+  app = previous.app
+  page = previous.page
+  roundTrip.launches.push({ stage: 'previous-desktop', ...previous.proof })
+}
+
+async function seedPreviousDesktop(roundTrip) {
+  memoryReviewStage = 'seed a session and a canonical memory through the previous packaged Runtime'
+  await openPreviousDesktop(roundTrip)
+  const workspaceId = await createFixtureWorkspace(page, join(temporary, 'previous-workspace'))
+  const created = await rpc(page, 'session/create', { workspaceId })
+  assert.equal(typeof created.sessionId, 'string')
+  roundTrip.legacySessionId = created.sessionId
+  await rpc(page, 'session/rename', { sessionId: created.sessionId, title: 'Previous desktop memory fixture' })
+  roundTrip.legacyMemory = await saveEvolutionScopedMemory(page, created.sessionId, '旧版桌面写入的隔离测试记忆。')
+  await verifyRoundTripMemory(created.sessionId, roundTrip.legacyMemory)
+  await closeIsolatedElectron(app, { child: app.process() })
+  app = settings = undefined
+}
+
+async function exercisePreviousDesktopRollback(roundTrip, sessionId, source, candidateId) {
+  memoryReviewStage = 'reopen the previous packaged Runtime while the current reference is pending'
+  const before = await roundTripLedger()
+  assert.equal(before.schemaVersion, 1)
+  assert.equal(before.review.enabled, 1)
+  assert.equal(before.work.length, 1)
+  assert.equal(before.work[0].candidate_id, candidateId)
+  await openPreviousDesktop(roundTrip)
+  await verifyRoundTripMemory(roundTrip.legacySessionId, roundTrip.legacyMemory)
+  const { records } = await rpc(page, 'session/page', {
+    address: { kind: 'session', sessionId }, throughSeq: source.end.seq, maxMessages: 40,
+  })
+  const events = records.map(({ event }) => event)
+  for (const original of [source.input, source.end]) {
+    const event = events.find(candidate => candidate.type === original.type && candidate.seq === original.seq)
+    assert.equal(event?.time, original.time, 'the previous Runtime must read the same event identity')
+    assert.deepEqual(event.data, original.data, 'the previous Runtime must read the same source event')
+  }
+  const previousRouteStatus = await page.evaluate(async path => (await fetch(path, { cache: 'no-store' })).status, growthMemoryReviewPath)
+  assert.ok([404, 405].includes(previousRouteStatus), 'the previous bundled Runtime must have its original route surface')
+  const edited = await saveEvolutionScopedMemory(page, roundTrip.legacySessionId, '回退后的旧版桌面更新了这条隔离记忆。', roundTrip.legacyMemory)
+  assert.equal(edited.id, roundTrip.legacyMemory.id)
+  assert.ok(edited.updatedAt > roundTrip.legacyMemory.updatedAt)
+  await verifyRoundTripMemory(roundTrip.legacySessionId, edited)
+  roundTrip.legacyMemory = edited
+  await closeIsolatedElectron(app, { child: app.process() })
+  app = settings = undefined
+  const after = await roundTripLedger()
+  assert.equal(after.memoryRevision, before.memoryRevision + 1, 'the previous Runtime must commit a normal memory update')
+  assert.deepEqual({ ...after, memoryRevision: before.memoryRevision }, before, 'all current schema references and grants must survive the previous write')
+  roundTrip.ledgerDigest = createHash('sha256').update(JSON.stringify({ ...after, memoryRevision: undefined })).digest('hex')
+}
+
+async function verifyIdleConversationMemoryReview(relaunch, roundTrip) {
   memoryReviewStage = 'capture a memory request with idle review and background automation off'
   await waitForBackgroundMode('quit', false)
   const prediction = await disableNativePromptPrediction(app, page)
   assert.equal(prediction.saved.enabled, false)
   const workspace = workspaces[0]
+  if (roundTrip) await verifyRoundTripMemory(roundTrip.legacySessionId, roundTrip.legacyMemory)
   await openFixtureConversation(workspace)
   const { sessionId, workspaceId } = workspace
   await rpc(page, 'session/rename', { sessionId, title: 'Idle conversation memory review' })
@@ -608,17 +692,22 @@ async function verifyIdleConversationMemoryReview(relaunch) {
   await allowReview.click({ timeout })
   await waitForMemoryReviewState({ enabled: true, revision: 1, pending: 0 })
   await allowReview.and(controls.section.locator('input:checked')).waitFor({ timeout })
-  const second = await runGrowthTurn(sessionId, memoryReviewTurns.dismiss)
-  const third = await runGrowthTurn(sessionId, memoryReviewTurns.revoke)
-  await expectGrowthState({ memoryRequests: 3, corrections: 0, lastObservedAt: third.end.time })
+  const sources = [first]
+  if (!roundTrip) {
+    sources.push(await runGrowthTurn(sessionId, memoryReviewTurns.dismiss), await runGrowthTurn(sessionId, memoryReviewTurns.revoke))
+  }
+  const [, second, third] = sources
+  await expectGrowthState({ memoryRequests: sources.length, corrections: 0, lastObservedAt: sources.at(-1).end.time })
   const rows = await readGrowthRows()
-  assert.deepEqual(rows, [first, second, third].map(({ input, end }) => ({
+  assert.deepEqual(rows, sources.map(({ input, end }) => ({
     session_id: sessionId, event_seq: end.seq, event_time: end.time,
     input_seq: input.seq, input_time: input.time, workspace_id: workspaceId, grant_revision: 1, kind: 'memory-request',
   })))
 
-  await restartMemoryReviewRuntime()
-  await waitForMemoryReviewDevice('active:15')
+  if (!roundTrip) {
+    await restartMemoryReviewRuntime()
+    await waitForMemoryReviewDevice('active:15')
+  }
   assert.deepEqual(await readGrowthPending(sessionId), [])
   assert.deepEqual(await readGrowthMemoryWork(), [])
 
@@ -642,12 +731,14 @@ async function verifyIdleConversationMemoryReview(relaunch) {
   memoryReviewStage = 'cold restart on battery and read the same candidate'
   await closeIsolatedElectron(app, { child: app.process() })
   app = settings = undefined
+  if (roundTrip) await exercisePreviousDesktopRollback(roundTrip, sessionId, first, original.id)
   await relaunch({ idleState: 'idle', onBattery: true })
   await waitForBackgroundMode('minimize-to-tray', true)
-  await waitForMemoryReviewDevice('battery')
+  if (!roundTrip) await waitForMemoryReviewDevice('battery')
   await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
   await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
-    .getByText(memoryReviewTurns.revoke.reply, { exact: true }).waitFor({ timeout })
+    .getByText((roundTrip ? memoryReviewTurns.confirm : memoryReviewTurns.revoke).reply, { exact: true }).waitFor({ timeout })
+  if (roundTrip) await verifyRoundTripMemory(roundTrip.legacySessionId, roundTrip.legacyMemory)
   assert.deepEqual(await waitForMemoryReviewState({ enabled: true, revision: 1, pending: 1 }),
     { enabled: true, revision: 1, pending: 1 })
   assert.deepEqual(await currentGrowthCandidate(sessionId, memoryReviewTurns.confirm, first), original)
@@ -667,6 +758,24 @@ async function verifyIdleConversationMemoryReview(relaunch) {
   }, accepted)
   assert.deepEqual(lineage, { sessionId, seq: first.end.seq, time: first.end.time })
   assert.deepEqual(await readGrowthPending(sessionId), [])
+  if (roundTrip) {
+    assert.deepEqual(growthRequests, ['confirm'])
+    assert.deepEqual(modelErrors, [])
+    assert.deepEqual(growthPageErrors, [])
+    assert.deepEqual(roundTrip.launches.map(item => item.stage),
+      ['previous-desktop', 'current-source', 'previous-desktop', 'current-source'])
+    const proofPath = join(temporary, 'evolution-desktop-roundtrip.json')
+    const proof = {
+      passed: true, kind: 'windows-desktop-profile-roundtrip', sourceCommit: roundTrip.sourceCommit,
+      launchOrder: roundTrip.launches, previousArtifact: roundTrip.artifact, databaseSchema: 1,
+      canonicalMemoryRoundTrip: true, pendingReferencePreserved: true,
+      currentStateDigestAfterPreviousWrite: roundTrip.ledgerDigest, oldRuntimeReadExactEvents: true,
+      candidateConfirmedWithExactSource: true, explicitTurns: growthRequests.length, paidRequests: 0,
+    }
+    await writeFile(proofPath, JSON.stringify(proof, null, 2) + '\n')
+    console.log('Windows Desktop profile round-trip evidence', proofPath)
+    return
+  }
 
   memoryReviewStage = 'dismiss the second candidate and advance to the third'
   await allowIdleReview()
@@ -819,6 +928,11 @@ async function verifyConversationGrowthConsent(launch) {
 
 try {
   await Promise.all([home, userData, ...workspaces.map(workspace => workspace.path)].map(path => mkdir(path)))
+  if (previousDesktopPath) {
+    for (const directory of ['profile', 'roaming', 'local', 'documents', 'scratch', 'previous-workspace']) {
+      await mkdir(join(temporary, directory))
+    }
+  }
   await writeFile(join(workspaces[0].path, knowledgeFile), `# 雨燕索引\n\n## CheckoutCatalogBridge\n\n${knowledgePassage}。\n`)
   await new Promise((resolve, reject) => {
     model.once('error', reject)
@@ -829,8 +943,10 @@ try {
   if (verifyConversationMemoryReview) {
     await writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'quit' }))
   }
+  const workspaceIsolation = previousDesktopPath
+    ? `- id: workspace-controller\n  config:\n    documentsDirectory: ${JSON.stringify(join(temporary, 'documents'))}\n` : ''
   await writeFile(join(home, 'cordis.patch.yml'),
-    `- id: ui-settings-account\n  config:\n    step: done\n    completion: skipped\n- id: memory\n  config:\n    suggestAfterTurns: ${!verifyConversationMemoryReview}\n`)
+    `- id: ui-settings-account\n  config:\n    step: done\n    completion: skipped\n- id: memory\n  config:\n    suggestAfterTurns: ${!verifyConversationMemoryReview}\n${workspaceIsolation}`)
   await writeFile(join(home, 'settings.yaml'), JSON.stringify({ 'llm-pi-ai': { providers: {
     'local-search-fixture': { api: 'openai-completions', apiKeyEnv: 'DSH_LOCAL_SEARCH_FIXTURE_KEY',
       baseURL: `http://127.0.0.1:${model.address().port}/v1`, models: [{ id: 'local-search-fixture', name: 'Local Search Fixture' }] },
@@ -839,13 +955,43 @@ try {
   for (const key of Object.keys(env)) {
     if (/^(?:DSH_|DEEPSEEK|OPENAI|ANTHROPIC|BAI_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)|(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)(?:_|$)/iu.test(key)) delete env[key]
   }
-  const launch = async (reviewDevice) => {
-    app = await electron.launch({
-      executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: launchTimeout,
-      env: { ...env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(temporary, 'agents-home'),
-        DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
-        DSH_LOCAL_SEARCH_FIXTURE_KEY: 'synthetic-local-search-key' },
+  if (previousDesktopPath) {
+    for (const key of Object.keys(env)) if (/(?:^|_)(?:ALL|HTTPS?|FTP)_PROXY$/iu.test(key)) delete env[key]
+    Object.assign(env, {
+      USERPROFILE: join(temporary, 'profile'), HOME: join(temporary, 'profile'),
+      APPDATA: join(temporary, 'roaming'), LOCALAPPDATA: join(temporary, 'local'),
+      TEMP: join(temporary, 'scratch'), TMP: join(temporary, 'scratch'), NO_PROXY: '127.0.0.1,localhost',
     })
+  }
+  const launchEnvironment = {
+    ...env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(temporary, previousDesktopPath ? 'agents' : 'agents-home'),
+    DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
+    DSH_LOCAL_SEARCH_FIXTURE_KEY: 'synthetic-local-search-key',
+  }
+  const roundTrip = previousDesktopPath ? {
+    artifact: await inspectEvolutionPreviousDesktop(previousDesktopPath), environment: launchEnvironment, launches: [],
+    sourceCommit: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: resolve(appDir, '../..'), encoding: 'utf8' }).trim(),
+  } : undefined
+  const launch = async (reviewDevice) => {
+    const sourceEntry = join(appDir, 'src/main.mjs')
+    app = await electron.launch({
+      executablePath: electronPath, args: [sourceEntry], cwd: appDir, timeout: launchTimeout, env: launchEnvironment,
+    })
+    if (roundTrip) {
+      const proof = await app.evaluate(({ app }) => ({
+        version: app.getVersion(), packaged: app.isPackaged, appPath: app.getAppPath(), executablePath: process.execPath,
+        userData: app.getPath('userData'), home: process.env.DSH_HOME,
+      }))
+      assert.equal(proof.packaged, false)
+      assert.equal(resolve(proof.home).toLowerCase(), resolve(home).toLowerCase())
+      assert.equal(resolve(proof.userData).toLowerCase(), resolve(userData).toLowerCase())
+      const appLocation = relative(appDir, proof.appPath)
+      assert.ok(appLocation === '' || appLocation === 'src', 'the active Electron entry must resolve to the current source tree')
+      roundTrip.launches.push({
+        stage: 'current-source', ...proof, sourceEntry,
+        sourceEntrySha256: createHash('sha256').update(await readFile(sourceEntry)).digest('hex'),
+      })
+    }
     if (verifyConversationMemoryReview) {
       await setMemoryReviewDeviceState(reviewDevice?.idleState ?? 'active', reviewDevice?.onBattery ?? false)
     }
@@ -856,8 +1002,9 @@ try {
     await page.locator('[data-dsh-frame]').waitFor({ timeout: launchTimeout })
     await dismissRuntimeOnboarding(page)
   }
+  if (roundTrip) await seedPreviousDesktop(roundTrip)
   await launch()
-  if (verifyConversationMemoryReview) await verifyIdleConversationMemoryReview(launch)
+  if (verifyConversationMemoryReview) await verifyIdleConversationMemoryReview(launch, roundTrip)
   else if (verifyConversationGrowth) await verifyConversationGrowthConsent(launch)
   else await verifySearchAndMemory(launch)
 } catch (error) {
