@@ -82,7 +82,10 @@ const RECEIPT_PATH = receiptArgument
   : (process.env.DSH_DESKTOP_E2E_RECEIPT ? resolve(process.env.DSH_DESKTOP_E2E_RECEIPT) : undefined)
 // QA uses isolated data and must also leave the host's link association intact.
 process.env.DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION = '1'
-if (SOURCE_ONLY) delete process.env.DSH_DESKTOP_E2E_EXECUTABLE
+if (SOURCE_ONLY) {
+  process.env.DSH_DESKTOP_E2E_SOURCE = '1'
+  delete process.env.DSH_DESKTOP_E2E_EXECUTABLE
+}
 
 const defaultPackagedExe = resolve(APP_DIR, 'dist', 'win-unpacked', 'DeepSeek Harness Desktop.exe')
 if (!SOURCE_ONLY && !process.env.DSH_DESKTOP_E2E_EXECUTABLE && existsSync(defaultPackagedExe)) {

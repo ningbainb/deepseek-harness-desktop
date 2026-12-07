@@ -83,7 +83,7 @@ async function openSettings(page) {
   await prompt.waitFor({ state: 'visible', timeout: 30_000 })
   const restored = prompt.getByRole('listitem').filter({ hasText: 'Packaged Prompt' })
   if (await restored.count()) await restored.click()
-  return { settings: dock, prompt, memory }
+  return { dock, settings, prompt, memory }
 }
 
 async function closeSettings(settings) {
@@ -324,12 +324,12 @@ try {
   app = first.instance
   const firstSettings = await openSettings(first.page)
   const promptPass = await savePrompt(firstSettings.prompt)
-  if (verifyGrowthShortcut) await pinGrowthShortcut(firstSettings.prompt.page(), first.page)
+  if (verifyGrowthShortcut) await pinGrowthShortcut(firstSettings.settings, first.page)
   await openDockSetting(app, first.page, 'memory')
   const memoryPass = await saveMemory(firstSettings.memory)
   const writtenTasks = await taskLedger(first.page, true)
   assert.equal(writtenTasks.tasks.find(task => task.id === 'sqlite-fixture-task')?.title, 'Restart check')
-  await closeSettings(firstSettings.settings)
+  await closeSettings(firstSettings.dock)
   first.beginClose()
   await app.close()
   app = undefined
@@ -378,7 +378,7 @@ try {
   await savedMemorySection.getByText('0 条', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
   await savedMemorySection.getByText('还没有已保存的记忆。可以新建一条，或确认模型建议。', { exact: true }).waitFor({ state: 'visible', timeout: 15_000 })
   const clearPass = { countZero: true, empty: true }
-  await closeSettings(secondSettings.settings)
+  await closeSettings(secondSettings.dock)
   second.beginClose()
   await app.close()
   app = undefined
@@ -413,7 +413,7 @@ try {
   assert.deepEqual(unexpectedThirdErrors, [], JSON.stringify(third.errors))
   assert.deepEqual(second.errors, [], JSON.stringify(second.errors))
   assert.deepEqual(first.errors, [], JSON.stringify(first.errors))
-  console.log(JSON.stringify({ prompt: promptPass, memory: memoryPass, restart: restartPass, growthShortcut, clear: clearPass, corrupt: { ...corruptPass, expectedUnavailableResponses: expectedCorruptErrors.length }, pageErrorCount: first.errors.length + second.errors.length + unexpectedThirdErrors.length }, null, 2))
+  console.log(JSON.stringify({ mode: sourceMode ? 'source-electron' : 'packaged-electron', prompt: promptPass, memory: memoryPass, restart: restartPass, growthShortcut, clear: clearPass, corrupt: { ...corruptPass, expectedUnavailableResponses: expectedCorruptErrors.length }, pageErrorCount: first.errors.length + second.errors.length + unexpectedThirdErrors.length }, null, 2))
 } finally {
   await app?.close()
   if (process.env.DSH_DESKTOP_KEEP_E2E === '1') console.error(`preserved E2E state: ${temporary}`)
