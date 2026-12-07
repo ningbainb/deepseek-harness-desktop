@@ -18,6 +18,7 @@ afterEach(async () => {
   root = undefined
   controller = undefined
   document.body.replaceChildren()
+  document.documentElement.lang = ''
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -35,6 +36,47 @@ async function mount(initialTask?: TaskRecord) {
   await act(async () => { root!.render(<TaskBoard controller={controller!} />) })
   return { store, saved: () => saved, container }
 }
+
+async function mountFailedSchedule(error: string, ownership: Pick<TaskRecord, 'personalRoutineOwner' | 'projectId'>) {
+  const runId = 'scheduled-run'
+  const { container } = await mount({
+    ...createTask({ title: 'Daily briefing', description: '', prompt: 'Prepare a checklist.' }, 1, 'scheduled-task'),
+    ...ownership,
+    status: 'failed',
+    schedule: { cron: '0 9 * * *', enabled: true, nextRunAt: Date.now() + 86_400_000, lastTriggeredAt: 2,
+      lastFailure: { at: 3, executionKey: runId, message: error } },
+    executions: [{ id: runId, runId, workspaceId: 'workspace', sessionId: undefined, startedAt: 2, endedAt: 3,
+      finishedAt: 3, result: 'failed', error }],
+    runs: [{ runId, workspaceId: 'workspace', startedAt: 2, finishedAt: 3, resultStatus: 'failed',
+      fallbackReason: error, runtimeProviderEvidence: {} }],
+  })
+  return container.querySelector('[role="dialog"]')!
+}
+
+it.each([
+  ['en', 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED',
+    'The shared request allowance was exhausted. This model request was blocked.'],
+  ['zh', 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED', '共享请求额度已用尽，此模型请求已拦截。'],
+  ['en', 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE',
+    'The shared request allowance could not be checked. This model request was blocked.'],
+  ['zh', 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE', '无法核验共享请求额度，此模型请求已拦截。'],
+])('explains a blocked model request in %s (%s)', async (language, code, notice) => {
+  document.documentElement.lang = language
+  const detail = await mountFailedSchedule(`${code}: Host diagnostic`, { personalRoutineOwner: 'local:test' })
+  const execution = detail.querySelector('li[data-result="failed"]')!
+  expect(execution.textContent).toContain(notice)
+  expect(execution.querySelector('button')).toBeNull()
+  expect([...detail.querySelectorAll('p')].some(paragraph => paragraph.textContent?.includes(notice))).toBe(true)
+  expect(detail.textContent).not.toContain(code)
+})
+
+it.each([
+  ['routine provider failure', { personalRoutineOwner: 'local:test' }, 'Routine model was unavailable.'],
+  ['project task failure', { projectId: 'project-a' }, 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED: Project run diagnostic'],
+] as const)('preserves the original error for a %s', async (_label, ownership, error) => {
+  const detail = await mountFailedSchedule(error, ownership)
+  expect(detail.querySelector('li[data-result="failed"]')?.textContent).toContain(error)
+})
 
 it.each(['UTC', 'Asia/Shanghai', undefined])('shows schedule times in the indicated zone (%s)', async timezone => {
   const nextRunAt = Date.now() + 86_400_000

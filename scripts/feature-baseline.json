@@ -531,6 +531,8 @@
         "expired-host-admissions-reconcile-exact-stored-results-without-new-model-dispatch",
         "scheduled-task-settlement-keeps-the-original-terminal-time-across-restart-and-delayed-publication",
         "host-scheduler-uses-the-approved-personal-routine-title-before-model-dispatch",
+        "personal-routines-and-paired-skill-evaluations-share-an-owner-scoped-rolling-request-allowance",
+        "host-personal-routines-reserve-each-sdk-request-before-dispatch-and-retain-reported-usage",
         "task-board-and-desktop-share-scheduled-task-admission-and-isolation",
         "browser-scheduler-honors-skip-and-run-once-after-sleep",
         "task-settlement-and-notifications-follow-the-latest-durable-turn-outcome",

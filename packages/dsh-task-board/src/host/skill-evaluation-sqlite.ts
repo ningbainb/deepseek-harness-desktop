@@ -1,13 +1,36 @@
 import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
 import {
-  evaluationCallCount, evaluationTrial, SKILL_EVALUATION_BUDGET_WINDOW_MS, SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_PAGE_SIZE,
-  SKILL_EVALUATION_REQUEST_LIMIT, type SkillEvaluationBudget, type SkillEvaluationCaseDigest, type SkillEvaluationCommand,
+  evaluationCallCount, evaluationTrial, SKILL_EVALUATION_LEASE_MS, SKILL_EVALUATION_MAX_CASES, SKILL_EVALUATION_PAGE_SIZE,
+  type SkillEvaluationBudget, type SkillEvaluationCaseDigest, type SkillEvaluationCommand,
   type SkillEvaluationHoldout, type SkillEvaluationObservation, type SkillEvaluationPlan, type SkillEvaluationReport, type SkillEvaluationResult,
 } from '../core/skill-evaluation.ts'
+import {
+  BACKGROUND_MODEL_BUDGET_WINDOW_MS, BACKGROUND_MODEL_REQUEST_LIMIT,
+  type RoutineModelBudget, type RoutineModelRequest, type RoutineModelRequestSettlement, type RoutineModelUsage,
+} from '../core/task-scheduler-contract.ts'
 import { transaction } from './private-sqlite.ts'
 import { hasReflectionHoldoutEvidence, readSkillReflection } from './skill-reflection-sqlite.ts'
 
+export type RoutineModelBudgetCommand = { kind: 'admit'; request: RoutineModelRequest }
+  | { kind: 'settle'; result: RoutineModelRequestSettlement }
+
+export type RoutineModelAdmission = Awaited<ReturnType<RoutineModelBudget['admit']>>
+
 type EvaluationRow = Record<string, SQLOutputValue>
+
+function validCounter(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
+function serializeRoutineUsage(usage: RoutineModelUsage | undefined): string | null {
+  if (!usage || !validCounter(usage.inputTokens) || !validCounter(usage.outputTokens)) return null
+  const counters: RoutineModelUsage = { inputTokens: usage.inputTokens, outputTokens: usage.outputTokens }
+  for (const key of ['totalTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'] as const) {
+    const value = usage[key]
+    if (validCounter(value)) counters[key] = value
+  }
+  return JSON.stringify(counters)
+}
 
 function report(row: EvaluationRow, now: number): SkillEvaluationReport {
   const observations = JSON.parse(String(row.observations)) as SkillEvaluationObservation[]
@@ -57,6 +80,14 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
     ) WITHOUT ROWID, STRICT;
     CREATE INDEX IF NOT EXISTS task_skill_evaluation_admissions_recent
       ON task_skill_evaluation_admissions_v1(principal_id, admitted_at);
+    CREATE TABLE IF NOT EXISTS task_routine_model_requests_v1 (
+      principal_id TEXT NOT NULL, id TEXT NOT NULL, execution_key TEXT NOT NULL, session_id TEXT NOT NULL,
+      provider TEXT NOT NULL, model TEXT NOT NULL, admitted_at INTEGER NOT NULL, settled_at INTEGER,
+      outcome TEXT CHECK (outcome IN ('completed', 'truncated', 'failed', 'cancelled')), usage TEXT,
+      PRIMARY KEY (principal_id, id)
+    ) WITHOUT ROWID, STRICT;
+    CREATE INDEX IF NOT EXISTS task_routine_model_requests_recent
+      ON task_routine_model_requests_v1(principal_id, admitted_at);
     CREATE TABLE IF NOT EXISTS task_skill_evaluation_holdouts_v1 (
       principal_id TEXT NOT NULL, name TEXT NOT NULL, baseline_version INTEGER NOT NULL CHECK (baseline_version > 0),
       baseline_digest TEXT NOT NULL CHECK (length(baseline_digest) = 64 AND baseline_digest NOT GLOB '*[^0-9a-f]*'),
@@ -100,10 +131,17 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
   const admit = db.prepare('UPDATE task_skill_evaluations_v1 SET in_flight = ? WHERE principal_id = ? AND id = ?')
   const recordAdmission = db.prepare(`INSERT INTO task_skill_evaluation_admissions_v1
     (principal_id, evaluation_id, ordinal, admitted_at) VALUES (?, ?, ?, ?)`)
+  const routineAttempt = db.prepare('SELECT 1 FROM task_routine_model_requests_v1 WHERE principal_id = ? AND id = ?')
+  const admitRoutine = db.prepare(`INSERT INTO task_routine_model_requests_v1
+    (principal_id, id, execution_key, session_id, provider, model, admitted_at) VALUES (?, ?, ?, ?, ?, ?, ?)`)
+  const settleRoutine = db.prepare(`UPDATE task_routine_model_requests_v1
+    SET settled_at = coalesce(settled_at, ?), outcome = coalesce(outcome, ?), usage = coalesce(usage, ?)
+    WHERE principal_id = ? AND id = ? AND (settled_at IS NULL OR usage IS NULL)`)
   // Old hosts recorded the number of attempted requests in the receipt. Use
   // their lease end as the latest possible admission time for those requests.
   const committed = db.prepare(`SELECT
     (SELECT count(*) FROM task_skill_evaluation_admissions_v1 WHERE principal_id = :principal AND admitted_at > :since)
+    + (SELECT count(*) FROM task_routine_model_requests_v1 WHERE principal_id = :principal AND admitted_at > :since)
     + (SELECT coalesce(sum(max(0, json_array_length(e.observations) + (e.in_flight IS NOT NULL) -
         (SELECT count(*) FROM task_skill_evaluation_admissions_v1 a
           WHERE a.principal_id = e.principal_id AND a.evaluation_id = e.id))), 0)
@@ -113,7 +151,7 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
   const interrupt = db.prepare(`UPDATE task_skill_evaluations_v1 SET status = 'interrupted' WHERE principal_id = ? AND id = ?`)
 
   function committedCalls(principal: string, now: number): number {
-    return Number(committed.get({ principal, since: now - SKILL_EVALUATION_BUDGET_WINDOW_MS })!.requests)
+    return Number(committed.get({ principal, since: now - BACKGROUND_MODEL_BUDGET_WINDOW_MS })!.requests)
   }
 
   function budget(principal: string, now: number, active?: EvaluationRow): SkillEvaluationBudget {
@@ -123,11 +161,27 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
       const { plan, observations } = report(active, now)
       reserved = Math.max(0, plannedCalls(plan) - observations.length - Number(active.in_flight !== null))
     }
-    const remaining = Math.max(0, SKILL_EVALUATION_REQUEST_LIMIT - committedCalls(principal, now) - reserved)
-    return { limit: SKILL_EVALUATION_REQUEST_LIMIT, remaining, windowMs: SKILL_EVALUATION_BUDGET_WINDOW_MS }
+    const remaining = Math.max(0, BACKGROUND_MODEL_REQUEST_LIMIT - committedCalls(principal, now) - reserved)
+    return { limit: BACKGROUND_MODEL_REQUEST_LIMIT, remaining, windowMs: BACKGROUND_MODEL_BUDGET_WINDOW_MS }
   }
 
-  return (principal: string, now: number, command: SkillEvaluationCommand): SkillEvaluationResult => {
+  function routineModelBudget(principal: string, now: number, command: RoutineModelBudgetCommand): RoutineModelAdmission | void {
+    return transaction(db, () => {
+      if (command.kind === 'settle') {
+        const { id, outcome, usage } = command.result
+        settleRoutine.run(now, outcome, serializeRoutineUsage(usage), principal, id)
+        return
+      }
+      const { id, executionKey, sessionId, provider, model } = command.request
+      // A recorded attempt stays a replay barrier after it ages out of the budget.
+      if (routineAttempt.get(principal, id)) return 'unavailable'
+      if (budget(principal, now, running.get(principal)).remaining === 0) return 'exhausted'
+      admitRoutine.run(principal, id, executionKey, sessionId, provider, model, now)
+      return 'admitted'
+    })
+  }
+
+  function skillEvaluations(principal: string, now: number, command: SkillEvaluationCommand): SkillEvaluationResult {
     if (command.kind === 'get-holdout') {
       const saved = suite.get(principal, command.name, command.baselineVersion)
       return { kind: 'holdout', holdout: saved ? frozenHoldout(saved) : null }
@@ -206,7 +260,7 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
       if (command.kind === 'dispatch') {
         if (current.status !== 'running' || command.ordinal !== ordinal || row.in_flight !== null || ordinal >= count) return { kind: 'conflict' }
         // A clock correction can return earlier admissions to the rolling window.
-        if (committedCalls(principal, now) >= SKILL_EVALUATION_REQUEST_LIMIT) {
+        if (committedCalls(principal, now) >= BACKGROUND_MODEL_REQUEST_LIMIT) {
           interrupt.run(principal, id)
           return { kind: 'report', report: { ...current, status: 'interrupted' } }
         }
@@ -225,4 +279,6 @@ export function openSkillEvaluationsSqlite(db: DatabaseSync) {
       return { kind: 'report', report: { ...current, status, observations, unsettled: observations.some(item => !item.usage) } }
     })
   }
+
+  return { skillEvaluations, routineModelBudget }
 }

@@ -6,6 +6,8 @@ import type {} from '@deepseek-ai/dsh-session-persistence'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { createDesktopTaskBoardHostScheduleRunner } from './background-scheduler-runner.ts'
+import { installRoutineModelBudgetGate } from './routine-model-budget.ts'
+import type { RoutineModelBudgetSource } from './task-scheduler-contract.ts'
 import { registerFolderWatcher } from './folder-watch-tool.ts'
 import { registerWebChangeWatcher } from './web-change-watch-tool.ts'
 import { createWebChangeTransport, subscribeWebWatchTick } from './web-change-watch-transport.ts'
@@ -117,6 +119,10 @@ export function apply(ctx: Context): void {
   // Desktop's default quit behavior retain the browser-side scheduler.
   if (process.env.DSH_DESKTOP_BACKGROUND_AUTOMATION === '1') {
     ctx.inject(['agents', 'agentDefaultModel', 'sessions', 'sessionPersistence', 'sessionQuery', 'workspaceRegistry'], (schedulerCtx) => {
+      const trackRoutineBudget = installRoutineModelBudgetGate(schedulerCtx, owner => {
+        const budget = schedulerCtx.get('taskBoardRoutineModelBudget' as never, false) as RoutineModelBudgetSource | undefined
+        return budget?.(owner)
+      })
       const runner = createDesktopTaskBoardHostScheduleRunner({
         agents: schedulerCtx.agents,
         defaultModel: schedulerCtx.agentDefaultModel,
@@ -128,6 +134,7 @@ export function apply(ctx: Context): void {
         canReviewOnDevice: schedulerCtx.get('desktopReviewDeviceGate'),
         personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),
         preparePersonalPrompt: (selection, prompt) => preparePersonalRoutinePrompt(schedulerCtx, selection, prompt),
+        trackRoutineBudget,
       })
       return schedulerCtx.provide('taskBoardHostScheduleRunner', runner)
     })

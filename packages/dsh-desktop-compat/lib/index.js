@@ -26,6 +26,8 @@ import { scopeParentOf } from "@deepseek-ai/dsh-scope";
 //#region src/task-scheduler-contract.ts
 /** The task execution fields and decision shared by Host and browser scheduling. */
 const EFFECTIVE_ISOLATION_MODES = ["shared-workspace", "git-worktree"];
+const PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED = "PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED";
+const PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE = "PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE";
 function isIsolationMode(value) {
 	return value === "inherit" || isHostSchedulerIsolationMode(value);
 }
@@ -43,6 +45,130 @@ function canHostSchedulerOwnTask(ownership, task, project) {
 	if (ownership.requiresPrompt && task.prompt.trim() === "") return false;
 	if (task.isolationMode !== void 0 && !isIsolationMode(task.isolationMode)) return false;
 	return ownership.supportedIsolationModes.includes(effectiveScheduledTaskIsolation(task, project));
+}
+//#endregion
+//#region src/routine-model-budget.ts
+const cancelled = {
+	code: "ABORTED",
+	message: "Personal routine model request was cancelled."
+};
+const unavailable = {
+	code: PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE,
+	message: "Personal routine model request accounting is unavailable."
+};
+const exhausted = {
+	code: PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED,
+	message: "Personal routine model request allowance is exhausted."
+};
+function isRoutineModelBudgetFailure(code) {
+	return code === exhausted.code || code === unavailable.code;
+}
+function finishDenied(failure, signal) {
+	return {
+		type: "finish",
+		reason: signal?.aborted ? {
+			kind: "aborted",
+			failure: cancelled
+		} : {
+			kind: "error",
+			failure
+		}
+	};
+}
+function finishOutcome(reason, signal) {
+	if (signal?.aborted || reason.kind === "aborted") return "cancelled";
+	if (reason.kind === "error") return "failed";
+	return reason.kind === "max-tokens" ? "truncated" : "completed";
+}
+/** Reserve one durable allowance slot before the official SDK dispatches a tracked routine request. */
+function installRoutineModelBudgetGate(ctx, resolve) {
+	const sessions = /* @__PURE__ */ new Map();
+	const readBudget = (owner) => {
+		try {
+			return resolve(owner);
+		} catch {
+			return;
+		}
+	};
+	ctx.on("llm/stream", async function* (request, next) {
+		const { sessionId, signal, provider, model } = request;
+		const tracked = sessionId === void 0 ? void 0 : sessions.get(sessionId);
+		if (sessionId === void 0 || tracked === void 0) {
+			yield* next();
+			return;
+		}
+		if (signal?.aborted) {
+			yield finishDenied(unavailable, signal);
+			return;
+		}
+		const { owner, executionKey } = tracked;
+		const id = createHash("sha256").update(JSON.stringify([
+			executionKey,
+			sessionId,
+			tracked.nextAttempt++
+		])).digest("hex");
+		const budget = readBudget(owner);
+		let admission = "unavailable";
+		try {
+			if (budget !== void 0) admission = await budget.admit({
+				id,
+				executionKey,
+				sessionId,
+				provider,
+				model
+			});
+		} catch {}
+		if (admission !== "admitted" || budget === void 0) {
+			yield finishDenied(admission === "exhausted" ? exhausted : unavailable, signal);
+			return;
+		}
+		let usage;
+		let settled = false;
+		const settle = async (outcome) => {
+			if (settled) return;
+			settled = true;
+			try {
+				await budget.settle({
+					id,
+					outcome,
+					...usage === void 0 ? {} : { usage }
+				});
+			} catch {
+				ctx.logger?.warn?.("dsh-desktop-compat: personal routine model request settlement unavailable");
+			}
+		};
+		let unfinished = "cancelled";
+		try {
+			if (signal?.aborted || sessions.get(sessionId) !== tracked) {
+				await settle("cancelled");
+				yield finishDenied(unavailable, signal);
+				return;
+			}
+			for await (const chunk of next()) {
+				if (chunk.type === "usage") usage = { ...chunk.usage };
+				if (chunk.type === "finish") await settle(finishOutcome(chunk.reason, signal));
+				yield chunk;
+			}
+			unfinished = "failed";
+		} catch (error) {
+			unfinished = "failed";
+			throw error;
+		} finally {
+			await settle(signal?.aborted ? "cancelled" : unfinished);
+		}
+	}, { global: true });
+	return (owner, sessionId, executionKey) => {
+		if (sessions.has(sessionId) || readBudget(owner) === void 0) return void 0;
+		const tracked = {
+			owner,
+			executionKey,
+			nextAttempt: 0
+		};
+		sessions.set(sessionId, tracked);
+		return () => {
+			if (sessions.get(sessionId) === tracked) sessions.delete(sessionId);
+		};
+	};
 }
 //#endregion
 //#region src/background-scheduler-runner.ts
@@ -224,12 +350,15 @@ function completeRun(input, sessionId, workspaceId, outcome, finishedAt, error, 
 		...error === void 0 ? {} : { fallbackReason: error }
 	};
 }
+function formatTurnError(input, failure) {
+	return input.task.personalRoutineOwner !== void 0 && isRoutineModelBudgetFailure(failure.code) ? failure.code : `${failure.code}: ${failure.message}`.slice(0, 500);
+}
 function settleTurn(input, sessionId, workspaceId, now, terminal, state, sessionCwdVerified = true) {
 	const reason = terminal?.data.reason;
 	const observedAt = Math.max(input.run.startedAt, now());
 	const finishedAt = terminal && Number.isSafeInteger(terminal.time) && terminal.time >= input.run.startedAt && terminal.time <= observedAt ? terminal.time : observedAt;
 	const outcome = state === "cancelled" ? "cancelled" : state === "unrecorded" && reason?.kind === "completed" ? "failed" : terminalOutcome(reason);
-	const error = outcome !== "failed" ? void 0 : reason?.kind === "error" ? `${reason.error.code}: ${reason.error.message}`.slice(0, 500) : reason?.kind === "completed" ? "scheduled turn ended without recording its user message" : `scheduled turn ended with ${reason?.kind ?? "no terminal outcome"}`;
+	const error = outcome !== "failed" ? void 0 : reason?.kind === "error" ? formatTurnError(input, reason.error) : reason?.kind === "completed" ? "scheduled turn ended without recording its user message" : `scheduled turn ended with ${reason?.kind ?? "no terminal outcome"}`;
 	return {
 		kind: "settled",
 		outcome,
@@ -338,7 +467,8 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 		},
 		async run(input) {
 			const project = input.project;
-			const personal = input.task.personalRoutineOwner !== void 0;
+			const personalOwner = input.task.personalRoutineOwner;
+			const personal = personalOwner !== void 0;
 			const approvedPrompt = input.task.prompt.trim();
 			if (!canHostSchedulerOwnTask(taskOwnership, input.task, project)) {
 				if (!personal && project === void 0) return failure$2(input, "scheduled task has no registered Desktop project");
@@ -351,6 +481,7 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 			if (!workspace) return failure$2(input, personal ? "personal routine workspace is unavailable" : "scheduled task workspace directory is unavailable");
 			let handle;
 			let savedSession;
+			let releaseRoutineBudget;
 			try {
 				const sessionId = sessionIdForExecutionKey(input.executionKey, createSessionId);
 				const messageId = MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey));
@@ -384,6 +515,12 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 				if (AUTOMATION_RESTRICTED_PROVIDERS.has(provider)) return failure$2(input, `provider "${provider}" is not permitted for unattended background scheduling`);
 				const prompt = personal && options.preparePersonalPrompt !== void 0 ? options.preparePersonalPrompt(selection, approvedPrompt) : approvedPrompt;
 				if (prompt === void 0) return failure$2(input, "personal routine prompt was blocked by the outbound privacy policy");
+				if (personalOwner !== void 0 && options.trackRoutineBudget !== void 0) {
+					try {
+						releaseRoutineBudget = options.trackRoutineBudget(personalOwner, sessionId, input.executionKey);
+					} catch {}
+					if (releaseRoutineBudget === void 0) throw new Error(PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE);
+				}
 				const agentOptions = {
 					provider: selection.provider,
 					model: selection.model,
@@ -414,6 +551,7 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 							kind: "deny",
 							reason
 						}), { prepend: true });
+						if (releaseRoutineBudget !== void 0) agentCtx.on("agent/request-error", async ({ failure }, next) => isRoutineModelBudgetFailure(failure.code) ? void 0 : next(), { prepend: true });
 					}
 					return { commit: () => assertReadyToSubmit(agent) };
 				};
@@ -469,6 +607,7 @@ function createDesktopTaskBoardHostScheduleRunner(options) {
 				};
 			} finally {
 				await handle?.dispose().catch(() => {});
+				releaseRoutineBudget?.();
 			}
 		}
 	});
@@ -14089,6 +14228,9 @@ function apply(ctx) {
 			"sessionQuery",
 			"workspaceRegistry"
 		], (schedulerCtx) => {
+			const trackRoutineBudget = installRoutineModelBudgetGate(schedulerCtx, (owner) => {
+				return schedulerCtx.get("taskBoardRoutineModelBudget", false)?.(owner);
+			});
 			const runner = createDesktopTaskBoardHostScheduleRunner({
 				agents: schedulerCtx.agents,
 				defaultModel: schedulerCtx.agentDefaultModel,
@@ -14099,7 +14241,8 @@ function apply(ctx) {
 				workspaceRegistry: schedulerCtx.workspaceRegistry,
 				canReviewOnDevice: schedulerCtx.get("desktopReviewDeviceGate"),
 				personalWorkspace: createPersonalRoutineWorkspaceResolver(schedulerCtx),
-				preparePersonalPrompt: (selection, prompt) => preparePersonalRoutinePrompt(schedulerCtx, selection, prompt)
+				preparePersonalPrompt: (selection, prompt) => preparePersonalRoutinePrompt(schedulerCtx, selection, prompt),
+				trackRoutineBudget
 			});
 			return schedulerCtx.provide("taskBoardHostScheduleRunner", runner);
 		});

@@ -5,6 +5,42 @@ export type HostSchedulerIsolationMode = (typeof EFFECTIVE_ISOLATION_MODES)[numb
 export type IsolationMode = 'inherit' | HostSchedulerIsolationMode
 export type TaskExecutionOutcome = 'succeeded' | 'failed' | 'cancelled'
 
+/** Rolling request allowance shared by personal routines and skill evaluations. */
+export const BACKGROUND_MODEL_REQUEST_LIMIT = 48
+export const BACKGROUND_MODEL_BUDGET_WINDOW_MS = 24 * 60 * 60_000
+export const PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED = 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED'
+export const PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE = 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE'
+
+export interface RoutineModelRequest {
+  id: string
+  executionKey: string
+  sessionId: string
+  provider: string
+  model: string
+}
+
+export interface RoutineModelUsage {
+  inputTokens: number
+  outputTokens: number
+  totalTokens?: number
+  cacheReadTokens?: number
+  cacheWriteTokens?: number
+  reasoningTokens?: number
+}
+
+export interface RoutineModelRequestSettlement {
+  id: string
+  outcome: 'completed' | 'truncated' | 'failed' | 'cancelled'
+  usage?: RoutineModelUsage
+}
+
+export interface RoutineModelBudget {
+  admit(request: RoutineModelRequest): Promise<'admitted' | 'exhausted' | 'unavailable'>
+  settle(result: RoutineModelRequestSettlement): Promise<void>
+}
+
+export type RoutineModelBudgetSource = (owner: string) => RoutineModelBudget | undefined
+
 export interface ScheduledTask {
   /** The prompt sent to the runtime. */
   prompt: string

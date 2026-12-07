@@ -10,7 +10,7 @@ import type { RunFeedbackSource } from './run-feedback-source.ts'
 import { openRunFeedbackSqlite } from './run-feedback-sqlite.ts'
 import { openSkillAutomationSqlite } from './skill-automation-sqlite.ts'
 import { openSkillCandidatesSqlite } from './skill-candidates-sqlite.ts'
-import { openSkillEvaluationsSqlite } from './skill-evaluation-sqlite.ts'
+import { openSkillEvaluationsSqlite, type RoutineModelBudgetCommand } from './skill-evaluation-sqlite.ts'
 import { openSkillOpportunitiesSqlite, type ReadSkillDistillation } from './skill-opportunities-sqlite.ts'
 import { openSkillReleasesSqlite } from './skill-releases-sqlite.ts'
 
@@ -34,7 +34,7 @@ export function openSqliteEndpoint({ path }: { path: string }) {
       const findSkillOpportunity = openSkillOpportunitiesSqlite(db)
       const readDistillation: ReadSkillDistillation = (principal, taskId, revision, now) =>
         feedback.review.distillation(principal, taskId, revision, now, findSkillOpportunity)
-      return { feedback, skillCandidates, skillEvaluations: openSkillEvaluationsSqlite(db),
+      return { feedback, skillCandidates, ...openSkillEvaluationsSqlite(db),
         skillReleases: openSkillReleasesSqlite(db), findSkillOpportunity, readDistillation,
         skillAutomation: openSkillAutomationSqlite(db, readDistillation) }
     })
@@ -44,15 +44,14 @@ export function openSqliteEndpoint({ path }: { path: string }) {
 
 function makeLedgerEndpoint(
   db: ReturnType<typeof openPrivateSqlite>,
-  { feedback, skillCandidates, skillEvaluations, skillReleases, findSkillOpportunity, readDistillation, skillAutomation }: {
+  { feedback, skillCandidates, skillEvaluations, routineModelBudget, skillReleases, findSkillOpportunity, readDistillation, skillAutomation }: {
     feedback: ReturnType<typeof openRunFeedbackSqlite>
     skillCandidates: ReturnType<typeof openSkillCandidatesSqlite>
-    skillEvaluations: ReturnType<typeof openSkillEvaluationsSqlite>
     skillReleases: ReturnType<typeof openSkillReleasesSqlite>
     findSkillOpportunity: ReturnType<typeof openSkillOpportunitiesSqlite>
     readDistillation: ReadSkillDistillation
     skillAutomation: ReturnType<typeof openSkillAutomationSqlite>
-  },
+  } & ReturnType<typeof openSkillEvaluationsSqlite>,
 ) {
   const readMetadata = db.prepare('SELECT revision, fields FROM ledger WHERE id = 1')
   const ordered = db.prepare('SELECT payload FROM ledger_rows WHERE kind = ? ORDER BY position')
@@ -117,6 +116,10 @@ function makeLedgerEndpoint(
       if (operation === 'skill-evaluations') {
         const [principal, now, command] = args as [string, number, SkillEvaluationCommand]
         return skillEvaluations(principal, now, command)
+      }
+      if (operation === 'routine-model-budget') {
+        const [principal, now, command] = args as [string, number, RoutineModelBudgetCommand]
+        return routineModelBudget(principal, now, command)
       }
       if (operation === 'skill-releases') {
         const [principal, now, command] = args as [string, number, SkillReleaseCommand]

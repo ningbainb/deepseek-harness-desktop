@@ -14,16 +14,18 @@ import { relative } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { installModelSelection, type Agent, type AgentRegistry, type AgentSetup } from '@deepseek-ai/dsh-agent'
 import type { AgentDefaultModelConfig } from '@deepseek-ai/dsh-agent-default-model'
-import { freezeMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh-llm'
+import { freezeMessage, MessageId, type LlmFailure, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { SessionId, type SessionEvent, type SessionHeader, type SessionStore, type TurnEndReason } from '@deepseek-ai/dsh-session'
 import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import type { SessionTitleService } from '@deepseek-ai/dsh-session-title'
 import type { WorkspaceId, WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
 import { manageQueuedTurnsExplicitly, recoverQueuedTurns } from './recovery.ts'
+import { isRoutineModelBudgetFailure, type TrackRoutineModelBudget } from './routine-model-budget.ts'
 import {
   canHostSchedulerOwnTask,
   effectiveScheduledTaskIsolation,
+  PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE,
   type HostSchedulerTaskOwnership,
   type ScheduledProject,
   type TaskExecutionOutcome,
@@ -95,6 +97,7 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
   /** Resolve only an authorized profile owner to the dedicated routine workspace. */
   personalWorkspace?: (owner: string) => Promise<{ id: string; path: string } | undefined>
   preparePersonalPrompt?: (selection: { provider: string; model: string }, prompt: string) => string | undefined
+  trackRoutineBudget?: TrackRoutineModelBudget
   now?: () => number
   createSessionId?: (executionKey: string) => string
   availableMemory?: () => number
@@ -305,6 +308,12 @@ function completeRun(
   }
 }
 
+function formatTurnError(input: DesktopScheduledRunInput, failure: LlmFailure): string {
+  return input.task.personalRoutineOwner !== undefined && isRoutineModelBudgetFailure(failure.code)
+    ? failure.code
+    : `${failure.code}: ${failure.message}`.slice(0, 500)
+}
+
 function settleTurn(
   input: DesktopScheduledRunInput,
   sessionId: string,
@@ -322,7 +331,7 @@ function settleTurn(
   const outcome = state === 'cancelled' ? 'cancelled'
     : state === 'unrecorded' && reason?.kind === 'completed' ? 'failed' : terminalOutcome(reason)
   const error = outcome !== 'failed' ? undefined
-    : reason?.kind === 'error' ? `${reason.error.code}: ${reason.error.message}`.slice(0, 500)
+    : reason?.kind === 'error' ? formatTurnError(input, reason.error)
     : reason?.kind === 'completed' ? 'scheduled turn ended without recording its user message'
     : `scheduled turn ended with ${reason?.kind ?? 'no terminal outcome'}`
   return {
@@ -454,7 +463,8 @@ export function createDesktopTaskBoardHostScheduleRunner(
     },
     async run(input: DesktopScheduledRunInput): Promise<DesktopScheduledRunResult> {
       const project = input.project
-      const personal = input.task.personalRoutineOwner !== undefined
+      const personalOwner = input.task.personalRoutineOwner
+      const personal = personalOwner !== undefined
       const approvedPrompt = input.task.prompt.trim()
       if (!canHostSchedulerOwnTask(taskOwnership, input.task, project)) {
         if (!personal && project === undefined) return failure(input, 'scheduled task has no registered Desktop project')
@@ -473,6 +483,7 @@ export function createDesktopTaskBoardHostScheduleRunner(
 
       let handle: Awaited<ReturnType<AgentRegistry['create']>> | undefined
       let savedSession: SessionId | undefined
+      let releaseRoutineBudget: (() => void) | undefined
       try {
         const sessionId = sessionIdForExecutionKey(input.executionKey, createSessionId)
         const messageId = MessageId(SCHEDULED_MESSAGE_PREFIX + executionDigest(input.executionKey))
@@ -521,6 +532,10 @@ export function createDesktopTaskBoardHostScheduleRunner(
           ? options.preparePersonalPrompt(selection, approvedPrompt)
           : approvedPrompt
         if (prompt === undefined) return failure(input, 'personal routine prompt was blocked by the outbound privacy policy')
+        if (personalOwner !== undefined && options.trackRoutineBudget !== undefined) {
+          try { releaseRoutineBudget = options.trackRoutineBudget(personalOwner, sessionId, input.executionKey) } catch { /* Accounting is unavailable. */ }
+          if (releaseRoutineBudget === undefined) throw new Error(PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE)
+        }
 
         const agentOptions = {
           provider: selection.provider,
@@ -559,6 +574,11 @@ export function createDesktopTaskBoardHostScheduleRunner(
             agentCtx.tools.restrict({ allow: [] })
             agentCtx.tools.guard(() => reason)
             agentCtx.on('tools/pre-execute', async () => ({ kind: 'deny', reason }), { prepend: true })
+            if (releaseRoutineBudget !== undefined) {
+              // A provider's always-retry policy must stop at an accounting denial.
+              agentCtx.on('agent/request-error', async ({ failure }, next) =>
+                isRoutineModelBudgetFailure(failure.code) ? undefined : next(), { prepend: true })
+            }
           }
           // Reject before publication so the SDK can unwind with the original inbox intact.
           return { commit: () => assertReadyToSubmit(agent) }
@@ -626,6 +646,7 @@ export function createDesktopTaskBoardHostScheduleRunner(
         // available through DSH's normal session persistence without retaining
         // an idle Agent instance for every cron occurrence.
         await handle?.dispose().catch(() => {})
+        releaseRoutineBudget?.()
       }
     },
   })

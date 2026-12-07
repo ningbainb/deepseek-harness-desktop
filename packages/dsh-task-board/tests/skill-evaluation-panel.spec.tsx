@@ -19,9 +19,9 @@ afterEach(async () => {
 })
 
 it.each([
-  ['zh', '评测请求剩余 1 / 48 次', '此评测需要 2 次请求，当前剩余 1 次。'],
-  ['en', '1 of 48 evaluation requests available', 'This evaluation needs 2 requests. You have 1 available.'],
-])('shows the owner allowance and budget denial in %s', async (language, available, denied) => {
+  ['zh', '评测请求剩余 1 / 48 次', '技能评测与个人例行任务共用此额度。', '此评测需要 2 次请求，当前剩余 1 次。'],
+  ['en', '1 of 48 evaluation requests available', 'Skill evaluations and personal routines share this allowance.', 'This evaluation needs 2 requests. You have 1 available.'],
+])('shows the shared allowance and budget denial in %s', async (language, available, scope, denied) => {
   document.documentElement.lang = language
   const budget = { limit: 48, remaining: 1, windowMs: 86_400_000 }
   vi.stubGlobal('fetch', async (url: string, options?: RequestInit) => {
@@ -59,6 +59,7 @@ it.each([
   await act(async () => { document.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click() })
   await act(async () => { document.querySelector<HTMLButtonElement>('button[type="submit"]')!.click() })
   expect(document.body.textContent).toContain(available)
+  expect(document.body.textContent).toContain(scope)
   expect(document.querySelector('[role="alert"]')?.textContent).toBe(denied)
   expect(onEvaluated).not.toHaveBeenCalled()
 })

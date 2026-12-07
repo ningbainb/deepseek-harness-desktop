@@ -350,7 +350,8 @@ const CORE_SUITES = [
   }, {
     name: 'Personal Routines, Native Folder Rules and Webpage Monitoring',
     script: 'scripts/verify-background-tools.mjs',
-    args: [],
+    args: SOURCE_ONLY || IS_FULL ? ['--verify-routine-execution'] : [],
+    durationHint: SOURCE_ONLY || IS_FULL ? 125 : undefined,
   }, {
     name: 'Task Board User Result Review and Restart',
     script: 'scripts/verify-task-run-feedback.mjs',

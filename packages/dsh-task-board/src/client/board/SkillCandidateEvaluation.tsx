@@ -362,9 +362,12 @@ export function SkillCandidateEvaluation({ candidate, release, onEvaluated, onRe
         {!freezeMode && <p className={css.fieldHint}>{t(calendar ? 'skillEvaluation.calendarConsent' : 'skillEvaluation.consent', {
           calls: String(evaluationCallCount(cases.length, repetitions)), tokens: String(SKILL_EVALUATION_MAX_OUTPUT_TOKENS),
         })}</p>}
-        {!freezeMode && budget && <p className={css.fieldHint}>{t('skillEvaluation.budget', {
-          limit: String(budget.limit), remaining: String(budget.remaining), hours: String(budget.windowMs / 3_600_000),
-        })}</p>}
+        {!freezeMode && budget && <>
+          <p className={css.fieldHint}>{t('skillEvaluation.budget', {
+            limit: String(budget.limit), remaining: String(budget.remaining), hours: String(budget.windowMs / 3_600_000),
+          })}</p>
+          <p className={css.fieldHint}>{t('skillEvaluation.budgetScope')}</p>
+        </>}
         <label className={css.fieldHint}>
           <input type="checkbox" checked={approved} disabled={active || (!freezeMode && !model) || !caseReady}
             onChange={event => setApproval(event.target.checked ? approvalScope : undefined)} />{' '}

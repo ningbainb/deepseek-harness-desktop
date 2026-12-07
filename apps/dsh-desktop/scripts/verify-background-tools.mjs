@@ -3,12 +3,14 @@ import { glob, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile 
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as delay } from 'node:timers/promises'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 import { createFixtureWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
+import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
@@ -32,6 +34,7 @@ const routineTool = 'schedule_personal_routine'
 const folderTool = 'watcher_folder_rule'
 const webTool = 'watcher_webpage_rule'
 const routine = { title: 'Fixture daily summary', prompt: 'Write a short synthetic morning summary.', time: '', timezone: 'UTC' }
+const routineUsage = { prompt_tokens: 11, completion_tokens: 6, total_tokens: 17 }
 const folders = { action: 'create', source: 'incoming', archive: 'archive' }
 const web = { action: 'create', url: 'https://example.invalid/status', intervalMinutes: 60 }
 const blocked = /rejected|denied|not approved/u
@@ -53,15 +56,8 @@ const attempts = [
   { id: 'folder-collision', tool: folderTool, args: { action: 'list' } },
 ]
 
-function send(res, delta, finish) {
-  res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache' })
-  for (const [part, reason] of [[delta, null], [{}, finish]]) {
-    res.write('data: ' + JSON.stringify({
-      id: provider, object: 'chat.completion.chunk', model: provider, created: 0,
-      choices: [{ index: 0, delta: part, finish_reason: reason }],
-    }) + '\n\n')
-  }
-  res.end('data: [DONE]\n\n')
+function send(res, delta, finish, usage) {
+  writeFixtureCompletion(res, { id: provider, model: provider }, delta, finish, usage)
 }
 
 function verifyResult(id, text) {
@@ -111,7 +107,7 @@ const server = createServer(async (req, res) => {
         return send(res, { role: 'assistant', content: 'Routine fixture title' }, 'stop')
       }
       routineRequests += 1
-      return send(res, { role: 'assistant', content: 'Verified scheduled routine output.' }, 'stop')
+      return send(res, { role: 'assistant', content: 'Verified scheduled routine output.' }, 'stop', routineUsage)
     }
     const triggered = attempt && tools.length && body.messages.some(message => message.role === 'user'
       && JSON.stringify(message.content).includes('Run the fixture check ' + attempt.id))
@@ -146,6 +142,33 @@ async function ledgerTask() {
   return result.tasks
 }
 
+function sharedRequestAllowance() {
+  return page.evaluate(async () => {
+    const response = await fetch('/api/dsh-task-board/v3/skill-evaluations?name=fixture-allowance&version=1')
+    if (!response.ok) throw new Error('Model request allowance read failed: ' + response.status)
+    return (await response.json()).budget
+  })
+}
+
+async function verifyRoutineReceipt(task, run) {
+  const paths = await Array.fromAsync(glob('profiles/*/state/task-board/tasks-v3.sqlite', { cwd: home }))
+  assert.equal(paths.length, 1)
+  const db = new DatabaseSync(join(home, paths[0]), { readOnly: true })
+  try {
+    const rows = db.prepare(`SELECT principal_id AS owner, execution_key AS executionKey, provider, model, outcome, usage
+      FROM task_routine_model_requests_v1 WHERE session_id = ?`).all(run.sessionId)
+    assert.equal(rows.length, 1)
+    const row = rows[0]
+    const usage = JSON.parse(row.usage)
+    assert.deepEqual({ ...row, usage }, {
+      owner: task.personalRoutineOwner, executionKey: run.runId,
+      provider, model: provider, outcome: 'completed',
+      usage: { inputTokens: 11, outputTokens: 6, totalTokens: 17 },
+    })
+    return { provider: row.provider, model: row.model, outcome: row.outcome, usage }
+  } finally { db.close() }
+}
+
 function waitForRoutineState(state, timeout) {
   return watch(waitForAsyncPageFunction(page, async ({ taskId, state }) => {
     const response = await fetch('/api/dsh-task-board/v3')
@@ -156,7 +179,7 @@ function waitForRoutineState(state, timeout) {
   }, { taskId: routineId, state }, { timeout, polling: 1_000 }))
 }
 
-async function verifyScheduledRoutine(initialLease) {
+async function verifyScheduledRoutine(initialLease, before) {
   const task = await waitForRoutineState('settled', 180_000)
   assert.equal(task.runs.length, 1, 'the approved slot must produce one run')
   const [run] = task.runs
@@ -174,9 +197,16 @@ async function verifyScheduledRoutine(initialLease) {
   const execution = task.executions.find(item => item.sessionId === run.sessionId)
   assert.equal(run.finishedAt, terminal.time, 'the run must retain the original session completion time')
   assert.equal(execution?.finishedAt, terminal.time)
+  const after = await sharedRequestAllowance()
+  assert.deepEqual(after, { ...before, remaining: before.remaining - 1 },
+    'exactly one scheduled model request must reduce the allowance shown to skill evaluations')
+  const receipt = await verifyRoutineReceipt(task, run)
   checks.add('routine-executed')
+  checks.add('routine-shares-evaluation-allowance')
+  checks.add('routine-records-reported-usage')
   return { resultStatus: run.resultStatus, executionRequests: routineRequests, automaticTitleRequests: routineTitleRequests,
-    sessionTitle, initialLease, originalCompletionTime: terminal.time, durationMs: terminal.time - run.startedAt }
+    sessionTitle, initialLease, originalCompletionTime: terminal.time, durationMs: terminal.time - run.startedAt,
+    sharedRequestAllowance: { before, after }, receipt }
 }
 
 async function waitForArchive(source, name, contents) {
@@ -252,6 +282,8 @@ try {
   await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: 120_000 })
   await waitForAsyncPageFunction(page, async () => (await window.dshDesktop.getStatus()).background.enabled)
   await dismissFirstRunModelChooserWhenShown(page)
+  const initialAllowance = verifyRoutineExecution ? await sharedRequestAllowance() : undefined
+  if (initialAllowance) assert.deepEqual(initialAllowance, { limit: 48, remaining: 48, windowMs: 86_400_000 })
   const nudge = page.locator('#dsh-extension-dock-nudge button')
   if (await nudge.isVisible()) await nudge.click()
   const workspaceId = await createFixtureWorkspace(page, workspace)
@@ -306,9 +338,9 @@ try {
     }
   }
   await restoreFolderRule()
-  const scheduledRoutine = verifyRoutineExecution ? await verifyScheduledRoutine(initialLease) : undefined
+  const scheduledRoutine = verifyRoutineExecution ? await verifyScheduledRoutine(initialLease, initialAllowance) : undefined
   assert.deepEqual([...checks], [...attempts.map(check => check.id), 'folder-state-restore',
-    ...(verifyRoutineExecution ? ['routine-executed'] : [])])
+    ...(verifyRoutineExecution ? ['routine-executed', 'routine-shares-evaluation-allowance', 'routine-records-reported-usage'] : [])])
   console.log(JSON.stringify({ passed: true, mode: 'source-electron', checks: [...checks], scheduledRoutine }))
 } catch (error) {
   console.error('Background tools fixture stage ' + (attempt?.id ?? 'startup'))

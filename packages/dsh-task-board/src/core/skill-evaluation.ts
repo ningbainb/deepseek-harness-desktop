@@ -1,6 +1,7 @@
 import { isSkillDraftName } from './skill-candidates.ts'
 import { expectedCalendarEvaluationOutput, parseCalendarEvaluationEvents } from './skill-calendar-evaluation.ts'
 import type { SkillReflectionKind, SkillReflectionSuggestion } from './skill-reflection.ts'
+import type { RoutineModelUsage } from './task-scheduler-contract.ts'
 
 export const TASK_SKILL_EVALUATIONS_PATH = '/api/dsh-task-board/v3/skill-evaluations'
 export const SKILL_EVALUATION_MAX_CASES = 4
@@ -12,9 +13,10 @@ export const SKILL_EVALUATION_MAX_OUTPUT_TOKENS = 384
 export const SKILL_EVALUATION_PAGE_SIZE = 6
 export const SKILL_EVALUATION_LEASE_MS = 15 * 60_000
 export const SKILL_EVALUATION_TRIAL_MS = 35_000
-// Allow two full comparisons at the current maximum of 24 requests per run.
-export const SKILL_EVALUATION_REQUEST_LIMIT = 48
-export const SKILL_EVALUATION_BUDGET_WINDOW_MS = 24 * 60 * 60_000
+export {
+  BACKGROUND_MODEL_BUDGET_WINDOW_MS as SKILL_EVALUATION_BUDGET_WINDOW_MS,
+  BACKGROUND_MODEL_REQUEST_LIMIT as SKILL_EVALUATION_REQUEST_LIMIT,
+} from './task-scheduler-contract.ts'
 
 export interface SkillEvaluationCase {
   input: string
@@ -88,14 +90,7 @@ export interface SkillEvaluationPlan {
 export type SkillEvaluationVariant = 'baseline' | 'candidate'
 export type SkillEvaluationOutcome = 'stop' | 'truncated' | 'failed' | 'cancelled'
 
-export interface SkillEvaluationUsage {
-  inputTokens: number
-  outputTokens: number
-  totalTokens?: number
-  cacheReadTokens?: number
-  cacheWriteTokens?: number
-  reasoningTokens?: number
-}
+export interface SkillEvaluationUsage extends RoutineModelUsage {}
 
 export interface SkillEvaluationObservation {
   caseIndex: number

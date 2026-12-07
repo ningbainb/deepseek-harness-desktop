@@ -38,6 +38,7 @@ import { createSkillReleaseSource, privateSkillTrialOwner } from './host/skill-r
 import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-store.ts'
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
 import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
+import type { RoutineModelBudgetSource } from './core/task-scheduler-contract.ts'
 
 /** Order of the announcement section within the tool-guidance band. */
 const SECTION_ORDER = 200
@@ -79,6 +80,7 @@ declare module '@deepseek-ai/cordis' {
      */
     taskBoardHostScheduleRunner?: HostScheduledTaskRunner
     taskBoardPersonalRoutines?: PersonalRoutineService
+    taskBoardRoutineModelBudget?: RoutineModelBudgetSource
   }
 }
 
@@ -183,6 +185,15 @@ export function apply(ctx: Context, config?: LiveConfig): void {
     const feedback = makeTaskBoardRunFeedbackRoute(v3Store, sessionOwner, releaseChanged)
     const owner = () => localScope()?.principalId
     taskReviewOwner = owner
+    const routineBudget: RoutineModelBudgetSource = principal => {
+      const currentOwner = () => owner() === principal ? principal : undefined
+      if (currentOwner() === undefined) return undefined
+      return {
+        admit: request => v3Store.routineModelBudget(currentOwner, { kind: 'admit', request }),
+        settle: result => v3Store.routineModelBudget(() => principal, { kind: 'settle', result }),
+      }
+    }
+    const disposeRoutineBudget = feedbackCtx.provide('taskBoardRoutineModelBudget', routineBudget)
     const skillDraftArchive = () => {
       const builder: unknown = feedbackCtx.get('utilityKitSkillDraftArchive' as never)
       return typeof builder === 'function' ? builder as SkillDraftArchive : undefined
@@ -245,6 +256,7 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       if (taskReviewOwner === owner) taskReviewOwner = undefined
       if (autoDistillWhenIdle === prepareWhenIdle) autoDistillWhenIdle = undefined
       automationLifetime.abort()
+      disposeRoutineBudget()
       for (const dispose of disposers) dispose()
     }
   })

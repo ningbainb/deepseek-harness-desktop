@@ -9,6 +9,7 @@ import type { BoardController } from '../../core/controller.ts'
 import type { Evidence } from '../../core/runs.ts'
 import { isValidCron } from '../../core/schedule.ts'
 import { reviewableExecution } from '../../core/run-feedback.ts'
+import { PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED, PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE } from '../../core/task-scheduler-contract.ts'
 import { MANUAL_STATUSES, type ExecutionRecord, type TaskRecord, type TaskStatus } from '../../core/tasks.ts'
 import { t, type TaskBoardKey } from '../locales.ts'
 import css from '../board.module.css'
@@ -35,9 +36,21 @@ const STATUS_KEY: Record<TaskStatus, TaskBoardKey> = {
   failed: 'board.status.failed',
 }
 
+function routineAllowanceNotice(error: string | undefined, personalRoutine: boolean): string | undefined {
+  if (!personalRoutine || error === undefined) return undefined
+  if (error.startsWith(PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED)) return t('detail.personalRoutine.allowanceExhausted')
+  if (error.startsWith(PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE)) return t('detail.personalRoutine.allowanceUnavailable')
+  return undefined
+}
+
 /** One execution-history row. */
-function ExecutionRow({ execution, onOpen }: { execution: ExecutionRecord; onOpen: (sessionId: string) => void }) {
+function ExecutionRow({ execution, personalRoutine, onOpen }: {
+  execution: ExecutionRecord
+  personalRoutine: boolean
+  onOpen: (sessionId: string) => void
+}) {
   const result = execution.result
+  const error = routineAllowanceNotice(execution.error, personalRoutine) ?? execution.error
   return (
     <li className={css.executionRow} data-result={result}>
       <span className={css.executionBadge} data-result={result}>
@@ -57,8 +70,8 @@ function ExecutionRow({ execution, onOpen }: { execution: ExecutionRecord; onOpe
           {t('detail.viewSession')} ⌁
         </button>
       )}
-      {execution.error !== undefined && execution.error !== '' && (
-        <span className={css.executionError}>{execution.error}</span>
+      {error !== undefined && error !== '' && (
+        <span className={css.executionError}>{error}</span>
       )}
     </li>
   )
@@ -125,6 +138,8 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
       ? t('detail.schedule.dueSoon')
       : formatScheduleTime(nextRunAt, schedule?.timezone)
   const lastLabel = lastTriggeredAt === undefined ? '—' : formatScheduleTime(lastTriggeredAt, schedule?.timezone)
+  const failure = schedule?.lastFailure?.message
+  const failureNotice = routineAllowanceNotice(failure, task.personalRoutineOwner !== undefined) ?? failure
 
   return (
     <section className={css.detailSection}>
@@ -166,9 +181,9 @@ function ScheduleSection({ controller, task }: { controller: BoardController; ta
         {' · '}{t('detail.schedule.lastTriggered')} {lastLabel}
         {schedule?.timezone !== undefined && <>{' · '}{t('detail.schedule.timezone')} {schedule.timezone}</>}
       </p>
-      {schedule?.lastFailure !== undefined && (
+      {failureNotice !== undefined && (
         <p className={css.executionError}>
-          {t('detail.schedule.lastFailure')}: {schedule.lastFailure.message}
+          {t('detail.schedule.lastFailure')}: {failureNotice}
         </p>
       )}
     </section>
@@ -184,7 +199,10 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
   const [latest, setLatest] = useState(task)
   useEffect(() => { setLatest(task) }, [task])
   const current = latest
-  const latestRun = current.runs?.at(-1)
+  const personalRoutine = current.personalRoutineOwner !== undefined
+  const fallbackReason = current.runs?.at(-1)?.fallbackReason
+  // The Host also copies the execution error into the run's fallback reason.
+  const isolationFallback = routineAllowanceNotice(fallbackReason, personalRoutine) === undefined ? fallbackReason : undefined
   const lastExecution = current.executions.at(-1)
   const reviewable = lastExecution === undefined ? undefined : reviewableExecution(lastExecution)
 
@@ -223,8 +241,8 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
             <p className={css.detailText}>
               {current.isolationMode === 'git-worktree' ? t('detail.isolation.worktree') : t('detail.isolation.shared')}
             </p>
-            {latestRun?.fallbackReason !== undefined && (
-              <p className={css.executionError}>{t('detail.isolation.fallback')}: {latestRun.fallbackReason}</p>
+            {isolationFallback !== undefined && (
+              <p className={css.executionError}>{t('detail.isolation.fallback')}: {isolationFallback}</p>
             )}
           </section>
 
@@ -250,6 +268,7 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
                   <ExecutionRow
                     key={execution.id}
                     execution={execution}
+                    personalRoutine={personalRoutine}
                     onOpen={sessionId => { controller.openSession(sessionId) }}
                   />
                 ))}
@@ -286,11 +305,11 @@ export function TaskDetail({ controller, task, evidence, persistence = 'saved' }
         </div>
 
         <footer className={css.detailFooter}>
-          {current.personalRoutineOwner !== undefined && <span className={css.detailMeta}>{t('detail.personalRoutine')}</span>}
+          {personalRoutine && <span className={css.detailMeta}>{t('detail.personalRoutine')}</span>}
           <button
             type="button"
             className={css.primaryButton}
-            disabled={current.personalRoutineOwner !== undefined || running || persistence !== 'saved'}
+            disabled={personalRoutine || running || persistence !== 'saved'}
             onClick={() => {
               // Running kicks off a real agent session; close the detail so
               // the whole board stays visible while the task executes.

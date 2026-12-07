@@ -15,6 +15,7 @@ import type { SessionPersistence } from '@deepseek-ai/dsh-session-persistence';
 import type { SessionQueryEngine } from '@deepseek-ai/dsh-session-query';
 import type { SessionTitleService } from '@deepseek-ai/dsh-session-title';
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace';
+import { type TrackRoutineModelBudget } from './routine-model-budget.ts';
 import { type HostSchedulerTaskOwnership, type ScheduledProject, type TaskExecutionOutcome, type ScheduledTask } from './task-scheduler-contract.ts';
 export interface DesktopScheduledTask extends ScheduledTask {
     title?: string;
@@ -83,6 +84,7 @@ export interface DesktopTaskBoardHostScheduleRunnerOptions {
         provider: string;
         model: string;
     }, prompt: string) => string | undefined;
+    trackRoutineBudget?: TrackRoutineModelBudget;
     now?: () => number;
     createSessionId?: (executionKey: string) => string;
     availableMemory?: () => number;

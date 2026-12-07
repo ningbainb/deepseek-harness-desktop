@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AgentModel, type AgentOptions } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, ReasoningEffortId, type UserMessage } from '@deepseek-ai/dsh-llm'
-import { createScheduledSessionFixture, replayScheduledSessionFixture, type SessionEvent } from './session-sdk-fixture.ts'
+import { createScheduledSessionFixture, replayScheduledSessionFixture, type SessionEvent, type TurnEndReason } from './session-sdk-fixture.ts'
 
-import { createDesktopTaskBoardHostScheduleRunner, sampleMachineCpuBusyRatio } from '../src/background-scheduler-runner.ts'
+import { createDesktopTaskBoardHostScheduleRunner, sampleMachineCpuBusyRatio, type DesktopTaskBoardHostScheduleRunnerOptions } from '../src/background-scheduler-runner.ts'
 import { createQueueRecoveryScheduler } from '../src/recovery.ts'
 
 const input = {
@@ -19,7 +19,7 @@ const input = {
 }
 
 function fixture({
-  reason = { kind: 'completed' },
+  reason = { kind: 'completed' } as TurnEndReason,
   workspace = true,
   workspaceStatus = 'ok',
   model = true,
@@ -44,6 +44,7 @@ function fixture({
   reasoningEffort = undefined as string | undefined,
   personalWorkspace = undefined as ((owner: string) => Promise<{ id: string; path: string } | undefined>) | undefined,
   preparePersonalPrompt = undefined as ((selection: { provider: string; model: string }, prompt: string) => string | undefined) | undefined,
+  trackRoutineBudget = undefined as DesktopTaskBoardHostScheduleRunnerOptions['trackRoutineBudget'],
   existingTitle = undefined as string | undefined,
   titleError = undefined as Error | undefined,
 } = {}) {
@@ -160,6 +161,7 @@ function fixture({
     } as never,
     personalWorkspace,
     preparePersonalPrompt,
+    trackRoutineBudget,
     availableMemory,
     sampleCpuBusyRatio,
     canReviewOnDevice,
@@ -275,6 +277,54 @@ describe('Desktop Task Board Host scheduler runner', () => {
     expect(await runner.canOwnTask({ task, project: input.project })).toBe(false)
     expect(await runner.run({ ...input, project: undefined, task })).toMatchObject({ outcome: 'succeeded', workspaceId: 'routine-workspace' })
     expect(calls.create).toEqual([expect.objectContaining({ meta: { cwd: 'C:\\routines' } })])
+  })
+
+  it.each([false, true])('tracks a personal routine before submission and through disposal (resumed: %s)', async persisted => {
+    const personalWorkspace = async () => ({ id: 'routine-workspace', path: 'C:\\workspace' })
+    const release = vi.fn(() => {
+      expect(calls.flush).toHaveLength(1)
+      expect(calls.dispose).toHaveLength(1)
+    })
+    const trackRoutineBudget = vi.fn(() => {
+      expect(calls.followup).toEqual([])
+      return release
+    })
+    const { calls, runner } = fixture({ personalWorkspace, trackRoutineBudget, persisted, blankHistory: true })
+    const task = { ...input.task, personalRoutineOwner: 'local-owner' }
+
+    expect(await runner.run({ ...input, task, project: undefined })).toMatchObject({ outcome: 'succeeded' })
+    expect(calls.followup).toHaveLength(1)
+    expect(trackRoutineBudget).toHaveBeenCalledExactlyOnceWith('local-owner', 'task-board-session-1', 'schedule-task-1')
+    expect(release).toHaveBeenCalledTimes(1)
+  })
+
+  it('blocks personal routine submission when accounting is unavailable and keeps project runs independent', async () => {
+    const personalWorkspace = async () => ({ id: 'routine-workspace', path: 'C:\\routines' })
+    const trackRoutineBudget = vi.fn(() => undefined)
+    const { calls, runner } = fixture({ personalWorkspace, trackRoutineBudget })
+    const task = { ...input.task, personalRoutineOwner: 'local-owner' }
+
+    expect(await runner.run({ ...input, task, project: undefined })).toMatchObject({
+      outcome: 'failed', error: 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_UNAVAILABLE',
+    })
+    expect(calls.create).toEqual([])
+    expect(calls.followup).toEqual([])
+    expect(await runner.run(input)).toMatchObject({ outcome: 'succeeded' })
+    expect(calls.followup).toHaveLength(1)
+    expect(trackRoutineBudget).toHaveBeenCalledTimes(1)
+  })
+
+  it('preserves the budget denial code when the SDK records a failed personal routine turn', async () => {
+    const code = 'PERSONAL_ROUTINE_REQUEST_ALLOWANCE_EXHAUSTED'
+    const { runner } = fixture({
+      personalWorkspace: async () => ({ id: 'routine-workspace', path: 'C:\\routines' }),
+      trackRoutineBudget: () => () => {},
+      reason: { kind: 'error', error: { code, message: 'Routine request allowance exhausted.' } },
+    })
+    const task = { ...input.task, personalRoutineOwner: 'local-owner' }
+    expect(await runner.run({ ...input, task, project: undefined })).toMatchObject({
+      outcome: 'failed', error: code, run: { fallbackReason: code },
+    })
   })
 
   it('rejects a personal routine with a ledger project even when no Project object resolves', async () => {

@@ -23,8 +23,11 @@ import type { SkillEvaluationCommand, SkillEvaluationResult } from '../core/skil
 import type { SkillReleaseCommand, SkillReleaseResult } from '../core/skill-releases.ts'
 import type { TaskRecord } from '../core/tasks.ts'
 import { emptyRunFeedback, resolveRunFeedbackSource, type RunFeedbackResult } from './run-feedback-source.ts'
+import type { RoutineModelAdmission, RoutineModelBudgetCommand } from './skill-evaluation-sqlite.ts'
 import type { SkillDistillationEvidence } from './skill-opportunities-sqlite.ts'
 import { SqliteWorkerClient } from './sqlite-worker.ts'
+
+export type { RoutineModelBudgetCommand } from './skill-evaluation-sqlite.ts'
 
 export const TASK_BOARD_V3_STATE_RELATIVE_PATH = join('state', 'task-board', 'tasks-v3.json')
 
@@ -332,6 +335,31 @@ export class HostTaskStoreV3 {
     await this.enqueue(async () => {
       if (reviewOwner() !== owner) return
       const resolved = await database.call<SkillEvaluationResult>('skill-evaluations', owner, this.now(), command)
+      if (reviewOwner() === owner) result = resolved
+    })
+    return result
+  }
+
+  async routineModelBudget(
+    reviewOwner: () => string | undefined, command: Extract<RoutineModelBudgetCommand, { kind: 'admit' }>,
+  ): Promise<RoutineModelAdmission>
+  async routineModelBudget(
+    reviewOwner: () => string | undefined, command: Extract<RoutineModelBudgetCommand, { kind: 'settle' }>,
+  ): Promise<void>
+  async routineModelBudget(
+    reviewOwner: () => string | undefined, command: RoutineModelBudgetCommand,
+  ): Promise<RoutineModelAdmission | void> {
+    const database = this.database
+    const owner = reviewOwner()
+    let result: RoutineModelAdmission | void = command.kind === 'admit' ? 'unavailable' : undefined
+    if (database === undefined || owner === undefined) return result
+    await this.enqueue(async () => {
+      if (reviewOwner() !== owner) return
+      const resolved = await database.call<RoutineModelAdmission | void>('routine-model-budget', owner, this.now(), command)
+        .catch(error => {
+          if (command.kind === 'settle') throw error
+          return 'unavailable' as const
+        })
       if (reviewOwner() === owner) result = resolved
     })
     return result
