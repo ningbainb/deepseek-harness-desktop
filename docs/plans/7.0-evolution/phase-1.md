@@ -97,6 +97,8 @@ Community Home 与档案迁移的 28 项 Node 测试通过。Windows 安装程�
 
 `c9332ec6` 的 Windows 解包候选通过实际启动、预设深链和任务看板工作树审查。回执为 `windows-evolution-candidate-smoke-verified-c9332ec6.log`。变更后的安装器审查与复用相关 Node 测试共 34 项通过。
 
+同一轮打包生成 `DeepSeek-Harness-Desktop-Setup-6.2.3-x64.exe`。安装包大小为 397,869,733 字节，SHA-256 为 `6ca4c730fe69f4b02864cf0c6f4a8f4f4490ae213620d333a45569d3bac52356`。标准打包校验、发布清单及可执行文件签名状态复核通过。本地候选未签名，源码早于单字检索修复。回执为 `windows-evolution-setup-c9332ec6.json`，真实覆盖升级和卸载仍待隔离主机验收。
+
 在 Windows 开发工作树加载构建环境，然后可用以下命令运行两项试验。旧版参数指向已核对来源的解包程序。
 
 ```powershell
