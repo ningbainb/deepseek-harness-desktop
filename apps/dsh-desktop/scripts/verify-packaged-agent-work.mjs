@@ -12,6 +12,7 @@ import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 
 import { useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { dismissVisibleStarPrompt } from './dismiss-onboarding-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { waitForSessionLog } from './session-log-fixture.mjs'
 import { createIsolatedFreshSessionInWorkspace, reenterSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
@@ -185,11 +186,7 @@ function createFixtureFreshSession(page, workspaceId, workspacePath) {
 async function dismissStartup(page) {
   for (let attempt = 0; attempt < 240; attempt += 1) {
     await page.waitForTimeout(250)
-    const starPrompt = page.locator('#dsh-desktop-star-prompt')
-    if (await starPrompt.getAttribute('data-open').catch(() => null) === 'true') {
-      await starPrompt.getByRole('button', { name: '先继续使用', exact: true }).click({ force: true })
-      continue
-    }
+    if (await dismissVisibleStarPrompt(page)) continue
     const continueButton = page.getByRole('button', { name: /^(?:继续|Continue)$/u })
     const introDialog = page.getByRole('dialog').filter({ has: continueButton })
     if (await introDialog.isVisible().catch(() => false)) {
@@ -305,6 +302,7 @@ try {
   })
   await useChineseFixtureLocale(app)
   const page = await app.firstWindow({ timeout: startupTimeout })
+  page.setDefaultTimeout(30_000)
   const rendererErrors = []
   page.on('pageerror', error => rendererErrors.push(error.message))
   await page.waitForURL(/^(?:dsh-runtime:\/\/app\/|http:\/\/127\.0\.0\.1:\d+\/)/u, { timeout: startupTimeout })
@@ -511,6 +509,7 @@ try {
   })
   await useChineseFixtureLocale(app)
   const reopenedPage = await app.firstWindow({ timeout: startupTimeout })
+  reopenedPage.setDefaultTimeout(30_000)
   const reopenedRendererErrors = []
   reopenedPage.on('pageerror', error => reopenedRendererErrors.push(error.message))
   await reopenedPage.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: startupTimeout })

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { expandSidebarTools } from './sidebar-tools-fixture.mjs'
+import { dismissVisibleStarPrompt, OPEN_STAR_PROMPT_SELECTOR } from './dismiss-onboarding-fixture.mjs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, resolve } from 'node:path'
@@ -47,7 +48,6 @@ async function diagnosticFiles(root) {
 }
 
 async function dismissFirstRunSurfaces(page) {
-  const starPrompt = page.locator('#dsh-desktop-star-prompt')
   const continueButton = page.getByRole('button', { name: /^(?:继续|Continue)$/u })
   const introDialog = page.getByRole('dialog').filter({ has: continueButton })
 
@@ -60,15 +60,12 @@ async function dismissFirstRunSurfaces(page) {
       }
       continue
     }
-    if (await starPrompt.getAttribute('data-open').catch(() => null) === 'true') {
-      await starPrompt.getByRole('button', { name: '先继续使用', exact: true }).click({ force: true })
-      continue
-    }
+    if (await dismissVisibleStarPrompt(page)) continue
     if (attempt >= 7) break
   }
 
   assert.equal(await introDialog.isVisible().catch(() => false), false, 'intro dialog remained visible')
-  assert.notEqual(await starPrompt.getAttribute('data-open').catch(() => null), 'true', 'Star prompt remained open')
+  assert.equal(await page.locator(OPEN_STAR_PROMPT_SELECTOR).count(), 0, 'Star prompt remained open')
 }
 
 try {

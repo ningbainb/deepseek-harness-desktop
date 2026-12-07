@@ -1,4 +1,5 @@
 const continueButton = { name: /^(?:继续|Continue)$/u }
+export const OPEN_STAR_PROMPT_SELECTOR = '#dsh-desktop-star-prompt[data-open="true"]'
 
 export function onboardingControlsReady() {
   const controls = [...document.querySelectorAll('button')].filter(button => /^(?:继续|Continue)$/u.test(button.textContent?.trim() ?? ''))
@@ -18,14 +19,17 @@ export async function dismissRuntimeOnboarding(page) {
   await button.waitFor({ state: 'hidden', timeout: 10_000 })
 }
 
+export async function dismissVisibleStarPrompt(page) {
+  const starPrompt = page.locator(OPEN_STAR_PROMPT_SELECTOR)
+  if (!await starPrompt.isVisible()) return false
+  await starPrompt.getByRole('button', { name: '先继续使用', exact: true }).click({ force: true, timeout: 5_000 })
+  return true
+}
+
 async function pollStartupPrompts(page, dismissDialog) {
-  const starPrompt = page.locator('#dsh-desktop-star-prompt[data-open="true"]')
   for (let attempt = 0; attempt < 16; attempt += 1) {
     await page.waitForTimeout(250)
-    if (await starPrompt.isVisible().catch(() => false)) {
-      await starPrompt.getByRole('button', { name: '先继续使用', exact: true }).click({ force: true })
-      continue
-    }
+    if (await dismissVisibleStarPrompt(page)) continue
     if (await dismissDialog()) continue
     if (attempt >= 7) break
   }

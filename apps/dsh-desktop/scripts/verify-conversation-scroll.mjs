@@ -13,6 +13,7 @@ import { _electron as electron } from 'playwright'
 import { seedConversationHistory } from './conversation-history-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { dismissFirstRunModelChooserWhenShown, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { dismissVisibleStarPrompt } from './dismiss-onboarding-fixture.mjs'
 import { readSessionLogText, waitForSessionLog } from './session-log-fixture.mjs'
 import { prepareWorkspaceStateProbe, readWorkspaceStateProbe } from './workspace-state-probe-fixture.mjs'
 
@@ -102,11 +103,7 @@ async function verifyMessageParticleClearance(page) {
 async function dismissStartup(page) {
   for (let attempt = 0; attempt < 180; attempt += 1) {
     await page.waitForTimeout(250)
-    const starPrompt = page.locator('#dsh-desktop-star-prompt')
-    if (await starPrompt.getAttribute('data-open').catch(() => null) === 'true') {
-      await starPrompt.getByRole('button', { name: '先继续使用', exact: true }).click({ force: true })
-      continue
-    }
+    if (await dismissVisibleStarPrompt(page)) continue
     const continueButton = page.getByRole('button', { name: /^(?:继续|Continue)$/u })
     const introDialog = page.getByRole('dialog').filter({ has: continueButton })
     if (await introDialog.isVisible().catch(() => false)) {
