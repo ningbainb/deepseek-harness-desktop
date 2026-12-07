@@ -26,6 +26,12 @@
 - [x] 切换任务、打开任务详情或关闭复盘时，未导出的草案需要确认才能丢弃。复盘授权关闭后可在当前窗口复制已填写的文字，导出请求会取消。329 项任务看板测试、类型检查和构建通过。Windows 源码 Electron 在两次任务验收后取消关闭，再导出并核对草案 ZIP 的正文和清单。回执为 `skill-draft-navigation-package.log` 和 `skill-draft-navigation-native.log`。
 - [x] 技能中心可选取导出的草案 ZIP。复用 Utility Kit 的文件读取和 ZIP 验证，检查归档内单一 `SKILL.md` 及名称一致后，经既有暂存流程发布。16 项 Utility Kit 测试、构建和 97 项桌面定向测试通过。回执为 `skill-draft-zip-import-utility-green.log` 和 `skill-draft-zip-import-desktop-tests.log`。
 - [x] Windows 源码 Electron 快照 `a78758b5` 经技能中心分别导入目录和草案 ZIP。核对两份 `SKILL.md`、目录随附文件及官方 `skills/list` 的名称和描述，原生技能菜单导航通过。回执为 `skill-draft-zip-import-native.log`。
+- [x] 所有者选择从验收记录生成时，检查两个当前有效的独立执行。通过公开 SDK 的事件窗口核对工作区、请求 ID、提示词摘要、完成状态，以及准确对应的本机 Utility Kit 附件。每次执行处理一个最多 51 条事件的窗口，SDK 在冷读取时加载会话日志以构造该窗口。生成器只接收最多四步的操作类型、顺序与成功重试标记，支持日历、EPUB 和 ZIP。
+- [x] 中英文流程包括触发与适用范围、必要输入、工具操作、产物校验、错误处理及权限声明。生成后可先编辑，再保存或导出标准 `SKILL.md`。保存和导出重查选中的两个验收来源及候选基准版本。修订保留原有作者内容，只有未被手工改写的生成段可根据新证据更新。
+- [x] Windows 源码 `446f248b` 真实生成了两份日历附件，逐份核对 UTC 起止时间。重启后从两条已验收执行生成带时区规则和日历校验步骤的草案，经确认保存为私有 v1。生成和保存期间模型请求为零。独立回读 SQLite 核对正文摘要、两条当前有效的来源，以及候选仍处于私有草案状态。正文只包含可复用的流程与验收要求。回执为 `windows-skill-distillation-446f248b.json` 和 `windows-skill-distillation-sqlite-446f248b.json`。
+- [x] 两次初验分别发现 SDK 自带的技能目录与时间上下文未被识别，以及界面对已完成的草案请求仍触发取消。用保留的实际会话和定向断言复现，再修复事件识别和请求清理。初验回执为 `windows-skill-distillation-2b5f2e77.json` 和 `windows-skill-distillation-787b1ea7.json`。
+- [x] 同源码通过现有手写草案、候选修订、手动试用与回滚、冷启动首次列出已试用技能和 48 次评测额度回归。耗尽后重启仍返回 429，相同 ID 重试读回原回执。回执为 `windows-skill-manual-and-budget-446f248b.json`。
+- [ ] 扩充可核验的工具和工作流来源。在明确的本机低风险更新授权下按增量处理草案，补齐自动评测使用的独立样本。
 
 ## 私有候选版本
 

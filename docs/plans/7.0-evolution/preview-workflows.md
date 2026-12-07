@@ -14,6 +14,8 @@
 
 在 **任务看板 → 本机任务复盘** 选择 **启用**。执行任务后，在 **成果验收** 中检查结果并标记 **验收通过** 或 **仍需修改**。同一任务有两次不同执行通过后，可在 **多次获验收的任务** 中打开 **创建技能草案**。填写技能名称、触发描述、执行步骤和验收条件，再选 **导出草案 ZIP**。
 
+同一提示词在同一工作区通过两次验收后，可选 **从已验收记录生成草案**。支持本机实用工具生成的日历、EPUB 和 ZIP 附件。生成在本机读取少量工具回执，使用操作类型、顺序和成功重试生成步骤及验收条件。打开草案后，可以检查和编辑正文，再保存候选版本或导出 ZIP。
+
 在 **技能中心 → 本地技能** 选择 **导入草案 ZIP**，选择刚保存的文件。导入成功后可在会话的技能菜单中查找该技能。编辑中的草案可以留在当前复盘窗口，离开前可选择保留编辑或放弃草案。
 
 若要保留多个版本，在草案中填写保存说明并选 **保存候选版本**。到 **技能候选版本** 打开某一版，查看原文和有效验收来源，或下载该版本的 ZIP。选 **修订此版本** 可在当前任务仍满足验收条件时从最新版继续编辑。关闭复盘会清除验收来源，已保存的草案仍可查看。
@@ -39,6 +41,8 @@ In **Memory → Pending suggestions**, choose **Confirm save** or **Dismiss**. *
 ### Export and import a skill draft
 
 In **Task Board → Local task review**, select **Enabled**. Review an execution in **Result review** and choose **Accept result** or **Request changes**. After two distinct executions of the same task have been accepted, choose **Create skill draft** under **Tasks accepted more than once**. Enter the skill name, when to use it, its steps, and acceptance criteria, then select **Export draft ZIP**.
+
+When the same prompt passes review twice in the same workspace, choose **Draft from accepted records**. This works with calendar, EPUB, and ZIP attachments made by the local Utility Kit. The desktop reads a limited set of local tool receipts and turns the operation types, order, and successful retries into steps and acceptance criteria. Review and edit the draft before saving a candidate version or exporting a ZIP.
 
 Go to **技能中心 → 本地技能** (Skill Center → Local skills). Select **导入草案 ZIP** (Import draft ZIP) and choose the archive you exported. Find the skill in the conversation’s skill menu after import. If you try to leave a draft you have edited, the confirmation lets you keep editing or discard it.
 
