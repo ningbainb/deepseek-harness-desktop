@@ -5,6 +5,7 @@ import { isSkillDraftName, TASK_SKILL_CANDIDATES_PATH, type SkillDraftInput } fr
 import { isLoopbackRequest } from './loopback-request.ts'
 import { writeJson } from './private-json-response.ts'
 import type { HostTaskStoreV3 } from './v3-file-store.ts'
+import type { WebRoute } from './v3-routes.ts'
 
 const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u
 const BODY_CAP_BYTES = 1024
@@ -182,12 +183,12 @@ export function makeTaskBoardSkillCandidateRoute(
   store: HostTaskStoreV3,
   reviewOwner: () => string | undefined,
   resolveArtifacts: () => SkillDraftArtifacts | undefined,
-) {
+): WebRoute {
   return {
     kind: 'exact' as const,
     path: TASK_SKILL_CANDIDATES_PATH,
-    async handler(request: IncomingMessage, response: ServerResponse): Promise<void> {
-      if (!isTrustedReviewRequest(request)) return writeJson(response, 403, { code: 'forbidden' })
+    async handler(request, response, peer): Promise<void> {
+      if (peer?.principal.kind !== 'owner' || !isTrustedReviewRequest(request)) return writeJson(response, 403, { code: 'forbidden' })
       if (request.method !== 'GET' && request.method !== 'POST') return writeJson(response, 405, { code: 'method-not-allowed' })
       const principal = reviewOwner()
       if (principal === undefined) return writeJson(response, 404, { code: 'skill-candidate-unavailable' })

@@ -534,7 +534,7 @@
       "requestSchema": "history offset, exact name and version, or a draft with reason, source task, current review revision and expected base version",
       "responseSchema": "owner-scoped metadata page, exact version and current acceptance references, ZIP or version receipt",
       "kind": "JSON and asset",
-      "authPrincipal": "same-origin private runtime and current Desktop task-review owner",
+      "authPrincipal": "admitted SDK owner Peer, same-origin private runtime and current Desktop task-review owner",
       "workspaceScope": "the owner's versions within the current profile",
       "callerSurfaces": ["task-board"],
       "cancellationAndLimits": "128 KiB JSON request, 20 metadata entries per page, selected version body on demand, private response",

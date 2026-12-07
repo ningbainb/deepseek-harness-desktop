@@ -384,9 +384,27 @@ async function verifyRepeatedReviews(page, board, completed, task) {
       return match?.executions.length === total && execution?.result === 'succeeded' && evidenceId
         && document.evidences.some(item => item.evidenceId === evidenceId) ? execution : undefined
     }, { taskId: task.id, total: task.executions.length + index }, { timeout: 45_000, polling: 300 })
-    await completed().click()
     const review = board.getByRole('region', { name: '成果验收' })
-    await review.getByText('待验收', { exact: true }).waitFor()
+    const feedbackReads = []
+    const observeFeedback = reply => {
+      const url = new URL(reply.url())
+      if (url.pathname === feedbackPath && reply.request().method() === 'GET' && url.searchParams.get('taskId') === task.id) {
+        feedbackReads.push({ executionId: url.searchParams.get('executionId'), status: reply.status() })
+      }
+    }
+    page.on('response', observeFeedback)
+    try {
+      await completed().click()
+      await review.getByText('待验收', { exact: true }).waitFor()
+    } catch (error) {
+      const current = await page.evaluate(async ({ path, taskId, executionId }) => {
+        const dialog = document.querySelector('[data-dsh-taskboard-board] [role="dialog"]')
+        const reply = await fetch(`${path}?${new URLSearchParams({ taskId, executionId })}`, { signal: AbortSignal.timeout(3_000) })
+        return { visibleDetail: dialog?.textContent?.trim().slice(0, 2000), status: reply.status, receipt: await reply.json() }
+      }, { path: feedbackPath, taskId: task.id, executionId: next.id }).catch(cause => ({ error: cause.message }))
+      console.error(JSON.stringify({ generation: index, settledExecution: next, feedbackReads, current }))
+      throw error
+    } finally { page.off('response', observeFeedback) }
     if (index === 2) await postDecision(page, review, '仍需修改', '待修改', 'needs-work', 1)
     const decision = await postDecision(page, review, '验收通过', '已验收通过', 'accepted', index)
     assert.equal(decision.sessionId, next.sessionId)

@@ -52,7 +52,7 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
     WHERE c.principal_id = ? AND c.name = ? AND c.version = ? AND s.reviewed_at BETWEEN ? AND ?
   `
   const countSources = db.prepare(`SELECT count(*) AS count ${liveSources}`)
-  const readSources = db.prepare(`SELECT s.execution_id, s.source_version, s.feedback_revision ${liveSources} ORDER BY s.sequence`)
+  const readSources = db.prepare(`SELECT s.sequence, s.execution_id, s.source_version, s.feedback_revision ${liveSources} ORDER BY s.sequence`)
   const insert = db.prepare(`
     INSERT INTO task_skill_candidates_v1
       (principal_id, name, version, task_id, created_at, description, reason, manifest, body_offset, digest)
@@ -108,7 +108,12 @@ export function openSkillCandidatesSqlite(db: DatabaseSync, review: ReturnType<t
         }
         return { status: 'conflict', currentVersion }
       }
-      if (sameDraft) return { status: 'saved', version: currentVersion }
+      if (sameDraft) {
+        const existing = readSources.all(principal, name, currentVersion, now - TASK_REVIEW_RETENTION_MS, now)
+        if (existing.length === sourceSequences.length && existing.every((row, index) => Number(row.sequence) === sourceSequences[index])) {
+          return { status: 'saved', version: currentVersion }
+        }
+      }
       const next = currentVersion + 1
       insert.run(principal, name, next, taskId, now, description, reason, manifest, bodyOffset, digest)
       for (const sequence of sourceSequences) linkSource.run(principal, name, next, sequence)

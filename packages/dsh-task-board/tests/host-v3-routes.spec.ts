@@ -180,25 +180,29 @@ describe('Task Board v3 Host routes', () => {
     const makeRoute = (ledger: HostTaskStoreV3) => makeTaskBoardSkillCandidateRoute(ledger, reviewer, () => artifactsAvailable ? { format, pack } : undefined)
     const route = makeRoute(store)
     const otherRoute = makeRoute(second)
+    const peer = { principal: { kind: 'owner' } } as Parameters<typeof route.handler>[2]
     const name = 'summarize-reports'
     const draft = { taskId: 'completed', revision: 1, baseVersion: 0, name, description: 'Use for report summaries', body: 'Check the totals.', reason: 'Document the accepted procedure' }
-    async function request(options: { query?: string; input?: typeof draft; origin?: string; via?: typeof route } = {}) {
-      const { query = '', input, origin, via = route } = options
+    async function request(options: { query?: string; input?: typeof draft; origin?: string; via?: typeof route; admitted?: boolean } = {}) {
+      const { query = '', input, origin, via = route, admitted = true } = options
       const { response, end } = sseResponse()
       const trusted = trustedSseRequest()
       await via.handler(Object.assign(Readable.from(input === undefined ? [] : [Buffer.from(JSON.stringify(input))]), {
         url: `${via.path}${query}`, method: input === undefined ? 'GET' : 'POST', socket: trusted.socket,
         headers: { ...trusted.headers, 'content-type': 'application/json', ...(origin ? { origin } : {}) },
-      }) as unknown as IncomingMessage, response)
+      }) as unknown as IncomingMessage, response, admitted ? peer : undefined)
       const [status, headers] = vi.mocked(response.writeHead).mock.calls[0] ?? []
       const body = Buffer.from(end.mock.calls[0]?.[0]).toString('utf8')
       return { status, headers, body: query.includes('download=zip') && status === 200 ? body : JSON.parse(body) }
     }
     try {
       expect(route.path).toBe('/api/dsh-task-board/v3/skill-candidates')
+      expect(await request({ admitted: false })).toMatchObject({ status: 403 })
       const again = startExecution(completedTask(), 4, 'execution-2')
       again.execution.sessionId = 'session-2'
-      await store.save([settleExecution(again.task, 'execution-2', 'succeeded', 5, undefined)])
+      const onceMore = startExecution(settleExecution(again.task, 'execution-2', 'succeeded', 5, undefined), 6, 'execution-3')
+      onceMore.execution.sessionId = 'session-3'
+      await store.save([settleExecution(onceMore.task, 'execution-3', 'succeeded', 7, undefined)])
       expect(await request({ input: draft })).toMatchObject({ status: 409 })
       await store.taskReviewStats(reviewer, { mode: 'active', revision: 0 })
       const target = (executionId: string) => ({ taskId: 'completed', executionId })
@@ -243,6 +247,17 @@ describe('Task Board v3 Host routes', () => {
       expect((await request()).body.versions[0]).not.toHaveProperty('manifest')
       expect(await request({ query: `${query}&download=zip`, via: otherRoute })).toMatchObject({ status: 200, body: manifest })
       expect(pack).toHaveBeenCalledWith({ path: `${name}/SKILL.md`, text: manifest })
+      await accept('execution-3')
+      const saved = concurrent[0].status === 200 ? left : right
+      const refreshed = { ...saved, baseVersion: 2, reason: 'Include the latest independently accepted execution' }
+      expect(await request({ input: refreshed })).toMatchObject({ status: 200, body: { version: 3 } })
+      expect(await request({ input: refreshed, via: otherRoute })).toMatchObject({ status: 200, body: { version: 3 } })
+      expect(await request({ query: `?name=${name}&version=2` })).toMatchObject({ status: 200, body: { sourceCount: 2 } })
+      expect(await request({ query: `?name=${name}&version=3` })).toMatchObject({ status: 200, body: {
+        manifest: format(saved).text, sourceCount: 3, sources: [
+          { executionId: 'execution-1' }, { executionId: 'execution-2' }, { executionId: 'execution-3' },
+        ],
+      } })
       artifactsAvailable = false
       expect(await request({ query })).toMatchObject({ status: 200, body: { manifest } })
       expect(await request({ query: `${query}&download=zip` })).toMatchObject({ status: 503 })
@@ -260,8 +275,8 @@ describe('Task Board v3 Host routes', () => {
       await store.runFeedback(target('execution-1'), reviewer, { ...receipt.receipt, decision: 'needs-work' })
       expect(await request({ query })).toMatchObject({ status: 200, body: { sourceCount: 1, sources: [{ executionId: 'execution-2' }] } })
       await store.taskReviewStats(reviewer, { mode: 'off', revision: 1 })
-      expect(await request({ query })).toMatchObject({ status: 200, body: { latestVersion: 2, sourceCount: 0, sources: [], manifest } })
-      expect(await request({ input: { ...left, baseVersion: 2, revision: 2 } })).toMatchObject({ status: 409 })
+      expect(await request({ query })).toMatchObject({ status: 200, body: { latestVersion: 3, sourceCount: 0, sources: [], manifest } })
+      expect(await request({ input: { ...left, baseVersion: 3, revision: 2 } })).toMatchObject({ status: 409 })
     } finally { await Promise.all([store.close(), second.close()]) }
   })
 

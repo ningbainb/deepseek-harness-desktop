@@ -7,6 +7,8 @@ import type { HostSchedulerStatus } from '../core/scheduler-authority.ts'
 import { isTrustedTaskBoardRequest } from './routes.ts'
 import { TaskLedgerRevisionConflictError, type HostTaskStoreV3 } from './v3-file-store.ts'
 
+export type { WebRoute }
+
 export const TASK_BOARD_V3_API_PATH = '/api/dsh-task-board/v3'
 export const TASK_BOARD_V3_EVENTS_PATH = '/api/dsh-task-board/v3/events'
 /** Fixed status endpoint only; no task path or runner command crosses it. */
