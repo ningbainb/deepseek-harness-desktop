@@ -2,7 +2,7 @@ import { DEFAULT_GROWTH_OBSERVATION_STATE, parseGrowthObservationSource, } from 
 import { isMemoryReviewMode } from "../core/review-stats.js";
 import { transaction } from "./private-sqlite.js";
 const MAX_OBSERVATIONS = 128;
-const RETENTION_MS = 30 * 86_400_000;
+export const GROWTH_OBSERVATION_RETENTION_MS = 30 * 86_400_000;
 function isSafeTimestamp(value) {
     return Number.isSafeInteger(value) && value >= 0;
 }
@@ -59,7 +59,7 @@ export function openGrowthObservations(db) {
     function read(now) {
         if (!isSafeTimestamp(now))
             throw new Error('Invalid growth observation time');
-        const row = summarize.get(now - RETENTION_MS, now);
+        const row = summarize.get(now - GROWTH_OBSERVATION_RETENTION_MS, now);
         if (!row)
             return { ...DEFAULT_GROWTH_OBSERVATION_STATE };
         if (!isMemoryReviewMode(row.mode))
@@ -98,13 +98,13 @@ export function openGrowthObservations(db) {
         record(source, revision, now) {
             const item = parseGrowthObservationSource(source);
             if (!item || !isSafeTimestamp(now) || !isSafeTimestamp(revision)
-                || item.time > now || item.time <= now - RETENTION_MS)
+                || item.time > now || item.time <= now - GROWTH_OBSERVATION_RETENTION_MS)
                 return false;
             return transaction(db, () => {
                 const current = grant();
                 if (current.mode !== 'active' || current.revision !== revision || item.inputTime < current.activeSince)
                     return false;
-                const expiresThrough = Math.max(current.expiredThrough, now - RETENTION_MS);
+                const expiresThrough = Math.max(current.expiredThrough, now - GROWTH_OBSERVATION_RETENTION_MS);
                 if (item.time <= expiresThrough)
                     return false;
                 if (expire.run(expiresThrough).changes > 0)

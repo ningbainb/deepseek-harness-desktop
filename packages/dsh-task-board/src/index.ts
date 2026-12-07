@@ -44,6 +44,7 @@ import { HostTaskStoreV3, resolveTaskBoardV3StatePath } from './host/v3-file-sto
 import { HostDurableScheduler, type HostScheduledTaskRunner } from './host/durable-scheduler.ts'
 import { createPersonalRoutineService, type PersonalRoutineService } from './host/personal-routines.ts'
 import type { RoutineModelBudgetSource } from './core/task-scheduler-contract.ts'
+import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE, type GrowthMemoryReviewWhenIdle } from './core/growth-memory-idle.ts'
 
 /** Order of the announcement section within the tool-guidance band. */
 const SECTION_ORDER = 200
@@ -306,6 +307,8 @@ export function apply(ctx: Context, config?: LiveConfig): void {
       reviewWhenIdle: async allowsIdleWork => {
         await v3Store.recapTaskReviewsIfDue(() => taskReviewOwner?.(), allowsIdleWork)
         await autoDistillWhenIdle?.(allowsIdleWork)
+        const reviewMemory = schedulerCtx.get(GROWTH_MEMORY_REVIEW_IDLE_SERVICE as never, false) as GrowthMemoryReviewWhenIdle | undefined
+        await reviewMemory?.(allowsIdleWork).catch(() => {})
         optimizeWhenIdle?.(allowsIdleWork)
       },
     })

@@ -5,6 +5,7 @@ import type { PrincipalId } from '@ningbainb/dsh-user-scope';
 import { type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState, type TurnRetention } from './core/turn-queue.ts';
 import { type MemoryReviewMode, type MemoryReviewStats } from './core/review-stats.ts';
 import { type GrowthObservationSource, type GrowthObservationState } from './core/growth-observations.ts';
+import { type GrowthMemoryReviewCandidate, type GrowthMemoryReviewDecision, type GrowthMemoryReviewState, type GrowthMemoryReviewWork } from './core/growth-memory-review.ts';
 export declare const MEMORY_DIR_MODE = 448;
 export declare const MEMORY_FILE_MODE = 384;
 export declare class MemoryStoreError extends Error {
@@ -56,6 +57,16 @@ export declare class MemoryStore {
     growthObservationState(principalId: PrincipalId, now: number): Promise<GrowthObservationState>;
     setGrowthObservationMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<GrowthObservationState>;
     recordGrowthObservation(principalId: PrincipalId, source: GrowthObservationSource, revision: number, now: number): Promise<boolean>;
+    growthMemoryReviewState(principalId: PrincipalId, now: number): Promise<GrowthMemoryReviewState>;
+    setGrowthMemoryReviewEnabled(principalId: PrincipalId, enabled: boolean, revision: number, now: number): Promise<GrowthMemoryReviewState>;
+    nextGrowthMemoryReviewWork(principalId: PrincipalId, now: number): Promise<GrowthMemoryReviewWork | undefined>;
+    isGrowthMemoryReviewWorkCurrent(principalId: PrincipalId, work: GrowthMemoryReviewWork, now: number): Promise<boolean>;
+    finishGrowthMemoryReviewWork(principalId: PrincipalId, work: GrowthMemoryReviewWork, decision: GrowthMemoryReviewDecision, now: number): Promise<boolean>;
+    growthMemoryReviewCandidates(principalId: PrincipalId, now: number): Promise<GrowthMemoryReviewCandidate[]>;
+    isGrowthMemoryReviewCandidateCurrent(principalId: PrincipalId, candidate: GrowthMemoryReviewCandidate, now: number): Promise<boolean>;
+    dismissGrowthMemoryReviewCandidate(principalId: PrincipalId, candidate: GrowthMemoryReviewCandidate, now: number): Promise<boolean>;
+    dismissGrowthMemoryReviewSource(principalId: PrincipalId, key: string, now: number): Promise<boolean>;
+    private existingTurnQueueCall;
     private turnQueueCall;
     private readProjected;
     close(): Promise<void>;

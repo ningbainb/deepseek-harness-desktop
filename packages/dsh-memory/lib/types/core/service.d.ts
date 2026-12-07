@@ -9,6 +9,8 @@ import type { MemoryActivity } from './activity.ts';
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts';
 import { type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts';
 import type { GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts';
+import type { GrowthMemoryReviewState } from './growth-memory-review.ts';
+import type { GrowthMemoryReviewRead } from '../host/growth-memory-review.ts';
 export interface MemoryDraft {
     id?: string;
     scope: MemoryScope;
@@ -69,6 +71,7 @@ export interface MemoryServiceOptions {
     warningSink?: (warning: MemoryWarning) => void;
     search?: () => MemorySearchBridge | undefined;
     validateRetainedTurn?: (candidate: RetainedTurnCandidate) => Promise<boolean>;
+    readGrowthMemoryRequest?: (source: GrowthObservationSource, isAllowed: () => boolean | Promise<boolean>) => Promise<GrowthMemoryReviewRead>;
 }
 type SearchGeneration = ReturnType<typeof memoryIndexGeneration>;
 interface SearchFilter {
@@ -103,6 +106,7 @@ export declare class MemoryService {
     private readonly warningSink?;
     private readonly searchBridge?;
     private readonly validateRetainedTurn?;
+    private readonly readGrowthMemoryRequest?;
     private readonly indexGenerations;
     private readonly cache;
     private readonly loading;
@@ -177,6 +181,13 @@ export declare class MemoryService {
     getGrowthObservationGrant(context: MemoryRequestContext): GrowthObservationGrant | undefined;
     verifyGrowthObservationGrant(context: MemoryRequestContext, revision: number): Promise<boolean>;
     recordGrowthObservation(context: MemoryRequestContext, source: GrowthObservationSource, revision: number, isCurrent: () => boolean): Promise<boolean>;
+    readGrowthMemoryReviewState(context: MemoryRequestContext): Promise<GrowthMemoryReviewState>;
+    setGrowthMemoryReviewEnabled(context: MemoryRequestContext, enabled: boolean, revision: number): Promise<GrowthMemoryReviewState>;
+    hasGrowthMemorySourceAccess(owner: PrincipalId, source: GrowthObservationSource): boolean;
+    private canReviewGrowthMemory;
+    private canReviewGrowthSource;
+    private growthMemoryReferences;
+    private materializeGrowthMemory;
     findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined>;
     /** Host-only export of one authenticated desktop owner's selected scope. */
     exportMemory(selection: MemorySyncSelection): Promise<MemorySyncPayload>;
@@ -192,7 +203,7 @@ export declare class MemoryService {
     private addSuggestion;
     private publicSuggestion;
     listPending(context: MemoryRequestContext): PendingMemorySuggestion[];
-    listReviewableSuggestions(context: MemoryRequestContext): Promise<{
+    listReviewableSuggestions(context: MemoryRequestContext, includeGrowth?: boolean): Promise<{
         retainTurnSuggestions: boolean;
         items: PendingMemorySuggestion[];
     }>;
@@ -201,9 +212,9 @@ export declare class MemoryService {
     confirm(context: MemoryRequestContext, id: string, replacement?: {
         id: string;
         updatedAt: number;
-    }): Promise<MemoryItem>;
+    }, includeGrowth?: boolean): Promise<MemoryItem>;
     cancel(context: MemoryRequestContext, id: string): boolean;
-    cancelReviewableSuggestion(context: MemoryRequestContext, id: string): Promise<boolean>;
+    cancelReviewableSuggestion(context: MemoryRequestContext, id: string, includeGrowth?: boolean): Promise<boolean>;
     private pendingDecision;
     toPublic(items: readonly MemoryItem[]): MemoryPublicItem[];
     private queryFor;

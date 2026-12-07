@@ -18,7 +18,7 @@ export function initializeTurnQueue(db) {
       digest TEXT PRIMARY KEY CHECK (length(digest) = 64)
     ) STRICT, WITHOUT ROWID;`);
 }
-export function openTurnQueue(db, principal, confirmed, onDismissed) {
+export function openTurnQueue(db, principal, confirmed, onDismissed, growthReview) {
     const selectPolicy = db.prepare('SELECT enabled, revision FROM memory_turn_retention_v1 WHERE id = 1');
     const savePolicy = db.prepare('INSERT OR REPLACE INTO memory_turn_retention_v1 VALUES (1, ?, ?)');
     const clear = db.prepare('DELETE FROM memory_turn_candidate_v1');
@@ -92,7 +92,8 @@ export function openTurnQueue(db, principal, confirmed, onDismissed) {
                 const existing = selectOrigin.get(digest);
                 if (existing)
                     return read(existing.payload);
-                if (Number(count.get()?.count) >= MAX_PENDING_MEMORY_SUGGESTIONS)
+                if (growthReview.hasPendingOrigin(digest, now)
+                    || Number(count.get()?.count) + growthReview.occupiedCount(now) >= MAX_PENDING_MEMORY_SUGGESTIONS)
                     return undefined;
                 insert.run(item.id, digest, now + TURN_CANDIDATE_RETENTION_MS, JSON.stringify(candidate));
                 return candidate;

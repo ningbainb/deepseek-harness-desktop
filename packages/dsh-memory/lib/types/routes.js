@@ -9,6 +9,7 @@ export const MEMORY_ITEMS_PATH = MEMORY_API_PREFIX + '/items';
 export const MEMORY_PENDING_PATH = MEMORY_API_PREFIX + '/pending';
 const MEMORY_REVIEW_PATH = MEMORY_API_PREFIX + '/review-stats';
 const GROWTH_OBSERVATION_PATH = MEMORY_API_PREFIX + '/growth-observations';
+const GROWTH_MEMORY_REVIEW_PATH = MEMORY_API_PREFIX + '/growth-memory-review';
 const MAX_BODY_BYTES = 256 * 1024;
 export { isLoopbackRequest as isTrustedMemoryRequest };
 async function readBody(request, byteLimit = MAX_BODY_BYTES) {
@@ -91,9 +92,10 @@ function draftFromBody(body) {
         ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
     };
 }
-function growthObservationRoute(service) {
+function growthSettingsRoute(service, section) {
+    const path = section === 'growth' ? GROWTH_OBSERVATION_PATH : GROWTH_MEMORY_REVIEW_PATH;
     return {
-        kind: 'exact', path: GROWTH_OBSERVATION_PATH,
+        kind: 'exact', path,
         async handler(request, response, peer) {
             if (peer?.principal.kind !== 'owner' || !isLoopbackRequest(request)) {
                 return writeJson(response, 403, { ok: false, code: 'forbidden' });
@@ -104,28 +106,32 @@ function growthObservationRoute(service) {
             if (new URL(request.url ?? '/', 'http://127.0.0.1').search !== '') {
                 return writeJson(response, 400, { ok: false, code: 'invalid-target' });
             }
+            const read = () => section === 'growth' ? service.readGrowthObservationState(context) : service.readGrowthMemoryReviewState(context);
             try {
                 if (request.method === 'GET') {
-                    const growth = await service.readGrowthObservationState(context);
-                    return writeJson(response, 200, { ok: true, growth });
+                    return writeJson(response, 200, { ok: true, [section]: await read() });
                 }
                 if (request.method !== 'POST')
                     return writeJson(response, 405, { ok: false, code: 'method-not-allowed' });
                 const body = await readBody(request, 4096);
-                const { mode, revision } = body ?? {};
-                if (!body || Object.keys(body).length !== 2 || !isMemoryReviewMode(mode) || typeof revision !== 'number'
+                const { mode, enabled, revision } = body ?? {};
+                if (!body || Object.keys(body).length !== 2 || typeof revision !== 'number'
                     || !Number.isSafeInteger(revision) || revision < 0) {
                     return writeJson(response, 400, { ok: false, code: 'invalid' });
                 }
                 try {
-                    const growth = await service.setGrowthObservationMode(context, mode, revision);
-                    return writeJson(response, 200, { ok: true, growth });
+                    if (section === 'growth' && isMemoryReviewMode(mode)) {
+                        return writeJson(response, 200, { ok: true, growth: await service.setGrowthObservationMode(context, mode, revision) });
+                    }
+                    if (section === 'review' && typeof enabled === 'boolean') {
+                        return writeJson(response, 200, { ok: true, review: await service.setGrowthMemoryReviewEnabled(context, enabled, revision) });
+                    }
+                    return writeJson(response, 400, { ok: false, code: 'invalid' });
                 }
                 catch (error) {
                     if (!(error instanceof MemoryValidationError) || error.code !== 'conflict')
                         throw error;
-                    const growth = await service.readGrowthObservationState(context);
-                    return writeJson(response, 409, { ok: false, code: 'conflict', growth });
+                    return writeJson(response, 409, { ok: false, code: 'conflict', [section]: await read() });
                 }
             }
             catch (error) {
@@ -136,13 +142,14 @@ function growthObservationRoute(service) {
 }
 export function makeMemoryRoutes(options) {
     const { service } = options;
-    const handler = async (request, response) => {
+    const handler = async (request, response, peer) => {
         if (!isLoopbackRequest(request)) {
             writeJson(response, 403, { ok: false, code: 'forbidden' });
             return;
         }
         const url = new URL(request.url ?? '/', 'http://127.0.0.1');
         const pathname = url.pathname;
+        const includeGrowth = peer?.principal.kind === 'owner';
         const context = localContext(service, url);
         if (context === undefined) {
             writeJson(response, 503, { ok: false, code: 'scope-unavailable' });
@@ -166,7 +173,7 @@ export function makeMemoryRoutes(options) {
         if (request.method === 'GET' && pathname === MEMORY_PENDING_PATH) {
             try {
                 const [pending, review] = await Promise.all([
-                    service.listReviewableSuggestions(context),
+                    service.listReviewableSuggestions(context, includeGrowth),
                     context.sessionId === undefined && context.workspaceId === undefined ? service.readReviewStats(context) : undefined,
                 ]);
                 writeJson(response, 200, { ok: true, ...pending, ...(review === undefined ? {} : { review }) });
@@ -321,12 +328,13 @@ export function makeMemoryRoutes(options) {
                 if (body.operation === 'confirm') {
                     if (body.replaceId !== undefined && (typeof body.replaceId !== 'string' || typeof body.expectedUpdatedAt !== 'number' || !Number.isSafeInteger(body.expectedUpdatedAt)))
                         throw new MemoryValidationError('invalid replacement');
-                    const item = await service.confirm(context, id, typeof body.replaceId === 'string' ? { id: body.replaceId, updatedAt: body.expectedUpdatedAt } : undefined);
+                    const replacement = typeof body.replaceId === 'string' ? { id: body.replaceId, updatedAt: body.expectedUpdatedAt } : undefined;
+                    const item = await service.confirm(context, id, replacement, includeGrowth);
                     writeJson(response, 200, { ok: true, item: toPublicMemoryItem(item) });
                     return;
                 }
                 if (body.operation === 'cancel') {
-                    writeJson(response, 200, { ok: true, cancelled: await service.cancelReviewableSuggestion(context, id) });
+                    writeJson(response, 200, { ok: true, cancelled: await service.cancelReviewableSuggestion(context, id, includeGrowth) });
                     return;
                 }
             }
@@ -339,5 +347,5 @@ export function makeMemoryRoutes(options) {
         }
         writeJson(response, 404, { ok: false, code: 'not-found' });
     };
-    return [growthObservationRoute(service), { kind: 'prefix', path: MEMORY_API_PREFIX, handler }];
+    return [growthSettingsRoute(service, 'growth'), growthSettingsRoute(service, 'review'), { kind: 'prefix', path: MEMORY_API_PREFIX, handler }];
 }

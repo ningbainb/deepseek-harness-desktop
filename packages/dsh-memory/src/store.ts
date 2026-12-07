@@ -24,6 +24,10 @@ import {
   DEFAULT_GROWTH_OBSERVATION_STATE, parseGrowthObservationSource,
   type GrowthObservationSource, type GrowthObservationState,
 } from './core/growth-observations.ts'
+import {
+  DEFAULT_GROWTH_MEMORY_REVIEW_STATE,
+  type GrowthMemoryReviewCandidate, type GrowthMemoryReviewDecision, type GrowthMemoryReviewState, type GrowthMemoryReviewWork,
+} from './core/growth-memory-review.ts'
 
 export const MEMORY_DIR_MODE = 0o700
 export const MEMORY_FILE_MODE = 0o600
@@ -192,15 +196,7 @@ export class MemoryStore {
   }
 
   async growthObservationState(principalId: PrincipalId, now: number): Promise<GrowthObservationState> {
-    if (!this.useSqlite) return { ...DEFAULT_GROWTH_OBSERVATION_STATE }
-    if (!this.databases.has(principalId)) {
-      const path = this.sqliteFilename(principalId)
-      try { await lstat(path) } catch (error) {
-        if (errorCode(error) === 'ENOENT') return { ...DEFAULT_GROWTH_OBSERVATION_STATE }
-        throw new MemoryStoreError('unable to access growth observation data', 'io')
-      }
-    }
-    return await this.turnQueueCall<GrowthObservationState>(principalId, 'read-growth-observation-state', now)
+    return await this.existingTurnQueueCall<GrowthObservationState>(principalId, 'read-growth-observation-state', now)
       ?? { ...DEFAULT_GROWTH_OBSERVATION_STATE }
   }
 
@@ -216,6 +212,58 @@ export class MemoryStore {
     return await this.turnQueueCall<boolean>(principalId, 'record-growth-observation', reference, revision, now) === true
   }
 
+  async growthMemoryReviewState(principalId: PrincipalId, now: number): Promise<GrowthMemoryReviewState> {
+    return await this.existingTurnQueueCall<GrowthMemoryReviewState>(principalId, 'read-growth-memory-review-state', now)
+      ?? { ...DEFAULT_GROWTH_MEMORY_REVIEW_STATE }
+  }
+
+  async setGrowthMemoryReviewEnabled(principalId: PrincipalId, enabled: boolean, revision: number, now: number): Promise<GrowthMemoryReviewState> {
+    const result = await this.turnQueueCall<GrowthMemoryReviewState>(principalId, 'set-growth-memory-review-enabled', enabled, revision, now)
+    if (!result) throw new MemoryStoreError('growth memory review is unavailable', 'io')
+    return result
+  }
+
+  async nextGrowthMemoryReviewWork(principalId: PrincipalId, now: number): Promise<GrowthMemoryReviewWork | undefined> {
+    return this.existingTurnQueueCall<GrowthMemoryReviewWork>(principalId, 'next-growth-memory-review-work', now)
+  }
+
+  async isGrowthMemoryReviewWorkCurrent(principalId: PrincipalId, work: GrowthMemoryReviewWork, now: number): Promise<boolean> {
+    return await this.existingTurnQueueCall<boolean>(principalId, 'is-growth-memory-review-work-current', work, now) === true
+  }
+
+  async finishGrowthMemoryReviewWork(
+    principalId: PrincipalId, work: GrowthMemoryReviewWork, decision: GrowthMemoryReviewDecision, now: number,
+  ): Promise<boolean> {
+    return await this.existingTurnQueueCall<boolean>(principalId, 'finish-growth-memory-review-work', work, decision, now) === true
+  }
+
+  async growthMemoryReviewCandidates(principalId: PrincipalId, now: number): Promise<GrowthMemoryReviewCandidate[]> {
+    return await this.existingTurnQueueCall<GrowthMemoryReviewCandidate[]>(principalId, 'list-growth-memory-review-candidates', now) ?? []
+  }
+
+  async isGrowthMemoryReviewCandidateCurrent(principalId: PrincipalId, candidate: GrowthMemoryReviewCandidate, now: number): Promise<boolean> {
+    return await this.existingTurnQueueCall<boolean>(principalId, 'is-growth-memory-review-candidate-current', candidate, now) === true
+  }
+
+  async dismissGrowthMemoryReviewCandidate(principalId: PrincipalId, candidate: GrowthMemoryReviewCandidate, now: number): Promise<boolean> {
+    return await this.existingTurnQueueCall<boolean>(principalId, 'dismiss-growth-memory-review-candidate', candidate, now) === true
+  }
+
+  async dismissGrowthMemoryReviewSource(principalId: PrincipalId, key: string, now: number): Promise<boolean> {
+    return await this.existingTurnQueueCall<boolean>(principalId, 'dismiss-growth-memory-review-source', key, now) === true
+  }
+
+  private async existingTurnQueueCall<T>(principalId: PrincipalId, operation: string, ...args: unknown[]): Promise<T | undefined> {
+    if (!this.useSqlite) return undefined
+    if (!this.databases.has(principalId)) {
+      try { await lstat(this.sqliteFilename(principalId)) } catch (error) {
+        if (errorCode(error) === 'ENOENT') return undefined
+        throw new MemoryStoreError('unable to access memory turn data', 'io')
+      }
+    }
+    return this.turnQueueCall(principalId, operation, ...args)
+  }
+
   private async turnQueueCall<T>(principalId: PrincipalId, operation: string, ...args: unknown[]): Promise<T | undefined> {
     if (!this.useSqlite) return undefined
     const filename = this.filenameForPrincipal(principalId)
@@ -225,6 +273,7 @@ export class MemoryStore {
     catch (error) {
       if (errorCode(error) === 'memory-review-conflict') throw new MemoryValidationError('memory review settings changed', 'conflict')
       if (errorCode(error) === 'memory-growth-conflict') throw new MemoryValidationError('growth observation settings changed', 'conflict')
+      if (errorCode(error) === 'memory-growth-review-conflict') throw new MemoryValidationError('growth memory review settings changed', 'conflict')
       throw new MemoryStoreError('unable to access memory turn data', 'io', filename)
     }
   }

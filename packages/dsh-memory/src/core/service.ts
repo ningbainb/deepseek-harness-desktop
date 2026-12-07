@@ -36,6 +36,8 @@ import type { MemoryActivity, MemoryMatchReason } from './activity.ts'
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts'
 import { isMemoryReviewMode, type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts'
 import type { GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts'
+import type { GrowthMemoryReviewCandidate, GrowthMemoryReviewState } from './growth-memory-review.ts'
+import type { GrowthMemoryReviewRead } from '../host/growth-memory-review.ts'
 
 export interface MemoryDraft {
   id?: string
@@ -105,6 +107,7 @@ export interface MemoryServiceOptions {
   warningSink?: (warning: MemoryWarning) => void
   search?: () => MemorySearchBridge | undefined
   validateRetainedTurn?: (candidate: RetainedTurnCandidate) => Promise<boolean>
+  readGrowthMemoryRequest?: (source: GrowthObservationSource, isAllowed: () => boolean | Promise<boolean>) => Promise<GrowthMemoryReviewRead>
 }
 
 type SearchGeneration = ReturnType<typeof memoryIndexGeneration>
@@ -192,6 +195,7 @@ export class MemoryService {
   private readonly warningSink?: (warning: MemoryWarning) => void
   private readonly searchBridge?: () => MemorySearchBridge | undefined
   private readonly validateRetainedTurn?: (candidate: RetainedTurnCandidate) => Promise<boolean>
+  private readonly readGrowthMemoryRequest?: MemoryServiceOptions['readGrowthMemoryRequest']
   private readonly indexGenerations = new WeakMap<MemorySnapshot, SearchGeneration>()
   private readonly cache = new Map<PrincipalId, MemorySnapshot>()
   private readonly loading = new Map<PrincipalId, Promise<MemorySnapshot | undefined>>()
@@ -214,6 +218,7 @@ export class MemoryService {
     this.warningSink = options.warningSink
     this.searchBridge = options.search
     this.validateRetainedTurn = options.validateRetainedTurn
+    this.readGrowthMemoryRequest = options.readGrowthMemoryRequest
   }
 
   private indexGeneration(snapshot: MemorySnapshot): SearchGeneration {
@@ -620,6 +625,7 @@ export class MemoryService {
 
   private async saveMemory(
     context: MemoryRequestContext, draft: MemoryDraft, source: MemorySource, turnReceipt?: string, retainedId?: string,
+    canCommit?: () => boolean,
   ): Promise<MemoryItem> {
     const target = this.targetContext(context, draft)
     if (target === undefined) throw new MemoryAccessError('invalid-target')
@@ -627,7 +633,7 @@ export class MemoryService {
     const item = createMemoryItem(draftInput(target.scope.principalId, draft, source, now))
     this.invalidate(target.scope.principalId)
     const snapshot = await this.store.update(target.scope.principalId, (current, deletedIds) => {
-      if (this.targetContext(context, draft) === undefined) throw new MemoryAccessError('invalid-target')
+      if (this.targetContext(context, draft) === undefined || canCommit?.() === false) throw new MemoryAccessError('invalid-target')
       if (deletedIds.has(item.id)) throw new MemoryValidationError('memory changed; reload before saving', 'conflict')
       const index = current.items.findIndex(candidate => candidate.id === item.id)
       const existing = current.items[index]
@@ -815,6 +821,64 @@ export class MemoryService {
     return this.store.recordGrowthObservation(context.scope.principalId, source, revision, this.now())
   }
 
+  async readGrowthMemoryReviewState(context: MemoryRequestContext): Promise<GrowthMemoryReviewState> {
+    this.requireGrowthObservationSettings(context)
+    const state = await this.store.growthMemoryReviewState(context.scope.principalId, this.now())
+    this.requireGrowthObservationSettings(context)
+    return state
+  }
+
+  async setGrowthMemoryReviewEnabled(context: MemoryRequestContext, enabled: boolean, revision: number): Promise<GrowthMemoryReviewState> {
+    this.requireGrowthObservationSettings(context)
+    if (typeof enabled !== 'boolean' || !Number.isSafeInteger(revision) || revision < 0) {
+      throw new MemoryValidationError('invalid conversation memory review settings')
+    }
+    const state = await this.store.setGrowthMemoryReviewEnabled(context.scope.principalId, enabled, revision, this.now())
+    this.requireGrowthObservationSettings(context)
+    return state
+  }
+
+  hasGrowthMemorySourceAccess(owner: PrincipalId, source: GrowthObservationSource): boolean {
+    const scope = this.desktopScope()
+    if (scope?.principalId !== owner) return false
+    const target = this.contextFor(scope, { sessionId: source.sessionId, workspaceId: source.workspaceId })
+    return target !== undefined && target.workspaceId === source.workspaceId
+  }
+
+  private canReviewGrowthMemory(context: MemoryRequestContext): boolean {
+    return this.growthObservationSettingsContext()?.scope.principalId === context.scope.principalId && this.isLocalManager(context)
+  }
+
+  private canReviewGrowthSource(context: MemoryRequestContext, source: GrowthObservationSource): boolean {
+    return this.canReviewGrowthMemory(context)
+      && (context.sessionId === undefined || context.sessionId === source.sessionId)
+      && (context.workspaceId === undefined || context.workspaceId === source.workspaceId)
+      && this.hasGrowthMemorySourceAccess(context.scope.principalId, source)
+  }
+
+  private async growthMemoryReferences(context: MemoryRequestContext): Promise<GrowthMemoryReviewCandidate[]> {
+    if (!this.readGrowthMemoryRequest || !this.canReviewGrowthMemory(context)) return []
+    const rows = await this.store.growthMemoryReviewCandidates(context.scope.principalId, this.now())
+    return rows.filter(candidate => this.canReviewGrowthSource(context, candidate.source))
+  }
+
+  private async materializeGrowthMemory(
+    context: MemoryRequestContext, candidate: GrowthMemoryReviewCandidate,
+  ): Promise<RetainedTurnCandidate | undefined> {
+    const read = this.readGrowthMemoryRequest
+    if (!read || !this.canReviewGrowthSource(context, candidate.source)) return undefined
+    const owner = context.scope.principalId
+    const isAllowed = async () => this.canReviewGrowthSource(context, candidate.source)
+      && await this.store.isGrowthMemoryReviewCandidateCurrent(owner, candidate, this.now())
+      && this.canReviewGrowthSource(context, candidate.source)
+    const result = await read(candidate.source, isAllowed)
+    if (result.kind !== 'ready' || result.contentDigest !== candidate.contentDigest || !await isAllowed()) return undefined
+    const item = createMemoryItem(draftInput(owner, {
+      id: candidate.id, scope: 'session', sessionId: candidate.source.sessionId, content: result.content,
+    }, 'confirmed-suggestion', candidate.createdAt))
+    return { item, key: candidate.key }
+  }
+
   async findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined> {
     if (!this.isLocalManager(context)) throw new MemoryAccessError()
     if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return undefined
@@ -973,15 +1037,28 @@ export class MemoryService {
       .map(item => this.publicSuggestion(item))
   }
 
-  async listReviewableSuggestions(context: MemoryRequestContext): Promise<{ retainTurnSuggestions: boolean; items: PendingMemorySuggestion[] }> {
+  async listReviewableSuggestions(context: MemoryRequestContext, includeGrowth = false): Promise<{ retainTurnSuggestions: boolean; items: PendingMemorySuggestion[] }> {
     if (!this.authorizedContext(context)) throw new MemoryAccessError()
     const queue = await this.store.readTurnQueue(context.scope.principalId, this.now())
     if (!this.authorizedContext(context)) throw new MemoryAccessError()
     const retained = queue.candidates.filter(candidate => this.targetContext(context, candidate.item) !== undefined)
       .map(candidate => this.publicSuggestion(candidate.item))
+    const growth: PendingMemorySuggestion[] = []
+    const growthKeys = new Set<string>()
+    if (includeGrowth) {
+      for (const reference of await this.growthMemoryReferences(context)) {
+        const candidate = await this.materializeGrowthMemory(context, reference)
+        if (candidate) {
+          growth.push(this.publicSuggestion(candidate.item))
+          growthKeys.add(candidate.key)
+        }
+      }
+    }
+    const pending = this.pending.get(context.scope.principalId)
+    const ephemeral = this.listPending(context).filter(({ id }) => !growthKeys.has(pending?.get(id)?.turnReceipt ?? ''))
     return {
       retainTurnSuggestions: queue.enabled,
-      items: [...this.listPending(context), ...retained].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1)),
+      items: [...ephemeral, ...retained, ...growth].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1)),
     }
   }
 
@@ -997,7 +1074,7 @@ export class MemoryService {
     return candidate && this.targetContext(context, candidate.item) !== undefined ? candidate : undefined
   }
 
-  async confirm(context: MemoryRequestContext, id: string, replacement?: { id: string; updatedAt: number }): Promise<MemoryItem> {
+  async confirm(context: MemoryRequestContext, id: string, replacement?: { id: string; updatedAt: number }, includeGrowth = false): Promise<MemoryItem> {
     if (!isSafeMemoryId(id)) throw new MemoryNotFoundError()
     // Check the live owner/device/workspace scope before consulting the
     // process-local pending map. A suggestion id is not an authorization
@@ -1006,7 +1083,11 @@ export class MemoryService {
     if (!this.authorizedContext(context)) throw new MemoryAccessError('access-denied')
     const ephemeral = this.pendingDecision(context.scope.principalId, id)
     const retained = ephemeral ? undefined : await this.retainedSuggestion(context, id)
-    const pending = ephemeral ?? retained?.item
+    const reference = !ephemeral && !retained && includeGrowth
+      ? (await this.growthMemoryReferences(context)).find(candidate => candidate.id === id) : undefined
+    const growth = reference ? await this.materializeGrowthMemory(context, reference) : undefined
+    const queueItem = retained ?? growth
+    const pending = ephemeral ?? queueItem?.item
     if (pending === undefined) throw new MemoryNotFoundError()
     this.confirming.add(pending)
     try {
@@ -1021,7 +1102,8 @@ export class MemoryService {
         tags: pending.tags,
         pinned: pending.pinned,
         ...(pending.expiresAt === undefined ? {} : { expiresAt: pending.expiresAt }),
-      }, 'confirmed-suggestion', retained?.key ?? ephemeral?.turnReceipt, retained?.item.id)
+      }, 'confirmed-suggestion', queueItem?.key ?? ephemeral?.turnReceipt, queueItem?.item.id,
+      reference ? () => this.canReviewGrowthSource(context, reference.source) : undefined)
       this.pending.get(context.scope.principalId)?.delete(id)
       return saved
     } finally {
@@ -1035,12 +1117,26 @@ export class MemoryService {
     return this.pendingDecision(owner, id) !== undefined && this.pending.get(owner)!.delete(id)
   }
 
-  async cancelReviewableSuggestion(context: MemoryRequestContext, id: string): Promise<boolean> {
+  async cancelReviewableSuggestion(context: MemoryRequestContext, id: string, includeGrowth = false): Promise<boolean> {
     if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false
-    if (this.cancel(context, id)) return true
+    const owner = context.scope.principalId
+    const ephemeral = this.pendingDecision(owner, id)
+    if (ephemeral) {
+      if (includeGrowth && ephemeral.turnReceipt && this.canReviewGrowthMemory(context)) {
+        const target = this.targetContext(context, ephemeral)
+        if (target && (context.sessionId === undefined || target.sessionId === context.sessionId)
+          && (context.workspaceId === undefined || target.workspaceId === context.workspaceId)) {
+          await this.store.dismissGrowthMemoryReviewSource(owner, ephemeral.turnReceipt, this.now())
+        }
+      }
+      return this.cancel(context, id)
+    }
     const retained = await this.retainedSuggestion(context, id)
-    if (!retained || !this.authorizedContext(context)) return false
-    return this.store.dismissTurnCandidate(context.scope.principalId, id, retained.key, this.now())
+    if (retained && this.authorizedContext(context)) return this.store.dismissTurnCandidate(owner, id, retained.key, this.now())
+    if (!includeGrowth) return false
+    const reference = (await this.growthMemoryReferences(context)).find(candidate => candidate.id === id)
+    return reference !== undefined && this.canReviewGrowthSource(context, reference.source)
+      && this.store.dismissGrowthMemoryReviewCandidate(owner, reference, this.now())
   }
 
   private pendingDecision(owner: PrincipalId, id: string): PendingMemoryItem | undefined {

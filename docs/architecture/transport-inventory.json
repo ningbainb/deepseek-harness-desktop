@@ -718,6 +718,22 @@
       "owner": "memory"
     },
     {
+      "pluginId": "dsh-memory-idle-conversation-review",
+      "sourcePath": "packages/dsh-memory/src/routes.ts",
+      "endpoint": "/api/dsh-memory/growth-memory-review",
+      "method": "GET and POST",
+      "requestSchema": "read current settings or change enabled state with expected revision",
+      "responseSchema": "independent authorization, revision and stored pending reference count",
+      "kind": "JSON",
+      "authPrincipal": "admitted SDK owner Peer and authenticated Desktop user scope on the private Runtime pipe",
+      "workspaceScope": "the current owner's authorized session sources",
+      "callerSurfaces": ["personal-settings", "embedded-settings", "memory-settings"],
+      "cancellationAndLimits": "4 KiB request body, one source per eligible Host tick, shared memory suggestion capacity and seven-day candidate expiry",
+      "v4Target": "owner-scoped exact Fetch route and existing Memory decisions over authenticated OS pipe",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-local-search.mjs",
+      "owner": "memory and Task Board Host scheduling"
+    },
+    {
       "pluginId": "dsh-memory",
       "sourcePath": "packages/dsh-memory/src/routes.ts",
       "endpoint": "/api/dsh-memory/*",

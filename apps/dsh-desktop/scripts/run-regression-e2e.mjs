@@ -412,6 +412,11 @@ const CORE_SUITES = [
     script: 'scripts/verify-local-search.mjs',
     args: ['--verify-conversation-growth'],
     durationHint: 110,
+  }, {
+    name: 'Authorized Idle Conversation Memory Review',
+    script: 'scripts/verify-local-search.mjs',
+    args: ['--verify-conversation-memory-review'],
+    durationHint: 140,
   }] : []), {
     name: 'Conversation Council, Privacy and Usage',
     script: 'scripts/verify-council.mjs',

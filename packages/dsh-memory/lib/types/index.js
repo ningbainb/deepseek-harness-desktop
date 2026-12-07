@@ -9,6 +9,8 @@ import { createMemoryTool } from "./tools.js";
 import { makeMemoryRoutes } from "./routes.js";
 import { MemoryStore } from "./store.js";
 import { createGrowthTurnObserver } from "./host/turn-growth-observer.js";
+import { createIdleGrowthMemoryReview, readGrowthMemoryRequest } from "./host/growth-memory-review.js";
+import { GROWTH_MEMORY_REVIEW_IDLE_SERVICE } from "./core/growth-memory-idle.js";
 export const name = 'memory';
 export const inject = ['systemPrompt', 'sessions', 'sessionQuery', 'userScope', 'tools'];
 export * from "./core/config.js";
@@ -71,6 +73,9 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         userScope,
         search: () => searchBridge,
         resolveWorkspaceForSession: sessionId => workspaceForSession(workspaceRegistry, sessionId),
+        readGrowthMemoryRequest: (source, isAllowed) => readGrowthMemoryRequest(source, {
+            isAllowed, readEvent: request => ctx.sessionQuery.readEvent(request),
+        }),
         validateRetainedTurn: async ({ key }) => {
             const [sessionId, seq, time] = JSON.parse(key);
             try {
@@ -136,6 +141,31 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         readEvent: request => ctx.sessionQuery.readEvent(request),
         record: (context, evidence, revision, isCurrent) => service.recordGrowthObservation(context, evidence, revision, isCurrent),
     });
+    ctx.effect(() => {
+        const controller = new AbortController();
+        const reviewWhenIdle = createIdleGrowthMemoryReview({
+            signal: controller.signal,
+            readEvent: request => ctx.sessionQuery.readEvent(request),
+            async next() {
+                const owner = service.desktopScope()?.principalId;
+                if (owner === undefined || !currentConfig().enabled || !service.hasActiveGrowthObservationGrant())
+                    return undefined;
+                const work = await service.store.nextGrowthMemoryReviewWork(owner, Date.now());
+                return work === undefined ? undefined : { ...work, owner };
+            },
+            verify: work => currentConfig().enabled && service.desktopScope()?.principalId === work.owner
+                && service.store.isGrowthMemoryReviewWorkCurrent(work.owner, work, Date.now()),
+            hasSourceAccess: work => service.hasGrowthMemorySourceAccess(work.owner, work.source),
+            finish: async (work, decision) => !controller.signal.aborted && currentConfig().enabled
+                && service.desktopScope()?.principalId === work.owner
+                && service.store.finishGrowthMemoryReviewWork(work.owner, work, decision, Date.now()),
+        });
+        const dispose = ctx.provide(GROWTH_MEMORY_REVIEW_IDLE_SERVICE, reviewWhenIdle);
+        return () => {
+            controller.abort();
+            dispose?.();
+        };
+    }, 'memory: authorized idle growth review');
     // Existing sessions can be resumed during an open turn. The official
     // query engine supplies history only when we did not see its turn/start.
     const historicalQuery = async (session) => {

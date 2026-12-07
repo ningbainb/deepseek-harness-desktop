@@ -70,6 +70,11 @@ const MANIFEST = [
     ],
   },
   {
+    file: 'growth-memory-idle.ts',
+    source: 'shared/host/growth-memory-idle.ts',
+    targets: ['packages/dsh-memory/src/core/growth-memory-idle.ts', 'packages/dsh-task-board/src/core/growth-memory-idle.ts'],
+  },
+  {
     file: 'delegated-cost.ts',
     source: 'shared/host/delegated-cost.ts',
     targets: [

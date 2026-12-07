@@ -9,7 +9,7 @@ function validLocator(value) {
 function normalHeader(header) {
     return header.origin === undefined && header.parentSession === undefined && !header.isSeeded && (header.delegationDepth ?? 0) === 0;
 }
-function attributableInput(event) {
+function parseDirectGrowthInput(event) {
     const { id, source, content } = event.data;
     if (source.kind !== 'user' || ('principal' in source && source.principal !== undefined)
         || !('rpcId' in source) || typeof source.rpcId !== 'string' || !source.rpcId
@@ -26,9 +26,27 @@ function attributableInput(event) {
     if (!body || /^[>"'“‘<`]/u.test(body) || !/[\p{L}\p{N}]/u.test(body))
         return undefined;
     return {
-        kind: correction === null ? 'memory-request' : 'correction',
-        seq: event.seq, time: event.time, id, rpcId: source.rpcId,
+        body,
+        observation: {
+            kind: correction === null ? 'memory-request' : 'correction',
+            seq: event.seq, time: event.time, id, rpcId: source.rpcId,
+        },
     };
+}
+function attributableInput(event) {
+    return parseDirectGrowthInput(event)?.observation;
+}
+export function directGrowthMemoryRequestBody(event) {
+    const input = parseDirectGrowthInput(event);
+    return input?.observation.kind === 'memory-request' ? input.body.trim() : undefined;
+}
+export async function readExactGrowthEvent(readEvent, sessionId, seq, time, signal) {
+    const request = { sessionId, seq, before: 0, after: 0 };
+    const result = signal === undefined ? await readEvent(request) : await readEvent(request, signal);
+    if (result.session.id === sessionId && normalHeader(result.session)
+        && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time)
+        return result.target;
+    return undefined;
 }
 function currentOwner(context, session) {
     return context?.scope.source === 'desktop' && context.scope.deviceId === undefined && context.sessionId === String(session.id);
@@ -54,17 +72,10 @@ export function createGrowthTurnObserver(options) {
             return;
         if (!await options.verifyGrant(context, revision) || !isCurrent())
             return;
-        const readExact = async (seq, time) => {
-            const result = await options.readEvent({ sessionId: session.id, seq, before: 0, after: 0 });
-            if (result.session.id === session.id && normalHeader(result.session)
-                && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time)
-                return result.target;
-            return undefined;
-        };
-        const end = await readExact(seq, time);
+        const end = await readExactGrowthEvent(options.readEvent, session.id, seq, time);
         if (end?.type !== 'turn/end' || end.data.turn !== live.turn || end.data.reason.kind !== 'completed' || !isCurrent())
             return;
-        const sourceInput = await readExact(input.seq, input.time);
+        const sourceInput = await readExactGrowthEvent(options.readEvent, session.id, input.seq, input.time);
         if (sourceInput?.type !== 'user/message' || !isCurrent())
             return;
         const persisted = attributableInput(sourceInput);

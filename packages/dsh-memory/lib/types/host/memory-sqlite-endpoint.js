@@ -5,9 +5,11 @@ import { openPrivateSqlite, transaction } from "./private-sqlite.js";
 import { initializeTurnQueue, openTurnQueue } from "./turn-queue-sqlite.js";
 import { initializeMemoryReview, openMemoryReview } from "./review-stats-sqlite.js";
 import { initializeGrowthObservations, openGrowthObservations } from "./growth-observations-sqlite.js";
+import { initializeGrowthMemoryReview, openGrowthMemoryReview } from "./growth-memory-review-sqlite.js";
 export function openSqliteEndpoint({ path, principal }) {
     const db = openPrivateSqlite(path);
     try {
+        db.exec('PRAGMA foreign_keys = ON');
         transaction(db, () => {
             const current = Number(db.prepare('PRAGMA user_version').get()?.user_version);
             if (current === 0) {
@@ -32,6 +34,7 @@ export function openSqliteEndpoint({ path, principal }) {
             initializeTurnQueue(db);
             initializeMemoryReview(db);
             initializeGrowthObservations(db);
+            initializeGrowthMemoryReview(db);
         });
     }
     catch (error) {
@@ -55,7 +58,9 @@ export function openSqliteEndpoint({ path, principal }) {
     const recordSource = db.prepare('INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)');
     const review = openMemoryReview(db);
     const growth = openGrowthObservations(db);
-    const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined, now => review.record(now, 'dismissed'));
+    const onDismissed = (now) => review.record(now, 'dismissed');
+    const growthReview = openGrowthMemoryReview(db, onDismissed);
+    const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined, onDismissed, growthReview);
     return {
         dispatch(operation, args) {
             if (operation === 'turn-retention')
@@ -74,6 +79,24 @@ export function openSqliteEndpoint({ path, principal }) {
                 return growth.setMode(...args);
             if (operation === 'record-growth-observation')
                 return growth.record(...args);
+            if (operation === 'read-growth-memory-review-state')
+                return growthReview.state(Number(args[0]));
+            if (operation === 'set-growth-memory-review-enabled')
+                return growthReview.setEnabled(...args);
+            if (operation === 'next-growth-memory-review-work')
+                return growthReview.next(Number(args[0]));
+            if (operation === 'is-growth-memory-review-work-current')
+                return growthReview.isWorkCurrent(...args);
+            if (operation === 'finish-growth-memory-review-work')
+                return growthReview.finish(...args);
+            if (operation === 'list-growth-memory-review-candidates')
+                return growthReview.candidates(Number(args[0]));
+            if (operation === 'is-growth-memory-review-candidate-current')
+                return growthReview.isCurrentCandidate(...args);
+            if (operation === 'dismiss-growth-memory-review-candidate')
+                return growthReview.dismissCandidate(...args);
+            if (operation === 'dismiss-growth-memory-review-source')
+                return growthReview.dismissSource(...args);
             if (operation === 'retain-turn-candidate')
                 return turnQueue.retain(...args);
             if (operation === 'discard-turn-candidate')
@@ -128,8 +151,11 @@ export function openSqliteEndpoint({ path, principal }) {
                 if (actual !== expected)
                     throw Object.assign(new Error('Memory was updated'), { code: 'write-conflict' });
                 const revision = (actual ?? 0) + 1;
-                if (pendingTurn && (!confirmedTurnDigests[0] || !turnQueue.take(pendingTurn.id, confirmedTurnDigests[0], pendingTurn.now))) {
-                    throw Object.assign(new Error('Turn suggestion is unavailable'), { code: 'turn-candidate-unavailable' });
+                if (pendingTurn) {
+                    const [digest] = confirmedTurnDigests;
+                    if (!digest || (!turnQueue.take(pendingTurn.id, digest, pendingTurn.now) && !growthReview.take(pendingTurn.id, digest, pendingTurn.now))) {
+                        throw Object.assign(new Error('Turn suggestion is unavailable'), { code: 'turn-candidate-unavailable' });
+                    }
                 }
                 for (const digest of deletedDigests)
                     recordDeletion.run(digest);
@@ -141,6 +167,7 @@ export function openSqliteEndpoint({ path, principal }) {
                         throw Object.assign(new Error('Turn suggestion already confirmed'), { code: 'turn-already-confirmed' });
                     }
                     turnQueue.discardOrigin(digest);
+                    growthReview.discardOrigin(digest);
                 }
                 const payload = JSON.stringify(snapshot);
                 if (sourcesExist.get())

@@ -150,6 +150,13 @@ var SqliteWorkerClient = class {
 		});
 	}
 };
+//#endregion
+//#region src/core/growth-memory-review.ts
+const DEFAULT_GROWTH_MEMORY_REVIEW_STATE = {
+	enabled: false,
+	revision: 0,
+	pending: 0
+};
 var MemoryStoreError = class extends Error {
 	code;
 	filename;
@@ -261,17 +268,7 @@ var MemoryStore = class {
 		return result;
 	}
 	async growthObservationState(principalId, now) {
-		if (!this.useSqlite) return { ...DEFAULT_GROWTH_OBSERVATION_STATE };
-		if (!this.databases.has(principalId)) {
-			const path = this.sqliteFilename(principalId);
-			try {
-				await lstat(path);
-			} catch (error) {
-				if (errorCode(error) === "ENOENT") return { ...DEFAULT_GROWTH_OBSERVATION_STATE };
-				throw new MemoryStoreError("unable to access growth observation data", "io");
-			}
-		}
-		return await this.turnQueueCall(principalId, "read-growth-observation-state", now) ?? { ...DEFAULT_GROWTH_OBSERVATION_STATE };
+		return await this.existingTurnQueueCall(principalId, "read-growth-observation-state", now) ?? { ...DEFAULT_GROWTH_OBSERVATION_STATE };
 	}
 	async setGrowthObservationMode(principalId, mode, revision, now) {
 		const result = await this.turnQueueCall(principalId, "set-growth-observation-mode", mode, revision, now);
@@ -283,6 +280,45 @@ var MemoryStore = class {
 		if (!reference) return false;
 		return await this.turnQueueCall(principalId, "record-growth-observation", reference, revision, now) === true;
 	}
+	async growthMemoryReviewState(principalId, now) {
+		return await this.existingTurnQueueCall(principalId, "read-growth-memory-review-state", now) ?? { ...DEFAULT_GROWTH_MEMORY_REVIEW_STATE };
+	}
+	async setGrowthMemoryReviewEnabled(principalId, enabled, revision, now) {
+		const result = await this.turnQueueCall(principalId, "set-growth-memory-review-enabled", enabled, revision, now);
+		if (!result) throw new MemoryStoreError("growth memory review is unavailable", "io");
+		return result;
+	}
+	async nextGrowthMemoryReviewWork(principalId, now) {
+		return this.existingTurnQueueCall(principalId, "next-growth-memory-review-work", now);
+	}
+	async isGrowthMemoryReviewWorkCurrent(principalId, work, now) {
+		return await this.existingTurnQueueCall(principalId, "is-growth-memory-review-work-current", work, now) === true;
+	}
+	async finishGrowthMemoryReviewWork(principalId, work, decision, now) {
+		return await this.existingTurnQueueCall(principalId, "finish-growth-memory-review-work", work, decision, now) === true;
+	}
+	async growthMemoryReviewCandidates(principalId, now) {
+		return await this.existingTurnQueueCall(principalId, "list-growth-memory-review-candidates", now) ?? [];
+	}
+	async isGrowthMemoryReviewCandidateCurrent(principalId, candidate, now) {
+		return await this.existingTurnQueueCall(principalId, "is-growth-memory-review-candidate-current", candidate, now) === true;
+	}
+	async dismissGrowthMemoryReviewCandidate(principalId, candidate, now) {
+		return await this.existingTurnQueueCall(principalId, "dismiss-growth-memory-review-candidate", candidate, now) === true;
+	}
+	async dismissGrowthMemoryReviewSource(principalId, key, now) {
+		return await this.existingTurnQueueCall(principalId, "dismiss-growth-memory-review-source", key, now) === true;
+	}
+	async existingTurnQueueCall(principalId, operation, ...args) {
+		if (!this.useSqlite) return void 0;
+		if (!this.databases.has(principalId)) try {
+			await lstat(this.sqliteFilename(principalId));
+		} catch (error) {
+			if (errorCode(error) === "ENOENT") return void 0;
+			throw new MemoryStoreError("unable to access memory turn data", "io");
+		}
+		return this.turnQueueCall(principalId, operation, ...args);
+	}
 	async turnQueueCall(principalId, operation, ...args) {
 		if (!this.useSqlite) return void 0;
 		const filename = this.filenameForPrincipal(principalId);
@@ -293,6 +329,7 @@ var MemoryStore = class {
 		} catch (error) {
 			if (errorCode(error) === "memory-review-conflict") throw new MemoryValidationError("memory review settings changed", "conflict");
 			if (errorCode(error) === "memory-growth-conflict") throw new MemoryValidationError("growth observation settings changed", "conflict");
+			if (errorCode(error) === "memory-growth-review-conflict") throw new MemoryValidationError("growth memory review settings changed", "conflict");
 			throw new MemoryStoreError("unable to access memory turn data", "io", filename);
 		}
 	}
@@ -635,6 +672,7 @@ var MemoryService = class {
 	warningSink;
 	searchBridge;
 	validateRetainedTurn;
+	readGrowthMemoryRequest;
 	indexGenerations = /* @__PURE__ */ new WeakMap();
 	cache = /* @__PURE__ */ new Map();
 	loading = /* @__PURE__ */ new Map();
@@ -655,6 +693,7 @@ var MemoryService = class {
 		this.warningSink = options.warningSink;
 		this.searchBridge = options.search;
 		this.validateRetainedTurn = options.validateRetainedTurn;
+		this.readGrowthMemoryRequest = options.readGrowthMemoryRequest;
 	}
 	indexGeneration(snapshot) {
 		const cached = this.indexGenerations.get(snapshot);
@@ -1116,14 +1155,14 @@ var MemoryService = class {
 	async save(context, draft, source = "explicit") {
 		return this.saveMemory(context, draft, source);
 	}
-	async saveMemory(context, draft, source, turnReceipt, retainedId) {
+	async saveMemory(context, draft, source, turnReceipt, retainedId, canCommit) {
 		const target = this.targetContext(context, draft);
 		if (target === void 0) throw new MemoryAccessError("invalid-target");
 		const now = this.now();
 		const item = createMemoryItem(draftInput(target.scope.principalId, draft, source, now));
 		this.invalidate(target.scope.principalId);
 		const snapshot = await this.store.update(target.scope.principalId, (current, deletedIds) => {
-			if (this.targetContext(context, draft) === void 0) throw new MemoryAccessError("invalid-target");
+			if (this.targetContext(context, draft) === void 0 || canCommit?.() === false) throw new MemoryAccessError("invalid-target");
 			if (deletedIds.has(item.id)) throw new MemoryValidationError("memory changed; reload before saving", "conflict");
 			const index = current.items.findIndex((candidate) => candidate.id === item.id);
 			const existing = current.items[index];
@@ -1317,6 +1356,55 @@ var MemoryService = class {
 		if (!isCurrent() || source.sessionId !== context.sessionId || source.workspaceId !== context.workspaceId || this.getGrowthObservationGrant(context)?.revision !== revision) return false;
 		return this.store.recordGrowthObservation(context.scope.principalId, source, revision, this.now());
 	}
+	async readGrowthMemoryReviewState(context) {
+		this.requireGrowthObservationSettings(context);
+		const state = await this.store.growthMemoryReviewState(context.scope.principalId, this.now());
+		this.requireGrowthObservationSettings(context);
+		return state;
+	}
+	async setGrowthMemoryReviewEnabled(context, enabled, revision) {
+		this.requireGrowthObservationSettings(context);
+		if (typeof enabled !== "boolean" || !Number.isSafeInteger(revision) || revision < 0) throw new MemoryValidationError("invalid conversation memory review settings");
+		const state = await this.store.setGrowthMemoryReviewEnabled(context.scope.principalId, enabled, revision, this.now());
+		this.requireGrowthObservationSettings(context);
+		return state;
+	}
+	hasGrowthMemorySourceAccess(owner, source) {
+		const scope = this.desktopScope();
+		if (scope?.principalId !== owner) return false;
+		const target = this.contextFor(scope, {
+			sessionId: source.sessionId,
+			workspaceId: source.workspaceId
+		});
+		return target !== void 0 && target.workspaceId === source.workspaceId;
+	}
+	canReviewGrowthMemory(context) {
+		return this.growthObservationSettingsContext()?.scope.principalId === context.scope.principalId && this.isLocalManager(context);
+	}
+	canReviewGrowthSource(context, source) {
+		return this.canReviewGrowthMemory(context) && (context.sessionId === void 0 || context.sessionId === source.sessionId) && (context.workspaceId === void 0 || context.workspaceId === source.workspaceId) && this.hasGrowthMemorySourceAccess(context.scope.principalId, source);
+	}
+	async growthMemoryReferences(context) {
+		if (!this.readGrowthMemoryRequest || !this.canReviewGrowthMemory(context)) return [];
+		return (await this.store.growthMemoryReviewCandidates(context.scope.principalId, this.now())).filter((candidate) => this.canReviewGrowthSource(context, candidate.source));
+	}
+	async materializeGrowthMemory(context, candidate) {
+		const read = this.readGrowthMemoryRequest;
+		if (!read || !this.canReviewGrowthSource(context, candidate.source)) return void 0;
+		const owner = context.scope.principalId;
+		const isAllowed = async () => this.canReviewGrowthSource(context, candidate.source) && await this.store.isGrowthMemoryReviewCandidateCurrent(owner, candidate, this.now()) && this.canReviewGrowthSource(context, candidate.source);
+		const result = await read(candidate.source, isAllowed);
+		if (result.kind !== "ready" || result.contentDigest !== candidate.contentDigest || !await isAllowed()) return void 0;
+		return {
+			item: createMemoryItem(draftInput(owner, {
+				id: candidate.id,
+				scope: "session",
+				sessionId: candidate.source.sessionId,
+				content: result.content
+			}, "confirmed-suggestion", candidate.createdAt)),
+			key: candidate.key
+		};
+	}
 	async findTurnSource(context, id, updatedAt) {
 		if (!this.isLocalManager(context)) throw new MemoryAccessError();
 		if (!isSafeMemoryId(id) || !Number.isSafeInteger(updatedAt) || updatedAt < 0) return void 0;
@@ -1495,14 +1583,29 @@ var MemoryService = class {
 		if (!this.authorizedContext(context)) return [];
 		return [...this.pending.get(context.scope.principalId)?.values() ?? []].filter((item) => this.targetContext(context, item) !== void 0).sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1)).map((item) => this.publicSuggestion(item));
 	}
-	async listReviewableSuggestions(context) {
+	async listReviewableSuggestions(context, includeGrowth = false) {
 		if (!this.authorizedContext(context)) throw new MemoryAccessError();
 		const queue = await this.store.readTurnQueue(context.scope.principalId, this.now());
 		if (!this.authorizedContext(context)) throw new MemoryAccessError();
 		const retained = queue.candidates.filter((candidate) => this.targetContext(context, candidate.item) !== void 0).map((candidate) => this.publicSuggestion(candidate.item));
+		const growth = [];
+		const growthKeys = /* @__PURE__ */ new Set();
+		if (includeGrowth) for (const reference of await this.growthMemoryReferences(context)) {
+			const candidate = await this.materializeGrowthMemory(context, reference);
+			if (candidate) {
+				growth.push(this.publicSuggestion(candidate.item));
+				growthKeys.add(candidate.key);
+			}
+		}
+		const pending = this.pending.get(context.scope.principalId);
+		const ephemeral = this.listPending(context).filter(({ id }) => !growthKeys.has(pending?.get(id)?.turnReceipt ?? ""));
 		return {
 			retainTurnSuggestions: queue.enabled,
-			items: [...this.listPending(context), ...retained].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1))
+			items: [
+				...ephemeral,
+				...retained,
+				...growth
+			].sort((a, b) => b.createdAt - a.createdAt || (a.id < b.id ? -1 : 1))
 		};
 	}
 	async setTurnRetention(context, enabled) {
@@ -1514,12 +1617,15 @@ var MemoryService = class {
 		const candidate = (await this.store.readTurnQueue(context.scope.principalId, this.now())).candidates.find((entry) => entry.item.id === id);
 		return candidate && this.targetContext(context, candidate.item) !== void 0 ? candidate : void 0;
 	}
-	async confirm(context, id, replacement) {
+	async confirm(context, id, replacement, includeGrowth = false) {
 		if (!isSafeMemoryId(id)) throw new MemoryNotFoundError();
 		if (!this.authorizedContext(context)) throw new MemoryAccessError("access-denied");
 		const ephemeral = this.pendingDecision(context.scope.principalId, id);
 		const retained = ephemeral ? void 0 : await this.retainedSuggestion(context, id);
-		const pending = ephemeral ?? retained?.item;
+		const reference = !ephemeral && !retained && includeGrowth ? (await this.growthMemoryReferences(context)).find((candidate) => candidate.id === id) : void 0;
+		const growth = reference ? await this.materializeGrowthMemory(context, reference) : void 0;
+		const queueItem = retained ?? growth;
+		const pending = ephemeral ?? queueItem?.item;
 		if (pending === void 0) throw new MemoryNotFoundError();
 		this.confirming.add(pending);
 		try {
@@ -1534,7 +1640,7 @@ var MemoryService = class {
 				tags: pending.tags,
 				pinned: pending.pinned,
 				...pending.expiresAt === void 0 ? {} : { expiresAt: pending.expiresAt }
-			}, "confirmed-suggestion", retained?.key ?? ephemeral?.turnReceipt, retained?.item.id);
+			}, "confirmed-suggestion", queueItem?.key ?? ephemeral?.turnReceipt, queueItem?.item.id, reference ? () => this.canReviewGrowthSource(context, reference.source) : void 0);
 			this.pending.get(context.scope.principalId)?.delete(id);
 			return saved;
 		} finally {
@@ -1546,12 +1652,22 @@ var MemoryService = class {
 		const owner = context.scope.principalId;
 		return this.pendingDecision(owner, id) !== void 0 && this.pending.get(owner).delete(id);
 	}
-	async cancelReviewableSuggestion(context, id) {
+	async cancelReviewableSuggestion(context, id, includeGrowth = false) {
 		if (!isSafeMemoryId(id) || !this.authorizedContext(context)) return false;
-		if (this.cancel(context, id)) return true;
+		const owner = context.scope.principalId;
+		const ephemeral = this.pendingDecision(owner, id);
+		if (ephemeral) {
+			if (includeGrowth && ephemeral.turnReceipt && this.canReviewGrowthMemory(context)) {
+				const target = this.targetContext(context, ephemeral);
+				if (target && (context.sessionId === void 0 || target.sessionId === context.sessionId) && (context.workspaceId === void 0 || target.workspaceId === context.workspaceId)) await this.store.dismissGrowthMemoryReviewSource(owner, ephemeral.turnReceipt, this.now());
+			}
+			return this.cancel(context, id);
+		}
 		const retained = await this.retainedSuggestion(context, id);
-		if (!retained || !this.authorizedContext(context)) return false;
-		return this.store.dismissTurnCandidate(context.scope.principalId, id, retained.key, this.now());
+		if (retained && this.authorizedContext(context)) return this.store.dismissTurnCandidate(owner, id, retained.key, this.now());
+		if (!includeGrowth) return false;
+		const reference = (await this.growthMemoryReferences(context)).find((candidate) => candidate.id === id);
+		return reference !== void 0 && this.canReviewGrowthSource(context, reference.source) && this.store.dismissGrowthMemoryReviewCandidate(owner, reference, this.now());
 	}
 	pendingDecision(owner, id) {
 		const item = this.pending.get(owner)?.get(id);
@@ -2163,6 +2279,7 @@ function isLoopbackRequest(request) {
 const MEMORY_API_PREFIX = "/api/dsh-memory";
 const MEMORY_REVIEW_PATH = "/api/dsh-memory/review-stats";
 const GROWTH_OBSERVATION_PATH = "/api/dsh-memory/growth-observations";
+const GROWTH_MEMORY_REVIEW_PATH = "/api/dsh-memory/growth-memory-review";
 const MAX_BODY_BYTES = 256 * 1024;
 async function readBody(request, byteLimit = MAX_BODY_BYTES) {
 	const chunks = [];
@@ -2227,10 +2344,10 @@ function draftFromBody(body) {
 		...expectedUpdatedAt === void 0 ? {} : { expectedUpdatedAt }
 	};
 }
-function growthObservationRoute(service) {
+function growthSettingsRoute(service, section) {
 	return {
 		kind: "exact",
-		path: GROWTH_OBSERVATION_PATH,
+		path: section === "growth" ? GROWTH_OBSERVATION_PATH : GROWTH_MEMORY_REVIEW_PATH,
 		async handler(request, response, peer) {
 			if (peer?.principal.kind !== "owner" || !isLoopbackRequest(request)) return writeJson(response, 403, {
 				ok: false,
@@ -2245,32 +2362,41 @@ function growthObservationRoute(service) {
 				ok: false,
 				code: "invalid-target"
 			});
+			const read = () => section === "growth" ? service.readGrowthObservationState(context) : service.readGrowthMemoryReviewState(context);
 			try {
 				if (request.method === "GET") return writeJson(response, 200, {
 					ok: true,
-					growth: await service.readGrowthObservationState(context)
+					[section]: await read()
 				});
 				if (request.method !== "POST") return writeJson(response, 405, {
 					ok: false,
 					code: "method-not-allowed"
 				});
 				const body = await readBody(request, 4096);
-				const { mode, revision } = body ?? {};
-				if (!body || Object.keys(body).length !== 2 || !isMemoryReviewMode(mode) || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return writeJson(response, 400, {
+				const { mode, enabled, revision } = body ?? {};
+				if (!body || Object.keys(body).length !== 2 || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0) return writeJson(response, 400, {
 					ok: false,
 					code: "invalid"
 				});
 				try {
-					return writeJson(response, 200, {
+					if (section === "growth" && isMemoryReviewMode(mode)) return writeJson(response, 200, {
 						ok: true,
 						growth: await service.setGrowthObservationMode(context, mode, revision)
+					});
+					if (section === "review" && typeof enabled === "boolean") return writeJson(response, 200, {
+						ok: true,
+						review: await service.setGrowthMemoryReviewEnabled(context, enabled, revision)
+					});
+					return writeJson(response, 400, {
+						ok: false,
+						code: "invalid"
 					});
 				} catch (error) {
 					if (!(error instanceof MemoryValidationError) || error.code !== "conflict") throw error;
 					return writeJson(response, 409, {
 						ok: false,
 						code: "conflict",
-						growth: await service.readGrowthObservationState(context)
+						[section]: await read()
 					});
 				}
 			} catch (error) {
@@ -2284,7 +2410,7 @@ function growthObservationRoute(service) {
 }
 function makeMemoryRoutes(options) {
 	const { service } = options;
-	const handler = async (request, response) => {
+	const handler = async (request, response, peer) => {
 		if (!isLoopbackRequest(request)) {
 			writeJson(response, 403, {
 				ok: false,
@@ -2294,6 +2420,7 @@ function makeMemoryRoutes(options) {
 		}
 		const url = new URL(request.url ?? "/", "http://127.0.0.1");
 		const pathname = url.pathname;
+		const includeGrowth = peer?.principal.kind === "owner";
 		const context = localContext(service, url);
 		if (context === void 0) {
 			writeJson(response, 503, {
@@ -2320,7 +2447,7 @@ function makeMemoryRoutes(options) {
 		}
 		if (request.method === "GET" && pathname === "/api/dsh-memory/pending") {
 			try {
-				const [pending, review] = await Promise.all([service.listReviewableSuggestions(context), context.sessionId === void 0 && context.workspaceId === void 0 ? service.readReviewStats(context) : void 0]);
+				const [pending, review] = await Promise.all([service.listReviewableSuggestions(context, includeGrowth), context.sessionId === void 0 && context.workspaceId === void 0 ? service.readReviewStats(context) : void 0]);
 				writeJson(response, 200, {
 					ok: true,
 					...pending,
@@ -2525,19 +2652,20 @@ function makeMemoryRoutes(options) {
 			try {
 				if (body.operation === "confirm") {
 					if (body.replaceId !== void 0 && (typeof body.replaceId !== "string" || typeof body.expectedUpdatedAt !== "number" || !Number.isSafeInteger(body.expectedUpdatedAt))) throw new MemoryValidationError("invalid replacement");
+					const replacement = typeof body.replaceId === "string" ? {
+						id: body.replaceId,
+						updatedAt: body.expectedUpdatedAt
+					} : void 0;
 					writeJson(response, 200, {
 						ok: true,
-						item: toPublicMemoryItem(await service.confirm(context, id, typeof body.replaceId === "string" ? {
-							id: body.replaceId,
-							updatedAt: body.expectedUpdatedAt
-						} : void 0))
+						item: toPublicMemoryItem(await service.confirm(context, id, replacement, includeGrowth))
 					});
 					return;
 				}
 				if (body.operation === "cancel") {
 					writeJson(response, 200, {
 						ok: true,
-						cancelled: await service.cancelReviewableSuggestion(context, id)
+						cancelled: await service.cancelReviewableSuggestion(context, id, includeGrowth)
 					});
 					return;
 				}
@@ -2559,11 +2687,15 @@ function makeMemoryRoutes(options) {
 			code: "not-found"
 		});
 	};
-	return [growthObservationRoute(service), {
-		kind: "prefix",
-		path: MEMORY_API_PREFIX,
-		handler
-	}];
+	return [
+		growthSettingsRoute(service, "growth"),
+		growthSettingsRoute(service, "review"),
+		{
+			kind: "prefix",
+			path: MEMORY_API_PREFIX,
+			handler
+		}
+	];
 }
 //#endregion
 //#region src/host/turn-growth-observer.ts
@@ -2576,7 +2708,7 @@ function validLocator(value) {
 function normalHeader(header) {
 	return header.origin === void 0 && header.parentSession === void 0 && !header.isSeeded && (header.delegationDepth ?? 0) === 0;
 }
-function attributableInput(event) {
+function parseDirectGrowthInput(event) {
 	const { id, source, content } = event.data;
 	if (source.kind !== "user" || "principal" in source && source.principal !== void 0 || !("rpcId" in source) || typeof source.rpcId !== "string" || !source.rpcId || !id || !validLocator(event.seq) || !validLocator(event.time)) return void 0;
 	const [input] = content;
@@ -2587,12 +2719,32 @@ function attributableInput(event) {
 	const body = correction?.[1] ?? MEMORY_REQUEST.exec(text)?.[1];
 	if (!body || /^[>"'“‘<`]/u.test(body) || !/[\p{L}\p{N}]/u.test(body)) return void 0;
 	return {
-		kind: correction === null ? "memory-request" : "correction",
-		seq: event.seq,
-		time: event.time,
-		id,
-		rpcId: source.rpcId
+		body,
+		observation: {
+			kind: correction === null ? "memory-request" : "correction",
+			seq: event.seq,
+			time: event.time,
+			id,
+			rpcId: source.rpcId
+		}
 	};
+}
+function attributableInput(event) {
+	return parseDirectGrowthInput(event)?.observation;
+}
+function directGrowthMemoryRequestBody(event) {
+	const input = parseDirectGrowthInput(event);
+	return input?.observation.kind === "memory-request" ? input.body.trim() : void 0;
+}
+async function readExactGrowthEvent(readEvent, sessionId, seq, time, signal) {
+	const request = {
+		sessionId,
+		seq,
+		before: 0,
+		after: 0
+	};
+	const result = signal === void 0 ? await readEvent(request) : await readEvent(request, signal);
+	if (result.session.id === sessionId && normalHeader(result.session) && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time) return result.target;
 }
 function currentOwner(context, session) {
 	return context?.scope.source === "desktop" && context.scope.deviceId === void 0 && context.sessionId === String(session.id);
@@ -2614,18 +2766,9 @@ function createGrowthTurnObserver(options) {
 		const isCurrent = () => stillAuthorized(session, live);
 		if (!isCurrent() || !await options.flush(session) || !isCurrent()) return;
 		if (!await options.verifyGrant(context, revision) || !isCurrent()) return;
-		const readExact = async (seq, time) => {
-			const result = await options.readEvent({
-				sessionId: session.id,
-				seq,
-				before: 0,
-				after: 0
-			});
-			if (result.session.id === session.id && normalHeader(result.session) && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time) return result.target;
-		};
-		const end = await readExact(seq, time);
+		const end = await readExactGrowthEvent(options.readEvent, session.id, seq, time);
 		if (end?.type !== "turn/end" || end.data.turn !== live.turn || end.data.reason.kind !== "completed" || !isCurrent()) return;
-		const sourceInput = await readExact(input.seq, input.time);
+		const sourceInput = await readExactGrowthEvent(options.readEvent, session.id, input.seq, input.time);
 		if (sourceInput?.type !== "user/message" || !isCurrent()) return;
 		const persisted = attributableInput(sourceInput);
 		if (persisted?.kind !== input.kind || persisted.id !== input.id || persisted.rpcId !== input.rpcId) return;
@@ -2680,6 +2823,93 @@ function createGrowthTurnObserver(options) {
 		pending.set(session, next);
 	};
 }
+//#endregion
+//#region src/host/growth-memory-review.ts
+const MAX_REQUEST_BODY_CHARACTERS = 320;
+const QUOTED_BODY = /^[「『《〖【>~]/u;
+const ROLE_INSTRUCTIONS = /^(?:system|developer|assistant|tool|系统|开发者|助手|工具)\s*[:：]|<\/?(?:system|developer|assistant|tool|system-reminder|skill_content)\b/iu;
+function safeBody(content) {
+	const normalized = content.normalize("NFKC");
+	return [...content].length <= MAX_REQUEST_BODY_CHARACTERS && !/[\p{Cc}\p{Cf}]/u.test(content) && !QUOTED_BODY.test(content) && !ROLE_INSTRUCTIONS.test(normalized) && !containsSensitiveMemoryContent(normalized);
+}
+function readFailure(error) {
+	const code = typeof error === "object" && error !== null && "code" in error ? error.code : void 0;
+	if (code === "SESSION_QUERY_EVENT_NOT_FOUND" || code === "SESSION_QUERY_SESSION_NOT_FOUND") return { kind: "unusable" };
+	if (code === "SESSION_QUERY_ABORTED") return { kind: "deferred" };
+	return { kind: "retry" };
+}
+/** Recover the authorized exact request body for this review only. */
+async function readGrowthMemoryRequest(evidence, { readEvent, isAllowed, signal }) {
+	const source = parseGrowthObservationSource(evidence);
+	if (source?.kind !== "memory-request") return { kind: "unusable" };
+	const canRead = async () => {
+		try {
+			return !signal?.aborted && await isAllowed() && !signal?.aborted;
+		} catch {
+			return false;
+		}
+	};
+	if (!await canRead()) return { kind: "deferred" };
+	const sessionId = source.sessionId;
+	try {
+		const end = await readExactGrowthEvent(readEvent, sessionId, source.seq, source.time, signal);
+		if (!await canRead()) return { kind: "deferred" };
+		if (end?.type !== "turn/end" || end.data.reason.kind !== "completed") return { kind: "unusable" };
+		const input = await readExactGrowthEvent(readEvent, sessionId, source.inputSeq, source.inputTime, signal);
+		if (!await canRead()) return { kind: "deferred" };
+		if (input?.type !== "user/message") return { kind: "unusable" };
+		const content = directGrowthMemoryRequestBody(input);
+		if (content === void 0 || !safeBody(content)) return { kind: "unusable" };
+		return {
+			kind: "ready",
+			content,
+			contentDigest: createHash("sha256").update(JSON.stringify([
+				"growth-memory-request-v1",
+				source.sessionId,
+				source.inputSeq,
+				source.inputTime,
+				content
+			])).digest("hex")
+		};
+	} catch (error) {
+		return signal?.aborted ? { kind: "deferred" } : readFailure(error);
+	}
+}
+/** Process one due source using the existing idle lease and the ledger's atomic publication. */
+function createIdleGrowthMemoryReview({ readEvent, next, verify, hasSourceAccess, finish, signal }) {
+	let running = false;
+	return async (allowsIdleWork) => {
+		if (running || signal?.aborted) return false;
+		running = true;
+		try {
+			const work = await next();
+			if (work === void 0 || signal?.aborted) return false;
+			const canProcess = async () => !signal?.aborted && await allowsIdleWork() && !signal?.aborted && await verify(work) && !signal?.aborted;
+			if (!await hasSourceAccess(work)) {
+				if (!await canProcess() || await hasSourceAccess(work) || signal?.aborted) return false;
+				return await finish(work, { kind: "unusable" });
+			}
+			const isAllowed = async () => await canProcess() && await hasSourceAccess(work) && !signal?.aborted;
+			const evidence = await readGrowthMemoryRequest(work.source, {
+				readEvent,
+				isAllowed,
+				signal
+			});
+			if (evidence.kind === "deferred" || !await isAllowed()) return false;
+			return await finish(work, evidence.kind === "ready" ? {
+				kind: "ready",
+				contentDigest: evidence.contentDigest
+			} : evidence);
+		} catch {
+			return false;
+		} finally {
+			running = false;
+		}
+	};
+}
+//#endregion
+//#region src/core/growth-memory-idle.ts
+const GROWTH_MEMORY_REVIEW_IDLE_SERVICE = "growthMemoryReviewWhenIdle";
 //#endregion
 //#region src/index.ts
 const name = "memory";
@@ -2738,6 +2968,10 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		userScope,
 		search: () => searchBridge,
 		resolveWorkspaceForSession: (sessionId) => workspaceForSession(workspaceRegistry, sessionId),
+		readGrowthMemoryRequest: (source, isAllowed) => readGrowthMemoryRequest(source, {
+			isAllowed,
+			readEvent: (request) => ctx.sessionQuery.readEvent(request)
+		}),
 		validateRetainedTurn: async ({ key }) => {
 			const [sessionId, seq, time] = JSON.parse(key);
 			try {
@@ -2803,6 +3037,30 @@ function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
 		readEvent: (request) => ctx.sessionQuery.readEvent(request),
 		record: (context, evidence, revision, isCurrent) => service.recordGrowthObservation(context, evidence, revision, isCurrent)
 	});
+	ctx.effect(() => {
+		const controller = new AbortController();
+		const reviewWhenIdle = createIdleGrowthMemoryReview({
+			signal: controller.signal,
+			readEvent: (request) => ctx.sessionQuery.readEvent(request),
+			async next() {
+				const owner = service.desktopScope()?.principalId;
+				if (owner === void 0 || !currentConfig().enabled || !service.hasActiveGrowthObservationGrant()) return void 0;
+				const work = await service.store.nextGrowthMemoryReviewWork(owner, Date.now());
+				return work === void 0 ? void 0 : {
+					...work,
+					owner
+				};
+			},
+			verify: (work) => currentConfig().enabled && service.desktopScope()?.principalId === work.owner && service.store.isGrowthMemoryReviewWorkCurrent(work.owner, work, Date.now()),
+			hasSourceAccess: (work) => service.hasGrowthMemorySourceAccess(work.owner, work.source),
+			finish: async (work, decision) => !controller.signal.aborted && currentConfig().enabled && service.desktopScope()?.principalId === work.owner && service.store.finishGrowthMemoryReviewWork(work.owner, work, decision, Date.now())
+		});
+		const dispose = ctx.provide(GROWTH_MEMORY_REVIEW_IDLE_SERVICE, reviewWhenIdle);
+		return () => {
+			controller.abort();
+			dispose?.();
+		};
+	}, "memory: authorized idle growth review");
 	const historicalQuery = async (session) => {
 		try {
 			const snapshot = await ctx.sessionQuery.readSession(session.id);

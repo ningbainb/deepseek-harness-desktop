@@ -17,6 +17,10 @@ interface ConversationGrowth {
   memoryRequests: number
   lastObservedAt?: number
 }
+interface ConversationMemoryReview {
+  enabled: boolean
+  revision: number
+}
 interface TaskCounts {
   accepted: number
   needsWork: number
@@ -49,6 +53,7 @@ const modeLabels = {
   paused: 'dockGrowthPaused',
 } as const
 const conversationGrowthPath = '/api/dsh-memory/growth-observations'
+const conversationMemoryReviewPath = '/api/dsh-memory/growth-memory-review'
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -83,6 +88,11 @@ function parseConversationGrowth(value: unknown): ConversationGrowth | null {
   if (!isReviewMode(mode) || !isCount(revision) || !isCount(corrections) || !isCount(memoryRequests)
     || (lastObservedAt !== undefined && !isTimestamp(lastObservedAt))) return null
   return { mode, revision, corrections, memoryRequests, lastObservedAt }
+}
+
+function parseConversationMemoryReview(value: unknown): ConversationMemoryReview | null {
+  const state = record(value)
+  return typeof state?.enabled === 'boolean' && isCount(state.revision) ? { enabled: state.enabled, revision: state.revision } : null
 }
 
 function taskCounts(review: Record<string, unknown> | undefined): TaskCounts | undefined {
@@ -215,6 +225,7 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
   const [tasks, setTasks] = useState<TaskReview | null>()
   const [skills, setSkills] = useState<SkillGrowth | null>(null)
   const [conversation, setConversation] = useState<ConversationGrowth | null>()
+  const [conversationReview, setConversationReview] = useState<ConversationMemoryReview | null>()
   const [savingGrowth, setSavingGrowth] = useState(false)
   const [growthError, setGrowthError] = useState<'dockGrowthConversationConflict' | 'dockGrowthConversationSaveFailed'>()
   const growthMutation = useRef<AbortController | undefined>(undefined)
@@ -231,6 +242,16 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
     }, setConversation)
     return () => controller.abort()
   }, [refresh])
+  const conversationMode = conversation?.mode
+  useEffect(() => {
+    if (conversationMode === undefined || conversationMode === 'off') return
+    const controller = new AbortController()
+    void readGrowthSource(conversationMemoryReviewPath, controller.signal, payload => {
+      const response = record(payload)
+      return response?.ok === true ? parseConversationMemoryReview(response.review) : null
+    }, setConversationReview)
+    return () => controller.abort()
+  }, [conversationMode, refresh])
   useEffect(() => () => growthMutation.current?.abort(), [])
 
   const status = (review: { mode: ReviewMode } | null | undefined) => t(
@@ -242,26 +263,28 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
   ]
   const recap = tasks?.mode === 'off' ? undefined : tasks?.lastRecap
 
-  async function changeConversationMode(mode: string): Promise<void> {
-    if (!isReviewMode(mode) || !conversation || conversation.mode === mode || growthMutation.current) return
+  async function changeGrowthSettings<T>(
+    path: string, change: object, parse: (payload: Record<string, unknown> | undefined) => T | null, update: (state: T) => void,
+  ): Promise<void> {
+    if (growthMutation.current) return
     const controller = new AbortController()
     growthMutation.current = controller
     setSavingGrowth(true)
     setGrowthError(undefined)
     try {
-      const response = await fetch(conversationGrowthPath, {
+      const response = await fetch(path, {
         method: 'POST', signal: controller.signal, cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode, revision: conversation.revision }),
+        body: JSON.stringify(change),
       })
       const payload = record(await response.json())
-      const current = parseConversationGrowth(payload?.growth)
+      const current = parse(payload)
       if (controller.signal.aborted) return
       if (response.status === 409 && current) {
-        setConversation(current)
+        update(current)
         setGrowthError('dockGrowthConversationConflict')
       } else if (response.ok && payload?.ok === true && current) {
-        setConversation(current)
+        update(current)
       } else {
         setGrowthError('dockGrowthConversationSaveFailed')
       }
@@ -273,6 +296,21 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
         setSavingGrowth(false)
       }
     }
+  }
+
+  function changeConversationMode(mode: string): void {
+    if (!isReviewMode(mode) || !conversation || conversation.mode === mode) return
+    void changeGrowthSettings(conversationGrowthPath, { mode, revision: conversation.revision },
+      payload => parseConversationGrowth(payload?.growth), current => {
+        if (current.mode === 'off') setConversationReview(undefined)
+        setConversation(current)
+      })
+  }
+
+  function changeConversationReview(enabled: boolean): void {
+    if (!conversationReview || conversationReview.enabled === enabled) return
+    void changeGrowthSettings(conversationMemoryReviewPath, { enabled, revision: conversationReview.revision },
+      payload => parseConversationMemoryReview(payload?.review), setConversationReview)
   }
 
   return <>
@@ -305,7 +343,7 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
         <h2>{t('dockGrowthConversation')}</h2>
         {conversation ? <>
           <select className={css.growthMode} aria-label={t('dockGrowthConversationMode')}
-            value={conversation.mode} disabled={savingGrowth} onChange={event => void changeConversationMode(event.currentTarget.value)}>
+            value={conversation.mode} disabled={savingGrowth} onChange={event => changeConversationMode(event.currentTarget.value)}>
             <option value="off">{t('dockGrowthOff')}</option>
             <option value="active">{t('dockGrowthActive')}</option>
             <option value="paused">{t('dockGrowthPaused')}</option>
@@ -318,6 +356,14 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
           {conversation.mode !== 'off' && conversation.lastObservedAt !== undefined && <p>
             {t('dockGrowthConversationLatest')} <GrowthTime timestamp={conversation.lastObservedAt} />
           </p>}
+          {conversation.mode !== 'off' && conversationReview && <>
+            <label className={css.growthReviewToggle}>
+              <input type="checkbox" checked={conversationReview.enabled} disabled={savingGrowth}
+                onChange={event => changeConversationReview(event.currentTarget.checked)} />
+              {t('dockGrowthConversationReview')}
+            </label>
+            <p>{t('dockGrowthConversationReviewNotice')}</p>
+          </>}
           {growthError && <p role="alert">{t(growthError)}</p>}
         </> : <p role="status">{status(conversation)}</p>}
       </section>
@@ -328,6 +374,7 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
       setTasks(undefined)
       setSkills(null)
       setConversation(undefined)
+      setConversationReview(undefined)
       setGrowthError(undefined)
       setRefresh(current => current + 1)
     }}>{t('dockGrowthRefresh')}</button>

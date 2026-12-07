@@ -47,7 +47,7 @@ function normalHeader(header: Session['header']): boolean {
   return header.origin === undefined && header.parentSession === undefined && !header.isSeeded && (header.delegationDepth ?? 0) === 0
 }
 
-function attributableInput(event: UserMessageEvent): ObservedInput | undefined {
+function parseDirectGrowthInput(event: UserMessageEvent): { observation: ObservedInput; body: string } | undefined {
   const { id, source, content } = event.data
   if (source.kind !== 'user' || ('principal' in source && source.principal !== undefined)
     || !('rpcId' in source) || typeof source.rpcId !== 'string' || !source.rpcId
@@ -60,9 +60,31 @@ function attributableInput(event: UserMessageEvent): ObservedInput | undefined {
   const body = correction?.[1] ?? MEMORY_REQUEST.exec(text)?.[1]
   if (!body || /^[>"'“‘<`]/u.test(body) || !/[\p{L}\p{N}]/u.test(body)) return undefined
   return {
-    kind: correction === null ? 'memory-request' : 'correction',
-    seq: event.seq, time: event.time, id, rpcId: source.rpcId,
+    body,
+    observation: {
+      kind: correction === null ? 'memory-request' : 'correction',
+      seq: event.seq, time: event.time, id, rpcId: source.rpcId,
+    },
   }
+}
+
+function attributableInput(event: UserMessageEvent): ObservedInput | undefined {
+  return parseDirectGrowthInput(event)?.observation
+}
+
+export function directGrowthMemoryRequestBody(event: UserMessageEvent): string | undefined {
+  const input = parseDirectGrowthInput(event)
+  return input?.observation.kind === 'memory-request' ? input.body.trim() : undefined
+}
+
+export async function readExactGrowthEvent(
+  readEvent: MemorySessionLifecycle['readEvent'], sessionId: Session['id'], seq: SessionSeq, time: number, signal?: AbortSignal,
+): Promise<SessionEvent | undefined> {
+  const request = { sessionId, seq, before: 0, after: 0 }
+  const result = signal === undefined ? await readEvent(request) : await readEvent(request, signal)
+  if (result.session.id === sessionId && normalHeader(result.session)
+    && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time) return result.target
+  return undefined
 }
 
 function currentOwner(context: MemoryRequestContext | undefined, session: Session): context is MemoryRequestContext {
@@ -90,16 +112,10 @@ export function createGrowthTurnObserver(options: GrowthTurnObserverOptions): (s
     if (!isCurrent() || !await options.flush(session) || !isCurrent()) return
     if (!await options.verifyGrant(context, revision) || !isCurrent()) return
 
-    const readExact = async (seq: SessionSeq, time: number) => {
-      const result = await options.readEvent({ sessionId: session.id, seq, before: 0, after: 0 })
-      if (result.session.id === session.id && normalHeader(result.session)
-        && result.inheritedEventCount === 0 && result.target.seq === seq && result.target.time === time) return result.target
-      return undefined
-    }
-    const end = await readExact(seq, time)
+    const end = await readExactGrowthEvent(options.readEvent, session.id, seq, time)
     if (end?.type !== 'turn/end' || end.data.turn !== live.turn || end.data.reason.kind !== 'completed' || !isCurrent()) return
 
-    const sourceInput = await readExact(input.seq, input.time)
+    const sourceInput = await readExactGrowthEvent(options.readEvent, session.id, input.seq, input.time)
     if (sourceInput?.type !== 'user/message' || !isCurrent()) return
     const persisted = attributableInput(sourceInput)
     if (persisted?.kind !== input.kind || persisted.id !== input.id || persisted.rpcId !== input.rpcId) return

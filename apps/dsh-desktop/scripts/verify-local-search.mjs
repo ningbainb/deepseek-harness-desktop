@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
-import { glob, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { glob, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,7 @@ import { writeFixtureCompletion } from './chat-completion-fixture.mjs'
 import { createFixtureWorkspace, createSessionInWorkspace } from './agent-workspace-navigation-fixture.mjs'
 import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
-import { openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
+import { openDockSetting, openDockTools, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
 import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
 import { disableNativePromptPrediction } from './native-prompt-prediction-fixture.mjs'
@@ -53,7 +53,10 @@ const literalSamples = [
 ]
 const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
 const verifyConversationGrowth = process.argv.includes('--verify-conversation-growth')
+const verifyConversationMemoryReview = process.argv.includes('--verify-conversation-memory-review')
+const useGrowthModelFixture = verifyConversationGrowth || verifyConversationMemoryReview
 const growthPath = '/api/dsh-memory/growth-observations'
+const growthMemoryReviewPath = '/api/dsh-memory/growth-memory-review'
 const growthTurns = {
   beforeGrant: { prompt: '纠正一下：未授权夹具使用 npm。', reply: 'Before the local growth grant.' },
   correction: { prompt: '纠正一下：已授权项目使用 pnpm。', reply: 'The correction was received.' },
@@ -65,6 +68,13 @@ const growthTurns = {
   afterRestart: { prompt: '纠正一下：重启后的项目使用 pnpm。', reply: 'The correction after restart was received.' },
   afterRevocation: { prompt: '请记住：已撤销授权。', reply: 'Conversation after revocation.' },
 }
+const memoryReviewTurns = {
+  confirm: { content: '本工作区的例会定在周三。', reply: 'Received the weekly meeting note.' },
+  dismiss: { content: '本工作区的草稿按日期编号。', reply: 'Received the draft numbering note.' },
+  revoke: { content: '本工作区的校对记录放在专用目录。', reply: 'Received the proofreading folder note.' },
+}
+for (const turn of Object.values(memoryReviewTurns)) turn.prompt = `请记住：${turn.content}`
+const explicitGrowthTurns = verifyConversationMemoryReview ? memoryReviewTurns : growthTurns
 const growthRequests = []
 const growthTitleRequests = new Set()
 const growthPageErrors = []
@@ -74,7 +84,7 @@ const timeout = 60_000
 const launchTimeout = 600_000
 const modelErrors = []
 let knowledgeFound = false
-let app, page, settings
+let app, page, settings, memoryReviewStage
 
 function toolPayload(message) {
   const { content } = message
@@ -106,7 +116,7 @@ const model = createServer(async (request, response) => {
     }
     const latestText = typeof latestUser?.content === 'string' ? latestUser.content
       : latestUser?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')
-    if (verifyConversationGrowth) {
+    if (useGrowthModelFixture) {
       const contentText = ({ content }) => Array.isArray(content)
         ? content.filter(part => part.type === 'text').map(part => part.text) : [content]
       const userInputs = body.messages.filter(message => message.role === 'user').flatMap(contentText)
@@ -118,14 +128,14 @@ const model = createServer(async (request, response) => {
       if (!body.tools?.length && userInputs.length === 1 && titleInput && titleInstruction) {
         const sourceMessages = JSON.parse(titleInput.slice(titlePrefix.length))
         assert.ok(Array.isArray(sourceMessages) && sourceMessages.length > 0 && sourceMessages.every(({ seq, text }) =>
-          Number.isSafeInteger(seq) && seq >= 0 && growthRequests.some(name => growthTurns[name].prompt === text)),
+          Number.isSafeInteger(seq) && seq >= 0 && growthRequests.some(name => explicitGrowthTurns[name].prompt === text)),
         'the title request may cite only earlier explicit fixture messages')
         assert.equal(growthTitleRequests.has(titleInput), false, 'the provider must title each exact input once')
         growthTitleRequests.add(titleInput)
         return writeFixtureCompletion(response, { ...completion, id: randomUUID() },
           { role: 'assistant', content: 'Conversation growth verification' }, 'stop')
       }
-      const [name, turn] = Object.entries(growthTurns)[growthRequests.length] ?? []
+      const [name, turn] = Object.entries(explicitGrowthTurns)[growthRequests.length] ?? []
       // The SDK appends runtime reminders with a user role after the direct input.
       const expectedPrompt = turn && userInputs.includes(turn.prompt)
       const tools = body.tools?.length ?? 0
@@ -133,7 +143,7 @@ const model = createServer(async (request, response) => {
       assert.ok(expectedPrompt && tools > 0,
         `expected only the next explicit fixture turn (${name ?? 'none'}), tools=${tools}, title=${titleInstruction}, prediction=${prediction}`)
       growthRequests.push(name)
-      if (name === 'held') {
+      if (verifyConversationGrowth && name === 'held') {
         heldTurnStarted.resolve()
         await releaseHeldTurn.promise
       }
@@ -396,17 +406,307 @@ async function runGrowthTurn(sessionId, turn, { native = false, whileRunning } =
   return { input, end }
 }
 
-async function readGrowthRows() {
+async function readMemoryDatabase(read) {
   const paths = []
   for await (const path of glob('memory/*/memories.v1.sqlite', { cwd: home })) paths.push(path)
   assert.equal(paths.length, 1, 'one owner has an isolated memory database')
   const db = new DatabaseSync(join(home, paths[0]), { readOnly: true })
   try {
     assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1)
-    return db.prepare('SELECT * FROM memory_growth_observation_v1 ORDER BY event_seq').all().map(row => ({ ...row }))
+    return read(db)
   } finally {
     db.close()
   }
+}
+
+function readGrowthRows() {
+  return readMemoryDatabase(db => db.prepare('SELECT * FROM memory_growth_observation_v1 ORDER BY event_seq').all()
+    .map(row => ({ ...row })))
+}
+
+function readGrowthMemoryWork() {
+  return readMemoryDatabase(db => db.prepare('SELECT * FROM memory_growth_review_work_v1 ORDER BY event_seq').all()
+    .map(row => ({ ...row })))
+}
+
+async function setMemoryReviewDeviceState(idleState, onBattery) {
+  await app.evaluate(({ powerMonitor }, state) => {
+    if (!globalThis.reviewDeviceFixture) {
+      powerMonitor.isOnBatteryPower = () => {
+        const current = globalThis.reviewDeviceFixture
+        if (current.onBattery) current.read.resolve('battery')
+        return current.onBattery
+      }
+      powerMonitor.getSystemIdleState = seconds => {
+        const current = globalThis.reviewDeviceFixture
+        current.read.resolve(current.idleState + ':' + seconds)
+        return current.idleState
+      }
+    }
+    globalThis.reviewDeviceFixture = { ...state, read: Promise.withResolvers() }
+  }, { idleState, onBattery })
+}
+
+async function waitForMemoryReviewDevice(reason) {
+  const decision = await app.evaluate(async () => {
+    let timer
+    try {
+      return await Promise.race([
+        globalThis.reviewDeviceFixture.read.promise,
+        new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('No local review device check')), 95_000) }),
+      ])
+    } finally { clearTimeout(timer) }
+  })
+  assert.equal(decision, reason)
+}
+
+async function waitForBackgroundMode(closeBehavior, enabled) {
+  await waitForAsyncPageFunction(page, async ({ closeBehavior, enabled }) => {
+    const status = await window.dshDesktop.getStatus()
+    return status.state === 'ready' && status.background.closeBehavior === closeBehavior
+      && status.background.enabled === enabled && status.background.pending === false
+  }, { closeBehavior, enabled }, { timeout: launchTimeout })
+}
+
+async function enableNativeBackgroundReview() {
+  await app.evaluate(({ Menu }) => {
+    const find = items => {
+      for (const item of items) {
+        if (item.type === 'radio' && item.label === '最小化到托盘并开启后台自动化') return item
+        const nested = item.submenu && find(item.submenu.items)
+        if (nested) return nested
+      }
+    }
+    const action = find(Menu.getApplicationMenu().items)
+    if (!action) throw new Error('Native background automation menu action is unavailable')
+    action.click()
+  })
+  await waitForBackgroundMode('minimize-to-tray', true)
+  const preferences = JSON.parse(await readFile(join(userData, 'desktop-preferences.json'), 'utf8'))
+  assert.equal(preferences.closeBehavior, 'minimize-to-tray')
+}
+
+async function restartMemoryReviewRuntime() {
+  const dock = app.windows().find(window => window.url().includes('/extensions.html')) ?? await openDockTools(app, page)
+  const result = await dock.evaluate(() => window.dshDesktop.restartRuntime())
+  assert.equal(result.restarted, true)
+  await waitForBackgroundMode('minimize-to-tray', true)
+  await waitForAsyncPageFunction(page, async path => {
+    try { return (await fetch(path, { cache: 'no-store' })).ok } catch { return false }
+  }, growthMemoryReviewPath, { timeout })
+  await page.bringToFront()
+}
+
+async function fetchMemoryReviewState({ path, expected }) {
+  const response = await fetch(path, { cache: 'no-store' })
+  const body = await response.json()
+  if (!response.ok || body.ok !== true || !body.review) throw new Error('Conversation memory review state is unavailable')
+  return Object.entries(expected).every(([field, value]) => body.review[field] === value) ? body.review : undefined
+}
+
+function readMemoryReviewState() {
+  return page.evaluate(fetchMemoryReviewState, { path: growthMemoryReviewPath, expected: {} })
+}
+
+function waitForMemoryReviewState(expected) {
+  return waitForAsyncPageFunction(page, fetchMemoryReviewState,
+    { path: growthMemoryReviewPath, expected }, { timeout: 95_000, polling: 250 })
+}
+
+async function readGrowthPending(sessionId) {
+  const state = await page.evaluate(async sessionId => {
+    const response = await fetch('/api/dsh-memory/pending?' + new URLSearchParams({ sessionId }), { cache: 'no-store' })
+    const body = await response.json()
+    if (!response.ok || body.ok !== true) throw new Error('Pending memory is unavailable')
+    return body
+  }, sessionId)
+  assert.equal(state.retainTurnSuggestions, false, 'the separate memory retention setting stays disabled')
+  return state.items
+}
+
+async function readFixtureMemories(sessionId) {
+  return page.evaluate(async sessionId => {
+    const response = await fetch('/api/dsh-memory/items?' + new URLSearchParams({ sessionId }), { cache: 'no-store' })
+    const body = await response.json()
+    if (!response.ok || body.ok !== true) throw new Error('Saved memory is unavailable')
+    return body.items
+  }, sessionId)
+}
+
+function turnOriginDigest(sessionId, { end }) {
+  return createHash('sha256').update(JSON.stringify([sessionId, end.seq, end.time])).digest('hex')
+}
+
+async function currentGrowthCandidate(sessionId, turn, source) {
+  const pending = await readGrowthPending(sessionId)
+  assert.equal(pending.length, 1, 'one idle tick proposes exactly one source')
+  const [candidate] = pending
+  assert.equal(candidate.item.content, turn.content)
+  assert.equal(candidate.item.scope, 'session')
+  assert.equal(candidate.item.sessionId, sessionId)
+  const ready = (await readGrowthMemoryWork()).filter(row => row.status === 'ready')
+  assert.equal(ready.length, 1)
+  const [row] = ready
+  assert.deepEqual(Object.keys(row).sort(), [
+    'attempts', 'candidate_id', 'content_digest', 'created_at', 'event_seq', 'origin_digest',
+    'retry_at', 'review_revision', 'session_id', 'status',
+  ])
+  assert.equal(row.session_id, sessionId)
+  assert.equal(row.event_seq, source.end.seq)
+  assert.equal(row.candidate_id, candidate.id)
+  assert.equal(row.created_at, candidate.createdAt)
+  assert.equal(row.review_revision, 1)
+  assert.equal(row.origin_digest, turnOriginDigest(sessionId, source))
+  assert.match(row.content_digest, /^[0-9a-f]{64}$/u)
+  assert.equal(JSON.stringify(row).includes(turn.content), false, 'the candidate database row stores only a source reference')
+  return candidate
+}
+
+async function decideGrowthCandidate(content, label) {
+  settings = (await openDockSetting(app, page, 'memory')).settings
+  await settings.getByRole('tab', { name: /^待确认建议/u }).click({ timeout })
+  const panel = settings.getByRole('tabpanel', { name: /^待确认建议/u })
+  const card = panel.locator('article').filter({ hasText: content })
+  await card.getByText(content, { exact: true }).waitFor({ timeout })
+  await card.getByRole('button', { name: label, exact: true }).click({ timeout })
+  await card.waitFor({ state: 'detached', timeout })
+}
+
+async function verifyIdleConversationMemoryReview(relaunch) {
+  memoryReviewStage = 'capture a memory request with idle review and background automation off'
+  await waitForBackgroundMode('quit', false)
+  const prediction = await disableNativePromptPrediction(app, page)
+  assert.equal(prediction.saved.enabled, false)
+  const workspace = workspaces[0]
+  await openFixtureConversation(workspace)
+  const { sessionId, workspaceId } = workspace
+  await rpc(page, 'session/rename', { sessionId, title: 'Idle conversation memory review' })
+  assert.deepEqual(await readMemoryReviewState(), { enabled: false, revision: 0, pending: 0 })
+
+  settings = (await openDockSetting(app, page, 'personal-prompt')).settings
+  let controls = await growthControls(settings)
+  await controls.mode.selectOption('active', { timeout })
+  await expectGrowthState({ mode: 'active', revision: 1, corrections: 0, memoryRequests: 0 })
+  await page.bringToFront()
+  const first = await runGrowthTurn(sessionId, memoryReviewTurns.confirm, { native: true })
+  await expectGrowthState({ memoryRequests: 1, lastObservedAt: first.end.time })
+  assert.deepEqual(await readGrowthPending(sessionId), [])
+
+  memoryReviewStage = 'enable Desktop background automation while idle review is off'
+  await setMemoryReviewDeviceState('idle', false)
+  await enableNativeBackgroundReview()
+  assert.deepEqual(await readMemoryReviewState(), { enabled: false, revision: 0, pending: 0 })
+  assert.deepEqual(await readGrowthPending(sessionId), [])
+  assert.deepEqual(await readGrowthMemoryWork(), [])
+  await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  await setMemoryReviewDeviceState('active', false)
+  memoryReviewStage = 'allow idle conversation review and keep active work foreground'
+  settings = (await openDockSetting(app, page, 'personal-prompt')).settings
+  controls = await growthControls(settings)
+  const allowReview = controls.section.getByRole('checkbox', { name: '空闲时从明确记忆请求生成建议', exact: true })
+  assert.equal(await allowReview.isChecked(), false)
+  await allowReview.check({ timeout })
+  await waitForMemoryReviewState({ enabled: true, revision: 1, pending: 0 })
+  const second = await runGrowthTurn(sessionId, memoryReviewTurns.dismiss)
+  const third = await runGrowthTurn(sessionId, memoryReviewTurns.revoke)
+  await expectGrowthState({ memoryRequests: 3, corrections: 0, lastObservedAt: third.end.time })
+  const rows = await readGrowthRows()
+  assert.deepEqual(rows, [first, second, third].map(({ input, end }) => ({
+    session_id: sessionId, event_seq: end.seq, event_time: end.time,
+    input_seq: input.seq, input_time: input.time, workspace_id: workspaceId, grant_revision: 1, kind: 'memory-request',
+  })))
+
+  await restartMemoryReviewRuntime()
+  await waitForMemoryReviewDevice('active:15')
+  assert.deepEqual(await readGrowthPending(sessionId), [])
+  assert.deepEqual(await readGrowthMemoryWork(), [])
+
+  const allowIdleReview = async () => {
+    await setMemoryReviewDeviceState('idle', false)
+    await restartMemoryReviewRuntime()
+    await waitForMemoryReviewDevice('idle:15')
+    await waitForMemoryReviewState({ enabled: true, revision: 1, pending: 1 })
+    await setMemoryReviewDeviceState('active', false)
+  }
+
+  memoryReviewStage = 'create one reference on idle AC'
+  await allowIdleReview()
+  const original = await currentGrowthCandidate(sessionId, memoryReviewTurns.confirm, first)
+  assert.deepEqual(await readFixtureMemories(sessionId), [])
+  const log = await waitForSessionLog(join(home, 'sessions'), sessionId)
+  const durableEvents = (await readSessionLogText(log)).trimEnd().split(/\r?\n/u).slice(1).map(line => JSON.parse(line))
+  assert.ok(durableEvents.some(event => event.type === 'turn/end' && event.seq === first.end.seq && event.time === first.end.time))
+  assert.ok(durableEvents.some(event => event.type === 'user/message' && event.seq === first.input.seq && event.time === first.input.time))
+
+  memoryReviewStage = 'cold restart on battery and read the same candidate'
+  await closeIsolatedElectron(app, { child: app.process() })
+  app = settings = undefined
+  await relaunch({ idleState: 'idle', onBattery: true })
+  await waitForBackgroundMode('minimize-to-tray', true)
+  await waitForMemoryReviewDevice('battery')
+  await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
+    .getByText(memoryReviewTurns.revoke.reply, { exact: true }).waitFor({ timeout })
+  assert.deepEqual(await waitForMemoryReviewState({ enabled: true, revision: 1, pending: 1 }),
+    { enabled: true, revision: 1, pending: 1 })
+  assert.deepEqual(await currentGrowthCandidate(sessionId, memoryReviewTurns.confirm, first), original)
+  assert.deepEqual(await readFixtureMemories(sessionId), [])
+  memoryReviewStage = 'confirm the existing Memory card and verify its exact source'
+  await decideGrowthCandidate(memoryReviewTurns.confirm.content, '确认保存')
+  const [accepted, ...duplicates] = await readFixtureMemories(sessionId)
+  assert.deepEqual(duplicates, [])
+  assert.equal(accepted.id, original.id)
+  assert.equal(accepted.content, memoryReviewTurns.confirm.content)
+  assert.equal(accepted.source, 'confirmed-suggestion')
+  assert.equal(accepted.sessionId, sessionId)
+  const lineage = await page.evaluate(async ({ id, updatedAt }) => {
+    const response = await fetch('/api/dsh-memory/source?' + new URLSearchParams({ id, updatedAt: String(updatedAt) }))
+    if (!response.ok) throw new Error('Accepted memory source is unavailable')
+    return (await response.json()).source
+  }, accepted)
+  assert.deepEqual(lineage, { sessionId, seq: first.end.seq, time: first.end.time })
+  assert.deepEqual(await readGrowthPending(sessionId), [])
+
+  memoryReviewStage = 'dismiss the second candidate and advance to the third'
+  await allowIdleReview()
+  await currentGrowthCandidate(sessionId, memoryReviewTurns.dismiss, second)
+  await decideGrowthCandidate(memoryReviewTurns.dismiss.content, '忽略')
+  assert.deepEqual(await readGrowthPending(sessionId), [])
+  await allowIdleReview()
+  const revoked = await currentGrowthCandidate(sessionId, memoryReviewTurns.revoke, third)
+  assert.deepEqual(await readFixtureMemories(sessionId), [accepted])
+
+  memoryReviewStage = 'revoke conversation evidence and reject the stale candidate ID'
+  settings = (await openDockSetting(app, page, 'personal-prompt')).settings
+  controls = await growthControls(settings)
+  await controls.mode.selectOption('off', { timeout })
+  await expectGrowthState({ mode: 'off', revision: 2, memoryRequests: 0 })
+  await waitForMemoryReviewState({ enabled: false, revision: 2, pending: 0 })
+  assert.deepEqual(await readGrowthRows(), [])
+  assert.deepEqual(await readGrowthMemoryWork(), [])
+  await readMemoryDatabase(db => {
+    assert.ok(db.prepare('SELECT 1 FROM memory_turn_confirmation_v1 WHERE digest = ?').get(turnOriginDigest(sessionId, first)))
+    assert.ok(db.prepare('SELECT 1 FROM memory_turn_dismissal_v1 WHERE digest = ?').get(turnOriginDigest(sessionId, second)))
+  })
+  assert.deepEqual(await readGrowthPending(sessionId), [])
+  const stale = await page.evaluate(async ({ id, sessionId }) => {
+    const response = await fetch('/api/dsh-memory/pending/' + encodeURIComponent(id) + '?' + new URLSearchParams({ sessionId }), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ operation: 'confirm' }),
+    })
+    return { status: response.status, body: await response.json() }
+  }, { id: revoked.id, sessionId })
+  assert.deepEqual(stale, { status: 400, body: { ok: false, code: 'not-found' } })
+  assert.deepEqual(await readFixtureMemories(sessionId), [accepted])
+
+  assert.deepEqual(growthRequests, Object.keys(memoryReviewTurns))
+  assert.deepEqual(modelErrors, [])
+  assert.deepEqual(growthPageErrors, [])
+  console.log(JSON.stringify({
+    passed: true, mode: 'source-electron', explicitTurns: growthRequests.length, titleRequests: growthTitleRequests.size,
+    promptPredictionDisabled: true, localGrowthRequests: 0, paidRequests: 0, referenceOnly: true,
+    deferred: ['active', 'battery'], resumed: 'idle-on-ac', restart: true,
+    confirmed: 1, dismissed: 1, revoked: 1, staleCandidateRejected: true, pageErrors: growthPageErrors.length,
+  }))
 }
 
 async function verifyConversationGrowthConsent(launch) {
@@ -525,8 +825,11 @@ try {
   })
   await seedPrimaryRuntimePermissionForTest({ userData })
   await writeFile(join(userData, 'star-prompt-state.json'), JSON.stringify({ schemaVersion: 1, shownVersions: [STAR_PROMPT_VERSION] }))
+  if (verifyConversationMemoryReview) {
+    await writeFile(join(userData, 'desktop-preferences.json'), JSON.stringify({ closeBehavior: 'quit' }))
+  }
   await writeFile(join(home, 'cordis.patch.yml'),
-    '- id: ui-settings-account\n  config:\n    step: done\n    completion: skipped\n- id: memory\n  config:\n    suggestAfterTurns: true\n')
+    `- id: ui-settings-account\n  config:\n    step: done\n    completion: skipped\n- id: memory\n  config:\n    suggestAfterTurns: ${!verifyConversationMemoryReview}\n`)
   await writeFile(join(home, 'settings.yaml'), JSON.stringify({ 'llm-pi-ai': { providers: {
     'local-search-fixture': { api: 'openai-completions', apiKeyEnv: 'DSH_LOCAL_SEARCH_FIXTURE_KEY',
       baseURL: `http://127.0.0.1:${model.address().port}/v1`, models: [{ id: 'local-search-fixture', name: 'Local Search Fixture' }] },
@@ -535,27 +838,32 @@ try {
   for (const key of Object.keys(env)) {
     if (/^(?:DSH_|DEEPSEEK|OPENAI|ANTHROPIC|BAI_|ELECTRON_|NODE_OPTIONS$|NODE_PATH$)|(?:KEY|TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH)(?:_|$)/iu.test(key)) delete env[key]
   }
-  const launch = async () => {
+  const launch = async (reviewDevice) => {
     app = await electron.launch({
       executablePath: electronPath, args: [join(appDir, 'src/main.mjs')], cwd: appDir, timeout: launchTimeout,
       env: { ...env, DSH_HOME: home, DSH_DESKTOP_USER_DATA: userData, DSH_AGENTS_HOME: join(temporary, 'agents-home'),
         DSH_DESKTOP_DISABLE_UPDATES: '1', DSH_DESKTOP_DISABLE_PROTOCOL_REGISTRATION: '1', DSH_TELEMETRY_DISABLED: '1',
         DSH_LOCAL_SEARCH_FIXTURE_KEY: 'synthetic-local-search-key' },
     })
+    if (verifyConversationMemoryReview) {
+      await setMemoryReviewDeviceState(reviewDevice?.idleState ?? 'active', reviewDevice?.onBattery ?? false)
+    }
     await useChineseFixtureLocale(app)
     page = await app.firstWindow({ timeout: launchTimeout })
-    if (verifyConversationGrowth) page.on('pageerror', error => growthPageErrors.push(error.message))
+    if (useGrowthModelFixture) page.on('pageerror', error => growthPageErrors.push(error.message))
     await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: launchTimeout })
     await page.locator('[data-dsh-frame]').waitFor({ timeout: launchTimeout })
     await dismissRuntimeOnboarding(page)
   }
   await launch()
-  if (verifyConversationGrowth) await verifyConversationGrowthConsent(launch)
+  if (verifyConversationMemoryReview) await verifyIdleConversationMemoryReview(launch)
+  else if (verifyConversationGrowth) await verifyConversationGrowthConsent(launch)
   else await verifySearchAndMemory(launch)
 } catch (error) {
   await page?.screenshot({ path: join(temporary, 'failure.png'), timeout: 5_000 }).catch(() => {})
   await settings?.screenshot({ path: join(temporary, 'dock-failure.png'), timeout: 5_000 }).catch(() => {})
   if (modelErrors.length) console.error('Synthetic model errors', modelErrors)
+  if (memoryReviewStage) console.error('Idle memory review stage:', memoryReviewStage)
   throw error
 } finally {
   if (verifyConversationGrowth) releaseHeldTurn.resolve()

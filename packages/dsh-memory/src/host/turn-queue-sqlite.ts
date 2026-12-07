@@ -22,7 +22,10 @@ export function initializeTurnQueue(db: DatabaseSync): void {
     ) STRICT, WITHOUT ROWID;`)
 }
 
-export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirmed: (digest: string) => boolean, onDismissed: (time: number) => void) {
+export function openTurnQueue(
+  db: DatabaseSync, principal: PrincipalId, confirmed: (digest: string) => boolean, onDismissed: (time: number) => void,
+  growthReview: { occupiedCount(now: number): number; hasPendingOrigin(digest: string, now: number): boolean },
+) {
   const selectPolicy = db.prepare('SELECT enabled, revision FROM memory_turn_retention_v1 WHERE id = 1')
   const savePolicy = db.prepare('INSERT OR REPLACE INTO memory_turn_retention_v1 VALUES (1, ?, ?)')
   const clear = db.prepare('DELETE FROM memory_turn_candidate_v1')
@@ -97,7 +100,8 @@ export function openTurnQueue(db: DatabaseSync, principal: PrincipalId, confirme
         expire.run(now)
         const existing = selectOrigin.get(digest)
         if (existing) return read(existing.payload)
-        if (Number(count.get()?.count) >= MAX_PENDING_MEMORY_SUGGESTIONS) return undefined
+        if (growthReview.hasPendingOrigin(digest, now)
+          || Number(count.get()?.count) + growthReview.occupiedCount(now) >= MAX_PENDING_MEMORY_SUGGESTIONS) return undefined
         insert.run(item.id, digest, now + TURN_CANDIDATE_RETENTION_MS, JSON.stringify(candidate))
         return candidate
       })

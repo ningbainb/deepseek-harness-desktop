@@ -132,3 +132,24 @@ it('saves changes from the current conversation growth revision and shows the co
   expect(region.queryByText('用户纠正')).toBeNull()
   expect(requests).toEqual([{ mode: 'active', revision: 0 }, { mode: 'paused', revision: 1 }])
 })
+
+it('uses a separate opt-in revision for turning recorded requests into memory suggestions', async () => {
+  const writes: unknown[] = []
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path === '/api/dsh-memory/growth-observations') {
+      return Response.json({ ok: true, growth: { mode: 'active', revision: 8, corrections: 0, memoryRequests: 2 } })
+    }
+    if (path !== '/api/dsh-memory/growth-memory-review') return new Response(null, { status: 404 })
+    if (init.method !== 'POST') return Response.json({ ok: true, review: { enabled: false, revision: 2, pending: 0 } })
+    writes.push(JSON.parse(String(init.body)))
+    return Response.json({ ok: true, review: { enabled: true, revision: 3, pending: 0 } })
+  })
+  openSummary('zh')
+  const checkbox = await screen.findByRole('checkbox', { name: '空闲时从明确记忆请求生成建议' }) as HTMLInputElement
+  expect(checkbox.checked).toBe(false)
+  expect(writes).toEqual([])
+  fireEvent.click(checkbox)
+  await act(async () => {})
+  expect(checkbox.checked).toBe(true)
+  expect(writes).toEqual([{ enabled: true, revision: 2 }])
+})
