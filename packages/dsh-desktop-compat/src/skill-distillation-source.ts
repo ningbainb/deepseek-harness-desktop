@@ -56,6 +56,14 @@ function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): bool
   return Object.keys(value).every(key => keys.includes(key))
 }
 
+function isPassiveContext(source: Record<string, unknown> | undefined): boolean {
+  if (source?.kind === 'skill-catalog') {
+    return source.form === 'catalog' && Array.isArray(source.entries) && onlyKeys(source, ['kind', 'form', 'entries'])
+  }
+  return (source?.kind === 'runtime-context' || source?.kind === 'time-context') && source.form === 'snapshot'
+    && Array.isArray(source.sections) && onlyKeys(source, ['kind', 'form', 'sections'])
+}
+
 function text(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.length <= max && !!value.trim() && !/[\uD800-\uDFFF]/u.test(value)
 }
@@ -227,7 +235,7 @@ function readSteps(window: SessionEventWindow, input: SkillDistillationInput): r
       case 'user/message': {
         if (!stepOpen || event.surfaceOp !== 'append' || event.data?.role !== 'user') return
         const source = record(event.data.source)
-        if (source?.kind === 'runtime-context' && source.form === 'snapshot' && onlyKeys(source, ['kind', 'form', 'sections'])) break
+        if (isPassiveContext(source)) break
         const content = event.data.content
         if (promptSeen || step !== 1 || source?.kind !== 'user' || source.rpcId !== input.requestId
           || !onlyKeys(source, ['kind', 'rpcId', 'clientTimeZone']) || !optionalText(source.clientTimeZone, 64)

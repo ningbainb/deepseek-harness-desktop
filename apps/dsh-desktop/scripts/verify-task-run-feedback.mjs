@@ -902,6 +902,29 @@ async function verifyRepeatedReviews(page, board, completed, task) {
   return { repeatedReviews: freshExecutions.length, trialSessionId: savedCandidate.trialSessionId }
 }
 
+async function captureJsonReply(page, path, action) {
+  await page.evaluate(path => {
+    const original = window.fetch
+    const capture = { reply: undefined }
+    window.taskReviewFixtureCapture = capture
+    window.fetch = function (input, init) {
+      const result = original(input, init)
+      const url = new URL(input?.url ?? String(input), location.href)
+      if (url.pathname === path && (init?.method ?? input?.method) === 'POST') {
+        window.fetch = original
+        void result.then(async response => {
+          capture.reply = { status: response.status, body: await response.clone().json(), request: JSON.parse(init.body) }
+        }).catch(error => { capture.reply = { error: String(error) } })
+      }
+      return result
+    }
+  }, path)
+  await action()
+  const reply = await waitForAsyncPageFunction(page, async () => window.taskReviewFixtureCapture?.reply)
+  if (reply.error) throw new Error(reply.error)
+  return reply
+}
+
 async function verifySkillDistillation() {
   stage = 'execute and accept two actual calendar exports from the board'
   let page = await launch()
@@ -967,12 +990,9 @@ async function verifySkillDistillation() {
   assert.deepEqual(readiness.repeatedTasks, [{ taskId, accepted: 2, skillOpportunity: { accepted: 2 } }])
   assert.equal(readiness.canDistillSkill, true)
   const beforeDistillation = providerRequests
-  const [response] = await Promise.all([
-    page.waitForResponse(reply => new URL(reply.url()).pathname === distillationPath && reply.request().method() === 'POST'),
-    dialog.getByRole('button', { name: '从已验收记录生成草案', exact: true }).click(),
-  ])
-  const generated = await response.json()
-  assert.equal(response.status(), 200, JSON.stringify(generated))
+  const { status, body: generated } = await captureJsonReply(page, distillationPath,
+    () => dialog.getByRole('button', { name: '从已验收记录生成草案', exact: true }).click())
+  assert.equal(status, 200, JSON.stringify(generated))
   assert.equal(generated.sources, 2)
   assert.equal(generated.draft.baseVersion, 0)
   assert.match(generated.draft.sourceProof, /^[a-f0-9]{64}$/u)
@@ -990,13 +1010,11 @@ async function verifySkillDistillation() {
 
   stage = 'confirm and save the inactive candidate with its exact sources'
   await editor.getByRole('textbox', { name: '保存候选版本的说明' }).fill('Keep the verified calendar checks')
-  const [saved] = await Promise.all([
-    page.waitForResponse(reply => new URL(reply.url()).pathname === candidatePath && reply.request().method() === 'POST'),
-    editor.getByRole('button', { name: '保存候选版本', exact: true }).click(),
-  ])
-  assert.equal(saved.request().postDataJSON().sourceProof, generated.draft.sourceProof)
-  assert.equal(saved.status(), 200)
-  assert.deepEqual(await saved.json(), { version: 1 })
+  const saved = await captureJsonReply(page, candidatePath,
+    () => editor.getByRole('button', { name: '保存候选版本', exact: true }).click())
+  assert.equal(saved.request.sourceProof, generated.draft.sourceProof)
+  assert.equal(saved.status, 200)
+  assert.deepEqual(saved.body, { version: 1 })
   const candidate = await page.evaluate(async path => (await fetch(path)).json(), `${candidatePath}?name=${generated.draft.name}&version=1`)
   assert.equal(candidate.body, generated.draft.body)
   assert.equal(candidate.digest, createHash('sha256').update(candidate.manifest).digest('hex'))

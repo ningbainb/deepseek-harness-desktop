@@ -98,8 +98,12 @@ describe('private task run evidence', () => {
   it('reads a nonblank execution only after its cursor and learns recovery from a later successful call', async () => {
     const run = fixture(320)
     run.openTurn()
-    run.append('user/message', { id: 'runtime-reminder', role: 'user', source: { kind: 'runtime-context', form: 'snapshot' },
-      content: [{ type: 'text', text: 'Workspace context' }] }, { surfaceOp: 'append' })
+    const contexts = [{ kind: 'runtime-context', form: 'snapshot', sections: [] },
+      { kind: 'skill-catalog', form: 'catalog', entries: [] }, { kind: 'time-context', form: 'snapshot', sections: [] }]
+    for (const source of contexts) {
+      run.append('user/message', { id: source.kind, role: 'user', source,
+        content: [{ type: 'text', text: 'Runtime metadata' }] }, { surfaceOp: 'append' })
+    }
     run.utility('ics', { events: [{ ...timed, start: '2026-12-07T09:00:00' }] }, { fail: true, callId: 'same-id-per-step' })
     run.nextStep()
     run.utility('ics', { events: [day, timed] }, { callId: 'same-id-per-step' })
