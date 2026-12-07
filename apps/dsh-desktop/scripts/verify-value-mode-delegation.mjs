@@ -357,7 +357,11 @@ async function assertDisplayedUsageCost(view) {
   await view.locator('[data-dsh-plugin="usage"]').waitFor({ timeout: 30_000 })
   const costSummary = view.getByTestId('delegated-cost-summary')
   await costSummary.getByText('USD 0.0001745', { exact: true }).waitFor({ timeout: 30_000 })
-  await costSummary.getByText(/^(?:费用未知|Unknown cost) 1$/u).waitFor({ timeout: 30_000 })
+  await Promise.all([
+    costSummary.getByText(/^(?:请求总数|Total requests) 11$/u).waitFor({ timeout: 30_000 }),
+    costSummary.getByText(/^(?:已估算|Estimated) 10$/u).waitFor({ timeout: 30_000 }),
+    costSummary.getByText(/^(?:费用未知|Unknown cost) 1$/u).waitFor({ timeout: 30_000 }),
+  ])
   return costSummary.innerText()
 }
 

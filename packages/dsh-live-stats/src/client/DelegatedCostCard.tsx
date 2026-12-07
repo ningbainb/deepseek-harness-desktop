@@ -19,9 +19,11 @@ export function DelegatedCostCard({ cost, t }: Localized & { cost: DelegatedCost
         </div>
       )}
       <span className={css.metricSub}>
-        {t('stats.delegatedRequestCount')} {cost.requestCount.toLocaleString()}
-        {' · '}{t('stats.delegatedPriced')} {cost.pricedRequests.toLocaleString()}
-        {' · '}{t('stats.delegatedUnknown')} {cost.unknownRequests.toLocaleString()}
+        <span>{t('stats.delegatedRequestCount')} {cost.requestCount.toLocaleString()}</span>
+        {' · '}
+        <span>{t('stats.delegatedPriced')} {cost.pricedRequests.toLocaleString()}</span>
+        {' · '}
+        <span>{t('stats.delegatedUnknown')} {cost.unknownRequests.toLocaleString()}</span>
       </span>
     </div>
   )

@@ -126,7 +126,9 @@ describe('balance overview surface', () => {
     expect(summary.getByText('我创建的会话 · 历史累计')).toBeTruthy()
     expect(summary.getByText('CNY 0.012345678901')).toBeTruthy()
     expect(summary.getByText('USD 0.0001745')).toBeTruthy()
-    expect(summary.getByText('请求总数 4 · 已估算 3 · 费用未知 1')).toBeTruthy()
+    expect(summary.getByText('请求总数 4', { exact: true })).toBeTruthy()
+    expect(summary.getByText('已估算 3', { exact: true })).toBeTruthy()
+    expect(summary.getByText('费用未知 1', { exact: true })).toBeTruthy()
     expect(view.getByText('¥45.60')).toBeTruthy()
   })
 
