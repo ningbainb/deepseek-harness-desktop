@@ -1,6 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import { defineTool, type GenericCallView, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import { defineTool, type GenericCallView, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { createUserMessage, type FinishReason, type GenerateOptions, type StreamChunk, type TokenUsage } from '@deepseek-ai/dsh-llm'
 import type { ModelRouteSelection, ValueModeConfig } from './config.ts'
 import { isCompleteModelRoute, isEffectivelyActive, resolveEffectiveConfig, resolveResolvedConfig, resolveSessionConfig } from './config.ts'
@@ -114,7 +113,7 @@ export function parseExpertResponse(rawText: string, purpose: string): Omit<Cons
 export function createConsultExpertTool(
   ctx: Context,
   getConfig: () => ValueModeConfig,
-  getTurn: (session: Agent['session']) => number | undefined = () => undefined,
+  getTurn: (session: NonNullable<ToolRunContext['agent']>['session']) => number | undefined = () => undefined,
 ): ToolDefinition {
   return defineTool({
     name: 'consult_expert',
