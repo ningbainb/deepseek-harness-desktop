@@ -32,6 +32,8 @@ A、C 和 D 在同一反例的全部重复中把 Markdown 引语识别成用户�
 
 复现时先加载 `scripts/use-build-env.ps1 -Mode test`。用 `node --experimental-transform-types scripts/benchmark-evolution-history-matrix.mjs run <新证据目录>` 生成固定输入及原始产物，再将 `run` 换成 `verify` 从归档独立复算。
 
+源码 `ab7bd409` 的 386 项脚本测试通过。Windows Runtime 回归完成实际启动、停止，以及模拟安装器启动失败后的端口恢复。回执为 `windows-runtime-provider-after-gate-refresh-ab7bd409.json`。
+
 ## 工作负载证据
 
 | 工作负载 | 现有证据 | 待补验证 |
