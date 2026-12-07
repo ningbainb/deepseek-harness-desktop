@@ -313,4 +313,25 @@ Run EXPLAIN ANALYZE on query.
     expect(parsed.risks).toContain('lock large tables')
     expect(parsed.verification).toContain('EXPLAIN ANALYZE')
   })
+
+  it('keeps inline hashes and fenced Markdown examples inside the actual expert section', () => {
+    const recommendation = [
+      '### Recommendations',
+      'Use `##` for a second-level heading.',
+      '```markdown',
+      '## Risks',
+      'This text belongs to the example.',
+      '```',
+      '#### Follow-through',
+      'Keep this final instruction.',
+    ].join('\r\n')
+    const parsed = parseExpertResponse([
+      '~~~markdown', '### Root Cause', 'A sample heading.', '~~~',
+      '### Root Cause', 'The output was cut short.', recommendation,
+      '### Risks', 'Review the rendered result.',
+    ].join('\r\n'), 'debug')
+    expect(parsed.rootCause).toBe('### Root Cause\r\nThe output was cut short.')
+    expect(parsed.recommendation).toBe(recommendation)
+    expect(parsed.risks).toBe('### Risks\r\nReview the rendered result.')
+  })
 })

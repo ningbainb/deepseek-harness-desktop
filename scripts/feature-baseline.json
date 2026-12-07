@@ -1509,6 +1509,7 @@
         "failed-or-cancelled-expert-consultations-discard-partial-advice-and-retain-reported-usage",
         "expert-consultation-depth-overrides-and-usage-follow-the-live-sdk-agent-session",
         "legacy-expert-consultations-reserve-current-turn-allowance-before-provider-dispatch",
+        "expert-response-sections-preserve-nested-headings-and-fenced-examples",
         "aggregate-only-success-analytics",
         "analytics-failure-isolation",
         "daily-analytics-rollup-publishes-paged-snapshots-atomically",

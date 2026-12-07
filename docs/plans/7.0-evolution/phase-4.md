@@ -10,6 +10,7 @@
 - [x] 兼容专家咨询识别 SDK 的错误和取消结束帧，丢弃失败后的部分建议，保留已收到的用量，并释放会话深度限制。性价比包 103 项测试、类型检查和构建通过。Windows 源码 Electron 经过真实路由、`consult_expert`、环回 HTTP 400 和后续成功咨询。主控拿到失败回退结果后完成回合，下一次咨询正常执行。环回回执为 `expert-sdk-terminal-native-source.log`。
 - [x] 兼容专家咨询采用 SDK Agent 当前会话标识，分别读取会话路由、限制并行深度和记录用量。104 项性价比测试、类型检查和构建通过。Windows 源码 Electron 挂起第一个会话的咨询，另一个会话完成咨询和回合后放行第一个，两个会话都收到各自结果。回执为 `expert-sdk-session-native-source.log`。
 - [x] 按 SDK 的当前回合执行已有的专家调用次数上限。咨询在发送供应商请求前占用名额，覆盖已失败的尝试和仍在进行的请求。106 项性价比测试、类型检查和构建通过。Windows 源码 Electron 在同一回合请求两次咨询，环回服务只收到第一次。回执为 `value-mode-expert-turn-limit-native-source.log`。
+- [x] 按 Markdown 标题边界提取专家回复的各节，保留嵌套标题和围栏示例。107 项性价比测试、类型检查和构建通过。Windows 源码 Electron 验证长开头之后的建议正文完整到达主控，代码示例里的标题和示例之后的指令均保留。回执为 `value-mode-expert-markdown-native-source.log`。
 
 供应商费用与终端内部指标还需各自有真实的可用入口。当前 DeepSeek 本地价格表只提供估算。后续用量归因仍须覆盖后台任务、跨供应商和 ACP，再进入预算结算。
 
@@ -75,4 +76,4 @@
 
 固定新管道，只替换 AionUi 客户端，两组各跑五次。全部样本保留原始输入、迁移备份及重启后的可见消息。冷打开的配对差中位数为 0 毫秒，范围 −437 至 +187 毫秒，最长主线程任务由 1,477 毫秒变为 1,451 毫秒，配对差中位数为 −23 毫秒。回执为 `renderer-sidebar-pair-v1/{manifest,summary,candidate-cold-open-cpu-profile}.json` 和 `native-sidebar-layout-directory-picker-source.log`。冷打开采样可使用 `verify-large-legacy-history.mjs --profile-cold-open`。
 
-额外的布局隔离诊断在加载更早消息的前置检查处结束。十轮合成输入冷打开时已从第 1 轮展示。回执为 `renderer-history-containment-discovery.json`，后续分页验收需要覆盖更早轮次的独立语料。
+额外的布局隔离诊断在十轮合成输入的分页前置检查处结束，当时已从第 1 轮展示。另生成 64 轮、962 个事件和 5 MiB 文本的合成历史。默认布局与试验布局均从第 40 轮加载到第 15 轮，成功跳转第 20、42、64 轮。重启前后可见消息一致，输入和备份校验通过，页面错误为零。该轮与核心回归并行，只用于验证分页和选择优化方向。回执为 `synthetic-history-paged-v0-manifest.json` 和 `renderer-paged-history-{baseline,contained}.json`。

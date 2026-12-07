@@ -42,11 +42,16 @@ const withoutUsage = {
   model: 'controller', effort: 'max',
   prompt: 'Check a reply from a provider without usage counters.', reply: 'Reply without meters verified.',
 }
+const recoveredRecommendation = [
+  '### Recommendations', 'Keep `##` in the synthetic example.', '```markdown', '## Risks', 'Example section.', '```',
+  'Preserve this final instruction.',
+].join('\n')
 const expertChecks = [
   { model: 'controller', effort: 'max', prompt: 'Check a rejected expert consultation.', reply: 'Expert fallback verified.',
     question: 'Fixture expert rejection', outcome: 'rejected' },
   { model: 'controller', effort: 'max', prompt: 'Check expert consultation after a rejection.', reply: 'Expert recovery verified.',
-    question: 'Fixture expert recovery', outcome: 'recovered', advice: 'Recovered expert advice.' },
+    question: 'Fixture expert recovery', outcome: 'recovered', expectedAdvice: recoveredRecommendation,
+    advice: 'Recovered expert analysis detail. '.repeat(18) + '\n' + recoveredRecommendation + '\n\n### Verification\nCheck the final example.' },
   { model: 'controller', effort: 'max', prompt: 'Hold an expert consultation in the first session.', reply: 'Held consultation verified.',
     question: 'Fixture expert held consultation', outcome: 'held', advice: 'Held expert advice.' },
   { model: 'controller', effort: 'max', prompt: 'Consult the expert from a different session.', reply: 'Independent consultation verified.',
@@ -113,7 +118,7 @@ const server = createServer(async (request, response) => {
         assert.match(content, /Expert provider ended the response with an error/u)
         assert.doesNotMatch(content, /synthetic expert provider response detail/u)
       } else {
-        assert.ok(content.includes(check.advice), content)
+        assert.ok(content.includes(check.expectedAdvice ?? check.advice), content)
       }
       if (check.outcome === 'capped') {
         const secondCall = callId + '-second'

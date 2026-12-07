@@ -27,6 +27,42 @@ export function consultExpertCallView(args) {
         rawInput: args,
     };
 }
+const expertSectionHeadings = [
+    ['rootCause', /^(?:Root Cause|根因|原因分析|Problem Analysis)/iu],
+    ['recommendation', /^(?:Recommendations?|建议|解决方案|Proposed Solution)/iu],
+    ['risks', /^(?:Risks?|风险|注意事项|Tradeoffs?)/iu],
+    ['verification', /^(?:Verification|验证|测试建议|Validation)/iu],
+    ['reviewFindings', /^(?:Review Findings|审查意见|审查结论|Code Review)/iu],
+];
+function readExpertSections(text) {
+    const sections = {};
+    let fence;
+    let active;
+    for (const marker of text.matchAll(/^ {0,3}(`{3,}|~{3,}|#{1,6}(?=[\t ]|$))([^\r\n]*)/gmu)) {
+        const [, prefix, remainder] = marker;
+        if (fence !== undefined) {
+            if (prefix[0] === fence[0] && prefix.length >= fence.length && remainder.trim() === '')
+                fence = undefined;
+            continue;
+        }
+        if (prefix[0] !== '#') {
+            fence = prefix;
+            continue;
+        }
+        if (active && prefix.length > active.level)
+            continue;
+        if (active)
+            sections[active.key] = text.slice(active.start, marker.index).trim();
+        const title = remainder.trim();
+        const key = expertSectionHeadings.find(([, label]) => label.test(title))?.[0];
+        active = key !== undefined && sections[key] === undefined
+            ? { key, start: marker.index, level: prefix.length }
+            : undefined;
+    }
+    if (active)
+        sections[active.key] = text.slice(active.start).trim();
+    return sections;
+}
 export function parseExpertResponse(rawText, purpose) {
     const clean = rawText.trim();
     if (!clean) {
@@ -35,20 +71,13 @@ export function parseExpertResponse(rawText, purpose) {
             recommendation: '请由主力模型继续尝试或检查专家模型配置。',
         };
     }
-    // Extract common sections if structured markdown headings exist
-    const rootCauseMatch = clean.match(/(?:###?\s*(?:Root Cause|根因|原因分析|Problem Analysis)[\s\S]*?)(?=###?|$)/i);
-    const recommendationMatch = clean.match(/(?:###?\s*(?:Recommendations?|建议|解决方案|Proposed Solution)[\s\S]*?)(?=###?|$)/i);
-    const risksMatch = clean.match(/(?:###?\s*(?:Risks?|风险|注意事项|Tradeoffs?)[\s\S]*?)(?=###?|$)/i);
-    const verificationMatch = clean.match(/(?:###?\s*(?:Verification|验证|测试建议|Validation)[\s\S]*?)(?=###?|$)/i);
-    const reviewMatch = clean.match(/(?:###?\s*(?:Review Findings|审查意见|审查结论|Code Review)[\s\S]*?)(?=###?|$)/i);
+    const sections = readExpertSections(rawText);
     const summary = clean.length > 500 ? clean.slice(0, 500) + '...' : clean;
     return {
         summary,
-        recommendation: recommendationMatch ? recommendationMatch[0].trim() : clean,
-        ...(rootCauseMatch ? { rootCause: rootCauseMatch[0].trim() } : {}),
-        ...(risksMatch ? { risks: risksMatch[0].trim() } : {}),
-        ...(verificationMatch ? { verification: verificationMatch[0].trim() } : {}),
-        ...(reviewMatch || purpose === 'review' ? { reviewFindings: reviewMatch ? reviewMatch[0].trim() : clean } : {}),
+        ...sections,
+        recommendation: sections.recommendation ?? clean,
+        ...(purpose === 'review' && sections.reviewFindings === undefined ? { reviewFindings: clean } : {}),
     };
 }
 export function createConsultExpertTool(ctx, getConfig, getTurn = () => undefined) {
