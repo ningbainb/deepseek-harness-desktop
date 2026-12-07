@@ -6,6 +6,10 @@
 
 打开拓展坞，进入 **桌面设置 → 个人偏好**，展开 **本机成长概览**。查看自己启用的记忆和任务复盘。调整复盘设置后，可点击 **刷新成长概览** 读取当前结果。任务的首次验收通过率分母只包含有首次验收记录的执行。耗时基于当前可核对的验收通过记录。
 
+### 启用对话成长证据
+
+在 **本机成长概览 → 对话成长证据** 选择 **已启用**。此后会记录已完成对话中明确纠正和记忆请求的本机来源，比如以「纠正一下」或「请记住」开头的直接表达。**已暂停** 保留近期记录，**已关闭** 清除证据。用 **刷新成长概览** 查看近 30 天的计数。
+
 ### 查看 Agent 委派费用估算
 
 打开 **用量与余额**，在 **Agent 委派费用估算** 中查看本人创建会话的本机历史回执。每种币种单独列出估算金额。缺少配置费率或可核对用量的请求计入费用未知，包括中断后未收到用量的请求。金额采用每次请求开始时的配置费率。
@@ -53,6 +57,10 @@
 ### Read your local growth summary
 
 Open the Extension Dock and go to **桌面设置 → 个人偏好** (Desktop settings → Personal preferences). Expand **Local growth summary**. Select **Refresh growth summary** after changing a review setting. The first-review acceptance rate counts runs with an actual first decision. The duration statistic uses verifiable accepted runs.
+
+### Enable conversation growth evidence
+
+Under **Local growth summary → Conversation growth evidence**, select **Active**. Completed conversations can then contribute local references to explicit corrections and memory requests, such as direct statements beginning with “Correction” or “Please remember”. **Paused** keeps recent records, and **Off** clears them. Select **Refresh growth summary** for counts from the last 30 days.
 
 ### View delegated Agent cost estimates
 
