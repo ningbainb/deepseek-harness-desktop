@@ -3,7 +3,7 @@ import z from '@deepseek-ai/schemastery';
 import { DEFAULT_MEMORY_CONFIG, normalizeMemoryConfig, } from "./core/config.js";
 import { MemoryService, } from "./core/service.js";
 import { MEMORY_PROMPT_SECTION_TEMPLATE, } from "./core/rank.js";
-import { extractCurrentUserQuery, extractPendingUserQuery, proposeMemoryFromUserQuery, proposeTurnMemory } from "./core/query.js";
+import { extractCurrentUserQuery, extractDirectUserText, extractPendingUserQuery, proposeMemoryFromUserQuery, proposeTurnMemory } from "./core/query.js";
 import { MAX_MEMORY_QUERY_LENGTH } from "./core/schema.js";
 import { createMemoryTool } from "./tools.js";
 import { makeMemoryRoutes } from "./routes.js";
@@ -59,8 +59,11 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
     };
     let passiveRevision = 0;
     ctx.on('loader/volatile-update', () => {
-        if (!passiveSuggestionsEnabled())
-            passiveRevision++;
+        if (passiveSuggestionsEnabled())
+            return;
+        passiveRevision++;
+        for (const entry of sessionsById.values())
+            delete entry.passiveTurn;
     });
     const service = new MemoryService({
         store: new MemoryStore({ storage: 'sqlite' }),
@@ -161,17 +164,31 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         if (event.type === 'turn/start') {
             entry.liveQuery = '';
             delete entry.historicalQuery;
+            if (session.header.origin !== 'subagent' && passiveSuggestionsEnabled())
+                entry.passiveTurn = { revision: passiveRevision, text: '' };
+            else
+                delete entry.passiveTurn;
         }
-        if (event.type === 'user/message' && entry.liveQuery !== undefined && entry.liveQuery.length < MAX_MEMORY_QUERY_LENGTH) {
-            const direct = extractPendingUserQuery(session.header, [event.data]);
-            if (direct)
-                entry.liveQuery = [entry.liveQuery, direct].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
+        if (event.type === 'user/message' && session.header.origin !== 'subagent'
+            && entry.liveQuery !== undefined && entry.liveQuery.length < MAX_MEMORY_QUERY_LENGTH) {
+            const input = extractDirectUserText(event.data).trimEnd();
+            if (input) {
+                entry.liveQuery = [entry.liveQuery, input.trimStart()].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
+                const passive = entry.passiveTurn;
+                if (passive && passive.text.length < MAX_MEMORY_QUERY_LENGTH) {
+                    passive.text = [passive.text, input].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH);
+                }
+            }
         }
         if (event.type !== 'turn/end')
             return;
         delete entry.pendingQuery;
         delete entry.pendingTurn;
+        const passive = entry.passiveTurn;
+        delete entry.passiveTurn;
         if (!passiveSuggestionsEnabled() || session.header.origin === 'subagent')
+            return;
+        if (event.data.reason.kind === 'interrupted' || event.data.reason.kind === 'forked')
             return;
         const memoryContext = contextForSession(session);
         if (memoryContext === undefined)
@@ -191,10 +208,11 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             const active = activeContext();
             if (active === undefined)
                 return;
-            void service.suggestFromTurn(active, content, { seq: event.seq, time: event.time }, () => activeContext() !== undefined).catch(() => { });
+            void service.suggestFromTurn(active, content, { seq: event.seq, time: event.time }, () => activeContext() !== undefined, () => ctx.sessions.flush(session)).catch(() => { });
         };
         if (entry.liveQuery !== undefined) {
-            suggest(proposeMemoryFromUserQuery(entry.liveQuery, true));
+            if (passive?.revision === revision)
+                suggest(proposeMemoryFromUserQuery(passive.text, true));
         }
         else {
             void ctx.sessionQuery.observeSession(session.id, { projectionMode: 'none' }).then(observation => {

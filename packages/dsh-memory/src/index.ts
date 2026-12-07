@@ -24,7 +24,7 @@ import {
 import {
   MEMORY_PROMPT_SECTION_TEMPLATE,
 } from './core/rank.ts'
-import { extractCurrentUserQuery, extractPendingUserQuery, proposeMemoryFromUserQuery, proposeTurnMemory } from './core/query.ts'
+import { extractCurrentUserQuery, extractDirectUserText, extractPendingUserQuery, proposeMemoryFromUserQuery, proposeTurnMemory } from './core/query.ts'
 import { MAX_MEMORY_QUERY_LENGTH } from './core/schema.ts'
 import { createMemoryTool } from './tools.ts'
 import { makeMemoryRoutes } from './routes.ts'
@@ -73,6 +73,7 @@ interface SessionEntry {
   session: Session
   scope: AccessScope
   liveQuery?: string
+  passiveTurn?: { revision: number; text: string }
   historicalQuery?: string
   pendingQuery?: string
   pendingTurn?: number
@@ -112,7 +113,9 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
   }
   let passiveRevision = 0
   ctx.on('loader/volatile-update', () => {
-    if (!passiveSuggestionsEnabled()) passiveRevision++
+    if (passiveSuggestionsEnabled()) return
+    passiveRevision++
+    for (const entry of sessionsById.values()) delete entry.passiveTurn
   })
 
   const service = new MemoryService({
@@ -202,15 +205,27 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
     if (event.type === 'turn/start') {
       entry.liveQuery = ''
       delete entry.historicalQuery
+      if (session.header.origin !== 'subagent' && passiveSuggestionsEnabled()) entry.passiveTurn = { revision: passiveRevision, text: '' }
+      else delete entry.passiveTurn
     }
-    if (event.type === 'user/message' && entry.liveQuery !== undefined && entry.liveQuery.length < MAX_MEMORY_QUERY_LENGTH) {
-      const direct = extractPendingUserQuery(session.header, [event.data])
-      if (direct) entry.liveQuery = [entry.liveQuery, direct].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
+    if (event.type === 'user/message' && session.header.origin !== 'subagent'
+      && entry.liveQuery !== undefined && entry.liveQuery.length < MAX_MEMORY_QUERY_LENGTH) {
+      const input = extractDirectUserText(event.data).trimEnd()
+      if (input) {
+        entry.liveQuery = [entry.liveQuery, input.trimStart()].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
+        const passive = entry.passiveTurn
+        if (passive && passive.text.length < MAX_MEMORY_QUERY_LENGTH) {
+          passive.text = [passive.text, input].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
+        }
+      }
     }
     if (event.type !== 'turn/end') return
     delete entry.pendingQuery
     delete entry.pendingTurn
+    const passive = entry.passiveTurn
+    delete entry.passiveTurn
     if (!passiveSuggestionsEnabled() || session.header.origin === 'subagent') return
+    if (event.data.reason.kind === 'interrupted' || event.data.reason.kind === 'forked') return
     const memoryContext = contextForSession(session)
     if (memoryContext === undefined) return
     const revision = passiveRevision
@@ -225,10 +240,10 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
       const active = activeContext()
       if (active === undefined) return
       void service.suggestFromTurn(active, content, { seq: event.seq, time: event.time },
-        () => activeContext() !== undefined).catch(() => {})
+        () => activeContext() !== undefined, () => ctx.sessions.flush(session)).catch(() => {})
     }
     if (entry.liveQuery !== undefined) {
-      suggest(proposeMemoryFromUserQuery(entry.liveQuery, true))
+      if (passive?.revision === revision) suggest(proposeMemoryFromUserQuery(passive.text, true))
     } else {
       void ctx.sessionQuery.observeSession(session.id, { projectionMode: 'none' }).then(observation => {
         try {

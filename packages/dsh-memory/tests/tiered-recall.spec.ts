@@ -402,6 +402,53 @@ describe('tiered memory recall', () => {
     }
   })
 
+  it('keeps a new suggestion out of SQLite until its source turn is durable and still authorized', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'dsh-memory-turn-checkpoint-'))
+    const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })
+    const service = new MemoryService({ userScope: authority(), store, now: () => 100 })
+    const context = service.contextForCurrentSession(sessions[0].id)!
+    const evidence = { seq: 16, time: 80 }
+    const content = 'Use an independently durable fixture.'
+    let allowed = true
+    const canPublish = () => allowed
+    const checkpoint = vi.fn(async () => false)
+    try {
+      const transient = await service.suggestFromTurn(context, content, evidence, canPublish, checkpoint)
+      expect(transient).toBeDefined()
+      expect(checkpoint).not.toHaveBeenCalled()
+      expect(service.cancel(context, transient!.id)).toBe(true)
+      await service.setTurnRetention(service.localContext()!, true)
+
+      await expect(service.suggestFromTurn(context, content, evidence, canPublish, checkpoint)).resolves.toBeUndefined()
+      expect(checkpoint).toHaveBeenCalledOnce()
+      expect((await store.readTurnQueue(ownerA, 100)).candidates).toEqual([])
+
+      const started = Promise.withResolvers<void>()
+      const committed = Promise.withResolvers<boolean>()
+      checkpoint.mockImplementationOnce(async () => {
+        started.resolve()
+        return committed.promise
+      })
+      const pending = service.suggestFromTurn(context, content, evidence, canPublish, checkpoint)
+      await started.promise
+      expect((await store.readTurnQueue(ownerA, 100)).candidates).toEqual([])
+      allowed = false
+      committed.resolve(true)
+      await expect(pending).resolves.toBeUndefined()
+      expect((await store.readTurnQueue(ownerA, 100)).candidates).toEqual([])
+
+      allowed = true
+      checkpoint.mockResolvedValue(true)
+      const retained = await service.suggestFromTurn(context, content, evidence, canPublish, checkpoint)
+      expect((await store.readTurnQueue(ownerA, 100)).candidates).toEqual([
+        expect.objectContaining({ item: expect.objectContaining({ id: retained?.id, content }) }),
+      ])
+    } finally {
+      await store.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('settles retained copies when a suggestion from before consent is confirmed in another window', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-memory-queued-transition-'))
     const store = new MemoryStore({ rootDir: root, storage: 'sqlite' })

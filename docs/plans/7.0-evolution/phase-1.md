@@ -18,6 +18,8 @@
 
 - [x] 修复 `dsh-memory` 对延迟轮次建议的准入。关闭再开启、主体切换、前一轮结尾及继承事件均不会产生旧建议。通过官方 `observeSession` 核对目标会话、序号、时间及回合，并及时释放租约。取消授权后不读取观测事件，候选提取只分析目标回合的直接用户输入。
 - [x] 记忆包 75 项测试及构建通过，覆盖延迟建议仍有授权时的正向用例。复跑 Windows 源码 Electron 加密备份和删除保护通过。首次复跑在加密表单之前等待会话创建超时，改用现有可复用空草稿隔离夹具，保留新会话 RPC 与原生选中断言。回执为 `D:/dshshequ/.desktop-build/artifacts/evolution-7.0-phase-0/passive-memory-encrypted-verified.log`。
+- [x] 实时轮次与历史读取均保留 Markdown 缩进，缩进代码里的偏好样例不会进入自动候选。实时采集在轮次开始时记录授权版本，关闭后再开启只采集后续轮次。恢复中断和 fork 补写的结束标记被排除。
+- [x] 持久候选提交 SQLite 前等待官方 SDK 的会话持久化检查点，并复核采集授权。会话未落盘或授权在等待期间撤回时不保留候选。临时候选保持原来的进程内流程。100 项记忆测试和构建通过。Windows 源码 Electron 经公开的 `session/prompt` 保留真实缩进，重启后只恢复真实偏好的待确认候选，并能确认和读取来源轮次。回执为 `memory-turn-source-red.log`、`memory-turn-source-build-tests.log` 和 `memory-turn-source-native.log`。
 
 - [ ] 通过发布版 SDK `session/event` 与可持久验证的来源查询采集正常回合。捕获本地主体、工作区、会话、事件序号、授权版本、评估用证据类型。仅采集被授权的观察，实验崩溃恢复时原始会话仍是权威。
 - [ ] 原事实写入通过 `dsh-memory`；用户个性化确认和模型返回保持明确区分。保留同一会话、fork、过期授权、遇到关闭回合仍未持久化的定向测试。

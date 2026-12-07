@@ -4,12 +4,8 @@ import {
   MAX_MEMORY_QUERY_LENGTH,
 } from './schema.ts'
 
-function textFromEvent(event: SessionEvent): string {
-  if (event.type !== 'user/message' || event.data.source.kind !== 'user') return ''
-  return directUserText(event.data)
-}
-
-function directUserText(message: UserMessage): string {
+/** Strip attachment references while preserving user-authored indentation. */
+export function extractDirectUserText(message: UserMessage): string {
   if (message.source.kind !== 'user') return ''
   const blocks = message.content
   const text = blocks
@@ -21,16 +17,17 @@ function directUserText(message: UserMessage): string {
   return text
     .replace(/\[(?:image|file|office) attachment\b[^\]]*\]/giu, '')
     .replace(/<attachment\b[^>]*>[\s\S]*?<\/attachment>/giu, '')
-    .trim()
 }
 
 /** Read uncommitted direct-user input from the official pre-step admission batch. */
 export function extractPendingUserQuery(header: SessionHeader, messages: readonly UserMessage[]): string {
   if (header.origin === 'subagent') return ''
-  return messages.map(directUserText).filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
+  return messages.map(message => extractDirectUserText(message).trim()).filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
 }
 
-function extractTurnQuery(session: { header: SessionHeader; events: readonly SessionEvent[] }, endExclusive: number): string {
+function extractTurnQuery(
+  session: { header: SessionHeader; events: readonly SessionEvent[] }, endExclusive: number, preserveIndentation = false,
+): string {
   if (session.header.origin === 'subagent') return ''
   const events = session.events
   let start = endExclusive - 1
@@ -38,7 +35,10 @@ function extractTurnQuery(session: { header: SessionHeader; events: readonly Ses
   if (start < 0) return ''
   let query = ''
   for (let index = start + 1; index < endExclusive && query.length < MAX_MEMORY_QUERY_LENGTH; index++) {
-    const text = textFromEvent(events[index])
+    const event = events[index]
+    if (event.type !== 'user/message') continue
+    const input = extractDirectUserText(event.data)
+    const text = preserveIndentation ? input.trimEnd() : input.trim()
     if (text) query = [query, text].filter(Boolean).join('\n').slice(0, MAX_MEMORY_QUERY_LENGTH)
   }
   return query
@@ -56,7 +56,7 @@ export function proposeTurnMemory(
   if (snapshot.header.origin === 'subagent') return undefined
   const end = endIndex ?? snapshot.events.findLastIndex(event => event.type === 'turn/end')
   if (snapshot.events[end]?.type !== 'turn/end') return undefined
-  const text = extractTurnQuery(snapshot, end + 1)
+  const text = extractTurnQuery(snapshot, end + 1, passive)
   return proposeMemoryFromUserQuery(text, passive)
 }
 
@@ -93,7 +93,7 @@ function directPreference(lines: readonly string[]): string | undefined {
       continue
     }
     if (!text) quote = false
-    if (!fence && !quote && !/^(?: {4}|\t)/u.test(raw)
+    if (!fence && !quote && !/^(?: {4}| {0,3}\t)/u.test(raw)
       && (ENGLISH_PREFERENCE.test(text) || CHINESE_PREFERENCE.test(text))) return text
   }
   return undefined

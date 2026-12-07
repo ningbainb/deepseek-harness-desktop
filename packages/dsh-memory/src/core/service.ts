@@ -839,6 +839,7 @@ export class MemoryService {
   /** Only the Host supplies turn evidence after observing a direct user message. */
   async suggestFromTurn(
     context: MemoryRequestContext, content: string, evidence: { seq: number; time: number }, canPublish: () => boolean,
+    checkpointSource?: () => Promise<boolean>,
   ): Promise<PendingMemorySuggestion | undefined> {
     const sessionId = context.sessionId
     if (sessionId === undefined || !Number.isSafeInteger(evidence.seq) || evidence.seq < 0
@@ -850,6 +851,9 @@ export class MemoryService {
     if (!canPublish() || !this.authorizedContext(context)) return undefined
     const draft = { scope: 'session', sessionId, content } as const
     if (!retention.enabled) return this.addSuggestion(context, draft, key)
+    if (checkpointSource !== undefined) {
+      if (!await checkpointSource() || !canPublish() || !this.authorizedContext(context)) return undefined
+    }
     const now = this.now()
     const item = createMemoryItem(draftInput(context.scope.principalId, draft, 'confirmed-suggestion', now))
     const retained = await this.store.retainTurnCandidate(context.scope.principalId, item, key, retention.revision, now)

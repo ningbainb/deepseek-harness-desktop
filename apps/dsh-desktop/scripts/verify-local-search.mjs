@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -12,6 +13,7 @@ import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { rpc } from './runtime-rpc-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 
@@ -40,6 +42,8 @@ const dismissedPreference = '以后请按名称排列这里的条目。'
 const dismissedReply = 'The optional ordering preference was received.'
 const quotedPreference = '请解释“以后请用无小数序号”的意思。'
 const quotedReply = 'The quoted preference is a formatting example.'
+const indentedSample = '    以后请用四格缩进样例编号。'
+const indentedReply = 'The leading spaces in the formatting sample were preserved.'
 const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
 const timeout = 60_000
 const launchTimeout = 600_000
@@ -74,6 +78,11 @@ const model = createServer(async (request, response) => {
     }
     if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(quotedPreference)) {
       return writeFixtureCompletion(response, completion, { role: 'assistant', content: quotedReply }, 'stop')
+    }
+    if (body.tools?.length && JSON.stringify(latestUser?.content ?? '').includes(indentedSample.trim())) {
+      const text = typeof latestUser.content === 'string' ? latestUser.content : latestUser.content.find(part => part.type === 'text')?.text
+      assert.equal(text, indentedSample, 'the native Host preserves leading Markdown code indentation')
+      return writeFixtureCompletion(response, completion, { role: 'assistant', content: indentedReply }, 'stop')
     }
     if (body.tools?.length && userText.includes(knowledgePrompt)) {
       const toolMessage = id => body.messages.find(message => message.role === 'tool' && message.tool_call_id === id)
@@ -155,6 +164,12 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     assert.deepEqual(await waitForReviewMode('active'), { mode: 'active', revision: 1, confirmed: 0, dismissed: 0 })
     await page.bringToFront()
     await send(sessionId, quotedPreference, quotedReply)
+    const submitted = await rpc(page, 'session/prompt', {
+      sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text: indentedSample }],
+    })
+    assert.equal(submitted.accepted, true)
+    await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
+      .getByText(indentedReply, { exact: true }).waitFor({ timeout })
   }
   await send(sessionId, observedPreference, preferenceReply)
   const findSuggestion = content => waitForAsyncPageFunction(page, async ({ sessionId, content }) => {
@@ -185,7 +200,9 @@ async function verifyPassiveMemory(sessionId, relaunch) {
     }, sessionId)
     assert.equal(pending.items.some(item => item.id === dismissed.id || item.item.content === dismissedPreference), false)
     assert.equal(pending.items.some(item => item.item.content.includes('无小数序号')), false)
+    assert.equal(pending.items.some(item => item.item.content.includes(indentedSample.trim())), false)
     console.log('PASS Desktop quoted preference excluded from the local candidate queue')
+    console.log('PASS Desktop SDK indented code excluded from the local candidate queue')
     console.log('PASS Desktop explicit dismissal and restart recovery')
   }
   const saved = await page.evaluate(async ({ sessionId, suggestionId }) => {

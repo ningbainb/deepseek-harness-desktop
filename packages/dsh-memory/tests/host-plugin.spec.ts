@@ -32,18 +32,25 @@ describe('memory host plugin', () => {
     expect(readSession).not.toHaveBeenCalled()
   })
 
-  it.each(['same turn', 'paused and resumed', 'switched owner', 'earlier close', 'inherited close'] as const)(
-    'admits a deferred passive suggestion only for authorized evidence (%s)', async scenario => {
+  it.each([
+    'same turn', 'paused and resumed', 'switched owner', 'earlier close', 'inherited close', 'interrupted close',
+    'live turn', 'live indented code', 'live revoked and renewed',
+  ] as const)(
+    'admits a passive suggestion only for authorized evidence (%s)', async scenario => {
       const config: MemoryConfig = { version: 1, enabled: true, suggestAfterTurns: true }
       const session = { id: 'session-owned', header: { id: 'session-owned', origin: 'manual' } }
       const owner = { principalId: 'principal-host', source: 'desktop' }
       let currentScope = owner
       const listeners = new Map<string, (...args: any[]) => unknown>()
-      const finish = { type: 'turn/end', seq: 2, time: 30, data: { turn: 1, reason: { kind: 'completed' } } }
+      const finish = { type: 'turn/end', seq: 2, time: 30, data: { turn: 1,
+        reason: { kind: scenario === 'interrupted close' ? 'interrupted' : 'completed' },
+      } }
+      const preference = 'Remember to use a local fixture.'
+      const input = scenario === 'live indented code' ? '    ' + preference : preference
       const events = [
         { type: 'turn/start', seq: 0, time: 10, data: { turn: 1 } },
         { type: 'user/message', seq: 1, time: 20, data: {
-          source: { kind: 'user' }, content: [{ type: 'text', text: 'Remember to use a local fixture.' }],
+          source: { kind: 'user' }, content: [{ type: 'text', text: input }],
         } },
         finish,
       ]
@@ -58,6 +65,7 @@ describe('memory host plugin', () => {
       const pending = Promise.withResolvers<typeof snapshot>()
       const readSession = vi.fn(() => pending.promise)
       const observeSession = vi.fn(() => pending.promise)
+      const flush = vi.fn(async () => true)
       const publish = vi.spyOn(MemoryService.prototype, 'suggestFromTurn').mockResolvedValue(undefined)
       const ctx: any = {
         userScope: {
@@ -65,7 +73,7 @@ describe('memory host plugin', () => {
           snapshot: () => ({ sessions: [{ sessionId: session.id, createdByPrincipalId: owner.principalId }] }),
           canAccess: () => ({ allowed: true }),
         },
-        sessions: { list: () => [session] },
+        sessions: { list: () => [session], flush },
         sessionQuery: { readSession, observeSession },
         tools: { register: () => () => {} },
         systemPrompt: { section: () => () => {}, variable: () => () => {} },
@@ -76,23 +84,36 @@ describe('memory host plugin', () => {
       }
       try {
         apply(ctx, config)
-        listeners.get('session/event')!(session, scenario === 'earlier close' ? { ...finish, seq: 5 } : finish)
-        if (scenario === 'paused and resumed') {
+        const deliver = listeners.get('session/event')!
+        const live = scenario.startsWith('live ')
+        if (live) for (const event of events.slice(0, 2)) deliver(session, event)
+        const close = () => deliver(session, scenario === 'earlier close' ? { ...finish, seq: 5 } : finish)
+        if (!live) close()
+        if (scenario === 'paused and resumed' || scenario === 'live revoked and renewed') {
           config.suggestAfterTurns = false
           listeners.get('loader/volatile-update')?.()
           config.suggestAfterTurns = true
           listeners.get('loader/volatile-update')?.()
         }
         if (scenario === 'switched owner') currentScope = { ...owner, principalId: 'other-owner' }
+        if (live) close()
         pending.resolve(snapshot)
         await new Promise<void>(resolve => setImmediate(resolve))
-        if (scenario === 'same turn') {
+        if (scenario === 'same turn' || scenario === 'live turn') {
           expect(publish).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ scope: owner, sessionId: session.id }),
-            'Remember to use a local fixture.', { seq: finish.seq, time: finish.time }, expect.any(Function))
+            preference, { seq: finish.seq, time: finish.time }, expect.any(Function), expect.any(Function))
+          const checkpoint = publish.mock.calls[0][4]!
+          expect(await checkpoint()).toBe(true)
+          expect(flush).toHaveBeenCalledExactlyOnceWith(session)
         } else expect(publish).not.toHaveBeenCalled()
-        expect(observeSession).toHaveBeenCalledWith(session.id, expect.objectContaining({ projectionMode: 'none' }))
         expect(readSession).not.toHaveBeenCalled()
-        expect(dispose).toHaveBeenCalledOnce()
+        if (live || scenario === 'interrupted close') {
+          expect(observeSession).not.toHaveBeenCalled()
+          expect(dispose).not.toHaveBeenCalled()
+        } else {
+          expect(observeSession).toHaveBeenCalledWith(session.id, expect.objectContaining({ projectionMode: 'none' }))
+          expect(dispose).toHaveBeenCalledOnce()
+        }
         if (scenario !== 'same turn' && scenario !== 'earlier close') expect(readEvents).not.toHaveBeenCalled()
       } finally {
         publish.mockRestore()

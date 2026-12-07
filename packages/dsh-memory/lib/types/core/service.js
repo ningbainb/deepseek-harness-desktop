@@ -803,7 +803,7 @@ export class MemoryService {
         return this.addSuggestion(context, draft);
     }
     /** Only the Host supplies turn evidence after observing a direct user message. */
-    async suggestFromTurn(context, content, evidence, canPublish) {
+    async suggestFromTurn(context, content, evidence, canPublish, checkpointSource) {
         const sessionId = context.sessionId;
         if (sessionId === undefined || !Number.isSafeInteger(evidence.seq) || evidence.seq < 0
             || !Number.isSafeInteger(evidence.time) || evidence.time < 0
@@ -818,6 +818,10 @@ export class MemoryService {
         const draft = { scope: 'session', sessionId, content };
         if (!retention.enabled)
             return this.addSuggestion(context, draft, key);
+        if (checkpointSource !== undefined) {
+            if (!await checkpointSource() || !canPublish() || !this.authorizedContext(context))
+                return undefined;
+        }
         const now = this.now();
         const item = createMemoryItem(draftInput(context.scope.principalId, draft, 'confirmed-suggestion', now));
         const retained = await this.store.retainTurnCandidate(context.scope.principalId, item, key, retention.revision, now);

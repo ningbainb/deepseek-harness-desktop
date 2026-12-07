@@ -175,7 +175,7 @@ export declare class MemoryService {
     suggestFromTurn(context: MemoryRequestContext, content: string, evidence: {
         seq: number;
         time: number;
-    }, canPublish: () => boolean): Promise<PendingMemorySuggestion | undefined>;
+    }, canPublish: () => boolean, checkpointSource?: () => Promise<boolean>): Promise<PendingMemorySuggestion | undefined>;
     private addSuggestion;
     private publicSuggestion;
     listPending(context: MemoryRequestContext): PendingMemorySuggestion[];

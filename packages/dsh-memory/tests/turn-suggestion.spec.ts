@@ -46,3 +46,14 @@ test('keeps the direct preference after discarding the quoted text and code', ()
   expect(proposeMemoryFromUserQuery(text, true)).toBe('My preference is numbered sections.')
   expect(proposeMemoryFromUserQuery('请记住我喜欢无衬线字体。', true)).toBe('请记住我喜欢无衬线字体。')
 })
+
+test.each(['    ', '\t', ' \t'])('preserves a leading Markdown code indent when extracting an ended turn (%j)', indent => {
+  const header = {} as SessionHeader
+  const events = [
+    { type: 'turn/start' } as SessionEvent,
+    user(`${indent}Please remember this formatting example.`),
+    { type: 'turn/end' } as SessionEvent,
+  ]
+  expect(proposeTurnMemory({ header, events }, true)).toBeUndefined()
+  expect(proposeTurnMemory({ header, events }, false)).toBe('Please remember this formatting example.')
+})

@@ -333,6 +333,8 @@
         "owner-consented-turn-candidates-survive-restart-with-bounded-retention-and-source-validation",
         "dismissed-retained-turns-suppress-replay-and-stale-confirmations",
         "passive-memory-excludes-quoted-or-fenced-material-and-explanatory-questions",
+        "passive-memory-preserves-markdown-code-indentation-and-rechecks-turn-consent",
+        "retained-turn-memory-awaits-the-session-durability-checkpoint-before-publish",
         "confirmed-memory-source-links-follow-the-authorized-record-version",
         "owner-consented-memory-review-counts-can-pause-and-revoke",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
