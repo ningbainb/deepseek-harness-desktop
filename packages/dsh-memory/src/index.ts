@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-settings'
 import { carrierKeyOf, type ScopeKey } from '@deepseek-ai/dsh-scope'
-import type { Session, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent, SessionId, SessionSeq } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type { WorkspaceRegistry } from '@deepseek-ai/dsh-workspace'
@@ -30,6 +30,7 @@ import { createMemoryTool } from './tools.ts'
 import { makeMemoryRoutes } from './routes.ts'
 import { MemoryStore } from './store.ts'
 import type { MemorySyncService } from './core/memory-sync.ts'
+import { createGrowthTurnObserver } from './host/turn-growth-observer.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -68,6 +69,12 @@ interface WorkspaceRegistryLike {
 }
 
 type HostUserScope = Pick<UserScopeService, 'availabilityState' | 'localPrincipal' | 'currentScope' | 'snapshot' | 'canAccess'>
+
+export interface MemorySessionLifecycle {
+  session: Session
+  event: SessionEvent
+  readEvent: Context['sessionQuery']['readEvent']
+}
 
 interface SessionEntry {
   session: Session
@@ -143,11 +150,18 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
     exportMemory: selection => service.exportMemory(selection),
     importMemory: (selection, payload) => service.importMemory(selection, payload),
   })
-  ctx.effect(() => () => {
-    passiveRevision++
-    sessionScopes.clear()
-    sessionsById.clear()
-    return service.store.close()
+  ctx.effect(() => {
+    let mounted = true
+    void Promise.resolve().then(() => ctx.userScope.ready?.()).then(() => {
+      if (mounted) return service.preloadGrowthObservationGrant()
+    }).catch(() => {})
+    return () => {
+      mounted = false
+      passiveRevision++
+      sessionScopes.clear()
+      sessionsById.clear()
+      return service.store.close()
+    }
   }, 'memory: owner databases')
 
   ctx.inject(['localSearch'] as never, child => {
@@ -169,6 +183,16 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
       || liveScope.source !== entry.scope.source || liveScope.deviceId !== entry.scope.deviceId) return undefined
     return service.contextFor(entry.scope, { sessionId: String(session.id) })
   }
+
+  const observeGrowthTurn = createGrowthTurnObserver({
+    hasActiveGrant: () => service.hasActiveGrowthObservationGrant(),
+    contextFor: contextForSession,
+    getGrant: context => service.getGrowthObservationGrant(context),
+    verifyGrant: (context, revision) => service.verifyGrowthObservationGrant(context, revision),
+    flush: session => ctx.sessions.flush(session),
+    readEvent: request => ctx.sessionQuery.readEvent(request),
+    record: (context, evidence, revision, isCurrent) => service.recordGrowthObservation(context, evidence, revision, isCurrent),
+  })
 
   // Existing sessions can be resumed during an open turn. The official
   // query engine supplies history only when we did not see its turn/start.
@@ -202,6 +226,7 @@ export function apply(ctx: Context, initialConfig: MemoryConfig = { ...DEFAULT_M
   ctx.on('session/event', function (this: unknown, session: Session, event) {
     const entry = sessionsById.get(String(session.id))
     if (entry?.session !== session) return
+    observeGrowthTurn(session, event)
     if (event.type === 'turn/start') {
       entry.liveQuery = ''
       delete entry.historicalQuery

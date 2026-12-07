@@ -8,6 +8,7 @@ import { MAX_MEMORY_QUERY_LENGTH } from "./core/schema.js";
 import { createMemoryTool } from "./tools.js";
 import { makeMemoryRoutes } from "./routes.js";
 import { MemoryStore } from "./store.js";
+import { createGrowthTurnObserver } from "./host/turn-growth-observer.js";
 export const name = 'memory';
 export const inject = ['systemPrompt', 'sessions', 'sessionQuery', 'userScope', 'tools'];
 export * from "./core/config.js";
@@ -93,11 +94,19 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         exportMemory: selection => service.exportMemory(selection),
         importMemory: (selection, payload) => service.importMemory(selection, payload),
     });
-    ctx.effect(() => () => {
-        passiveRevision++;
-        sessionScopes.clear();
-        sessionsById.clear();
-        return service.store.close();
+    ctx.effect(() => {
+        let mounted = true;
+        void Promise.resolve().then(() => ctx.userScope.ready?.()).then(() => {
+            if (mounted)
+                return service.preloadGrowthObservationGrant();
+        }).catch(() => { });
+        return () => {
+            mounted = false;
+            passiveRevision++;
+            sessionScopes.clear();
+            sessionsById.clear();
+            return service.store.close();
+        };
     }, 'memory: owner databases');
     ctx.inject(['localSearch'], child => {
         searchBridge = child.get('localSearch', false);
@@ -118,6 +127,15 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
             return undefined;
         return service.contextFor(entry.scope, { sessionId: String(session.id) });
     };
+    const observeGrowthTurn = createGrowthTurnObserver({
+        hasActiveGrant: () => service.hasActiveGrowthObservationGrant(),
+        contextFor: contextForSession,
+        getGrant: context => service.getGrowthObservationGrant(context),
+        verifyGrant: (context, revision) => service.verifyGrowthObservationGrant(context, revision),
+        flush: session => ctx.sessions.flush(session),
+        readEvent: request => ctx.sessionQuery.readEvent(request),
+        record: (context, evidence, revision, isCurrent) => service.recordGrowthObservation(context, evidence, revision, isCurrent),
+    });
     // Existing sessions can be resumed during an open turn. The official
     // query engine supplies history only when we did not see its turn/start.
     const historicalQuery = async (session) => {
@@ -161,6 +179,7 @@ export function apply(ctx, initialConfig = { ...DEFAULT_MEMORY_CONFIG }) {
         const entry = sessionsById.get(String(session.id));
         if (entry?.session !== session)
             return;
+        observeGrowthTurn(session, event);
         if (event.type === 'turn/start') {
             entry.liveQuery = '';
             delete entry.historicalQuery;

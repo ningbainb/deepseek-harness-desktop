@@ -102,3 +102,33 @@ it('clears skill activity on an empty refresh and ignores an earlier response af
   await act(async () => { fireEvent.click(refresh) })
   expect(screen.queryByRole('region', { name: 'Skill activity' })).toBeNull()
 })
+
+it('saves changes from the current conversation growth revision and shows the committed state', async () => {
+  const path = '/api/dsh-memory/growth-observations'
+  const requests: unknown[] = []
+  const growth = { mode: 'off', revision: 0, corrections: 0, memoryRequests: 0 }
+  vi.stubGlobal('fetch', async (target: string, init: RequestInit) => {
+    if (target !== path) return new Response(null, { status: 404 })
+    if (init.method !== 'POST') return Response.json({ ok: true, growth })
+    const change = JSON.parse(String(init.body))
+    requests.push(change)
+    if (change.mode === 'paused') {
+      return Response.json({ ok: false, growth: { ...growth, mode: 'off', revision: 2 } }, { status: 409 })
+    }
+    return Response.json({ ok: true, growth: { ...growth, mode: 'active', revision: 1, corrections: 2, memoryRequests: 1 } })
+  })
+
+  openSummary('zh')
+  const region = within(await screen.findByRole('region', { name: '对话成长证据' }))
+  const mode = await region.findByRole('combobox', { name: '对话成长证据状态' }) as HTMLSelectElement
+  expect(mode.value).toBe('off')
+  expect(region.queryByText('用户纠正')).toBeNull()
+  fireEvent.change(mode, { target: { value: 'active' } })
+  expect((await region.findByText('用户纠正')).nextElementSibling?.textContent).toBe('2')
+  expect(region.getByText('明确记忆请求').nextElementSibling?.textContent).toBe('1')
+  fireEvent.change(mode, { target: { value: 'paused' } })
+  expect(await region.findByRole('alert')).toBeTruthy()
+  expect(mode.value).toBe('off')
+  expect(region.queryByText('用户纠正')).toBeNull()
+  expect(requests).toEqual([{ mode: 'active', revision: 0 }, { mode: 'paused', revision: 1 }])
+})

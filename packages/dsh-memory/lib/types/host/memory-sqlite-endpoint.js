@@ -4,6 +4,7 @@ import { memoryIndexGeneration } from "../memory-index-generation.js";
 import { openPrivateSqlite, transaction } from "./private-sqlite.js";
 import { initializeTurnQueue, openTurnQueue } from "./turn-queue-sqlite.js";
 import { initializeMemoryReview, openMemoryReview } from "./review-stats-sqlite.js";
+import { initializeGrowthObservations, openGrowthObservations } from "./growth-observations-sqlite.js";
 export function openSqliteEndpoint({ path, principal }) {
     const db = openPrivateSqlite(path);
     try {
@@ -30,6 +31,7 @@ export function openSqliteEndpoint({ path, principal }) {
       ) STRICT, WITHOUT ROWID;`);
             initializeTurnQueue(db);
             initializeMemoryReview(db);
+            initializeGrowthObservations(db);
         });
     }
     catch (error) {
@@ -52,6 +54,7 @@ export function openSqliteEndpoint({ path, principal }) {
       AND json_extract(j.value, '$.scope') = 'session' AND json_extract(j.value, '$.source') = 'confirmed-suggestion')`);
     const recordSource = db.prepare('INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)');
     const review = openMemoryReview(db);
+    const growth = openGrowthObservations(db);
     const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined, now => review.record(now, 'dismissed'));
     return {
         dispatch(operation, args) {
@@ -65,6 +68,12 @@ export function openSqliteEndpoint({ path, principal }) {
                 return review.read(Number(args[0]));
             if (operation === 'set-review-mode')
                 return review.setMode(...args);
+            if (operation === 'read-growth-observation-state')
+                return growth.read(Number(args[0]));
+            if (operation === 'set-growth-observation-mode')
+                return growth.setMode(...args);
+            if (operation === 'record-growth-observation')
+                return growth.record(...args);
             if (operation === 'retain-turn-candidate')
                 return turnQueue.retain(...args);
             if (operation === 'discard-turn-candidate')

@@ -702,6 +702,22 @@
       "exitCondition": "move both operations to official Connection registration"
     },
     {
+      "pluginId": "dsh-memory-conversation-growth",
+      "sourcePath": "packages/dsh-memory/src/routes.ts",
+      "endpoint": "/api/dsh-memory/growth-observations",
+      "method": "GET and POST",
+      "requestSchema": "read current settings or update mode with expected revision",
+      "responseSchema": "consent status and revision, counts by evidence type and optional last observation time",
+      "kind": "JSON",
+      "authPrincipal": "admitted SDK owner Peer and authenticated Desktop user scope on the private Runtime pipe",
+      "workspaceScope": "aggregate of locally authorized sources in the current owner's database",
+      "callerSurfaces": ["personal-settings", "embedded-settings"],
+      "cancellationAndLimits": "4 KiB request body, revision comparison for updates, at most 128 references in the 30-day window",
+      "v4Target": "owner-scoped exact Fetch route over authenticated OS pipe",
+      "migrationTest": "apps/dsh-desktop/scripts/verify-local-search.mjs",
+      "owner": "memory"
+    },
+    {
       "pluginId": "dsh-memory",
       "sourcePath": "packages/dsh-memory/src/routes.ts",
       "endpoint": "/api/dsh-memory/*",

@@ -407,7 +407,12 @@ const CORE_SUITES = [
     name: 'Local Conversation Search and Workspace Scope',
     script: 'scripts/verify-local-search.mjs',
     args: [],
-  }, {
+  }, ...(SOURCE_ONLY || IS_FULL ? [{
+    name: 'Authorized Conversation Growth Evidence',
+    script: 'scripts/verify-local-search.mjs',
+    args: ['--verify-conversation-growth'],
+    durationHint: 110,
+  }] : []), {
     name: 'Conversation Council, Privacy and Usage',
     script: 'scripts/verify-council.mjs',
     args: [],

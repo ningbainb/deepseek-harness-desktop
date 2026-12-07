@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { LocalGrowthLocaleKey } from './locales.ts'
 import css from './dock-settings.module.css'
 
@@ -9,6 +9,13 @@ interface MemoryReview {
   mode: ReviewMode
   confirmed: number
   dismissed: number
+}
+interface ConversationGrowth {
+  mode: ReviewMode
+  revision: number
+  corrections: number
+  memoryRequests: number
+  lastObservedAt?: number
 }
 interface TaskCounts {
   accepted: number
@@ -41,6 +48,7 @@ const modeLabels = {
   active: 'dockGrowthActive',
   paused: 'dockGrowthPaused',
 } as const
+const conversationGrowthPath = '/api/dsh-memory/growth-observations'
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -66,6 +74,15 @@ function parseMemory(payload: unknown): MemoryReview | null {
   if (response?.ok !== true || review === undefined) return null
   const { mode, confirmed, dismissed } = review
   return isReviewMode(mode) && isCount(confirmed) && isCount(dismissed) ? { mode, confirmed, dismissed } : null
+}
+
+function parseConversationGrowth(value: unknown): ConversationGrowth | null {
+  const state = record(value)
+  if (state === undefined) return null
+  const { mode, revision, corrections, memoryRequests, lastObservedAt } = state
+  if (!isReviewMode(mode) || !isCount(revision) || !isCount(corrections) || !isCount(memoryRequests)
+    || (lastObservedAt !== undefined && !isTimestamp(lastObservedAt))) return null
+  return { mode, revision, corrections, memoryRequests, lastObservedAt }
 }
 
 function taskCounts(review: Record<string, unknown> | undefined): TaskCounts | undefined {
@@ -197,6 +214,10 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
   const [memory, setMemory] = useState<MemoryReview | null>()
   const [tasks, setTasks] = useState<TaskReview | null>()
   const [skills, setSkills] = useState<SkillGrowth | null>(null)
+  const [conversation, setConversation] = useState<ConversationGrowth | null>()
+  const [savingGrowth, setSavingGrowth] = useState(false)
+  const [growthError, setGrowthError] = useState<'dockGrowthConversationConflict' | 'dockGrowthConversationSaveFailed'>()
+  const growthMutation = useRef<AbortController | undefined>(undefined)
   const [refresh, setRefresh] = useState(0)
 
   useEffect(() => {
@@ -204,10 +225,15 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
     void readGrowthSource('/api/dsh-memory/review-stats', controller.signal, parseMemory, setMemory)
     void readGrowthSource('/api/dsh-task-board/v3/review-stats', controller.signal, parseTasks, setTasks)
     void readGrowthSource('/api/dsh-task-board/v3/skill-releases?growth=1', controller.signal, parseSkills, setSkills)
+    void readGrowthSource(conversationGrowthPath, controller.signal, payload => {
+      const response = record(payload)
+      return response?.ok === true ? parseConversationGrowth(response.growth) : null
+    }, setConversation)
     return () => controller.abort()
   }, [refresh])
+  useEffect(() => () => growthMutation.current?.abort(), [])
 
-  const status = (review: MemoryReview | TaskReview | null | undefined) => t(
+  const status = (review: { mode: ReviewMode } | null | undefined) => t(
     review === undefined ? 'dockGrowthLoading' : review === null ? 'dockGrowthUnavailable' : modeLabels[review.mode],
   )
   const taskMetrics = (counts: TaskCounts) => [
@@ -215,6 +241,39 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
     { label: t('dockGrowthNeedsWork'), value: counts.needsWork },
   ]
   const recap = tasks?.mode === 'off' ? undefined : tasks?.lastRecap
+
+  async function changeConversationMode(mode: string): Promise<void> {
+    if (!isReviewMode(mode) || !conversation || conversation.mode === mode || growthMutation.current) return
+    const controller = new AbortController()
+    growthMutation.current = controller
+    setSavingGrowth(true)
+    setGrowthError(undefined)
+    try {
+      const response = await fetch(conversationGrowthPath, {
+        method: 'POST', signal: controller.signal, cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, revision: conversation.revision }),
+      })
+      const payload = record(await response.json())
+      const current = parseConversationGrowth(payload?.growth)
+      if (controller.signal.aborted) return
+      if (response.status === 409 && current) {
+        setConversation(current)
+        setGrowthError('dockGrowthConversationConflict')
+      } else if (response.ok && payload?.ok === true && current) {
+        setConversation(current)
+      } else {
+        setGrowthError('dockGrowthConversationSaveFailed')
+      }
+    } catch {
+      if (!controller.signal.aborted) setGrowthError('dockGrowthConversationSaveFailed')
+    } finally {
+      if (!controller.signal.aborted) {
+        growthMutation.current = undefined
+        setSavingGrowth(false)
+      }
+    }
+  }
 
   return <>
     <p>{t('dockGrowthWindow')}</p>
@@ -242,12 +301,34 @@ function LocalGrowthDetails({ t }: GrowthCopy) {
           <ReviewCounts counts={taskMetrics(recap)} />
         </section>}
       </section>
+      <section aria-label={t('dockGrowthConversation')} data-local-growth-source="conversation">
+        <h2>{t('dockGrowthConversation')}</h2>
+        {conversation ? <>
+          <select className={css.growthMode} aria-label={t('dockGrowthConversationMode')}
+            value={conversation.mode} disabled={savingGrowth} onChange={event => void changeConversationMode(event.currentTarget.value)}>
+            <option value="off">{t('dockGrowthOff')}</option>
+            <option value="active">{t('dockGrowthActive')}</option>
+            <option value="paused">{t('dockGrowthPaused')}</option>
+          </select>
+          <p>{t('dockGrowthConversationNotice')}</p>
+          {conversation.mode !== 'off' && <ReviewCounts counts={[
+            { label: t('dockGrowthConversationCorrection'), value: conversation.corrections },
+            { label: t('dockGrowthConversationMemoryRequest'), value: conversation.memoryRequests },
+          ]} />}
+          {conversation.mode !== 'off' && conversation.lastObservedAt !== undefined && <p>
+            {t('dockGrowthConversationLatest')} <GrowthTime timestamp={conversation.lastObservedAt} />
+          </p>}
+          {growthError && <p role="alert">{t(growthError)}</p>}
+        </> : <p role="status">{status(conversation)}</p>}
+      </section>
     </div>
     {skills && <SkillActivity skills={skills} t={t} />}
-    <button type="button" className={css.growthRefresh} onClick={() => {
+    <button type="button" className={css.growthRefresh} disabled={savingGrowth} onClick={() => {
       setMemory(undefined)
       setTasks(undefined)
       setSkills(null)
+      setConversation(undefined)
+      setGrowthError(undefined)
       setRefresh(current => current + 1)
     }}>{t('dockGrowthRefresh')}</button>
   </>

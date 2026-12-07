@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths';
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
@@ -9,6 +9,7 @@ import { memoryIndexGeneration } from "./memory-index-generation.js";
 import { SqliteWorkerClient } from "./sqlite-worker.js";
 import { parseTurnSource } from "./core/turn-queue.js";
 import { DEFAULT_MEMORY_REVIEW_STATS } from "./core/review-stats.js";
+import { DEFAULT_GROWTH_OBSERVATION_STATE, parseGrowthObservationSource, } from "./core/growth-observations.js";
 export const MEMORY_DIR_MODE = 0o700;
 export const MEMORY_FILE_MODE = 0o600;
 export class MemoryStoreError extends Error {
@@ -129,6 +130,35 @@ export class MemoryStore {
             throw new MemoryStoreError('memory review is unavailable', 'io');
         return result;
     }
+    async growthObservationState(principalId, now) {
+        if (!this.useSqlite)
+            return { ...DEFAULT_GROWTH_OBSERVATION_STATE };
+        if (!this.databases.has(principalId)) {
+            const path = this.sqliteFilename(principalId);
+            try {
+                await lstat(path);
+            }
+            catch (error) {
+                if (errorCode(error) === 'ENOENT')
+                    return { ...DEFAULT_GROWTH_OBSERVATION_STATE };
+                throw new MemoryStoreError('unable to access growth observation data', 'io');
+            }
+        }
+        return await this.turnQueueCall(principalId, 'read-growth-observation-state', now)
+            ?? { ...DEFAULT_GROWTH_OBSERVATION_STATE };
+    }
+    async setGrowthObservationMode(principalId, mode, revision, now) {
+        const result = await this.turnQueueCall(principalId, 'set-growth-observation-mode', mode, revision, now);
+        if (!result)
+            throw new MemoryStoreError('growth observation data is unavailable', 'io');
+        return result;
+    }
+    async recordGrowthObservation(principalId, source, revision, now) {
+        const reference = parseGrowthObservationSource(source);
+        if (!reference)
+            return false;
+        return await this.turnQueueCall(principalId, 'record-growth-observation', reference, revision, now) === true;
+    }
     async turnQueueCall(principalId, operation, ...args) {
         if (!this.useSqlite)
             return undefined;
@@ -141,6 +171,8 @@ export class MemoryStore {
         catch (error) {
             if (errorCode(error) === 'memory-review-conflict')
                 throw new MemoryValidationError('memory review settings changed', 'conflict');
+            if (errorCode(error) === 'memory-growth-conflict')
+                throw new MemoryValidationError('growth observation settings changed', 'conflict');
             throw new MemoryStoreError('unable to access memory turn data', 'io', filename);
         }
     }
@@ -169,13 +201,16 @@ export class MemoryStore {
         this.databases.clear();
         await closed;
     }
+    sqliteFilename(principal) {
+        return resolve(dirname(this.filenameForPrincipal(principal)), 'memories.v1.sqlite');
+    }
     sqlite(principal) {
         if (!this.useSqlite)
             return undefined;
         const existing = this.databases.get(principal);
         if (existing)
             return existing;
-        const path = resolve(dirname(this.filenameForPrincipal(principal)), 'memories.v1.sqlite');
+        const path = this.sqliteFilename(principal);
         const extension = import.meta.url.endsWith('.ts') ? '.ts' : '.js';
         const prefix = extension === '.ts' ? './host/' : './';
         const file = (name) => new URL(prefix + name + extension, import.meta.url);

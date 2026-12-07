@@ -1,0 +1,10 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { type GrowthObservationSource, type GrowthObservationState } from '../core/growth-observations.ts';
+import { type MemoryReviewMode } from '../core/review-stats.ts';
+export declare function initializeGrowthObservations(db: DatabaseSync): void;
+export declare function openGrowthObservations(db: DatabaseSync): {
+    read: (now: number) => GrowthObservationState;
+    setMode(mode: MemoryReviewMode, revision: number, now: number): GrowthObservationState;
+    record(source: GrowthObservationSource, revision: number, now: number): boolean;
+};
+//# sourceMappingURL=growth-observations-sqlite.d.ts.map

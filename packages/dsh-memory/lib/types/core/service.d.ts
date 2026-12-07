@@ -8,6 +8,7 @@ import { type MemorySyncImportResult, type MemorySyncPayload, type MemorySyncSel
 import type { MemoryActivity } from './activity.ts';
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts';
 import { type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts';
+import type { GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts';
 export interface MemoryDraft {
     id?: string;
     scope: MemoryScope;
@@ -112,6 +113,8 @@ export declare class MemoryService {
     private readonly confirming;
     private readonly activity;
     private readonly ignored;
+    private growthGrant?;
+    private loadingGrowthGrant?;
     constructor(options: MemoryServiceOptions);
     private indexGeneration;
     memoryIndexSource(scope: AccessScope): Promise<SearchGeneration>;
@@ -164,6 +167,16 @@ export declare class MemoryService {
     private requireLocalSettings;
     readReviewStats(context: MemoryRequestContext): Promise<MemoryReviewStats>;
     setReviewMode(context: MemoryRequestContext, mode: MemoryReviewMode, revision: number): Promise<MemoryReviewStats>;
+    growthObservationSettingsContext(): MemoryRequestContext | undefined;
+    private requireGrowthObservationSettings;
+    private rememberGrowthGrant;
+    preloadGrowthObservationGrant(): Promise<void>;
+    readGrowthObservationState(context: MemoryRequestContext): Promise<GrowthObservationState>;
+    setGrowthObservationMode(context: MemoryRequestContext, mode: MemoryReviewMode, revision: number): Promise<GrowthObservationState>;
+    hasActiveGrowthObservationGrant(): boolean;
+    getGrowthObservationGrant(context: MemoryRequestContext): GrowthObservationGrant | undefined;
+    verifyGrowthObservationGrant(context: MemoryRequestContext, revision: number): Promise<boolean>;
+    recordGrowthObservation(context: MemoryRequestContext, source: GrowthObservationSource, revision: number, isCurrent: () => boolean): Promise<boolean>;
     findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined>;
     /** Host-only export of one authenticated desktop owner's selected scope. */
     exportMemory(selection: MemorySyncSelection): Promise<MemorySyncPayload>;

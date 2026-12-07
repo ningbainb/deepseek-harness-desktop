@@ -35,6 +35,9 @@ it('loads scoped growth sources after the user opens the local growth summary', 
     if (path === '/api/dsh-memory/review-stats') {
       return Response.json({ ok: true, review: { mode: 'active', revision: 7, confirmed: 3, dismissed: 2 } })
     }
+    if (path === '/api/dsh-memory/growth-observations') {
+      return Response.json({ ok: true, growth: { mode: 'off', revision: 0, corrections: 0, memoryRequests: 0 } })
+    }
     if (path === '/api/dsh-task-board/v3/review-stats') {
       return Response.json({ mode: 'paused', revision: 9, accepted: 4, needsWork: 1,
         firstReviews: { accepted: 2, needsWork: 2 },
@@ -60,8 +63,12 @@ it('loads scoped growth sources after the user opens the local growth summary', 
   expect(task.getByText('dockGrowthFirstPass').closest('div')?.querySelector('dd')?.textContent).toBe('2/4')
   expect(task.getByText('dockGrowthAcceptedDuration').closest('div')?.querySelector('dd')?.textContent).toBe('3.25 s')
   expect(task.getByText('dockGrowthLastRecap').closest('section')?.querySelector('time')?.dateTime).toBe(new Date(recapTime).toISOString())
+  const conversation = within(await screen.findByRole('region', { name: 'dockGrowthConversation' }))
+  const growthMode = await conversation.findByRole('combobox', { name: 'dockGrowthConversationMode' }) as HTMLSelectElement
+  expect(growthMode.value).toBe('off')
   expect(fetch.mock.calls.map(([path]) => path).sort()).toEqual([
-    '/api/dsh-memory/review-stats', '/api/dsh-task-board/v3/review-stats', '/api/dsh-task-board/v3/skill-releases?growth=1',
+    '/api/dsh-memory/growth-observations', '/api/dsh-memory/review-stats',
+    '/api/dsh-task-board/v3/review-stats', '/api/dsh-task-board/v3/skill-releases?growth=1',
   ])
   expect(fetch.mock.calls.every(([, options]) => options?.method === undefined && options?.cache === 'no-store')).toBe(true)
   expect(screen.queryByRole('region', { name: 'dockGrowthSkills' })).toBeNull()

@@ -8,15 +8,16 @@ export const MEMORY_API_PREFIX = '/api/dsh-memory';
 export const MEMORY_ITEMS_PATH = MEMORY_API_PREFIX + '/items';
 export const MEMORY_PENDING_PATH = MEMORY_API_PREFIX + '/pending';
 const MEMORY_REVIEW_PATH = MEMORY_API_PREFIX + '/review-stats';
+const GROWTH_OBSERVATION_PATH = MEMORY_API_PREFIX + '/growth-observations';
 const MAX_BODY_BYTES = 256 * 1024;
 export { isLoopbackRequest as isTrustedMemoryRequest };
-async function readBody(request) {
+async function readBody(request, byteLimit = MAX_BODY_BYTES) {
     const chunks = [];
     let size = 0;
     for await (const chunk of request) {
         const part = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         size += part.length;
-        if (size > MAX_BODY_BYTES)
+        if (size > byteLimit)
             return undefined;
         chunks.push(part);
     }
@@ -88,6 +89,49 @@ function draftFromBody(body) {
         ...(pinned === undefined ? {} : { pinned }),
         ...(expiresAt === undefined ? {} : { expiresAt }),
         ...(expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt }),
+    };
+}
+function growthObservationRoute(service) {
+    return {
+        kind: 'exact', path: GROWTH_OBSERVATION_PATH,
+        async handler(request, response, peer) {
+            if (peer?.principal.kind !== 'owner' || !isLoopbackRequest(request)) {
+                return writeJson(response, 403, { ok: false, code: 'forbidden' });
+            }
+            const context = service.growthObservationSettingsContext();
+            if (context === undefined)
+                return writeJson(response, 403, { ok: false, code: 'forbidden' });
+            if (new URL(request.url ?? '/', 'http://127.0.0.1').search !== '') {
+                return writeJson(response, 400, { ok: false, code: 'invalid-target' });
+            }
+            try {
+                if (request.method === 'GET') {
+                    const growth = await service.readGrowthObservationState(context);
+                    return writeJson(response, 200, { ok: true, growth });
+                }
+                if (request.method !== 'POST')
+                    return writeJson(response, 405, { ok: false, code: 'method-not-allowed' });
+                const body = await readBody(request, 4096);
+                const { mode, revision } = body ?? {};
+                if (!body || Object.keys(body).length !== 2 || !isMemoryReviewMode(mode) || typeof revision !== 'number'
+                    || !Number.isSafeInteger(revision) || revision < 0) {
+                    return writeJson(response, 400, { ok: false, code: 'invalid' });
+                }
+                try {
+                    const growth = await service.setGrowthObservationMode(context, mode, revision);
+                    return writeJson(response, 200, { ok: true, growth });
+                }
+                catch (error) {
+                    if (!(error instanceof MemoryValidationError) || error.code !== 'conflict')
+                        throw error;
+                    const growth = await service.readGrowthObservationState(context);
+                    return writeJson(response, 409, { ok: false, code: 'conflict', growth });
+                }
+            }
+            catch (error) {
+                return writeJson(response, error instanceof MemoryAccessError ? 403 : 503, { ok: false, code: genericErrorCode(error) });
+            }
+        },
     };
 }
 export function makeMemoryRoutes(options) {
@@ -295,5 +339,5 @@ export function makeMemoryRoutes(options) {
         }
         writeJson(response, 404, { ok: false, code: 'not-found' });
     };
-    return [{ kind: 'prefix', path: MEMORY_API_PREFIX, handler }];
+    return [growthObservationRoute(service), { kind: 'prefix', path: MEMORY_API_PREFIX, handler }];
 }

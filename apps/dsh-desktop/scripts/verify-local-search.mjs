@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
+import { glob, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
@@ -13,7 +15,9 @@ import { waitForAsyncPageFunction } from './async-page-predicate.mjs'
 import { dismissRuntimeOnboarding } from './dismiss-onboarding-fixture.mjs'
 import { openDockSetting, useChineseFixtureLocale } from './dock-settings-fixture.mjs'
 import { closeIsolatedElectron } from './electron-cleanup-fixture.mjs'
+import { navigateNativeBrowserSession } from './native-browser-session-fixture.mjs'
 import { rpc } from './runtime-rpc-fixture.mjs'
+import { readSessionLogText, waitForSessionLog } from './session-log-fixture.mjs'
 import { seedPrimaryRuntimePermissionForTest } from './primary-runtime-permission-fixture.mjs'
 import { STAR_PROMPT_VERSION } from '../src/star-prompt.mjs'
 
@@ -47,6 +51,23 @@ const literalSamples = [
   { prompt: '<blockquote>\n以后请用日志示例编号。\n</blockquote>', marker: '日志示例编号', reply: 'The HTML quotation was received.' },
 ]
 const verifyRetainedTurn = process.argv.includes('--verify-turn-retention')
+const verifyConversationGrowth = process.argv.includes('--verify-conversation-growth')
+const growthPath = '/api/dsh-memory/growth-observations'
+const growthTurns = {
+  beforeGrant: { prompt: '纠正一下：未授权夹具使用 npm。', reply: 'Before the local growth grant.' },
+  correction: { prompt: '纠正一下：已授权项目使用 pnpm。', reply: 'The correction was received.' },
+  memory: { prompt: '请记住：已授权项目使用中文文档。', reply: 'The direct memory request was received.' },
+  model: { prompt: '请解释“纠正一下：请用英文示例”的含义。', reply: '请记住：这是只有模型提供的内容。' },
+  quote: { prompt: '> 纠正一下：这是引用中的内容。', reply: 'A user quoted a correction example.' },
+  held: { prompt: '纠正一下：保留到暂停后的目标是 Yarn。', reply: 'The held correction turn completed.' },
+  fresh: { prompt: '纠正一下：新的已授权工作区使用 pnpm。', reply: 'The new authorized turn completed.' },
+  afterRestart: { prompt: '纠正一下：重启后的项目使用 pnpm。', reply: 'The correction after restart was received.' },
+  afterRevocation: { prompt: '请记住：已撤销授权。', reply: 'Conversation after revocation.' },
+}
+const growthRequests = []
+const growthPageErrors = []
+const heldTurnStarted = Promise.withResolvers()
+const releaseHeldTurn = Promise.withResolvers()
 const timeout = 60_000
 const launchTimeout = 600_000
 const modelErrors = []
@@ -83,6 +104,17 @@ const model = createServer(async (request, response) => {
     }
     const latestText = typeof latestUser?.content === 'string' ? latestUser.content
       : latestUser?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n')
+    if (verifyConversationGrowth) {
+      const entry = Object.entries(growthTurns).find(([, turn]) => turn.prompt === latestText)
+      assert.ok(entry && body.tools?.length, 'only explicit fixture turns may call the model')
+      const [name, turn] = entry
+      growthRequests.push(name)
+      if (name === 'held') {
+        heldTurnStarted.resolve()
+        await releaseHeldTurn.promise
+      }
+      return writeFixtureCompletion(response, { ...completion, id: randomUUID() }, { role: 'assistant', content: turn.reply }, 'stop')
+    }
     const literal = body.tools?.length && literalSamples.find(sample => latestText?.includes(sample.marker))
     if (literal) {
       assert.equal(latestText, literal.prompt, 'the native Host preserves the underlying formatting example')
@@ -276,6 +308,186 @@ async function verifyPassiveMemory(sessionId, relaunch) {
   }
 }
 
+async function openFixtureConversation(workspace) {
+  workspace.workspaceId = await createFixtureWorkspace(page, workspace.path)
+  workspace.sessionId = await createSessionInWorkspace(page, workspace.workspaceId)
+  const composer = page.locator(`[data-conversation-content][data-conversation-session="${workspace.sessionId}"] [data-composer-card]`)
+  await composer.locator('button[data-dsh-relay-model-entry]').click({ timeout })
+  await page.getByRole('menuitem', { name: /^(模型|Models)(?:\s|$)/u }).click({ timeout })
+  await page.locator('[role="menuitemradio"][data-dsh-relay-provider="local-search-fixture"]').first().click({ timeout })
+  await composer.getByRole('button', { name: /Local Search Fixture/u }).waitFor({ timeout })
+}
+
+async function expectGrowthState(expected) {
+  return waitForAsyncPageFunction(page, async ({ path, expected }) => {
+    const response = await fetch(path, { cache: 'no-store' })
+    if (!response.ok) throw new Error(`Conversation growth returned HTTP ${response.status}`)
+    const body = await response.json()
+    if (body.ok !== true || !body.growth) throw new Error('Invalid conversation growth state')
+    return Object.entries(expected).every(([field, value]) => body.growth[field] === value) ? body.growth : undefined
+  }, { path: growthPath, expected }, { timeout, polling: 250 })
+}
+
+async function growthControls(container) {
+  const overview = container.locator('[data-dsh-local-growth]')
+  const summary = overview.locator('summary')
+  if (await overview.getAttribute('open', { timeout }) === null) await summary.press('Enter')
+  const section = overview.getByRole('region', { name: '对话成长证据', exact: true })
+  const mode = section.getByRole('combobox', { name: '对话成长证据状态', exact: true })
+  await mode.waitFor({ timeout })
+  return { overview, section, mode }
+}
+
+async function showGrowthCounts(controls, state) {
+  for (const [label, count] of [['用户纠正', state.corrections], ['明确记忆请求', state.memoryRequests]]) {
+    const row = controls.section.locator('dl > div').filter({ has: controls.section.getByText(label, { exact: true }) })
+    await row.getByText(String(count), { exact: true }).waitFor({ timeout })
+  }
+  assert.equal(Date.parse(await controls.section.locator('time').getAttribute('datetime', { timeout })), state.lastObservedAt)
+}
+
+async function runGrowthTurn(sessionId, turn, { native = false, whileRunning } = {}) {
+  const { cursor } = await rpc(page, 'session/state', { sessionId })
+  if (native) await send(sessionId, turn.prompt, turn.reply)
+  else {
+    const submitted = await rpc(page, 'session/prompt', {
+      sessionId, requestId: randomUUID(), mode: 'queue', content: [{ type: 'text', text: turn.prompt }],
+    })
+    assert.equal(submitted.accepted, true)
+  }
+  await whileRunning?.()
+  await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
+    .getByText(turn.reply, { exact: true }).waitFor({ timeout })
+  const settled = await rpc(page, 'session/wait', { sessionId, afterSeq: cursor, timeoutMs: 15_000 })
+  assert.equal(settled.reason, 'idle')
+  const { records } = await rpc(page, 'session/page', {
+    address: { kind: 'session', sessionId }, throughSeq: settled.state.cursor, maxMessages: 40,
+  })
+  const events = records.map(({ event }) => event).filter(event => event.seq > cursor)
+  const input = events.find(event => event.type === 'user/message' && event.data.source.kind === 'user'
+    && event.data.content.some(part => part.type === 'text' && part.text === turn.prompt))
+  const end = events.find(event => event.type === 'turn/end' && event.data.reason.kind === 'completed')
+  assert.ok(input && end && input.seq < end.seq, 'the native SDK history must contain this exact completed turn')
+  return { input, end }
+}
+
+async function readGrowthRows() {
+  const paths = []
+  for await (const path of glob('memory/*/memories.v1.sqlite', { cwd: home })) paths.push(path)
+  assert.equal(paths.length, 1, 'one owner has an isolated memory database')
+  const db = new DatabaseSync(join(home, paths[0]), { readOnly: true })
+  try {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version, 1)
+    return db.prepare('SELECT * FROM memory_growth_observation_v1 ORDER BY event_seq').all().map(row => ({ ...row }))
+  } finally {
+    db.close()
+  }
+}
+
+async function verifyConversationGrowthConsent(launch) {
+  const workspace = workspaces[0]
+  await openFixtureConversation(workspace)
+  const { sessionId, workspaceId } = workspace
+  await rpc(page, 'session/rename', { sessionId, title: 'Conversation growth verification' })
+  await expectGrowthState({ mode: 'off', revision: 0, corrections: 0, memoryRequests: 0 })
+  await runGrowthTurn(sessionId, growthTurns.beforeGrant, { native: true })
+  settings = (await openDockSetting(app, page, 'personal-prompt')).settings
+  const embedded = await growthControls(settings)
+  assert.equal(await embedded.mode.inputValue(), 'off')
+  await embedded.mode.selectOption('active', { timeout })
+  await expectGrowthState({ mode: 'active', revision: 1, corrections: 0, memoryRequests: 0 })
+
+  const correction = await runGrowthTurn(sessionId, growthTurns.correction)
+  await expectGrowthState({ corrections: 1, memoryRequests: 0, lastObservedAt: correction.end.time })
+  const memory = await runGrowthTurn(sessionId, growthTurns.memory)
+  await expectGrowthState({ corrections: 1, memoryRequests: 1, lastObservedAt: memory.end.time })
+  await runGrowthTurn(sessionId, growthTurns.model)
+  await runGrowthTurn(sessionId, growthTurns.quote)
+  await runGrowthTurn(sessionId, growthTurns.held, { whileRunning: async () => {
+    try {
+      await Promise.race([heldTurnStarted.promise, delay(timeout, undefined, { ref: false })
+        .then(() => { throw new Error('The synthetic held request did not start') })])
+      await embedded.mode.selectOption('paused', { timeout })
+      const paused = await expectGrowthState({ mode: 'paused', revision: 2, corrections: 1, memoryRequests: 1 })
+      const stale = await page.evaluate(async path => {
+        const response = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ mode: 'off', revision: 1 }) })
+        return { status: response.status, body: await response.json() }
+      }, growthPath)
+      assert.equal(stale.status, 409)
+      assert.deepEqual(stale.body.growth, paused)
+      await embedded.mode.selectOption('active', { timeout })
+      await expectGrowthState({ mode: 'active', revision: 3, corrections: 1, memoryRequests: 1 })
+    } finally {
+      releaseHeldTurn.resolve()
+    }
+  } })
+  const fresh = await runGrowthTurn(sessionId, growthTurns.fresh)
+  const active = await expectGrowthState({ mode: 'active', revision: 3, corrections: 2, memoryRequests: 1, lastObservedAt: fresh.end.time })
+  await embedded.overview.getByRole('button', { name: '刷新成长概览', exact: true }).click({ timeout })
+  await showGrowthCounts(embedded, active)
+
+  const expected = [[correction, 'correction', 1], [memory, 'memory-request', 1], [fresh, 'correction', 3]]
+    .map(([{ input, end }, kind, grantRevision]) => ({
+      session_id: sessionId, event_seq: end.seq, event_time: end.time, input_seq: input.seq, input_time: input.time,
+      workspace_id: workspaceId, grant_revision: grantRevision, kind,
+    }))
+  assert.deepEqual(await readGrowthRows(), expected, 'only exact authorized references are stored without message content')
+  const log = await waitForSessionLog(join(home, 'sessions'), sessionId)
+  const durableEvents = (await readSessionLogText(log)).trimEnd().split(/\r?\n/u).slice(1).map(line => JSON.parse(line))
+  for (const row of expected) {
+    assert.ok(durableEvents.some(event => event.type === 'turn/end' && event.seq === row.event_seq && event.time === row.event_time))
+    assert.ok(durableEvents.some(event => event.type === 'user/message' && event.seq === row.input_seq && event.time === row.input_time))
+  }
+  await closeIsolatedElectron(app, { child: app.process() })
+  app = settings = undefined
+  await launch()
+  await navigateNativeBrowserSession(await app.browserWindow(page), sessionId)
+  await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]`)
+    .getByText(growthTurns.fresh.reply, { exact: true }).waitFor({ timeout })
+  assert.deepEqual(await readGrowthRows(), expected, 'reloading the same source journal must not re-record it')
+  // The regular composer can contribute after a cold start before opening growth settings.
+  const resumed = await runGrowthTurn(sessionId, growthTurns.afterRestart, { native: true })
+  const restored = await expectGrowthState({ mode: 'active', revision: 3, corrections: 3, memoryRequests: 1, lastObservedAt: resumed.end.time })
+  expected.push({
+    session_id: sessionId, event_seq: resumed.end.seq, event_time: resumed.end.time, input_seq: resumed.input.seq, input_time: resumed.input.time,
+    workspace_id: workspaceId, grant_revision: 3, kind: 'correction',
+  })
+  assert.deepEqual(await readGrowthRows(), expected)
+  const durableAfterRestart = (await readSessionLogText(log)).trimEnd().split(/\r?\n/u).slice(1).map(line => JSON.parse(line))
+  assert.ok(durableAfterRestart.some(event => event.type === 'user/message' && event.seq === resumed.input.seq && event.time === resumed.input.time))
+  assert.ok(durableAfterRestart.some(event => event.type === 'turn/end' && event.seq === resumed.end.seq && event.time === resumed.end.time))
+
+  const { dock } = await openDockSetting(app, page, 'personal-prompt')
+  const personal = page.locator('[data-dsh-native-settings="personal"]')
+  await dock.locator('#dock-search').fill('记忆')
+  await Promise.all([
+    personal.waitFor({ timeout }),
+    dock.locator('#dock-search-results').getByRole('button', { name: '记忆', exact: true }).click({ timeout }),
+  ])
+  const native = await growthControls(personal)
+  assert.equal(await native.mode.inputValue(), 'active')
+  await showGrowthCounts(native, restored)
+  await native.mode.selectOption('off', { timeout })
+  const off = { mode: 'off', revision: 4, corrections: 0, memoryRequests: 0 }
+  assert.deepEqual(await expectGrowthState(off), off)
+  assert.deepEqual(await readGrowthRows(), [])
+  await page.keyboard.press('Escape')
+  await personal.waitFor({ state: 'hidden', timeout })
+  await runGrowthTurn(sessionId, growthTurns.afterRevocation)
+  assert.deepEqual(await expectGrowthState(off), off)
+  assert.deepEqual(await readGrowthRows(), [])
+  assert.deepEqual(growthRequests, Object.keys(growthTurns))
+  assert.deepEqual(modelErrors, [])
+  assert.deepEqual(growthPageErrors, [])
+  console.log(JSON.stringify({
+    passed: true, mode: 'source-electron', explicitTurns: growthRequests.length, localGrowthRequests: 0, paidRequests: 0,
+    corrections: restored.corrections, memoryRequests: restored.memoryRequests, revisions: [0, 1, 2, 3, 4],
+    sqliteReferences: expected.length, exactDurableSource: true, embeddedAndNative: true, restart: true,
+    staleGrantRejected: true, revokedReferences: 0, pageErrors: growthPageErrors.length,
+  }))
+}
+
 try {
   await Promise.all([home, userData, ...workspaces.map(workspace => workspace.path)].map(path => mkdir(path)))
   await writeFile(join(workspaces[0].path, knowledgeFile), `# 雨燕索引\n\n## CheckoutCatalogBridge\n\n${knowledgePassage}。\n`)
@@ -304,20 +516,33 @@ try {
     })
     await useChineseFixtureLocale(app)
     page = await app.firstWindow({ timeout: launchTimeout })
+    if (verifyConversationGrowth) page.on('pageerror', error => growthPageErrors.push(error.message))
     await page.waitForURL(/^dsh-runtime:\/\/app\//u, { timeout: launchTimeout })
     await page.locator('[data-dsh-frame]').waitFor({ timeout: launchTimeout })
     await dismissRuntimeOnboarding(page)
   }
   await launch()
+  if (verifyConversationGrowth) await verifyConversationGrowthConsent(launch)
+  else await verifySearchAndMemory(launch)
+} catch (error) {
+  await page?.screenshot({ path: join(temporary, 'failure.png'), timeout: 5_000 }).catch(() => {})
+  await settings?.screenshot({ path: join(temporary, 'dock-failure.png'), timeout: 5_000 }).catch(() => {})
+  if (modelErrors.length) console.error('Synthetic model errors', modelErrors)
+  throw error
+} finally {
+  if (verifyConversationGrowth) releaseHeldTurn.resolve()
+  console.log('Local Search E2E evidence', temporary)
+  try {
+    if (app) await closeIsolatedElectron(app, { child: app.process() })
+  } finally {
+    model.closeAllConnections()
+    await new Promise(resolve => model.close(resolve))
+  }
+}
 
+async function verifySearchAndMemory(launch) {
   for (const workspace of workspaces) {
-    workspace.workspaceId = await createFixtureWorkspace(page, workspace.path)
-    workspace.sessionId = await createSessionInWorkspace(page, workspace.workspaceId)
-    const composer = page.locator(`[data-conversation-content][data-conversation-session="${workspace.sessionId}"] [data-composer-card]`)
-    await composer.locator('button[data-dsh-relay-model-entry]').click({ timeout })
-    await page.getByRole('menuitem', { name: /^(模型|Models)(?:\s|$)/u }).click({ timeout })
-    await page.locator('[role="menuitemradio"][data-dsh-relay-provider="local-search-fixture"]').first().click({ timeout })
-    await composer.getByRole('button', { name: /Local Search Fixture/u }).waitFor({ timeout })
+    await openFixtureConversation(workspace)
     await send(workspace.sessionId, workspace.prompt, workspace.answer)
   }
 
@@ -422,17 +647,4 @@ try {
   await history.getByText(primary.name + '路标', { exact: false }).waitFor({ timeout })
 
   console.log('PASS local search, workspace scope, request authorization, Markdown retrieval, Dock search filters and confirmed local turn memory')
-} catch (error) {
-  await page?.screenshot({ path: join(temporary, 'failure.png'), timeout: 5_000 }).catch(() => {})
-  await settings?.screenshot({ path: join(temporary, 'dock-failure.png'), timeout: 5_000 }).catch(() => {})
-  if (modelErrors.length) console.error('Synthetic model errors', modelErrors)
-  throw error
-} finally {
-  console.log('Local Search E2E evidence', temporary)
-  try {
-    if (app) await closeIsolatedElectron(app, { child: app.process() })
-  } finally {
-    model.closeAllConnections()
-    await new Promise(resolve => model.close(resolve))
-  }
 }

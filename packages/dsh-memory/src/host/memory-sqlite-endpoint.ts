@@ -4,10 +4,12 @@ import { findRecallRecord, summarizeRecall, type MemoryRecallQuery } from '../co
 import type { MemoryQuery } from '../core/rank.ts'
 import type { MemoryTurnSource } from '../core/turn-queue.ts'
 import type { MemoryReviewMode } from '../core/review-stats.ts'
+import type { GrowthObservationSource } from '../core/growth-observations.ts'
 import { memoryIndexGeneration } from '../memory-index-generation.ts'
 import { openPrivateSqlite, transaction } from './private-sqlite.ts'
 import { initializeTurnQueue, openTurnQueue } from './turn-queue-sqlite.ts'
 import { initializeMemoryReview, openMemoryReview } from './review-stats-sqlite.ts'
+import { initializeGrowthObservations, openGrowthObservations } from './growth-observations-sqlite.ts'
 
 export function openSqliteEndpoint({ path, principal }: { path: string; principal: PrincipalId }) {
   const db = openPrivateSqlite(path)
@@ -33,6 +35,7 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       ) STRICT, WITHOUT ROWID;`)
       initializeTurnQueue(db)
       initializeMemoryReview(db)
+      initializeGrowthObservations(db)
     })
   } catch (error) { db.close(); throw error }
 
@@ -52,6 +55,7 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       AND json_extract(j.value, '$.scope') = 'session' AND json_extract(j.value, '$.source') = 'confirmed-suggestion')`)
   const recordSource = db.prepare('INSERT OR REPLACE INTO memory_turn_source_v1 VALUES (?, ?, ?, ?)')
   const review = openMemoryReview(db)
+  const growth = openGrowthObservations(db)
   const turnQueue = openTurnQueue(db, principal, digest => confirmation.get(digest) !== undefined,
     now => review.record(now, 'dismissed'))
   return {
@@ -61,6 +65,9 @@ export function openSqliteEndpoint({ path, principal }: { path: string; principa
       if (operation === 'read-turn-queue') return turnQueue.snapshot(Number(args[0]))
       if (operation === 'read-review-stats') return review.read(Number(args[0]))
       if (operation === 'set-review-mode') return review.setMode(...args as [MemoryReviewMode, number, number])
+      if (operation === 'read-growth-observation-state') return growth.read(Number(args[0]))
+      if (operation === 'set-growth-observation-mode') return growth.setMode(...args as [MemoryReviewMode, number, number])
+      if (operation === 'record-growth-observation') return growth.record(...args as [GrowthObservationSource, number, number])
       if (operation === 'retain-turn-candidate') return turnQueue.retain(...args as [MemoryItem, string, number, number])
       if (operation === 'discard-turn-candidate') return turnQueue.discard(String(args[0]))
       if (operation === 'dismiss-turn-candidate') return turnQueue.dismiss(...args as [string, string, number])

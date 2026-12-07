@@ -338,6 +338,7 @@
         "retained-turn-memory-awaits-the-session-durability-checkpoint-before-publish",
         "confirmed-memory-source-links-follow-the-authorized-record-version",
         "owner-consented-memory-review-counts-can-pause-and-revoke",
+          "separately-authorized-conversation-growth-stores-exact-local-session-evidence",
         "local-hybrid-recall-with-explicit-memory-write-confirmation",
         "memory-fallback-recall-splits-adjacent-han-and-latin-terms",
         "asynchronous-principal-memory-sqlite-migration-and-live-recall-refresh",

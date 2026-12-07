@@ -35,6 +35,7 @@ import { MAX_MEMORY_INJECTION_LENGTH } from './schema.ts'
 import type { MemoryActivity, MemoryMatchReason } from './activity.ts'
 import type { MemoryTurnSource, RetainedTurnCandidate, TurnRetention } from './turn-queue.ts'
 import { isMemoryReviewMode, type MemoryReviewMode, type MemoryReviewStats } from './review-stats.ts'
+import type { GrowthObservationGrant, GrowthObservationSource, GrowthObservationState } from './growth-observations.ts'
 
 export interface MemoryDraft {
   id?: string
@@ -202,6 +203,8 @@ export class MemoryService {
   // Process-local UI state contains identifiers/reasons, never query or prompt text.
   private readonly activity = new Map<string, { context: MemoryRequestContext; status: MemoryActivity['status']; preparedAt: number; matches: ActivityMatch[] }>()
   private readonly ignored = new Map<string, Set<string>>()
+  private growthGrant?: GrowthObservationGrant & { owner: PrincipalId }
+  private loadingGrowthGrant?: { owner: PrincipalId; promise: Promise<void> }
 
   constructor(options: MemoryServiceOptions) {
     this.store = options.store ?? new MemoryStore()
@@ -730,6 +733,86 @@ export class MemoryService {
     const stats = await this.store.setReviewMode(context.scope.principalId, mode, revision, this.now())
     this.requireLocalSettings(context)
     return stats
+  }
+
+  growthObservationSettingsContext(): MemoryRequestContext | undefined {
+    try {
+      const scope = this.userScope.currentScope()
+      return scope?.source === 'desktop' && scope.principalId === this.desktopScope()?.principalId
+        ? this.contextFor(scope) : undefined
+    } catch {
+      return undefined
+    }
+  }
+
+  private requireGrowthObservationSettings(context: MemoryRequestContext): void {
+    this.requireLocalSettings(context)
+    if (this.growthObservationSettingsContext()?.scope.principalId !== context.scope.principalId) throw new MemoryAccessError()
+  }
+
+  private rememberGrowthGrant(owner: PrincipalId, state: GrowthObservationGrant): void {
+    if (this.desktopScope()?.principalId !== owner) return
+    if (this.growthGrant?.owner === owner && this.growthGrant.revision > state.revision) return
+    this.growthGrant = { owner, mode: state.mode, revision: state.revision }
+  }
+
+  async preloadGrowthObservationGrant(): Promise<void> {
+    const owner = this.desktopScope()?.principalId
+    if (owner === undefined || this.growthGrant?.owner === owner) return
+    if (this.loadingGrowthGrant?.owner === owner) return this.loadingGrowthGrant.promise
+    const promise = this.store.growthObservationState(owner, this.now())
+      .then(state => this.rememberGrowthGrant(owner, state), () => {})
+    this.loadingGrowthGrant = { owner, promise }
+    await promise
+    if (this.loadingGrowthGrant?.promise === promise) this.loadingGrowthGrant = undefined
+  }
+
+  async readGrowthObservationState(context: MemoryRequestContext): Promise<GrowthObservationState> {
+    this.requireGrowthObservationSettings(context)
+    const owner = context.scope.principalId
+    const state = await this.store.growthObservationState(owner, this.now())
+    this.requireGrowthObservationSettings(context)
+    this.rememberGrowthGrant(owner, state)
+    return state
+  }
+
+  async setGrowthObservationMode(context: MemoryRequestContext, mode: MemoryReviewMode, revision: number): Promise<GrowthObservationState> {
+    this.requireGrowthObservationSettings(context)
+    if (!isMemoryReviewMode(mode) || !Number.isSafeInteger(revision) || revision < 0) {
+      throw new MemoryValidationError('invalid conversation growth settings')
+    }
+    const owner = context.scope.principalId
+    const state = await this.store.setGrowthObservationMode(owner, mode, revision, this.now())
+    this.rememberGrowthGrant(owner, state)
+    this.requireGrowthObservationSettings(context)
+    return state
+  }
+
+  hasActiveGrowthObservationGrant(): boolean {
+    return this.growthGrant?.mode === 'active'
+  }
+
+  getGrowthObservationGrant(context: MemoryRequestContext): GrowthObservationGrant | undefined {
+    const grant = this.growthGrant
+    if (grant?.mode !== 'active' || grant.owner !== context.scope.principalId || context.scope.source !== 'desktop'
+      || context.sessionId === undefined || this.desktopScope()?.principalId !== grant.owner) return undefined
+    const live = this.contextForCurrentSession(context.sessionId)
+    if (live?.scope.source !== 'desktop' || live.scope.principalId !== grant.owner || live.workspaceId !== context.workspaceId) return undefined
+    return { mode: grant.mode, revision: grant.revision }
+  }
+
+  async verifyGrowthObservationGrant(context: MemoryRequestContext, revision: number): Promise<boolean> {
+    if (this.getGrowthObservationGrant(context)?.revision !== revision) return false
+    const owner = context.scope.principalId
+    const state = await this.store.growthObservationState(owner, this.now())
+    this.rememberGrowthGrant(owner, state)
+    return state.mode === 'active' && state.revision === revision && this.getGrowthObservationGrant(context)?.revision === revision
+  }
+
+  async recordGrowthObservation(context: MemoryRequestContext, source: GrowthObservationSource, revision: number, isCurrent: () => boolean): Promise<boolean> {
+    if (!isCurrent() || source.sessionId !== context.sessionId || source.workspaceId !== context.workspaceId
+      || this.getGrowthObservationGrant(context)?.revision !== revision) return false
+    return this.store.recordGrowthObservation(context.scope.principalId, source, revision, this.now())
   }
 
   async findTurnSource(context: MemoryRequestContext, id: string, updatedAt: number): Promise<MemoryTurnSource | undefined> {

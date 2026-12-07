@@ -4,6 +4,7 @@ import type { MemoryQuery } from './core/rank.ts';
 import type { PrincipalId } from '@ningbainb/dsh-user-scope';
 import { type MemoryTurnSource, type RetainedTurnCandidate, type TurnQueueState, type TurnRetention } from './core/turn-queue.ts';
 import { type MemoryReviewMode, type MemoryReviewStats } from './core/review-stats.ts';
+import { type GrowthObservationSource, type GrowthObservationState } from './core/growth-observations.ts';
 export declare const MEMORY_DIR_MODE = 448;
 export declare const MEMORY_FILE_MODE = 384;
 export declare class MemoryStoreError extends Error {
@@ -52,9 +53,13 @@ export declare class MemoryStore {
     } | undefined>;
     readReviewStats(principalId: PrincipalId, now: number): Promise<MemoryReviewStats>;
     setReviewMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<MemoryReviewStats>;
+    growthObservationState(principalId: PrincipalId, now: number): Promise<GrowthObservationState>;
+    setGrowthObservationMode(principalId: PrincipalId, mode: MemoryReviewMode, revision: number, now: number): Promise<GrowthObservationState>;
+    recordGrowthObservation(principalId: PrincipalId, source: GrowthObservationSource, revision: number, now: number): Promise<boolean>;
     private turnQueueCall;
     private readProjected;
     close(): Promise<void>;
+    private sqliteFilename;
     private sqlite;
     private loadUnlocked;
     save(principalId: PrincipalId, snapshot: MemorySnapshot): Promise<MemorySnapshot>;
