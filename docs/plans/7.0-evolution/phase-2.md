@@ -12,6 +12,16 @@
 - [ ] 扩展正式记忆的更新和过期治理。分层召回引用权威来源，保持已有记忆的读写与导出兼容。
 - [ ] 将 Micro 和 Daily Dream 扩展到任务验收以外的已授权来源。将[受预算约束的日历技能空闲优化](phase-3.md#评测与优化)扩展到更多技能和证据来源。
 
+## 空闲对话记忆复盘
+
+桌面后台自动化沿用现有任务调度与设备门禁。用户可单独允许复盘已经记录的明确记忆请求。每次可用的空闲节拍核对一条待处理来源，先确认所属会话、工作区与授权，再读取确切的直接输入和完成事件。候选提取采用本机规则。
+
+待确认队列只保存来源引用、内容摘要和该次发布身份。Memory 界面按需读取原事件，在确认时再次校验。正式保存继续采用现有记忆事务及来源回执。忽略决定和已确认回执抑制重放。暂时读不到来源时采用有界重试。暂停观察保留已生成的建议，关闭观察或复盘会撤销候选。
+
+SQLite v1 隔离复验覆盖两个实际旧编译 Worker。源码 `4bf691ad` 的旧 Worker 重写记忆快照后，新版读回同一候选和来源并记录忽略。源码 `9466335c` 的前一版成长 Worker 写入记忆后保留候选，走其原有关闭观察入口时清除复盘授权和引用。回执为 `conversation-memory-review-pre-growth-worker-roundtrip.json`、`growth-memory-review-old-worker-9466335c.json`。 [中英文操作说明](preview-workflows.md)
+
+Windows 源码 Electron `ad477ecc` 验证活跃和电池供电时推迟本机复盘，接电空闲后生成建议。冷重启保留同一候选。原生记忆界面确认一项、忽略一项，关闭观察撤销第三项并拒绝它的旧确认 ID。3 次环回请求来自显式对话，隔离夹具关闭了独立的 Prompt Pilot 预测。复盘额外请求、付费请求和页面错误均为零。记忆、任务看板与设置包共 1,297 项测试通过。原生回执为 `windows-idle-conversation-review-ad477ecc.json`、`windows-conversation-growth-for-idle-review-ad477ecc.json` 和 `windows-local-search-for-idle-conversation-review-26269ed0.json`。
+
 ## 满容量快照读取
 
 - [x] 快照保留每个 ID 首次通过校验的记录。收齐 2,000 条时结束遍历。92 项记忆测试、类型检查和构建通过，其中新增的满容量用例核对了 SQLite 迁入、重开、主人隔离和旧 JSON 原始文本。

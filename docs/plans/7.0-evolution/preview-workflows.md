@@ -10,6 +10,10 @@
 
 在 **本机成长概览 → 对话成长证据** 选择 **已启用**。此后会记录已完成对话中明确纠正和记忆请求的本机来源，比如以「纠正一下」或「请记住」开头的直接表达。**已暂停** 保留近期记录，**已关闭** 清除证据。用 **刷新成长概览** 查看近 30 天的计数。
 
+### 空闲时整理明确记忆请求
+
+启用桌面后台自动化和 **对话成长证据**。勾选 **空闲时从明确记忆请求生成建议** 后，接通电源并空闲时会逐条整理本机已记录的请求。打开 **记忆 → 待确认建议**，选择 **确认保存** 或 **忽略**。取消勾选会清除这项复盘的待确认建议。
+
 ### 查看 Agent 委派费用估算
 
 打开 **用量与余额**，在 **Agent 委派费用估算** 中查看本人创建会话的本机历史回执。每种币种单独列出估算金额。缺少配置费率或可核对用量的请求计入费用未知，包括中断后未收到用量的请求。金额采用每次请求开始时的配置费率。
@@ -61,6 +65,10 @@ Open the Extension Dock and go to **桌面设置 → 个人偏好** (Desktop set
 ### Enable conversation growth evidence
 
 Under **Local growth summary → Conversation growth evidence**, select **Active**. Completed conversations can then contribute local references to explicit corrections and memory requests, such as direct statements beginning with “Correction” or “Please remember”. **Paused** keeps recent records, and **Off** clears them. Select **Refresh growth summary** for counts from the last 30 days.
+
+### Review explicit memory requests while idle
+
+Enable Desktop background automation and **Conversation growth evidence**. Select **Suggest memories from explicit requests when idle** to review recorded requests while the device is idle and on external power. Open **Memory → Pending suggestions** to **Confirm save** or **Dismiss**. Clearing the checkbox removes pending suggestions from this review.
 
 ### View delegated Agent cost estimates
 
